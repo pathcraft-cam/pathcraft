@@ -482,6 +482,36 @@ fn a_hemisphere_on_a_block_keeps_the_allowance() {
     assert_eq!(plan(&ZLevel::default(), &c, &part).unwrap(), p);
 }
 
+/// #556: the hemisphere rough (c17's shape) with a shank as wide as the cut and flutes shorter
+/// than its 26.7 mm into the stock plans, as on main, and now says that the shank runs below the
+/// flutes (a warning; the verifier judges contact).
+#[test]
+fn a_hemisphere_roughed_deeper_than_the_flutes_plans_with_a_warning() {
+    let (part, mut c) = dome_case();
+    c.tool.flute_length = 20.0;
+    c.tool.shank_d = 6.0;
+    let p = plan(&ZLevel::default(), &c, &part).unwrap();
+    let warn: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|x| x.code == code::DEEPER_THAN_FLUTES)
+        .collect();
+    assert_eq!(warn.len(), 1, "{:?}", p.diagnostics);
+    assert_eq!(warn[0].severity, Severity::Warning);
+    assert!(
+        warn[0].message.contains("more than the flute length 20 mm"),
+        "{}",
+        warn[0].message
+    );
+    // The path is the one planned without the warning: only the report changes.
+    let mut long = c.clone();
+    long.tool.flute_length = 40.0;
+    assert_eq!(
+        plan(&ZLevel::default(), &long, &part).unwrap().toolpath,
+        p.toolpath
+    );
+}
+
 #[test]
 fn levels_clear_the_stock_up_to_its_edges_and_measure_the_material_above_each_entry() {
     let part = cuboid(v3(0.0, 0.0, 0.0), v3(20.0, 10.0, 7.0));
@@ -896,14 +926,57 @@ fn bad_parameters_and_unsupported_set_ups_are_errors() {
     let mut c = base.clone();
     c.tool.stickout = 8.0;
     check(&c, &d, code::INVALID_VALUE, at("/heights/bottom"));
-    // Deeper than the flutes with a shank wider than the cut.
+    // Deeper than the flutes (10 mm into the stock), #556: a shank wider than the cut is
+    // refused, naming the numbers, just under the depth, and plans just over it.
     let mut c = base.clone();
-    c.tool.flute_length = 5.0;
     c.tool.shank_d = 8.0;
-    check(&c, &d, code::UNSUPPORTED, at("/tool"));
-    // With a shank no wider than the cut it plans: the levels above clear the shank's way.
+    c.tool.flute_length = 9.999;
+    check(&c, &d, code::INVALID_VALUE, at("/heights/bottom"));
+    let e = plan(&d, &c, &part).unwrap_err();
+    assert!(
+        e.message
+            .contains("10 mm deep, more than the flute length 9.999 mm"),
+        "{e}"
+    );
+    c.tool.flute_length = 10.001;
+    let p = plan(&d, &c, &part).unwrap();
+    assert!(
+        !p.diagnostics
+            .iter()
+            .any(|x| x.code == code::DEEPER_THAN_FLUTES)
+    );
+    // A shank as wide as the cut plans with a warning: the levels above cleared its way past
+    // sloped walls, but this block's walls are vertical above the levels, so it may rub; the
+    // verifier judges.
     c.tool.shank_d = 6.0;
-    assert!(plan(&d, &c, &part).is_ok());
+    c.tool.flute_length = 9.999;
+    let p = plan(&d, &c, &part).unwrap();
+    let warn: Vec<_> = p
+        .diagnostics
+        .iter()
+        .filter(|x| x.code == code::DEEPER_THAN_FLUTES)
+        .collect();
+    assert_eq!(warn.len(), 1);
+    assert_eq!(warn[0].severity, Severity::Warning);
+    assert!(warn[0].pointer.ends_with("/heights/bottom"));
+    assert!(
+        warn[0]
+            .message
+            .contains("shank (6 mm) runs below the flutes"),
+        "{}",
+        warn[0].message
+    );
+    // A reduced neck: planned, with an info.
+    c.tool.shank_d = 4.0;
+    c.tool.flute_length = 5.0;
+    let p = plan(&d, &c, &part).unwrap();
+    assert!(
+        p.diagnostics
+            .iter()
+            .any(|x| x.code == code::DEEPER_THAN_FLUTES && x.severity == Severity::Info),
+        "{:?}",
+        p.diagnostics
+    );
     // Selections of parts of the part are not implemented.
     let mut c = base.clone();
     c.select = Selection::Faces(vec![0]);
@@ -1257,3 +1330,52 @@ fn a_cancel_inside_the_material_subtraction_stops_the_plan() {
 }
 
 mod adaptive;
+
+#[test]
+fn rings_that_run_along_each_other_leave_a_material_that_can_be_offset() {
+    // What the rings of a level's material are next to a vertical edge where a tapered skirt
+    // leaves a vertical cylinder wall tangentially (the sections of successive levels differ
+    // there by slivers that start with no width): a sliver whose corner lies 2e-9 mm beside
+    // the edge of the polygon next to it, and whose far end is 5e-8 mm from that edge's end.
+    // The arrangement left the edge unsplit at the corner (`pathcraft_geom::arrange`, its
+    // module note) and its faces came out wrong: here it found none between the rings, so the
+    // material was the whole stock, the polygons included; on a part with such an edge the
+    // material's boundary ran back and forth along itself, and the level failed: "the material
+    // at z = …: offsetting failed to close a curve".
+    let stock = material::grown_rect(Vec2::new(-20.0, -20.0), Vec2::new(30.0, 20.0), 1.0).unwrap();
+    let sliver = vec![
+        Vec2::new(0.0, -0.005),
+        Vec2::new(4.0, -2e-9),
+        Vec2::new(10.0, -5e-8),
+    ];
+    let triangle = vec![
+        Vec2::new(0.0, 0.0),
+        Vec2::new(10.0, 0.0),
+        Vec2::new(5.0, 5.0),
+    ];
+    let whole = 50.0 * 40.0 + 2.0 * 90.0 + m::PI;
+    for slab in [
+        vec![sliver.clone(), triangle.clone()],
+        vec![triangle.clone(), sliver.clone()],
+    ] {
+        let left = material::subtract(
+            std::slice::from_ref(&stock),
+            &slab,
+            &[],
+            1_000_000,
+            &Cancel::never(),
+        )
+        .unwrap();
+        assert_eq!(left.len(), 1);
+        let r = &left[0];
+        assert!((r.area() - (whole - 25.015)).abs() < 1e-3, "{}", r.area());
+        assert!(!r.contains(Vec2::new(5.0, 1.0)));
+        assert!(r.contains(Vec2::new(5.0, -1.0)));
+        // The allowance and the cutter radius go off it as on any level.
+        for d in [0.3, 3.0] {
+            let inner = r.offset(-d, OffsetLimits::default()).unwrap();
+            assert_eq!(inner.len(), 1, "{d}");
+            assert!(inner[0].area() < r.area());
+        }
+    }
+}

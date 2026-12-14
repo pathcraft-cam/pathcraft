@@ -47,7 +47,35 @@ pub struct Achievable {
     pitch: f64,
     step: f64,
     reach: Vec<f64>,
+    /// The least and largest `R̃` over each run of [`BLOCK`] samples and the one after it
+    /// (the samples a segment of the run touches), for [`Achievable::leftover`]'s pruning.
+    blocks: Vec<(f64, f64)>,
 }
+
+/// Samples per block of [`Achievable`]'s bounds; the blocks tile one period.
+const BLOCK: usize = 16;
+const _: () = assert!(SAMPLES.is_multiple_of(BLOCK));
+
+/// The margin by which a block's bound must pass the best distance before it is skipped.
+///
+/// Why a skipped segment is never nearer than `best`. A segment `k` runs from
+/// `(k·step, R̃(k·step))` to the next sample, `R̃` read by [`Achievable::reach_at`]. In exact
+/// arithmetic each end's `R̃` lies between two neighbouring samples, and the segment's radii
+/// between its ends: so within the block's range `[rlo, rhi]`, which covers its samples and
+/// the one after. Its phases lie within `[k₀·step, (k₁+1)·step]`. The point's distance to it
+/// is therefore at least `√(ds² + dr²)`, `ds` and `dr` its gaps to those ranges. In f64:
+/// - the phase `x = (k·step mod P)/step` is off by a few ulp of `x ≤ SAMPLES`, under `1e-12`,
+///   so an end can be read between samples `k − 1` and `k` instead of at `k`. That is off by
+///   that fraction of one sample step in `R̃` (under `1e-12` mm), and the interpolation
+///   `a + f(b − a)` adds a few ulp of the radius;
+/// - `ds`, `dr`, the root and `seg_dist` each add a few ulp of values under 100 mm, about
+///   `1e-14` mm.
+///
+/// All of these together stay far under `1e-9` mm. So a block skipped because
+/// `√(ds² + dr²) − PRUNE_SLACK ≥ best` holds only segments whose computed distance is at least
+/// `best`, and the minimum is unchanged, bit for bit
+/// (`the_pruned_leftover_is_the_distance_over_every_segment`).
+const PRUNE_SLACK: f64 = 1e-9;
 
 /// The radius of a convex piece at height `h`: the largest `ρ` with `bot(ρ) ≤ h ≤ top(ρ)`, by
 /// bisection (both chains are monotone), or `None` outside the piece's heights.
@@ -135,11 +163,21 @@ impl Achievable {
         for (r, w) in reach.iter_mut().zip(&wall) {
             *r = r.min(*w);
         }
+        let blocks = (0..n.div_ceil(BLOCK))
+            .map(|b| {
+                (b * BLOCK..=((b + 1) * BLOCK).min(n))
+                    .map(|i| reach.get(i % n).copied().unwrap_or(f64::NAN))
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                        (lo.min(v), hi.max(v))
+                    })
+            })
+            .collect();
         Some(Achievable {
             sign,
             pitch: p,
             step,
             reach,
+            blocks,
         })
     }
 
@@ -164,16 +202,64 @@ impl Achievable {
             return 0.0;
         }
         // The nearest point of the curve lies within `gap` in s, and within half a period (the
-        // curve repeats): search the segments there.
+        // curve repeats): search the segments there, `base + j` for `j` in `−span..=span`.
+        // Blocks of segments are taken nearest first in s, and a block is skipped where its
+        // samples' range and its distance in s put every point of it at least `best` away: the
+        // minimum is the same as over every segment.
         let mut best = gap;
         let half = (self.reach.len() / 2) as i64 + 1;
         let span = ((gap / self.step).ceil() as i64 + 1).min(half);
         let base = (s / self.step).floor() as i64;
-        for j in -span..=span {
-            let s0 = (base + j) as f64 * self.step;
+        let (lo, hi) = (base - span, base + span);
+        let bl = BLOCK as i64;
+        let nb = self.blocks.len() as i64;
+        let home = base.div_euclid(bl);
+        let seg = |k: i64, best: &mut f64| {
+            let s0 = k as f64 * self.step;
             let s1 = s0 + self.step;
             let (a, b) = ((s0, self.reach_at(s0)), (s1, self.reach_at(s1)));
-            best = best.min(seg_dist((s, rt), a, b));
+            *best = best.min(seg_dist((s, rt), a, b));
+        };
+        let mut d = 0_i64;
+        loop {
+            let mut any = false;
+            for b in if d == 0 {
+                vec![home]
+            } else {
+                vec![home - d, home + d]
+            } {
+                let (k0, k1) = ((b * bl).max(lo), (b * bl + bl - 1).min(hi));
+                if k0 > k1 {
+                    continue;
+                }
+                any = true;
+                // The block's distance in s from the point, and its samples' range.
+                let ds = if s < k0 as f64 * self.step {
+                    k0 as f64 * self.step - s
+                } else if s > (k1 + 1) as f64 * self.step {
+                    s - (k1 + 1) as f64 * self.step
+                } else {
+                    0.0
+                };
+                let (rlo, rhi) = self
+                    .blocks
+                    .get(b.rem_euclid(nb.max(1)) as usize)
+                    .copied()
+                    .unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
+                let dr = (rlo - rt).max(rt - rhi).max(0.0);
+                if (ds * ds + dr * dr).sqrt() - PRUNE_SLACK >= best {
+                    continue;
+                }
+                for k in k0..=k1 {
+                    seg(k, &mut best);
+                }
+            }
+            // The point lies in block `home`, so every block `d + 1` or more away lies at least
+            // `d·BLOCK` steps from it in s.
+            if !any || ((d * bl) as f64) * self.step - PRUNE_SLACK >= best {
+                break;
+            }
+            d += 1;
         }
         best
     }

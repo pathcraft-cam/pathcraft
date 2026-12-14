@@ -239,3 +239,179 @@ fn the_setup_context_needs_no_operation_and_a_laser_kind_no_cutter_context() {
     let e = pathcraft_strategy::plan(kind, &cutter).unwrap_err();
     assert_eq!(e.code, "unsupported");
 }
+
+/// The 4-axis router (M6.3's test machine): the generic router with a rotary axis A about +X.
+fn router_4() -> Value {
+    let mut m: Value = serde_json::from_str(MACHINE).unwrap();
+    m.as_object_mut().unwrap().remove("$schema");
+    m["axes"].as_array_mut().unwrap().push(json!({
+        "kind": "rotary", "name": "A", "dir": [1, 0, 0], "pivot": [0, 150, -40],
+        "range": "continuous", "max_feed": 7200, "max_accel": 3600 }));
+    m["kinematics"]["part_side"] = json!(["A"]);
+    m
+}
+
+/// A rotary setup on the 4-axis router: a 100 × 30 × 30 block whose section runs from y −10 to
+/// 20 and z −15 to 15 about the axis (the WCS origin on it), a fixture box on its end, the
+/// clearance cylinder's radii left to their defaults; its operation at `axis`.
+fn rotary_job(axis: Value) -> Job {
+    let m = router_4();
+    job(|v| {
+        v["machine"] = json!({ "inline": m.clone() });
+        v["setups"][0]["stock"]["shape"] =
+            json!({ "box": { "min": [0, -10, -15], "max": [100, 20, 15] } });
+        v["setups"][0]["wcs"]["origin"] = json!({ "explicit": [0, 0, 0] });
+        v["setups"][0]["workholding"] = json!({ "rotary": { "joint": "A" } });
+        v["setups"][0]["clearance"] = json!({ "cylinder": {} });
+        v["setups"][0]["fixtures"] = json!([{ "name": "chuck",
+            "shape": { "box": { "min": [-20, -5, 0], "max": [0, 5, 10] } } }]);
+        v["setups"][0]["operations"][0]["heights"] = json!({ "bottom": 19 });
+        v["setups"][0]["operations"][0]["tool_axis"] = axis.clone();
+    })
+}
+
+fn machine_of(j: &Job) -> &Machine {
+    match &j.machine {
+        pathcraft_job::MachineSel::Inline(m) => m,
+        pathcraft_job::MachineSel::Ref { .. } => panic!("inline machine expected"),
+    }
+}
+
+fn close(a: Vec3, b: Vec3) -> bool {
+    (a - b).length() < 1e-9
+}
+
+/// M6.11: an indexed operation's context is resolved in its operation frame (architecture
+/// §12.1): the workpiece frame turned by A's angle about +X (right-hand), where the tool axis is
+/// +Z. The stock is its bounding box there, the fixtures and the part's top are turned with it,
+/// and `safe_z` is the clearance cylinder's `safe_r` above the axis (its default: the farthest
+/// material, the block's corner 25 mm from the axis, plus 5 mm). At A = 0 it is the workpiece
+/// frame; without the machine, or on a table setup, it is `unsupported_axis_mode`.
+#[test]
+fn an_indexed_context_is_resolved_in_its_operation_frame() {
+    // A part inside the block: y −8 to 18, z −12 to 12.
+    let part = |id: &str| {
+        (id == "p").then_some(Aabb3 {
+            min: Vec3::new(0.0, -8.0, -12.0),
+            max: Vec3::new(100.0, 18.0, 12.0),
+        })
+    };
+    let resolve = |j: &Job| Context::from_job_on(j, Some(machine_of(j)), 0, 0, &part);
+
+    // A = 90°: (x, y, z) turns to (x, −z, y).
+    let j = rotary_job(json!({ "indexed": { "joints": { "A": 90 } } }));
+    let c = resolve(&j).unwrap();
+    assert!(
+        close(c.stock.min, Vec3::new(0.0, -15.0, -10.0)),
+        "{:?}",
+        c.stock
+    );
+    assert!(
+        close(c.stock.max, Vec3::new(100.0, 15.0, 20.0)),
+        "{:?}",
+        c.stock
+    );
+    assert!((c.safe_z - 30.0).abs() < 1e-9, "{}", c.safe_z);
+    assert_eq!(c.fixtures.len(), 1);
+    assert!(
+        close(c.fixtures[0].min, Vec3::new(-20.0, -10.0, -5.0)),
+        "{:?}",
+        c.fixtures
+    );
+    assert!(
+        close(c.fixtures[0].max, Vec3::new(0.0, 0.0, 5.0)),
+        "{:?}",
+        c.fixtures
+    );
+    // The part's box turned: its top is its y's 18; facing down to 19 plans as for +Z.
+    assert!((c.part_top.unwrap() - 18.0).abs() < 1e-9);
+    let m = pathcraft_strategy::operation_motion(&j, Some(machine_of(&j)), 0, 0).unwrap();
+    assert!(close(
+        m.point(Vec3::new(1.0, 2.0, 3.0)),
+        Vec3::new(1.0, -3.0, 2.0)
+    ));
+    // It plans as for +Z.
+    assert!(pathcraft_strategy::plan(&j.setups[0].operations[0].kind, &c).is_ok());
+
+    // A = 0 and the fixed +Z axis: the workpiece frame.
+    let at0 = resolve(&rotary_job(json!({ "indexed": { "joints": { "A": 0 } } }))).unwrap();
+    let fixed = resolve(&rotary_job(json!({ "fixed": [0, 0, 1] }))).unwrap();
+    assert_eq!(at0.stock, fixed.stock);
+    assert!(close(fixed.stock.max, Vec3::new(100.0, 20.0, 15.0)));
+    assert_eq!(at0.safe_z, fixed.safe_z);
+    // The setup starts there too.
+    let s = pathcraft_strategy::setup_context_on(&j, Some(machine_of(&j)), 0, &part).unwrap();
+    assert_eq!((s.stock, s.safe_z), (fixed.stock, fixed.safe_z));
+
+    // Without the machine: neither the operation frame nor the clearance cylinder resolves.
+    let e = Context::from_job(&j, 0, 0, &part).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (
+            "unsupported_axis_mode",
+            "/setups/0/operations/0/tool_axis/indexed"
+        )
+    );
+    let e = ctx(&rotary_job(json!({ "fixed": [0, 0, 1] }))).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        ("unsupported_axis_mode", "/setups/0/clearance/cylinder")
+    );
+    // The frame of a rotary setup itself resolves without the machine.
+    assert!(pathcraft_strategy::setup_frame(&j, 0, &|_| None).is_ok());
+}
+
+/// M6.11: round stock on the rotary axis (D117) is its bounding box in the operation frame; on
+/// the table it stays `unsupported_axis_mode`.
+#[test]
+fn round_stock_is_its_box_in_the_operation_frame() {
+    let round = |j: &mut Value| {
+        j["setups"][0]["stock"]["shape"] = json!({ "cylinder":
+            { "axis": [1, 0, 0], "center": [50, 0, 0], "radius": 20, "length": 100 } });
+    };
+    let m = router_4();
+    let j = job(|v| {
+        v["machine"] = json!({ "inline": m.clone() });
+        round(v);
+        v["setups"][0]["wcs"]["origin"] = json!({ "explicit": [0, 0, 0] });
+        v["setups"][0]["workholding"] = json!({ "rotary": { "joint": "A" } });
+        v["setups"][0]["clearance"] = json!({ "cylinder": {} });
+        v["setups"][0]["operations"][0]["heights"] = json!({ "bottom": 10 });
+        v["setups"][0]["operations"][0]["tool_axis"] =
+            json!({ "indexed": { "joints": { "A": 37 } } });
+    });
+    let part = |_: &str| {
+        Some(Aabb3 {
+            min: Vec3::new(0.0, -10.0, -10.0),
+            max: Vec3::new(100.0, 10.0, 10.0),
+        })
+    };
+    let c = Context::from_job_on(&j, Some(machine_of(&j)), 0, 0, &part).unwrap();
+    assert!(
+        close(c.stock.min, Vec3::new(0.0, -20.0, -20.0)),
+        "{:?}",
+        c.stock
+    );
+    assert!(
+        close(c.stock.max, Vec3::new(100.0, 20.0, 20.0)),
+        "{:?}",
+        c.stock
+    );
+    assert!((c.safe_z - 25.0).abs() < 1e-9, "{}", c.safe_z);
+    // Its round section for the material, turned with the frame: the axis stays the A axis.
+    let motion = pathcraft_strategy::operation_motion(&j, Some(machine_of(&j)), 0, 0).unwrap();
+    let r = pathcraft_strategy::round_stock(&j, 0, c.wcs_origin, &motion).unwrap();
+    assert!(
+        close(r.center, Vec3::new(50.0, 0.0, 0.0)) && close(r.axis.get(), Vec3::new(1.0, 0.0, 0.0))
+    );
+    assert_eq!((r.radius, r.length), (20.0, 100.0));
+    assert!(
+        pathcraft_strategy::round_stock(
+            &rotary_job(json!({ "fixed": [0, 0, 1] })),
+            0,
+            Vec3::ZERO,
+            &motion
+        )
+        .is_none()
+    );
+}

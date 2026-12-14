@@ -530,3 +530,28 @@ fn the_reset_after_a_panic_clears_the_caches() {
     assert!(ctx.session.plan_cache.is_empty());
     assert!(ctx.session.runs.is_empty() && ctx.session.part_cache.is_empty());
 }
+
+/// A file inside a root that is not there is absent; one outside every root is never called
+/// absent, whether it exists or not (engraved text reports it with the read's reason, and an
+/// agent learns nothing of files outside its roots).
+#[test]
+fn only_a_missing_file_inside_a_root_is_absent() {
+    let base = std::env::temp_dir().join(format!("pathcraft-mcp-absent-{}", std::process::id()));
+    let root = base.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("there.svg"), b"x").unwrap();
+    std::fs::write(base.join("outside.svg"), b"x").unwrap();
+    let host = RootedHost::new(std::slice::from_ref(&root)).unwrap();
+    let p = |name: &str| root.join(name).to_string_lossy().into_owned();
+    assert!(host.absent(&p("missing.svg")));
+    assert!(!host.absent(&p("there.svg")));
+    let outside = base.join("outside.svg").to_string_lossy().into_owned();
+    let gone = base.join("gone.svg").to_string_lossy().into_owned();
+    assert!(!host.absent(&outside) && !host.absent(&gone));
+    assert!(
+        host.read(&outside)
+            .unwrap_err()
+            .contains("outside the workspace roots")
+    );
+    std::fs::remove_dir_all(&base).unwrap();
+}

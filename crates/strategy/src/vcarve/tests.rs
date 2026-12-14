@@ -894,14 +894,17 @@ fn only_a_v_bit_carves() {
 #[test]
 fn other_tool_axes_are_unsupported_axis_modes() {
     let base = ctx(vec![rect(0.0, 0.0, 20.0, 8.0)], vbit(90.0, 0.0));
+    // An indexed context is in its operation frame (M6.11): carved as +Z.
+    let mut indexed = base.clone();
+    indexed.tool_axis = ToolAxis::Indexed {
+        joints: [("A".to_owned(), 90.0)].into(),
+    };
+    assert_eq!(
+        carve(&indexed).unwrap().toolpath,
+        carve(&base).unwrap().toolpath
+    );
     for (axis, at) in [
         (ToolAxis::Fixed([1.0, 0.0, 0.0]), "fixed"),
-        (
-            ToolAxis::Indexed {
-                joints: [("a".to_owned(), 90.0)].into(),
-            },
-            "indexed",
-        ),
         (ToolAxis::Wrapped { joint: "a".into() }, "wrapped"),
         (
             ToolAxis::Simultaneous {

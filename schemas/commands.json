@@ -1246,6 +1246,631 @@
   },
   {
     "docs": {
+      "body": "Call it when you are done with a job and want none open, for instance before a run without `session: true` that must not see it. The job and its history leave the session; its file stays as it is. Afterwards `job.get` fails with `no_open_job` until `job.open` or `job.new`. Closing when no job is open changes nothing and returns `closed: false`.\n\nErrors: `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them (a warning then says they were dropped).",
+      "examples": [
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "command": "job.save",
+              "params": {
+                "path": "block.pcjob.json"
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "closed": true,
+              "path": "block.pcjob.json"
+            }
+          },
+          "params": {},
+          "title": "Close a saved job"
+        },
+        {
+          "expect": {
+            "ok": {
+              "closed": false
+            }
+          },
+          "params": {},
+          "title": "No job is open"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "command": "op.update",
+              "params": {
+                "changes": {
+                  "feeds": {
+                    "cut": 900
+                  }
+                },
+                "id": "op-1"
+              }
+            }
+          ],
+          "expect": {
+            "error": "unsaved_changes"
+          },
+          "params": {},
+          "title": "Unsaved edits are not discarded silently"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "command": "op.update",
+              "params": {
+                "changes": {
+                  "feeds": {
+                    "cut": 900
+                  }
+                },
+                "id": "op-1"
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "closed": true
+            }
+          },
+          "params": {
+            "discard": true
+          },
+          "title": "Drop the unsaved edits"
+        }
+      ],
+      "read_only": true,
+      "summary": "Close the job open in the session, so that no job is open."
+    },
+    "id": "job.close",
+    "output_schema": {
+      "$defs": {
+        "Closed": {
+          "description": "What `job.close` closed.",
+          "properties": {
+            "closed": {
+              "description": "Whether a job was open (false: nothing to close, and nothing changed).",
+              "type": "boolean"
+            },
+            "path": {
+              "description": "The file of the job that was closed; absent for a job never saved, or when none was\nopen.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "closed"
+          ],
+          "type": "object"
+        },
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "curves": {
+                  "items": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "curves",
+                  "type": "string"
+                },
+                "part": {
+                  "description": "The drawing's part id.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "curves"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/Closed"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "discard": {
+          "default": false,
+          "description": "True: close the job even if it has unsaved edits. Default: false.",
+          "type": "boolean"
+        }
+      },
+      "title": "CloseParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
       "body": "Paths are JSON pointers into the job as `job.get` shows it (`/setups/0/stock`, `/parts/0/transform`, `/tools/-`). The operations `add`, `remove`, `replace`, `move`, `copy` and `test` apply in order; then the whole job is validated. If an operation does not apply (`invalid_params`, located at `/patch/<i>/path`) or the result is not a valid job (`invalid_job`, every problem located in the job as the edit would have left it), nothing changes. `changed` lists the pointers of the values that changed. Removing an optional field sets it back to its default. Call it for any change no other command makes (stock, WCS, fixtures, tools, parts, a setup's `nesting` with its instances and their placements); `op.add` and `op.update` are shorter for operations.\n\nErrors: `invalid_params` when a patch operation does not apply: read the pointers again with `job.get`; `invalid_job`: fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
@@ -9190,6 +9815,213 @@
               },
               "parts": [
                 {
+                  "id": "plate",
+                  "source": {
+                    "format": "dxf",
+                    "path": "plate.dxf",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "heights": {
+                        "bottom": -10
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "thread": {
+                          "major_d": 6,
+                          "passes": 2,
+                          "pitch": 1
+                        }
+                      },
+                      "tool": "thread-m6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "thread-m6",
+                  "tool": {
+                    "center_cutting": false,
+                    "cutter": {
+                      "crest_flat": 0.125,
+                      "d": 3.2,
+                      "form_angle": 60,
+                      "kind": "thread_mill",
+                      "neck_d": 2,
+                      "neck_len": 12,
+                      "teeth": 1
+                    },
+                    "flute_length": 2,
+                    "flutes": 3,
+                    "gauge_length": 65,
+                    "max_ramp_angle": 20,
+                    "name": "M6 x 1 thread mill",
+                    "number": 2,
+                    "shank_d": 6,
+                    "stickout": 25
+                  }
+                }
+              ]
+            }
+          },
+          "title": "An M6 × 1 thread milled in a drawing's 5 mm holes with a single-form thread mill, down to 10 mm deep"
+        },
+        {
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "plate",
+                  "source": {
+                    "format": "dxf",
+                    "path": "plate.dxf",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "heights": {
+                        "bottom": -10
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "thread": {
+                          "major_d": 6,
+                          "pitch": 1
+                        }
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            }
+          },
+          "title": "A thread is cut with a thread mill: a flat end mill is refused at the operation's tool"
+        },
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
                   "id": "block",
                   "source": {
                     "format": "stl",
@@ -11551,7 +12383,7 @@
   },
   {
     "docs": {
-      "body": "For a profile, a pocket, adaptive clearing or drilling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A tool axis other than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen. Call it to check what an operation will cut before adding it, or after changing its geometry selection.\n\nErrors: `no_open_job` with `session: true` and no open job; `invalid_job` when the job with the operation is invalid (an unknown tool, a 3D part where a drawing is needed): fix the fields the diagnostics point at; `unsupported` for an operation kind without an area of its own (facing, the 3D strategies); `invalid_params` for a parameter out of range (`tolerance`).",
+      "body": "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle; thread milling cuts the ring from each selected circle out to the thread's major diameter (a hole) or in to its minor diameter (a boss), and gives the error its calculation would for a thread it cannot cut. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A tool axis other than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen. Call it to check what an operation will cut before adding it, or after changing its geometry selection.\n\nErrors: `no_open_job` with `session: true` and no open job; `invalid_job` when the job with the operation is invalid (an unknown tool, a 3D part where a drawing is needed): fix the fields the diagnostics point at; `unsupported` for an operation kind without an area of its own (facing, the 3D strategies); `invalid_params` for a parameter out of range (`tolerance`).",
       "examples": [
         {
           "expect": {
@@ -11900,7 +12732,7 @@
         }
       ],
       "read_only": true,
-      "summary": "The area an operation would cut, seen along its tool axis: a pocket's cleared area, a profile's band on its side, drilling's holes."
+      "summary": "The area an operation would cut, seen along its tool axis: a pocket's cleared area, a profile's band on its side, drilling's holes, thread milling's rings."
     },
     "id": "op.region",
     "output_schema": {
@@ -20626,7 +21458,15 @@
               "type": "boolean"
             },
             "material": {
-              "$ref": "#/$defs/Material"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Material"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The stock material these feeds are for. Default: none, the tool's default preset (M2h.1),\nfor a material no other preset of the tool names; a tool has at most one."
             },
             "plunge": {
               "description": "mm/min.",
@@ -20649,7 +21489,6 @@
             }
           },
           "required": [
-            "material",
             "rpm",
             "cut",
             "plunge",
@@ -20778,6 +21617,13 @@
             "demo": {
               "description": "Demo data: a tool PathCraft ships for trying it out, not a product's data. Its\ndimensions are an example; measure your own tool. Default: false.",
               "type": "boolean"
+            },
+            "group": {
+              "description": "The user's folder for the tool under its kind (D119), such as \"roughing\". Default: none,\nthe kind itself.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "id": {
               "description": "Unique in the library; the tool keeps it in a job when no job tool has it yet.",
@@ -20993,17 +21839,18 @@
             },
             {
               "additionalProperties": false,
+              "description": "A plastic; `kind` names which (PMMA, POM). Default: none, any plastic (M2h.1).",
               "properties": {
                 "plastic": {
                   "additionalProperties": false,
                   "properties": {
                     "kind": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
-                  "required": [
-                    "kind"
-                  ],
                   "type": "object"
                 }
               },
@@ -21014,17 +21861,18 @@
             },
             {
               "additionalProperties": false,
+              "description": "A wood; `kind` names which (oak, MDF). Default: none, any wood (M2h.1).",
               "properties": {
                 "wood": {
                   "additionalProperties": false,
                   "properties": {
                     "kind": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
-                  "required": [
-                    "kind"
-                  ],
                   "type": "object"
                 }
               },
@@ -21158,6 +22006,13 @@
                 "$ref": "#/$defs/LibraryLaser"
               },
               "type": "array"
+            },
+            "name": {
+              "description": "The library's name, as the user sees it and a job's `libraries` and a job tool's\n`library` name it (D119). Default: none.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "schema": {
               "description": "Always `pathcraft.tools/1`.",
@@ -21556,7 +22411,15 @@
               "type": "boolean"
             },
             "material": {
-              "$ref": "#/$defs/Material"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Material"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The stock material these feeds are for. Default: none, the tool's default preset (M2h.1),\nfor a material no other preset of the tool names; a tool has at most one."
             },
             "plunge": {
               "description": "mm/min.",
@@ -21579,7 +22442,6 @@
             }
           },
           "required": [
-            "material",
             "rpm",
             "cut",
             "plunge",
@@ -21708,6 +22570,13 @@
             "demo": {
               "description": "Demo data: a tool PathCraft ships for trying it out, not a product's data. Its\ndimensions are an example; measure your own tool. Default: false.",
               "type": "boolean"
+            },
+            "group": {
+              "description": "The user's folder for the tool under its kind (D119), such as \"roughing\". Default: none,\nthe kind itself.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "id": {
               "description": "Unique in the library; the tool keeps it in a job when no job tool has it yet.",
@@ -21923,17 +22792,18 @@
             },
             {
               "additionalProperties": false,
+              "description": "A plastic; `kind` names which (PMMA, POM). Default: none, any plastic (M2h.1).",
               "properties": {
                 "plastic": {
                   "additionalProperties": false,
                   "properties": {
                     "kind": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
-                  "required": [
-                    "kind"
-                  ],
                   "type": "object"
                 }
               },
@@ -21944,17 +22814,18 @@
             },
             {
               "additionalProperties": false,
+              "description": "A wood; `kind` names which (oak, MDF). Default: none, any wood (M2h.1).",
               "properties": {
                 "wood": {
                   "additionalProperties": false,
                   "properties": {
                     "kind": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
-                  "required": [
-                    "kind"
-                  ],
                   "type": "object"
                 }
               },
@@ -22088,6 +22959,13 @@
                 "$ref": "#/$defs/LibraryLaser"
               },
               "type": "array"
+            },
+            "name": {
+              "description": "The library's name, as the user sees it and a job's `libraries` and a job tool's\n`library` name it (D119). Default: none.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "schema": {
               "description": "Always `pathcraft.tools/1`.",
@@ -23164,7 +24042,7 @@
             },
             {
               "const": "reorient",
-              "description": "An indexed rotation of the tool axis (`Item::Reorient`); zero length in the workpiece\nframe, the axis changes.",
+              "description": "An indexed rotation of the tool axis (`Item::Reorient`): one segment from the tip before\nthe turn to its `to`, ending on the new axis. The straight segment stands for the turn\nround the rotary axis, which the IR does not name.",
               "type": "string"
             }
           ]
@@ -23212,6 +24090,25 @@
                 "null"
               ]
             },
+            "face_triangles": {
+              "description": "The triangles of each face of a STEP part (its B-rep faces), in face order (the indices\nof `geometry.select.faces`): face 0 is the first `face_triangles[0]` triangles of\n`triangles_u32`, and so on; a face may have none. Absent for a mesh part (see\n`planar_faces`), a part without faces and a part shown as several instances, whose faces\nno index selects.",
+              "items": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "faces_sha256": {
+              "description": "With `face_triangles` or `planar_faces`: the SHA-256 of the part file the faces count\nin, which a selection of them records (`geometry.faces_sha256`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
             },
@@ -23240,6 +24137,21 @@
               "description": "The curves of a drawing as chords: base64 of little-endian `f32`, two points (x, y, z\neach) per chord.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "planar_faces": {
+              "description": "The planar faces of a mesh part (STL, 3MF; `pathcraft_mesh::planar`, without the facets\nof curved surfaces): each the indices of its triangles in `triangles_u32`, ascending, the\nfaces in the order of their first triangles. A selection names a face by any one of its\ntriangles (`geometry.select.faces` holds triangle indices for a mesh part); a front end\nrecords the first. Absent for a STEP part, a mesh without planar faces and a part shown\nas several instances.",
+              "items": {
+                "items": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },

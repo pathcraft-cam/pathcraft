@@ -381,6 +381,7 @@ fn the_mode_state_stays_within_the_drawing() {
         source: json!({}),
         part: "p".into(),
         count: 3,
+        faces: None,
         start: vec![],
         chosen: vec![],
         current: None,

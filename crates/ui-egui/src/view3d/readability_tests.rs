@@ -210,9 +210,12 @@ fn levels_of_detail_keep_the_operations_apart() {
 }
 
 /// Rapids are drawn dashed (K3: not by colour alone), the preview's and the playback's, and
-/// the legend's checkbox hides them and shows them again; nothing is rebuilt.
+/// a click on their entry in the 3D view's colour key hides them, dimmed and struck through,
+/// and the next shows them again (M2i.2); nothing is rebuilt and no command runs. The key
+/// folds to one chip and unfolds again, and what it hid stays hidden meanwhile.
 #[test]
-fn rapids_are_dashed_and_the_legend_hides_and_shows_them() {
+fn rapids_are_dashed_and_their_key_entry_hides_and_shows_them() {
+    use crate::view3d::{KEY_FOLD, KEY_HIDE, KEY_SHOW, KEY_UNFOLD};
     let dashed = buffers::dashed_mask();
     assert_eq!(
         dashed,
@@ -224,13 +227,10 @@ fn rapids_are_dashed_and_the_legend_hides_and_shows_them() {
     let ViewState::Ready(l) = h.state().view().state().clone() else {
         panic!("{:?}", h.state().view().state());
     };
-    let rapids = l
-        .totals
-        .iter()
-        .find(|t| t.class == MoveClass::Rapid)
-        .unwrap()
-        .segments;
-    assert!(rapids > 0);
+    let total = |c: MoveClass| l.totals.iter().find(|t| t.class == c).unwrap().segments;
+    let rapids = total(MoveClass::Rapid);
+    let cuts = total(MoveClass::Cut);
+    assert!(rapids > 0 && cuts > 0);
     let count_hidden = |h: &Harness<'_, Shell>| -> usize {
         shades(
             &l.buffers,
@@ -244,12 +244,29 @@ fn rapids_are_dashed_and_the_legend_hides_and_shows_them() {
     };
     assert_eq!(count_hidden(&h), 0);
     let commands = h.state().log().len();
-    let label = format!("Rapid ({rapids})");
-    h.get_by_label(&label).click();
+    // The job tree has no row for the move classes: the key is their switch.
+    assert!(h.query_by_label("Toolpath display").is_none());
+    h.get_by_label(&format!("{KEY_HIDE}Rapid")).click();
     h.run();
     assert!(h.state().view().is_hidden(MoveClass::Rapid));
     assert_eq!(count_hidden(&h), rapids);
-    h.get_by_label(&label).click();
+    // The hidden entry says what a click does now; the other classes' still hide.
+    assert!(h.query_by_label(&format!("{KEY_HIDE}Rapid")).is_none());
+    h.get_by_label(&format!("{KEY_HIDE}Cut")).click();
+    h.run();
+    assert_eq!(count_hidden(&h), rapids + cuts);
+    // Folded to its chip, the key hides nothing more and nothing less.
+    h.get_by_label(KEY_FOLD).click();
+    h.run();
+    assert!(h.state().view().key_folded());
+    assert!(h.query_by_label(&format!("{KEY_SHOW}Rapid")).is_none());
+    assert_eq!(count_hidden(&h), rapids + cuts);
+    h.get_by_label(KEY_UNFOLD).click();
+    h.run();
+    assert!(!h.state().view().key_folded());
+    h.get_by_label(&format!("{KEY_SHOW}Rapid")).click();
+    h.run();
+    h.get_by_label(&format!("{KEY_SHOW}Cut")).click();
     h.run();
     assert!(!h.state().view().is_hidden(MoveClass::Rapid));
     assert_eq!(count_hidden(&h), 0);
@@ -271,11 +288,12 @@ pub(crate) fn drawn(h: &Harness<'_, Shell>) -> Vec<[usize; 3]> {
     shades(&l.buffers, l.segments, v.visible_mask(), v.op_focus())
 }
 
-/// M2b.21 (V3): from the legend and from the job tree's operation rows, one operation's
-/// toolpath is shown alone, and all again; each a mask over the same buffers, with the segments
-/// of each operation counted, and no command run.
+/// M2b.21 (V3): from the job tree's operation rows, one operation's toolpath is shown alone,
+/// and all again; each a mask over the same buffers, with the segments of each operation
+/// counted, and no command run. (The 3D view's own *Operations shown* list went with M2h.10:
+/// the eyes cover it.)
 #[test]
-fn an_operation_is_shown_alone_from_the_legend_and_the_tree() {
+fn an_operation_is_shown_alone_from_the_tree() {
     let mut h = shell_with(two_ops_job());
     h.get_by_label("Calculate all").click();
     h.run();
@@ -294,25 +312,8 @@ fn an_operation_is_shown_alone_from_the_legend_and_the_tree() {
     assert_eq!(drawn(&h), [[free, 0, 0], [n1, 0, 0], [n2, 0, 0]]);
     let commands = h.state().log().len();
 
-    // The legend: the second operation chosen, the others hidden.
-    h.get_by_label(OPERATIONS).click();
-    h.run();
-    h.get_by_label(&format!("op-2 · Facing ({n2} segments)"))
-        .click();
-    h.run();
-    assert_eq!(
-        h.state().view().focus(),
-        Some(&OperationFocus { op: "op-2".into() })
-    );
-    assert_eq!(drawn(&h), [[free, 0, 0], [0, 0, n1], [n2, 0, 0]]);
-    // All again.
-    h.get_by_label(OPERATIONS).click();
-    h.run();
-    h.get_by_role_and_label(Role::Button, ALL_OPERATIONS)
-        .click();
-    h.run();
-    assert_eq!(h.state().view().focus(), None);
-    assert_eq!(drawn(&h), [[free, 0, 0], [n1, 0, 0], [n2, 0, 0]]);
+    // The 3D view has no list of the operations shown (M2h.10).
+    assert!(h.query_by_label("Operations shown").is_none());
 
     // The job tree: an operation's row has a menu with the same choices (M2f.5).
     h.get_by_label("Operation op-1").click_secondary();

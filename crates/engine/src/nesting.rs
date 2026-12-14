@@ -309,14 +309,7 @@ pub(crate) fn tool_diameter(
 ) -> Option<f64> {
     s.operations
         .iter()
-        .filter(|op| {
-            let part = match (&op.geometry.part, job.parts.as_slice()) {
-                (Some(id), _) => Some(id.as_str()),
-                (None, [only]) => Some(only.id.as_str()),
-                _ => None,
-            };
-            part.is_some_and(|p| parts.contains(p))
-        })
+        .filter(|op| job.operation_part(op).is_some_and(|p| parts.contains(p)))
         .filter_map(|op| {
             if let Some(t) = job.tool(&op.tool) {
                 Some(t.tool.cutter.diameter().max(t.tool.effective_diameter()))
@@ -476,11 +469,7 @@ pub(crate) struct Fixed {
 pub(crate) fn machined<'a>(job: &'a pathcraft_job::Job, s: &'a Setup) -> BTreeSet<&'a str> {
     s.operations
         .iter()
-        .filter_map(|op| match (&op.geometry.part, job.parts.as_slice()) {
-            (Some(id), _) => Some(id.as_str()),
-            (None, [only]) => Some(only.id.as_str()),
-            _ => None,
-        })
+        .filter_map(|op| job.operation_part(op))
         .collect()
 }
 

@@ -80,6 +80,7 @@ pub const ACTIONS: &[Action] = &[
     act("Open…", &["job.open"]),
     act("Save", &["job.save"]),
     act("Save as…", &["job.save"]),
+    act(crate::ribbon::CLOSE_JOB, &["job.close"]),
     act("Undo", &["job.undo"]),
     act("Redo", &["job.redo"]),
     // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
@@ -138,24 +139,9 @@ pub const ACTIONS: &[Action] = &[
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
-    // The Geometry tab's *Place* group (M2b.16, M2g.14): the selected part's placement
-    // presets, each one `job.edit` of its transform. The picker (M2c.8) draws the nine places
-    // in X and Y and the three levels in Z; *Centre on the stock top* and *Part zero on the
-    // origin* are buttons beside it.
-    act(crate::placement::BACK_LEFT, &["job.edit"]),
-    act(crate::placement::BACK, &["job.edit"]),
-    act(crate::placement::BACK_RIGHT, &["job.edit"]),
-    act(crate::placement::LEFT, &["job.edit"]),
-    act(crate::placement::CENTRE, &["job.edit"]),
-    act(crate::placement::RIGHT, &["job.edit"]),
-    act(crate::placement::FRONT_LEFT, &["job.edit"]),
-    act(crate::placement::FRONT, &["job.edit"]),
-    act(crate::placement::FRONT_RIGHT, &["job.edit"]),
-    act(crate::placement::TOP, &["job.edit"]),
-    act(crate::placement::MIDDLE, &["job.edit"]),
-    act(crate::placement::BOTTOM, &["job.edit"]),
-    act(crate::placement::CENTRE_ON_TOP, &["job.edit"]),
-    act(crate::placement::ORIGIN, &["job.edit"]),
+    // The part inspector's *Align with stock* (M2h.9): the part's anchor onto the same point of
+    // the stock's box, one `part.transform` of a `place` step, one undo step.
+    act(crate::align::ALIGN_WITH_STOCK, &["part.transform"]),
     // The part's anchor (D87, M2g.15): the point its Position is typed for, one `job.edit` of
     // the part's `anchor`; it never moves the part. Reading where it is runs
     // [`crate::anchor::POSE`].
@@ -208,15 +194,28 @@ pub const ACTIONS: &[Action] = &[
     locate(crate::messages::SHOW_PLACE),
     // The prompt before unsaved edits are replaced (M2b.14): *Save changes* runs `job.save`
     // (or *Save as…*'s dialog) and then what was asked for, *Don't save* runs that with
-    // `discard: true`: a new job, a job opened, or a drop that opens one and imports parts
-    // into it.
+    // `discard: true`: a new job, a job opened, a drop that opens one and imports parts
+    // into it, or the job closed.
     act(
         crate::basics::SAVE_CHANGES,
-        &["job.save", "job.new", "job.open", "part.import", "job.edit"],
+        &[
+            "job.save",
+            "job.new",
+            "job.open",
+            "part.import",
+            "job.edit",
+            "job.close",
+        ],
     ),
     act(
         crate::basics::DONT_SAVE,
-        &["job.new", "job.open", "part.import", "job.edit"],
+        &[
+            "job.new",
+            "job.open",
+            "part.import",
+            "job.edit",
+            "job.close",
+        ],
     ),
     // The 3D view's empty states (M2b.10): the same as the ribbon's Import part….
     act(crate::empty_state::IMPORT, &["part.import", "job.edit"]),
@@ -244,6 +243,9 @@ pub const ROWS: &[Action] = &[
         &["part.import", "job.new", "job.edit"],
     ),
     act(crate::files::EXAMPLE, &["job.open"]),
+    // A row of *Lay flat*'s list of faces (M2h.8): one `part.transform` that turns that face
+    // down, as a click on it in the 3D view does.
+    act(crate::lay_flat::LAY_FACE, &["part.transform"]),
 ];
 
 /// Files dropped onto the window (M2b.5), no button: a job file opens; a part is imported into
@@ -303,6 +305,7 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add adaptive clearing", "Add the operation"),
     ("Add chamfer", "Add the operation"),
     ("Add drill", "Add the operation"),
+    ("Add thread milling", "Add the operation"),
     ("Add engraving", "Add the operation"),
     ("Add V-carving", "Add the operation"),
     ("Add Z-level roughing", "Add the operation"),
@@ -315,6 +318,8 @@ pub const OPENERS: &[(&str, &str)] = &[
     // The Arrange group's *Lay flat* (M2e.6): the mode in the 3D view; a click on a face of
     // the part applies it.
     (crate::arrange::LAY_FLAT, crate::lay_flat::CLICK_FACE),
+    // The Arrange group's *Align* (M2h.9): the part's inspector, at *Align with stock*.
+    (crate::align::ALIGN, crate::align::ALIGN_WITH_STOCK),
     // The Arrange group's *Move / turn* (M2e.7): the handles in the 3D view; *Done* applies
     // what they were dragged to.
     (crate::move_turn::MOVE_TURN, crate::move_turn::DONE),
@@ -360,6 +365,9 @@ pub const LOCAL: &[&str] = &[
     // *Use PCB board*, which fills the stock's fields; the editor's Apply sends them.
     crate::pcb::PCB_BOARD,
     crate::pcb::USE_PCB_BOARD,
+    // *Fit to part* under the stock's sizes (M2h.7): it fills the sizes and the placement from
+    // the part's box and its margin; the editor's Apply sends them.
+    crate::form::FIT_TO_PART,
     // The view cube's menu (M2g.12): the isometric view, the whole scene fitted (its key F,
     // or a double-click on the canvas), the selection fitted; it opens with *View options*.
     crate::view3d::VIEW_OPTIONS,
@@ -509,6 +517,12 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::job_tree::SHOW_PROPERTIES,
     crate::job_tree::HIDE_SETUP,
     crate::job_tree::SHOW_SETUP,
+    // The 3D view's colour key (M2i.2): a class's entry hides or shows those moves, and the
+    // key folds to one chip; view state with no command and no undo step.
+    crate::view3d::KEY_HIDE,
+    crate::view3d::KEY_SHOW,
+    crate::view3d::KEY_FOLD,
+    crate::view3d::KEY_UNFOLD,
     "Remove preset ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
@@ -571,7 +585,7 @@ pub struct Shortcut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum When {
     /// Also while a text field has focus: no text field uses the key (*Ctrl+N*, *Ctrl+O*,
-    /// *Ctrl+S*, *Ctrl+Shift+S*).
+    /// *Ctrl+W*, *Ctrl+S*, *Ctrl+Shift+S*).
     Always,
     /// While no text field has focus: a text field undoes and redoes its own typing with
     /// *Ctrl+Z* and *Ctrl+Y*; *Ctrl+,* (the Preferences) waits until the typing is done.
@@ -613,6 +627,12 @@ const ALT: egui::Modifiers = egui::Modifiers::ALT;
 pub const SHORTCUTS: &[Shortcut] = &[
     key(CTRL, egui::Key::N, &["New job"], When::Always),
     key(CTRL, egui::Key::O, &["Open…"], When::Always),
+    key(
+        CTRL,
+        egui::Key::W,
+        &[crate::ribbon::CLOSE_JOB],
+        When::Always,
+    ),
     key(CTRL_SHIFT, egui::Key::S, &["Save as…"], When::Always),
     Shortcut {
         otherwise: &["Save as…"],
@@ -794,17 +814,29 @@ pub enum Area {
     Ribbon,
     Tree,
     ProgramBar,
+    /// The 3D view's panel: its colour key's entries and fold (M2i.2).
+    View,
 }
 
 /// The home of the action labelled `label`, for the actions D62 places (M2f.6, M2g.10): the
 /// job tree's structure edits (a row's bin, eye and switch, the run order), the program bar's
-/// *Calculate setup*, *Calculate all*, *Simulate* and *Export G-code…*, and the ribbon's tools.
-/// `None` for the rest: an editor's own buttons, the 3D view's and the bottom panel's controls,
+/// *Calculate setup*, *Calculate all*, *Simulate* and *Export G-code…*, the ribbon's tools, and
+/// the 3D view's colour key (M2i.2). `None` for the rest: an editor's own buttons, the 3D view's
+/// other controls and the bottom panel's,
 /// windows and prompts. A button of a placed action stands in its home only; its secondary
 /// routes (keys, context menus) are no buttons of an area.
 pub fn home(label: &str) -> Option<Area> {
     if crate::program_bar::ACTIONS.contains(&label) {
         return Some(Area::ProgramBar);
+    }
+    // The colour key is the switch of the move classes drawn (M2i.2): it stands in the 3D
+    // view, not in the job tree.
+    if [crate::view3d::KEY_HIDE, crate::view3d::KEY_SHOW]
+        .iter()
+        .any(|p| label.starts_with(p))
+        || [crate::view3d::KEY_FOLD, crate::view3d::KEY_UNFOLD].contains(&label)
+    {
+        return Some(Area::View);
     }
     let tree = [
         crate::job_tree::REMOVE_OP,
@@ -833,11 +865,7 @@ pub fn home(label: &str) -> Option<Area> {
     {
         return Some(Area::Tree);
     }
-    // The placement picker's cells are drawn, not icon buttons (M2g.14).
-    if crate::ribbon::action_icon(label).is_some()
-        || label == "Open recent"
-        || crate::placement::Preset::all().any(|p| p.label() == label)
-    {
+    if crate::ribbon::action_icon(label).is_some() || label == "Open recent" {
         return Some(Area::Ribbon);
     }
     None

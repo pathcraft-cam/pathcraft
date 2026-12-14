@@ -246,12 +246,12 @@ pub struct Rests {
     pub offered: Vec<RestFacet>,
 }
 
-fn unit(v: Vec3) -> Option<Vec3> {
+pub(crate) fn unit(v: Vec3) -> Option<Vec3> {
     let l = v.length();
     (l.is_finite() && l > 0.0).then(|| v * (1.0 / l))
 }
 
-fn cmp_vec(a: &Vec3, b: &Vec3) -> std::cmp::Ordering {
+pub(crate) fn cmp_vec(a: &Vec3, b: &Vec3) -> std::cmp::Ordering {
     a.x.total_cmp(&b.x)
         .then(a.y.total_cmp(&b.y))
         .then(a.z.total_cmp(&b.z))
@@ -1105,8 +1105,13 @@ fn area_centroid(mesh: &crate::Mesh) -> Option<Vec3> {
     (area2 > 0.0 && area2.is_finite()).then(|| o + moment * (1.0 / area2))
 }
 
-/// The facets of `mesh`'s convex hull it rests on stably (see the module docs), largest first.
-pub fn rest_facets(mesh: &crate::Mesh, opts: &RestOptions) -> Result<Rests, HullError> {
+/// The hull of `mesh`, the centre of mass it rests on (the area centroid when the volume
+/// centroid falls outside the hull) and the margin in mm: what [`rest_facets`] and
+/// [`crate::lay::lay_faces`] judge facets by.
+pub(crate) fn rest_frame(
+    mesh: &crate::Mesh,
+    opts: &RestOptions,
+) -> Result<(Hull, MassCentre, f64), HullError> {
     // The distinct vertices the triangles use, once each.
     let mut used = vec![false; mesh.vertices().len()];
     for &i in mesh.triangles().iter().flatten() {
@@ -1140,33 +1145,47 @@ pub fn rest_facets(mesh: &crate::Mesh, opts: &RestOptions) -> Result<Rests, Hull
             None => return Err(HullError::Flat),
         };
     }
-    let c = centre.point();
     let b = mesh.bbox();
     let margin = if opts.margin.is_finite() {
         opts.margin.max(0.0)
     } else {
         0.0
     } * (b.max - b.min).length();
+    Ok((hull, centre, margin))
+}
+
+/// How far inside the nearest edge of `facet`'s outline the centre `c` projects, mm; `None`
+/// when the centre is not below the facet's plane by more than the contact tolerance `eps`
+/// (the part cannot stand on it) or the outline is degenerate.
+pub(crate) fn clearance(facet: &HullFacet, c: Vec3, eps: f64) -> Option<f64> {
+    let n = facet.normal;
+    // The centre below the plane, by more than the contact tolerance.
+    if n.dot(c) >= facet.offset - 2.0 * eps {
+        return None;
+    }
+    let len = facet.outline.len();
+    let mut clearance = f64::INFINITY;
+    for k in 0..len {
+        let (p, q) = (facet.outline.get(k)?, facet.outline.get((k + 1) % len)?);
+        let e = *q - *p;
+        // Inward is n × e for a counter-clockwise outline seen from outside.
+        let inward = unit(n.cross(e))?;
+        clearance = clearance.min(inward.dot(c - *p));
+    }
+    clearance.is_finite().then_some(clearance)
+}
+
+/// The facets of `mesh`'s convex hull it rests on stably (see the module docs), largest first.
+pub fn rest_facets(mesh: &crate::Mesh, opts: &RestOptions) -> Result<Rests, HullError> {
+    let (hull, centre, margin) = rest_frame(mesh, opts)?;
+    let c = centre.point();
     let facets = merge_facets(&hull, opts.merge_angle_deg);
     let hull_facets = facets.len();
     let mut offered: Vec<RestFacet> = facets
         .into_iter()
         .filter_map(|facet| {
-            let n = facet.normal;
-            // The centre below the plane, by more than the contact tolerance.
-            if n.dot(c) >= facet.offset - 2.0 * hull.eps {
-                return None;
-            }
-            let len = facet.outline.len();
-            let mut clearance = f64::INFINITY;
-            for k in 0..len {
-                let (p, q) = (facet.outline.get(k)?, facet.outline.get((k + 1) % len)?);
-                let e = *q - *p;
-                // Inward is n × e for a counter-clockwise outline seen from outside.
-                let inward = unit(n.cross(e))?;
-                clearance = clearance.min(inward.dot(c - *p));
-            }
-            (clearance.is_finite() && clearance >= margin).then_some(RestFacet { facet, clearance })
+            let clearance = clearance(&facet, c, hull.eps)?;
+            (clearance >= margin).then_some(RestFacet { facet, clearance })
         })
         .collect();
     offered.sort_by(|a, b| {

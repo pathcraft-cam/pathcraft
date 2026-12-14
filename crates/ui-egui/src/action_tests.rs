@@ -143,32 +143,18 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         assert!(crate::harness::Queryable::query_by_label(&*s.h, "Apply operation").is_none());
     }
 
-    // The part's placement presets (M2b.16), on the picker (M2c.8) of the Geometry tab's Place
-    // group (M2g.14): each moves the drawing on the 80 × 60 × 15 mm stock, the last back to
-    // (10, 10, 15) where the pocket job has it.
+    // *Align with stock* (M2h.9): the drawing anchored at its front left, the Geometry tab's
+    // *Align* opens its inspector there, and the button puts it in the 80 × 60 × 15 mm stock's
+    // front left corner; anchored at its centre, back to (10, 10, 15) where the pocket job has
+    // it, and the anchor back to file zero.
     s.click("Part plate");
+    s.click(crate::anchor::GRID[0][0]);
     s.click("Geometry");
-    {
-        use crate::placement::*;
-        for label in [
-            BOTTOM,
-            BACK_RIGHT,
-            FRONT_LEFT,
-            CENTRE,
-            TOP,
-            BACK_LEFT,
-            FRONT_RIGHT,
-            BACK,
-            LEFT,
-            RIGHT,
-            FRONT,
-            MIDDLE,
-            ORIGIN,
-            CENTRE_ON_TOP,
-        ] {
-            s.click(label);
-        }
-    }
+    s.click(crate::align::ALIGN);
+    s.click(crate::align::ALIGN_WITH_STOCK);
+    s.click(crate::anchor::GRID[1][1]);
+    s.click(crate::align::ALIGN_WITH_STOCK);
+    s.click(crate::anchor::FILE_ZERO);
 
     // The job's tools in the job tree (M2b.17): the tool described and renamed, a second tool added and
     // removed (Delete in its editor's footer, M2d.6), a third one started and cancelled.
@@ -506,6 +492,15 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     .find_map(|n| crate::harness::face_pos(s.h.state_mut(), "block", n))
     .unwrap();
     s.click_at(crate::lay_flat::CLICK_FACE, face, egui::Modifiers::NONE);
+    // Lay flat again, by a row of the banner's list (M2h.8): one `part.transform`.
+    s.click(crate::arrange::LAY_FLAT);
+    let row =
+        s.h.state_mut()
+            .lay_flat_rows()
+            .first()
+            .map(|r| r.0.clone())
+            .unwrap();
+    s.click(&row);
     // Move / turn (M2e.7): the mode; a drag of the X arrow, which runs nothing; Done, one
     // `part.transform`; Escape and Cancel, which run nothing.
     s.click(crate::move_turn::MOVE_TURN);
@@ -636,6 +631,25 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("G-code");
     s.click("Commands");
     s.click("Verify");
+
+    // *Close job* (M2i.1): over the unsaved import it waits on the prompt, whose Save changes
+    // saves the job to its file and closes it; a saved job closes at once; Don't save closes
+    // one with an unsaved import, its edits dropped.
+    s.click("Job");
+    s.click(crate::ribbon::CLOSE_JOB);
+    s.click(crate::basics::SAVE_CHANGES);
+    dialog.pick("/w/job.json");
+    s.click("Open…");
+    s.click(crate::ribbon::CLOSE_JOB);
+    dialog.pick("/w/job.json");
+    s.click("Open…");
+    s.drop_files("Drop a part file", &[BLOCK_PATH]);
+    s.click("Job");
+    s.click(crate::ribbon::CLOSE_JOB);
+    s.click(crate::basics::DONT_SAVE);
+    // A job open again, which the replay below compares with the shell's.
+    dialog.pick("/w/job.json");
+    s.click("Open…");
 }
 
 /// A button whose label is built from data: a row of a list (tools, parts, operations: they

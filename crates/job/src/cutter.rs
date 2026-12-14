@@ -110,15 +110,14 @@ impl OpKind {
 
 /// Whether a program PathCraft writes may call a tool of `c`'s shape, so that the verifier is
 /// given it: some operation kind cuts with it (the end mills, the V-bit for `engrave`, `vcarve`
-/// and `chamfer`, the chamfer mill for `chamfer`, the engraver for `engrave`) and its planning
-/// is implemented. The thread mill is `thread`'s, which this build does not plan yet (its
-/// strategy is roadmap M5.44): it stays out. Every shape is listed; apart from the thread
-/// mill, a shape some [`OpKind::takes_cutter`] takes is true here (the tests check both ways).
+/// and `chamfer`, the chamfer mill for `chamfer`, the engraver for `engrave`, the thread mill
+/// for `thread`): every shape. Every shape is listed, and a shape some
+/// [`OpKind::takes_cutter`] takes must be true here (the tests check both ways).
 pub fn some_operation_takes(c: &Cutter) -> bool {
     match c {
         Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => true,
         Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => true,
-        Cutter::ThreadMill { .. } => false,
+        Cutter::ThreadMill { .. } => true,
     }
 }
 

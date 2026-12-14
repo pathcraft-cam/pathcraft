@@ -20,7 +20,7 @@
 //! operation), one undo step; the selection, the active setup and its last calculation follow
 //! the new Name (`Shell::edit_renaming`).
 
-mod fields;
+pub(crate) mod fields;
 pub(crate) mod floor_clearing;
 
 #[cfg(test)]
@@ -108,6 +108,7 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
         "adaptive" => Icon::Adaptive,
         "chamfer" => Icon::Chamfer,
         "drill" => Icon::Drill,
+        "thread" => Icon::Thread,
         "engrave" => Icon::Engrave,
         "zlevel" => Icon::ZLevel,
         "dropcutter" => Icon::Raster,
@@ -180,8 +181,79 @@ pub(crate) fn material_text(m: &Value) -> String {
                 _ => k.clone(),
             })
             .unwrap_or_default(),
+        // A feed preset without a material: the tool's default (M2h.1).
+        Value::Null => fields::DEFAULT_PRESET.to_owned(),
         _ => String::new(),
     }
+}
+
+/// How a tool's feed preset was found for the stock's material (M2h.2), closest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MaterialMatch {
+    /// The preset names the stock's material itself.
+    Exact,
+    /// The stock is a plastic or a wood of some kind, and the preset is one of the same class
+    /// without a kind (any plastic, any wood).
+    AnyKind,
+    /// The preset is a plastic or a wood of another kind (or the stock has none): the closest
+    /// the tool has, which the editor says.
+    OtherKind,
+}
+
+/// Whether two materials, as JSON, are the same once read: a plastic's or a wood's absent
+/// kind and a `null` one are the same, none (M2h.1; the lead's N1 on M2h.2).
+pub(crate) fn same_material(a: &Value, b: &Value) -> bool {
+    match (class_and_kind(a), class_and_kind(b)) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => a == b,
+        _ => false,
+    }
+}
+
+/// The class (`plastic`, `wood`) and the kind of a material that has a kind in the format.
+fn class_and_kind(m: &Value) -> Option<(&str, Option<&str>)> {
+    let o = m.as_object().filter(|o| o.len() == 1)?;
+    let (class, inner) = o.iter().next()?;
+    // An empty kind, as older files may hold, is no kind (the lead's N1 on #559).
+    let kind = inner
+        .get("kind")
+        .and_then(Value::as_str)
+        .filter(|k| !k.trim().is_empty());
+    matches!(class.as_str(), "plastic" | "wood").then(|| (class.as_str(), kind))
+}
+
+/// A tool's feed preset for the stock's `material` (M2h.2), found by the closest material: the
+/// preset for the material itself, else one of the same class (a plastic, a wood) without a
+/// kind, else the first of the same class with any kind; never one of another class, and never
+/// the tool's default (a preset without a material, M2h.3). One function serves the new
+/// operation's defaults ([`tool_defaults`]) and the tool library's feeds (`library_feeds`).
+pub(crate) fn preset_for_material<'a>(
+    tool: &'a Value,
+    material: &Value,
+) -> Option<(&'a Value, MaterialMatch)> {
+    let presets = tool["presets"].as_array()?;
+    if material.is_null() {
+        return None;
+    }
+    if let Some(p) = presets
+        .iter()
+        .find(|p| same_material(&p["material"], material))
+    {
+        return Some((p, MaterialMatch::Exact));
+    }
+    let (class, _) = class_and_kind(material)?;
+    let same = |p: &&Value| class_and_kind(&p["material"]).is_some_and(|(c, _)| c == class);
+    if let Some(p) = presets
+        .iter()
+        .filter(same)
+        .find(|p| class_and_kind(&p["material"]).is_some_and(|(_, k)| k.is_none()))
+    {
+        return Some((p, MaterialMatch::AnyKind));
+    }
+    presets
+        .iter()
+        .find(same)
+        .map(|p| (p, MaterialMatch::OtherKind))
 }
 
 /// What a new operation's empty fields are filled with from its tool's feed preset for the
@@ -195,6 +267,12 @@ pub(crate) struct Defaults {
     pub source: String,
     /// Why there are none, for a note over the editor.
     pub missing: Option<String>,
+    /// Which preset was taken when it is not the stock material's own nor its class's
+    /// (M2h.2), for a note over the editor.
+    pub info: Option<String>,
+    /// The keys among `values` that the preferences gave (M2i.11): what the tool's preset
+    /// leaves empty, named [`crate::prefs::new_op::SOURCE`].
+    pub from_prefs: std::collections::BTreeSet<String>,
 }
 
 /// The defaults for a new operation of `kind` with tool `tool` in setup `setup` of `job`.
@@ -222,10 +300,11 @@ pub(crate) fn tool_defaults(
         Some(id) => (format!("library tool {id}"), format!("Library tool {id}")),
         None => (tool.to_owned(), format!("Tool {tool}")),
     };
-    let Some(p) = entry["presets"]
-        .as_array()
-        .and_then(|p| p.iter().find(|p| p["material"] == *material))
-    else {
+    // The preset by the closest material (M2h.2), else the tool's default (M2h.3).
+    let found = preset_for_material(&entry, material)
+        .map(|(p, how)| (p, Some(how)))
+        .or_else(|| default_preset(&entry).map(|p| (p, None)));
+    let Some((p, how)) = found else {
         return Defaults {
             missing: Some(format!(
                 "{title} has no feed preset for {what}: type the feeds, or add a preset \
@@ -234,21 +313,53 @@ pub(crate) fn tool_defaults(
             ..Defaults::default()
         };
     };
-    let d = entry["tool"]["measured_d"]
-        .as_f64()
-        .or_else(|| entry["tool"]["cutter"]["d"].as_f64());
-    let values = preset_texts(p, kind, d);
+    let values = preset_texts(p, kind, effective_d(&entry));
     // A demo preset (M2b.25) says so wherever its values are shown.
     let demo = if crate::tool_library::is_demo(p) {
         format!(" ({})", crate::tool_library::DEMO_NOTE)
     } else {
         String::new()
     };
+    // The preset taken, by its own material: the stock's, the closest the tool has, or the
+    // tool's default.
+    let taken = material_text(&p["material"]);
+    let info = (how == Some(MaterialMatch::OtherKind)).then(|| {
+        let (class, kind) = class_and_kind(material).unwrap_or(("", None));
+        let lacks = match kind {
+            Some(_) => format!("for {what} nor for {class} of any kind"),
+            None => format!("for {class} of any kind"),
+        };
+        format!(
+            "{title} has no feed preset {lacks}: its preset for {taken} is taken, the closest \
+             it has. Check the feeds, or add a preset for {what} to the tool"
+        )
+    });
+    let source = match how {
+        Some(_) => format!("from {tool}'s preset for {taken}{demo}"),
+        None => format!("from {tool}'s default{demo}"),
+    };
     Defaults {
         values,
-        source: format!("from {tool}'s preset for {what}{demo}"),
+        source,
         missing: None,
+        info,
+        ..Defaults::default()
     }
+}
+
+/// A tool entry's effective diameter: its measured one, else its cutter's.
+fn effective_d(entry: &Value) -> Option<f64> {
+    entry["tool"]["measured_d"]
+        .as_f64()
+        .or_else(|| entry["tool"]["cutter"]["d"].as_f64())
+}
+
+/// A tool's default preset: the one without a material (M2h.1; at most one, `Job::validate`).
+pub(crate) fn default_preset(tool: &Value) -> Option<&Value> {
+    tool["presets"]
+        .as_array()?
+        .iter()
+        .find(|p| p.get("material").is_none_or(Value::is_null))
 }
 
 /// The form's keys a feed preset fills for an operation of `kind`, each with the preset's
@@ -306,15 +417,24 @@ pub(crate) fn preset_texts(p: &Value, kind: &str, d: Option<f64>) -> BTreeMap<St
 /// Fills a new operation's form from the preset of the tool chosen in it, again whenever the
 /// user picks another tool: a field still empty or still holding the previous tool's value
 /// takes the new one (or is emptied when the new tool has none); a value the user typed stays.
+/// `prefs` gives the preferences' values for that tool (M2i.11), taken where the preset gives
+/// none: the preset is the more particular, for the stock's material.
 pub(crate) fn follow_tool(
     form: &mut Form,
     job: &Value,
     library: &[Value],
     setup: usize,
     kind: &str,
+    prefs: &dyn Fn(&str) -> BTreeMap<String, String>,
 ) -> Defaults {
     let tool = form.values.get("/tool").cloned().unwrap_or_default();
-    let new = tool_defaults(job, library, setup, kind, &tool);
+    let mut new = tool_defaults(job, library, setup, kind, &tool);
+    for (key, value) in prefs(&tool) {
+        if !new.values.contains_key(&key) {
+            new.values.insert(key.clone(), value);
+            new.from_prefs.insert(key);
+        }
+    }
     if form.sources_for.as_deref() == Some(tool.as_str()) {
         return new;
     }
@@ -339,7 +459,12 @@ pub(crate) fn follow_tool(
         .iter()
         .map(|(k, v)| {
             let shown = form.shown_of(k, v).unwrap_or_else(|| v.clone());
-            (k.clone(), (shown, new.source.clone()))
+            let source = if new.from_prefs.contains(k) {
+                crate::prefs::new_op::SOURCE.to_owned()
+            } else {
+                new.source.clone()
+            };
+            (k.clone(), (shown, source))
         })
         .collect();
     form.sources_for = Some(tool);
@@ -1215,6 +1340,20 @@ impl Shell {
                 template["heights"] = h.clone();
             }
         }
+        // The preferences' defaults of a new operation (M2i.11, D120), where its form has
+        // their fields; a preset's operation starts from its own value alone.
+        let filled = match &preset {
+            Some(_) => BTreeMap::new(),
+            None => {
+                let probe = op_fields(kind, &self.op_context(s, tool.as_str().unwrap_or_default()));
+                let mut ptrs = std::collections::BTreeSet::new();
+                crate::form::walk(&probe, false, &mut |f, _| {
+                    ptrs.insert(f.ptr.clone());
+                });
+                let defaults = self.prefs().new_op;
+                defaults.apply(&mut template, kind, &|p| ptrs.contains(p))
+            }
+        };
         // The setup it goes into only once there are two (M2c.10).
         let heading = if self.quiet_setup() {
             format!("New operation · {}", crate::labels::op_kind(kind))
@@ -1282,10 +1421,30 @@ impl Shell {
         // A new operation's name may be left empty: the engine gives it the first free one.
         fields::new_op_name(&mut fields);
         let library = self.library.tools.clone();
+        let op_defaults = match &preset {
+            Some(_) => crate::prefs::new_op::OpDefaults::default(),
+            None => self.prefs().new_op,
+        };
+        let prefs = |tool: &str| {
+            let d = tool_choice::chosen_tool(&job, &library, tool)
+                .as_ref()
+                .and_then(effective_d);
+            op_defaults.stepover_for(kind, d)
+        };
         let form = self.form_mut("new-op", &template, &fields);
-        let defaults = follow_tool(form, &job, &library, s, kind);
-        if let Some(why) = &defaults.missing {
-            theme::status(ui, theme::Severity::Info, why);
+        let defaults = follow_tool(form, &job, &library, s, kind, &prefs);
+        // Where the preferences filled a field, the line under it says so while it keeps the
+        // value.
+        for key in filled.keys() {
+            if !form.sources.contains_key(key)
+                && let Some(v) = form.loaded.get(key).cloned()
+            {
+                form.sources
+                    .insert(key.clone(), (v, crate::prefs::new_op::SOURCE.to_owned()));
+            }
+        }
+        for note in [&defaults.missing, &defaults.info].into_iter().flatten() {
+            theme::status(ui, theme::Severity::Info, note);
         }
         ui.add_space(theme::space::XS);
         let (built, cancel) = self.form_ui_with(
@@ -1432,6 +1591,9 @@ impl Shell {
             .get(&key)
             .is_some_and(|f| f.source == view && f.changed());
         self.anchor_ui(ui, i, &part, dirty);
+        // *Align with stock* (M2h.9): the anchor onto the same point of the stock's box.
+        self.align_ui(ui);
+        ui.add_space(theme::space::XS);
         let built = self.form_ui(ui, &key, &view, &fields, &place, "Apply part");
         if let Some(new) = built {
             let new = self.part_from_view(&part, &new);

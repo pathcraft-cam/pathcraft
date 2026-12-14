@@ -222,16 +222,25 @@ fn multi_axis_readiness_tool_axis_indexed() {
     );
 }
 
+/// Rotary setups validate in full since M6.3 (crates/job/tests/rotary.rs; planning them
+/// answers `unsupported_axis_mode`): on this 3-axis machine rotary workholding names an axis it
+/// lacks and keeps the plane, and a table setup has no cylinder clearance.
 #[test]
 fn multi_axis_readiness_rotary_workholding() {
     assert_eq!(
         errors(|v| v["setups"][0]["workholding"] = json!({ "rotary": { "joint": "A" } })),
-        one("unsupported_axis_mode", "/setups/0/workholding/rotary")
+        vec![
+            ("invalid_value", "/setups/0/clearance/plane".to_owned()),
+            (
+                "unknown_reference",
+                "/setups/0/workholding/rotary/joint".to_owned()
+            ),
+        ]
     );
     assert_eq!(
         errors(|v| v["setups"][0]["clearance"] =
             json!({ "cylinder": { "clearance_r": 30, "safe_r": 35 } })),
-        one("unsupported_axis_mode", "/setups/0/clearance/cylinder")
+        one("invalid_value", "/setups/0/clearance/cylinder")
     );
     assert_eq!(
         errors(
@@ -979,8 +988,26 @@ fn the_3d_operations_parse_with_their_defaults_and_round_trip() {
             direction: CutDirection::Climb,
             flat_levels: true,
             slope: None,
+            order: WaterlineOrder::Level,
         })
     );
+    // The order by region (M2h.14): read, and written back; the default is left out.
+    let region = solid(json!({ "waterline": { "order": "region" } }));
+    assert!(matches!(
+        op(&region),
+        OpKind::Waterline(Waterline {
+            order: WaterlineOrder::Region,
+            ..
+        })
+    ));
+    let default = serde_json::to_value(Waterline::default()).unwrap();
+    assert!(default.get("order").is_none(), "{default}");
+    let written = serde_json::to_value(Waterline {
+        order: WaterlineOrder::Region,
+        ..Waterline::default()
+    })
+    .unwrap();
+    assert_eq!(written["order"], json!("region"));
     assert_eq!(
         op(&solid(json!({ "zlevel": {} }))),
         OpKind::Zlevel(Zlevel {
@@ -1112,9 +1139,18 @@ fn the_3d_operations_are_validated_at_their_fields() {
             one("unsupported", &format!("{op}/geometry/part")),
             "{k}"
         );
+        // A face selection: only the waterline takes one (`tests/faces.rs`).
+        if k.get("waterline").is_none() {
+            assert_eq!(
+                solid_errors(k.clone(), |v| v["setups"][0]["operations"][0]["geometry"] =
+                    json!({ "select": { "faces": [1] } })),
+                one("unsupported", &format!("{op}/geometry/select")),
+                "{k}"
+            );
+        }
         assert_eq!(
             solid_errors(k.clone(), |v| v["setups"][0]["operations"][0]["geometry"] =
-                json!({ "select": { "faces": [1] } })),
+                json!({ "select": { "edges": [1] } })),
             one("unsupported", &format!("{op}/geometry/select")),
             "{k}"
         );

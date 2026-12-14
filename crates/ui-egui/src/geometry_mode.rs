@@ -12,8 +12,8 @@
 //! [`crate::view3d::Choosing::pick`].
 //!
 //! The selection filter (M2c.12): between the banner's title and *Done* / *Cancel*, one chip
-//! per kind the operation can use ([`crate::view3d::filter::usable_by`]: a drill's circles and
-//! contours), all on when the mode starts and forgotten when it ends. A chip switched off
+//! per kind the operation can use ([`crate::view3d::filter::usable_by`]: a drill's or a thread
+//! milling's circles and contours), all on when the mode starts and forgotten when it ends. A chip switched off
 //! leaves its kind out of the click and the hover: the view greys its contours and a click
 //! passes through them to the nearest contour of a kind still on. With one usable kind there
 //! is no chip, and the banner says what a click adds ("Click contours to add or remove them").
@@ -49,6 +49,21 @@
 //! the part*; none for a job file's regions, which the editor does not map to contours (the
 //! banner says that the contours chosen replace them).
 //!
+//! **Faces (M2h.11).** An operation that reads faces (a waterline,
+//! `view3d::filter::usable_by`) chooses faces of its 3D part the same way: the mode's part is
+//! the solid, its faces are the solid's faces as `view.scene` gives them (a STEP part's
+//! B-rep faces; a mesh's planar faces, without the facets of curved surfaces, and a mesh with
+//! none makes *Select geometry* say so), a click on a face adds or removes it, and the chosen faces are filled in the view where they face the eye. A face is
+//! picked where the ray through the pointer meets the solid first, so the faces behind are
+//! reached by orbiting, never through the part or another part. *All of the part* starts with
+//! no face chosen (faces are added, not taken away from all of them). *Done* writes the
+//! Selection *Faces* with the chosen ones (a STEP face by its index, a mesh face by its first
+//! triangle, the entries `geometry.select.faces` takes) and, kept with them and never shown,
+//! the part file
+//! they count in (`geometry.faces_sha256`, the scene's `faces_sha256`); faces the form holds
+//! from another file are not started with, and the banner says the choice replaces them. No
+//! cut region is shaded: no operation cuts by its faces yet.
+//!
 //! Rule 7: picking casts along the view direction in the workpiece frame
 //! (`view3d::pick`); nothing here assumes a tool axis.
 
@@ -76,6 +91,10 @@ pub const CANCEL: &str = "Cancel choosing geometry";
 /// shows them, from 1).
 const SELECT_CHOICE: &str = "/geometry/select#";
 const SELECT_CURVES: &str = "/geometry/select/curves";
+/// The face list (shown from 1, as the contours) and, kept with it, the part file the faces
+/// count in (`geometry.faces_sha256`, the form's `Kind::Kept`).
+const SELECT_FACES: &str = "/geometry/select/faces";
+pub(crate) const FACES_FILE: &str = "/geometry/select/faces#file";
 const PART: &str = "/geometry/part";
 
 /// An operation's contours being chosen in the 3D view.
@@ -87,9 +106,13 @@ pub struct GeometryMode {
     pub op: String,
     /// The form's source when the mode started: a new one ends the mode.
     pub source: Value,
-    /// The drawing whose contours are chosen, and how many it has.
+    /// The drawing whose contours are chosen, and how many it has; for an operation that
+    /// reads faces (M2h.11) the solid whose faces are chosen, and how many it has.
     pub part: String,
     pub count: usize,
+    /// Faces are chosen, not contours: the SHA-256 of the part file they count in, as the 3D
+    /// view's scene gave it. *Done* writes it with the faces (`geometry.faces_sha256`).
+    pub faces: Option<String>,
     /// What the mode started with, and what is chosen now, ascending.
     pub start: Vec<usize>,
     pub chosen: Vec<usize>,
@@ -168,12 +191,29 @@ impl GeometryMode {
         format!("Click {} to add or remove them", self.usable.words())
     }
 
+    /// What is chosen, one and many: a contour of a drawing, or a face of a solid.
+    pub fn nouns(&self) -> (&'static str, &'static str) {
+        match self.faces {
+            Some(_) => ("face", "faces"),
+            None => ("contour", "contours"),
+        }
+    }
+
+    /// The banner's tooltip: the pointer's and the keyboard's ways to choose.
+    pub fn keys(&self) -> &'static str {
+        match self.faces {
+            Some(_) => KEYS_FACES,
+            None => KEYS,
+        }
+    }
+
     /// The banner's second line: how many are chosen, and what they replace.
     pub fn status(&self) -> String {
         let mut t = format!(
-            "{} of {} contours of {} chosen",
+            "{} of {} {} of {} chosen",
             self.chosen.len(),
             self.count,
+            self.nouns().1,
             self.part
         );
         if let Some(r) = &self.replaces {
@@ -201,6 +241,14 @@ pub const KEYS: &str = "Click a contour to add it, a chosen one to remove it; cl
                         with a halo), Space or Enter adds or removes it, Escape cancels. Done puts \
                         the choice into the editor; its Apply sends it.";
 
+/// [`KEYS`] while faces are chosen (M2h.11).
+pub const KEYS_FACES: &str = "Click a face of the part to add it, a chosen one to remove it; \
+                              clicks elsewhere do nothing. A face is picked where it is in \
+                              front: orbit to reach the others. Keyboard: Up and Down move to \
+                              the previous or next face (drawn with a halo), Space or Enter \
+                              adds or removes it, Escape cancels. Done puts the choice into \
+                              the editor; its Apply sends it.";
+
 /// The contour indices (from 0) of the list `text` shows from 1; `None` when it does not read.
 fn shown_curves(text: &str) -> Option<Vec<usize>> {
     text.split([',', ' '])
@@ -217,8 +265,9 @@ impl Shell {
 
     /// The drawing an operation's contours come from, by the part chosen in its form (`part`,
     /// empty for the job's only part), and how many contours the 3D view shows of it; why
-    /// there is none.
-    fn mode_part(&self, part: &str) -> Result<(String, usize), String> {
+    /// there is none. With `faces` (an operation that reads faces, M2h.11): the solid whose
+    /// faces are chosen and how many the view shows of it.
+    fn mode_part(&self, part: &str, faces: bool) -> Result<(String, usize), String> {
         let part = match part {
             "" => {
                 let parts = self
@@ -234,6 +283,22 @@ impl Shell {
             }
             p => p.to_owned(),
         };
+        if faces {
+            let scene = self.view.pick_scene();
+            let count = scene.map_or(0, |s| s.face_count(&part));
+            return match (count, scene) {
+                (0, Some(s)) if s.has_solid(&part) => Err(format!(
+                    "{part} has no faces to choose: it is a mesh (STL or 3MF) without a planar \
+                     face, and the facets of curved surfaces are not offered. The operation \
+                     works on the whole part; a STEP file of the part has its faces"
+                )),
+                (0, Some(s)) if s.drawing(&part).is_some() => Err(format!(
+                    "{part} is a 2D drawing: faces are chosen on a 3D part (a STEP file)"
+                )),
+                (0, _) => Err(format!("The 3D view shows no faces of {part}")),
+                (n, _) => Ok((part, n)),
+            };
+        }
         let count = self
             .view
             .pick_scene()
@@ -241,8 +306,8 @@ impl Shell {
             .map_or(0, |d| d.curves.len());
         if count == 0 {
             return Err(format!(
-                "The 3D view shows no contours of {part}: profile, pocket and drill read a 2D \
-                 drawing (DXF or SVG)"
+                "The 3D view shows no contours of {part}: the 2D operations (profile, pocket, \
+                 drill, thread milling, …) read a 2D drawing (DXF or SVG)"
             ));
         }
         Ok((part, count))
@@ -266,7 +331,8 @@ impl Shell {
                 "Choosing in the 3D view now: Done or Cancel over the view ends it".to_owned(),
             );
         }
-        self.mode_part(&self.form_part(key, source)).err()
+        let faces = reads_faces(source);
+        self.mode_part(&self.form_part(key, source), faces).err()
     }
 
     /// *Select geometry* in the editor of form `key`: starts the mode on its operation's
@@ -277,14 +343,33 @@ impl Shell {
         };
         let source = form.source.clone();
         let part = form.values.get(PART).map(|s| s.trim().to_owned());
-        let Ok((part, count)) = self.mode_part(part.as_deref().unwrap_or_default()) else {
+        let usable = crate::view3d::filter::usable_by(&crate::editors::op_kind(&source));
+        let by_face = usable.contains(PickKind::Face);
+        let Ok((part, count)) = self.mode_part(part.as_deref().unwrap_or_default(), by_face) else {
             return;
         };
-        let (start, replaces) = start_of(form, count);
-        let from_all = !matches!(
-            form.values.get(SELECT_CHOICE).map(|s| s.trim()),
-            Some("curves" | "regions")
-        );
+        // The file the faces count in, as the scene shows the part now.
+        let faces = if by_face {
+            match self.view.pick_scene().and_then(|s| s.faces_sha256(&part)) {
+                Some(sha) => Some(sha.to_owned()),
+                None => return,
+            }
+        } else {
+            None
+        };
+        let (start, replaces) = match (&faces, self.view.pick_scene()) {
+            (Some(sha), Some(scene)) => {
+                start_of_faces(form, sha, |entry| scene.face_named(&part, entry))
+            }
+            (Some(_), None) => return,
+            (None, _) => start_of(form, count),
+        };
+        // A whole part's faces are not all chosen to start with: the faces are added.
+        let from_all = faces.is_none()
+            && !matches!(
+                form.values.get(SELECT_CHOICE).map(|s| s.trim()),
+                Some("curves" | "regions")
+            );
         let op = match &self.ws.selection {
             Selection::Op(id) => id.clone(),
             Selection::NewOp(kind) => {
@@ -292,13 +377,13 @@ impl Shell {
             }
             _ => return,
         };
-        let usable = crate::view3d::filter::usable_by(&crate::editors::op_kind(&source));
         self.geometry_mode = Some(GeometryMode {
             form: key.to_owned(),
             op,
             source,
             part,
             count,
+            faces,
             chosen: start.clone(),
             start,
             current: None,
@@ -328,7 +413,32 @@ impl Shell {
         let Some(form) = self.ws.forms.get_mut(&m.form) else {
             return;
         };
-        if m.from_all && m.chosen.len() == m.count {
+        if let Some(sha) = &m.faces {
+            // The faces with the file they count in, which goes wherever they go; a mesh
+            // part's face is recorded by its first triangle (M2h.11).
+            let Some(scene) = self.view.pick_scene() else {
+                return;
+            };
+            let Some(mut entries) = m
+                .chosen
+                .iter()
+                .map(|&f| scene.face_entry(&m.part, f))
+                .collect::<Option<Vec<usize>>>()
+            else {
+                return;
+            };
+            entries.sort_unstable();
+            let Some(form) = self.ws.forms.get_mut(&m.form) else {
+                return;
+            };
+            form.values
+                .insert(SELECT_CHOICE.to_owned(), "faces".to_owned());
+            form.values.insert(
+                SELECT_FACES.to_owned(),
+                crate::labels::contour_list(&entries),
+            );
+            form.values.insert(FACES_FILE.to_owned(), sha.clone());
+        } else if m.from_all && m.chosen.len() == m.count {
             form.values
                 .insert(SELECT_CHOICE.to_owned(), "all".to_owned());
         } else {
@@ -362,11 +472,22 @@ impl Shell {
             Selection::NewOp(_) => m.form == "new-op",
             _ => false,
         };
+        // The same part as when the mode started: for faces also the same file (a scene
+        // loaded again from another file has other faces behind the same numbers).
         let same = self.ws.forms.get(&m.form).is_some_and(|f| {
             f.source == m.source
                 && self
-                    .mode_part(f.values.get(PART).map_or("", |s| s.trim()))
+                    .mode_part(
+                        f.values.get(PART).map_or("", |s| s.trim()),
+                        m.faces.is_some(),
+                    )
                     .is_ok_and(|(p, n)| p == m.part && n == m.count)
+                && m.faces.as_deref()
+                    == self
+                        .view
+                        .pick_scene()
+                        .and_then(|s| s.faces_sha256(&m.part))
+                        .filter(|_| m.faces.is_some())
         });
         if editing && same {
             let c = m.choosing();
@@ -381,7 +502,8 @@ impl Shell {
     /// the contours chosen; `None` while nothing is chosen.
     fn cut_region_request(&self) -> Option<Value> {
         let m = self.geometry_mode.as_ref()?;
-        if m.chosen.is_empty() {
+        // Faces have no cut region: no operation cuts by them yet (M2h.12).
+        if m.chosen.is_empty() || m.faces.is_some() {
             return None;
         }
         let (mut op, setup, tools) = self.op_as_edited(&m.form)?;
@@ -447,12 +569,19 @@ impl Shell {
         let Some(m) = &mut self.geometry_mode else {
             return;
         };
-        let Some(p @ Picked::Contour { curve, .. }) = picked else {
+        let (Some(p), Some(index)) = (
+            picked,
+            match picked {
+                Some(Picked::Contour { curve, .. }) => Some(*curve),
+                Some(Picked::Face { face, .. }) => Some(*face),
+                _ => None,
+            },
+        ) else {
             return;
         };
         if scene.is_some_and(|s| m.choosing().pickable(s, p)) {
-            m.toggle(*curve);
-            m.current = Some(*curve);
+            m.toggle(index);
+            m.current = Some(index);
         }
     }
 
@@ -480,17 +609,7 @@ impl Shell {
             return;
         };
         let choosing = m.choosing();
-        let allowed = |curve| {
-            scene.is_some_and(|s| {
-                choosing.pickable(
-                    s,
-                    &Picked::Contour {
-                        part: choosing.part.clone(),
-                        curve,
-                    },
-                )
-            })
-        };
+        let allowed = |index| scene.is_some_and(|s| choosing.pickable(s, &choosing.picked(index)));
         if up {
             m.step(false, allowed);
         }
@@ -514,6 +633,7 @@ impl Shell {
             return;
         };
         let (headline, status, empty) = (m.headline(), m.status(), m.chosen.is_empty());
+        let (keys, (one, many)) = (m.keys(), m.nouns());
         let note = m.region_note.clone();
         let (chips, kinds, hint) = (m.chips(), m.kinds, m.click_hint());
         // Along the top, right of the view cube (it stays in view), centred in the room left
@@ -547,7 +667,7 @@ impl Shell {
                             .wrap()
                             .sense(egui::Sense::hover()),
                         )
-                        .on_hover_text(KEYS);
+                        .on_hover_text(keys);
                         theme::hint(ui, &status);
                         // Why no cut region is shaded, or what it leaves uncut (M2d.2).
                         if let Some(n) = &note {
@@ -578,11 +698,11 @@ impl Shell {
                                 .icon(crate::icons::Icon::Verified)
                                 .primary(),
                         )
-                        .on_hover_text(
-                            "Puts the contours chosen into the operation's editor; its Apply \
-                             sends them (runs no command)",
-                        )
-                        .on_disabled_hover_text("Choose at least one contour, or Cancel");
+                        .on_hover_text(format!(
+                            "Puts the {many} chosen into the operation's editor; its Apply \
+                             sends them (runs no command)"
+                        ))
+                        .on_disabled_hover_text(format!("Choose at least one {one}, or Cancel"));
                     done = d.clicked();
                     let c = ui
                         .add(ActionButton::new("Cancel").named(CANCEL))
@@ -638,6 +758,42 @@ fn region_warning(v: &Value) -> Option<String> {
         1 => (*first).to_owned(),
         n => format!("{first} (and {} more)", n - 1),
     })
+}
+
+/// Whether the operation `op` (an editor's source) chooses faces of a solid: its kind reads
+/// faces (`crate::view3d::filter::usable_by`).
+fn reads_faces(op: &Value) -> bool {
+    crate::view3d::filter::usable_by(&crate::editors::op_kind(op)).contains(PickKind::Face)
+}
+
+/// What the mode starts with for a form over a solid whose file is `sha256` and whose faces
+/// the selection's entries name through `named` (an index, or a mesh face's triangle): its
+/// faces when they were chosen in that file; none for *All of the part* (faces are added
+/// to an empty choice), and none for faces chosen in another file, which the choice then
+/// replaces (named): their numbers say nothing in this file.
+fn start_of_faces(
+    form: &Form,
+    sha256: &str,
+    named: impl Fn(usize) -> Option<usize>,
+) -> (Vec<usize>, Option<String>) {
+    let text = |k: &str| form.values.get(k).map_or("", |s| s.trim());
+    if text(SELECT_CHOICE) != "faces" {
+        return (Vec::new(), None);
+    }
+    if text(FACES_FILE) != sha256 {
+        return (
+            Vec::new(),
+            Some("the faces chosen in another file of the part".to_owned()),
+        );
+    }
+    let mut c: Vec<usize> = shown_curves(text(SELECT_FACES))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(named)
+        .collect();
+    c.sort_unstable();
+    c.dedup();
+    (c, None)
 }
 
 /// What the mode starts with for a form over a drawing of `count` contours: its contours,

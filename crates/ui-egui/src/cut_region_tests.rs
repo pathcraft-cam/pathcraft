@@ -248,3 +248,47 @@ fn a_bad_region_does_not_decode() {
 fn unsaved(h: &Harness<'_, Shell>) -> bool {
     h.query_by_label(crate::editors::UNSAVED).is_some()
 }
+
+/// Thread milling (M5.45): an M21 × 1 thread in the drawing's 20 mm circle shades the ring the
+/// thread is cut in, from the hole's wall out to the major diameter, in the cleared area's tint;
+/// the circle is picked as a circle, as a drill's.
+#[test]
+fn a_threads_ring_is_shaded_at_its_circle() {
+    let mut job = nested();
+    let mut mill = job["tools"][0].clone();
+    mill["id"] = json!("tm");
+    mill["tool"]["number"] = json!(2);
+    mill["tool"]["cutter"] = json!({ "kind": "thread_mill", "d": 4.8,
+        "form_angle": 60, "crest_flat": 0.125, "teeth": 1, "neck_d": 3.4, "neck_len": 12 });
+    mill["tool"]["center_cutting"] = json!(false);
+    mill["tool"]["max_ramp_angle"] = json!(30);
+    job["tools"].as_array_mut().unwrap().push(mill);
+    let op = &mut job["setups"][0]["operations"][0];
+    op["tool"] = json!("tm");
+    if let Some(l) = op.get_mut("linking").and_then(Value::as_object_mut) {
+        l.remove("entry");
+    }
+    op["kind"] = json!({ "thread": { "major_d": 21, "pitch": 1 } });
+    op["geometry"]["select"] = json!({ "curves": [1] });
+    op["heights"] = json!({ "bottom": -3 });
+    let mut h = nested_with(&job);
+    let mut s = Script::new(&mut h);
+    s.click(SELECT_GEOMETRY);
+    assert_eq!(
+        s.shell().geometry_mode().unwrap().region_note,
+        None,
+        "{:?}",
+        s.shell().problem_lines()
+    );
+    let r = s.shell().view().cut_region().cloned().unwrap();
+    assert_eq!(r.kind, RegionKind::Cleared);
+    let want = std::f64::consts::PI * (10.5 * 10.5 - 10.0 * 10.0);
+    let a = shaded_area(&r);
+    assert!((a - want).abs() < 0.05 * want, "{a} {want}");
+    // The ring lies around the circle at the middle of the stock (40, 30), at the bottom.
+    assert!(r.triangles.iter().flatten().all(|p| {
+        let (dx, dy) = (p[0] - 40.0, p[1] - 30.0);
+        let d = (dx * dx + dy * dy).sqrt();
+        (9.9..=10.6).contains(&d) && p[2] == -3.0
+    }));
+}

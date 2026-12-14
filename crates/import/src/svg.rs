@@ -157,13 +157,13 @@ impl fmt::Display for SvgReport {
 
 /// x' = a·x + c·y + e, y' = b·x + d·y + f (the SVG matrix order).
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Affine {
-    a: f64,
-    b: f64,
-    c: f64,
-    d: f64,
-    e: f64,
-    f: f64,
+pub(crate) struct Affine {
+    pub(crate) a: f64,
+    pub(crate) b: f64,
+    pub(crate) c: f64,
+    pub(crate) d: f64,
+    pub(crate) e: f64,
+    pub(crate) f: f64,
 }
 
 impl Affine {
@@ -319,7 +319,7 @@ impl<'a> Scan<'a> {
 
 /// One drawing primitive in the element's own coordinates.
 #[derive(Debug, Clone, Copy)]
-enum Seg {
+pub(crate) enum Seg {
     Line(Vec2),
     Cubic(Vec2, Vec2, Vec2),
     Quad(Vec2, Vec2),
@@ -334,10 +334,10 @@ enum Seg {
 }
 
 #[derive(Debug, Clone)]
-struct SubPath {
-    start: Vec2,
-    segs: Vec<Seg>,
-    closed: bool,
+pub(crate) struct SubPath {
+    pub(crate) start: Vec2,
+    pub(crate) segs: Vec<Seg>,
+    pub(crate) closed: bool,
 }
 
 fn syntax(line: usize, message: impl Into<String>) -> SvgError {
@@ -348,7 +348,7 @@ fn syntax(line: usize, message: impl Into<String>) -> SvgError {
 }
 
 /// Parses path data (SVG 1.1 §8.3) into subpaths in the element's coordinates.
-fn parse_path(d: &str, line: usize) -> Result<Vec<SubPath>, SvgError> {
+pub(crate) fn parse_path(d: &str, line: usize) -> Result<Vec<SubPath>, SvgError> {
     let mut sc = Scan::new(d);
     let mut out: Vec<SubPath> = Vec::new();
     let mut cur = Vec2::ZERO;
@@ -649,14 +649,23 @@ fn has_svg_shapes(node: &roxmltree::Node) -> bool {
     })
 }
 
-struct Reader {
-    c: Collector,
+pub(crate) struct Reader {
+    pub(crate) c: Collector,
     /// Kind → (count, first line) of elements ignored with a warning.
     ignored: std::collections::BTreeMap<String, (usize, usize)>,
-    flattened: usize,
+    pub(crate) flattened: usize,
 }
 
 impl Reader {
+    /// A reader whose curves may have at most `max_vertices` vertices in all.
+    pub(crate) fn new(max_vertices: usize) -> Self {
+        Reader {
+            c: Collector::new(max_vertices),
+            ignored: std::collections::BTreeMap::new(),
+            flattened: 0,
+        }
+    }
+
     fn ignore(&mut self, what: &str, line: usize) {
         let e = self.ignored.entry(what.to_owned()).or_insert((0, line));
         e.0 += 1;
@@ -866,7 +875,12 @@ impl Reader {
         Ok(())
     }
 
-    fn subpaths(&mut self, t: &Affine, sps: &[SubPath], line: usize) -> Result<(), SvgError> {
+    pub(crate) fn subpaths(
+        &mut self,
+        t: &Affine,
+        sps: &[SubPath],
+        line: usize,
+    ) -> Result<(), SvgError> {
         for sp in sps {
             self.count(1)?;
             let mut vs = vec![Vertex::line(self.point(t, sp.start, line)?)];
@@ -1190,11 +1204,7 @@ pub fn read(
         f: (vy + vh) * sx,
     };
 
-    let mut r = Reader {
-        c: Collector::new(limits.max_vertices),
-        ignored: std::collections::BTreeMap::new(),
-        flattened: 0,
-    };
+    let mut r = Reader::new(limits.max_vertices);
     // Depth-first in document order, with an explicit stack (no recursion on hostile nesting).
     let mut stack: Vec<(roxmltree::Node, Affine, usize)> = Vec::new();
     let root_t = match root.attribute("transform") {

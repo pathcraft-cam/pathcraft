@@ -1,6 +1,6 @@
 # From a part to a verified program
 
-> **Last reviewed:** 2026-11-23 (written in M5.34)
+> **Last reviewed:** 2026-12-10 (M2g close)
 
 A program comes from a **job**: the machine, the tools, the parts, and one or more **setups**.
 A setup is one clamping of the stock, with the stock's size, the program's zero (the origin you
@@ -33,11 +33,11 @@ selected. The examples are read-only: *Save as…* keeps a copy of your own.
    drop the file onto the window. A DXF, SVG, STEP or 3MF file states its units. An STL does
    not and is read in millimetres; if the part comes out 25.4 times too small, select it in
    the job tree and change *Units in file*.
-2. **Machine.** A new job is for the first machine of the library. Select *Machine* in the job
+2. **Machine.** A new job is for the *Default machine* of *Preferences…* (at first the library's first). Select *Machine* in the job
    tree on the left to choose yours ([Choosing a machine and controller](machines.md)).
 3. **Stock and origin.** Press *Choose the stock and origin*. Under *Stock and material*, give
-   the stock as a *Size* with the part's place in it, or as *Part plus margins*, and choose
-   the *Material*. Under *Origin*, click the corner of the stock where you will touch off, or
+   the stock as a *Size* with the part's place in it, or press *Fit to part* to take the
+   part's box plus the *Fit margin* on every side, and choose the *Material*. Under *Origin*, click the corner of the stock where you will touch off, or
    the middle of its top. Confirm with *Add the properties*.
 4. **Tool.** On the ribbon's *Job* tab, press *Add tool*. Enter the cutter and its lengths, or
    take one with *From your tool library…*, and confirm with *Add the tool*. A fresh
@@ -65,7 +65,8 @@ selected. The examples are read-only: *Save as…* keeps a copy of your own.
     command line reads.
 
 *Undo* and *Redo* on the *Job* tab step through every change of the job. The next step is
-always highlighted on the ribbon and listed as a to-do in the job tree.
+always listed as a to-do in the job tree; its button, *Import part…* on the ribbon or
+*Calculate all* and *Export G-code…* in the program bar, is highlighted.
 
 ## On the command line
 
@@ -271,7 +272,7 @@ pathcraft-cli render job.json -o pocket.png --size 400
 
 Each subcommand is one command of the registry the app uses too: `validate` is `job.validate`,
 `import` is `part.import`, `generate` is `toolpath.generate`, `run` is `job.run`, `verify` is
-`gcode.verify`, `render` is `sim.render_png`. Any other command runs by its id with its
+`gcode.verify`, `render` is `sim.render_png`, `nest` is `job.nest`. Any other command runs by its id with its
 parameters as JSON, for example the tool library's demo tools:
 
 ```sh

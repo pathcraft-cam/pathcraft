@@ -38,10 +38,9 @@
 //!   bin on its row in the job tree, D62), Tools
 //!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
-//!   tooltip), Place (the placement picker, Centre on the stock top and Part zero on the
-//!   origin: the selected part on the selected setup's stock, each one `job.edit`,
-//!   [`crate::placement`]), Arrange (Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in X and
-//!   Y: the part selected in the job tree or the 3D view, each one `part.transform`,
+//!   tooltip), Arrange (Align, which opens the selected part's inspector at *Align with
+//!   stock*, [`crate::align`]; Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in
+//!   X and Y: the part selected in the job tree or the 3D view, each one `part.transform`,
 //!   [`crate::arrange`]), Nest (Nest parts…: the nesting editor of the active setup in the
 //!   inspector, whose *Nest* runs `job.nest`, [`crate::nest`]).
 //!   A part's position and rotation are typed in its inspector, which holds its pose only;
@@ -64,13 +63,14 @@ use serde_json::Value;
 use serde_json::json;
 
 /// The operation kinds the Toolpaths tab adds, as the job format names them.
-pub const OP_KINDS: [(&str, &str); 13] = [
+pub const OP_KINDS: [(&str, &str); 14] = [
     ("facing", "Add facing"),
     ("profile", "Add profile"),
     ("pocket", "Add pocket"),
     ("adaptive", "Add adaptive clearing"),
     ("chamfer", "Add chamfer"),
     ("drill", "Add drill"),
+    ("thread", "Add thread milling"),
     ("engrave", "Add engraving"),
     ("vcarve", "Add V-carving"),
     ("zlevel", "Add Z-level roughing"),
@@ -97,6 +97,9 @@ fn add_group(kind: &str) -> &'static str {
     }
 }
 
+/// The ribbon's *Close job* (Ctrl+W): no job open afterwards, the start screen shows.
+pub const CLOSE_JOB: &str = "Close job";
+
 /// The start of *New job*'s note in its tooltip and description: "For generic-grbl-300x300"
 /// (M2d.3; a line beside the button before).
 pub const NEW_JOB_FOR: &str = "For ";
@@ -117,7 +120,7 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
 pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
     match tab {
         RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools", "Preferences"],
-        RibbonTab::Geometry => vec!["Import", crate::placement::PLACE_GROUP, "Arrange", "Nest"],
+        RibbonTab::Geometry => vec!["Import", "Arrange", "Nest"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
             if OP_KINDS.iter().any(|(k, _)| KINDS_3D.contains(k)) {
@@ -135,6 +138,7 @@ pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
 pub(crate) fn action_icon(label: &str) -> Option<Icon> {
     Some(match label {
         "New job" => Icon::NewJob,
+        CLOSE_JOB => Icon::CloseJob,
         "Open…" => Icon::Open,
         "Save" => Icon::Save,
         "Save as…" => Icon::SaveAs,
@@ -145,8 +149,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
         "Import part…" => Icon::Import,
-        crate::placement::CENTRE_ON_TOP => Icon::Stock,
-        crate::placement::ORIGIN => Icon::Origin,
+        crate::align::ALIGN => Icon::Stock,
         crate::arrange::TURN_X => Icon::TurnX,
         crate::arrange::TURN_Y => Icon::TurnY,
         crate::arrange::TURN_Z => Icon::TurnZ,
@@ -161,6 +164,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add adaptive clearing" => Icon::Adaptive,
         "Add chamfer" => Icon::Chamfer,
         "Add drill" => Icon::Drill,
+        "Add thread milling" => Icon::Thread,
         "Add engraving" => Icon::Engrave,
         "Add V-carving" => Icon::Vcarve,
         "Add Z-level roughing" => Icon::ZLevel,
@@ -180,7 +184,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
 pub fn what(label: &str) -> Option<&'static str> {
     if let Some(w) = crate::arrange::what(label)
         .or_else(|| crate::nest::what(label))
-        .or_else(|| crate::placement::what(label))
+        .or_else(|| (label == crate::align::ALIGN).then_some(crate::align::ALIGN_WHAT))
     {
         return Some(w);
     }
@@ -193,6 +197,10 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Open recent" => "Opens a job or imports a part from the files used last",
         "Save" => "Saves the job to its file",
         "Save as…" => "Saves the job to a file chosen in the file dialog",
+        CLOSE_JOB => {
+            "Closes the job and goes back to the start screen; asks first when it has unsaved \
+             edits"
+        }
         "Undo" => "Takes back the last edit of the job",
         "Redo" => "Makes the last edit taken back again",
         // What a setup is (owner review 2, point 2): a job of one shows none (M2c.10).
@@ -213,7 +221,7 @@ pub fn what(label: &str) -> Option<&'static str> {
         "Import part…" => {
             "Reads a part file chosen in the file dialog (STL, 3MF, STEP, DXF or SVG), in the \
              units the file states (STL in mm), and adds it to the job; a part's units are \
-             changed in its inspector, and the Place group puts it on the stock"
+             changed in its inspector, and Align puts it on the stock"
         }
         "Add facing" => "Opens the editor of a new facing operation: flattens the stock's top",
         "Add profile" => {
@@ -231,6 +239,10 @@ pub fn what(label: &str) -> Option<&'static str> {
              mill or a V-bit"
         }
         "Add drill" => "Opens the editor of a new drill operation: drills the drawing's holes",
+        "Add thread milling" => {
+            "Opens the editor of a new thread milling operation: threads the drawing's holes or \
+             bosses with a thread mill"
+        }
         "Add engraving" => {
             "Opens the editor of a new engraving: follows the drawing's curves with the tool's \
              tip, with a V-bit, an engraver or an end mill"
@@ -534,6 +546,12 @@ impl Shell {
             if ribbon_button_note(ui, "New job", Size::Large, tone, machine, note.as_deref()) {
                 self.new_job();
             }
+            // Beside it (M2i.1): back to the start screen, after the prompt for unsaved edits.
+            theme::ribbon_stack(ui, |ui| {
+                if ribbon_button(ui, CLOSE_JOB, Size::Small, has_job) {
+                    self.close_job();
+                }
+            });
         });
         theme::ribbon_group(ui, "File", |ui| {
             // The native dialogs (M2b.5); a path is never typed (M2c.9).
@@ -615,6 +633,14 @@ impl Shell {
         if self.act(id, params).is_none() {
             return false;
         }
+        self.job_replaced(true);
+        true
+    }
+
+    /// What follows a job opened or started (`open`), or closed: the workspace of the old job
+    /// (its calculations, hidden items, last result, selection and editors) goes, and the shell
+    /// reads the session's job again, or shows none.
+    pub(crate) fn job_replaced(&mut self, open: bool) {
         self.msgs.new_job();
         self.ws.calcs.clear();
         self.ws.fit_pending.clear();
@@ -626,8 +652,11 @@ impl Shell {
         self.ws.selection = Selection::None;
 
         self.ws.forms.clear();
-        self.refresh();
-        true
+        if open {
+            self.refresh();
+        } else {
+            self.refresh_from(None);
+        }
     }
 
     fn geometry_tab(&mut self, ui: &mut Ui) {
@@ -644,9 +673,8 @@ impl Shell {
                 self.import_dialog();
             }
         });
-        // The selected part placed on the stock (M2g.14, `crate::placement`).
-        self.place_group(ui);
-        // The selected part turned, mirrored or laid flat (M2e.6, `crate::arrange`).
+        // The selected part aligned with the stock in its inspector (M2h.9, `crate::align`),
+        // turned, mirrored or laid flat (M2e.6, `crate::arrange`).
         theme::ribbon_group(ui, "Arrange", |ui| {
             use crate::arrange::*;
             let mut clicked = None;
@@ -656,6 +684,13 @@ impl Shell {
                     clicked = Some(label);
                 }
             };
+            // *Align* opens the part's inspector at *Align with stock* (M2h.9).
+            button(
+                ui,
+                crate::align::ALIGN,
+                self.align_why_not().err(),
+                Size::Large,
+            );
             button(
                 ui,
                 LAY_FLAT,

@@ -59,6 +59,10 @@ impl Host for MemHost {
             .ok_or_else(|| format!("{path}: no such file"))
     }
 
+    fn absent(&self, path: &str) -> bool {
+        !self.files.contains_key(path)
+    }
+
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.files.insert(path.to_owned(), bytes.to_vec());
         Ok(())
@@ -92,6 +96,10 @@ impl Host for SharedHost {
             .get(path)
             .cloned()
             .ok_or_else(|| format!("{path}: no such file"))
+    }
+
+    fn absent(&self, path: &str) -> bool {
+        !self.0.borrow().contains_key(path)
     }
 
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -778,6 +786,27 @@ pub fn contour_pos(shell: &Shell, part: &str, curve: usize) -> Option<egui::Pos2
     v.screen_pos([0, 1, 2].map(|k| (f64::from(a[k]) + f64::from(b[k])) / 2.0))
 }
 
+/// Where face `face` of solid `part` is on the 3D view's canvas, as drawn last frame, while an
+/// operation's faces are chosen (M2h.11): the middle of one of its triangles, where a pick
+/// finds that face. `None` when the face is not in front anywhere (turned away, or behind
+/// another part) or no faces are being chosen.
+pub fn solid_face_pos(shell: &mut Shell, part: &str, face: usize) -> Option<egui::Pos2> {
+    let middles: Vec<[f64; 3]> = shell
+        .view()
+        .pick_scene()?
+        .face_triangles(part, face)
+        .map(|[a, b, c]| [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.0))
+        .collect();
+    let want = crate::view3d::pick::Picked::Face {
+        part: part.to_owned(),
+        face,
+    };
+    middles.into_iter().find_map(|m| {
+        let pos = shell.view().screen_pos(m)?;
+        (shell.view_mut().pick_at(pos).as_ref() == Some(&want)).then_some(pos)
+    })
+}
+
 /// Where the offered facet of solid `part` whose outward normal is `normal` (the scene's frame,
 /// snapped) is on the 3D view's canvas, as drawn last frame, while that part is laid flat
 /// (M2e.6, M2g.7): its centroid, when a pick there finds that facet. `None` when no offered
@@ -903,9 +932,9 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
     }
     s.click("Job");
     s.click("Add setup");
-    s.choose_combo("Stock", "Part plus margins");
-    s.choose("Stock part", &part);
-    s.type_into("Margin (mm)", "2");
+    // The part's box grown by 2 mm on every side, first as a box (M2h.7's Fit to part)...
+    s.type_into("Fit margin (mm)", "2");
+    s.click("Fit to part");
     s.choose("Material", "Aluminium");
     s.click("Origin: top front left corner");
     s.click(crate::editors::ADD_PROPERTIES);
@@ -915,6 +944,14 @@ pub fn build_part_setup(s: &mut Script<'_, '_>, part_path: &str) -> Result<(), S
             message(s)
         ));
     }
+    // ...then as the review had it, the format's `from_part`, which follows the part when it
+    // moves: the editor no longer offers it (M2h.7), but a file that has it keeps it.
+    s.h.state_mut().edit(
+        "job.edit",
+        serde_json::json!({ "patch": [{ "op": "replace", "path": "/setups/0/stock/shape",
+            "value": { "from_part": { "part": part, "offset": 2.0 } } }] }),
+    );
+    s.h.run();
     Ok(())
 }
 

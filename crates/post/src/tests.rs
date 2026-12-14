@@ -289,6 +289,95 @@ fn unsupported_content_is_an_error_not_an_omission() {
     assert_eq!(run(&small(), &m, &grbl()).unwrap_err().code, "machine");
 }
 
+/// `kin::ik` solves one part-side rotary joint (M6.4), but no dialect writes a rotary word yet:
+/// a program for a rotary machine whose move needs another angle is still refused, and the
+/// writer's `ik` refuses a solution that turns the joint, never writing its X, Y and Z alone.
+#[test]
+fn a_move_that_turns_a_rotary_joint_is_refused() {
+    let mut m = machine();
+    m.axes.push(pathcraft_job::Axis::Rotary {
+        name: "A".into(),
+        dir: [1.0, 0.0, 0.0],
+        pivot: [150.0, 150.0, -40.0],
+        range: pathcraft_job::RotaryRange::Continuous(pathcraft_job::Continuous::Continuous),
+        max_feed: 7200.0,
+        max_accel: 3600.0,
+        removable: false,
+        body: None,
+    });
+    m.kinematics.part_side = vec!["A".into()];
+    let mut items = head(1);
+    items.push(mv(
+        MoveKind::Rapid,
+        Pose::new(Vec3::new(0.0, 10.0, 0.0), UnitVec3::Y),
+    ));
+    assert_eq!(
+        run(&program(items), &m, &grbl()).unwrap_err().code,
+        "unsupported_axis_mode"
+    );
+
+    let chain = m.chain(Some([150.0, 150.0, -40.0])).unwrap();
+    let d = grbl();
+    let c = MoveCtx {
+        d: &d,
+        m: &m,
+        chain: &chain,
+        ix: 0,
+        iy: 1,
+        iz: 2,
+        k: 1.0,
+        dec: 3,
+        feed_dec: 1,
+        safe_z: 5.0,
+    };
+    let prev = Joints(vec![0.0; 4]);
+    // The same angle: written as before.
+    assert!(c.ik(at(1.0, 2.0, 3.0), &prev, &[]).is_ok());
+    // A quarter turn, and a whole turn by hint: refused.
+    let tilted = Pose::new(Vec3::new(0.0, 10.0, 0.0), UnitVec3::Y);
+    let turn = 2.0 * pathcraft_geom::m::PI;
+    for (to, hints) in [(tilted, vec![]), (at(1.0, 2.0, 3.0), vec![(3, turn)])] {
+        let e = c.ik(to, &prev, &hints).unwrap_err();
+        assert_eq!(e.code, "unsupported_axis_mode");
+        assert!(e.message.contains("turns a rotary joint"), "{}", e.message);
+    }
+    // An axis no angle reaches.
+    let e = c
+        .ik(Pose::new(Vec3::ZERO, UnitVec3::X), &prev, &[])
+        .unwrap_err();
+    assert_eq!(e.code, "unsupported_axis_mode");
+}
+
+/// `ir::validate` accepts Indexed blocks (M6.5), but no dialect writes a rotation yet: the post
+/// still refuses the reorientation, with the machine's rotary joints known to the IR check.
+#[test]
+fn an_indexed_block_is_refused_at_its_reorientation() {
+    let mut items = head(1);
+    items.push(Item::Reorient {
+        axis: UnitVec3::Y,
+        hint: vec![],
+        to: Vec3::new(0.0, 30.0, 0.0),
+    });
+    let mut p = program(items);
+    p.blocks[0].axis_mode = AxisMode::Indexed;
+    assert_eq!(
+        run(&p, &machine(), &grbl()).unwrap_err().code,
+        "unsupported_axis_mode"
+    );
+    // A hint for a joint the machine lacks is not valid IR.
+    p.blocks[0].items.pop();
+    p.blocks[0].items.push(Item::Move(Move {
+        kind: MoveKind::Rapid,
+        shape: Shape::Line,
+        to: at(0.0, 0.0, 5.0),
+        hint: vec![pathcraft_ir::JointHint {
+            joint: "A".into(),
+            deg: 90.0,
+        }],
+    }));
+    assert_eq!(run(&p, &machine(), &grbl()).unwrap_err().code, "invalid_ir");
+}
+
 #[test]
 fn split_files_give_one_file_per_tool() {
     let mut items = head(1);

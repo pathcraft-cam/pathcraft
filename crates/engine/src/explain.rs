@@ -340,6 +340,17 @@ pub const EXPLANATIONS: &[Explanation] = &[
          records it; otherwise restore the original file.",
     ),
     e(
+        "selection_stale",
+        "The faces were chosen in another file",
+        "The operation's faces were chosen in the part file as it was then. A face is known only \
+         by its number in that file, and the part now reads another file, where the same numbers \
+         may be other faces. So nothing is cut from them.",
+        "In the operation's editor, choose its faces again with Select geometry before you \
+         apply, or set its Selection to All of the part. In a job file, set the operation's \
+         select to all, or to the faces of the new file with that file's sha256 as \
+         faces_sha256.",
+    ),
+    e(
         "bounding_box",
         "Part size",
         "What the import read: how many triangles or curves the part has, and its size in mm.",
@@ -474,6 +485,39 @@ pub const EXPLANATIONS: &[Explanation] = &[
          tool needs around each and clear of clamps, keep-outs and flaws. Nothing was changed.",
         "Use a larger stock, fewer copies, more allowed turns or a smaller gap, or try a larger \
          search budget or another seed.",
+    ),
+    e(
+        "font_missing",
+        "Font not found",
+        "Engraved text names a font by its file stem, and PathCraft found no such font: no font \
+         directory is set (PATHCRAFT_FONTS_DIR), or it holds neither `<stem>.svg` nor \
+         `<stem>.jhf`. PathCraft ships no fonts, so there is nothing to fall back to.",
+        "Set PATHCRAFT_FONTS_DIR to the directory of your single-line fonts and check that the \
+         text's `font` is a file's name there without its extension.",
+    ),
+    e(
+        "font_invalid",
+        "Font does not read",
+        "The font file of engraved text is not a single-line font PathCraft reads (an SVG 1.1 \
+         font or a Hershey `.jhf` font), or the stem has both an `.svg` and a `.jhf` file, so \
+         which one is meant is unclear.",
+        "Check the file the message names, or keep one file of the stem.",
+    ),
+    e(
+        "glyph_missing",
+        "Font has no letter for a character",
+        "The engraved text holds characters its font has no glyph for, or whose glyph draws no \
+         stroke (only points or moves), named in the message. Nothing is engraved rather than a \
+         text with letters missing.",
+        "Remove or replace those characters, or choose a font that draws them.",
+    ),
+    e(
+        "text_off_stock",
+        "Text runs off the stock",
+        "Part of the engraved text lies outside the stock's outline, so those letters are cut in \
+         the air or not at all. The message gives the text's extent and the stock's.",
+        "Move the text (`at`), make it smaller (`size`, `spacing`), shorten it, or change its \
+         alignment so the whole line lies on the stock.",
     ),
     e(
         "verification_failed",
@@ -643,6 +687,21 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Select only the holes to drill, or widen 'Hole diameters'.",
     ),
     e(
+        "not_threaded",
+        "Curves not threaded",
+        "Some selected curves are not threaded: they are not circles, or their diameter is \
+         outside the operation's diameter range.",
+        "Select only the holes or bosses to thread, or widen the diameter range.",
+    ),
+    e(
+        "thread_profile",
+        "The thread's profile",
+        "The thread's minor and pitch diameters from the ISO 68-1 basic profile of its major \
+         diameter and pitch, the circle the tool's centre runs on at full depth and the helix's \
+         lead angle, for checking against a drawing.",
+        "Nothing to do; compare the diameters with the drawing's thread.",
+    ),
+    e(
         "hole_smaller_than_tool",
         "Hole smaller than the tool",
         "A drawn hole is smaller than the tool that drills it, so it comes out larger than \
@@ -755,6 +814,18 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Nothing to do.",
     ),
     e(
+        "deeper_than_flutes",
+        "Walls deeper than the flutes",
+        "The operation cuts deeper than the tool's flutes reach, so the shank runs below the \
+         top of the material. In Z-level roughing a shank as wide as the cut clears walls that \
+         slope away above each level, but rubs a wall that stands vertical above a level (a \
+         warning); a shank narrower than the cut, a reduced neck, may pass where the flutes cut \
+         (an info). The verifier checks whether the shank touches the walls or the stock. A 2D \
+         operation's walls are vertical, so there a shank as wide as the cut is refused.",
+        "Nothing to correct if the verifier passes. Otherwise use a tool with longer flutes or a \
+         reduced neck, or cut less deep.",
+    ),
+    e(
         "bevels_meet",
         "Bevels cut a wall's top away",
         "A wall between bevelled edges (a rib, a thin wall between two pockets, a sharp corner) \
@@ -777,6 +848,29 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "A laser fill of the whole drawing fills its closed regions; the drawing's open curves \
          enclose nothing and are not filled. The count and the first curve are given.",
         "Burn the open curves with a `laser_line` operation, or close them in the drawing.",
+    ),
+    e(
+        "focus_slope",
+        "Surface too steep for the Z axis at the beam feed",
+        "A laser line projected onto a part keeps its focus on the part's surface, but there \
+         the surface rises or falls faster than the machine's Z axis can follow while the head \
+         moves at the burn feed. The beam feed is never lowered (with dynamic power a lower \
+         feed burns more), so the focus is held above the surface there, never below it where the surface is \
+         sampled (every half spot along the curve). The \
+         message gives the first place, the count, the most lift, the steepest slope and the \
+         fastest feed that would follow it. As an info: the machine's Z feed is not known.",
+        "Lower the burn feed to the one the message gives (and the power with it, for the same \
+         burn), or accept the line out of focus there; a focus error beyond the tolerance is \
+         reported separately.",
+    ),
+    e(
+        "focus_error",
+        "Line burnt out of focus",
+        "The focus of a laser line projected onto a part lies further from the part's surface \
+         than the operation's focus tolerance: on a slope the Z axis cannot follow, or on a step \
+         or ridge of the surface. The message gives the first place, the count and the most.",
+        "Lower the burn feed where the slope is the cause, raise `onto.focus_tolerance` if the \
+         laser's depth of focus allows it, or leave that stretch out of the drawing.",
     ),
     e(
         "crossing_curves",
@@ -1070,8 +1164,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "arc_tolerance",
         "Controller arc tolerance too coarse",
         "The controller cuts arcs as short straight lines that may stray from the arc by its arc \
-         tolerance, and the machine states one above the 0.01 mm gouge limit: a wall could be cut \
-         into.",
+         tolerance, and the machine states none or one above the 0.01 mm gouge limit: a wall could \
+         be cut into.",
         "Set the controller's arc tolerance and the machine's `controller.arc_tolerance_mm` to \
          0.01 mm or less.",
     ),

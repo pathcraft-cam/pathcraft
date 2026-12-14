@@ -479,6 +479,119 @@ impl Command for Open {
     }
 }
 
+pub struct Close;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CloseParams {
+    /// True: close the job even if it has unsaved edits. Default: false.
+    #[serde(default)]
+    pub discard: bool,
+}
+
+/// What `job.close` closed.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Closed {
+    /// Whether a job was open (false: nothing to close, and nothing changed).
+    pub closed: bool,
+    /// The file of the job that was closed; absent for a job never saved, or when none was
+    /// open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+impl Command for Close {
+    const ID: &'static str = "job.close";
+    type Params = CloseParams;
+    type Output = Closed;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Close the job open in the session, so that no job is open.".into(),
+            body: "Call it when you are done with a job and want none open, for instance \
+                   before a run without `session: true` that must not see it. The job and its \
+                   history leave the session; its file stays as it is. Afterwards `job.get` \
+                   fails with `no_open_job` until `job.open` or `job.new`. Closing when no job \
+                   is open changes nothing and returns `closed: false`.\n\n\
+                   Errors: `unsaved_changes` when the open job has unsaved edits: save them \
+                   with `job.save`, or pass `discard: true` to drop them (a warning then says \
+                   they were dropped)."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "Close a saved job".into(),
+                    before: vec![
+                        open_call(),
+                        Call {
+                            command: "job.save".into(),
+                            params: json!({ "path": "block.pcjob.json" }),
+                        },
+                    ],
+                    params: json!({}),
+                    expect: Expect::Ok(Some(json!({ "closed": true, "path": "block.pcjob.json" }))),
+                },
+                Example {
+                    title: "No job is open".into(),
+                    before: vec![],
+                    params: json!({}),
+                    expect: Expect::Ok(Some(json!({ "closed": false }))),
+                },
+                Example {
+                    title: "Unsaved edits are not discarded silently".into(),
+                    before: vec![
+                        open_call(),
+                        Call {
+                            command: "op.update".into(),
+                            params: json!({ "id": "op-1", "changes": { "feeds": { "cut": 900 } } }),
+                        },
+                    ],
+                    params: json!({}),
+                    expect: Expect::Error(code::UNSAVED_CHANGES.into()),
+                },
+                Example {
+                    title: "Drop the unsaved edits".into(),
+                    before: vec![
+                        open_call(),
+                        Call {
+                            command: "op.update".into(),
+                            params: json!({ "id": "op-1", "changes": { "feeds": { "cut": 900 } } }),
+                        },
+                    ],
+                    params: json!({ "discard": true }),
+                    expect: Expect::Ok(Some(json!({ "closed": true }))),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: CloseParams) -> Result<Output<Closed>, CommandError> {
+        guard_unsaved(ctx, p.discard)?;
+        let mut diagnostics = Vec::new();
+        let Some(d) = ctx.session.job.take() else {
+            return Ok(Output::new(Closed {
+                closed: false,
+                path: None,
+            }));
+        };
+        if d.modified() {
+            diagnostics.push(Diagnostic::new(
+                Severity::Warning,
+                code::UNSAVED_CHANGES,
+                "the unsaved edits of the closed job were discarded",
+                None,
+            ));
+        }
+        Ok(Output {
+            value: Closed {
+                closed: true,
+                path: d.path.clone(),
+            },
+            diagnostics,
+        })
+    }
+}
+
 pub struct Get;
 
 #[derive(Debug, Deserialize, JsonSchema)]

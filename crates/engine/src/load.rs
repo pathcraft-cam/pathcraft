@@ -6,6 +6,7 @@ use crate::Diagnostic;
 use crate::Location;
 use crate::Severity;
 use crate::code;
+use crate::faces::Faces;
 use crate::sha256;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Polyline;
@@ -181,13 +182,40 @@ pub(crate) fn load_part(
     part: &Part,
     strict: bool,
 ) -> Result<(PartGeom, Vec<Diagnostic>), CommandError> {
+    load_part_with_faces(ctx, loaded, index, part, strict).map(|p| (p.geom, p.diagnostics))
+}
+
+/// A part as [`load_part_with_faces`] read it.
+pub(crate) struct LoadedPart {
+    pub geom: PartGeom,
+    /// The faces of a solid (`crate::faces`): a STEP part's B-rep faces; none for a mesh or a
+    /// drawing.
+    pub faces: Arc<Faces>,
+    /// The SHA-256 of the file as just read: the file the faces' indices count in.
+    pub sha256: String,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// [`load_part`], with the part's faces and the hash of the file read.
+pub(crate) fn load_part_with_faces(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    index: usize,
+    part: &Part,
+    strict: bool,
+) -> Result<LoadedPart, CommandError> {
     // A plug's drawing is derived from its pocket's design (`crate::inlay`), never read.
     if let Some(g) = loaded
         .inlays
         .as_ref()
         .and_then(|i| i.drawings.get(&part.id))
     {
-        return Ok((g.clone(), Vec::new()));
+        return Ok(LoadedPart {
+            geom: g.clone(),
+            faces: Arc::new(Faces::default()),
+            sha256: part.source.sha256.clone(),
+            diagnostics: Vec::new(),
+        });
     }
     let path = sibling(loaded.path.as_deref(), &part.source.path);
     let at = format!("/parts/{index}/source");
@@ -212,15 +240,22 @@ pub(crate) fn load_part(
     }
     // A part already imported from the same bytes the same way is not imported again (M2e.11).
     let key = crate::parts_cache::Key::of(&path, &hash, part);
-    if let Some((geom, d)) = ctx.session.part_cache.get(&key) {
+    if let Some((geom, faces, d)) = ctx.session.part_cache.get(&key) {
         diags.extend(d);
-        return Ok((geom, diags));
+        return Ok(LoadedPart {
+            geom,
+            faces,
+            sha256: hash,
+            diagnostics: diags,
+        });
     }
     let own = diags.len();
-    let imported = match part.source.format {
+    let mut faces = Faces::default();
+    let imported: Result<(PartGeom, Vec<Diagnostic>), CommandError> = match part.source.format {
         PartFormat::Stl => {
             let (mesh, d) = import_stl(&path, &bytes, part.units_in_file)?;
             diags.extend(d);
+            faces = crate::faces::mesh_faces(&mesh);
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
         PartFormat::Dxf | PartFormat::Svg => {
@@ -235,22 +270,32 @@ pub(crate) fn load_part(
         }
         PartFormat::Step => {
             let units = UnitsIn::Given(part.units_in_file);
-            let (mesh, d, _) = import_step(&path, &bytes, units, &ctx.cancel)
+            let (mesh, d, _, runs) = import_step_with_faces(&path, &bytes, units, &ctx.cancel)
                 .map_err(|e| unsupported_here(e, loaded.locate(&format!("{at}/format"))))?;
             diags.extend(d);
+            faces = Faces::from_runs(&runs, mesh.triangle_count()).map_err(|m| {
+                CommandError::new(code::IMPORT_FAILED, format!("{path}: {m}"))
+                    .at(loaded.locate(&format!("{at}/path")))
+            })?;
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
         PartFormat::ThreeMf => {
             let (mesh, d, _) = import_3mf(&path, &bytes, UnitsIn::Given(part.units_in_file))?;
             diags.extend(d);
+            faces = crate::faces::mesh_faces(&mesh);
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
     };
-    if let Ok((geom, d)) = &imported {
-        let own = d.get(own..).unwrap_or_default();
-        ctx.session.part_cache.insert(key, geom, own);
-    }
-    imported
+    let (geom, diagnostics) = imported?;
+    let faces = Arc::new(faces);
+    let kept = diagnostics.get(own..).unwrap_or_default();
+    ctx.session.part_cache.insert(key, &geom, &faces, kept);
+    Ok(LoadedPart {
+        geom,
+        faces,
+        sha256: hash,
+        diagnostics,
+    })
 }
 
 /// A part as imported, in the job frame: a solid, or the curves of a 2D drawing lying in the
@@ -525,13 +570,27 @@ fn unsupported_here(e: CommandError, at: Location) -> CommandError {
 
 /// Reads a STEP file's solid as a validated mesh (architecture §3, "STEP import"); the report
 /// becomes the bounding-box diagnostic plus import warnings.
-#[cfg(feature = "step")]
 pub(crate) fn import_step(
     path: &str,
     bytes: &[u8],
     units: UnitsIn,
     cancel: &crate::Cancel,
 ) -> Result<(Mesh, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
+    import_step_with_faces(path, bytes, units, cancel).map(|(m, d, u, _)| (m, d, u))
+}
+
+/// A STEP import with the runs of its faces.
+type StepImport = (Mesh, Vec<Diagnostic>, pathcraft_job::Units, Vec<usize>);
+
+/// [`import_step`], with how many of the mesh's triangles each B-rep face gave, in the faces'
+/// order (`pathcraft_import::step::StepReport::face_triangles`).
+#[cfg(feature = "step")]
+pub(crate) fn import_step_with_faces(
+    path: &str,
+    bytes: &[u8],
+    units: UnitsIn,
+    cancel: &crate::Cancel,
+) -> Result<StepImport, CommandError> {
     use pathcraft_import::step;
     let at_line = |line: Option<usize>| Location::File {
         path: path.to_owned(),
@@ -568,7 +627,7 @@ pub(crate) fn import_step(
             Some(at_line(w.line)),
         ));
     }
-    Ok((mesh, diags, read))
+    Ok((mesh, diags, read, report.face_triangles))
 }
 
 /// The tessellation tolerance (mm) of a part read from `format`, when it is a tessellation of a
@@ -584,12 +643,12 @@ pub(crate) fn tessellation_tolerance(format: PartFormat) -> Option<f64> {
 
 /// This build reads no STEP (`pathcraft-engine` built without its default `step` feature).
 #[cfg(not(feature = "step"))]
-pub(crate) fn import_step(
+pub(crate) fn import_step_with_faces(
     path: &str,
     _bytes: &[u8],
     _units: UnitsIn,
     _cancel: &crate::Cancel,
-) -> Result<(Mesh, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
+) -> Result<StepImport, CommandError> {
     Err(CommandError::new(
         code::UNSUPPORTED,
         format!(

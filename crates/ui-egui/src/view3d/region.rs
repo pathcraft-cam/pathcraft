@@ -19,10 +19,11 @@ use serde_json::Value;
 /// Triangles of a drilled hole's disc.
 pub const DISC_SEGMENTS: usize = 24;
 
-/// How the area is tinted: a pocket's and drilling's cleared area, or a profile's band.
+/// How the area is tinted: a pocket's and drilling's cleared area and thread milling's rings,
+/// or a profile's band.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegionKind {
-    /// A pocket's cleared area or drilling's holes.
+    /// A pocket's cleared area, drilling's holes or thread milling's rings.
     Cleared,
     /// The band a profile sweeps on its side.
     Band,
@@ -81,7 +82,7 @@ impl CutRegion {
         }
         let kind = match v["kind"].as_str() {
             Some("profile") => RegionKind::Band,
-            Some("pocket" | "adaptive" | "drill") => RegionKind::Cleared,
+            Some("pocket" | "adaptive" | "drill" | "thread") => RegionKind::Cleared,
             other => return Err(format!("no area of the kind {other:?}")),
         };
         let at = |p: Vec2| [p.x, p.y, z];

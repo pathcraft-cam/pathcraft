@@ -577,7 +577,15 @@ pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
 pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
     let d = input.dialect;
     let m = input.machine;
-    pathcraft_ir::validate(input.program, input.start).map_err(|errs| {
+    let rotary: Vec<&str> = m
+        .axes
+        .iter()
+        .filter_map(|a| match a {
+            pathcraft_job::Axis::Rotary { name, .. } => Some(name.as_str()),
+            pathcraft_job::Axis::Linear { .. } => None,
+        })
+        .collect();
+    pathcraft_ir::validate_with_joints(input.program, input.start, &rotary).map_err(|errs| {
         let e = errs.into_iter().next();
         PostError {
             code: e.as_ref().map_or(code::INVALID_IR, |e| e.code),
@@ -897,13 +905,30 @@ struct MoveCtx<'a> {
 impl MoveCtx<'_> {
     /// Joint values for a pose (inverse kinematics; the envelope is checked).
     fn ik(&self, to: Pose, prev: &Joints, hints: &[(usize, f64)]) -> Result<Joints, PostError> {
-        pathcraft_kin::ik(self.chain, to, prev, hints).map_err(|e| match e {
+        let next = pathcraft_kin::ik(self.chain, to, prev, hints).map_err(|e| match e {
             pathcraft_kin::KinError::OutOfRange { .. } => err(code::ENVELOPE, e.to_string()),
-            pathcraft_kin::KinError::NeedsRotaryMotion => {
+            pathcraft_kin::KinError::NeedsRotaryMotion
+            | pathcraft_kin::KinError::Unreachable
+            | pathcraft_kin::KinError::BadHint { .. } => {
                 err(code::UNSUPPORTED_AXIS_MODE, e.to_string())
             }
             _ => err(code::INVALID_IR, e.to_string()),
-        })
+        })?;
+        // No dialect writes a rotary word yet (M6 brings the rotary output): a move that turns a
+        // rotary joint is refused, never written as its linear words alone.
+        let turns = self
+            .chain
+            .joints()
+            .iter()
+            .enumerate()
+            .any(|(i, j)| j.is_rotary() && next.0.get(i).copied() != prev.0.get(i).copied());
+        if turns {
+            return Err(err(
+                code::UNSUPPORTED_AXIS_MODE,
+                "the move turns a rotary joint, and rotary output is not written yet (M6)",
+            ));
+        }
+        Ok(next)
     }
 
     /// X, Y and Z of joint values.
