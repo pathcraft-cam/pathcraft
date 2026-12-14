@@ -26,6 +26,8 @@ pub mod rotary;
 pub mod schema;
 mod validate;
 
+pub use validate::MAX_JOB_LIBRARIES;
+pub use validate::MAX_NAME_CHARS;
 pub use validate::MAX_SELECTED_FACES;
 pub use validate::OpAt;
 
