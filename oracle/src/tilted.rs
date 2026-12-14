@@ -90,6 +90,21 @@ pub(crate) fn bisect(
     acc: f64,
     inside: &dyn Fn(f64) -> bool,
 ) -> f64 {
+    bracket(out, inn, scale, acc, inside).0
+}
+
+/// [`bisect`]'s last bracket, `(outer, inner)`: `inside` fails at the outer end and holds at the
+/// inner one. A search after it runs between the inner ends, where what it searches is
+/// defined: at an outer end the cutter just misses the ray, and a golden search that ties on a
+/// flat stretch (it keeps the left part) would run into that end and miss the stretch (review
+/// of #601).
+pub(crate) fn bracket(
+    out: f64,
+    inn: f64,
+    scale: f64,
+    acc: f64,
+    inside: &dyn Fn(f64) -> bool,
+) -> (f64, f64) {
     let (mut o, mut n) = (out, inn);
     for _ in 0..STEPS {
         if (n - o).abs() * scale < acc {
@@ -102,7 +117,7 @@ pub(crate) fn bisect(
             o = m;
         }
     }
-    o
+    (o, n)
 }
 
 /// The interval of `s` on `ray` where the cutter with its tip at `p` and axis `u` holds the
@@ -249,15 +264,15 @@ fn along_axis(
     if rad(tm) > r {
         return None;
     }
-    let tl = if rad(0.0) <= r {
-        0.0
+    let (tl, tli) = if rad(0.0) <= r {
+        (0.0, 0.0)
     } else {
-        bisect(0.0, tm, len, acc, &|t| rad(t) <= r)
+        bracket(0.0, tm, len, acc, &|t| rad(t) <= r)
     };
-    let tr = if rad(1.0) <= r {
-        1.0
+    let (tr, tri) = if rad(1.0) <= r {
+        (1.0, 1.0)
     } else {
-        bisect(1.0, tm, len, acc, &|t| rad(t) <= r)
+        bracket(1.0, tm, len, acc, &|t| rad(t) <= r)
     };
     // The cutter's near end along the ray: s with sign·s = (p − o)·u + lowest, i.e.
     // s = sign·((p − o)·u + lowest); with sign −1 the far end of the ray's extent is the start.
@@ -265,8 +280,13 @@ fn along_axis(
         Some(h) => (tip(t) - ray.o).dot(u) + h,
         None => f64::INFINITY,
     };
-    let tn = golden(tl, tr, len, acc, &near);
-    let n = near(tl).min(near(tr)).min(near(tn)).min(near(tm));
+    let tn = golden(tli, tri, len, acc, &near);
+    let n = near(tl)
+        .min(near(tr))
+        .min(near(tli))
+        .min(near(tri))
+        .min(near(tn))
+        .min(near(tm));
     if !n.is_finite() {
         return None;
     }
@@ -333,15 +353,15 @@ fn across_axis(
     if g(tm) < 0.0 {
         return None;
     }
-    let tl = if g(t0) >= 0.0 {
-        t0
+    let (tl, tli) = if g(t0) >= 0.0 {
+        (t0, t0)
     } else {
-        bisect(t0, tm, len, acc, &|t| g(t) >= 0.0)
+        bracket(t0, tm, len, acc, &|t| g(t) >= 0.0)
     };
-    let tr = if g(t1) >= 0.0 {
-        t1
+    let (tr, tri) = if g(t1) >= 0.0 {
+        (t1, t1)
     } else {
-        bisect(t1, tm, len, acc, &|t| g(t) >= 0.0)
+        bracket(t1, tm, len, acc, &|t| g(t) >= 0.0)
     };
     let half = |t: f64| {
         let (st, dt) = (sec(t), near(t).1);
@@ -359,10 +379,18 @@ fn across_axis(
         let v = near(t).0 + half(t);
         if v.is_nan() { f64::NEG_INFINITY } else { v }
     };
-    let tlo = golden(tl, tr, len, acc, &lo);
-    let thi = golden(tl, tr, len, acc, &|t| -hi(t));
-    let l = lo(tl).min(lo(tr)).min(lo(tlo)).min(lo(tm)).max(ray.lo);
-    let r = hi(tl).max(hi(tr)).max(hi(thi)).max(hi(tm)).min(ray.hi);
+    let tlo = golden(tli, tri, len, acc, &lo);
+    let thi = golden(tli, tri, len, acc, &|t| -hi(t));
+    let l = [tl, tr, tli, tri, tlo, tm]
+        .into_iter()
+        .map(lo)
+        .fold(f64::INFINITY, f64::min)
+        .max(ray.lo);
+    let r = [tl, tr, tli, tri, thi, tm]
+        .into_iter()
+        .map(hi)
+        .fold(f64::NEG_INFINITY, f64::max)
+        .min(ray.hi);
     (l <= r && l.is_finite() && r.is_finite()).then_some((l, r))
 }
 
@@ -430,24 +458,30 @@ fn chord_general(
     } else {
         tm
     };
-    let tl = if mt0 <= 0.0 {
-        t0
+    let (tl, tli) = if mt0 <= 0.0 {
+        (t0, t0)
     } else {
-        bisect(t0, tm, len, acc, &|t| m(t) <= 0.0)
+        bracket(t0, tm, len, acc, &|t| m(t) <= 0.0)
     };
-    let tr = if mt1 <= 0.0 {
-        t1
+    let (tr, tri) = if mt1 <= 0.0 {
+        (t1, t1)
     } else {
-        bisect(t1, tm, len, acc, &|t| m(t) <= 0.0)
+        bracket(t1, tm, len, acc, &|t| m(t) <= 0.0)
     };
-    // The entry is convex and the exit concave over [tl, tr]; a bracket end just outside the
-    // stretch has no interval and does not count.
+    // The entry is convex and the exit concave over the stretch, searched between its inner
+    // ends (`bracket`); an outer end just outside it has no interval and does not count.
     let lo = |t: f64| at_tip(c, u, tip(t), ray, acc).1.map_or(ray.hi, |i| i.0);
     let hi = |t: f64| at_tip(c, u, tip(t), ray, acc).1.map_or(ray.lo, |i| i.1);
-    let tlo = golden(tl, tr, len, acc, &lo);
-    let thi = golden(tl, tr, len, acc, &|t| -hi(t));
-    let s_lo = lo(tl).min(lo(tr)).min(lo(tlo)).min(lo(tm));
-    let s_hi = hi(tl).max(hi(tr)).max(hi(thi)).max(hi(tm));
+    let tlo = golden(tli, tri, len, acc, &lo);
+    let thi = golden(tli, tri, len, acc, &|t| -hi(t));
+    let s_lo = [tl, tr, tli, tri, tlo, tm]
+        .into_iter()
+        .map(lo)
+        .fold(f64::INFINITY, f64::min);
+    let s_hi = [tl, tr, tli, tri, thi, tm]
+        .into_iter()
+        .map(hi)
+        .fold(f64::NEG_INFINITY, f64::max);
     (s_lo <= s_hi && s_lo.is_finite() && s_hi.is_finite()).then_some((s_lo, s_hi))
 }
 

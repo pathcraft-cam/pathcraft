@@ -392,6 +392,37 @@ fn an_oblique_axis_removes_the_closed_form() {
     }
 }
 
+/// A nearly +Z axis end to end (review of #601, N6): a slot cut with the axis tilted 1e-9 rad,
+/// past `ALIGNED`, takes the general sweep, and removes what the +Z path removes for the same
+/// slot at exactly +Z, in every ray family within a thousandth.
+#[test]
+fn a_nearly_plus_z_axis_matches_the_plus_z_path() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let c = flat(3.0, 20.0);
+    let a = v(-5.0, 0.0, 7.0);
+    let b = v(45.0, 0.0, 7.0);
+    let mut exact = model(bar, 3.0);
+    let full = volumes(&exact);
+    exact.cut(&c, &seg(a, b, UnitVec3::Z), 0.0).expect("a cut");
+    let mut tilted = model(bar, 3.0);
+    let t = 1e-9;
+    let u = UnitVec3::new(v(pathcraft_geom::m::sin(t), 0.0, pathcraft_geom::m::cos(t)))
+        .expect("a direction");
+    tilted.cut(&c, &seg(a, b, u), 0.0).expect("a cut");
+    let (ve, vt) = (volumes(&exact), volumes(&tilted));
+    for n in 0..3 {
+        let (re, rt) = (full[n] - ve[n], full[n] - vt[n]);
+        assert!(re > 0.0, "family {n}: the slot removes material");
+        assert!(
+            (re - rt).abs() <= 1e-3 * re,
+            "family {n}: +Z {re}, tilted {rt}"
+        );
+    }
+}
+
 /// Rapid contact over the box a move spans in machine coordinates: at +Y with the machine's
 /// axes as the workpiece's, a rapid 2 mm off the face y = 10 is clear and one 0.5 mm into it
 /// touches, 0.5 mm deep; a turned frame turns the box.
