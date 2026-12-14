@@ -219,6 +219,9 @@ pub const ACTIONS: &[Action] = &[
     ),
     // The 3D view's empty states (M2b.10): the same as the ribbon's Import part….
     act(crate::empty_state::IMPORT, &["part.import", "job.edit"]),
+    // The recovery prompt after a crash (M2i.10): the autosaved job opens, unsaved, for its
+    // file.
+    act(crate::autosave::RECOVER, &["job.open"]),
 ];
 
 /// Buttons whose label ends in data, by the prefix of their label: the rows of the start
@@ -493,6 +496,10 @@ pub const LOCAL: &[&str] = &[
     crate::prefs::CLEAR_JOBS,
     crate::prefs::CHOOSE_PARTS,
     crate::prefs::CLEAR_PARTS,
+    // The recovery prompt (M2i.10): *Discard* removes the autosave file, *Later* keeps it;
+    // neither runs a command.
+    crate::autosave::DISCARD,
+    crate::autosave::LATER,
 ];
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form

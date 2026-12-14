@@ -2107,7 +2107,16 @@ starts with, which is then the job's own value; how a job becomes G-code is the 
 machine definition's alone, so one job file gives the same program on every computer. A job with
 unsaved edits is replaced (New, Open, a drop, *Close job* (`job.close`, back to the start screen),
 closing the window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
-*Cancel* (`basics.rs`). The start screen's examples are the built-in ones, or the jobs of
+*Cancel* (`basics.rs`). **Autosave** (`autosave.rs`; the app's `autosave.rs`): while the job has
+unsaved edits it is written at the Preferences' interval, off the UI thread and atomically, to
+`autosave/<slot>.json` (`pathcraft.autosave/1`: the job, its file's path, when) in the configuration
+directory, never over the job's file, and removed once nothing is unsaved or the app closes; each
+running app holds a lock on its slot, so only files of an app that is gone are offered at the next
+start (*Recover*, opened unsaved for its file by `job.open` with `job` and `path`; *Discard*;
+*Later*); one that cannot be recovered (over 16 MiB and 8 KiB, the job format's cap and room for
+the rest, not JSON, not an autosave, a job that does not open) is a start-up notice and is renamed
+`<name>.bad-<time>`, never deleted unread nor offered again.
+The start screen's examples are the built-in ones, or the jobs of
 `$PATHCRAFT_EXAMPLES` (§9, "Where the data comes from"); a built-in example is saved only with
 *Save as…*. Wayland drops are open
 (roadmap, "Open"). Tests: `file_tests.rs` with the harness's `FakeDialog` and `MemSettings`.
