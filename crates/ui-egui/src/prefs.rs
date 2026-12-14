@@ -52,13 +52,18 @@ use serde_json::Value;
 use serde_json::json;
 use std::path::Path;
 
+pub mod new_op;
+use new_op::OpDefaults;
+use new_op::OpDraft;
+
 /// The settings name of the preferences.
 pub const PREFS_NAME: &str = "prefs.json";
 
 /// The schema id of the preferences (`{"schema", "tooltips", "hints", "units", "new_job":
-/// {"machine", "material"}, "folders": {"jobs", "parts"}}`, every key but the schema optional;
-/// `units`, M2c.5, is an additive key: a file without it is in mm, and a shell that does not
-/// know it ignores it).
+/// {"machine", "material"}, "new_operation": {…}, "folders": {"jobs", "parts"}}`, every key but
+/// the schema optional; `units`, M2c.5, and `new_operation`, M2i.11 ([`new_op`]), are additive
+/// keys: a file without them is in mm and sets no defaults of new operations, and a shell that
+/// does not know them ignores them).
 pub const PREFS_SCHEMA: &str = "pathcraft.prefs/1";
 
 /// The largest preferences file read; a larger one is not one this shell wrote.
@@ -275,7 +280,7 @@ fn valid_folder(s: &str) -> bool {
 }
 
 /// The preferences, as [`PREFS_NAME`] keeps them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Prefs {
     pub tooltips: Tooltips,
     /// An editor's fields say what they are for in their tooltips (their hints, M2d.3).
@@ -290,6 +295,8 @@ pub struct Prefs {
     pub jobs_folder: Option<String>,
     /// Where *Import part…* starts, absolute.
     pub parts_folder: Option<String>,
+    /// What a new operation's editor starts with (M2i.11).
+    pub new_op: OpDefaults,
 }
 
 impl Default for Prefs {
@@ -302,6 +309,7 @@ impl Default for Prefs {
             material: None,
             jobs_folder: None,
             parts_folder: None,
+            new_op: OpDefaults::default(),
         }
     }
 }
@@ -326,6 +334,9 @@ impl Prefs {
         }
         if !new_job.is_empty() {
             v["new_job"] = Value::Object(new_job);
+        }
+        if !self.new_op.is_empty() {
+            v["new_operation"] = self.new_op.to_value();
         }
         let mut folders = serde_json::Map::new();
         if let Some(f) = &self.jobs_folder {
@@ -442,6 +453,9 @@ impl Prefs {
                 }
             }
         }
+        if let Some(o) = section("new_operation", &mut problems) {
+            prefs.new_op = OpDefaults::parse(&o, &mut problems);
+        }
         if let Some(folders) = section("folders", &mut problems) {
             for (key, slot) in [
                 ("jobs", &mut prefs.jobs_folder),
@@ -501,6 +515,8 @@ struct Draft {
     material_name: String,
     jobs_folder: Option<String>,
     parts_folder: Option<String>,
+    /// The defaults of new operations, lengths in `units`.
+    op: OpDraft,
     /// Why the last folder choice was not taken.
     error: Option<String>,
 }
@@ -526,6 +542,7 @@ impl Draft {
                 .to_owned(),
             jobs_folder: p.jobs_folder.clone(),
             parts_folder: p.parts_folder.clone(),
+            op: OpDraft::of(&p.new_op, p.units),
             error: None,
         }
     }
@@ -549,6 +566,7 @@ impl Draft {
             material,
             jobs_folder: self.jobs_folder.clone(),
             parts_folder: self.parts_folder.clone(),
+            new_op: self.op.read(self.units)?,
         })
     }
 }
@@ -825,9 +843,14 @@ impl Shell {
                      preferences applies them.",
                 );
                 ui.add_space(theme::space::S);
+                let before = draft.units;
                 units_group(ui, &mut draft, units_problem.as_deref());
+                if draft.units != before {
+                    draft.op.convert(before, draft.units);
+                }
                 tooltips_group(ui, &mut draft);
                 new_job_group(ui, &mut draft, &ids);
+                new_op_group(ui, &mut draft);
                 answer = folders_group(ui, &mut draft, dialog).or(answer);
                 if let Some(e) = &draft.error {
                     theme::status(ui, theme::Severity::Error, e);
@@ -1001,6 +1024,92 @@ fn new_job_group(ui: &mut Ui, draft: &mut Draft, ids: &[String]) {
             );
         }
     });
+}
+
+/// A number typed in a field row labelled `label`, its unit after it.
+fn number_row(ui: &mut Ui, label: &str, unit: &str, about: &str, text: &mut String) {
+    let full = format!("{label} ({unit})");
+    theme::field_row(ui, theme::FieldRow::new(&full).about(about), |ui, w| {
+        theme::text_edit(ui, text, &full, "none", w);
+    });
+}
+
+fn new_op_group(ui: &mut Ui, draft: &mut Draft) {
+    let about = "What a new operation's editor starts with, where the operation has the field; \
+                 each such field says \"from your preferences\". The job keeps the values: an \
+                 operation already in a job and its program never change with them.";
+    let length = draft.units.length();
+    let op = &mut draft.op;
+    theme::group_about(
+        ui,
+        Some(Icon::Operation),
+        "New operations",
+        Some(about),
+        |ui| {
+            let mut options = vec![(String::new(), new_op::KIND_DEFAULT.to_owned())];
+            options.extend(new_op::RetractPref::ALL.iter().map(|r| {
+                (
+                    r.key().to_owned(),
+                    crate::labels::RETRACT.text(r.key()).to_owned(),
+                )
+            }));
+            choice(ui, new_op::RETRACT, &options, &mut op.retract);
+            for (label, size_label, kind, size) in [
+                (
+                    new_op::LEAD_IN,
+                    new_op::LEAD_IN_SIZE,
+                    &mut op.lead_in,
+                    &mut op.lead_in_size,
+                ),
+                (
+                    new_op::LEAD_OUT,
+                    new_op::LEAD_OUT_SIZE,
+                    &mut op.lead_out,
+                    &mut op.lead_out_size,
+                ),
+            ] {
+                let mut options = vec![(String::new(), "None".to_owned())];
+                options.extend(
+                    ["arc", "line"]
+                        .iter()
+                        .map(|k| ((*k).to_owned(), crate::labels::LEAD.text(k).to_owned())),
+                );
+                choice(ui, label, &options, kind);
+                if !kind.is_empty() {
+                    let what = if kind == "arc" {
+                        "The tangent arc's radius"
+                    } else {
+                        "The tangent line's length"
+                    };
+                    number_row(ui, size_label, length, what, size);
+                }
+            }
+            number_row(
+                ui,
+                new_op::ALLOWANCE_XY,
+                length,
+                "Material left on the walls; empty: 0",
+                &mut op.allowance_xy,
+            );
+            number_row(
+                ui,
+                new_op::ALLOWANCE_Z,
+                length,
+                "Material left on the floors; empty: 0",
+                &mut op.allowance_z,
+            );
+            theme::field_row(
+                ui,
+                theme::FieldRow::new(new_op::STEPOVER).about(
+                    "A share of the tool diameter, for facing, pocket, Z-level roughing and raster \
+                 finishing; a tool's feed preset for the stock material goes first",
+                ),
+                |ui, w| {
+                    theme::text_edit(ui, &mut op.stepover, new_op::STEPOVER, "none", w);
+                },
+            );
+        },
+    );
 }
 
 /// The folders' group; the button clicked, if one was.

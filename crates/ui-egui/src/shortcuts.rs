@@ -3,8 +3,8 @@
 //! buttons name it in their tooltips.
 //!
 //! A key fires only where it cannot mean something else ([`crate::actions::When`]): while a
-//! text field has focus, only *Ctrl+N*, *Ctrl+O*, *Ctrl+S* and *Ctrl+Shift+S* (a field has no
-//! use for them) and *Enter* (it applies the editor of the field); *Ctrl+Z* and *Ctrl+Y* are
+//! text field has focus, only *Ctrl+N*, *Ctrl+O*, *Ctrl+W*, *Ctrl+S* and *Ctrl+Shift+S* (a
+//! field has no use for them) and *Enter* (it applies the editor of the field); *Ctrl+Z* and *Ctrl+Y* are
 //! the field's own undo there, and *Alt+Up* and *Alt+Down* (which move the selected
 //! operation in its setup's run order, M2c.7) fire only while no text field has focus, where
 //! they would move the text cursor. The plain keys (*F*, *1*–*4*, *Space*, and the left and right
@@ -113,6 +113,7 @@ impl Shell {
         match first {
             "New job" => self.new_job(),
             "Open…" => self.open_dialog(),
+            crate::ribbon::CLOSE_JOB => self.close_job(),
             "Save" if job => {
                 if self.ws.job.as_ref().is_some_and(|j| j.path.is_some()) {
                     self.save_job();

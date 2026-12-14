@@ -136,10 +136,10 @@ impl Shell {
             .as_ref()
             .is_none_or(|s| self.eye_shows(&Selection::SetupItem(s.clone(), SetupItem::Stock)));
         self.view.set_shown(parts, stock);
-        // Toolpath display (M2h.10): a move class hidden by its own eye or by the group's.
+        // The move classes hidden by the colour key (M2i.2).
         for c in pathcraft_engine::preview::MoveClass::ALL {
-            let shown = self.eye_shows(&Selection::MoveClass(c));
-            self.view.set_hidden(c, !shown);
+            let hidden = self.ws.hidden_rows.contains(&crate::basics::class_key(c));
+            self.view.set_hidden(c, hidden);
         }
     }
 
