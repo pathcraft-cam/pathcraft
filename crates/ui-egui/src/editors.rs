@@ -1641,12 +1641,14 @@ impl Shell {
         new: &Value,
         summary: &str,
     ) {
-        self.patch_checked_after(key, fields, place, old, new, summary, |_| true);
+        self.patch_checked_after(key, fields, place, old, new, summary, |_| Some(Vec::new()));
     }
 
     /// [`Shell::patch_checked`] with a step between the validation and the edit: `between`
     /// runs once the job the edit would leave has passed the validator, and the edit is sent
-    /// only when it returns true (a linked tool's library store, `library_link.rs`).
+    /// only when it returns `Some`, with the patch operations it returns after the edit's own
+    /// (a linked tool's library store and the other copies of its library tool,
+    /// `library_link.rs`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn patch_checked_after(
         &mut self,
@@ -1656,7 +1658,7 @@ impl Shell {
         old: &Value,
         new: &Value,
         summary: &str,
-        between: impl FnOnce(&mut Shell) -> bool,
+        between: impl FnOnce(&mut Shell) -> Option<Vec<Value>>,
     ) {
         let base = match place {
             Place::At(p) => p.clone(),
@@ -1673,9 +1675,9 @@ impl Shell {
         if !self.validated(key, fields, place, new) {
             return;
         }
-        if !between(self) {
+        let Some(more) = between(self) else {
             return;
-        }
+        };
         // A new Name renames the item wherever the job names it, in the same edit (M2c.1).
         let rename = self.rename_of(place, new);
         let mut summary = summary.to_owned();
@@ -1685,6 +1687,7 @@ impl Shell {
             }
             summary = format!("{summary}, renamed {}", r.to);
         }
+        ops.extend(more);
         self.edit_renaming(
             "job.edit",
             json!({ "patch": ops, "summary": summary }),

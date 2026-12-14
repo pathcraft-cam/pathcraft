@@ -482,3 +482,40 @@ fn adding_a_library_tool_links_the_copy() {
     let v = f.h.state_mut().call("job.validate", json!({ "job": job }));
     assert!(v.is_ok(), "{v:?}");
 }
+
+/// The job holds two copies of one library tool. *Apply tool* on the one gives the other the
+/// same values in the same edit: one undo step, both from the library afterwards.
+#[test]
+fn applying_one_copy_refreshes_the_other_in_the_same_edit() {
+    let mut job: Value = serde_json::from_slice(&linked_job("Shop")).unwrap();
+    let mut second = job["tools"][0].clone();
+    second["id"] = json!("flat6-2");
+    second["library_id"] = json!("flat6");
+    second["tool"]["number"] = json!(2);
+    job["tools"].as_array_mut().unwrap().push(second);
+    let job = serde_json::to_vec_pretty(&job).unwrap();
+    let mut f = Fixture::new(&job, Some(shop(vec![shop_tool(20.0)])));
+    f.open();
+    f.click("Tool flat6");
+    Script::new(&mut f.h).type_into("Tool description", "the good end mill");
+    let n = f.ran().len();
+    f.click("Apply tool");
+    assert_eq!(
+        f.ran()[n..],
+        ["job.validate", "job.validate", "tools.check", "job.edit"]
+    );
+    assert_eq!(f.undo_steps(), 1);
+    for id in ["flat6", "flat6-2"] {
+        assert_eq!(f.tool(id)["tool"]["name"], "the good end mill", "{id}");
+        assert_eq!(
+            f.h.state().tool_link(id),
+            Some(Fixture::from_shop()),
+            "{id}"
+        );
+    }
+    // The other keeps its own T number and id.
+    assert_eq!(f.tool("flat6-2")["tool"]["number"], 2);
+    f.click("Job");
+    f.click("Undo");
+    assert_eq!(f.tool("flat6-2")["tool"]["name"], "6 mm flat");
+}
