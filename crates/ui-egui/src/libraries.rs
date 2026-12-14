@@ -111,8 +111,18 @@ impl Shell {
             .or_else(|| self.libraries.first())
     }
 
-    /// Shows that library to the single-library actions and the window.
+    /// Shows that library to the single-library actions, and every library to the window
+    /// (`tool_library::window`): its tree is built from these views.
     fn show_first(&mut self) {
+        self.library.views = self
+            .libraries
+            .iter()
+            .map(|l| crate::tool_library::window::LibraryView {
+                name: l.name.clone(),
+                tools: l.tools.clone(),
+            })
+            .collect();
+        self.library.revision = self.library.revision.wrapping_add(1);
         match self.shown_library().cloned() {
             Some(l) => {
                 self.library.tools = l.tools;
@@ -423,6 +433,15 @@ impl Shell {
     pub(crate) fn first_library_name(&self) -> String {
         self.shown_library()
             .map_or_else(|| LEGACY_NAME.to_owned(), |l| l.name.clone())
+    }
+
+    /// The library `name` as a library file's JSON with `tools` in place of its tools (what
+    /// `tools.check` is asked); a library that is not there is an empty one of that name.
+    pub(crate) fn library_document(&self, name: &str, tools: &[Value]) -> Value {
+        match self.library(name) {
+            Some(l) => l.document(name, tools),
+            None => json!({ "schema": TOOLS_SCHEMA, "name": name, "tools": tools }),
+        }
     }
 
     /// The first library as a library file's JSON (the export's); an empty library when there

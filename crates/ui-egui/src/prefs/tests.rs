@@ -30,6 +30,7 @@ fn every_pref() -> Prefs {
         material: Some(StockMaterial::Wood(Some("MDF".to_owned()))),
         jobs_folder: Some("/home/u/jobs".to_owned()),
         parts_folder: Some("/home/u/parts".to_owned()),
+        autosave_minutes: 10,
         new_op: OpDefaults::default(),
     }
 }
@@ -102,6 +103,7 @@ fn preferences_round_trip() {
             "hints": false,
             "new_job": { "machine": LINUXCNC, "material": { "wood": { "kind": "MDF" } } },
             "folders": { "jobs": "/home/u/jobs", "parts": "/home/u/parts" },
+            "autosave_minutes": 10,
         })
     );
     // The defaults: no new job or folders section.
@@ -182,6 +184,11 @@ fn a_bad_value_is_left_at_its_default() {
             json!({ "new_job": { "material": "steel" } }),
             "default material",
         ),
+        // The autosave interval (M2i.10): whole minutes from 0 (off) to 60.
+        (json!({ "autosave_minutes": 61 }), "autosave interval"),
+        (json!({ "autosave_minutes": -1 }), "autosave interval"),
+        (json!({ "autosave_minutes": 1.5 }), "autosave interval"),
+        (json!({ "autosave_minutes": "5" }), "autosave interval"),
         // A wood without a kind is any wood (M2h.2); a field other than `kind` is not.
         (
             json!({ "new_job": { "material": { "wood": { "grain": 1 } } } }),
@@ -341,6 +348,7 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
     assert!(!s.h.get_by_label(APPLY).accesskit_node().is_disabled());
     s.type_into(MATERIAL_NAME, "PMMA");
     assert!(!s.h.get_by_label(APPLY).accesskit_node().is_disabled());
+    s.choose(AUTOSAVE, "Every 15 minutes");
     s.click(APPLY);
     assert!(!s.shell().prefs_open());
     let expect = Prefs {
@@ -351,6 +359,7 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
         material: Some(StockMaterial::Plastic(Some("PMMA".to_owned()))),
         jobs_folder: None,
         parts_folder: None,
+        autosave_minutes: 15,
         new_op: OpDefaults::default(),
     };
     assert_eq!(s.shell().prefs(), &expect);

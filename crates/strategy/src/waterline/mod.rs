@@ -43,6 +43,7 @@
 //! passes inside the boundary (the chord across an inside corner of the free space), until
 //! every move's middle lies within `tighten::TIGHT` of it, and names the moves that stay slack.
 
+mod faces;
 mod narrow;
 mod net;
 mod refine;
@@ -50,6 +51,8 @@ mod refine;
 mod tests;
 #[cfg(test)]
 mod tests_corners;
+#[cfg(test)]
+mod tests_faces;
 mod tighten;
 
 use crate::Chain;
@@ -107,7 +110,7 @@ const SAME_LEVEL: f64 = 1e-6;
 /// Unresolved features closer than this many tool radii are one place.
 const SAME_PLACE: f64 = 1.0;
 /// At most this many places are reported one by one; the rest are counted.
-const MAX_REPORTED: usize = 20;
+pub(crate) const MAX_REPORTED: usize = 20;
 
 /// The parameters of a waterline operation. Heights (`top`, `bottom`, `step_down`,
 /// `allowance_xy`, `allowance_z`) come from the operation's `heights`.
@@ -199,6 +202,8 @@ struct LevelLoops {
     stopped: Option<Vec2>,
     unreached: Vec<(Vec2, f64)>,
     slack: Vec<Slack>,
+    /// The selected faces the kept loops come within the band of (M2h.12).
+    touched: BTreeSet<u32>,
 }
 
 /// A place on a level a diagnostic is about, with a size (an area, or 0).
@@ -249,29 +254,32 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     let a_xy = allowance(h.allowance_xy, "allowance_xy")?;
     let a_z = allowance(h.allowance_z, "allowance_z")?;
 
-    let select = match &ctx.select {
+    // A `faces` selection limits the loops to the faces (M2h.12, `faces`); the other kinds
+    // name 2D geometry a waterline does not read.
+    let select_at = format!("{op}/geometry/select/faces");
+    let selected = match &ctx.select {
         Selection::All => None,
-        Selection::Faces(_) => Some("faces"),
-        Selection::Edges(_) => Some("edges"),
-        Selection::Curves(_) => Some("curves"),
-        Selection::Regions(_) => Some("regions"),
+        Selection::Faces(entries) => Some(faces::Selected::new(
+            part,
+            ctx.faces.as_ref(),
+            entries,
+            &select_at,
+        )?),
+        Selection::Edges(_) | Selection::Curves(_) | Selection::Regions(_) => {
+            let kind = match &ctx.select {
+                Selection::Edges(_) => "edges",
+                Selection::Curves(_) => "curves",
+                _ => "regions",
+            };
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{op}/geometry/select/{kind}"),
+                "waterline finishes the whole part (`all`) or its selected faces (`faces`); \
+                 selecting other parts of it is not implemented"
+                    .to_owned(),
+            ));
+        }
     };
-    if let Some(kind) = select {
-        // The job takes a waterline's faces and keeps them (M2h.11); cutting by them is not
-        // built yet, and is refused here by name, never read as the whole part.
-        let message = if kind == "faces" {
-            "face-limited waterline (M2h.12): a waterline does not cut by its selected faces \
-             yet; it finishes the whole part (`all`). The faces stay in the job"
-        } else {
-            "waterline finishes the whole part (`all`); selecting parts of it is not \
-             implemented yet"
-        };
-        return Err(StrategyError::new(
-            code::UNSUPPORTED,
-            format!("{op}/geometry/select/{kind}"),
-            message,
-        ));
-    }
     if part.triangle_count() == part.degenerate_count() {
         return err(
             code::INVALID_VALUE,
@@ -401,7 +409,37 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         )?),
         None => None,
     };
-
+    // The selected faces' test (M2h.12, `faces`): the vertex cutter grown by the band.
+    let band = faces::band(step, radius);
+    // Faces all turned down: no loop can reach them, each is said, and nothing is cut.
+    if let Some(sel) = selected.as_ref().filter(|s| s.untouchable()) {
+        let reach = faces::Reach {
+            top,
+            bottom,
+            d: band,
+            r: base_r + 2.0 * margin,
+            corner,
+            axis,
+            stock: (stock.min.xy(), stock.max.xy()),
+            radius,
+            kept: &[],
+            at: &select_at,
+        };
+        let mut notes = Vec::new();
+        faces::unreached(
+            sel,
+            &BTreeSet::new(),
+            &reach,
+            &|| ctx.checkpoint(),
+            &mut notes,
+        )?;
+        let why: Vec<&str> = notes.iter().map(|d| d.message.as_str()).collect();
+        return err(
+            code::NOTHING_TO_CUT,
+            "/geometry/select/faces",
+            format!("no selected face can get a loop: {}", why.join("; ")),
+        );
+    }
     // The net over the stock, wide enough that every loop around material the tool can reach
     // lies inside it.
     let (smin, smax) = (stock.min.xy(), stock.max.xy());
@@ -511,6 +549,27 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             .contours(&probe.cut, limit, &ctx.cancel)
             .map_err(place_err(z))?;
         let mut out = LevelLoops::default();
+        // The selected surface up to the band above the level, and the test over it (M2h.12,
+        // `faces`).
+        let surface = match &selected {
+            Some(s) => Some(s.below(limit + band, &select_at)?),
+            None => None,
+        };
+        let touch = match &surface {
+            Some(b) => Some(
+                faces::Touch::new(b, base_r + 2.0 * margin, corner, band, axis)
+                    .map_err(drop_err)?,
+            ),
+            None => None,
+        };
+        // Where a loop is kept (`pieces`): in the slope region and on the selected faces. A
+        // loop vertex on a face counts the face as reached (`faces::unreached`); the space
+        // between the nodes is searched where the tool would be on the faces, without counting.
+        let tally = faces::Tally::new(touch.as_ref(), limit);
+        let on_faces = |p: Vec2, count: bool| tally.on_faces(p, count);
+        let in_slope = |p: Vec2| region.as_ref().is_none_or(|r| r.contains(p));
+        // With `count`, a kept loop's vertex: it counts its face as reached.
+        let keep = |p: Vec2, count: bool| in_slope(p) && on_faces(p, count);
         // The cells of the net the loops pass through.
         let mut looped: BTreeSet<(usize, usize)> = BTreeSet::new();
         for ring in found {
@@ -528,11 +587,8 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                     return Ok(Some(out));
                 }
             };
-            out.slack.extend(
-                slack
-                    .into_iter()
-                    .filter(|s| region.as_ref().is_none_or(|r| r.contains(s.at))),
-            );
+            out.slack
+                .extend(slack.into_iter().filter(|s| keep(s.at, false)));
             for (k, &a) in ring.iter().enumerate() {
                 let b = ring.get((k + 1) % ring.len()).copied().unwrap_or(a);
                 let steps = ((b - a).length() / (0.5 * spacing)).ceil().clamp(1.0, 1e6) as usize;
@@ -548,19 +604,19 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             if reverse {
                 ring.reverse();
             }
-            // Closed loops, and open pieces of loops where they leave the slope region.
-            let kept = match &region {
-                None => vec![(ring, true)],
-                Some(region) => {
-                    let inside: Vec<bool> = ring.iter().map(|&p| region.contains(p)).collect();
-                    pieces(&ring, &inside)
-                }
+            // Closed loops, and open pieces of loops where they leave the slope region or the
+            // selected faces.
+            let kept = if region.is_none() && selected.is_none() {
+                vec![(ring, true)]
+            } else {
+                let inside: Vec<bool> = ring.iter().map(|&p| keep(p, true)).collect();
+                pieces(&ring, &inside)
             };
             out.rings.push((points, kept));
         }
         // The space between the net's nodes: room for the tool there gets loops from a finer
         // net of its own, or is reported; so is the space no tool position reaches.
-        let in_region = |p: Vec2| region.as_ref().is_none_or(|r| r.contains(p));
+        let in_region = |p: Vec2| in_slope(p) && on_faces(p, false);
         let near_stock = |p: Vec2| rect_dist(p, smin, smax) < radius && in_region(p);
         let rooms = finder
             .rooms(&probe.cut, limit, &looped, &near_stock, &ctx.cancel)
@@ -573,7 +629,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 probe: &probe,
                 limit,
                 reverse,
-                region: region.as_ref(),
+                keep: &keep,
                 stock: (smin, smax),
                 radius,
             };
@@ -608,6 +664,11 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 });
             }
         }
+        let (touched, failed) = tally.finish();
+        if let Some(e) = failed {
+            out.failed = Some(drop_err(e));
+        }
+        out.touched = touched;
         Ok(Some(out))
     };
     let done = crate::par::map_until(&levels, level_work, |r| match r {
@@ -633,6 +694,9 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     let mut missed: Vec<Missed> = Vec::new();
     let (mut untraced, mut stopped, mut unreached) = (Vec::new(), Vec::new(), Vec::new());
     let mut slack: Vec<Spot> = Vec::new();
+    // The selected faces reached, and every kept vertex with its limit (M2h.12).
+    let mut touched: BTreeSet<u32> = BTreeSet::new();
+    let mut kept: Vec<(Vec2, f64)> = Vec::new();
     let mut at: Option<Vec2> = None;
     let mut budget = MAX_POINTS;
     // Each level's loops (index in `levels`, height, limit, pieces), in level order.
@@ -659,6 +723,10 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         }
         if let Some(e) = found.failed {
             return Err(e);
+        }
+        if selected.is_some() {
+            touched.extend(found.touched.iter().copied());
+            kept.extend(loops.iter().flat_map(|l| l.0.iter().map(|&p| (p, limit))));
         }
         missed.extend(found.worst);
         let spot = |at: Vec2, size: f64| Spot { at, z, size };
@@ -770,6 +838,38 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         },
         &|n| format!("at {n} more places the search for narrow space stopped"),
     ));
+    // The selected faces no loop reaches, each said with why; none reached is nothing to cut.
+    if let Some(sel) = &selected {
+        let reach = faces::Reach {
+            top,
+            bottom,
+            d: band,
+            r: base_r + 2.0 * margin,
+            corner,
+            axis,
+            stock: (smin, smax),
+            radius,
+            kept: &kept,
+            at: &select_at,
+        };
+        if faces::unreached(
+            sel,
+            &touched,
+            &reach,
+            &|| ctx.checkpoint(),
+            &mut diagnostics,
+        )? {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/geometry/select/faces",
+                format!(
+                    "no level has a loop within {} mm of a selected face where the tool meets \
+                     the stock",
+                    num(band)
+                ),
+            );
+        }
+    }
     if chains.is_empty() {
         let finer = match missed.first() {
             Some(m) => format!(
@@ -1053,7 +1153,10 @@ struct Fine<'a> {
     probe: &'a Probe<'a>,
     limit: f64,
     reverse: bool,
-    region: Option<&'a SlopeRegion>,
+    /// Where a loop is kept: in the slope region and on the selected faces.
+    /// With `true`, a kept loop's vertex, which counts its face as reached (`faces::Tally`);
+    /// a slack move's place is tested with `false`.
+    keep: &'a dyn Fn(Vec2, bool) -> bool,
     stock: (Vec2, Vec2),
     radius: f64,
 }
@@ -1136,11 +1239,15 @@ impl Fine<'_> {
                 ring.reverse();
             }
             let wanted = |p: Vec2| {
-                net.cell_of(p).is_some_and(|c| patch.keep.contains(&c))
-                    && self.region.is_none_or(|r| r.contains(p))
+                net.cell_of(p).is_some_and(|c| patch.keep.contains(&c)) && (self.keep)(p, true)
             };
             let inside: Vec<bool> = ring.iter().map(|&p| wanted(p)).collect();
-            slacks.extend(slack.into_iter().filter(|s| wanted(s.at)));
+            let in_patch = |p: Vec2| net.cell_of(p).is_some_and(|c| patch.keep.contains(&c));
+            slacks.extend(
+                slack
+                    .into_iter()
+                    .filter(|s| in_patch(s.at) && (self.keep)(s.at, false)),
+            );
             let kept = pieces(&ring, &inside);
             for (piece, _) in &kept {
                 cut_cells.extend(piece.iter().filter_map(|&p| net.cell_of(p)));

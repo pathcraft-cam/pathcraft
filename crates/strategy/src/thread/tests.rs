@@ -123,6 +123,7 @@ fn ctx(d: f64) -> Context {
         helix_r: None,
         material: None,
         feed_cap: None,
+        faces: None,
         cancel: Default::default(),
         fixtures: Vec::new(),
     }

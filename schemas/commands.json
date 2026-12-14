@@ -4776,7 +4776,7 @@
   },
   {
     "docs": {
-      "body": "Call it before editing a job (`job.edit`, `op.add`, `op.update`, …) or running it with `session: true`. Give a `path` (a built-in example is `builtin:examples/<name>/job.json`, readable but never writable) or an inline `job`. The job is validated as `job.validate` does; an invalid job is not opened. It replaces the open job and its history. The result is the job in its canonical form, as `job.save` writes it, with every default written out.\n\nErrors: `io` when the file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_job` with every problem located, as `job.validate` reports them; `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them.",
+      "body": "Call it before editing a job (`job.edit`, `op.add`, `op.update`, …) or running it with `session: true`. Give a `path` (a built-in example is `builtin:examples/<name>/job.json`, readable but never writable) or an inline `job`. Both open the inline job as the unsaved state of that file, which is not read: its parts are found beside it and `job.save` writes it (the desktop app recovers an autosaved job so). The job is validated as `job.validate` does; an invalid job is not opened. It replaces the open job and its history. The result is the job in its canonical form, as `job.save` writes it, with every default written out.\n\nErrors: `io` when the file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_job` with every problem located, as `job.validate` reports them; `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them.",
       "examples": [
         {
           "expect": {
@@ -4871,6 +4871,101 @@
             }
           },
           "title": "Open an inline job"
+        },
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "path": "recovered.pcjob.json"
+          },
+          "title": "An inline job for a file, opened unsaved"
         },
         {
           "expect": {
@@ -5391,11 +5486,11 @@
         },
         "job": {
           "default": null,
-          "description": "The job itself. Give this or `path`."
+          "description": "The job itself. Give this or `path`, or both to open it unsaved for that file."
         },
         "path": {
           "default": null,
-          "description": "Path of a `*.pcjob.json` file. Give this or `job`.",
+          "description": "Path of a `*.pcjob.json` file. Give this or `job`; with `job`, the file the job is\nsaved to, which is not read.",
           "type": [
             "string",
             "null"

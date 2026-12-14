@@ -20,6 +20,7 @@
 // The engine's CommandError carries every diagnostic; errors are the cold path.
 #![allow(clippy::result_large_err)]
 
+mod autosave;
 mod control;
 mod dialog;
 mod folder;
@@ -235,6 +236,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
         self.shell.ui(ui);
     }
+
+    /// A clean exit: the autosave file goes (M2i.10).
+    fn on_exit(&mut self) {
+        self.shell.shell.exit();
+    }
 }
 
 /// Starts the control channel on 127.0.0.1:`port` and prints its address and token as one JSON
@@ -338,8 +344,17 @@ fn main() -> ExitCode {
         .with_file_manager(Box::new(folder::NativeFolders))
         .with_work_clock(Box::new(FrameClock::start()));
     match settings::config_dir_from(&|k| std::env::var(k).ok()) {
-        Ok(dir) => ui = ui.with_settings(Box::new(settings::ConfigStore::new(dir))),
-        Err(e) => notices.push(format!("recent files are not kept: {e}")),
+        Ok(dir) => {
+            // Autosave and recovery (M2i.10), in the same directory.
+            match autosave::DirStore::open(&dir) {
+                Ok(store) => ui = ui.with_autosave(Box::new(store)),
+                Err(e) => notices.push(e),
+            }
+            ui = ui.with_settings(Box::new(settings::ConfigStore::new(dir)));
+        }
+        Err(e) => notices.push(format!(
+            "recent files are not kept and nothing is autosaved: {e}"
+        )),
     }
     let (examples, examples_note) = settings::examples(std::env::var("PATHCRAFT_EXAMPLES").ok());
     let mut shell = Some(Controlled {
