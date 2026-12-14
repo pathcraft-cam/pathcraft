@@ -470,3 +470,34 @@ fn without_a_settings_store_the_demo_library_cannot_be_stored() {
     );
     assert!(!h.state_mut().add_library("New"));
 }
+
+/// Two libraries hold a tool of one id. The window keeps a tool's untouched form only while
+/// that tool is shown: by its library and id, so the form of the other library's tool of the
+/// same id goes.
+#[test]
+fn a_clean_form_is_kept_by_library_and_id() {
+    use crate::tool_library::edit::form_key;
+    let (mut h, _) = start(&[
+        (
+            "tool-libraries/a.json",
+            library_bytes(Some("A"), vec![tool("flat6", 20.0)]),
+        ),
+        (
+            "tool-libraries/b.json",
+            library_bytes(Some("B"), vec![tool("flat6", 25.0)]),
+        ),
+    ]);
+    let shell = h.state_mut();
+    assert!(shell.library_form("A", "flat6").is_some());
+    assert!(shell.library_form("B", "flat6").is_some());
+    let keys =
+        |shell: &Shell| -> Vec<String> { shell.tool_library().forms.keys().cloned().collect() };
+    assert_eq!(
+        keys(shell),
+        [form_key("A", "flat6"), form_key("B", "flat6")]
+    );
+    shell.prune_library_forms(Some(("B", "flat6")));
+    assert_eq!(keys(shell), [form_key("B", "flat6")]);
+    shell.prune_library_forms(None);
+    assert!(keys(shell).is_empty());
+}

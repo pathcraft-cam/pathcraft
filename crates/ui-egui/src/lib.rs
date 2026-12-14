@@ -65,6 +65,7 @@ mod simulation;
 pub mod status_bar;
 mod stock_size;
 pub mod theme;
+pub mod tool_drawing;
 pub mod tool_library;
 pub mod units;
 pub mod view3d;
@@ -809,6 +810,8 @@ impl Shell {
         self.reselect_prompt_ui(ui.ctx());
         // The tool library window (M2d.8), then the prompts that open over it.
         self.library_window_ui(ui.ctx());
+        self.delete_prompt_ui(ui.ctx());
+        self.library_leave_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());
         self.update_prompt_ui(ui.ctx());
         self.feeds_prompt_ui(ui.ctx());
