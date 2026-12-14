@@ -35,6 +35,9 @@ pub const FOLDER: &str = "autosave";
 pub const MAX_LEFT: usize = 16;
 
 /// Seconds since 1970, UTC; none when the clock is before it.
+// When an autosave file was written is what the recovery prompt shows and what names a file
+// set aside; it never reaches a command's result, a job or G-code (architecture §10).
+#[allow(clippy::disallowed_methods)]
 pub fn now_unix() -> Option<u64> {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -97,7 +100,8 @@ impl DirStore {
     }
 
     /// The folder.
-    pub fn dir(&self) -> &Path {
+    #[cfg(test)]
+    fn dir(&self) -> &Path {
         &self.dir
     }
 
