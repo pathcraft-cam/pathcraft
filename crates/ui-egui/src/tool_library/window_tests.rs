@@ -481,3 +481,33 @@ fn a_tool_changed_under_an_edited_form_drops_the_edits_with_a_notice() {
         "{notices:?}"
     );
 }
+
+#[test]
+fn a_tools_folder_puts_it_under_its_kind_in_the_tree() {
+    let mut f = fixture();
+    f.click(&row("flat3"));
+    type_into(&mut f, "Folder", "finishing");
+    f.click(edit::APPLY);
+    let tools = f.tools();
+    assert_eq!(tool(&tools, "flat3")["group"], "finishing");
+    let stored: Value = serde_json::from_slice(&f.stored().unwrap()).unwrap();
+    assert_eq!(stored["tools"][1]["group"], "finishing");
+    f.click("Show My tools, Flat end mills, finishing (1)");
+    assert_eq!(listed(&f), ["flat3"]);
+    // A new tool added while a folder of its kind is selected starts in it.
+    f.click(edit::ADD);
+    f.click(&edit::new_kind_label("flat"));
+    assert_eq!(value(&f, "Folder").as_deref(), Some("finishing"));
+    f.click(edit::RESET_EDIT);
+    // The search finds a tool by its folder.
+    f.click("Show My tools (4)");
+    type_into(&mut f, edit::SEARCH, "finish");
+    assert_eq!(listed(&f), ["flat3"]);
+    type_into(&mut f, edit::SEARCH, "");
+    // Emptied, the tool is under its kind alone and the folder's row goes.
+    f.click(&row("flat3"));
+    type_into(&mut f, "Folder", "");
+    f.click(edit::APPLY);
+    assert!(tool(&f.tools(), "flat3").get("group").is_none());
+    assert!(f.h.query_by_label_contains("finishing (").is_none());
+}
