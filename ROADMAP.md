@@ -41,6 +41,7 @@ has every package done.
 | M2f | One role per UI area (D62): a ribbon of tools without the job's state, deletion and a Job node in the job tree, an inspector of the selected element, context menus | packages done; closes with the owner's walkthrough sign-off | — |
 | M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar, the view cube, a part's pose with an anchor (D87) | packages done; closes with the owner's walkthrough sign-off | — |
 | M2h | UI review 5: material kind optional, feeds from the tool, the cylinder in the setup form and *Fit to part*, lay flat on every planar face, *Align with stock*, toolpath display in the job tree, waterline on faces and by region, `retract: minimum` | under way | — |
+| M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | under way | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) and a corpus credential for CI | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
@@ -107,7 +108,8 @@ Agent time is not what limits progress; these items are (D39). In order:
 11. M2h: review its work packages (docs/roadmap.md), and assign the oracle-only session (D33)
     for M2h.13 (the reference for a waterline on selected faces) and M2h.15 (the keep-down rapid
     policy), whose tolerance values are yours.
-12. Open pull requests waiting for review or merge.
+12. M2i: review its work packages (docs/roadmap.md).
+13. Open pull requests waiting for review or merge.
 
 ## Code structure
 
