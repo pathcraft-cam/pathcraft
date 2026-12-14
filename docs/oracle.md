@@ -404,7 +404,7 @@ pub trait HeightField: StockModel {
      tests `oracle/tests/rotary.rs`). `Clearance::Cylinder { point, axis, radius = safe_r }` must
      be the line of the chain's one part-side rotary joint (an identity check of two copies of
      one line, within rounding), else `invalid_input`, or `unsupported_axis_mode` on a machine
-     without such a joint; the stock, the part (by its vertices) and the workpiece-frame fixtures
+     without such a joint; the stock, the part (by its triangles' vertices) and the workpiece-frame fixtures
      lie within `safe_r − height_noise_mm` of the axis, the height the rapid rule below holds a
      tool to, else `invalid_input`, so a tool the rule lets pass touches none of them. The input
      states that its fixtures carry the rotary unit's body (D44: housing and tailstock, a

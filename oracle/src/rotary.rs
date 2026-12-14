@@ -167,7 +167,17 @@ pub(crate) fn clearance_cylinder(
             corners.push(("the stock", base + sa.get() * length));
         }
     }
-    corners.extend(input.part.vertices().iter().map(|&p| ("the part", p)));
+    // The part is its triangles: a vertex no triangle uses is not part of it.
+    let verts = input.part.vertices();
+    corners.extend(
+        input
+            .part
+            .triangles()
+            .iter()
+            .flatten()
+            .filter_map(|&i| verts.get(i as usize))
+            .map(|&p| ("the part", p)),
+    );
     for f in input
         .fixtures
         .iter()
