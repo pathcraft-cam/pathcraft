@@ -16,6 +16,7 @@ use pathcraft_oracle::Report;
 use pathcraft_oracle::code;
 use pathcraft_oracle::stock_agreement;
 use pathcraft_oracle::verify;
+use pathcraft_tool::Cutter;
 
 fn stock(policy: RapidPolicy) -> pathcraft_oracle::VerifyInput {
     let mut inp = input(
@@ -88,16 +89,114 @@ fn a_rapid_just_inside_its_clearance_is_reported() {
     assert!(run(&across(2.001), keep(2.0)).pass);
 }
 
-/// Sideways too: a rapid beside the stock, below its top, with its tool 0.95 mm from the
-/// stock's face is inside the clearance; at 1.1 mm it is clear. (Beside a face the heightmap
-/// sees cell centres, 0.025 mm inside the face: oracle.md §2 step 3, the blind spot.)
+/// Sideways too, as close to the limit as the heightmap resolves. Beside a face the heightmap
+/// sees the cell centres, half a cell (0.025 mm) inside the face (oracle.md §2 step 3, the blind
+/// spot), so sideways the clearance is held to within half a cell: a tool 0.97 mm from the
+/// stock's face (the grown tool 0.005 mm past the first cell centre) is inside the clearance,
+/// and one exactly 1 mm from it is clear.
 #[test]
 fn a_rapid_beside_the_stock_keeps_its_clearance_sideways() {
     let c = tolerances().rapid_keep_down_min_mm;
-    let near = run(&beside(-3.95), keep(c));
+    assert_eq!(
+        tolerances().cell_mm,
+        0.05,
+        "the test is set around half a cell"
+    );
+    let near = run(&beside(-3.97), keep(c));
     assert_eq!(near.count(code::RAPID_CONTACT), 1, "{:?}", blocks(&near));
-    let far = run(&beside(-4.1), keep(c));
+    let far = run(&beside(-4.0), keep(c));
     assert!(far.pass, "{:?}", blocks(&far));
+}
+
+/// The shank keeps the clearance too. A 2 mm cutter on an 8 mm shank (flute length 5) travels
+/// beside the stock's face with its flutes 1.5 mm from it, while its shank reaches over the
+/// stock: with the shank's underside 0.99 mm over the stock top (0.01 mm inside the clearance)
+/// it is `rapid_contact`, at 1.01 mm it is clear. Before the review fix the grown shank started
+/// `2c` too high and this passed.
+#[test]
+fn the_shank_keeps_the_clearance() {
+    let c = tolerances().rapid_keep_down_min_mm;
+    let mut t = flat_tool(1, 2.0);
+    t.shank_d = 8.0;
+    t.flute_length = 5.0;
+    let tip = |under: f64| {
+        let l = program(&[
+            "G0 X-2.5 Y-10".to_owned(),
+            format!("G0 Z{}", f(under - 5.0)),
+            "G0 Y30".to_owned(),
+            "G0 Z5".to_owned(),
+        ]);
+        let mut inp = stock(keep(c));
+        inp.tools.insert(1, t.clone());
+        verify(&text(&l), &inp)
+    };
+    let inside = tip(0.99);
+    let f: Vec<_> = inside.with_code(code::RAPID_CONTACT).collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&inside));
+    assert!(
+        (f[0].value.expect("a value") - 0.99).abs() < 1e-6,
+        "{:?}",
+        f[0]
+    );
+    let clear = tip(1.01);
+    assert!(clear.pass, "{:?}", blocks(&clear));
+}
+
+/// Ball, bull-nose and cone cutters are grown as the flat one is: each, its lowest point 0.999 mm
+/// over the stock, is `rapid_contact`; at 1.001 mm it is clear.
+#[test]
+fn other_cutters_keep_the_clearance_just_past_it() {
+    let c = tolerances().rapid_keep_down_min_mm;
+    for cutter in [
+        Cutter::Ball { d: 6.0 },
+        Cutter::Bull { d: 6.0, r: 1.0 },
+        Cutter::Vbit {
+            d: 6.0,
+            angle: 90.0,
+            tip_d: 0.0,
+        },
+    ] {
+        let at = |z: f64| {
+            let mut inp = stock(keep(c));
+            let mut t = flat_tool(1, 6.0);
+            t.cutter = cutter.clone();
+            inp.tools.insert(1, t);
+            verify(&text(&across(z)), &inp)
+        };
+        let inside = at(0.999);
+        assert_eq!(
+            inside.count(code::RAPID_CONTACT),
+            1,
+            "{cutter:?}: {:?}",
+            blocks(&inside)
+        );
+        let clear = at(1.001);
+        assert!(clear.pass, "{cutter:?}: {:?}", blocks(&clear));
+    }
+}
+
+/// A descent under keep-down rapids keeps the standoff (`rapid_standoff_mm`, 1 mm) as under
+/// Retract: stopping 1.001 mm over the stock passes, 0.999 mm is `rapid_clearance` (and the
+/// grown sweep, which holds the same 1 mm, reports `rapid_contact` too).
+#[test]
+fn a_descent_keeps_the_standoff_just_past_it() {
+    let tol = tolerances();
+    assert_eq!(tol.rapid_standoff_mm, 1.0);
+    let c = tol.rapid_keep_down_min_mm;
+    let down = |z: f64| {
+        program(&[
+            "G0 X10 Y10".to_owned(),
+            format!("G0 Z{}", f(z)),
+            "G0 Z5".to_owned(),
+        ])
+    };
+    let ok = run(&down(1.001), keep(c));
+    assert!(ok.pass, "{:?}", blocks(&ok));
+    let low = run(&down(0.999), keep(c));
+    let f: Vec<_> = low.with_code(code::RAPID_CLEARANCE).collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&low));
+    assert_eq!(f[0].limit, Some(tol.rapid_standoff_mm));
+    assert_eq!(low.count(code::RAPID_CONTACT), 1, "{:?}", blocks(&low));
 }
 
 /// Under `Retract` the checks are those of before: the rapid at 1.001 mm over the stock is

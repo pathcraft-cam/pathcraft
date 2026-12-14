@@ -2423,12 +2423,14 @@ impl<'a> Run<'a> {
                     )
                     .value(w[2])
                     .limit(0.0),
-                    // The depth into the grown tool: the stock is `c - depth` from the rapid.
+                    // The depth into the grown tool, measured vertically (the heightmap's
+                    // measure): the stock is within `c - depth` of the rapid's tool vertically,
+                    // and no farther than that in any direction.
                     Some(c) => Finding::new(
                         code::RAPID_CONTACT,
                         Severity::Block,
                         format!(
-                            "keep-down rapid comes within {} mm of the stock in {} cells (swept conservatively over the dog-leg box), less than its clearance {c} mm",
+                            "keep-down rapid comes within {} mm of the stock, measured vertically, in {} cells (swept conservatively over the dog-leg box), less than its clearance {c} mm",
                             (c - w[2]).max(0.0),
                             rc.cells
                         ),
