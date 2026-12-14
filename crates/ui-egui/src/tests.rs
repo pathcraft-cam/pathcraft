@@ -369,9 +369,14 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
         .unwrap()
         .segments;
     h.get_by_label(&format!("{} segments", l.segments));
-    // The colour key names each class with its count; its eye is in the job tree (M2h.10,
-    // `rapids_are_dashed_and_their_eye_hides_and_shows_them`).
-    h.get_by_label(&format!("Cut ({cuts})"));
+    // The colour key names each class with its count and is its switch (M2i.2,
+    // `rapids_are_dashed_and_their_key_entry_hides_and_shows_them`).
+    let hide_cuts = format!("{}Cut", crate::view3d::KEY_HIDE);
+    let entry = h.get_by_label(&hide_cuts);
+    assert_eq!(
+        entry.accesskit_node().value().as_deref(),
+        Some(format!("Cut ({cuts})").as_str())
+    );
     for v in ["Top", "Front", "Right", "Iso"] {
         h.get_by_label(v).click();
         h.run();
