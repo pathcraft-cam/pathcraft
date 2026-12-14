@@ -42,21 +42,29 @@ pub(crate) fn mounted_bodies(
     machine: &Machine,
     s: &pathcraft_job::Setup,
 ) -> Vec<(String, [f64; 3], [f64; 3])> {
-    machine
-        .axes
-        .iter()
-        .filter_map(|a| match a {
+    let mut out = Vec::new();
+    for a in &machine.axes {
+        match a {
+            Axis::Linear { .. } => {}
             Axis::Rotary {
                 name,
                 removable,
-                body: Some(FixtureShape::Box { min, max }),
+                body,
                 ..
-            } if !*removable || s.rotary_mounted => {
-                Some((format!("the body of rotary unit {name}"), *min, *max))
+            } => {
+                if *removable && !s.rotary_mounted {
+                    continue;
+                }
+                match body {
+                    None => {}
+                    Some(FixtureShape::Box { min, max }) => {
+                        out.push((format!("the body of rotary unit {name}"), *min, *max));
+                    }
+                }
             }
-            Axis::Rotary { .. } | Axis::Linear { .. } => None,
-        })
-        .collect()
+        }
+    }
+    out
 }
 
 /// The keep-outs of setup `setup` that do not turn with the part (its machine-frame fixtures and

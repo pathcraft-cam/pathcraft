@@ -1871,9 +1871,33 @@ fn oracle_fixtures_and_clearance(
             pathcraft_oracle::Clearance::Plane { z: context.safe_z }
         }
         (pathcraft_job::Workholding::Rotary { .. }, pathcraft_job::Clearance::Cylinder { .. }) => {
-            // The axis runs through the WCS origin (D63) along the joint's direction; the setup
-            // is resolved at the angle 0, where `safe_z` is the cylinder's tangent height above
-            // the axis, `safe_r`.
+            // The axis runs through the WCS origin (D63) along the joint's direction; the
+            // radius is the job's `safe_r` (D64, its default filled in), the stock as far as the
+            // setup's context gives it.
+            let stock =
+                pathcraft_job::rotary::StockSolid::of(&s.stock.shape).unwrap_or_else(|| {
+                    let (lo, hi) = (
+                        context.stock.min + context.wcs_origin,
+                        context.stock.max + context.wcs_origin,
+                    );
+                    pathcraft_job::rotary::StockSolid::Box {
+                        min: [lo.x, lo.y, lo.z],
+                        max: [hi.x, hi.y, hi.z],
+                    }
+                });
+            let cylinder = || loaded.locate(&format!("/setups/{setup}/clearance/cylinder"));
+            let radii = loaded
+                .job
+                .cylinder_radii(setup, machine, &stock)
+                .ok_or_else(|| {
+                    CommandError::new(
+                        code::UNSUPPORTED_AXIS_MODE,
+                        "a clearance cylinder needs rotary workholding on a rotary axis of the \
+                         machine",
+                    )
+                    .at(cylinder())
+                })?
+                .map_err(|e| CommandError::new(code::INVALID_JOB, e.message).at(cylinder()))?;
             let axis = pathcraft_job::rotary::setup_axis(s, machine)
                 .and_then(|(d, _)| UnitVec3::new(Vec3::new(d[0], d[1], d[2])))
                 .ok_or_else(|| {
@@ -1886,7 +1910,7 @@ fn oracle_fixtures_and_clearance(
             pathcraft_oracle::Clearance::Cylinder {
                 point: Vec3::ZERO,
                 axis,
-                radius: context.safe_z,
+                radius: radii.safe_r,
                 // Every mounted unit's body was added to `fixtures` above.
                 unit_body_in_fixtures: true,
             }

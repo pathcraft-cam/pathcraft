@@ -525,3 +525,89 @@ fn a_rapid_into_the_rotary_units_body_fails_verification() {
         );
     }
 }
+
+/// A table setup on a machine whose rotary unit is fixed (not removable, so always mounted,
+/// D44): `gcode.verify` hands its body to the oracle as a machine-frame fixture too, so a rapid
+/// down into it is `fixture_contact` at its line, and one stopping above it is not.
+#[test]
+fn a_fixed_units_body_is_verified_on_a_table_setup() {
+    let mut m = router_4();
+    m["wcs_hint"] = json!({ "G54": [100, 100, -50] });
+    // x -10 to -6, y -100 to 200 and z up to 20 in the WCS.
+    m["axes"].as_array_mut().unwrap().last_mut().unwrap()["body"] =
+        json!({ "box": { "min": [90, 0, -100], "max": [94, 300, -30] } });
+    let feeds = json!({ "rpm": 18000, "cut": 1000, "plunge": 300 });
+    let stl = box_stl(Vec3::new(0.0, 0.0, -10.0), Vec3::new(100.0, 50.0, -1.0));
+    let job = json!({
+        "schema": "pathcraft.job/1",
+        "machine": { "inline": m },
+        "tools": [{ "id": "t", "tool": {
+            "number": 1, "name": "flat", "cutter": { "kind": "flat", "d": 6 }, "flute_length": 30,
+            "shank_d": 6, "stickout": 40, "gauge_length": 80, "flutes": 2, "center_cutting": true } }],
+        "parts": [{ "id": "p", "source": { "path": "part.stl", "sha256": sha256::hex(&stl), "format": "stl" } }],
+        "setups": [{
+            "id": "flat",
+            "verify_part": "p",
+            "stock": { "shape": { "box": { "min": [0, 0, -10], "max": [100, 50, 0] } }, "material": "aluminium" },
+            "wcs": { "register": "G54", "origin": { "explicit": [0, 0, 0] } },
+            "operations": [
+                { "id": "face", "tool": "t", "kind": { "facing": {} }, "feeds": feeds,
+                  "heights": { "bottom": -1 } }
+            ]
+        }]
+    });
+    let verify = |down: &str| {
+        let program = [
+            "G21",
+            "G17 G90 G94",
+            "G54",
+            "G0 Z25",
+            "M3 S18000",
+            "G0 X-8 Y10",
+            down,
+            "G0 Z25",
+            "M5",
+            "M30",
+        ]
+        .join("\n")
+            + "\n";
+        let mut ctx = ctx_with(&[
+            ("w/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+            ("w/test.nc", program.into_bytes()),
+            ("w/part.stl", stl.clone()),
+        ]);
+        Registry::new()
+            .invoke(
+                &mut ctx,
+                "gcode.verify",
+                json!({ "path": "w/job.json", "gcode": ["w/test.nc"] }),
+            )
+            .unwrap()
+    };
+    let contact = |out: &Value| -> Vec<Value> {
+        out["value"]["report"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["code"] == "fixture_contact")
+            .cloned()
+            .collect()
+    };
+    let into = verify("G0 Z10");
+    assert_eq!(into["value"]["pass"], json!(false), "{into:#}");
+    let at: Vec<Value> = contact(&into)
+        .into_iter()
+        .filter(|f| f["line"] == json!(7))
+        .collect();
+    assert_eq!(at.len(), 1, "{into:#}");
+    assert!(
+        at[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("body of rotary unit A"),
+        "{:#}",
+        at[0]
+    );
+    let over = verify("G0 Z22");
+    assert!(contact(&over).is_empty(), "{over:#}");
+}
