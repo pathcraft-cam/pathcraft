@@ -1,7 +1,7 @@
-//! Keep-outs the links must not enter (M6.12; architecture §3 D44, §12.1): the boxes a setup's
-//! rapids have to stay clear of that its clearance surface does not already keep them from, the
-//! machine-frame fixtures and a mounted rotary unit's `body`, given in the frame the moves are
-//! linked in. A rapid that would bring the tool into one is an error at the setup's clearance,
+//! Keep-outs the links must not enter (M6.12; architecture §3 D44, §12.1): the setup's fixtures
+//! of either frame and a mounted rotary unit's `body`, given in the frame the moves are linked
+//! in. The clearance surface keeps the rapids across clear of the workpiece-frame fixtures; the
+//! descents, the machine-frame fixtures and the body are what this check is for. A rapid that would bring the tool into one is an error at the setup's clearance,
 //! never re-routed silently: the user raises the surface (or moves the fixture).
 //!
 //! Source: the slab method for a segment against an axis-aligned box (T. L. Kay, J. T. Kajiya,
@@ -163,5 +163,36 @@ mod tests {
             .is_ok()
         );
         assert!(check_keep_outs(&[rapid(-60.0, 0.0, 0.0)], Vec3::ZERO, &[], 3.0, at).is_ok());
+    }
+
+    /// A box the tool would only touch is still refused: a rapid passing exactly one radius
+    /// beside it, one ending exactly one radius short of it, and one across exactly at its top.
+    #[test]
+    fn a_keep_out_touched_at_its_edge_is_refused() {
+        let at = "/setups/0/clearance/plane/safe_z";
+        for (from, to, why) in [
+            (
+                Vec3::new(0.0, 23.0, 5.0),
+                rapid(-100.0, 23.0, 5.0),
+                "beside it",
+            ),
+            (Vec3::new(0.0, 0.0, 5.0), rapid(-47.0, 0.0, 5.0), "up to it"),
+            (
+                Vec3::new(0.0, 0.0, 10.0),
+                rapid(-100.0, 0.0, 10.0),
+                "at its top",
+            ),
+        ] {
+            let e = check_keep_outs(&[to], from, &[body()], 3.0, at).expect_err(why);
+            assert_eq!(e.pointer, at, "{why}");
+        }
+        // A hair beyond each edge passes.
+        for (from, to) in [
+            (Vec3::new(0.0, 23.001, 5.0), rapid(-100.0, 23.001, 5.0)),
+            (Vec3::new(0.0, 0.0, 5.0), rapid(-46.999, 0.0, 5.0)),
+            (Vec3::new(0.0, 0.0, 10.001), rapid(-100.0, 0.0, 10.001)),
+        ] {
+            assert!(check_keep_outs(&[to], from, &[body()], 3.0, at).is_ok());
+        }
     }
 }

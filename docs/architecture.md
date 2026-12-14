@@ -311,7 +311,11 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
 
 A fixture's `frame` says whether it turns with the part (`workpiece`: clamps, vise jaws, chuck,
 tailstock on a rotary) or stays with the machine (`machine`). Links and rapids must avoid every
-fixture. Rotary `workholding` turns the part with that joint; its `pivot` is the measured axis
+fixture: linking checks each rapid against the fixtures and a mounted rotary unit's body (D44,
+`linking::keep_out`, the tool as the column of its radius above its tip), and one that would
+enter a box is an error at the clearance surface, never re-routed. A machine-frame box is
+placed through the WCS origin's machine coordinates (the machine's `wcs_hint`); without them it
+is an error. Rotary `workholding` turns the part with that joint; its `pivot` is the measured axis
 position, overriding the machine's nominal one.
 
 **Clearance is a surface, not a Z value** (golden rule 7). `clearance` is a plane (heights along
@@ -355,9 +359,10 @@ returns `unsupported_axis_mode` with the JSON pointer; 4-axis support then adds 
 file-format migration. v1 rejects so: a tool axis other than `{"fixed": [0, 0, 1]}` and a WCS
 orientation that tilts the tool axis (a turn about +Z keeps the axis but is `unsupported`: a
 rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
-cylinder clearance, box or cylinder stock) is validated in full (§12.1) and its planning
-answers `unsupported_axis_mode` at `workholding.rotary` until M6 builds it; cylinder stock
-under table workholding is `unsupported_axis_mode`.
+cylinder clearance, box or cylinder stock) is validated in full, planned and linked (§12.1);
+writing its G-code answers `unsupported_axis_mode` at `workholding.rotary` until the rotary
+post (M6.13) and its verification (M6.6) exist; cylinder stock under table workholding is
+`unsupported_axis_mode`.
 
 **Removable rotary units (D44).** A machine's rotary axis may be `removable` and carry its
 `body` (a keep-out box in machine coordinates: the unit's housing and tailstock), and a setup
@@ -2301,7 +2306,8 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   rotation is a G0 with the rotary word alone. Reason: a tool wholly on or beyond the surface
   cannot reach the stock, the part or a workpiece-frame fixture however the controller orders
   the axes, since only these are bound to lie within `safe_r`; machine-frame keep-outs stay with
-  the oracle's fixture check (`fixture_contact`, [oracle.md](oracle.md) §2).
+  linking's keep-out check (§3, setups) and the oracle's fixture check (`fixture_contact`,
+  [oracle.md](oracle.md) §2).
 
 **`Indexed` (M6).** `tool_axis: { "indexed": { "joints": { "A": 60 } } }`.
 
@@ -2310,10 +2316,14 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   material, so a plan may cut air and never meets material it does not expect). Every strategy
   then plans as for +Z and returns its `Toolpath` (§3); the strategies' in-process material
   starts again from that box (round stock's cylinder, D117) at each index position.
-* Linking links in the operation frame and writes the IR in the workpiece frame (§4): one
-  `Indexed` block per run of operations at one position, a `Reorient` (the angle as its hint,
-  the tip's position after the turn as `to`) between positions, on the clearance surface. `ir::validate` checks that the axis
-  changes only there and that arcs lie normal to it.
+* Linking links in the operation frame, under the clearance cylinder's tangent height there,
+  and writes the IR in the workpiece frame (§4): one `Indexed` block per operation in the job's
+  order (never regrouped by angle), and a `Reorient` (the angle as its hint, the tip's position
+  after the turn as `to`) on the clearance surface wherever the angle changes. The joint turns
+  alone, so the tip keeps its place in the operation frames. In every operation frame a
+  machine-frame keep-out stands at its machine coordinates minus the WCS origin's, while the
+  workpiece-frame fixtures turn with the part. `ir::validate` checks that the axis changes only
+  at a `Reorient` and that arcs lie normal to it.
 * **Drawings (D65).** A 2D operation at an index reads its drawing in the
   operation frame: the drawing's plane is the plane normal to the tool axis, through the
   rotary axis, so one drawing serves every face of a prism. A rotary setup is verified against
