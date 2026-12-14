@@ -163,14 +163,12 @@ pub const ACTIONS: &[Action] = &[
     act("Apply tool", &["job.validate", "job.edit"]),
     // The user's tool library (M2b.25), managed in its window (M2d.8): a library tool copied
     // into the job; a job tool not in the library saved to it, which the engine checks before
-    // the shell stores it in its settings. A changed job tool (M2d.8): its values saved over
-    // its library tool's after the prompt (*Update library tool* opens it, [`OPENERS`]), or
-    // the library tool's copied into it, one `job.edit` that Undo takes back.
+    // the shell stores it in its settings and links the job tool to it (M2i.7). A tool from a
+    // library made the job's alone: one `job.edit` that Undo takes back.
     act("Add to job", &["job.edit"]),
-    act("Save to library", &["tools.check"]),
+    act("Save to library", &["tools.check", "job.edit"]),
     act("Remove from library", &["tools.check"]),
-    act(crate::tool_library::CONFIRM_UPDATE, &["tools.check"]),
-    act(crate::tool_library::RESET, &["job.edit"]),
+    act(crate::tool_library::DETACH, &["job.edit"]),
     // An operation's feeds saved as its library tool's preset for the stock material (M2d.9),
     // after the prompt (*Save feeds to library* opens it, [`OPENERS`]); the job is unchanged.
     act(crate::editors::CONFIRM_SAVE_FEEDS, &["tools.check"]),
@@ -325,13 +323,8 @@ pub const OPENERS: &[(&str, &str)] = &[
     (crate::move_turn::MOVE_TURN, crate::move_turn::DONE),
     // The Nest group's *Nest parts…* (M5.20): the nesting editor in the inspector.
     (crate::nest::NEST, crate::nest::APPLY),
-    // A changed job tool's *Update library tool* (M2d.8): the prompt, since the library is
+    // An operation's *Save to library* of its feeds (M2d.9): the prompt, since the library is
     // outside the job's undo.
-    (
-        crate::tool_library::UPDATE,
-        crate::tool_library::CONFIRM_UPDATE,
-    ),
-    // An operation's *Save to library* of its feeds (M2d.9): the prompt, for the same reason.
     (
         crate::editors::SAVE_FEEDS,
         crate::editors::CONFIRM_SAVE_FEEDS,
@@ -424,11 +417,10 @@ pub const LOCAL: &[&str] = &[
     // nothing, which is no button.
     crate::job_tree::SPACE,
     // The tool library window (M2d.8): opened from the Job tab and the new tool editor, closed with its button (or Escape, or a click beside it); its rows show a
-    // library tool ([`LOCAL_PREFIXES`]). The update prompt's *Cancel update* saves nothing.
+    // library tool ([`LOCAL_PREFIXES`]).
     crate::tool_library::OPEN,
     crate::tool_library::FROM_LIBRARY,
     crate::tool_library::CLOSE,
-    crate::tool_library::CANCEL_UPDATE,
     // An operation's *Load from library* (M2d.9) puts its library tool's preset into the
     // editor's fields, which *Apply operation* sends; the feeds prompt's Cancel saves nothing.
     crate::editors::LOAD_FEEDS,
@@ -540,6 +532,11 @@ pub const LOCAL_PREFIXES: &[&str] = &[
 /// 3D view (`view.scene`) and, for a setup whose program is no longer current, which of its
 /// operations the next calculation plans again ([`PLANS`], M2g.3). They change nothing.
 pub const READS: [&str; 3] = ["job.get", "view.scene", PLANS];
+
+/// What follows an action that opens a job or changes a tool library while a job with tools
+/// from a library is open (M2i.7, `library_link.rs`): the job's linked tools are refreshed
+/// from their libraries, as one undo step that the Messages tab spells out.
+pub const REFRESH: &str = "tools.sync";
 
 /// Which operations of a setup the next calculation plans again (M2g.3): what marks them out
 /// of date ([`crate::Shell::ask_plans`]).

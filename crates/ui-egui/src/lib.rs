@@ -50,6 +50,7 @@ pub mod job_tree;
 mod labels;
 pub mod lay_flat;
 pub mod libraries;
+mod library_link;
 pub mod messages;
 pub mod move_turn;
 pub mod nest;
@@ -261,6 +262,9 @@ pub struct Shell {
     library: tool_library::ToolLibrary,
     /// The user's tool libraries (M2i.6, `libraries.rs`); `library` shows the first.
     libraries: Vec<libraries::LibraryView>,
+    /// A library store under way whose values the action itself puts into the job
+    /// (`library_link.rs`): the refresh that follows a library's change is left out.
+    linking: bool,
     /// Where the 3D view was drawn last frame, for the toast over it.
     central: egui::Rect,
     /// Where each region of the layout was drawn last frame (the layout guard rails, M2b.8).
@@ -351,6 +355,7 @@ impl Shell {
             msgs: messages::Messages::default(),
             library: tool_library::ToolLibrary::default(),
             libraries: Vec::new(),
+            linking: false,
             central: egui::Rect::NOTHING,
             regions: Regions::default(),
             basics: basics::Basics::default(),
@@ -806,7 +811,6 @@ impl Shell {
         // The tool library window (M2d.8), then the prompts that open over it.
         self.library_window_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());
-        self.update_prompt_ui(ui.ctx());
         self.feeds_prompt_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
         self.title_ui(ui.ctx());

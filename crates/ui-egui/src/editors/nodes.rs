@@ -401,8 +401,9 @@ impl Shell {
                  own. An operation's Tool choice offers the tools of your tool library too, and \
                  copies the one chosen into the job; the tool library's window (Job tab) \
                  manages your library and copies one beforehand (Add to job), Add tool (Job \
-                 tab) makes a new one. A tool's row says whether it is linked to your \
-                 library's, changed, or not in the library.",
+                 tab) makes a new one. A tool's row says which library it is from, or that \
+                 it is not in a library; a tool from a library is refreshed from it when \
+                 the job is opened.",
             ),
         );
         theme::label(ui, count_text(count, "tool", "tools"));

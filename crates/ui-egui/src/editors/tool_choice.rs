@@ -25,27 +25,28 @@ pub(crate) fn library_id(choice: &str) -> Option<&str> {
     choice.strip_prefix(FROM_LIBRARY)
 }
 
-/// Whether `job` holds the library tool `lib` as it is: a tool with its id, linked to it
-/// (M2d.8: the same values, the T number aside).
-fn in_job(job: &Value, lib: &Value) -> bool {
-    job["tools"].as_array().into_iter().flatten().any(|t| {
-        t["id"] == lib["id"]
-            && crate::tool_library::link_status(std::slice::from_ref(lib), t)
-                == crate::tool_library::Link::Linked
+/// The library tools offered beside the job's: those of the library `name` the job holds no
+/// copy of (M2i.7: a copy is the job tool linked to it).
+fn offered<'a>(
+    job: &'a Value,
+    name: &'a str,
+    library: &'a [Value],
+) -> impl Iterator<Item = &'a Value> {
+    library.iter().filter(move |t| {
+        t["id"]
+            .as_str()
+            .is_some_and(|id| crate::tool_library::job_copy(job, name, id).is_none())
     })
-}
-
-/// The library tools offered beside the job's: those the job does not hold as they are.
-fn offered<'a>(job: &'a Value, library: &'a [Value]) -> impl Iterator<Item = &'a Value> {
-    library
-        .iter()
-        .filter(|t| t["id"].as_str().is_some() && !in_job(job, t))
 }
 
 /// The choices of the Tool field: the job's tool ids, then the offered library tools, each
 /// with the words it shows: "flat6.35 (from your tool library, demo)", or, where the job uses
 /// its id, "flat6 (from your tool library, added as flat6-2)". A job tool shows its id.
-pub(crate) fn tool_choices(job: &Value, library: &[Value]) -> (Vec<String>, Vec<(String, String)>) {
+pub(crate) fn tool_choices(
+    job: &Value,
+    name: &str,
+    library: &[Value],
+) -> (Vec<String>, Vec<(String, String)>) {
     let mut values: Vec<String> = job["tools"]
         .as_array()
         .into_iter()
@@ -53,9 +54,9 @@ pub(crate) fn tool_choices(job: &Value, library: &[Value]) -> (Vec<String>, Vec<
         .filter_map(|t| t["id"].as_str().map(str::to_owned))
         .collect();
     let mut texts = Vec::new();
-    for t in offered(job, library) {
+    for t in offered(job, name, library) {
         let id = t["id"].as_str().unwrap_or_default();
-        let entry = crate::tool_library::entry_for_job(job, t);
+        let entry = crate::tool_library::entry_for_job(job, name, t);
         let mut notes = vec!["from your tool library".to_owned()];
         if crate::tool_library::is_demo(t) {
             notes.push("demo".to_owned());
@@ -79,7 +80,8 @@ pub(crate) fn chosen_tool(job: &Value, library: &[Value], choice: &str) -> Optio
         Some(id) => library
             .iter()
             .find(|t| t["id"] == id)
-            .map(|t| crate::tool_library::entry_for_job(job, t)),
+            // Its values, not its link, are what the fields show.
+            .map(|t| crate::tool_library::entry_for_job(job, "", t)),
         None => job["tools"]
             .as_array()?
             .iter()
@@ -93,6 +95,7 @@ pub(crate) fn chosen_tool(job: &Value, library: &[Value], choice: &str) -> Optio
 /// `Err` says why when the library has no such tool (any more).
 pub(crate) fn with_library_tool(
     job: &Value,
+    name: &str,
     library: &[Value],
     op: &Value,
 ) -> Result<Option<(Value, Value)>, String> {
@@ -104,7 +107,7 @@ pub(crate) fn with_library_tool(
             "your tool library has no tool {id} (any more): choose another tool"
         ));
     };
-    let entry = crate::tool_library::entry_for_job(job, tool);
+    let entry = crate::tool_library::entry_for_job(job, name, tool);
     let mut op = op.clone();
     op["tool"] = entry["id"].clone();
     Ok(Some((op, entry)))
@@ -135,7 +138,7 @@ mod tests {
     }
 
     /// The job's tools first, then the library's, labelled; a clash names the copy's id, and
-    /// a tool the job holds as it is is offered once.
+    /// a library tool the job holds a copy of (a tool linked to it) is offered once.
     #[test]
     fn the_choices_are_the_jobs_then_the_librarys() {
         let library = [
@@ -146,10 +149,10 @@ mod tests {
         let job = json!({ "tools": [
             { "id": "flat6", "tool": { "number": 1, "name": "flat6",
               "cutter": { "kind": "flat", "d": 5.0 } } },
-            { "id": "ball6", "tool": { "number": 7, "name": "ball6",
+            { "id": "ball6", "library": "Shop", "tool": { "number": 7, "name": "ball6",
               "cutter": { "kind": "flat", "d": 6.0 } } },
         ] });
-        let (values, texts) = tool_choices(&job, &library);
+        let (values, texts) = tool_choices(&job, "Shop", &library);
         assert_eq!(values, ["flat6", "ball6", "library:flat3", "library:flat6"]);
         assert_eq!(
             texts,
@@ -165,7 +168,7 @@ mod tests {
             ]
         );
         // No job tools: the library's alone.
-        let (values, _) = tool_choices(&json!({ "tools": [] }), &library);
+        let (values, _) = tool_choices(&json!({ "tools": [] }), "Shop", &library);
         assert_eq!(values, ["library:flat3", "library:flat6", "library:ball6"]);
     }
 
@@ -177,9 +180,14 @@ mod tests {
             { "id": "flat6", "tool": { "number": 1, "cutter": { "kind": "flat", "d": 5.0 } } },
         ] });
         let op = json!({ "tool": "library:flat6", "kind": { "pocket": {} } });
-        let (op, entry) = with_library_tool(&job, &library, &op).unwrap().unwrap();
+        let (op, entry) = with_library_tool(&job, "Shop", &library, &op)
+            .unwrap()
+            .unwrap();
         assert_eq!(op["tool"], "flat6-2");
         assert_eq!(entry["id"], "flat6-2");
+        // The copy is linked to its library tool (M2i.7).
+        assert_eq!(entry["library"], "Shop");
+        assert_eq!(entry["library_id"], "flat6");
         assert_eq!(entry["tool"]["number"], 2);
         assert_eq!(
             copied_text("library:flat6", &entry),
@@ -187,9 +195,9 @@ mod tests {
         );
         // A job tool is left alone; a library tool gone is an error.
         let own = json!({ "tool": "flat6" });
-        assert_eq!(with_library_tool(&job, &library, &own), Ok(None));
+        assert_eq!(with_library_tool(&job, "Shop", &library, &own), Ok(None));
         let gone = json!({ "tool": "library:nope" });
-        assert!(with_library_tool(&job, &library, &gone).is_err());
+        assert!(with_library_tool(&job, "Shop", &library, &gone).is_err());
         assert_eq!(
             chosen_tool(&job, &library, "library:flat6").map(|t| t["id"].clone()),
             Some(json!("flat6-2"))

@@ -198,6 +198,7 @@ impl Shell {
         for n in set.notices {
             self.notice(n);
         }
+        self.refresh_from_libraries();
         self.show_first();
     }
 
@@ -318,6 +319,10 @@ impl Shell {
         self.show_first();
         self.msgs
             .push(Severity::Info, code::LIBRARY_SAVED, done, None, None);
+        // The open job's copies follow their library (`library_link.rs`).
+        if !self.linking {
+            self.refresh_from_libraries();
+        }
         true
     }
 
@@ -334,6 +339,14 @@ impl Shell {
             None => return false,
         };
         self.write_library(index, name, document, done)
+    }
+
+    /// The name of the first library, the one the single-library window and the Tool choice
+    /// show ("My tools" before there is one).
+    pub(crate) fn first_library_name(&self) -> String {
+        self.libraries
+            .first()
+            .map_or_else(|| LEGACY_NAME.to_owned(), |l| l.name.clone())
     }
 
     /// The first library as a library file's JSON (the export's); an empty library when there

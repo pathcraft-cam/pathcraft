@@ -193,8 +193,8 @@ fn without_a_store_the_library_is_not_kept() {
     );
 }
 
-/// The library round trip: a demo tool copied into the job (linked), the job's copy changed
-/// (changed) and saved back with *Update library tool* (linked again); the store holds a
+/// The library round trip: a demo tool copied into the job (from the library) and changed in
+/// the job's inspector, which changes the library tool; the store holds a
 /// pathcraft.tools/1 file, and a new shell over the same store reads the same library.
 #[test]
 fn the_library_is_kept_and_read_back() {
@@ -204,7 +204,7 @@ fn the_library_is_kept_and_read_back() {
     f.click(FLAT);
     f.click("Add to job");
     // The window stays open, and says the job holds the tool now.
-    f.h.get_by_label("In this job as T2 flat6.35: linked");
+    f.h.get_by_label("In this job as T2 flat6.35: from My tools");
     f.close();
     let job = f.job();
     let added = &job["tools"][1];
@@ -219,19 +219,22 @@ fn the_library_is_kept_and_read_back() {
         f.h.state().selection(),
         &crate::Selection::Tool("flat6.35".into())
     );
-    // Linked: nothing to save back, so no button offers it.
-    assert_eq!(f.h.state().tool_link("flat6.35"), Some(Link::Linked));
+    // From the library: nothing to save back, so no button offers it.
+    let mine = Link::From {
+        library: "My tools".to_owned(),
+    };
+    assert_eq!(f.h.state().tool_link("flat6.35"), Some(mine.clone()));
+    assert_eq!(added["library"], "My tools");
     assert!(f.h.query_by_label("Save to library").is_none());
-    assert!(f.h.query_by_label(UPDATE).is_none());
 
-    // Renamed in the job and saved: the library's tool is the user's now.
+    // Renamed in the job: the library's tool takes the name, and is the user's now (M2i.7).
     Script::new(&mut f.h).type_into("Tool description", "my 1/4 in end mill");
     f.click("Apply tool");
-    assert_eq!(f.h.state().tool_link("flat6.35"), Some(Link::Changed));
-    f.click(UPDATE);
-    f.click(CONFIRM_UPDATE);
-    assert_eq!(f.ran().last().map(String::as_str), Some("tools.check"));
-    assert_eq!(f.h.state().tool_link("flat6.35"), Some(Link::Linked));
+    assert_eq!(
+        f.ran()[f.ran().len() - 3..],
+        ["job.validate", "tools.check", "job.edit"]
+    );
+    assert_eq!(f.h.state().tool_link("flat6.35"), Some(mine));
     assert!(
         f.codes().contains(&code::LIBRARY_SAVED.to_owned()),
         "{:?}",
@@ -277,15 +280,21 @@ fn a_copied_tool_feeds_new_operations() {
     let mut f = Fixture::new(None);
     f.open_job();
     f.window();
-    // Twice: the second copy gets a free id and T number.
+    // Twice: the job holds the library tool after the first, so the second copies nothing
+    // and selects the copy (M2i.7).
     f.click(FLAT);
     f.click("Add to job");
+    let steps = f.undo_steps();
     f.click(FLAT);
     f.click("Add to job");
     f.close();
     let job = f.job();
-    assert_eq!(job["tools"][2]["id"], "flat6.35-2");
-    assert_eq!(job["tools"][2]["tool"]["number"], 3);
+    assert_eq!(f.tool_ids(), ["flat6", "flat6.35"]);
+    assert_eq!(f.undo_steps(), steps);
+    assert_eq!(
+        f.h.state().selection(),
+        &crate::Selection::Tool("flat6.35".into())
+    );
     let v = f.h.state_mut().call("job.validate", json!({ "job": job }));
     assert!(v.is_ok(), "{v:?}");
 
@@ -393,27 +402,27 @@ fn copies_get_free_ids_and_numbers() {
                        "presets": [] });
     let job = json!({ "tools": [] });
     assert_eq!(
-        entry_for_job(&job, &tool),
-        json!({ "id": "t", "tool": { "number": 1 } })
+        entry_for_job(&job, "Shop", &tool),
+        json!({ "id": "t", "tool": { "number": 1 }, "library": "Shop" })
     );
     let job = json!({ "tools": [
         { "id": "t", "tool": { "number": 1 } },
         { "id": "t-2", "tool": { "number": 4 } }
     ] });
     assert_eq!(
-        entry_for_job(&job, &tool),
-        json!({ "id": "t-3", "tool": { "number": 5 } })
+        entry_for_job(&job, "Shop", &tool),
+        json!({ "id": "t-3", "tool": { "number": 5 }, "library": "Shop", "library_id": "t" })
     );
     // A long id stays within the format's 64 characters.
     let long = json!({ "id": "x".repeat(64), "tool": { "number": 1 } });
     let job = json!({ "tools": [{ "id": "x".repeat(64), "tool": { "number": 1 } }] });
-    let id = entry_for_job(&job, &long)["id"]
+    let id = entry_for_job(&job, "Shop", &long)["id"]
         .as_str()
         .unwrap()
         .to_owned();
     assert!(id.len() <= 64 && id.ends_with("-2"), "{id}");
     // Nonsense in, no panic out.
-    let _ = entry_for_job(&json!(null), &json!(7));
+    let _ = entry_for_job(&json!(null), "Shop", &json!(7));
 }
 
 #[test]
@@ -527,7 +536,7 @@ fn a_library_tool_comes_with_its_new_operation_in_one_undo_step() {
     let lib = f.lib().tool("flat6.35").unwrap().clone();
     assert_eq!(
         job["tools"][1],
-        entry_for_job(&json!({ "tools": [job["tools"][0]] }), &lib)
+        entry_for_job(&json!({ "tools": [job["tools"][0]] }), "My tools", &lib)
     );
     assert_eq!(
         f.h.state().selection(),
@@ -567,12 +576,15 @@ fn a_library_tool_whose_id_the_job_uses_is_copied_under_a_free_id() {
     f.click(FLAT);
     f.click("Add to job");
     f.close();
-    // The job's flat6.35, changed in the job: no longer the library's.
+    // The job's flat6.35, detached and changed in the job: no longer the library's.
     let mine = json!("my own 1/4 in end mill");
     f.h.state_mut()
         .call(
             "job.edit",
-            json!({ "patch": [{ "op": "replace", "path": "/tools/1/tool/name", "value": mine }] }),
+            json!({ "patch": [
+                { "op": "remove", "path": "/tools/1/library" },
+                { "op": "replace", "path": "/tools/1/tool/name", "value": mine }
+            ] }),
         )
         .unwrap();
     f.h.state_mut().refresh();
