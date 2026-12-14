@@ -269,16 +269,21 @@ impl<'a> Filter<'a> {
         self.query
     }
 
-    /// Whether the row labelled `label` is drawn; noted when it is.
+    /// Whether the row labelled `label` is drawn; noted when it is. A label that is no row of
+    /// [`ROWS`] is never drawn, and is noted all the same, so the tests that hold the dialog
+    /// to the table fail on it (`every_group_draws_its_rows`).
     pub fn show(&mut self, label: &'static str) -> bool {
-        let found = ROWS
-            .iter()
-            .find(|r| r.label == label)
-            .is_none_or(|r| matches(self.query, r));
-        if found {
-            self.drawn.push(label);
+        match ROWS.iter().find(|r| r.label == label) {
+            None => {
+                self.drawn.push(label);
+                false
+            }
+            Some(r) if matches(self.query, r) => {
+                self.drawn.push(label);
+                true
+            }
+            Some(_) => false,
         }
-        found
     }
 }
 

@@ -33,7 +33,8 @@ fn every_pref() -> Prefs {
         parts_folder: Some("/home/u/parts".to_owned()),
         autosave_minutes: 10,
         new_op: OpDefaults::default(),
-        ..Prefs::default()
+        library_order: vec!["Shop".to_owned(), "Bench".to_owned()],
+        libraries: vec!["Bench".to_owned()],
     }
 }
 
@@ -103,9 +104,14 @@ fn preferences_round_trip() {
             "schema": PREFS_SCHEMA,
             "tooltips": "long",
             "hints": false,
-            "new_job": { "machine": LINUXCNC, "material": { "wood": { "kind": "MDF" } } },
+            "new_job": {
+                "machine": LINUXCNC,
+                "material": { "wood": { "kind": "MDF" } },
+                "libraries": ["Bench"],
+            },
             "folders": { "jobs": "/home/u/jobs", "parts": "/home/u/parts" },
             "autosave_minutes": 10,
+            "tool_libraries": { "order": ["Shop", "Bench"] },
         })
     );
     // The defaults: no new job or folders section.
@@ -166,6 +172,9 @@ fn a_malformed_file_gives_the_defaults() {
 fn a_bad_value_is_left_at_its_default() {
     let long = "x".repeat(MAX_PATH_BYTES + 1);
     let long_name = "m".repeat(MAX_NAME_CHARS + 1);
+    let too_many: Vec<String> = (0..=pathcraft_engine::libraries::MAX_LIBRARY_FILES)
+        .map(|i| format!("L{i}"))
+        .collect();
     let cases: Vec<(Value, &str)> = vec![
         (json!({ "tooltips": "soon" }), "`tooltips`"),
         (json!({ "tooltips": 3 }), "`tooltips`"),
@@ -221,6 +230,45 @@ fn a_bad_value_is_left_at_its_default() {
             "parts folder",
         ),
         (json!({ "folders": { "parts": true } }), "parts folder"),
+        // The tool libraries' order and a new job's default libraries (M2i.9): lists of
+        // names a library can have, none twice, at most as many as a job lists.
+        (json!({ "tool_libraries": 5 }), "`tool_libraries`"),
+        (
+            json!({ "tool_libraries": { "order": "x" } }),
+            "order of the tool libraries",
+        ),
+        (
+            json!({ "tool_libraries": { "order": [1] } }),
+            "order of the tool libraries",
+        ),
+        (
+            json!({ "tool_libraries": { "order": ["A", "A"] } }),
+            "order of the tool libraries",
+        ),
+        (
+            json!({ "tool_libraries": { "order": [long_name] } }),
+            "order of the tool libraries",
+        ),
+        (
+            json!({ "tool_libraries": { "order": too_many } }),
+            "order of the tool libraries",
+        ),
+        (
+            json!({ "new_job": { "libraries": ["a\u{1}b"] } }),
+            "default tool libraries",
+        ),
+        (
+            json!({ "new_job": { "libraries": [""] } }),
+            "default tool libraries",
+        ),
+        (
+            json!({ "new_job": { "libraries": ["Shop", "Shop"] } }),
+            "default tool libraries",
+        ),
+        (
+            json!({ "new_job": { "libraries": "Shop" } }),
+            "default tool libraries",
+        ),
     ];
     for (mut v, says) in cases {
         v["schema"] = json!(PREFS_SCHEMA);
@@ -280,7 +328,13 @@ fn problems_with_the_stored_preferences_are_start_up_notices() {
 /// `job.edit`.
 #[test]
 fn new_job_uses_the_stored_defaults() {
-    let mut f = Fixture::new(Some(&every_pref().to_bytes()));
+    // No tool libraries in this store: no default libraries (prefs/groups/tests.rs has them).
+    let p = Prefs {
+        library_order: Vec::new(),
+        libraries: Vec::new(),
+        ..every_pref()
+    };
+    let mut f = Fixture::new(Some(&p.to_bytes()));
     assert!(
         f.h.state().notices().is_empty(),
         "{:?}",
@@ -637,4 +691,39 @@ fn a_default_wood_or_plastic_needs_no_kind() {
         StockMaterial::from_value(&json!({ "wood": { "kind": "" } })),
         None
     );
+}
+
+/// M2i.9 (the lead's B2 on #600): preferences with every value at its cap (both lists of
+/// library names full of the longest names, four-byte characters; the longest folders, of
+/// characters JSON escapes) are written under [`MAX_PREFS_BYTES`] and read back whole.
+#[test]
+fn preferences_at_every_cap_round_trip() {
+    let names = |c: char| -> Vec<String> {
+        (0..pathcraft_engine::libraries::MAX_LIBRARY_FILES)
+            .map(|i| {
+                let tag = i.to_string();
+                let fill: String = std::iter::repeat_n(c, MAX_NAME_CHARS - tag.len()).collect();
+                format!("{tag}{fill}")
+            })
+            .collect()
+    };
+    let folder = |c: char| -> String {
+        let mut f = String::from("/");
+        while f.len() + c.len_utf8() <= MAX_PATH_BYTES {
+            f.push(c);
+        }
+        f
+    };
+    let p = Prefs {
+        machine: Some("\u{1F527}".repeat(MAX_NAME_CHARS)),
+        material: Some(StockMaterial::Other("\u{1F333}".repeat(MAX_NAME_CHARS))),
+        jobs_folder: Some(folder('"')),
+        parts_folder: Some(folder('\\')),
+        library_order: names('\u{1F6E0}'),
+        libraries: names('\u{6F22}'),
+        ..every_pref()
+    };
+    let bytes = p.to_bytes();
+    assert!(bytes.len() <= MAX_PREFS_BYTES, "{} bytes", bytes.len());
+    assert_eq!(Prefs::parse(&bytes), (p, Vec::new()));
 }

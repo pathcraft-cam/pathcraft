@@ -497,4 +497,31 @@ fn job_new_takes_the_libraries_the_job_uses() {
     // The same name with no libraries loaded: taken.
     ctx.tool_libraries.clear();
     new(&mut ctx, json!(["Shop", "Lathe"])).expect("taken");
+    // A name the job's own rules refuse beyond its form (a control character): the job's
+    // `invalid_job`, at the param, not at a job pointer.
+    let e = new(&mut ctx, json!(["Sh\u{7}op"])).expect_err("refused");
+    assert_eq!(e.code, code::INVALID_JOB);
+    assert_eq!(at(&e), "/libraries/0");
+}
+
+/// The lead's N4 on #600: on the CLI's path, with libraries of tools loaded, a new job that
+/// uses them still has no tools: names only.
+#[test]
+fn job_new_with_loaded_libraries_brings_no_tools() {
+    let mut ctx = ctx_with_libraries();
+    let v = invoke(
+        &mut ctx,
+        "job.new",
+        json!({ "machine": "generic-grbl-300x300", "libraries": ["Shop", "Bench"] }),
+    )
+    .expect("job.new");
+    let job = invoke(&mut ctx, "job.get", json!({})).expect("job.get")["value"]["job"].clone();
+    assert_eq!(job["libraries"], json!(["Shop", "Bench"]), "{v}");
+    assert_eq!(job["tools"], json!([]));
+    // Shop has a tool: it stays in the library.
+    assert!(
+        ctx.tool_libraries
+            .iter()
+            .any(|l| l.name == "Shop" && !l.library.tools.is_empty())
+    );
 }

@@ -491,12 +491,25 @@ impl Shell {
             self.library_error("no settings store here: nothing is set aside".to_owned());
             return false;
         };
+        // The folder's names, listed once (no file is read to see whether it is there); the
+        // rename itself still refuses a name that is there by then.
+        let taken: Vec<String> = match settings.names(LIBRARY_DIR) {
+            Ok(names) => names
+                .unwrap_or_default()
+                .iter()
+                .map(|n| in_folder(n))
+                .collect(),
+            Err(e) => {
+                self.library_error(format!("the tool library `{name}` was not removed: {e}"));
+                return false;
+            }
+        };
         let free = (0..MAX_SET_ASIDE)
             .map(|i| match i {
                 0 => format!("{file}.removed"),
                 n => format!("{file}.removed.{n}"),
             })
-            .find(|to| matches!(settings.load(to), Ok(None)));
+            .find(|to| !taken.contains(to));
         let Some(to) = free else {
             self.library_error(format!(
                 "the tool library `{name}` was not removed: {file}.removed and its {} \

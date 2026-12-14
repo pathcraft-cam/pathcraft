@@ -181,7 +181,7 @@ fn the_search_finds_rows_by_label_words_and_group() {
 
 /// The order: *move up* and *move down* change the list, applied and stored as
 /// `tool_libraries.order`; the libraries the order does not name come after, by file; a name
-/// no longer there is dropped from what is stored.
+/// that is no library here is kept, after them.
 #[test]
 fn the_libraries_order_is_moved_applied_and_stored() {
     let stored = Prefs {
@@ -213,7 +213,8 @@ fn the_libraries_order_is_moved_applied_and_stored() {
     s.click(&move_up("Lathe"));
     s.click(APPLY);
     assert_eq!(f.names(), ["Lathe", "Bench", "Shop"]);
-    assert_eq!(f.stored().library_order, ["Lathe", "Bench", "Shop"]);
+    // `Gone`, no library here, is kept after them (N1).
+    assert_eq!(f.stored().library_order, ["Lathe", "Bench", "Shop", "Gone"]);
 }
 
 /// The default libraries of a new job: ticked, applied and stored in the libraries' order;
@@ -378,25 +379,29 @@ fn the_folders_open_in_the_file_manager() {
     );
 }
 
-/// D120: neither the libraries' order nor the defaults of a new job change a program: a
-/// corpus job gives the same `job.run` result under them as without them.
+/// D120 (the lead's B1 on #600): neither the libraries' order nor the default libraries of a
+/// new job change a program. The order is not the files' (`Bench` before `Shop`, files `a.json`
+/// = Shop, `b.json` = Bench) and the defaults are what `new_job_libraries` gives, so the test
+/// cannot pass by comparing two equal setups. Corpus 07, opened, gives the same `job.run`
+/// result and job; a job made with `job.new` under the defaults has the same tools, the same
+/// program and the same job but for its `libraries`.
 #[test]
 fn the_library_preferences_never_change_a_program() {
     const JOB: &str = "/w/job.json";
-    let files = || {
-        SharedHost::with(&[
+    const DXF: &str = "/w/part.dxf";
+    let order = vec!["Bench".to_owned(), "Shop".to_owned()];
+    let defaults = vec!["Bench".to_owned(), "Shop".to_owned()];
+    let shell = |prefs: Option<Prefs>| {
+        let files = SharedHost::with(&[
             (
                 JOB,
                 include_bytes!("../../../../../corpus/07-pocket-rect/job.json"),
             ),
             (
-                "/w/part.dxf",
+                DXF,
                 include_bytes!("../../../../../corpus/07-pocket-rect/part.dxf"),
             ),
-        ])
-    };
-    let run = |prefs: Option<Prefs>| {
-        let files = files();
+        ]);
         let settings = MemSettings::over(&files);
         for (file, name) in [("a.json", "Shop"), ("b.json", "Bench")] {
             settings
@@ -414,24 +419,161 @@ fn the_library_preferences_never_change_a_program() {
         let shell = Shell::new(Box::new(engine)).with_settings(Box::new(settings));
         let mut h = harness_sized(shell, TALL);
         h.run();
+        h
+    };
+    let prefs = Prefs {
+        library_order: order.clone(),
+        libraries: defaults.clone(),
+        ..Prefs::default()
+    };
+    let names = |h: &Harness<'_, Shell>| -> Vec<String> {
+        h.state()
+            .ordered_libraries()
+            .iter()
+            .map(|l| l.name.clone())
+            .collect()
+    };
+    let mut plain = shell(None);
+    let mut with = shell(Some(prefs));
+    // The preferences are in force, and not the default ones.
+    assert_eq!(names(&plain), ["Shop", "Bench"]);
+    assert_eq!(names(&with), order);
+    assert!(plain.state().new_job_libraries().is_empty());
+    assert_eq!(with.state().new_job_libraries(), defaults);
+
+    // An existing job.
+    let opened = |h: &mut Harness<'static, Shell>| {
         let r = h
             .state_mut()
             .call("job.open", json!({ "path": JOB, "discard": true }));
         assert!(r.is_ok(), "{r:?}");
         h.state_mut().refresh();
         h.run();
-        let job = h.state().job().cloned();
+        let out = h
+            .state_mut()
+            .call("job.run", json!({ "session": true }))
+            .expect("job.run");
+        (h.state().job().cloned(), out)
+    };
+    assert_eq!(opened(&mut plain), opened(&mut with));
+
+    // A new job through the shell's own New job, a part and a setup added the same way.
+    let made = |h: &mut Harness<'static, Shell>| {
+        let mut s = Script::new(h);
+        s.click("New job");
+        if s.h.query_by_label(crate::basics::DONT_SAVE).is_some() {
+            s.click(crate::basics::DONT_SAVE);
+        }
+        let job = h.state().job().cloned().expect("job");
+        let mut built = serde_json::from_slice::<Value>(include_bytes!(
+            "../../../../../corpus/07-pocket-rect/job.json"
+        ))
+        .expect("corpus job");
+        // The corpus job's content on the new job's machine, libraries and name.
+        built["machine"] = job["machine"].clone();
+        built["meta"] = job["meta"].clone();
+        if let Some(l) = job.get("libraries") {
+            built["libraries"] = l.clone();
+        }
+        let r = h.state_mut().call(
+            "job.open",
+            json!({ "job": built, "path": JOB, "discard": true }),
+        );
+        assert!(r.is_ok(), "{r:?}");
         let out = h
             .state_mut()
             .call("job.run", json!({ "session": true }))
             .expect("job.run");
         (job, out)
     };
-    let plain = run(None);
-    let with = run(Some(Prefs {
-        library_order: vec!["Shop".into(), "Bench".into()],
-        libraries: vec!["Bench".into()],
+    let (job_plain, out_plain) = made(&mut plain);
+    let (job_with, out_with) = made(&mut with);
+    assert_eq!(job_with["libraries"], json!(defaults));
+    assert!(job_plain.get("libraries").is_none(), "{job_plain}");
+    assert_eq!(job_with["tools"], job_plain["tools"]);
+    let mut without = job_with.clone();
+    if let Some(o) = without.as_object_mut() {
+        o.remove("libraries");
+    }
+    assert_eq!(without, job_plain);
+    assert_eq!(out_with, out_plain);
+}
+
+/// The lead's N1 on #600: a library name the preferences keep that is no library here (its
+/// file did not load) survives an Apply of anything else, in the order and in the defaults.
+#[test]
+fn names_of_libraries_not_here_are_kept() {
+    let stored = Prefs {
+        library_order: vec!["Gone".into(), "Shop".into()],
+        libraries: vec!["Gone".into(), "Shop".into()],
         ..Prefs::default()
-    }));
-    assert_eq!(plain, with);
+    };
+    let mut f = Fixture::new(
+        &[("a.json", "Shop", 1), ("b.json", "Bench", 0)],
+        Some(stored),
+    );
+    f.open(Group::Appearance);
+    let mut s = f.script();
+    s.choose(crate::prefs::TOOLTIPS, crate::prefs::Tooltips::Long.text());
+    s.click(APPLY);
+    let p = f.stored();
+    assert_eq!(p.tooltips, crate::prefs::Tooltips::Long);
+    assert_eq!(p.library_order, ["Shop", "Bench", "Gone"]);
+    assert_eq!(p.libraries, ["Gone", "Shop"]);
+}
+
+/// The lead's N2 on #600: a new job's `libraries` are in the order the defaults are kept, not
+/// the order the libraries are listed in.
+#[test]
+fn a_new_jobs_libraries_keep_the_defaults_order() {
+    let stored = Prefs {
+        library_order: vec!["Bench".into(), "Shop".into()],
+        libraries: vec!["Shop".into(), "Bench".into()],
+        ..Prefs::default()
+    };
+    let mut f = Fixture::new(
+        &[("a.json", "Shop", 1), ("b.json", "Bench", 0)],
+        Some(stored),
+    );
+    f.script().click("Start a new job");
+    assert_eq!(
+        f.h.state().job().expect("job")["libraries"],
+        json!(["Shop", "Bench"])
+    );
+}
+
+/// Without a settings folder, the folder rows say so and their Open buttons are disabled.
+#[test]
+fn open_folder_is_disabled_without_a_folder() {
+    let mut h = harness_sized(
+        crate::harness::shell_with(crate::harness::MemHost::default()),
+        TALL,
+    );
+    let mut s = Script::new(&mut h);
+    s.click(PREFERENCES);
+    s.click(&group_label(Group::ToolLibraries));
+    assert!(
+        s.h.get_by_label(OPEN_LIBRARY_FOLDER)
+            .accesskit_node()
+            .is_disabled()
+    );
+    s.click(&group_label(Group::Files));
+    assert!(
+        s.h.get_by_label(OPEN_CONFIG_FOLDER)
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+/// The lead's N3 on #600: a label that is no row of [`ROWS`] is never drawn, and is noted, so
+/// `every_group_draws_its_rows` fails on a row added without its entry.
+#[test]
+fn a_row_not_in_the_table_is_never_drawn() {
+    let mut drawn = Vec::new();
+    let mut f = Filter::new("", &mut drawn);
+    assert!(!f.show("A row nobody listed"));
+    assert!(f.show(crate::prefs::UNITS));
+    let mut f = Filter::new("zebra", &mut drawn);
+    assert!(!f.show(crate::prefs::UNITS));
+    assert_eq!(drawn, ["A row nobody listed", crate::prefs::UNITS]);
 }

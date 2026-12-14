@@ -74,8 +74,11 @@ pub const PREFS_NAME: &str = "prefs.json";
 /// and a shell that does not know them ignores them).
 pub const PREFS_SCHEMA: &str = "pathcraft.prefs/1";
 
-/// The largest preferences file read; a larger one is not one this shell wrote.
-pub const MAX_PREFS_BYTES: usize = 16 * 1024;
+/// The largest preferences file read or written. Every value at its cap stays well below it
+/// (two lists of library names of 64 names of 128 characters, two folder paths of 4096 bytes,
+/// each escaped as JSON: under 100 KB); a larger file is not one this shell wrote, and a store
+/// that would be larger is refused with a warning (M2i.9).
+pub const MAX_PREFS_BYTES: usize = 128 * 1024;
 
 /// The longest folder path kept, in bytes.
 pub const MAX_PATH_BYTES: usize = 4096;
@@ -627,6 +630,9 @@ struct Draft {
     lib_order: Vec<String>,
     /// Their order without a preference (by file): an order that is this one is not stored.
     file_order: Vec<String>,
+    /// The names of the stored order that are no library here (a file that did not load):
+    /// kept, after the others, when the preferences are written back.
+    stale_order: Vec<String>,
     /// The libraries a new job uses, by name.
     new_job_libraries: Vec<String>,
     /// The name typed for *Add library*.
@@ -663,6 +669,7 @@ impl Draft {
             search: String::new(),
             lib_order: p.library_order.clone(),
             file_order: Vec::new(),
+            stale_order: Vec::new(),
             new_job_libraries: p.libraries.clone(),
             new_library: String::new(),
             confirm_remove: None,
@@ -690,19 +697,20 @@ impl Draft {
             parts_folder: self.parts_folder.clone(),
             autosave_minutes: self.autosave_minutes,
             new_op: self.op.read(self.units)?,
-            // An order that is the files' needs no preference.
-            library_order: if self.lib_order == self.file_order {
+            // An order that is the files' needs no preference; names of libraries that are not
+            // here now are kept after the others.
+            library_order: if self.lib_order == self.file_order && self.stale_order.is_empty() {
                 Vec::new()
             } else {
-                self.lib_order.clone()
+                self.lib_order
+                    .iter()
+                    .chain(&self.stale_order)
+                    .cloned()
+                    .collect()
             },
-            // In the order the libraries are listed.
-            libraries: self
-                .lib_order
-                .iter()
-                .filter(|n| self.new_job_libraries.contains(n))
-                .cloned()
-                .collect(),
+            // As they are kept, a library ticked now after them; the names of libraries that
+            // are not here now among them (the dialog shows no box to untick them).
+            libraries: self.new_job_libraries.clone(),
         })
     }
 }
@@ -761,6 +769,14 @@ impl Shell {
                 .map(|l| l.name.clone())
                 .collect();
             d.file_order = self.libraries().iter().map(|l| l.name.clone()).collect();
+            d.stale_order = self
+                .prefs
+                .prefs
+                .library_order
+                .iter()
+                .filter(|n| self.library(n).is_none())
+                .cloned()
+                .collect();
             self.prefs.draft = Some(d);
         }
         self.repaint = true;
@@ -859,7 +875,17 @@ impl Shell {
             return;
         };
         self.prefs.stored = Some(prefs.clone());
-        if let Err(e) = s.store(PREFS_NAME, &prefs.to_bytes()) {
+        let bytes = prefs.to_bytes();
+        // Never a file the next start would refuse whole.
+        let stored = if bytes.len() > MAX_PREFS_BYTES {
+            Err(format!(
+                "they would take {} bytes, more than the {MAX_PREFS_BYTES} a start reads",
+                bytes.len()
+            ))
+        } else {
+            s.store(PREFS_NAME, &bytes)
+        };
+        if let Err(e) = stored {
             self.msgs.push(
                 Severity::Warning,
                 code::PREFS_NOT_SAVED,
@@ -1222,13 +1248,16 @@ impl Shell {
     }
 
     /// The `libraries` a new job starts with (M2i.9): the Preferences' defaults that are
-    /// libraries here, in the libraries' order. A default that is not is a start-up notice
-    /// ([`Shell::check_default_libraries`]) and is left out.
+    /// libraries here, in the order the Preferences keep them (the order the libraries are
+    /// listed in is presentation only and never reaches a job). A default that is not a library
+    /// here is a start-up notice ([`Shell::check_default_libraries`]) and is left out.
     pub(crate) fn new_job_libraries(&self) -> Vec<String> {
-        self.ordered_libraries()
-            .into_iter()
-            .filter(|l| self.prefs.prefs.libraries.contains(&l.name))
-            .map(|l| l.name.clone())
+        self.prefs
+            .prefs
+            .libraries
+            .iter()
+            .filter(|n| self.library(n).is_some())
+            .cloned()
             .collect()
     }
 
