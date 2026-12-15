@@ -1,6 +1,7 @@
 //! The user's tool library (M2b.25, D58; architecture §9.1): the tools kept from job to job,
 //! in the front end's settings store ([`crate::files::Settings`], the desktop app's
-//! configuration directory) as `tools.json`, a `pathcraft.tools/1` file.
+//! configuration directory) as `pathcraft.tools/1` files. The files, their names and the old
+//! `tools.json` are `libraries.rs`' (M2i.6); the actions here work on the first library.
 //!
 //! The library logic lives here, apart from the window and the inspector that show it
 //! (`editors::library_ui`): what a library tool becomes in a job ([`entry_for_job`]), what a
@@ -45,10 +46,9 @@
 //!
 //! What can go wrong is reported, never a panic: a stored library that is not one (not text,
 //! larger than [`MAX_LIBRARY_BYTES`], not JSON, another schema, a bad tool) is a start-up
-//! notice in the Messages tab and the library starts empty; the unreadable file stays where it
-//! is until a tool is next saved to the library, which first keeps it as
-//! [`UNREADABLE_NAME`]. A store that cannot be written is an error of the action
-//! (`library_not_saved`), and the library stays as it was.
+//! notice in the Messages tab and is not used; the file stays as it is, and a tool saved to
+//! the library goes to a file of its own. A store that cannot be written is an error of the
+//! action (`library_not_saved`), and the library stays as it was.
 
 use crate::Shell;
 use crate::messages::Scope;
@@ -60,11 +60,12 @@ use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeSet;
 
-/// The settings name of the library.
-pub const LIBRARY_NAME: &str = "tools.json";
+pub mod edit;
+pub mod window;
 
-/// Where an unreadable library is kept before a new one replaces it.
-pub const UNREADABLE_NAME: &str = "tools-unreadable.json";
+/// The settings name of the first library of an installation: where the old `tools.json` is
+/// copied to, and where the demo tools are stored with their first change (`libraries.rs`).
+pub const LIBRARY_NAME: &str = "tool-libraries/my-tools.json";
 
 /// The library's schema id.
 pub const TOOLS_SCHEMA: &str = "pathcraft.tools/1";
@@ -90,10 +91,6 @@ pub const KEEP_BOTH: &str = "Keep both";
 
 /// The most clashing ids the import's prompt names.
 pub const MAX_NAMED: usize = 8;
-
-/// A library tool's T number field and its button (M2d.7).
-pub const NUMBER_FIELD: &str = "Library tool number (T)";
-pub const APPLY_NUMBER: &str = "Apply T number";
 
 /// The buttons that open the tool library window (M2d.8): the Job tab's and the new tool
 /// editor's.
@@ -249,14 +246,14 @@ pub enum Origin {
     Demo,
     /// Read from the settings store.
     Stored,
-    /// The stored library could not be read: the library starts empty and the file is kept
-    /// as [`UNREADABLE_NAME`] when a tool is next saved.
+    /// No stored library could be read: the library starts empty, and the files are left as
+    /// they are.
     Unreadable,
 }
 
 /// The library as the shell shows it: its tools as `tools.load` and `tools.check` hand them
 /// out (`{ id, tool, presets, demo, notes }`).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct ToolLibrary {
     pub tools: Vec<Value>,
     /// The library's laser heads (`{ id, laser, demo, notes }`, M5.10). Nothing edits them
@@ -266,12 +263,30 @@ pub struct ToolLibrary {
     pub origin: Origin,
     /// An import waiting on the prompt (M2d.7).
     pub import: Option<PendingImport>,
-    /// The T number field of the library tool shown (M2d.7): its id, the number stored when
-    /// the text was started from it, and the text typed.
-    pub number_edit: Option<(String, Option<u64>, String)>,
-    /// The tool library window (M2d.8), while it is open: the library tool shown beside the
-    /// list, if one is.
-    pub window: Option<Option<String>>,
+    /// The libraries as the window shows them ([`Shell::libraries`]): this one, under its
+    /// name. Made when the tools change, not every frame.
+    pub(crate) views: Vec<window::LibraryView>,
+    /// Counts the changes of the tools: what the window worked out from them is kept until it
+    /// moves on.
+    pub(crate) revision: u64,
+    /// The window's tree and the order of its list, kept while the tools, the node, the search
+    /// and the sort stay ([`edit::Listing`]).
+    pub(crate) listing: Option<edit::Listing>,
+    /// How often the listing was worked out (for tests: not every frame).
+    pub listings: u64,
+    /// The tool library window (M2i.5), while it is open.
+    pub window: Option<edit::WindowState>,
+    /// The forms of the library tools edited in the window, by [`edit::form_key`]; they stay
+    /// while the window is closed.
+    pub(crate) forms: std::collections::BTreeMap<String, crate::form::Form>,
+    /// The new tool the window shows, in no library until it is applied.
+    pub draft: Option<Value>,
+    /// The tool waiting on the delete prompt: its library and its id.
+    pub delete: Option<(String, String)>,
+    /// The prompt before PathCraft closes with unapplied library edits is open.
+    pub leaving: bool,
+    /// That prompt answered this close.
+    pub left: bool,
     /// The job tool whose values wait on the prompt before they replace its library tool's.
     pub update: Option<String>,
     /// An operation's feeds waiting on the prompt before they become a library preset (M2d.9).
@@ -290,23 +305,6 @@ pub struct PendingFeeds {
 impl ToolLibrary {
     pub fn tool(&self, id: &str) -> Option<&Value> {
         self.tools.iter().find(|t| t["id"] == id)
-    }
-
-    /// The library file's JSON with `tools` in place of the tools shown, and the lasers it
-    /// holds (left out when there are none, as the file format does).
-    fn file(&self, tools: &[Value]) -> Value {
-        let mut library = json!({ "schema": TOOLS_SCHEMA, "tools": tools });
-        if !self.lasers.is_empty() {
-            library["lasers"] = json!(self.lasers);
-        }
-        library
-    }
-
-    /// Takes the tools and lasers of a library as `tools.load` and `tools.check` return it.
-    fn take(&mut self, library: &Value) {
-        let list = |key: &str| library[key].as_array().cloned().unwrap_or_default();
-        self.tools = list("tools");
-        self.lasers = list("lasers");
     }
 }
 
@@ -575,74 +573,6 @@ impl Shell {
         &self.library
     }
 
-    /// Reads the library on the first frame: the stored one (`tools.load` with its text), or,
-    /// with none stored yet or no settings store, the demo tools (`tools.load` without one).
-    /// A library that cannot be read is a start-up notice and the library starts empty.
-    pub(crate) fn load_tool_library(&mut self) {
-        let stored = match &self.files.settings {
-            None => Ok(None),
-            Some(s) => s.load(LIBRARY_NAME),
-        };
-        let unreadable = |why: String| {
-            format!(
-                "the tool library ({LIBRARY_NAME}) cannot be read: {why}; the library starts \
-                 empty, and the file is kept as {UNREADABLE_NAME} when a tool is next saved to \
-                 the library"
-            )
-        };
-        let text = match stored {
-            Ok(None) => None,
-            Ok(Some(bytes)) if bytes.len() > MAX_LIBRARY_BYTES => {
-                self.library.origin = Origin::Unreadable;
-                self.notice(unreadable(format!(
-                    "it is larger than {MAX_LIBRARY_BYTES} bytes ({} bytes)",
-                    bytes.len()
-                )));
-                return;
-            }
-            Ok(Some(bytes)) => match String::from_utf8(bytes) {
-                Ok(t) => Some(t),
-                Err(_) => {
-                    self.library.origin = Origin::Unreadable;
-                    self.notice(unreadable("it is not text".to_owned()));
-                    return;
-                }
-            },
-            Err(e) => {
-                self.library.origin = Origin::Unreadable;
-                self.notice(unreadable(e));
-                return;
-            }
-        };
-        let params = match &text {
-            Some(t) => json!({ "text": t, "name": LIBRARY_NAME }),
-            None => json!({}),
-        };
-        match self.call("tools.load", params) {
-            Ok(v) => {
-                self.library.take(&v["value"]["library"]);
-                self.library.origin = if text.is_some() {
-                    Origin::Stored
-                } else {
-                    Origin::Demo
-                };
-            }
-            Err(e) => {
-                self.library.origin = Origin::Unreadable;
-                let mut why = e.message.clone();
-                for d in e.diagnostics.iter().take(5) {
-                    let at = d
-                        .location
-                        .as_ref()
-                        .map(crate::workspace::location_text)
-                        .unwrap_or_default();
-                    why.push_str(&format!("; {}: {} ({at})", d.code, d.message));
-                }
-                self.notice(unreadable(why));
-            }
-        }
-    }
-
     /// Whether the library can be kept: `Err` says why not (no settings store).
     pub(crate) fn library_kept(&self) -> Result<(), &'static str> {
         if self.files.settings.is_some() {
@@ -734,23 +664,6 @@ impl Shell {
         }
     }
 
-    /// *Remove from library*: the library tool `id` removed (jobs keep their copies).
-    pub(crate) fn remove_from_library(&mut self, id: &str) {
-        self.begin(scope());
-        let tools: Vec<Value> = self
-            .library
-            .tools
-            .iter()
-            .filter(|t| t["id"] != id)
-            .cloned()
-            .collect();
-        if self.store_library(tools, format!("tool {id} removed from the tool library"))
-            && let Some(shown) = self.library.window.as_mut()
-        {
-            *shown = None;
-        }
-    }
-
     /// Whether the tool library window is open (M2d.8).
     pub fn library_window_open(&self) -> bool {
         self.library.window.is_some()
@@ -758,29 +671,66 @@ impl Shell {
 
     /// The library tool the window shows beside its list.
     pub fn library_window_tool(&self) -> Option<&str> {
-        self.library.window.as_ref()?.as_deref()
+        self.library.window.as_ref()?.shown.as_deref()
     }
 
-    /// *Tool library…* (the Job tab, the Tools node, the new tool editor): the window, showing
-    /// the library's first tool.
+    /// *Tool library…* (the Job tab, the Tools node, the new tool editor): the window, at the
+    /// first library, showing its first tool.
     pub(crate) fn open_library_window(&mut self) {
         if self.library.window.is_none() {
-            let first = self
-                .library
-                .tools
-                .first()
+            let first = self.libraries().first();
+            let shown = first
+                .and_then(|l| l.tools.first())
                 .and_then(|t| t["id"].as_str())
                 .map(str::to_owned);
-            self.library.window = Some(first);
+            let name = first.map(|l| l.name.clone()).unwrap_or_default();
+            self.library.window = Some(edit::WindowState {
+                node: window::Node::library(&name),
+                shown,
+                ..edit::WindowState::default()
+            });
         }
         self.repaint = true;
     }
 
-    /// *Close tool library*, Escape or a click beside the window.
+    /// *Close tool library* or the window's own close button. Edits that are not applied stay
+    /// with their tools, and the Messages tab says so.
     pub(crate) fn close_library_window(&mut self) {
-        self.library.window = None;
-        self.library.number_edit = None;
+        if self.library.window.take().is_none() {
+            return;
+        }
         self.repaint = true;
+        self.prune_library_forms(None);
+        let edits = self.library_unapplied();
+        if !edits.is_empty() {
+            let names: Vec<&str> = edits
+                .iter()
+                .take(MAX_NAMED)
+                .map(|(_, id)| {
+                    if id == edit::NEW_TOOL {
+                        "a new tool"
+                    } else {
+                        id.as_str()
+                    }
+                })
+                .collect();
+            self.msgs.push(
+                Severity::Info,
+                code::NOTHING_CHANGED,
+                format!(
+                    "Edits of library tools are not applied yet ({}{}): they are kept until you \
+                     apply or reset them in the tool library, and PathCraft asks before it \
+                     closes",
+                    names.join(", "),
+                    match edits.len().saturating_sub(names.len()) {
+                        0 => String::new(),
+                        more => format!(" and {more} more"),
+                    }
+                ),
+                None,
+                None,
+            );
+        }
     }
 
     /// How the job tool `id` stands to the library ([`Link`]); `None` without such a tool.
@@ -1115,7 +1065,7 @@ impl Shell {
     /// `tools.save` of the library shown to `path`.
     pub(crate) fn export_library_to(&mut self, path: &str) {
         self.begin(scope());
-        let library = self.library.file(&self.library.tools);
+        let library = self.first_library_document();
         if let Some(v) = self.act("tools.save", json!({ "library": library, "path": path })) {
             self.msgs.push(
                 Severity::Info,
@@ -1130,35 +1080,6 @@ impl Shell {
         }
     }
 
-    /// *Apply T number*: the library tool `id`'s T number set to `number`, or removed.
-    pub(crate) fn set_library_number(&mut self, id: &str, number: Option<u64>) {
-        self.begin(scope());
-        let mut tools = self.library.tools.clone();
-        let Some(t) = tools.iter_mut().find(|t| t["id"] == id) else {
-            return;
-        };
-        if t["tool"]["number"].as_u64() == number {
-            self.nothing_to_save(format!("tool {id} has this T number already"));
-            return;
-        }
-        let Some(physical) = t.get_mut("tool").and_then(Value::as_object_mut) else {
-            return;
-        };
-        let done = match number {
-            Some(n) => {
-                physical.insert("number".to_owned(), json!(n));
-                format!("library tool {id} is T{n} now")
-            }
-            None => {
-                physical.remove("number");
-                format!("library tool {id} has no T number now")
-            }
-        };
-        if self.store_library(tools, done) {
-            self.library.number_edit = None;
-        }
-    }
-
     fn nothing_to_save(&mut self, why: String) {
         self.msgs.push(
             Severity::Info,
@@ -1169,67 +1090,10 @@ impl Shell {
         );
     }
 
-    /// Checks `tools` as a library (`tools.check`) and stores it; the library shown changes
-    /// only when it is stored. An unreadable library is kept as [`UNREADABLE_NAME`] first.
+    /// Checks `tools` as the first library's (`tools.check`) and stores it in its file
+    /// (`libraries.rs`); the library shown changes only when it is stored.
     fn store_library(&mut self, tools: Vec<Value>, done: String) -> bool {
-        if let Err(why) = self.library_kept() {
-            self.msgs
-                .push(Severity::Error, code::LIBRARY_NOT_SAVED, why, None, None);
-            return false;
-        }
-        let library = self.library.file(&tools);
-        let Some(v) = self.act("tools.check", json!({ "library": library })) else {
-            return false;
-        };
-        let text = v["value"]["text"].as_str().unwrap_or_default().to_owned();
-        let Some(settings) = self.files.settings.as_mut() else {
-            return false;
-        };
-        let mut kept = None;
-        if self.library.origin == Origin::Unreadable {
-            let backup = match settings.load(LIBRARY_NAME) {
-                Ok(None) => Ok(()),
-                Ok(Some(old)) => settings.store(UNREADABLE_NAME, &old).map(|()| {
-                    kept = Some(format!(
-                        "; the unreadable library was kept as {UNREADABLE_NAME}"
-                    ));
-                }),
-                Err(e) => Err(e),
-            };
-            if let Err(e) = backup {
-                self.msgs.push(
-                    Severity::Error,
-                    code::LIBRARY_NOT_SAVED,
-                    format!(
-                        "the tool library was not saved: the unreadable {LIBRARY_NAME} could \
-                         not be kept as {UNREADABLE_NAME} first ({e})"
-                    ),
-                    None,
-                    None,
-                );
-                return false;
-            }
-        }
-        if let Err(e) = settings.store(LIBRARY_NAME, text.as_bytes()) {
-            self.msgs.push(
-                Severity::Error,
-                code::LIBRARY_NOT_SAVED,
-                format!("the tool library was not saved: {e}"),
-                None,
-                None,
-            );
-            return false;
-        }
-        self.library.take(&v["value"]["library"]);
-        self.library.origin = Origin::Stored;
-        self.msgs.push(
-            Severity::Info,
-            code::LIBRARY_SAVED,
-            format!("{done}{}", kept.unwrap_or_default()),
-            None,
-            None,
-        );
-        true
+        self.store_first_library(tools, done)
     }
 }
 
@@ -1238,6 +1102,9 @@ mod tests;
 
 #[cfg(test)]
 mod files_tests;
+
+#[cfg(test)]
+mod window_tests;
 
 #[cfg(test)]
 mod link_tests;

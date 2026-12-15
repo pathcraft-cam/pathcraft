@@ -30,6 +30,8 @@ egui-wgpu = { version = "0.37.0", optional = true }
 pathcraft-geom = { path = "../geom" }
 pathcraft-engine = { path = "../engine" }
 pathcraft-job = { path = "../job", optional = true }
+# The cutter shapes the tool drawing is sampled from (M2i.4).
+pathcraft-tool = { path = "../tool" }
 # The parts' bounding volume hierarchy, for picking in the 3D view (M2b.6).
 pathcraft-mesh = { path = "../mesh" }
 serde_json.workspace = true

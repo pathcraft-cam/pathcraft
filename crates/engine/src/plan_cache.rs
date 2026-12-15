@@ -102,6 +102,8 @@ pub(crate) fn key(
         // From the part: in `part`, with `wcs_origin`.
         planar: _,
         solid: _,
+        // From the part's file (in `part`) and the selection (`select`).
+        faces: _,
         // From the earlier operations: in `earlier`.
         material: _,
         // Changes no result; a cancelled plan is never kept.

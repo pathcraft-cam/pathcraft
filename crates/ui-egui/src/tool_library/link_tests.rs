@@ -335,8 +335,14 @@ fn the_window_opens_from_three_places_and_closes() {
     f.click("Job");
     f.click(OPEN);
     assert!(f.h.state().library_window_open());
+    // Not modal (M2i.5): Escape does not close it, and the shell behind it takes clicks.
     f.h.key_press(egui::Key::Escape);
     f.h.run();
+    assert!(f.h.state().library_window_open());
+    f.click("Toolpaths");
+    assert!(f.h.state().library_window_open());
+    f.click("Job");
+    f.click(CLOSE);
     assert!(!f.h.state().library_window_open());
 
     f.click("Add tool");

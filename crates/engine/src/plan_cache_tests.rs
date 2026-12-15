@@ -387,6 +387,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         safe_z: _,
         planar: _,
         solid: _,
+        faces: _,
         select: _,
         wants_leads: _,
         helix_r: _,
@@ -434,7 +435,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         ],
         vec![[0, 1, 2]],
     );
-    let derived: [(&str, &Edit<'_>); 4] = [
+    let derived: [(&str, &Edit<'_>); 5] = [
         ("planar", &|c| c.planar = Some(Vec::new())),
         ("solid", &|c| {
             c.solid = mesh.as_ref().ok().map(|m| std::sync::Arc::new(m.clone()));
@@ -445,6 +446,10 @@ fn the_key_covers_every_input_of_a_strategy() {
             ));
         }),
         ("cancel", &|c| c.cancel = crate::Cancel::new()),
+        // From the part's file and the selection, both in the key (M2h.12).
+        ("faces", &|c| {
+            c.faces = Some(std::sync::Arc::from(vec![Some(0u32)]))
+        }),
     ];
     for (name, f) in derived {
         assert_eq!(changed(f), base, "{name}");

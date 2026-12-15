@@ -113,10 +113,12 @@ pub enum Clearance {
         point: Vec3,
         axis: UnitVec3,
         radius: f64,
-        /// The input states that `fixtures` carries the rotary unit's body (D44: its housing
-        /// and tailstock, a machine-frame keep-out), or that the unit has none. Without that
-        /// statement the oracle cannot tell a unit without a body from one whose body did not
-        /// reach it, so it verifies no rotary setup: `unsupported_axis_mode`.
+        /// The caller's statement that the rotary unit's body (D44: its housing and tailstock)
+        /// is among the machine-frame `fixtures`, or that the unit has none. A fail-closed
+        /// guard: the oracle cannot check the statement, only refuse without it. Without it the
+        /// oracle cannot tell a unit without a body from one whose body did not reach it, so it
+        /// verifies no rotary setup (`unsupported_axis_mode`). The engine proves the statement
+        /// with an end-to-end test in the package that first builds `Clearance::Cylinder`.
         unit_body_in_fixtures: bool,
     },
 }

@@ -313,10 +313,13 @@ pub trait HeightField: StockModel {
      box-stock runs at +Z are unchanged; at `u = +Z` the general sweep matches it within
      `sweep_search_mm`. At a fixed axis the observations are the +Z path's measured along `u`:
      removed volume, cells and changed cells on the Z rays; deepest, the longest removed piece
-     of a ray times the cosine of its direction to `u`; below start, removed material lower
+     of a ray times the cosine of its direction to `u` (on an oblique axis no ray runs along
+     `u`, so this stays within the cutter's width and is no depth of the cut; it is only the
+     value of a spindle-off finding); below start, removed material lower
      along `u` than the tip's start; shank, the shank swept the same way against the material
      before the move, its excess the material's height along `u` above the shank's lowest
-     start. A rapid is judged over the box it spans in machine coordinates (a turned box in the
+     start. Cylinder stock too thin for the lattice (a family of rays without material) is
+     `unsupported`. A rapid is judged over the box it spans in machine coordinates (a turned box in the
      workpiece frame at a fixed rotary angle), from its lowest point along `u`
      (`TriDexel::rapid_contact_frame`). The cell, the ray cap and `sweep_search_mm` are the
      existing values, in new uses for the owner. The verifier judges rotary setups on this
