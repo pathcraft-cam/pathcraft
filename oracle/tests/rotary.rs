@@ -590,3 +590,21 @@ fn the_body_stays_put_while_the_part_turns() {
     );
     assert!(passes(&ok), "{:?}", blocks(&ok));
 }
+
+/// Keep-down rapids (M2h.15) are judged against a plane clearance only. On a rotary setup the
+/// policy is refused, not judged by the plane rule (merge of M2h.15 with M6.6).
+#[test]
+fn keep_down_rapids_on_a_rotary_setup_are_unsupported() {
+    let mut inp = bar(None);
+    inp.expect.rapid_policy = pathcraft_oracle::RapidPolicy::KeepDown { clearance: 2.0 };
+    let (r, _) = run(&[], &inp);
+    assert!(
+        r.findings
+            .iter()
+            .any(|f| f.code == code::UNSUPPORTED_AXIS_MODE
+                && f.message.contains("keep-down rapids on a rotary setup")),
+        "{:?}",
+        r.findings
+    );
+    assert!(!r.pass);
+}
