@@ -41,7 +41,7 @@ has every package done.
 | M2f | One role per UI area (D62): a ribbon of tools without the job's state, deletion and a Job node in the job tree, an inspector of the selected element, context menus | packages done; closes with the owner's walkthrough sign-off | — |
 | M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar, the view cube, a part's pose with an anchor (D87) | packages done; closes with the owner's walkthrough sign-off | — |
 | M2h | UI review 5: material kind optional, feeds from the tool, the cylinder in the setup form and *Fit to part*, lay flat on every planar face, *Align with stock*, toolpath display in the job tree, waterline on faces and by region, `retract: minimum` | under way | — |
-| M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | under way | — |
+| M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | packages done; closes with the owner's walkthrough sign-off | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) and a corpus credential for CI | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
@@ -64,8 +64,8 @@ Agent time is not what limits progress; these items are (D39). In order:
 4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
    docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion
    of M1 or M2 is ticked.
-5. The walkthrough sign-offs that close M2b, M2c, M2d, M2e, M2f and M2g; all their packages are in. M2e's
-   is on `17-hemisphere-r25`: the stock follows the tool, speeds 1× to 100× in machine time (the
+5. The walkthrough sign-offs that close M2b, M2c, M2d, M2e, M2f, M2g and M2i; all their packages
+   are in. M2e's is on `17-hemisphere-r25`: the stock follows the tool, speeds 1× to 100× in machine time (the
    bar shows the speed reached where the stock cannot keep up), the bar's text still; Calculate
    and imports off the UI thread under the job tree's overlay, *Cancel* stopping them, and an
    edit planning only the operations it reaches; the *Arrange* group, *Lay flat* and *Move /
@@ -75,7 +75,11 @@ Agent time is not what limits progress; these items are (D39). In order:
    (D77) on `17-hemisphere-r25`: the eye only hides and *In program* switches, out of date only
    where a plan changes, the bins, the inspector's *Reset all* and *Close*, the selection on the
    body, lay flat on hull facets, the keep-down links, the program bar, the view cube, and the
-   part inspector's pose with its anchor. To judge in
+   part inspector's pose with its anchor. M2i's is of the review's points of 2026-12-13: *Close
+   job*, the colour key as the toolpath switch, the library window with the tool drawing, a
+   linked tool refreshed from its library with a notice and *Detach from library*, the job
+   tree's *Tools* by library, the preferences' groups and search, autosave and recovery, and
+   the defaults of new operations and jobs. To judge in
    M2c's and M2d's: an editor field has no hint line under it, so an error that appears or
    disappears as the field is left moves the rows below it.
 6. D54 (#104): the four points the oracle session put to you on #102: whether the normal measure
@@ -108,8 +112,7 @@ Agent time is not what limits progress; these items are (D39). In order:
 11. M2h: review its work packages (docs/roadmap.md), and assign the oracle-only session (D33)
     for M2h.13 (the reference for a waterline on selected faces) and M2h.15 (the keep-down rapid
     policy), whose tolerance values are yours.
-12. M2i: review its work packages (docs/roadmap.md).
-13. Open pull requests waiting for review or merge.
+12. Open pull requests waiting for review or merge.
 
 ## Code structure
 
