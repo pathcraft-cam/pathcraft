@@ -308,6 +308,11 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
          can break.",
     ),
     (
+        "holder_contact",
+        "The tool holder would hit the work at spindle speed: tool, holder and part can be \
+         damaged.",
+    ),
+    (
         "fixture_contact",
         "The tool would hit a clamp or fixture: tool, fixture and part can be damaged.",
     ),

@@ -23,6 +23,7 @@ pub mod edit;
 pub mod explain;
 pub mod faces;
 pub mod keep_down;
+mod keep_outs;
 mod laser;
 pub mod libraries;
 mod load;

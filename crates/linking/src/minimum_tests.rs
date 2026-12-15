@@ -111,7 +111,7 @@ fn rapids(cuts: Vec<Arc<Cut>>, fixtures: Vec<KeepDownFixture>) -> KeepDownRapids
 fn params(retract: Retract, safe_z: f64) -> LinkParams {
     LinkParams {
         op_pointer: OP.into(),
-        setup_pointer: "/setups/0".into(),
+        clearance_pointer: "/setups/0/clearance/plane/safe_z".into(),
         safe_z,
         feeds: Feeds {
             rpm: 10000.0,

@@ -90,6 +90,10 @@ pub struct Expectations {
     pub rapid_policy: RapidPolicy,
     /// Regions whose leftover the job declares acceptable; reported as metrics, never hidden.
     pub ignore_regions: Vec<IgnoreRegion>,
+    /// The face of each of `part`'s triangles (M6.8): a rotary setup's coverage and leftover
+    /// are reported per face (oracle.md §2 step 4, "On the tri-dexel rays"). `None`: the part is
+    /// one face.
+    pub faces: Option<Vec<u32>>,
     /// The part's triangles the program is to finish, as a mask over `part`'s triangles
     /// (`true`: target), from the faces the job selects (M2h.13, oracle.md §2 step 4;
     /// `pathcraft_reference::faces::target_triangles`). Leftover whose nearest part point lies

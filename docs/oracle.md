@@ -289,8 +289,9 @@ pub trait HeightField: StockModel {
    intervals (dexels) along rays in three directions, after Benouamer & Michelucci's triple ray
    representation (the dexel is Van Hook's). The Z rays stand at the heightmap's cell centres,
    the X and Y rays at the same lattice in XY and at `(k + ½)·cell` in Z, each storing `f32`
-   interval ends. M5.47 covers box stock and the +Z tool axis; cylinder stock and other fixed
-   axes follow in M6.7, tool axes that turn in M7.6.
+   interval ends. It holds box and cylinder stock (M6.7: each ray starts with its chord through
+   the cylinder) and sweeps any fixed tool axis; tool axes that turn are M7.6
+   (`unsupported_axis_mode`).
    * Every cutter the heightmap sweeps is convex, and reaches upward without end as the
      heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
      interval. A Z ray loses `[h, ∞)` with the heightmap's own `h`, so the Z rays hold the
@@ -300,6 +301,29 @@ pub trait HeightField: StockModel {
      plunges, golden section and bisection to 1e-7 mm of tip travel otherwise).
    * The order-dependent observations of a move (shank, start height, deepest, changed cells,
      contact) and the rapid contact are the heightmap's, taken on the Z rays.
+   * **Any fixed tool axis** `u` (M6.7, `oracle/src/tilted.rs`; tests
+     `oracle/tests/tridexel_tilted.rs`). The cutter is convex and reaches without end along
+     `u`, so for a ray `o + s·d` and a move `p(t)` the set `{(t, s) : o + s·d ∈ C + p(t)}` is an
+     affine preimage of a convex set: at fixed `t` the ray meets the cutter where the convex
+     `radial − section(h)` is at most 0, the stretch of the move whose cutter meets the ray is an
+     interval (`min_s` of a jointly convex function is convex), and over it the entry is convex
+     and the exit concave. Every search runs on a finite domain (the side of the tip `h ≥ 0`
+     within the ray's extent through the stock's box, which bounds the cutter's unbounded side),
+     to `sweep_search_mm` of travel and at most 200 steps. The +Z path keeps its own code, so
+     box-stock runs at +Z are unchanged; at `u = +Z` the general sweep matches it within
+     `sweep_search_mm`. At a fixed axis the observations are the +Z path's measured along `u`:
+     removed volume, cells and changed cells on the Z rays; deepest, the longest removed piece
+     of a ray times the cosine of its direction to `u` (on an oblique axis no ray runs along
+     `u`, so this stays within the cutter's width and is no depth of the cut; it is only the
+     value of a spindle-off finding); below start, removed material lower
+     along `u` than the tip's start; shank, the shank swept the same way against the material
+     before the move, its excess the material's height along `u` above the shank's lowest
+     start. Cylinder stock too thin for the lattice (a family of rays without material) is
+     `unsupported`. A rapid is judged over the box it spans in machine coordinates (a turned box in the
+     workpiece frame at a fixed rotary angle), from its lowest point along `u`
+     (`TriDexel::rapid_contact_frame`). The cell, the ray cap and `sweep_search_mm` are the
+     existing values, in new uses for the owner. The verifier judges rotary setups on this
+     stock from M6.8 (D68).
    * A ray of more than `dexel_intervals_max` intervals is `unsupported`, never truncated; more
      than `tridexel_rays_max` rays coarsens the cell along the heightmap's ladder.
    * `stock_agreement` runs a verification with both models and compares them move by move,
@@ -361,10 +385,36 @@ pub trait HeightField: StockModel {
      error (no failing line, no `%` still open), and plus nothing otherwise. Entering a file
      reads it once; each call then costs the moves it runs. Memory is one stock model and the
      current file's events, plus, only inside a file whose reading fails after lines that cut,
-     the stock from before that file.
-   * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`
-     and `StockPlayer::advance_to_cancellable` take the command's `geom::Cancel` token. They
-     check it between moves, between the pieces of a long move, every few thousand cells or
+     the stock from before that file, and, once a thread mill has cut and the region's stock is
+     asked for, the region's kept tiles (below).
+   * **The thread region's stock** (M5.48, D92): `region_snapshots` and `StockPlayer::region`
+     give the region's tri-dexel columns (§2c item 2) at a point, bit for bit those of a run of
+     the sequence cut off there, with the snapshot rules above; outside the region the stock is
+     the heightmap's, which a thread mill never cuts. The region is that of the cut-off run:
+     the tiles its thread-mill moves reach. A column is the stock below the heightmap's height
+     there, minus what the teeth of the moves so far removed. Capping and removal only copy
+     interval ends, so the columns do not depend on when a cap is applied. The judgement and
+     the snapshots step a tile with the same code (`TileStock`), the judgement watching each
+     step and the snapshots not: what a watcher sees cannot change the stock. A snapshot keeps
+     the region's tiles between points and steps them forward, so a pass costs about one
+     replay of the region; a tile the region gains replays the moves before it. The X and Y
+     rays are not part of a snapshot: they judge the region, and their span grows with it, so
+     a snapshot is the region's Z columns, not a full 3-D stock. A region the log or the replay
+     cannot follow (its tile and cell caps, an interval cap) gives a snapshot with no columns and
+     the reason. A snapshot does not run the judgement's own bounds (the ray budget, the part's
+     cache, the neck and shank sweep), so a region whose judgement is `unsupported` for one of
+     them still gives its columns. **Memory:** the entries of a region's stock count against
+     `MAX_SNAPSHOT_CELLS`, a column one entry (its map node, about 48 bytes) and each of its
+     intervals one more (16 bytes), over all snapshots of one call; the kept tiles count
+     against it too, each tile's 4096 cells (48 bytes each: its heights, blame, start heights
+     and column slots) and its intervals. Both are checked before anything is allocated past
+     them (a tile at its bound before it is copied), and past either the call is an error,
+     never a shorter result; kept tiles past theirs are dropped. At the cap a call's snapshots
+     hold at most about 3 GB (all columns) and the kept tiles about 3 GB, against 512 MB for the
+     heightmap's snapshots: a separate, smaller cap for the region is the owner's choice.
+   * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`,
+     `region_snapshots`, `StockPlayer::advance_to_cancellable` and `StockPlayer::region` take
+     the command's `geom::Cancel` token. They check it between moves, between the pieces of a long move, every few thousand cells or
      items in the comparison with the part, in the closing of the achievable surface (once per
      row it filters, and every few hundred cells of a ball or bull-nose closing), and, in the
      player, every few thousand lines while it reads a file it enters. The rasterising of the
@@ -401,7 +451,7 @@ pub trait HeightField: StockModel {
      tests `oracle/tests/rotary.rs`). `Clearance::Cylinder { point, axis, radius = safe_r }` must
      be the line of the chain's one part-side rotary joint (an identity check of two copies of
      one line, within rounding), else `invalid_input`, or `unsupported_axis_mode` on a machine
-     without such a joint; the stock, the part (by its vertices) and the workpiece-frame fixtures
+     without such a joint; the stock, the part (by its triangles' vertices) and the workpiece-frame fixtures
      lie within `safe_r − height_noise_mm` of the axis, the height the rapid rule below holds a
      tool to, else `invalid_input`, so a tool the rule lets pass touches none of them. The input
      states that its fixtures carry the rotary unit's body (D44: housing and tailstock, a
@@ -418,20 +468,75 @@ pub trait HeightField: StockModel {
      in a new use, for the owner). The joint-space bound does not enter: the move's ends hold
      the height's least value exactly. A rapid along the tool axis alone (an approach, a
      retract) is the standoff's. A piece wholly beyond the cylinder (judged, as the rule is, at
-     the move's ends) touches no stock and needs no stock sweep; the machine-frame fixtures, the
-     unit's body among them, may stand beyond it and are checked as on the table with the tool
-     along +Z, and are `unsupported_axis_mode` at any other tool axis until M6.8. One inside it at a tool axis other than +Z, and any feed there, is
-     `unsupported_axis_mode` until the tri-dexel stock judges it (M6.7, M6.8, D68). A rotary
-     rapid under a plane clearance, in a laser program, or beside a machine-frame fixture or a
-     rotary unit's body (machine-frame fixtures during a rotation: M6.8) is
-     `unsupported_axis_mode`. Under the cylinder, a program's first moves are known from its top.
-     A rotary joint may stand anywhere when a file starts (D66), so until the program's first
-     word for it (`gcode::Program::rotary_set`, absolute mode) its angle is the reader's
-     assumption: before then only a move along Z to the cylinder's top, or one wholly at that
-     height or above (where the angle does not matter), is verified, and the move that sets the
-     angle may turn it without moving in X or Y; anything else is `start_unknown` at its line.
-     The move that sets the angle turns the joint from wherever it stood, even when its word
-     equals the assumed 0, so it is judged as a rotation: at its lower end, by the rule above.
+     the move's ends) touches no stock and needs no stock sweep; one inside it, and every feed,
+     is judged on the tri-dexel stock (below, M6.8), and the machine-frame fixtures, the unit's
+     body among them, are judged on the joints of every move wherever it runs (below). A rotary
+     rapid under a plane clearance or in a laser program is `unsupported_axis_mode`. Under the
+     cylinder, a program's first moves are known from its top. A rotary joint may stand
+     anywhere when a file starts (D66), so until the program's first word for it
+     (`gcode::Program::rotary_set`, absolute mode) its angle is the reader's assumption: before
+     then only a move along Z to the cylinder's top, or one wholly at that height or above
+     (where the angle does not matter), is verified, and the move that sets the angle may turn
+     it without moving in X or Y; anything else is `start_unknown` at its line. The move that
+     sets the angle turns the joint from wherever it stood, even when its word equals the
+     assumed 0, so it is judged as a rotation: at its lower end, by the rule above.
+   * **Rotary setups are judged on the tri-dexel stock** (M6.8, D68; `oracle/tests/
+     rotary_judging.rs`). Under the clearance cylinder the run builds a `TriDexel` (cell and
+     caps as §3) and no heightmap; a setup under a plane keeps the heightmap path unchanged.
+     Feed moves at a fixed tool axis cut the tri-dexel (`TriDexel::cut`); the spindle, shank and
+     below-start observations are its own, measured along the tool axis, and the ramp angle is
+     taken from the plane across the axis. A rapid's piece at a fixed axis inside the cylinder
+     is swept over the box its axes span in machine coordinates (`rapid_contact_frame`, the
+     machine's axes from the kinematics at the move's start), and a descent along the tool
+     axis keeps the standoff, measured along the axis. The exact part check runs in the frame
+     where the tool axis is +Z (`oracle/src/turned.rs`): the part turned there, the move with
+     it, the gouge point turned back; a rotation is rigid, so depths are unchanged. The turned
+     solids are kept per axis, at most eight. **Fixtures:** a workpiece-frame fixture turns with
+     the part, so it is a box mesh judged like the part in the turned frame, the cutter up to
+     its flutes and the shank's column above it without end, any overlap `fixture_contact`; a
+     rapid's piece checks it as the table's rapid sweep does, with the tool's column over the
+     whole footprint of the box its axes span in machine coordinates, from the box's lowest tip
+     height up: the cutter's radius up to that tip's flutes, the larger of the cutter's and the
+     shank's radius above them, since the tip stands anywhere in the box (in the turned frame, the distance between the footprint and each height slice of
+     the turned fixture box). A machine-frame fixture and a rotary unit's body do not turn: in machine
+     coordinates the tool stands along +Z with its tip at the joints' XYZ, which a rotation
+     does not move, so the vertical-column checks of a table setup judge them exactly on the
+     joints of every move, rotations included. Not judged yet on a rotary setup, each refused
+     by name as `unsupported`: thread mills, cone cutters, ignore regions and tabs, and the
+     radial engagement.
+   * **Shank and holder on a rotary setup** (M6.9; `oracle/src/holder.rs`, tests
+     `oracle/tests/holder.rs`). A tool with holder data is, above its flutes, a stack of closed
+     frusta about its axis: the shank (the shank radius from the flute length to the stickout),
+     each holder section, and above the last section a cylinder of its top radius continued
+     upward (the spindle is not modelled). A tool without holder data keeps the shank's column
+     without end of the other checks. The pieces never cut. At every move at a fixed tool
+     axis they are judged as the stock stands before it: material more than `height_noise_mm`
+     inside a holder piece (the depth: the distance to the piece's nearest face) is
+     `holder_contact`, the shank's being the column swept with the cut; the part more than
+     `gouge_mm` inside any piece, judged exactly in the turned frame, is `holder_contact` for a
+     holder piece and `gouge` for the shank; any overlap with a fixture is `fixture_contact`,
+     a workpiece-frame one in the turned frame, a machine-frame one in machine coordinates.
+     `detail` names the piece (`shank`, `holder[i]`, `above holder[i]`). A feed sweeps each
+     piece along its move exactly (a piece swept along a line is convex, so the depth along a
+     material interval is a concave maximum). A rapid takes each holder piece as the cylinder
+     of its larger radius over the box its axes span against the stock (it can only over-report,
+     by the piece's taper) and exactly over the whole box against the part and the fixtures:
+     the piece swept over the box is the Minkowski sum of two convex sets, whose support is the
+     sum of theirs, so its depth into a triangle is again a bisection on the shrunk piece. The
+     box's edges alone do not suffice: on a stack that narrows upward or has a gap between
+     sections, a tip inside the box brings a wide section to heights no edge carries it to.
+     Against the stock, the pieces see material only at the tri-dexel's rays, so the cell
+     (`resolution.cell`) bounds how far a graze between rays can go unseen, next to
+     `height_noise_mm`, as for the rapid's cutter. Every contact blocks. Severity and thresholds are the owner's decisions in M6.9
+     (`height_noise_mm` and `gouge_mm` are existing values in new uses). **Scope of
+     the clearance cylinder:** for one part-side rotary joint with the tool along machine Z,
+     every point of a holder piece lies further along the tool axis than the tip, so its
+     tangent height is at least the tip's. A rapid whose tip stays at or above `safe_r` keeps
+     the whole stack outside the cylinder, which holds the stock, the part and the
+     workpiece-frame fixtures, and needs no holder sweep. A rapid that does not come over the
+     part by the cutter's footprint but whose holder overhangs it is swept as above. A
+     tool-side or second rotary joint breaks this argument, as it breaks the subdivision
+     bound's.
    * A **feed move that removes material with the spindle off** is an error.
    * **Ramp angle.** A feed move that descends along the tool axis and lowers a cell below the
      tip height at the move's start is `ramp_angle` if its descent angle (measured from the plane
@@ -446,8 +551,9 @@ pub trait HeightField: StockModel {
    * Fixtures (`KeepOut`) are boxes, checked exactly, without the grid (a grid would have the
      blind spot above, and a clamp is a crash, not a quality issue). The tool is the cutter
      (radius `R` up to `flute_length`) and above it a column of the shank radius that reaches
-     up without end, because the holder is not modelled: any box part above the tip that the
-     column overlaps in XY counts, whatever the box's bottom. A feed move touches a box if,
+     up without end, because the holder is not modelled on a table setup (on a rotary setup it
+     is, M6.9 above): any box part above the tip that the column overlaps in XY counts,
+     whatever the box's bottom. A feed move touches a box if,
      where its tip is below the box top (or the flute top is, for the shank), its XY distance
      to the box's rectangle is at most the radius: an exact segment-to-rectangle distance.
      Rapids are swept over their dog-leg box at the lower tip height, as above. Any contact is
@@ -665,6 +771,44 @@ pub trait HeightField: StockModel {
      (`pathcraft_mesh::planar`, grouped from the mesh in the reference), where a triangle of no
      area or on a curved surface's facet, or two entries on one face, are errors at the entry. A mask that does not fit the part,
      or names no triangle, is `invalid_input` (`oracle/tests/target_faces.rs`).
+4a. **On the tri-dexel rays** (a rotary setup, M6.8, D68; `oracle/src/ray_judge.rs`, tests
+   `oracle/tests/rotary_judging.rs`). Every ray of the three directions knows the material it
+   held at the start, the material it holds now and, from the part's crossings
+   (`Bvh::column_material`, `Bvh::line_material`), the part along it. Material removed where the
+   part is (start ∖ now ∩ part) is a gouge when its largest distance to the part's surface
+   exceeds `tol.gouge` (`gouge`, detail "tri-dexel", in the final stock and so at no line; the
+   exact check reports each move). Material left outside the part (now ∖ part) is leftover by
+   its largest distance to the part's surface less the allowance, which is the smaller of
+   `allowance_xy` and `allowance_z` (D122). The rays measure a 3-D distance to the surface and
+   cannot tell a wall from a floor, and the smaller allowance can only over-report leftover,
+   a warning, never pass excess stock. This is D54's measure normal to the surface, in three
+   dimensions. The largest distance along a stretch is decided against the
+   limit itself by Piyavskii's method (the distance is 1-Lipschitz along a line, and, per
+   triangle, convex along a segment, which bounds it by its values at the ends): the interval
+   with the largest bound is split first until every bound is at most the limit or a value past
+   it is found, at most 4000 evaluations; only a value past the limit is refined further, to a
+   quarter of the limit, for the report. A search that runs out reports the largest bound still open, an upper bound,
+   never a value below the true largest distance, and the finding's `detail` says so.
+   **Coverage** is measured at the
+   part's surface: each stretch of the start outside the part that meets the part where a ray
+   crosses its surface is one sample, covered when nothing of it is left by more than
+   `scallop_max + tol.leftover`; a ray samples only the faces it crosses (the top of a part by
+   the Z rays alone, as the heightmap's columns sample it), and a stretch that meets no part
+   (waste stock) is judged for leftover but is no sample. A stretch belongs to the face nearest
+   its end at the part (`Expectations::faces`, a face per triangle; without it the part is one
+   face): `coverage_by_face` gives each face's share, every face listed (one no ray samples
+   with no share: its coverage is not known), and `unexpected_leftover` is reported per face
+   with its worst point; `faces` on a table setup is `unsupported`. Where a part face lies on a
+   stock face, the f32 rounding of the start can leave a stretch shorter than that rounding
+   beside the part, counted as covered: coverage there may read slightly high, but no leftover
+   is hidden (leftover is judged on the material left, not on samples). There is no achievable surface on this path yet (open): leftover
+   is judged against part + allowance, so material a cutter cannot reach in an inside corner is
+   reported as leftover, a warning. On a part whose stock lies above its top alone, the rays
+   and the heightmap agree: both cover it or both miss it, the same exact gouges and rapid
+   findings line for line, the worst leftover and the deepest gouge within one cell (the
+   agreement test; its bounds are the owner's decision in M6.8). The report states the
+   tri-dexel's blind spot instead of the heightmap's (`metrics.tri_dexel`). Target faces
+   (step 4) are not judged on the rays: a mask on a rotary setup is `unsupported`.
 4b. **Parts held by tabs** (issue #335). A job that declares profile tabs wants the parts beside
    them still joined to the stock when the program ends; a part cut free is thrown at the tool.
    The check reads the
@@ -705,7 +849,7 @@ pub trait HeightField: StockModel {
    |---|---|---|
    | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, or an arc for a controller that cuts arcs as line segments and a machine that states none, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code), `part_not_held` (step 4b), `unburnt` (laser, §2b) |
-   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), `unselected_leftover` (leftover on faces the job does not ask to finish, step 4 "Target faces": its area and height), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
+   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), `unselected_leftover` (leftover on faces the job does not ask to finish, step 4 "Target faces": its area and height), `coverage_by_face` (a rotary setup's coverage per face, step 4a), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
    hits is a `rapid_contact`, `shank_contact` or `gouge`, because a split job is verified as one
@@ -1102,7 +1246,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Cell-count cap | 64 M cells; above this, cell becomes 0.1 then 0.2 mm, *and the report says so* | Keeps verify usable for full-bed jobs. The coarsening is deterministic. |
 | Cell size for V-bit / engraver moves | **0.01 mm**, on tiles covering only the engraving region (§2 step 4; tile size, piece log and bounds proposed in M5.2, open for the owner) | Brings the V-bit blind depth to ≈ 0.012 mm at β = 30°, close to `tol.gouge`. |
 | Sweep accuracy | exact per cell (golden section to 1e-7 mm) | No sampling error term. |
-| Arc chordal error in sim | ≤ cell / 20 (0.0025 mm) from arc to chord, along every axis; the exact part, fixture and shank checks grow and lower the cutter by it | The chord lies inside the arc, so growing the cutter keeps those checks on the safe side. |
+| Arc chordal error in sim | ≤ cell / 20 (0.0025 mm) from arc to chord, along every axis; the exact part, fixture and shank checks grow and lower the cutter by it; the holder pieces, whose sections have a finite top, are grown by it on every side instead (`Frustum::grown`) | The chord lies inside the arc, so growing the cutter keeps those checks on the safe side. Lowering a holder section would drop its top and narrow a flank that narrows upward. |
 | `tol.gouge` | **0.01 mm** | Gouges are the worst failure. At the corpus cell size this is the strictest value that still clears f32 noise and post rounding (0.001 mm). It holds everywhere, walls included, because the exact part check (§2, step 3b) does not depend on the grid. |
 | `tol.leftover` | **0.02 mm** above target (`target = part + allowance`, or the achievable surface), measured normal to the part's surface (D54, §2 step 4) | Looser than gouge. Leftover material is a quality issue, not a safety one. |
 | `scallop_max` | from the operations (declared): the engine passes the largest of 0.01 mm and each operation's scallop height from the analytic formula | Scallops are expected. The oracle adds the declared height to the leftover slack. |

@@ -60,7 +60,7 @@ fn program(extra_op: serde_json::Value) -> (Program, Context, Vec<Chain>) {
     let plan = pathcraft_strategy::plan(&op.kind, &ctx).unwrap();
     let params = LinkParams {
         op_pointer: ctx.op_pointer.clone(),
-        setup_pointer: ctx.setup_pointer.clone(),
+        clearance_pointer: format!("{}/clearance/plane/safe_z", ctx.setup_pointer),
         safe_z: ctx.safe_z,
         feeds: op.feeds,
         linking: op.linking.clone(),
@@ -188,7 +188,7 @@ fn unsupported_linking_is_an_error() {
     };
     let mut params = LinkParams {
         op_pointer: "/setups/0/operations/0".into(),
-        setup_pointer: "/setups/0".into(),
+        clearance_pointer: "/setups/0/clearance/plane/safe_z".into(),
         safe_z: 5.0,
         feeds: Feeds {
             rpm: 1.0,
@@ -261,7 +261,7 @@ fn safe_z_must_clear_the_material() {
     };
     let params = LinkParams {
         op_pointer: "/setups/0/operations/0".into(),
-        setup_pointer: "/setups/0".into(),
+        clearance_pointer: "/setups/0/clearance/plane/safe_z".into(),
         safe_z: 5.0,
         feeds: Feeds {
             rpm: 1.0,
@@ -306,7 +306,7 @@ fn a_start_above_or_below_safe_z_moves_along_the_axis_first() {
     };
     let params = LinkParams {
         op_pointer: "/o".into(),
-        setup_pointer: "/s".into(),
+        clearance_pointer: "/s/clearance/plane/safe_z".into(),
         safe_z: 5.0,
         feeds: Feeds {
             rpm: 1.0,
@@ -355,7 +355,7 @@ fn a_drill_chain_plunges_dwells_and_retracts() {
     };
     let params = LinkParams {
         op_pointer: "/o".into(),
-        setup_pointer: "/s".into(),
+        clearance_pointer: "/s/clearance/plane/safe_z".into(),
         safe_z: 5.0,
         feeds: Feeds {
             rpm: 1.0,
@@ -425,7 +425,7 @@ fn groups_are_reordered_and_stay_together() {
         .collect();
     let params = LinkParams {
         op_pointer: "/o".into(),
-        setup_pointer: "/s".into(),
+        clearance_pointer: "/s/clearance/plane/safe_z".into(),
         safe_z: 5.0,
         feeds: Feeds {
             rpm: 1.0,
@@ -485,7 +485,7 @@ fn groups_are_reordered_and_stay_together() {
 fn entry_params(entry: Entry, ramp_limit: f64) -> LinkParams {
     LinkParams {
         op_pointer: "/o".into(),
-        setup_pointer: "/s".into(),
+        clearance_pointer: "/s/clearance/plane/safe_z".into(),
         safe_z: 5.0,
         feeds: Feeds {
             rpm: 1.0,
@@ -1129,7 +1129,7 @@ fn no_cut_below_the_tab_top_enters_a_tab() {
     let start = Pose::new(Vec3::new(0.0, 0.0, ctx.safe_z), UnitVec3::Z);
     let mut params = LinkParams {
         op_pointer: ctx.op_pointer.clone(),
-        setup_pointer: ctx.setup_pointer.clone(),
+        clearance_pointer: format!("{}/clearance/plane/safe_z", ctx.setup_pointer),
         safe_z: ctx.safe_z,
         feeds: op.feeds,
         linking: op.linking.clone(),
@@ -1238,7 +1238,7 @@ fn linked_pair(descent: f64) -> Toolpath {
 fn keep_down_params() -> LinkParams {
     LinkParams {
         op_pointer: "/setups/0/operations/0".into(),
-        setup_pointer: "/setups/0".into(),
+        clearance_pointer: "/setups/0/clearance/plane/safe_z".into(),
         safe_z: 15.0,
         feeds: Feeds {
             rpm: 10000.0,

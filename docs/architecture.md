@@ -317,7 +317,12 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
 
 A fixture's `frame` says whether it turns with the part (`workpiece`: clamps, vise jaws, chuck,
 tailstock on a rotary) or stays with the machine (`machine`). Links and rapids must avoid every
-fixture. Rotary `workholding` turns the part with that joint; its `pivot` is the measured axis
+fixture: the clearance surface clears the workpiece-frame fixtures and the oracle judges every
+move against all of them. Linking also checks each rapid against what stays with the machine,
+the machine-frame fixtures and a mounted rotary unit's body (D44, `linking::keep_out`, the tool
+as the column of its radius above its tip); one that would enter a box is an error, never
+re-routed. A machine-frame box is placed through the WCS origin's machine coordinates (the
+machine's `wcs_hint`); without them it is an error. Rotary `workholding` turns the part with that joint; its `pivot` is the measured axis
 position, overriding the machine's nominal one.
 
 **Clearance is a surface, not a Z value** (golden rule 7). `clearance` is a plane (heights along
@@ -383,9 +388,9 @@ returns `unsupported_axis_mode` with the JSON pointer; 4-axis support then adds 
 file-format migration. v1 rejects so: a tool axis other than `{"fixed": [0, 0, 1]}` and a WCS
 orientation that tilts the tool axis (a turn about +Z keeps the axis but is `unsupported`: a
 rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
-cylinder clearance, box or cylinder stock) is validated in full (§12.1) and its planning
-answers `unsupported_axis_mode` at `workholding.rotary` until M6 builds it; cylinder stock
-under table workholding is `unsupported_axis_mode`.
+cylinder clearance, box or cylinder stock) is validated in full, planned and linked (§12.1);
+writing its G-code answers `unsupported_axis_mode` at `workholding.rotary` until the rotary
+post (M6.13) exists; cylinder stock under table workholding is `unsupported_axis_mode`.
 
 **Removable rotary units (D44).** A machine's rotary axis may be `removable` and carry its
 `body` (a keep-out box in machine coordinates: the unit's housing and tailstock), and a setup
@@ -1870,8 +1875,9 @@ the program bar's. It has no button: what clears a state is the program bar's (*
 *Calculate setup*) or the job tree's.
 
 **The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
-work is done in the shop: the Job; Machine; Tools, each marked with the tool library it is from, or as
-not in a library (the library itself is no node); Parts; then each setup with its properties
+work is done in the shop: the Job; Machine; Tools, the job's own under the library each comes from and
+under *Not in a library* (a library's row opens the library's window at it; a library's other
+tools are no rows, so a long library does not make the tree long); Parts; then each setup with its properties
 (Stock, Origin, Workholding, Clearance) in one group, its operations in run order in a group of
 their own, and its Program after both, each row with its status in the Verify tab's words. The
 top-level nodes are headings; a node selected while a fold hides it unfolds the rows above it
@@ -2084,9 +2090,14 @@ rewritten (`view3d/playback.rs`, `simulation.rs`). The G-code tab's current line
 validator's tool checks through `tools.load` and `tools.check`, the parser CLI and MCP share. A tool
 added to a job is copied into it with the library it came from, so a job stays complete on its own
 (`tool_library::Link` is how a copy stands to the libraries; the paragraph below says what follows
-from it). The library is browsed where a tool is chosen and managed in its own window (Job
-tab, *Tool library…*), which is not modal, never as a node of the job tree, since a library gets
-long (`tool_library/link_tests.rs`). There every value of a library tool is edited and checked by
+from it). The libraries the job names are browsed where a tool is chosen (an operation's Tool choice
+offers their tools, each copy linked and its library named in the job; a job that names none, or
+none that is on this computer, is offered the library the window shows, and a copy from it is
+linked to that library, which the job then names too) and a library is managed in its own window
+(Job tab, *Tool library…*), which is not modal. A library's own tools are never nodes of the job
+tree, since a library gets long: the tree has one row per library the job uses, over the job's
+tools from it, and a click on it opens the window at that library
+(`tool_library/link_tests.rs`, `library_link/tests.rs`). There every value of a library tool is edited and checked by
 `tools.check` before it is stored, and edits that are not applied are never dropped unseen: they
 stay with their tool, and closing PathCraft asks about them first (`tool_library/edit.rs`).
 An operation's editor compares its feeds and speeds with its library
@@ -2149,7 +2160,8 @@ used: GTK is LGPL and links a C library at build time, which the Linux build nee
 failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`, else the platform's
 configuration directory; `recent.json` (`pathcraft.recent/1`), the tool libraries of `tool-libraries/`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
-job and of new operations, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
+job (its tool libraries among them) and of new operations, the order the tool libraries are listed
+in, the folders the dialogs start in; in groups with a search, `prefs.rs`, `prefs/groups.rs`) are the app's own files, and a malformed one is a
 start-up notice, never a panic. **A preference never changes a program** (D120, the owner, 2026-12-13): it
 changes how the app behaves and what it shows, and it may set a default that a new job or operation
 starts with, which is then the job's own value; how a job becomes G-code is the job's and the
@@ -2368,7 +2380,8 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   rotation is a G0 with the rotary word alone. Reason: a tool wholly on or beyond the surface
   cannot reach the stock, the part or a workpiece-frame fixture however the controller orders
   the axes, since only these are bound to lie within `safe_r`; machine-frame keep-outs stay with
-  the oracle's fixture check (`fixture_contact`, [oracle.md](oracle.md) §2).
+  linking's keep-out check (§3, setups) and the oracle's fixture check (`fixture_contact`,
+  [oracle.md](oracle.md) §2).
 
 **`Indexed` (M6).** `tool_axis: { "indexed": { "joints": { "A": 60 } } }`.
 
@@ -2377,10 +2390,14 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   material, so a plan may cut air and never meets material it does not expect). Every strategy
   then plans as for +Z and returns its `Toolpath` (§3); the strategies' in-process material
   starts again from that box (round stock's cylinder, D117) at each index position.
-* Linking links in the operation frame and writes the IR in the workpiece frame (§4): one
-  `Indexed` block per run of operations at one position, a `Reorient` (the angle as its hint,
-  the tip's position after the turn as `to`) between positions, on the clearance surface. `ir::validate` checks that the axis
-  changes only there and that arcs lie normal to it.
+* Linking links in the operation frame, under the clearance cylinder's tangent height there,
+  and writes the IR in the workpiece frame (§4): one `Indexed` block per operation in the job's
+  order (never regrouped by angle), and a `Reorient` (the angle as its hint, the tip's position
+  after the turn as `to`) on the clearance surface wherever the angle changes. The joint turns
+  alone, so the tip keeps its place in the operation frames. In every operation frame a
+  machine-frame keep-out stands at its machine coordinates minus the WCS origin's, while the
+  workpiece-frame fixtures turn with the part. `ir::validate` checks that the axis changes only
+  at a `Reorient` and that arcs lie normal to it.
 * **Drawings (D65).** A 2D operation at an index reads its drawing in the
   operation frame: the drawing's plane is the plane normal to the tool axis, through the
   rotary axis, so one drawing serves every face of a prism. A rotary setup is verified against

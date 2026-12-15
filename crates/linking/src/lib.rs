@@ -53,6 +53,7 @@
 
 mod entry;
 pub mod feed;
+pub mod keep_out;
 pub mod laser;
 pub mod minimum;
 pub mod order;
@@ -107,8 +108,11 @@ pub fn keep_down_budget(radius: f64) -> f64 {
 pub struct LinkParams {
     /// JSON pointer of the operation (for errors).
     pub op_pointer: String,
-    /// JSON pointer of the setup (for clearance errors).
-    pub setup_pointer: String,
+    /// JSON pointer of the clearance value `safe_z` comes from, for errors:
+    /// `…/clearance/plane/safe_z`, or `…/clearance/cylinder/safe_r` in an operation frame of a
+    /// rotary setup, where the cylinder's tangent height is `safe_z` (architecture §12.1).
+    pub clearance_pointer: String,
+    /// The clearance height (mm) along the tool axis.
     pub safe_z: f64,
     pub feeds: Feeds,
     pub linking: Linking,
@@ -405,9 +409,9 @@ fn link_with(
         if floor > safe {
             return Err(StrategyError::new(
                 code::INVALID_VALUE,
-                format!("{}/clearance/plane/safe_z", p.setup_pointer),
+                p.clearance_pointer.clone(),
                 format!(
-                    "safe_z {safe} is less than {RAPID_STANDOFF} mm above the material at {}",
+                    "the clearance height {safe} is less than {RAPID_STANDOFF} mm above the material at {}",
                     chain.material_top
                 ),
             ));

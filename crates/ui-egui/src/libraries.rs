@@ -41,6 +41,10 @@ use pathcraft_engine::libraries::LoadedLibrary;
 use serde_json::Value;
 use serde_json::json;
 
+/// The most names a removed library's file is tried under before the removal is refused
+/// (`<file>.removed`, then `.removed.1` and on).
+pub const MAX_SET_ASIDE: usize = 100;
+
 /// One library as the shell shows it. Its key is `name`: the value a job tool's `library` and
 /// a job's `libraries` hold, unique among the libraries loaded.
 #[derive(Debug, Clone, PartialEq)]
@@ -111,6 +115,14 @@ impl Shell {
             .or_else(|| self.libraries.first())
     }
 
+    /// Makes `name` the library the single-library actions and the window work on.
+    pub(crate) fn show_library(&mut self, name: &str) {
+        if self.library(name).is_some() {
+            self.library_shown = Some(name.to_owned());
+            self.show_first();
+        }
+    }
+
     /// Shows that library to the single-library actions, and every library to the window
     /// (`tool_library::window`): its tree is built from these views.
     fn show_first(&mut self) {
@@ -136,6 +148,8 @@ impl Shell {
                 self.library_shown = None;
             }
         }
+        // What the Tool choice offers follows the libraries and the one shown (M2i.8).
+        self.update_offered();
     }
 
     /// The demo tools of a fresh installation as the library "My tools", not stored yet.
@@ -476,6 +490,74 @@ impl Shell {
             return true;
         }
         false
+    }
+
+    /// Removes the library `name` from the list (M2i.9): its file is set aside, renamed to
+    /// `<file>.removed` (else `.removed.1` and on, up to [`MAX_SET_ASIDE`]; never over a file
+    /// that is there), so it is no library any more and can be recovered by hand. Jobs that use
+    /// it keep their own copies of its tools (D119). False, with the error shown and the
+    /// library kept in the list, when it is not stored, no free name is left or the rename
+    /// fails.
+    pub fn remove_library(&mut self, name: &str) -> bool {
+        let Some(file) = self.library(name).map(|l| l.file.clone()) else {
+            self.library_error(format!("there is no tool library `{name}`"));
+            return false;
+        };
+        let Some(file) = file else {
+            self.library_error(format!(
+                "the tool library `{name}` is not stored in a file yet: there is nothing to \
+                 set aside"
+            ));
+            return false;
+        };
+        let Some(settings) = self.files.settings.as_mut() else {
+            self.library_error("no settings store here: nothing is set aside".to_owned());
+            return false;
+        };
+        // The folder's names, listed once (no file is read to see whether it is there); the
+        // rename itself still refuses a name that is there by then.
+        let taken: Vec<String> = match settings.names(LIBRARY_DIR) {
+            Ok(names) => names
+                .unwrap_or_default()
+                .iter()
+                .map(|n| in_folder(n))
+                .collect(),
+            Err(e) => {
+                self.library_error(format!("the tool library `{name}` was not removed: {e}"));
+                return false;
+            }
+        };
+        let free = (0..MAX_SET_ASIDE)
+            .map(|i| match i {
+                0 => format!("{file}.removed"),
+                n => format!("{file}.removed.{n}"),
+            })
+            .find(|to| !taken.contains(to));
+        let Some(to) = free else {
+            self.library_error(format!(
+                "the tool library `{name}` was not removed: {file}.removed and its {} \
+                 numbered names are taken; move some away and try again",
+                MAX_SET_ASIDE - 1
+            ));
+            return false;
+        };
+        if let Err(e) = settings.rename(&file, &to) {
+            self.library_error(format!("the tool library `{name}` was not removed: {e}"));
+            return false;
+        }
+        self.libraries.retain(|l| l.name != name);
+        self.show_first();
+        self.msgs.push(
+            Severity::Info,
+            code::LIBRARY_SAVED,
+            format!(
+                "tool library `{name}` removed: its file is set aside as {to}; jobs that use \
+                 it keep their own copies of its tools"
+            ),
+            None,
+            None,
+        );
+        true
     }
 
     /// A new, empty library called `name`, stored in a file named after it. False, with the

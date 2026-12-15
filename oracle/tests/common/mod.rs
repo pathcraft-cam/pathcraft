@@ -143,6 +143,7 @@ pub fn input(part: Mesh, stock_min: Vec3, stock_max: Vec3) -> VerifyInput {
             clearance: pathcraft_oracle::Clearance::Plane { z: 5.0 },
             rapid_policy: RapidPolicy::Retract,
             ignore_regions: vec![],
+            faces: None,
             target_triangles: None,
         },
         resolution: Resolution::owner(&tolerances()),

@@ -284,18 +284,42 @@ fn the_tree_marks_where_each_tool_comes_from() {
     f.change("flat3", "name", json!("my 3 mm end mill"));
     let my = || "My tools".to_owned();
     let row = |f: &Fixture, l: &str| f.h.state().tree_row(l).unwrap();
-    for (label, link) in [
-        ("Tool flat6", Link::NotInLibrary),
-        ("Tool flat6.35", Link::From { library: my() }),
-        ("Tool flat3", Link::NotRefreshed { library: my() }),
+    // The tools stand under the library each is from, then those in none (M2i.8); a row
+    // says only what is not as its group says.
+    let texts: Vec<String> =
+        f.h.state()
+            .tree_rows()
+            .iter()
+            .skip_while(|r| r.label != crate::job_tree::TOOLS)
+            .skip(1)
+            .take(5)
+            .map(crate::job_tree::Row::text)
+            .collect();
+    assert_eq!(
+        texts,
+        [
+            "My tools, 2 tools",
+            "T2 flat6.35, 6.35 mm (1/4 in) flat end mill, 2 flutes (demo)",
+            "T3 flat3, my 3 mm end mill, not refreshed",
+            "Not in a library, 1 tool",
+            "T1 flat6, 6 mm flat",
+        ],
+    );
+    for (label, link, shown) in [
+        ("Tool flat6", Link::NotInLibrary, false),
+        ("Tool flat6.35", Link::From { library: my() }, false),
+        ("Tool flat3", Link::NotRefreshed { library: my() }, true),
     ] {
         let r = row(&f, label);
-        assert_eq!(r.status.as_ref().map(|s| s.text.clone()), Some(link.text()));
-        let value = f.h.get_by_label(label).value().unwrap_or_default();
-        assert!(value.ends_with(&link.text()), "{value}");
+        let status = r.status.as_ref().map(|s| s.text.clone());
+        assert_eq!(status, shown.then(|| link.text()), "{label}");
+        if shown {
+            let value = f.h.get_by_label(label).value().unwrap_or_default();
+            assert!(value.ends_with(&link.text()), "{value}");
+            assert_eq!(r.status.map(|s| s.icon), Some(link.icon()));
+        }
         let id = label.trim_start_matches("Tool ");
         assert_eq!(r.tooltip, Some(link.meaning(id)));
-        assert_eq!(r.status.map(|s| s.icon), Some(link.icon()));
         assert_eq!(f.h.state().tool_link(id), Some(link));
     }
     // Each tool's inspector says it too, with the buttons its status offers.
