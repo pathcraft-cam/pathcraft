@@ -611,3 +611,50 @@ fn a_fixed_units_body_is_verified_on_a_table_setup() {
     let over = verify("G0 Z22");
     assert!(contact(&over).is_empty(), "{over:#}");
 }
+
+/// Workpiece-frame fixtures are the oracle's, not linking's: a facing whose passes run under a
+/// clamp on the stock's front edge is linked, then blocked by the oracle in `job.run`
+/// (`verification_failed` with `fixture_contact` naming the clamp), and no G-code is written.
+#[test]
+fn a_toolpath_into_a_workpiece_clamp_is_blocked_by_the_oracle() {
+    let feeds = json!({ "rpm": 18000, "cut": 1000, "plunge": 300 });
+    let stl = box_stl(Vec3::new(0.0, 0.0, -10.0), Vec3::new(100.0, 50.0, -1.0));
+    let job = json!({
+        "schema": "pathcraft.job/1",
+        "machine": { "ref": { "id": "generic-grbl-300x300" } },
+        "tools": [{ "id": "t", "tool": {
+            "number": 1, "name": "flat", "cutter": { "kind": "flat", "d": 6 }, "flute_length": 30,
+            "shank_d": 6, "stickout": 40, "gauge_length": 80, "flutes": 2, "center_cutting": true } }],
+        "parts": [{ "id": "p", "source": { "path": "part.stl", "sha256": sha256::hex(&stl), "format": "stl" } }],
+        "setups": [{
+            "id": "flat",
+            "stock": { "shape": { "box": { "min": [0, 0, -10], "max": [100, 50, 0] } }, "material": "aluminium" },
+            "wcs": { "register": "G54", "origin": { "explicit": [0, 0, 0] } },
+            "verify_part": "p",
+            "fixtures": [{ "name": "front clamp", "shape": { "box": { "min": [30, -5, 0], "max": [50, 12, 3] } } }],
+            "operations": [
+                { "id": "face", "tool": "t", "kind": { "facing": {} }, "feeds": feeds,
+                  "heights": { "bottom": -1 } }
+            ]
+        }]
+    });
+    let mut ctx = ctx_with(&[
+        ("w/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+        ("w/part.stl", stl),
+    ]);
+    let e = Registry::new()
+        .invoke(
+            &mut ctx,
+            "job.run",
+            json!({ "path": "w/job.json", "output": "w/out.nc" }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, crate::commands::run::VERIFICATION_FAILED, "{e:?}");
+    assert!(
+        e.diagnostics
+            .iter()
+            .any(|d| d.code == "fixture_contact" && d.message.contains("front clamp")),
+        "{e:?}"
+    );
+    assert!(ctx.host.read("w/out.nc").is_err());
+}

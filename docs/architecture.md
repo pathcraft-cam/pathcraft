@@ -317,11 +317,12 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
 
 A fixture's `frame` says whether it turns with the part (`workpiece`: clamps, vise jaws, chuck,
 tailstock on a rotary) or stays with the machine (`machine`). Links and rapids must avoid every
-fixture: linking checks each rapid against the fixtures and a mounted rotary unit's body (D44,
-`linking::keep_out`, the tool as the column of its radius above its tip), and one that would
-enter a box is an error at the clearance surface, never re-routed. A machine-frame box is
-placed through the WCS origin's machine coordinates (the machine's `wcs_hint`); without them it
-is an error. Rotary `workholding` turns the part with that joint; its `pivot` is the measured axis
+fixture: the clearance surface clears the workpiece-frame fixtures and the oracle judges every
+move against all of them. Linking also checks each rapid against what stays with the machine,
+the machine-frame fixtures and a mounted rotary unit's body (D44, `linking::keep_out`, the tool
+as the column of its radius above its tip); one that would enter a box is an error, never
+re-routed. A machine-frame box is placed through the WCS origin's machine coordinates (the
+machine's `wcs_hint`); without them it is an error. Rotary `workholding` turns the part with that joint; its `pivot` is the measured axis
 position, overriding the machine's nominal one.
 
 **Clearance is a surface, not a Z value** (golden rule 7). `clearance` is a plane (heights along

@@ -633,13 +633,12 @@ pub(crate) fn generate(
                 diagnostics.push(d);
             }
         }
-        // No rapid enters a fixture or a mounted rotary unit's body (D44).
-        let mut keep_outs = crate::keep_outs::workpiece_keep_outs(loaded, setup_index, &c.fixtures);
-        keep_outs.extend(fixed_keep_outs.iter().cloned());
+        // No rapid enters a machine-frame fixture or a mounted rotary unit's body (D44); the
+        // workpiece-frame fixtures are the oracle's.
         pathcraft_linking::keep_out::check_keep_outs(
             &linked.items,
             from.p,
-            &keep_outs,
+            &fixed_keep_outs,
             params.tool_radius,
             &clearance_pointer,
         )

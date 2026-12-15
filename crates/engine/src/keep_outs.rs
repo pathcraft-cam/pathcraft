@@ -1,11 +1,9 @@
-//! The keep-outs a setup's rapids are checked against (M6.12; architecture §3, D44, §12.1),
-//! placed in the frame its operations are linked in.
-//!
-//! * **Workpiece-frame fixtures** turn with the part: the operation's context holds them as
-//!   boxes in its operation frame (`Context::fixtures`).
-//! * **Machine-frame fixtures** and the **body** of each mounted rotary unit (D44: a unit that is
-//!   not removable, or any unit while the setup has `rotary_mounted`) stay where they are while
-//!   the part turns. In every operation frame a point of the machine is at its machine
+//! The keep-outs a setup's rapids are checked against in linking (M6.12; architecture §3, D44,
+//! §12.1), placed in the frame its operations are linked in: the **machine-frame fixtures** and
+//! the **body** of each mounted rotary unit (D44: a unit that is not removable, or any unit while
+//! the setup has `rotary_mounted`), which stay where they are while the part turns. The
+//! workpiece-frame fixtures are the oracle's to judge, as on every setup: the clearance surface
+//! keeps the rapids across clear of them. In every operation frame a point of the machine is at its machine
 //!   coordinates minus the WCS origin's: the frame's coordinates are the linear joint values,
 //!   and the rotary joint moves the part, not the tool (§12.1). The WCS origin in machine
 //!   coordinates is the machine's `wcs_hint` for the setup's register; without it a machine-frame
@@ -133,31 +131,4 @@ pub(crate) fn machine_keep_outs(
             bounds: bounds(min, max, shift),
         })
         .collect())
-}
-
-/// The workpiece-frame fixtures of setup `setup` named as [`machine_keep_outs`] names its
-/// boxes, with their boxes in an operation's frame (`fixtures`, the context's, in the job's
-/// order of the workpiece-frame ones).
-pub(crate) fn workpiece_keep_outs(
-    loaded: &Loaded,
-    setup: usize,
-    fixtures: &[Aabb3],
-) -> Vec<KeepOut> {
-    let Some(s) = loaded.job.setups.get(setup) else {
-        return Vec::new();
-    };
-    s.fixtures
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.frame == FixtureFrame::Workpiece)
-        .zip(fixtures)
-        .map(|((i, f), b)| KeepOut {
-            name: if f.name.is_empty() {
-                format!("fixture {i}")
-            } else {
-                format!("fixture `{}`", f.name)
-            },
-            bounds: *b,
-        })
-        .collect()
 }

@@ -1,7 +1,7 @@
-//! Keep-outs the links must not enter (M6.12; architecture §3 D44, §12.1): the setup's fixtures
-//! of either frame and a mounted rotary unit's `body`, given in the frame the moves are linked
-//! in. The clearance surface keeps the rapids across clear of the workpiece-frame fixtures; the
-//! descents, the machine-frame fixtures and the body are what this check is for. A rapid that would bring the tool into one is an error at the setup's clearance,
+//! Keep-outs the links must not enter (M6.12; architecture §3 D44, §12.1): the boxes that stay
+//! with the machine while the part turns, the setup's machine-frame fixtures and a mounted rotary
+//! unit's `body`, given in the frame the moves are linked in. The workpiece-frame fixtures are
+//! left to the oracle. A rapid that would bring the tool into one is an error at the setup's clearance,
 //! never re-routed silently: the user raises the surface (or moves the fixture).
 //!
 //! Source: the slab method for a segment against an axis-aligned box (T. L. Kay, J. T. Kajiya,
@@ -47,12 +47,22 @@ pub fn check_keep_outs(
         if matches!(m.kind, MoveKind::Rapid) {
             for k in keep_outs {
                 if meets(at, to, &k.bounds, radius) {
+                    // A move across meets it below the clearance height, which a higher surface
+                    // clears; a move along the axis (a descent or a retract) meets it beside the
+                    // cut, where only a toolpath kept farther from it helps.
+                    let fix = if at.x == to.x && at.y == to.y {
+                        "keep the toolpath farther from it"
+                    } else if at.z == to.z {
+                        "raise the clearance surface above it"
+                    } else {
+                        "keep the toolpath farther from it, or raise the clearance surface above it"
+                    };
                     return Err(StrategyError::new(
                         code::INVALID_VALUE,
                         pointer,
                         format!(
                             "the rapid from {at} to {to} would bring the tool into {} ({} to {}); \
-                             raise the clearance surface above it",
+                             {fix}",
                             k.name, k.bounds.min, k.bounds.max
                         ),
                     ));
@@ -150,6 +160,14 @@ mod tests {
                 "{why}"
             );
             assert!(e.message.contains("rotary unit's body"), "{}", e.message);
+            // Across, a higher surface helps; down beside it, only a toolpath kept away.
+            let across = items.len() == 1;
+            assert_eq!(
+                e.message.contains("raise the clearance surface"),
+                across,
+                "{why}: {}",
+                e.message
+            );
         }
         // Beside it beyond the radius, and no keep-outs at all.
         assert!(
