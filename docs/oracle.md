@@ -422,10 +422,13 @@ pub trait HeightField: StockModel {
      tri-dexel without the checks' data, and only `RotaryRun::cut` changes it: a check reads
      the stock and never decides whether a move cuts, so a checking run and a snapshot run
      step it alike (`verify_sequence_with_tri_dexel` returns the judged stock, which the
-     tests compare with the last snapshot). `take_changed_tri_dexel` gives a box in the
-     workpiece frame that every changed ray passes through: the cutting part of the tool
-     over the moves run. Snapshots × (rays + further intervals) count against
-     `MAX_SNAPSHOT_CELLS`, each snapshot before it is copied.
+     tests compare with the last snapshot). Both read which move first sets a rotary angle
+     (D66), so both refuse the same moves before their cut. `take_changed_tri_dexel` gives a
+     box in the workpiece frame that every changed ray passes through: the cutter's reach
+     over the moves run, unbounded along the tool axis and clipped to the stock, as the cut
+     walks the rays. Snapshots × (rays + further intervals) count against
+     `MAX_SNAPSHOT_CELLS`: the rays of every snapshot before the pass, each snapshot's
+     intervals before it is copied.
    * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`,
      `region_snapshots`, `tri_dexel_snapshots`, `StockPlayer::advance_to_cancellable` and
      `StockPlayer::region` take the command's `geom::Cancel` token. They check it between moves, between the pieces of a long move, every few thousand cells or

@@ -309,25 +309,21 @@ fn cylinder_stock_and_a_file_that_stops_reading_play_back_at_every_line() {
     );
 }
 
-#[test]
-fn the_changed_box_holds_every_changed_ray() {
-    let inp = bar();
-    let files = [file(
-        "faces",
-        &rotary_program(&faces(&[(0.0, 8.0), (90.0, 8.0)])),
-    )];
-    let mut p = StockPlayer::new(&files, &inp);
+/// Steps a player through every line and checks that each ray changed since the last point
+/// passes through `take_changed_tri_dexel`'s box. Returns how many points had a box.
+fn box_holds_changes(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> usize {
+    let mut p = StockPlayer::new(files, inp);
     let mut prev = p.tri_dexel().cloned().expect("a tri-dexel stock");
     let mut boxes = 0;
-    for a in every_line(&files) {
+    for a in every_line(files) {
         p.advance_to(a).unwrap();
         let now = p.tri_dexel().cloned().expect("a tri-dexel stock");
         let changed = p.take_changed_tri_dexel();
         let inside = |lo: f64, hi: f64, x: f64| x >= lo && x <= hi;
         let (nx, ny, nz) = (now.grid.nx, now.grid.ny, now.zl.nz);
-        let fail = |what: &str| -> ! {
+        let fail = |ray: &str| -> ! {
             panic!(
-                "file {} line {}: {what} changed outside {changed:?}",
+                "{what}: file {} line {}: {ray} changed outside {changed:?}",
                 a.file, a.line
             )
         };
@@ -370,7 +366,129 @@ fn the_changed_box_holds_every_changed_ray() {
         boxes += usize::from(changed.is_some());
         prev = now;
     }
-    assert!(boxes > 0, "the faces changed some rays");
+    boxes
+}
+
+#[test]
+fn the_changed_box_holds_every_changed_ray() {
+    let inp = bar();
+    let files = [file(
+        "faces",
+        &rotary_program(&faces(&[(0.0, 8.0), (90.0, 8.0)])),
+    )];
+    assert!(
+        box_holds_changes("faces", &files, &inp) > 0,
+        "the faces changed some rays"
+    );
+}
+
+/// A slot through the bar's middle at the index `a`: deeper than the flutes, so the cutter's
+/// column above them cuts too (oracle.md §2 step 3, "upward without end").
+fn slot(a: f64) -> Vec<String> {
+    rotary_program(&[
+        format!("G0 A{}", f(a)),
+        "G0 X-5 Y0".to_owned(),
+        "G1 Z0 F300".to_owned(),
+        "G1 X45 F1000".to_owned(),
+        "G0 Z30".to_owned(),
+    ])
+}
+
+/// Review of #609, B1: the box stopped at the flutes' top, while the cut reaches upward
+/// without end, so rays above the flutes changed outside it.
+#[test]
+fn the_changed_box_holds_a_cut_deeper_than_the_flutes() {
+    let mut short = bar();
+    if let Some(t) = short.tools.get_mut(&1) {
+        t.flute_length = 2.0;
+    }
+    for a in [0.0, 90.0] {
+        let files = [file("slot", &slot(a))];
+        let what = format!("short flutes at A{a}");
+        assert!(
+            box_holds_changes(&what, &files, &short) > 0,
+            "{what}: it cuts"
+        );
+    }
+    // A necked tool after a narrow one: the program passes (the reviewer's first case).
+    let mut necked = bar();
+    necked.tools.insert(2, flat_tool(2, 2.0));
+    if let Some(t) = necked.tools.get_mut(&1) {
+        t.flute_length = 2.0;
+        t.shank_d = 2.0;
+    }
+    let files = [
+        ProgramFile {
+            tool: Some(2),
+            ..file("narrow slot", &slot(0.0))
+        },
+        file("necked slot", &slot(0.0)),
+    ];
+    assert!(
+        box_holds_changes("necked", &files, &necked) > 0,
+        "necked: it cuts"
+    );
+}
+
+/// Review of #609, B2: a feed that first commands A, at the angle assumed at the start, turns
+/// the joint from anywhere (D66), so the checking run refuses it before its cut. A snapshot
+/// run must refuse it too, or its last snapshot shows a cut the oracle never judged.
+#[test]
+fn a_feed_that_first_sets_the_angle_is_refused_in_every_run() {
+    let inp = bar();
+    let lines: Vec<String> = [
+        "(PathCraft rotary playback test)",
+        "G21",
+        "G17 G90 G91.1 G94",
+        "G40 G80 G49",
+        "G54",
+        "G0 Z30",
+        "M3 S18000",
+        "G0 X20 Y0",
+        "G1 X20 Y0 Z5 A0 F300",
+        "G0 Z30",
+        "M5",
+        "M9",
+        "M30",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let files = [file("first A in a feed", &lines)];
+    let got = agrees("first A in a feed", &files, &inp);
+    assert_eq!(
+        got.first().cloned().flatten(),
+        got.last().cloned().flatten(),
+        "the refused feed cuts in no run"
+    );
+    let (r, _) = verify_sequence_with_tri_dexel(&files, &inp, &Cancel::never()).unwrap();
+    assert!(r.with_code(code::UNSUPPORTED_AXIS_MODE).count() > 0);
+}
+
+/// Review of #609, B3: every snapshot holds at least the stock's rays, so a call whose points
+/// cannot fit is refused before the pass.
+#[test]
+fn too_many_tri_dexel_snapshots_are_refused_before_the_pass() {
+    let inp = bar();
+    let files = [file("faces", &rotary_program(&faces(&[(0.0, 8.0)])))];
+    let rays = tri_dexel_snapshots(
+        &files,
+        &inp,
+        &[SnapshotAt { file: 0, line: 0 }],
+        &Cancel::never(),
+    )
+    .unwrap()
+    .first()
+    .cloned()
+    .flatten()
+    .expect("a tri-dexel stock")
+    .rays() as u64;
+    let n = pathcraft_oracle::MAX_SNAPSHOT_CELLS / rays + 1;
+    let at = vec![SnapshotAt { file: 0, line: 0 }; usize::try_from(n).unwrap()];
+    let e = tri_dexel_snapshots(&files, &inp, &at, &Cancel::never()).unwrap_err();
+    assert_eq!(e.code, code::INVALID_INPUT, "{}", e.message);
+    // The refusal before the pass names the rays per snapshot; one during it would not.
+    assert!(e.message.contains("rays each"), "{}", e.message);
 }
 
 #[test]

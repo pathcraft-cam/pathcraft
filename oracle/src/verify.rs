@@ -884,6 +884,19 @@ fn snapshot_pass(
             )));
         }
     }
+    if mode == SnapMode::TriDexel {
+        // Every snapshot holds at least the stock's rays, and they never change: refuse before
+        // the pass what cannot fit (review of #609, B3). Growth during the pass is counted per
+        // snapshot (`grab`).
+        let rays = run.tri_dexel().map_or(0, |t| t.rays() as u64);
+        if rays.saturating_mul(at.len() as u64) > MAX_SNAPSHOT_CELLS {
+            return Err(bad(format!(
+                "{} snapshots of {rays} rays each are more than {MAX_SNAPSHOT_CELLS} rays and \
+                 intervals",
+                at.len()
+            )));
+        }
+    }
     let mut order: Vec<(SnapshotAt, usize)> = at.iter().copied().zip(0..).collect();
     order.sort();
     let mut fallback: Vec<usize> = Vec::new();
@@ -924,6 +937,9 @@ fn snapshot_pass(
         };
         let last = next >= order.len();
         let mut st = run.begin_file(fi, file, &mut col);
+        // As the checking run, so a move that first sets an angle is a rotation here too
+        // (review of #609, B2).
+        st.rotary_set = full.as_ref().map_or([None; 3], |p| p.rotary_set);
         let mut d = 0usize;
         for (k, ev) in events.iter().enumerate() {
             while let Some(&(_, i)) = direct.get(d).filter(|(dk, _)| *dk == k) {
@@ -1199,9 +1215,10 @@ pub(crate) struct LaserRun {
 impl<'a> Run<'a> {
     /// `checks: false` builds a run for stock snapshots only ([`stock_snapshots`],
     /// [`crate::StockPlayer`]): it skips the closed-mesh check, the exact part, the rapid checks
-    /// and the per-feed fixture and exact checks, none of which changes the stock. Under the
-    /// clearance cylinder such a run has no stock model at all (a rotary setup is judged on the
-    /// tri-dexel, which a snapshot run does not build here), so its snapshots are `None`.
+    /// and the per-feed fixture and exact checks, none of which changes the stock. On a rotary
+    /// setup it builds the tri-dexel stock without the checks' data ([`RotaryRun::checks`]
+    /// `None`), and decides which moves turn a joint as the checking run does, so both cut the
+    /// same moves (M6.10).
     pub(crate) fn new(
         input: InputRef<'a>,
         tol: &Tolerances,
@@ -2415,9 +2432,11 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        let sets_angle = match (self.checks, self.cylinder) {
-            (true, Some(cyl)) => self.rotary_known(st, ev, &cyl, from, to, col),
-            _ => false,
+        // Every run decides "rotating" alike, so a snapshot run cuts what the checking run cuts
+        // (review of #609, B2); a snapshot run's findings are discarded.
+        let sets_angle = match self.cylinder {
+            Some(cyl) => self.rotary_known(st, ev, &cyl, from, to, col),
+            None => false,
         };
         // Rotary motion (M6.6): a rapid that turns a rotary joint under the clearance cylinder
         // is judged (`rapid`); anything else that turns one is not verified yet. The move that
@@ -3892,6 +3911,11 @@ impl<'a> Run<'a> {
                 CylinderRapid::PlusZ => {}
             }
             if self.rotary.is_some() {
+                if !self.checks {
+                    // Rapids never change the stock: a snapshot run sweeps none (review of
+                    // #609, N2).
+                    return false;
+                }
                 return self.rapid_rotary(tool, s, out);
             }
         }
@@ -5062,8 +5086,9 @@ pub(crate) struct FileState {
     index: usize,
     /// The reader's `Program::axis_set` (all `None` for a run without checks).
     axis_set: [Option<usize>; 3],
-    /// The reader's `Program::rotary_set` (M6.6; all `None` for a run without checks).
-    rotary_set: [Option<usize>; 3],
+    /// The reader's `Program::rotary_set` (M6.6), in every run that reads the file: it decides
+    /// which moves turn a joint, and so which moves cut.
+    pub(crate) rotary_set: [Option<usize>; 3],
     /// An M2/M30 was read.
     ended: bool,
     /// The file's arcs were reported as cut to an unstated accuracy (D94): once per file.
@@ -5123,26 +5148,36 @@ impl RotaryRun {
         s: &PoseSegment,
         grow: f64,
     ) -> Result<FeedContact, Unsupported> {
+        // The rays the cut may change, as it walks them: the cutter's reach, unbounded along
+        // the tool axis (review of #609, B1). Taken before the cut; the stock's box is fixed.
+        let reach = self.tdx.cut_reach(shape, s, grow);
         let c = self.tdx.cut(shape, s, grow)?;
         self.removed += c.contact.removed_volume;
-        // The cutting part of the tool: from the (lowered) tip up its flutes, its radius
-        // around. Material is removed nowhere else, so a changed ray passes through this box.
-        let u = s.from.axis.get();
-        let r = shape.radius() + grow;
-        let fl = shape.flute_length();
-        let (a, b) = (s.from.p - u * grow, s.to.p - u * grow);
-        let mut lo = a.min(b);
-        let mut hi = a.max(b);
-        for p in [a + u * fl, b + u * fl] {
-            lo = lo.min(p);
-            hi = hi.max(p);
+        if let Some(bx) = reach {
+            self.changed = Some(match self.changed {
+                Some((l, h)) => (l.min(bx.0), h.max(bx.1)),
+                None => bx,
+            });
         }
-        let pad = Vec3::new(r, r, r);
-        let bx = (lo - pad, hi + pad);
-        self.changed = Some(match self.changed {
-            Some((l, h)) => (l.min(bx.0), h.max(bx.1)),
-            None => bx,
-        });
         Ok(c)
+    }
+}
+
+#[cfg(test)]
+mod snapshot_cap_tests {
+    use super::*;
+
+    /// Review of #609, B3: the count crosses the cap as intervals grow during a pass.
+    #[test]
+    fn intervals_past_the_cap_are_refused() {
+        let mut total = 0u64;
+        assert!(add_intervals(&mut total, MAX_SNAPSHOT_CELLS - 1).is_ok());
+        assert!(add_intervals(&mut total, 1).is_ok(), "the cap itself fits");
+        let e = add_intervals(&mut total, 1).unwrap_err();
+        assert_eq!(e.code, code::INVALID_INPUT);
+        // Saturating: a huge count cannot wrap back under the cap.
+        let mut big = MAX_SNAPSHOT_CELLS;
+        assert!(add_intervals(&mut big, u64::MAX).is_err());
+        assert_eq!(big, u64::MAX);
     }
 }

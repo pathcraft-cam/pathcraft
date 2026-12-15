@@ -60,7 +60,8 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct StockPlayer {
     files: Arc<[ProgramFile]>,
-    /// `None` where the oracle has no stock model ([`crate::stock_snapshots`] returns `None`).
+    /// `None` where the oracle has no stock model: neither [`crate::stock_snapshots`] nor
+    /// [`crate::tri_dexel_snapshots`] has one.
     run: Option<Run<'static>>,
     pos: SnapshotAt,
     /// The file at `pos.file`, once entered.
@@ -107,6 +108,8 @@ struct FileReading {
     failed: Option<usize>,
     /// A point applies events and a later point needs the stock from before the file.
     needs_start: bool,
+    /// The reader's `rotary_set` over the lines read (review of #609, B2).
+    rotary_set: [Option<usize>; 3],
 }
 
 /// Lines read between two cancellation checkpoints while entering a file.
@@ -121,6 +124,7 @@ impl FileReading {
             ends: Vec::new(),
             failed: None,
             needs_start: false,
+            rotary_set: [None; 3],
         };
         let (profile, limits) = run.reading();
         let machine = run.machine();
@@ -166,6 +170,7 @@ impl FileReading {
             }
         }
         fr.events = r.events().to_vec();
+        fr.rotary_set = r.rotary_set();
         Some(fr)
     }
 
@@ -243,8 +248,9 @@ impl StockPlayer {
 
     /// A box, in the workpiece frame, that every tri-dexel ray whose intervals changed since
     /// the last call (or since the player was made) passes through; then it forgets it.
-    /// `None` when no feed move cut. Where a file stops reading, it covers the rays put back
-    /// to the stock from before it. Rays through it may be unchanged.
+    /// `None` when no feed move reached the stock (a move may reach it and remove nothing).
+    /// Where a file stops reading, it covers the rays put back to the stock from before it.
+    /// Rays through it may be unchanged.
     pub fn take_changed_tri_dexel(&mut self) -> Option<(Vec3, Vec3)> {
         self.tri_changed.take()
     }
@@ -360,7 +366,8 @@ impl StockPlayer {
                 // Read first: a cancel while reading leaves the run untouched.
                 let reading = FileReading::new(run, &file.text, cancel)
                     .ok_or_else(|| cancelled(Cancelled))?;
-                let st = run.begin_file(self.pos.file, file, &mut col);
+                let mut st = run.begin_file(self.pos.file, file, &mut col);
+                st.rotary_set = reading.rotary_set;
                 Current {
                     reading: Arc::new(reading),
                     st,
