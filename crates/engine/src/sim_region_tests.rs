@@ -141,8 +141,8 @@ fn assert_drawn_is(drawn: &RegionColumns, oracle: &RegionStock) {
     let mut want: Vec<(i64, i64)> = oracle.columns().map(|(k, _)| k).collect();
     want.sort_unstable();
     assert_eq!(cells, want);
-    // The faces seen from above, by the cell their centroid lies in: a vertical line inside a
-    // cell can cross no other (every face lies over one cell).
+    // The faces seen from above, under each cell they reach (a face is a run of cells along a
+    // row, two triangles): a vertical line inside a cell can cross no other.
     let mut by_cell: std::collections::BTreeMap<(i64, i64), Vec<[u32; 3]>> = Default::default();
     for tri in &t {
         let [a, b, d] = tri.map(|k| p[k as usize].map(f64::from));
@@ -150,15 +150,17 @@ fn assert_drawn_is(drawn: &RegionColumns, oracle: &RegionStock) {
         if area.abs() < 1e-3 * c * c {
             continue; // a side face
         }
-        let (cx, cy) = ((a[0] + b[0] + d[0]) / 3.0, (a[1] + b[1] + d[1]) / 3.0);
-        by_cell
-            .entry(((cx / c).floor() as i64, (cy / c).floor() as i64))
-            .or_default()
-            .push(*tri);
+        let cells = |k: usize| {
+            let lo = a[k].min(b[k]).min(d[k]) / c;
+            let hi = a[k].max(b[k]).max(d[k]) / c;
+            (lo.round() as i64)..(hi.round() as i64)
+        };
+        for i in cells(0) {
+            for j in cells(1) {
+                by_cell.entry((i, j)).or_default().push(*tri);
+            }
+        }
     }
-    let faces: usize = by_cell.values().map(Vec::len).sum();
-    let wanted: usize = oracle.columns().map(|(_, iv)| 4 * iv.len()).sum();
-    assert_eq!(faces, wanted, "two triangles per top and per bottom");
     for ((i, j), iv) in oracle.columns() {
         // A point inside the cell, off its quads' diagonals.
         let (x, y) = ((i as f64 + 0.3) * c, (j as f64 + 0.6) * c);

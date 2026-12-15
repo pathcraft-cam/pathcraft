@@ -156,6 +156,10 @@ impl RegionColumns {
     }
 
     /// The region's stock as a mesh (module docs), with at most `max_triangles` triangles.
+    /// Faces in one plane that follow each other along a row (or, for a face across X, along
+    /// a column) with the same heights are one quad, still exact. Along a thread almost every
+    /// interval end is a height of its own (the helix), so this saves little there: the M6 × 1
+    /// block's region of about 375 000 intervals is about 2.7 M triangles.
     pub fn mesh(&self, max_triangles: usize) -> RegionMesh {
         let c = self.cell;
         let mut b = Builder {
@@ -166,26 +170,61 @@ impl RegionColumns {
         };
         let none: &[(f64, f64)] = &[];
         let column = |i: i64, j: i64| self.columns.get(&(i, j)).map_or(none, Vec::as_slice);
+        // Faces by kind, the line they lie on (a row `j`, or a column `i` for the faces
+        // across X) and their heights (bits of `z`, or of the side's `(a, z)`), with the cells
+        // along that line that have one: runs of consecutive cells become one quad.
+        let mut faces: BTreeMap<(Face, i64, u64, u64), Vec<i64>> = BTreeMap::new();
+        let mut add = |f: Face, line: i64, a: f64, z: f64, at: i64| {
+            faces
+                .entry((f, line, a.to_bits(), z.to_bits()))
+                .or_default()
+                .push(at);
+        };
         for (&(i, j), ivs) in &self.columns {
-            let (x0, x1) = (i as f64 * c, (i as f64 + 1.0) * c);
-            let (y0, y1) = (j as f64 * c, (j as f64 + 1.0) * c);
             for &(lo, hi) in ivs {
-                b.quad([[x0, y0, hi], [x1, y0, hi], [x1, y1, hi], [x0, y1, hi]]);
-                b.quad([[x0, y0, lo], [x0, y1, lo], [x1, y1, lo], [x1, y0, lo]]);
+                add(Face::Top, j, hi, hi, i);
+                add(Face::Bottom, j, lo, lo, i);
             }
             let side =
                 |di: i64, dj: i64| exposed(ivs, column(i.saturating_add(di), j.saturating_add(dj)));
             for (a, z) in side(1, 0) {
-                b.quad([[x1, y0, a], [x1, y1, a], [x1, y1, z], [x1, y0, z]]);
+                add(Face::PlusX, i, a, z, j);
             }
             for (a, z) in side(-1, 0) {
-                b.quad([[x0, y0, a], [x0, y0, z], [x0, y1, z], [x0, y1, a]]);
+                add(Face::MinusX, i, a, z, j);
             }
             for (a, z) in side(0, 1) {
-                b.quad([[x0, y1, a], [x0, y1, z], [x1, y1, z], [x1, y1, a]]);
+                add(Face::PlusY, j, a, z, i);
             }
             for (a, z) in side(0, -1) {
-                b.quad([[x0, y0, a], [x1, y0, a], [x1, y0, z], [x0, y0, z]]);
+                add(Face::MinusY, j, a, z, i);
+            }
+        }
+        for ((f, line, a, z), mut cells) in faces {
+            let (a, z) = (f64::from_bits(a), f64::from_bits(z));
+            cells.sort_unstable();
+            let mut runs: Vec<(i64, i64)> = Vec::new();
+            for k in cells {
+                match runs.last_mut() {
+                    Some(r) if r.1 == k => r.1 = k.saturating_add(1),
+                    _ => runs.push((k, k.saturating_add(1))),
+                }
+            }
+            for (k0, k1) in runs {
+                // Along the run: x for faces in a row, y for faces across X.
+                let (u0, u1) = (k0 as f64 * c, k1 as f64 * c);
+                let (v0, v1) = (line as f64 * c, (line as f64 + 1.0) * c);
+                match f {
+                    Face::Top => b.quad([[u0, v0, z], [u1, v0, z], [u1, v1, z], [u0, v1, z]]),
+                    Face::Bottom => b.quad([[u0, v0, a], [u0, v1, a], [u1, v1, a], [u1, v0, a]]),
+                    Face::PlusY => b.quad([[u0, v1, a], [u0, v1, z], [u1, v1, z], [u1, v1, a]]),
+                    Face::MinusY => b.quad([[u0, v0, a], [u1, v0, a], [u1, v0, z], [u0, v0, z]]),
+                    Face::PlusX => b.quad([[v1, u0, a], [v1, u1, a], [v1, u1, z], [v1, u0, z]]),
+                    Face::MinusX => b.quad([[v0, u0, a], [v0, u0, z], [v0, u1, z], [v0, u1, a]]),
+                }
+                if b.full {
+                    break;
+                }
             }
             if b.full {
                 break;
@@ -297,6 +336,17 @@ fn exposed(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
         }
     }
     out
+}
+
+/// The six kinds of face of a column's box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Face {
+    Top,
+    Bottom,
+    PlusX,
+    MinusX,
+    PlusY,
+    MinusY,
 }
 
 struct Builder {
