@@ -3520,8 +3520,7 @@ impl<'a> Run<'a> {
             slack: e.scallop_max + self.tol.leftover_mm,
             // The smaller of the two: the distance is taken in three dimensions, so the rays
             // cannot tell a wall from a floor, and the larger would hide a floor's leftover under
-            // a wall's allowance. Until the owner decides (review of #604, B3), this can only
-            // over-report.
+            // a wall's allowance. It can only over-report (D122).
             allowance: e.allowance_xy.min(e.allowance_z),
         };
         let j = crate::ray_judge::judge(&rot.tdx, &self.input.stock, ex.bvh(), faces.as_ref(), lim);
