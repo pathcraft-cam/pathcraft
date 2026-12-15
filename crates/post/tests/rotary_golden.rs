@@ -49,7 +49,7 @@ fn machine() -> Machine {
     m.axes.push(Axis::Rotary {
         name: "A".into(),
         dir: [-1.0, 0.0, 0.0],
-        pivot: [0.0, 150.0, -40.0],
+        pivot: [0.0, 150.0, -60.0],
         range: RotaryRange::Continuous(Continuous::Continuous),
         max_feed: 3600.0,
         max_accel: 600.0,

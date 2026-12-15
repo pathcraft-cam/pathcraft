@@ -1680,13 +1680,13 @@ fn a_burning_arc_carries_its_power() {
 const LINUXCNC: &str = include_str!("../../../machines/generic-linuxcnc-400x300.json");
 
 /// The library's LinuxCNC router with an A axis along X added, turning about -X (RS274's
-/// positive turn, gcode.md §2 item 15).
+/// positive turn, gcode.md §2 item 15), its pivot on the G54 hint's Y and Z (D63).
 fn rotary_machine(range: pathcraft_job::RotaryRange) -> Machine {
     let mut m = Machine::from_json(LINUXCNC).unwrap();
     m.axes.push(pathcraft_job::Axis::Rotary {
         name: "A".into(),
         dir: [-1.0, 0.0, 0.0],
-        pivot: [0.0, 150.0, -40.0],
+        pivot: [0.0, 150.0, -60.0],
         range,
         max_feed: 3600.0,
         max_accel: 600.0,
@@ -1939,4 +1939,83 @@ fn a_reorientation_whose_tip_the_machine_does_not_reach_is_refused() {
         );
         assert_eq!((e.block, e.item), (Some(0), Some(4)));
     }
+}
+
+/// #570's review, S1: a reorientation that keeps the angle writes nothing, and its `to` is
+/// still checked: a different tip at the same angle is refused, not posted silently.
+#[test]
+fn a_reorientation_that_keeps_the_angle_still_checks_its_tip() {
+    let m = rotary_machine(continuous());
+    let twice = |second: (f64, f64, f64)| {
+        let mut items = head(1);
+        items.extend([
+            rapid(10.0, 0.0, SAFE_R),
+            reorient_to(-UnitVec3::Y, 90.0, (10.0, -SAFE_R, 0.0)),
+            reorient_to(-UnitVec3::Y, 90.0, second),
+        ]);
+        run_rotary(items, &m, &dialects::linuxcnc(), &on_a())
+    };
+    let files = twice((10.0, -SAFE_R, 0.0)).unwrap();
+    assert_eq!(files[0].text.matches("G0 A90").count(), 1);
+    let e = twice((55.0, -SAFE_R, 7.0)).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert!(
+        e.message.contains("the program and the machine disagree"),
+        "{e}"
+    );
+    assert_eq!((e.block, e.item), (Some(0), Some(5)));
+}
+
+/// #570's review, S2: the angle is solved at the tip after the turn, not at the old tip in the
+/// new frame, so a Z travel that stops short of the old tip's mirror image refuses nothing.
+#[test]
+fn a_reorientation_is_solved_at_its_own_tip() {
+    let mut m = rotary_machine(continuous());
+    // Z from -120 to 0 at the hint's Z of -100: -20 to 100 in WCS terms.
+    m.wcs_hint.insert(WcsRegister::G54, [200.0, 150.0, -100.0]);
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        reorient_to(-UnitVec3::Z, 180.0, (10.0, 0.0, -SAFE_R)),
+    ]);
+    let files = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap();
+    assert!(files[0].text.contains("\nG0 A180\n"), "{}", files[0].text);
+}
+
+/// #570's review, S3: the clearance cylinder's argument needs the joint across the tool axis,
+/// and RS274 gives each letter its axis.
+#[test]
+fn a_rotary_joint_along_the_tool_axis_or_off_its_letter_is_refused() {
+    let with = |name: &str, dir: [f64; 3]| {
+        let mut m = Machine::from_json(LINUXCNC).unwrap();
+        m.axes.push(pathcraft_job::Axis::Rotary {
+            name: name.into(),
+            dir,
+            pivot: [200.0, 150.0, -60.0],
+            range: continuous(),
+            max_feed: 3600.0,
+            max_accel: 600.0,
+            removable: false,
+            body: None,
+        });
+        m.kinematics.part_side = vec![name.into()];
+        let on = pathcraft_job::Workholding::Rotary {
+            joint: name.into(),
+            pivot: None,
+        };
+        let mut items = head(1);
+        items.push(rapid(10.0, 0.0, SAFE_R));
+        run_rotary(items, &m, &dialects::linuxcnc(), &on)
+    };
+    for (name, dir) in [
+        ("C", [0.0, 0.0, -1.0]),
+        ("A", [0.0, 1.0, 0.0]),
+        ("B", [1.0, 0.0, 0.0]),
+    ] {
+        let e = with(name, dir).unwrap_err();
+        assert_eq!(e.code, "unsupported_axis_mode", "{name}: {e}");
+    }
+    // A about either sign of X, and B about Y, are written.
+    assert!(with("A", [1.0, 0.0, 0.0]).is_ok());
+    assert!(with("B", [0.0, -1.0, 0.0]).is_ok());
 }

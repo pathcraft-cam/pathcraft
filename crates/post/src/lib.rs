@@ -959,6 +959,19 @@ struct RotarySetup {
     notes: [String; 2],
 }
 
+/// A kinematics error as the post reports it.
+fn kin_error(e: pathcraft_kin::KinError) -> PostError {
+    match e {
+        pathcraft_kin::KinError::OutOfRange { .. } => err(code::ENVELOPE, e.to_string()),
+        pathcraft_kin::KinError::NeedsRotaryMotion
+        | pathcraft_kin::KinError::Unreachable
+        | pathcraft_kin::KinError::BadHint { .. } => {
+            err(code::UNSUPPORTED_AXIS_MODE, e.to_string())
+        }
+        _ => err(code::INVALID_IR, e.to_string()),
+    }
+}
+
 /// The rotary joint of a rotary setup, after checking that the dialect and the machine can
 /// write it; `None` for a table setup.
 fn rotary_setup(
@@ -1001,6 +1014,43 @@ fn rotary_setup(
             ));
         }
     };
+    // D64's argument needs the joint across the tool axis: a tool at the tangent height clears
+    // the cylinder at every angle only then. A joint along the tool axis (a rotary table) and an
+    // oblique one are not written; nor is a letter RS274 gives another axis (A about X, B about
+    // Y, C about Z; gcode.md §2 item 15).
+    let dir = chain
+        .joints()
+        .get(index)
+        .map(|j| j.dir.get())
+        .unwrap_or(Vec3::ZERO);
+    let tool_axis = Vec3::new(0.0, 0.0, 1.0);
+    if dir.dot(tool_axis).abs() > 1e-9 {
+        return Err(err(
+            code::UNSUPPORTED_AXIS_MODE,
+            format!(
+                "rotary axis {joint} is not across the tool axis: indexed output needs a joint \
+                 perpendicular to it (an A or B axis), which the clearance cylinder relies on"
+            ),
+        ));
+    }
+    let parallel_to = match joint.as_str() {
+        "A" => Some(Vec3::new(1.0, 0.0, 0.0)),
+        "B" => Some(Vec3::new(0.0, 1.0, 0.0)),
+        "C" => Some(tool_axis),
+        _ => None,
+    };
+    if let Some(p) = parallel_to
+        && (dir.dot(p).abs() - 1.0).abs() > 1e-9
+    {
+        return Err(err(
+            code::UNSUPPORTED_AXIS_MODE,
+            format!(
+                "rotary axis {joint} turns about ({}, {}, {}), not the machine axis RS274 gives \
+                 the letter {joint}",
+                dir.x, dir.y, dir.z
+            ),
+        ));
+    }
     let mut letters = joint.chars();
     let (Some(letter), None) = (letters.next(), letters.next()) else {
         return Err(err(
@@ -1080,15 +1130,7 @@ impl MoveCtx<'_> {
         prev: &Joints,
         hints: &[(usize, f64)],
     ) -> Result<Joints, PostError> {
-        pathcraft_kin::ik(self.chain, to, prev, hints).map_err(|e| match e {
-            pathcraft_kin::KinError::OutOfRange { .. } => err(code::ENVELOPE, e.to_string()),
-            pathcraft_kin::KinError::NeedsRotaryMotion
-            | pathcraft_kin::KinError::Unreachable
-            | pathcraft_kin::KinError::BadHint { .. } => {
-                err(code::UNSUPPORTED_AXIS_MODE, e.to_string())
-            }
-            _ => err(code::INVALID_IR, e.to_string()),
-        })
+        pathcraft_kin::ik(self.chain, to, prev, hints).map_err(kin_error)
     }
 
     /// X, Y and Z of joint values.
@@ -1257,8 +1299,9 @@ fn joint_hints(
         })
 }
 
-/// How far (mm) the tip after a reorientation, through the machine's kinematics, may lie from
-/// the IR's `to`: the round trip's agreement of `kin::fk` and the oracle's (architecture §12.1).
+/// How far (mm) the IR's `to` may lie from the tip `kin::fk` gives for the joint values after a
+/// reorientation (the linear values kept, the joint turned): the round trip's agreement of
+/// `kin::fk` and the oracle's (architecture §12.1).
 const REORIENT_TOL: f64 = 1e-6;
 
 /// A reorientation (architecture §12.1): the rotary joint turns the part so the tool axis is
@@ -1284,8 +1327,29 @@ fn write_reorient(
         ));
     };
     let hints = joint_hints(c, hint)?;
-    // The angle follows from the axis alone; the tip only places the linear values, which stay.
-    let solved = c.ik_turning(Pose::new(at.p, axis), joints, &hints)?;
+    let disagree = |detail: String| {
+        err(
+            code::INVALID_IR,
+            format!(
+                "the reorientation to {to} {detail}; a rotation moves no linear axis, so the \
+                 program and the machine disagree"
+            ),
+        )
+    };
+    // The pose after the turn, solved through the machine's kinematics: its angle is the
+    // rotation's, its linear values must be the ones the controller keeps.
+    let solved = match pathcraft_kin::ik(c.chain, Pose::new(to, axis), joints, &hints) {
+        Ok(s) => s,
+        // The linear values stay within the travel, so one outside it is a different place.
+        Err(pathcraft_kin::KinError::OutOfRange { joint, .. })
+            if c.chain.index(&joint) != Some(r.index) =>
+        {
+            return Err(disagree(format!(
+                "needs joint {joint} outside its travel, where the linear axes are not"
+            )));
+        }
+        Err(e) => return Err(kin_error(e)),
+    };
     let mut next = joints.clone();
     match (next.0.get_mut(r.index), solved.0.get(r.index)) {
         (Some(slot), Some(&angle)) => *slot = angle,
@@ -1293,21 +1357,18 @@ fn write_reorient(
     }
     let pose =
         pathcraft_kin::fk(c.chain, &next).map_err(|e| err(code::INVALID_IR, e.to_string()))?;
-    // After the rotation's own checks (the angle's grid, the clearance), before its line.
+    // After the rotation's own checks (the angle's grid, the clearance), before its line; also
+    // when the angle is the one written already, so no reorientation goes unchecked.
     let reaches = || {
         let off = (pose.p - to).length();
         if off <= REORIENT_TOL {
             return Ok(());
         }
-        Err(err(
-            code::INVALID_IR,
-            format!(
-                "the reorientation leaves the tip at {} through the machine's kinematics, {off} mm \
-                 from the position the program gives ({to}); a rotation moves no linear axis, so \
-                 the program and the machine disagree",
-                pose.p
-            ),
-        ))
+        Err(disagree(format!(
+            "is {off} mm from the tip the rotary-only move leaves through the machine's \
+             kinematics ({})",
+            pose.p
+        )))
     };
     rotate_to(c, out, &next, false, &reaches)?;
     *joints = next;
@@ -1335,7 +1396,9 @@ fn rotate_to(
         .ok_or_else(|| err(code::INVALID_IR, "no value for the rotary joint"))?;
     let word = angle_word(c.d, angle)?;
     if !force && out.last.get(&r.letter) == Some(&word) {
-        return Ok(());
+        // Nothing to write, but the caller's check still holds (the tip after a reorientation
+        // that keeps the angle).
+        return before_line();
     }
     let grid = |v: f64| rounded(v * c.k, c.dec);
     let on_surface = match (out.written('Z'), grid(c.safe_z)) {

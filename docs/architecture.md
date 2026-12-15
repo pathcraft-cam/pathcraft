@@ -367,8 +367,9 @@ file-format migration. v1 rejects so: a tool axis other than `{"fixed": [0, 0, 1
 orientation that tilts the tool axis (a turn about +Z keeps the axis but is `unsupported`: a
 rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
 cylinder clearance, box or cylinder stock) is validated in full, planned and linked (§12.1);
-writing its G-code answers `unsupported_axis_mode` at `workholding.rotary` until the rotary
-post (M6.13) exists; cylinder stock under table workholding is `unsupported_axis_mode`.
+writing its G-code from a job answers `unsupported_axis_mode` at `workholding.rotary` until
+`job.run` posts and verifies it (M6.14; the LinuxCNC post writes rotary words, M6.13); cylinder
+stock under table workholding is `unsupported_axis_mode`.
 
 **Removable rotary units (D44).** A machine's rotary axis may be `removable` and carry its
 `body` (a keep-out box in machine coordinates: the unit's housing and tailstock), and a setup
@@ -1246,8 +1247,8 @@ Dialect {
   tool_change: M6 | M6Probe | PauseM0 | SplitFiles,
   supports: { g43: bool, g61: bool, g91_1: bool, unit_words: bool, m7: bool, m8: bool, g53: bool },
   laser: Option<{ mode_setting: "$32=1", full_power_setting: "$30", s_decimals }>,  # None: no laser output
-  rotary: { words: [A | B | C], wrap: Continuous | Shortest | Signed,      # how the controller treats
-            feed_mode: InverseTime | DegPerMin | None, tcp: None | G43_4 }, # rotary moves; empty = no rotaries
+  rotary: Option<{ letters: [A | B | C], wrap: Continuous | Shortest | Signed,  # None: no rotary output
+                   inverse_time: bool, config_note: "[AXIS_{axis}] WRAPPED_ROTARY = 0" }>,
   # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42, R-format arcs, N numbers
   # (semantics diverge across controllers; see gcode.md §2)
 }
