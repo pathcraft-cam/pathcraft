@@ -368,11 +368,15 @@ of such an operation, and from its last cut to the next operation's first when t
 tool in the cut), the tool rises straight up only to the lowest height that clears, by `c` and
 a margin, the material and fixtures under the move across, grown by the tool's reach (the wider
 of cutter and shank) plus `c`, and each holder section's bottom likewise by its radius plus
-`c`, since a low rapid passes beside what a rapid at `safe_z` passes over; it crosses along
+`c`, since a low rapid passes beside what a rapid at `safe_z` passes over. A tool without
+holder data counts as of unknown width above its stickout (the owner, 2026-12-15; D123): its
+holder face, tip + stickout, stays `c` and the margin above the setup's highest stock or fixture
+point, because nothing else bounds a holder nobody described and the oracle does not sweep a
+table setup's holder yet; refusing `minimum` for such a tool was rejected. The tool crosses along
 one axis and then the other, so each G0 still moves along one axis and its dog-leg box is a
-strip, and descends. The material is the
-setup's in-process material as a bounded heightfield, lowered by each chain as it is linked
-(`linking::minimum`), or the stock box where it cannot be modelled. Where the lift would reach
+strip, and descends. The material is the setup's in-process material as a bounded heightfield,
+lowered by each chain as it is linked (`linking::minimum`), or the stock box where it cannot be
+modelled. Where the lift would reach
 `safe_z`, the tool retracts fully; infos count both. The oracle sweeps descents grown by `c`
 too, since "`c` in every direction" is the policy's whole promise (D121, Q2 (b)), so linking
 stops every descent of every operation of such a setup, `full` and `keep_down` ones included,

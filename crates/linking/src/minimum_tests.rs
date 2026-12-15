@@ -807,3 +807,64 @@ fn the_body_keeps_only_wider_sections_and_caps_them() {
         );
     }
 }
+
+/// D123: a tool without holder data is of unknown width above its stickout, so a lift keeps its
+/// holder face (tip + stickout) the clearance and margin above the setup's highest point, here a
+/// fixture 25 mm tall far from the path and taller than the stock: the lift that the channel's
+/// floor alone would allow (−8.93) rises to 25 + c + margin − 20. A tool whose holder data shows
+/// a narrow holder keeps the low lift.
+#[test]
+fn a_tool_without_holder_data_keeps_its_holder_face_above_the_highest_fixture() {
+    let channel = earlier(
+        flat(30.0),
+        vec![chain(vec![v(5.0, 50.0, -10.0), v(95.0, 50.0, -10.0)], 0.0)],
+    );
+    let tower = KeepDownFixture {
+        name: "tower".into(),
+        bbox: Aabb3 {
+            min: v(0.0, 90.0, -20.0),
+            max: v(5.0, 100.0, 25.0),
+        },
+    };
+    let mine = vec![
+        chain(vec![v(20.0, 50.0, -10.0), v(40.0, 50.0, -10.0)], -10.0),
+        chain(vec![v(60.0, 50.0, -10.0), v(80.0, 50.0, -10.0)], -10.0),
+    ];
+    let lift = |t: &Tool| {
+        let mut k = rapids(vec![Arc::clone(&channel)], vec![tower.clone()]);
+        let linked = link_keep_down(
+            &toolpath(mine.clone()),
+            &params(Retract::Minimum, 30.0),
+            start(30.0),
+            &mut k,
+            t,
+        )
+        .unwrap();
+        let r = rapid_moves(&linked.items, v(0.0, 0.0, 30.0));
+        r.iter()
+            .find(|(a, b)| a.y == 50.0 && b.y == 50.0 && a.x == 40.0 && b.x == 60.0)
+            .map(|(a, _)| a.z)
+            .unwrap_or_else(|| panic!("no crossing in {r:?}"))
+    };
+    let mut bare = flat(6.0);
+    bare.stickout = 20.0;
+    assert!(bare.holder.is_empty());
+    let h = lift(&bare);
+    assert!(
+        (h - (25.0 + C + MARGIN + TOL - 20.0)).abs() < 1e-9,
+        "the holder face keeps the clearance over the tower: {h}"
+    );
+    assert!(h + bare.stickout >= 25.0 + C);
+    let mut held = bare.clone();
+    held.holder = vec![pathcraft_tool::HolderSection {
+        z0: 20.0,
+        z1: 50.0,
+        d0: 10.0,
+        d1: 10.0,
+    }];
+    let low = lift(&held);
+    assert!(
+        (low - (-10.0 + C + MARGIN + TOL)).abs() < 1e-9,
+        "a known narrow holder keeps the floor's lift: {low}"
+    );
+}

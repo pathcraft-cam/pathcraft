@@ -14,7 +14,9 @@
 //! ([`KeepDownRapids::need`]). The reach is the wider of the cutter's and the shank's radius;
 //! each holder section is a part of its own, with its radius and its height above the tip
 //! ([`body`]): it clears what stands within its radius and `c` by `c` from its bottom, which
-//! a low rapid needs where it passes beside what a rapid at `safe_z` passes over. (The oracle
+//! a low rapid needs where it passes beside what a rapid at `safe_z` passes over. A tool
+//! without holder data is of unknown width above its stickout (D123): its holder face stays
+//! `c` and the margin above the setup's highest stock or fixture point. (The oracle
 //! does not yet sweep the holder of a table setup, M6.21; linking keeps it clear regardless.)
 //! The heightfield is lowered by every chain once linking has linked it, so a lift sees what
 //! the operation and the ones before it have cut. A material the engine cannot model is the
@@ -168,6 +170,21 @@ impl KeepDownRapids {
     /// The highest that the material or a fixture stands within `radius` and `c` of the box
     /// from `a` to `b`, and what it is.
     fn top_near(&self, a: Vec2, b: Vec2, radius: f64) -> (f64, Obstacle) {
+        // A part of unknown width (D123) meets everything: the stock's top and every fixture.
+        if !radius.is_finite() {
+            let mut top = self.stock.max.z;
+            let mut what = Obstacle::Material { top };
+            for f in &self.fixtures {
+                if f.bbox.max.z > top {
+                    top = f.bbox.max.z;
+                    what = Obstacle::Fixture {
+                        name: f.name.clone(),
+                        top,
+                    };
+                }
+            }
+            return (top, what);
+        }
         let g = radius + self.clearance;
         let lo = Vec2::new(a.x.min(b.x) - g, a.y.min(b.y) - g);
         let hi = Vec2::new(a.x.max(b.x) + g, a.y.max(b.y) + g);
@@ -266,6 +283,11 @@ pub struct Body {
 /// section whose numbers are not finite counts from the tip with the widest finite radius of
 /// the tool (a tool's data is checked when it loads; this only keeps such a section on the
 /// safe side).
+///
+/// A tool without holder data is of unknown width above its stickout (the owner, D123): its
+/// holder may be as wide as anything, so the part from the stickout up has an infinite radius,
+/// and a low rapid keeps the holder face (tip + stickout) `c` and the margin above the setup's
+/// highest stock or fixture point. Refusing `minimum` for such a tool was rejected.
 pub fn body(tool: &Tool) -> Body {
     let reach = tool
         .cutter
@@ -277,6 +299,18 @@ pub fn body(tool: &Tool) -> Body {
         radius: reach,
         above_tip: 0.0,
     }];
+    if tool.holder.is_empty() {
+        let stickout = if tool.stickout.is_finite() {
+            tool.stickout.max(0.0)
+        } else {
+            0.0
+        };
+        parts.push(BodyPart {
+            radius: f64::INFINITY,
+            above_tip: stickout,
+        });
+        return Body { parts };
+    }
     let widest = tool
         .holder
         .iter()
