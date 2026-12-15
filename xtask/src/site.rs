@@ -28,9 +28,11 @@ use pathcraft_post::dialects::Comments;
 use pathcraft_post::dialects::Decimals;
 use pathcraft_post::dialects::Dialect;
 use pathcraft_post::dialects::LaserOutput;
+use pathcraft_post::dialects::RotaryOutput;
 use pathcraft_post::dialects::Supports;
 use pathcraft_post::dialects::ToolChange;
 use pathcraft_post::dialects::Units;
+use pathcraft_post::dialects::Wrap;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -1003,6 +1005,7 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
         tool_change,
         supports,
         laser,
+        rotary,
     } = d;
     let Decimals {
         mm,
@@ -1104,6 +1107,32 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
                     "a file of its own in laser mode ({mode_setting}): M4 dynamic power, S as \
                      power with {s_decimals} decimals ({full_power_setting} is full power), S0 \
                      before every rapid, M5 off"
+                ),
+            },
+        ),
+        (
+            "Rotary axes".to_owned(),
+            match rotary {
+                None => "none: a rotary setup is unsupported".to_owned(),
+                Some(RotaryOutput {
+                    letters,
+                    wrap,
+                    inverse_time,
+                    config_note,
+                }) => format!(
+                    "{} in degrees, {}; indexed: a G0 of the rotary word alone on the clearance \
+                     surface; inverse-time feed (G93) {}; each file's header names {config_note}",
+                    letters.join(", "),
+                    match wrap {
+                        Wrap::Continuous => "the unwrapped angle (A720 is two turns)",
+                        Wrap::Shortest => "the shorter way",
+                        Wrap::Signed => "the sign as the direction",
+                    },
+                    if *inverse_time {
+                        "verified"
+                    } else {
+                        "not verified"
+                    }
                 ),
             },
         ),
