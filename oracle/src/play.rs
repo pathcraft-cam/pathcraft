@@ -21,12 +21,16 @@ use crate::input::ProgramFile;
 use crate::input::VerifyInput;
 use crate::report::Collector;
 use crate::report::code;
+use crate::thread_region::RegionBudget;
+use crate::thread_region::RegionRect;
+use crate::thread_region::RegionStock;
 use crate::tolerances::Tolerances;
 use crate::verify::FileState;
 use crate::verify::InputRef;
 use crate::verify::Run;
 use crate::verify::SnapshotAt;
 use crate::verify::cancelled;
+use crate::verify::region_stop;
 use pathcraft_gcode as gcode;
 use pathcraft_geom::Cancel;
 use pathcraft_geom::Cancelled;
@@ -45,6 +49,8 @@ use std::sync::Arc;
 /// - Memory: one stock model, plus the reading of the file it is in (its events). The one
 ///   exception is a file whose reading fails after lines that cut: while in it, the player also
 ///   keeps the stock from before it, because the points from the failure on show that stock.
+///   Once [`StockPlayer::region`] is asked for, it also keeps the thread region's tiles, held
+///   to [`crate::MAX_SNAPSHOT_CELLS`] entries (docs/oracle.md, "The thread region's stock").
 /// - [`StockPlayer::advance_to_cancellable`] stops early when its token is set: it then sits at
 ///   a point between the two, its stock still bit for bit `stock_snapshots`' there.
 /// - It only moves forward. To go back, keep a clone (a keyframe) and advance from it; clones
@@ -206,6 +212,29 @@ impl StockPlayer {
         self.run.as_ref().and_then(|r| r.stock())
     }
 
+    /// The thread region's stock after the moves run so far, bit for bit
+    /// [`crate::region_snapshots`]`(files, input, &[p])[0]` at the player's position `p`
+    /// (M5.48); `None` where that has none. The region's tiles are kept between calls and
+    /// stepped by the moves run since, so a call costs the moves since the last one (a tile the
+    /// region gained replays the moves before it). Errors: [`code::CANCELLED`] once `cancel` is
+    /// set, and [`code::INVALID_INPUT`] when the region's stock or its kept tiles would hold
+    /// more than [`crate::MAX_SNAPSHOT_CELLS`] entries; either way the kept tiles are dropped,
+    /// and the next call replays them.
+    pub fn region(&mut self, cancel: &Cancel) -> Result<Option<RegionStock>, Unsupported> {
+        let Some(run) = self.run.as_mut() else {
+            return Ok(None);
+        };
+        run.region_stock(cancel, &mut RegionBudget::new())
+            .map_err(region_stop)
+    }
+
+    /// The smallest rectangle of the region's cells holding every column whose material may
+    /// have changed between the last two [`StockPlayer::region`] results (or since the first);
+    /// then it forgets them. `None` when none changed.
+    pub fn take_changed_region(&mut self) -> Option<RegionRect> {
+        self.run.as_mut().and_then(|r| r.take_region_changed())
+    }
+
     /// The smallest rectangle holding every cell whose height (or blame) changed since the last
     /// call, or since the player was made; then it forgets them. `None` when none changed. It
     /// reaches no further than the cells the moves lowered and, where a file stops reading, the
@@ -343,7 +372,18 @@ impl StockPlayer {
                 });
             };
             let (r, st) = *start;
+            // The region's columns go back too: the restored run's cache knows nothing of the
+            // file's moves, so it reports both regions, the abandoned one and its own.
+            let gone = run.region_rect();
             *run = r;
+            let back = run.region_rect();
+            let both = match (gone, back) {
+                (Some(a), Some(b)) => Some(a.union(b)),
+                (a, b) => a.or(b),
+            };
+            if let Some(both) = both {
+                run.mark_region_changed(both);
+            }
             cur.st = st;
             cur.applied = 0;
             self.changed = union_rect(self.changed, cur.touched.take());
