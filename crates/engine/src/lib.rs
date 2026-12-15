@@ -37,6 +37,7 @@ pub mod preview;
 pub mod reuse;
 pub mod sha256;
 pub mod sim;
+pub mod sim_region;
 mod text;
 pub mod transform;
 mod verified;
@@ -599,6 +600,8 @@ mod chamfer_tests;
 mod cleared_tests;
 #[cfg(test)]
 mod rest_tests;
+#[cfg(test)]
+mod sim_region_tests;
 #[cfg(test)]
 mod thread_tests;
 

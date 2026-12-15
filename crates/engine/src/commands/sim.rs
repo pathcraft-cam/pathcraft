@@ -188,6 +188,62 @@ pub struct SimGrid {
     pub heights_f32: String,
     /// Cells with material above the bottom.
     pub material_cells: usize,
+    /// The thread region's stock (D92), where the oracle judged a thread mill's moves on its
+    /// tri-dexel columns: draw it instead of the grid over its cells. Absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<SimRegion>,
+}
+
+/// The thread region's stock (D92, M5.48) as a triangle mesh in the workpiece frame: the
+/// boundary of its tri-dexel columns, each material interval of a column a box over its cell,
+/// so a vertical line through a cell centre meets the mesh exactly at the ends of that
+/// column's intervals (`engine::sim_region`). Outside the region the stock is the grid's.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SimRegion {
+    /// The region's cell, mm: column `(i, j)` stands over `[i·cell_mm, (i+1)·cell_mm] ×
+    /// [j·cell_mm, (j+1)·cell_mm]` of the workpiece frame.
+    pub cell_mm: f64,
+    /// The region's columns.
+    pub columns: usize,
+    pub triangles: usize,
+    /// Base64 of little-endian `f32`, three per vertex: x, y, z.
+    pub positions_f32: String,
+    /// Base64 of little-endian `u32`, three per triangle, counter-clockwise seen from outside
+    /// the material.
+    pub indices_u32: String,
+    /// Base64 of little-endian `i32`, three per span: row `j` and columns `i0..i1` of the
+    /// region's cells, row by row. The grid is the region's mesh there.
+    pub spans_i32: String,
+    /// Why the region has no triangles: the oracle could not follow it, or the mesh would
+    /// have more than 4 000 000 triangles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsupported: Option<String>,
+}
+
+impl SimRegion {
+    pub(crate) fn of(m: &crate::sim_region::RegionMesh) -> SimRegion {
+        let f: Vec<u8> = m.positions.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let i: Vec<u8> = m.indices.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let spans: Vec<u8> = m
+            .spans
+            .iter()
+            .flatten()
+            .flat_map(|&v| {
+                i32::try_from(v)
+                    .unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
+                    .to_le_bytes()
+            })
+            .collect();
+        SimRegion {
+            cell_mm: m.cell,
+            columns: m.columns,
+            triangles: m.triangles(),
+            positions_f32: base64::encode(&f),
+            indices_u32: base64::encode(&i),
+            spans_i32: base64::encode(&spans),
+            unsupported: m.unsupported.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -520,8 +576,12 @@ impl Command for Stock {
             Ok(s) => s,
             Err(e) => return Err(forget_if_cancelled(ctx, &key, made, e)),
         };
+        let regions = match sim::regions_after(sim, &timeline.steps, &asked, &cancel) {
+            Ok(r) => r,
+            Err(e) => return Err(forget_if_cancelled(ctx, &key, made, e)),
+        };
         let mut grids = Vec::with_capacity(asked.len());
-        for (k, hm) in asked.iter().zip(stocks) {
+        for ((k, hm), region) in asked.iter().zip(stocks).zip(regions) {
             let hm = hm.ok_or_else(no_model)?;
             let g = sim::reduce(&hm, &sim.input.stock, stride)?;
             let heights: Vec<u8> = g.heights.iter().flat_map(|h| h.to_le_bytes()).collect();
@@ -541,6 +601,12 @@ impl Command for Stock {
                     top: g.top,
                     heights_f32: base64::encode(&heights),
                     material_cells: g.material_cells,
+                    region: region.map(|r| {
+                        SimRegion::of(&crate::sim_region::region_mesh(
+                            &r,
+                            crate::sim_region::MAX_REGION_TRIANGLES,
+                        ))
+                    }),
                 },
             });
         }
