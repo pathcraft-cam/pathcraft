@@ -18,7 +18,10 @@
 //!   the one builder the comparison test checks against the oracle. The mesh is about eight
 //!   triangles per interval, far larger than its columns.
 //! * A mesh above [`MAX_REGION_TRIANGLES`] is not built: it then comes without triangles and
-//!   says why (`unsupported`), never cut short.
+//!   says why (`unsupported`), never cut short. Why 4 M: the view draws two vertices per
+//!   triangle (four per quad) of 28 bytes each, so 4 M triangles are 224 MB of vertices, just
+//!   within the 256 MiB a buffer may hold under wgpu's default limits, and the region of an
+//!   M6 × 1 hole 10 mm deep (about 2.7 M triangles) fits.
 //!
 //! Source: the boundary of a union of axis-aligned boxes on a grid (each face kept where the
 //! neighbouring cell is empty), as in voxel surface extraction; interval difference on sorted
@@ -32,7 +35,6 @@ use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::RegionStock;
 use pathcraft_oracle::SnapshotAt;
 use pathcraft_oracle::VerifyInput;
-use pathcraft_tool::Cutter;
 use std::collections::BTreeMap;
 
 /// The most triangles of a region's mesh.
@@ -272,17 +274,22 @@ impl RegionMesh {
     }
 }
 
-/// Whether the oracle's input has a thread mill: only then can a run have a thread region.
-pub fn has_thread_mill(input: &VerifyInput) -> bool {
+/// Whether a run of `input` can have a thread region: the oracle logs one only for the tools it
+/// judges as thread mills, those whose thread-mill data reads and gives a mill's shape
+/// (`profile::thread_mill_data`, `MillData::shape`, its own predicate), and returns a region
+/// only once one of them cut (`region_snapshots`). Asking the same, the drawing and the
+/// judgement never disagree about which runs have one; a run without such a tool makes no
+/// region pass at all.
+pub fn may_have_region(input: &VerifyInput) -> bool {
     input
         .tools
         .values()
-        .any(|t| matches!(t.cutter, Cutter::ThreadMill { .. }))
+        .any(|t| pathcraft_oracle::profile::thread_mill_data(t).is_some_and(|d| d.shape().is_ok()))
 }
 
 /// The thread region's stock after the whole sequence `files` (the oracle's
-/// `region_snapshots` at the end of the last file); `None` without a thread mill among the
-/// input's tools, or where the run has no region. `cancelled` once `cancel` is set.
+/// `region_snapshots` at the end of the last file); `None` where no run can have one
+/// ([`may_have_region`]) or this one has none. `cancelled` once `cancel` is set.
 pub fn final_region(
     files: &[ProgramFile],
     input: &VerifyInput,
@@ -291,7 +298,7 @@ pub fn final_region(
     let Some(last) = files.len().checked_sub(1) else {
         return Ok(None);
     };
-    if !has_thread_mill(input) {
+    if !may_have_region(input) {
         return Ok(None);
     }
     let end = SnapshotAt {
@@ -385,6 +392,38 @@ impl Builder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mesh past its cap is not built: no triangles, and the reason; the columns stay.
+    #[test]
+    fn a_mesh_past_its_cap_says_why_and_draws_nothing() {
+        let r = RegionColumns {
+            cell: 0.5,
+            columns: BTreeMap::from([
+                ((0, 0), vec![(-10.0, 0.0)]),
+                ((1, 0), vec![(-10.0, -6.0), (-5.0, 0.0)]),
+            ]),
+            unsupported: None,
+        };
+        let whole = r.mesh(MAX_REGION_TRIANGLES);
+        assert!(whole.unsupported.is_none());
+        let n = whole.triangles();
+        assert!(n > 2);
+        let capped = r.mesh(n - 1);
+        assert!(capped.positions.is_empty() && capped.indices.is_empty());
+        let why = capped.unsupported.unwrap();
+        assert!(why.contains(&format!("more than {}", n - 1)), "{why}");
+        assert_eq!(r.mesh(n), whole);
+        // The oracle's own reason comes through, without a mesh.
+        let lost = RegionColumns {
+            columns: BTreeMap::new(),
+            unsupported: Some("the tile cap".to_owned()),
+            ..r
+        };
+        assert_eq!(
+            lost.mesh(MAX_REGION_TRIANGLES).unsupported.as_deref(),
+            Some("the tile cap")
+        );
+    }
 
     #[test]
     fn exposed_parts_are_what_the_neighbour_lacks() {

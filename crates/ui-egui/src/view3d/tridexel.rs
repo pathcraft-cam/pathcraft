@@ -27,7 +27,19 @@ pub struct RegionDraw {
 
 /// The mesh of `r` relative to `origin`, for a stock from `bottom` to `top` (module docs).
 pub fn region_draw(r: &RegionColumns, origin: [f64; 3], bottom: f64, top: f64) -> RegionDraw {
-    let m = r.mesh(MAX_REGION_TRIANGLES);
+    region_draw_capped(r, origin, bottom, top, MAX_REGION_TRIANGLES)
+}
+
+/// [`region_draw`] with at most `max_triangles` triangles: past it nothing is drawn and the
+/// note says why.
+pub fn region_draw_capped(
+    r: &RegionColumns,
+    origin: [f64; 3],
+    bottom: f64,
+    top: f64,
+    max_triangles: usize,
+) -> RegionDraw {
+    let m = r.mesh(max_triangles);
     let Ok(index_count) = u32::try_from(m.indices.len()) else {
         return RegionDraw {
             note: Some("the thread region's mesh has too many indices".to_owned()),
@@ -151,5 +163,10 @@ mod tests {
         assert!(covers(&r, 0.75, 0.25) && covers(&r, 0.1, 0.4));
         assert!(!covers(&r, 1.1, 0.25) && !covers(&r, 0.25, -0.1));
         assert_eq!(bounds(&r), Some([0.0, 0.0, 1.0, 0.5]));
+        // Past the triangle cap: nothing drawn, and the note says why.
+        let capped = region_draw_capped(&r, [0.0; 3], -10.0, 0.0, 3);
+        assert!(capped.vertices.is_empty() && capped.indices.is_empty());
+        assert_eq!(capped.index_count, 0);
+        assert!(capped.note.unwrap().contains("more than 3 triangles"));
     }
 }

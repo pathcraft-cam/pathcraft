@@ -622,15 +622,15 @@ pub fn stocks_after(
 /// The thread region's stock (M5.48, D92) after the first `k` steps, for each `k` of `at`, as
 /// [`stocks_after`] gives the heightmap: the oracle's `region_snapshots` at the same points,
 /// in one pass; after the last step, at the last step's line (the lines after it move
-/// nothing). `None` where the run has no region. Without a thread mill among the input's
-/// tools no run has one, and no pass is made.
+/// nothing). `None` where the run has no region. Where none can have one
+/// ([`crate::sim_region::may_have_region`]) no pass is made.
 pub fn regions_after(
     sim: &Simulation,
     steps: &[Step],
     at: &[usize],
     cancel: &Cancel,
 ) -> Result<Vec<Option<pathcraft_oracle::RegionStock>>, CommandError> {
-    if !crate::sim_region::has_thread_mill(&sim.input) || steps.is_empty() {
+    if !crate::sim_region::may_have_region(&sim.input) || steps.is_empty() {
         return Ok(vec![None; at.len()]);
     }
     let point = |k: usize| snapshot_at(steps, k.min(steps.len()));

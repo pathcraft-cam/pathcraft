@@ -81,7 +81,7 @@ pub struct Play {
     keyframes: Vec<(usize, StockPlayer)>,
     interval: usize,
     cap: usize,
-    /// Whether a run can have a thread region (a thread mill among the tools): only then is
+    /// Whether a run can have a thread region (`sim_region::may_have_region`): only then is
     /// the region followed.
     regions: bool,
 }
@@ -136,7 +136,7 @@ impl Play {
             at: 0,
             keyframes: Vec::new(),
             interval: FIRST_INTERVAL,
-            regions: crate::sim_region::has_thread_mill(&sim.input),
+            regions: crate::sim_region::may_have_region(&sim.input),
         }
     }
 
