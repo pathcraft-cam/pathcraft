@@ -29,14 +29,13 @@ the full gate again as the fail-safe, unless every merge since a batch's base ca
 tested batch. Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the
 tests of the crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the
 same as locally; running it once per batch instead of per pull request and again on `main` keeps
-runs from repeating, and a merge queue of GitHub's own is not available for a user account's private
+runs from repeating, and a merge queue of GitHub's own is not available for a user account's
 repository. The owner accepts that a partly merged batch leaves intermediate states of `main`
 untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
-mixes the oracle's paths with other files (D35). While the repository is private, pull requests run
-Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1 and Tier
-2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU; 8 for two of the merge queue's test
-jobs, D96; through the Ubicloud GitHub app), the Windows and macOS jobs on GitHub's; the check names
-stay those of GitHub's images.
+mixes the oracle's paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64 and
+wasm, and `main` plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on
+GitHub's standard hosted runners, which the public repository uses without a minute limit (4 vCPU
+on Linux); the merge queue's jobs run side by side on one merged tree (D96).
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the `gates`
 job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true` brings the

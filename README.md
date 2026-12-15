@@ -16,11 +16,13 @@ file formats.
 
 ## Status
 
+> **Not ready to use.** Do not run G-code from PathCraft on a machine yet: the hardware checks
+> are open, and the verifier has known gaps (the issues labelled `oracle`).
+
 **Pre-alpha.** The desktop app, the CLI and the MCP server turn STL, 3MF and STEP parts
 (facing; Z-level roughing, waterline and raster finishing, also with ball and bull-nose end
 mills) and DXF/SVG drawings (profile, pocket, drilling) into G-code for GRBL 1.1 and LinuxCNC,
-with arcs as G2/G3, that the oracle has verified. The hardware checks of the alpha stage are
-still open, so it is not ready for production use yet. The current stage, milestone and numbers
+with arcs as G2/G3, that the oracle has verified. The current stage, milestone and numbers
 are in [ROADMAP.md](ROADMAP.md). Points that still wait for an owner decision are marked
 **(proposed, open: Dn)** in the docs, and each milestone in the roadmap lists the questions that
 block it.

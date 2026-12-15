@@ -28,8 +28,8 @@ config: questions outside the repo, decisions in the docs.
   reasoning next to the rule in the doc, so nobody undoes it without seeing why.
 - **Oracle issues** (suspected oracle bugs, tolerances that look wrong) are issues labelled
   `oracle`, each with a reproducer (G-code, part, job, command). Only the owner acts on them.
-- The repository is private for now, so its issues are too. Before it goes public, the owner
-  reviews the open `owner-question` and `oracle` issues, because they become public with it.
+- The repository is public, and so are its issues, `owner-question` and `oracle` ones included;
+  an issue names no person and holds nothing from the private companion repositories.
 
 ## Companion repositories
 
@@ -156,9 +156,8 @@ Pushing the tag and publishing the release are the owner's steps.
 The full gate runs once per batch of pull requests in `.github/workflows/queue.yml` (D80), not
 on each pull request; a ready pull request's own CI is the quick check. The owner's
 `merge-queue` label is the approval, and the queue merges a green batch itself (D83): GitHub's
-own merge queue and auto-merge need branch protection, which a private repository of a free
-personal account lacks, and approving reviews do not work when every pull request comes from
-the owner's account. Its labels:
+own merge queue is offered only to repositories of an organisation, and approving reviews do not
+work when every pull request comes from the owner's account. Its labels:
 
 | Label | Set by | Meaning |
 |---|---|---|
