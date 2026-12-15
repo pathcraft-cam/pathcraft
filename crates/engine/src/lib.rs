@@ -22,6 +22,7 @@ pub mod cycle_time;
 pub mod edit;
 pub mod explain;
 pub mod faces;
+pub mod keep_down;
 mod keep_outs;
 mod laser;
 pub mod libraries;
@@ -597,6 +598,8 @@ mod adaptive_tests;
 mod chamfer_tests;
 #[cfg(test)]
 mod cleared_tests;
+#[cfg(test)]
+mod minimum_tests;
 #[cfg(test)]
 mod rest_tests;
 #[cfg(test)]

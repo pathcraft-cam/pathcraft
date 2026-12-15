@@ -544,8 +544,9 @@ pub trait HeightField: StockModel {
      sections, a tip inside the box brings a wide section to heights no edge carries it to.
      Against the stock, the pieces see material only at the tri-dexel's rays, so the cell
      (`resolution.cell`) bounds how far a graze between rays can go unseen, next to
-     `height_noise_mm`, as for the rapid's cutter. Every contact blocks. Severity and thresholds are the owner's decisions in M6.9
-     (`height_noise_mm` and `gouge_mm` are existing values in new uses). **Scope of
+     `height_noise_mm`, as for the rapid's cutter. Every contact blocks. Severity and
+     thresholds are the owner's decisions in M6.9 (`height_noise_mm` and `gouge_mm` are
+     existing values in new uses). **Scope of
      the clearance cylinder:** for one part-side rotary joint with the tool along machine Z,
      every point of a holder piece lies further along the tool axis than the tip, so its
      tangent height is at least the tip's. A rapid whose tip stays at or above `safe_r` keeps
@@ -564,12 +565,24 @@ pub trait HeightField: StockModel {
      step 3c; chip load is not checked in v1.
    * **Shank/holder**: the shank (above flute length) is swept like a flat cutter of the shank
      radius at `z_tip + flute_length`, against the stock before the move. Any stock above it is
-     `shank_contact`.
+     `shank_contact`. A tool with holder data also has its holder pieces judged on a table
+     setup (M6.21, D118; `oracle/tests/holder_table.rs`), with the pieces and values of M6.9's
+     rotary check (below): each heightmap column within a piece's reach is the vertical
+     segment of its material, judged with the same concave search (`Heightmap::probe_pieces`),
+     more than `height_noise_mm` inside a piece is `holder_contact`; the part more than
+     `gouge_mm` inside, judged exactly, is `holder_contact`; any overlap with a fixture, judged
+     exactly, is `fixture_contact`. The shank keeps the check above, so no piece is judged
+     twice. A rapid takes each holder piece as the cylinder of its larger radius over the
+     dog-leg box against the stock (over-reporting only, by the piece's taper) and exactly
+     over the whole box against the part and the fixtures, as on a rotary setup. An arc's
+     chord tolerance grows each piece on every side, as on a rotary setup (`Frustum::grown`).
+     The heightmap only goes down, so a move whose lowest holder piece stays
+     `height_noise_mm` above the stock's top reads no column.
    * Fixtures (`KeepOut`) are boxes, checked exactly, without the grid (a grid would have the
      blind spot above, and a clamp is a crash, not a quality issue). The tool is the cutter
      (radius `R` up to `flute_length`) and above it a column of the shank radius that reaches
-     up without end, because the holder is not modelled on a table setup (on a rotary setup it
-     is, M6.9 above): any box part above the tip that the column overlaps in XY counts,
+     up without end (a tool with holder data has its holder pieces judged against the fixtures
+     too, M6.9 and M6.21 above): any box part above the tip that the column overlaps in XY counts,
      whatever the box's bottom. A feed move touches a box if,
      where its tip is below the box top (or the flute top is, for the shank), its XY distance
      to the box's rectangle is at most the radius: an exact segment-to-rectangle distance.
@@ -965,8 +978,9 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
    - each tooth, a convex section with two flanks at the form angle and a flat or a radius at
      the crest;
    - the neck, a cylinder of the neck radius from the tip up to the shank;
-   - the shank, a cylinder of the shank radius that reaches up without end (the holder is not
-     modelled, as for fixtures, §2 step 3).
+   - the shank, a cylinder of the shank radius that reaches up without end (a holder, with
+     holder data, is judged on the heightmap, which stays at or above the true top: M6.21, §2
+     step 3).
 
    The neck cylinder runs down through the teeth to the tip. A tooth is wider than the neck at
    every height (M5.43 refuses a neck wider than the tooth), so the pieces overlap and their
@@ -1110,8 +1124,10 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
        edge inside the skin band is judged by the witness, on purpose
        (`the_external_skin_is_judged_as_the_internal_one`,
        `the_cap_prunes_only_points_with_a_witness`).
-     - **The prune.** A skin cell is capped at `max(s, tol.gouge)`, `s` the skin's thickness
-       over `cos β`, when the move holds the *certificate*: a wall search over the wall's
+     - **The prune.** A skin cell (one that may also run into the thread's ring, whose points
+       are not kept, as a mesh at the major or minor diameter does) is capped at
+       `max(s, tol.gouge)`, `s` the skin's thickness over `cos β`, when the move holds the
+       *certificate*: a wall search over the wall's
        offset `tol.gouge` into the material, against a limit of `−2·DIST_EPS`, finds no point
        inside the tool. The proof is in the module docs: along the chord the radius grows at
        least `cos β` per mm; a skin sample is within `s` of the bore; a thread sample past

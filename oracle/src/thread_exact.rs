@@ -396,6 +396,8 @@ pub struct ExactResult {
     pub continued: BTreeSet<u32>,
     /// Set when a move passed its budget.
     pub unsupported: Option<String>,
+    /// The tag of the move that passed its budget, for the finding's location.
+    pub unsupported_tag: Option<u32>,
     /// Depth evaluations spent.
     pub evals: u64,
 }
@@ -1107,8 +1109,8 @@ fn witness(sk: &Skin, tm: &TriMove, p: [f64; 3], d: f64, q: [f64; 3], budget: &m
 
 /// The prune of a skin cell `c ± h` whose move holds the certificate (module docs, "The
 /// witness"): every value in it is at most `max(s, band)`, `s` the skin's thickness over
-/// `cos β` there, when every point of the cell lies in the skin and has a witness
-/// ([`Skin::holds`]); else `None`, and the cell keeps its depth's bound. The cell's image lies
+/// `cos β` there, when every point of the cell lies in the thread's ring (not kept) or in the
+/// skin with a witness ([`Skin::holds`]); else `None`, and the cell keeps its depth's bound. The cell's image lies
 /// in the convex hull of its corners: its radii between the hull's distance from the axis and
 /// the farthest corner, its heights between theirs.
 fn skin_cap(sk: &Skin, tm: &TriMove, c: [f64; 2], h: [f64; 2]) -> Option<f64> {
@@ -1124,7 +1126,10 @@ fn skin_cap(sk: &Skin, tm: &TriMove, c: [f64; 2], h: [f64; 2]) -> Option<f64> {
         .iter()
         .map(|p| p[2])
         .fold(f64::NEG_INFINITY, f64::max);
-    let (lo, hi) = sk.radii();
+    // The cell may run into the thread's ring, whose points in the Z range are not kept
+    // (#539: a boss at the major diameter, its facets touching the ring along their middles):
+    // the cap need hold only for its points in the skin.
+    let (lo, hi) = end_radii(t, sk.band);
     if !(rmin >= lo && rmax <= hi && zlo >= t.z_lo && zhi <= t.z_hi && rmin > 0.0) {
         return None;
     }
@@ -1656,11 +1661,12 @@ pub fn exact_gouges(
             (n, (Section::new(s), reach))
         })
         .collect();
-    let over = |out: &mut ExactResult| {
+    let over = |out: &mut ExactResult, tag: u32| {
         out.unsupported = Some(format!(
             "the exact thread check passed its budget on one move ({MOVE_EVALS} evaluations, \
              {MAX_OPEN} open cells)"
         ));
+        out.unsupported_tag = Some(tag);
     };
     for (i, mv) in moves.iter().enumerate() {
         cancel.check()?;
@@ -1676,7 +1682,7 @@ pub fn exact_gouges(
         let found = deepest(&prs, grow, tol, &mut budget);
         out.evals = out.evals.saturating_add(MOVE_EVALS - budget);
         let Ok(found) = found else {
-            over(&mut out);
+            over(&mut out, mv.tag);
             return Ok(out);
         };
         let Some((d, p)) = found else {

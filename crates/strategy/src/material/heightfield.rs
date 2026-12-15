@@ -60,6 +60,10 @@ pub struct Heightfield {
     tops: Vec<f64>,
     /// Per cell, a height no material anywhere in the cell passes (a bounded heightfield).
     bounds: Option<Vec<f64>>,
+    /// The stock's top: a move whose tip stays at or above it cuts nothing.
+    stock_top: f64,
+    /// The cell updates spent so far, against [`MAX_WORK`] (the build and later [`Heightfield::cut`]s).
+    work: u64,
 }
 
 /// A cell whose material stands above a surface.
@@ -235,6 +239,37 @@ impl Heightfield {
         }
         Some(best)
     }
+
+    /// A height that no material within the box from `lo` to `hi` (in the plane) passes: the
+    /// highest bound of the cells the box meets, the stock's bottom where it meets none (no
+    /// material lies outside the stock). `None` for a heightfield built without bounds, or a
+    /// box whose corners are not finite or whose `lo` is not below `hi`. This is the height a
+    /// rapid's dog-leg box must stay above (oracle.md §2 step 3, M2h.16).
+    pub fn bound_in_box(&self, lo: Vec2, hi: Vec2) -> Option<f64> {
+        let bounds = self.bounds.as_ref()?;
+        if !(lo.is_finite() && hi.is_finite() && lo.x <= hi.x && lo.y <= hi.y) {
+            return None;
+        }
+        let cells = |lo: f64, hi: f64, o: f64, d: f64, n: usize| -> Option<(usize, usize)> {
+            let first = ((lo - o) / d).floor().max(0.0);
+            let last = ((hi - o) / d).floor().min(n as f64 - 1.0);
+            (first <= last).then_some((first as usize, last as usize))
+        };
+        let mut best = self.floor;
+        let (Some((i0, i1)), Some((j0, j1))) = (
+            cells(lo.x, hi.x, self.origin.x, self.cell.x, self.nx),
+            cells(lo.y, hi.y, self.origin.y, self.cell.y, self.ny),
+        ) else {
+            return Some(best);
+        };
+        for j in j0..=j1 {
+            let row = j.checked_mul(self.nx)?;
+            for b in bounds.get(row + i0..=row + i1)? {
+                best = best.max(*b);
+            }
+        }
+        Some(best)
+    }
 }
 
 /// The largest distance from the corners of the square `[lo, hi]` to the segment `ab`: the
@@ -334,6 +369,8 @@ pub(super) fn build(
         tol,
         tops: vec![stock.max.z; n],
         bounds: bounded.then(|| vec![stock.max.z; n]),
+        stock_top: stock.max.z,
+        work: 0,
     };
     // Round stock (D117): its top at each cell's centre, the floor where it is not above it;
     // the bounds keep the box's top, which no material passes.
@@ -348,8 +385,63 @@ pub(super) fn build(
             }
         }
     }
-    let mut work: u64 = 0;
     for cut in &ip.cuts {
+        hf.apply(cut, None)?;
+    }
+    Ok(hf)
+}
+
+impl Heightfield {
+    /// Lowers the heightfield by one more cut, made after the ones it was built from (M2h.16:
+    /// an operation's own chains, as linking links them), with the same rule as the build: a
+    /// cell's top never falls below the true top at its centre, and its bound (a bounded
+    /// heightfield) never below the material anywhere in the cell. The cut's tool may not be an
+    /// undercut cutter, and the cell updates of the build and every cut share [`MAX_WORK`]: past
+    /// it the cut is `too_large` and the heightfield is left as it was before the cut.
+    pub fn cut(&mut self, cut: &super::Cut) -> Result<(), StrategyError> {
+        if cut.tool.cutter.is_undercut() {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{}/tool", cut.op_pointer),
+                format!(
+                    "the in-process material does not model a {} (cutter kind `{}`): its teeth \
+                     are wider than its neck, so it does not cut everything above them",
+                    cut.tool.cutter.kind_name(),
+                    cut.tool.cutter.kind()
+                ),
+            ));
+        }
+        // An undo log of the cells the cut lowers, not a copy of the grid: a cut changes only
+        // the cells under it.
+        let work = self.work;
+        let mut undo = Undo::new(self.tops.len());
+        if let Err(e) = self.apply(cut, Some(&mut undo)) {
+            for (k, bound, old) in undo.log.into_iter().rev() {
+                let cell = if bound {
+                    self.bounds.as_mut().and_then(|b| b.get_mut(k))
+                } else {
+                    self.tops.get_mut(k)
+                };
+                if let Some(c) = cell {
+                    *c = old;
+                }
+            }
+            self.work = work;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// One cut, then the floor and the bounds' order (a bound is never below its cell's top).
+    /// With `undo`, every cell the cut lowers is logged once, before its first change; an error
+    /// comes before the floor and the order, which only raise.
+    pub(super) fn apply(
+        &mut self,
+        cut: &super::Cut,
+        mut undo: Option<&mut Undo>,
+    ) -> Result<(), StrategyError> {
+        let (nx, ny, tol, bounded) = (self.nx, self.ny, self.tol, self.bounds.is_some());
+        let stock_top = self.stock_top;
         let (big_r, paths) = cut_paths(cut)?;
         let too_large = |what: String| {
             StrategyError::new(
@@ -360,7 +452,7 @@ pub(super) fn build(
         };
         for path in &paths {
             // A move whose tip stays at or above the stock's top cuts nothing.
-            if path.zmin() >= stock.max.z {
+            if path.zmin() >= stock_top {
                 continue;
             }
             let rise = path.zmax() - path.zmin();
@@ -382,8 +474,20 @@ pub(super) fn build(
                 let piece = path.sub(s as f64 / k as f64, (s + 1) as f64 / k as f64);
                 let b = piece.bbox();
                 let (Some((i0, i1)), Some((j0, j1))) = (
-                    span(b.min.x - big_r, b.max.x + big_r, hf.origin.x, hf.cell.x, nx),
-                    span(b.min.y - big_r, b.max.y + big_r, hf.origin.y, hf.cell.y, ny),
+                    span(
+                        b.min.x - big_r,
+                        b.max.x + big_r,
+                        self.origin.x,
+                        self.cell.x,
+                        nx,
+                    ),
+                    span(
+                        b.min.y - big_r,
+                        b.max.y + big_r,
+                        self.origin.y,
+                        self.cell.y,
+                        ny,
+                    ),
                 ) else {
                     continue;
                 };
@@ -391,8 +495,8 @@ pub(super) fn build(
                 // The bounds cost a cell update per chord.
                 let chords = if bounded { chords(&piece) } else { Vec::new() };
                 let cells = cells.saturating_mul(1 + chords.len() as u64);
-                work = work.saturating_add(cells);
-                if work > MAX_WORK {
+                self.work = self.work.saturating_add(cells);
+                if self.work > MAX_WORK {
                     return Err(too_large(format!(
                         "the cuts need more than {MAX_WORK} cell updates; use larger cells or a \
                          larger tolerance"
@@ -400,13 +504,13 @@ pub(super) fn build(
                 }
                 for j in j0..=j1 {
                     for i in i0..=i1 {
-                        let Some(p) = hf.centre(i, j) else { continue };
-                        if let Some(bounds) = hf.bounds.as_mut() {
+                        let Some(p) = self.centre(i, j) else { continue };
+                        if let Some(bounds) = self.bounds.as_mut() {
                             let lo = Vec2::new(
-                                hf.origin.x + i as f64 * hf.cell.x,
-                                hf.origin.y + j as f64 * hf.cell.y,
+                                self.origin.x + i as f64 * self.cell.x,
+                                self.origin.y + j as f64 * self.cell.y,
                             );
-                            let hi = lo + hf.cell;
+                            let hi = lo + self.cell;
                             for &(a, b, sag) in &chords {
                                 let far = farthest(lo, hi, a, b) + sag + COVER_SLACK;
                                 if far > big_r {
@@ -419,6 +523,9 @@ pub(super) fn build(
                                 if let Some(top) = bounds.get_mut(j * nx + i)
                                     && z < *top
                                 {
+                                    if let Some(u) = undo.as_deref_mut() {
+                                        u.note(j * nx + i, true, *top);
+                                    }
                                     *top = z;
                                 }
                             }
@@ -431,26 +538,70 @@ pub(super) fn build(
                             continue;
                         };
                         let z = piece.at(t).z + h;
-                        if let Some(top) = hf.tops.get_mut(j * nx + i)
+                        if let Some(top) = self.tops.get_mut(j * nx + i)
                             && z < *top
                         {
+                            if let Some(u) = undo.as_deref_mut() {
+                                u.note(j * nx + i, false, *top);
+                            }
                             *top = z;
                         }
                     }
                 }
             }
         }
+        let floor = self.floor;
+        for top in &mut self.tops {
+            *top = top.max(floor);
+        }
+        if let Some(bounds) = self.bounds.as_mut() {
+            // Never below the centre's top, which is itself never below the true top there.
+            for (b, &t) in bounds.iter_mut().zip(&self.tops) {
+                *b = b.max(t);
+            }
+        }
+        Ok(())
     }
-    for top in &mut hf.tops {
-        *top = top.max(hf.floor);
-    }
-    if let Some(bounds) = hf.bounds.as_mut() {
-        // Never below the centre's top, which is itself never below the true top there.
-        for (b, &t) in bounds.iter_mut().zip(&hf.tops) {
-            *b = b.max(t);
+}
+
+/// The cells a cut lowered, each with its value before the cut: at most one entry per top and
+/// one per bound, so the log never outgrows twice the grid, however often the cut's moves pass
+/// over a cell.
+pub(super) struct Undo {
+    /// (cell index, whether it is the bound, the value before the cut).
+    pub(super) log: Vec<(usize, bool, f64)>,
+    /// One bit per cell: its top is in the log.
+    seen_top: Vec<u64>,
+    /// One bit per cell: its bound is in the log.
+    seen_bound: Vec<u64>,
+}
+
+impl Undo {
+    pub(super) fn new(cells: usize) -> Self {
+        let words = cells.div_ceil(64);
+        Undo {
+            log: Vec::new(),
+            seen_top: vec![0; words],
+            seen_bound: vec![0; words],
         }
     }
-    Ok(hf)
+
+    /// Logs cell `k`'s top (or bound) at `old` unless it is logged already.
+    fn note(&mut self, k: usize, bound: bool, old: f64) {
+        let seen = if bound {
+            &mut self.seen_bound
+        } else {
+            &mut self.seen_top
+        };
+        let Some(word) = seen.get_mut(k / 64) else {
+            return;
+        };
+        let bit = 1u64 << (k % 64);
+        if *word & bit == 0 {
+            *word |= bit;
+            self.log.push((k, bound, old));
+        }
+    }
 }
 
 /// The cells whose centres lie in [lo, hi] along one axis of a grid from `origin` with cells of

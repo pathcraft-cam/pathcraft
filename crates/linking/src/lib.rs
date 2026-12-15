@@ -3,7 +3,9 @@
 //! Chains are linked with the strict rapid policy of architecture §3: every rapid moves only
 //! along the tool axis or only across it at `safe_z`, and a rapid descent stops `RAPID_STANDOFF`
 //! above the remaining material; the rest of the way down is a plunge, a ramp or a helix. Between
-//! chains the tool retracts fully to `safe_z`; `minimum` returns `unsupported`.
+//! chains the tool retracts fully to `safe_z`. `retract: minimum` and the rapids of a setup that
+//! uses it are judged under the keep-down policy instead ([`minimum`]): the tool lifts only as
+//! high as the material and fixtures in between need, and every descent stops clear of them.
 //!
 //! **Keep-down links** (`retract: keep_down`, architecture §3). A strategy that cuts along a
 //! surface offers a link from a chain to the next one ([`pathcraft_strategy::Link`]): feed moves
@@ -53,6 +55,7 @@ mod entry;
 pub mod feed;
 pub mod keep_out;
 pub mod laser;
+pub mod minimum;
 pub mod order;
 
 use pathcraft_geom::Pose;
@@ -85,6 +88,9 @@ pub use feed::limit_feeds;
 pub use laser::LaserLinkParams;
 pub use laser::beam_over_limit;
 pub use laser::link_laser;
+pub use minimum::KeepDownFixture;
+pub use minimum::KeepDownRapids;
+pub use minimum::MINIMUM_RETRACTS;
 
 /// A rapid descent stops this far above the remaining material (oracle.md §3, rapid clearance).
 pub const RAPID_STANDOFF: f64 = 1.0;
@@ -148,16 +154,45 @@ fn arc(centre: Vec2, z: f64, ccw: bool) -> Shape {
     }
 }
 
-/// Links `toolpath` starting from `from`, which must be on the tool axis +Z.
+/// Links `toolpath` starting from `from`, which must be on the tool axis +Z, in a setup whose
+/// rapids are judged under the strict policy (architecture §3). `retract: minimum` needs the
+/// setup's keep-down rapids ([`link_keep_down`]); here it retracts fully, with an info.
 pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, StrategyError> {
+    link_with(toolpath, p, from, None)
+}
+
+/// Links `toolpath` as [`link`] does, in a setup that uses `retract: minimum`, whose rapids are
+/// judged under the keep-down policy (the module note of [`minimum`]): `retract: minimum`
+/// lifts only as high as `rapids` needs, every descent stops clear of its material and
+/// fixtures, and every traverse at `safe_z` is checked against them. `rapids`' material is
+/// lowered by each chain of `tool` once it is linked, for the operations that follow.
+pub fn link_keep_down(
+    toolpath: &Toolpath,
+    p: &LinkParams,
+    from: Pose,
+    rapids: &mut KeepDownRapids,
+    tool: &pathcraft_tool::Tool,
+) -> Result<Linked, StrategyError> {
+    link_with(toolpath, p, from, Some((rapids, tool)))
+}
+
+/// How `retract: minimum` linked the moves between chains, counted (an info).
+#[derive(Debug, Default)]
+struct MinimumCount {
+    /// Lifted below `safe_z`.
+    low: usize,
+    /// Retracted fully: the material or a fixture in between stands within the clearance of
+    /// `safe_z`.
+    high: usize,
+}
+
+fn link_with(
+    toolpath: &Toolpath,
+    p: &LinkParams,
+    from: Pose,
+    mut keep: Option<(&mut KeepDownRapids, &pathcraft_tool::Tool)>,
+) -> Result<Linked, StrategyError> {
     let op = p.op_pointer.as_str();
-    let unsupported = |field: &str, what: &str| {
-        Err(StrategyError::new(
-            code::UNSUPPORTED,
-            format!("{op}/linking/{field}"),
-            format!("{what} is not implemented yet (roadmap M1)"),
-        ))
-    };
     let entry_at = |field: &str| format!("{op}/linking/entry{field}");
     match p.linking.entry {
         Entry::Plunge => {}
@@ -193,8 +228,7 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
     }
     match p.linking.retract {
         Retract::Full => {}
-        Retract::Minimum => return unsupported("retract", "minimum retract"),
-        Retract::KeepDown => {}
+        Retract::Minimum | Retract::KeepDown => {}
     }
     for (axis, at) in [
         (toolpath.axis, "the toolpath"),
@@ -241,7 +275,25 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
     // Where the tool stays down from one level of a loop to the next (keep-down only).
     let stays = level_stays(&chains, p);
     // The link taken after each chain, in linking order (keep-down only).
-    let (taken, diagnostics) = taken_links(toolpath, &order, p, &stays);
+    let (taken, mut diagnostics) = taken_links(toolpath, &order, p, &stays);
+    // `retract: minimum`: lifts between chains, with the setup's keep-down rapids.
+    let minimum = p.linking.retract == Retract::Minimum;
+    let body = keep
+        .as_ref()
+        .map_or(minimum::Body { parts: Vec::new() }, |(_, t)| {
+            minimum::body(t)
+        });
+    let mut counted = MinimumCount::default();
+    if minimum && keep.is_none() && chains.len() > 1 {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Info,
+            code: MINIMUM_RETRACTS,
+            pointer: format!("{}/linking/retract", p.op_pointer),
+            message: "minimum: no model of the material is given here, so the tool retracts \
+                      fully between every pair of cuts"
+                .to_owned(),
+        });
+    }
     // Whether the chain being linked was reached by a keep-down link (it is then entered there).
     let mut linked_in = false;
     // Whether the tool stayed down above the chain's first point (its entry starts there).
@@ -350,7 +402,10 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         let Some((&start, rest)) = path.split_first() else {
             continue;
         };
-        let floor = chain.material_top + RAPID_STANDOFF;
+        if let Some((k, _)) = keep.as_ref() {
+            k.checkpoint(op)?;
+        }
+        let mut floor = chain.material_top + RAPID_STANDOFF;
         if floor > safe {
             return Err(StrategyError::new(
                 code::INVALID_VALUE,
@@ -361,15 +416,77 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
                 ),
             ));
         }
+        // Under the keep-down policy a descent is swept grown by the clearance too (D121, Q2
+        // (b)): it stops clear of the material and fixtures within its reach.
+        if let Some((k, _)) = keep.as_ref() {
+            let need = k.need(start.xy(), start.xy(), &body);
+            if need.z > safe {
+                return Err(minimum::safe_too_low(
+                    k,
+                    safe,
+                    &need,
+                    &format!(
+                        "over the start of a cut at ({:.3}, {:.3})",
+                        start.x, start.y
+                    ),
+                ));
+            }
+            floor = floor.max(need.z);
+        }
         // Up along the axis, across at safe_z, down along the axis: never two at once. A link
         // ended on the chain's first point; a stay left the tool right above it, where the
         // entry starts.
         let down = linked_in || stay_in;
-        if !down && at.z != safe {
+        // `retract: minimum` after a chain: lower than safe_z where the material and fixtures
+        // in between allow, along one axis and then the other.
+        let mut lifted = false;
+        if !down
+            && minimum
+            && at.z < safe
+            && let Some((k, _)) = keep.as_ref()
+        {
+            let stop = start.z.max(floor);
+            match minimum_legs(k, at, start, &body, stop) {
+                Some((h, legs)) if h < safe => {
+                    if at.z < h {
+                        at = Vec3::new(at.x, at.y, h);
+                        items.push(rapid(at));
+                    }
+                    for q in legs {
+                        if (q.x, q.y) != (at.x, at.y) {
+                            at = Vec3::new(q.x, q.y, at.z);
+                            items.push(rapid(at));
+                        }
+                    }
+                    counted.low += 1;
+                    lifted = true;
+                }
+                _ => counted.high += 1,
+            }
+        }
+        if !down && !lifted && at.z != safe {
             at = Vec3::new(at.x, at.y, safe);
             items.push(rapid(at));
         }
-        if !down && (at.x, at.y) != (start.x, start.y) {
+        if !down && !lifted && (at.x, at.y) != (start.x, start.y) {
+            // A traverse at safe_z keeps the clearance from what it passes under the
+            // keep-down policy.
+            if let Some((k, _)) = keep.as_ref()
+                && k.ceiling(&body) + k.clearance + k.margin() > safe
+            {
+                let need = k.need(at.xy(), start.xy(), &body);
+                if need.z > safe {
+                    return Err(minimum::safe_too_low(
+                        k,
+                        safe,
+                        &need,
+                        &format!(
+                            "on the way from ({:.3}, {:.3}) to ({:.3}, {:.3})",
+                            at.x, at.y, start.x, start.y
+                        ),
+                    ));
+                }
+            }
             at = Vec3::new(start.x, start.y, safe);
             items.push(rapid(at));
         }
@@ -452,6 +569,9 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
             .unwrap_or(start);
         linked_in = false;
         stay_in = false;
+        if let Some((k, t)) = keep.as_mut() {
+            k.cut(chain, t, toolpath, op);
+        }
         if stay_out {
             // Down to the next level from here, by its own entry.
             stay_in = true;
@@ -476,10 +596,55 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
             linked_in = true;
             continue;
         }
+        // `retract: minimum`: the lift to the next chain decides how high (after the last, the
+        // next operation's first lift, where it holds the tool down).
+        if minimum
+            && let Some((k, _)) = keep.as_ref()
+            && (i + 1 < chains.len() || k.hold_end)
+        {
+            continue;
+        }
         // Full retract: straight up to safe_z.
         if at.z < safe {
             at = Vec3::new(at.x, at.y, safe);
             items.push(rapid(at));
+        }
+    }
+    // The tool ends at safe_z unless the next operation's first lift starts where it is: a
+    // last chain with no path, or a stay or link out of the last one, ends the loop with the
+    // tool down.
+    let held = minimum && keep.as_ref().is_some_and(|(k, _)| k.hold_end);
+    if !held && at.z < safe {
+        at = Vec3::new(at.x, at.y, safe);
+        items.push(rapid(at));
+    }
+    if minimum && let Some((k, _)) = keep.as_ref() {
+        let gaps = counted.low + counted.high;
+        if gaps > 0 {
+            let mut message = format!(
+                "minimum: the tool lifts below safe_z between {} of {gaps} pairs of cuts",
+                counted.low
+            );
+            if counted.high > 0 {
+                message.push_str(&format!(
+                    "; between {} it retracts fully, since the material or a fixture in between \
+                     stands within {} mm (the keep-down clearance and a margin) of safe_z",
+                    counted.high,
+                    k.clearance + k.margin()
+                ));
+            }
+            if let Some(why) = &k.stopped {
+                message.push_str(&format!(
+                    "; the material model stopped following the cuts ({why}), so the lifts \
+                     clear more material than is left"
+                ));
+            }
+            diagnostics.push(Diagnostic {
+                severity: Severity::Info,
+                code: MINIMUM_RETRACTS,
+                pointer: format!("{}/linking/retract", p.op_pointer),
+                message,
+            });
         }
     }
     Ok(Linked {
@@ -487,6 +652,32 @@ pub fn link(toolpath: &Toolpath, p: &LinkParams, from: Pose) -> Result<Linked, S
         end: Pose::new(at, UnitVec3::Z),
         diagnostics,
     })
+}
+
+/// The height and the corners of a `retract: minimum` lift from `a` (a chain's end) to above
+/// `b` (the next chain's start), whose descent stops at `stop`: across along x then y, or y then
+/// x, whichever pair of strips (each a dog-leg box of its own) needs the lower height; the
+/// height at least `a`'s and `stop`. The corners end above `b`. `None` for a height that is not
+/// a finite number.
+fn minimum_legs(
+    k: &KeepDownRapids,
+    a: Vec3,
+    b: Vec3,
+    body: &minimum::Body,
+    stop: f64,
+) -> Option<(f64, Vec<Vec2>)> {
+    let (a2, b2) = (a.xy(), b.xy());
+    let x_first = Vec2::new(b2.x, a2.y);
+    let y_first = Vec2::new(a2.x, b2.y);
+    let over = |c: Vec2| k.need(a2, c, body).z.max(k.need(c, b2, body).z);
+    let (hx, hy) = (over(x_first), over(y_first));
+    let (h, corner) = if hy < hx {
+        (hy, y_first)
+    } else {
+        (hx, x_first)
+    };
+    let h = h.max(a.z).max(stop);
+    h.is_finite().then(|| (h, vec![corner, b2]))
 }
 
 /// A keep-down link may dip this far (mm) below the lower of its two ends: the rounding between

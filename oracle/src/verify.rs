@@ -1157,6 +1157,8 @@ pub(crate) struct Run<'a> {
     /// A rotary setup's stock and turned solids (M6.8, D68): set under the clearance cylinder,
     /// where the heightmap is not built.
     rotary: Option<RotaryRun>,
+    /// A table setup's holder stacks (M6.21), with checks only.
+    table_holder: Option<TableHolder>,
     /// The joint values of the move being run (M6.8: the machine's axes for its rapids).
     move_joints: Option<(Joints, Joints)>,
     exact: Option<ExactPart>,
@@ -1614,7 +1616,21 @@ impl<'a> Run<'a> {
                 mills,
             )
         });
-        // A snapshot run builds the stock too, without the checks' data (M6.10).
+        // The holder stacks of the tools with holder data (M6.9 on a rotary setup, M6.21 on a
+        // table); unusable data is refused.
+        let mut holder_pieces = BTreeMap::new();
+        if checks && laser.is_none() {
+            for (&n, t) in &input.tools {
+                match crate::holder::pieces(t, 0.0) {
+                    Ok(p) if !p.is_empty() => {
+                        holder_pieces.insert(n, p);
+                    }
+                    Ok(_) => {}
+                    Err(m) => col.push(Finding::new(code::INVALID_INPUT, Severity::Block, m)),
+                }
+            }
+        }
+        // A snapshot run builds the rotary stock too, without the checks' data (M6.10).
         let rotary = if laser.is_none() && cylinder.is_some() {
             // What the tri-dexel path does not judge yet is refused by name (rule 2).
             let mut refuse = |what: &str| {
@@ -1656,20 +1672,10 @@ impl<'a> Run<'a> {
                             .limit(res.cell),
                         );
                     }
-                    // The holder stacks (M6.9) and the machine-frame fixtures as solids for them.
+                    // The holder stacks (M6.9; read once, above) and the machine-frame fixtures as
+                    // solids for them.
                     let checks_data = checks.then(|| {
-                        let mut pieces = BTreeMap::new();
-                        for (&n, t) in &input.tools {
-                            match crate::holder::pieces(t, 0.0) {
-                                Ok(p) if !p.is_empty() => {
-                                    pieces.insert(n, p);
-                                }
-                                Ok(_) => {}
-                                Err(m) => {
-                                    col.push(Finding::new(code::INVALID_INPUT, Severity::Block, m))
-                                }
-                            }
-                        }
+                        let pieces = holder_pieces.clone();
                         let mut machine_solids = Vec::new();
                         for o in obstacles.iter().filter(|o| {
                             input
@@ -1724,6 +1730,37 @@ impl<'a> Run<'a> {
         } else {
             None
         };
+        // A table setup's holder check (M6.21): the stacks, every fixture as a solid, and the
+        // stock's top, above which no column ever rises (the heightmap only goes down).
+        let table_holder = match (&hm, rotary.is_none() && !holder_pieces.is_empty()) {
+            (Some(h), true) => Some(TableHolder {
+                stock_top: h
+                    .heights()
+                    .iter()
+                    .map(|&z| f64::from(z))
+                    .fold(f64::NEG_INFINITY, f64::max),
+                pieces: holder_pieces,
+                fixtures: {
+                    // Reported, never dropped, as on the rotary path (review of #608, N1).
+                    let mut solids = Vec::new();
+                    for o in &obstacles {
+                        match crate::turned::box_mesh(o.min, o.max) {
+                            Some(m) => solids.push((o.index, ExactPart::new(&m))),
+                            None => col.push(Finding::new(
+                                code::INVALID_INPUT,
+                                Severity::Block,
+                                format!(
+                                    "fixture {}: its box cannot be built for the holder check",
+                                    o.index
+                                ),
+                            )),
+                        }
+                    }
+                    solids
+                },
+            }),
+            _ => None,
+        };
         let pb = input.part.bbox();
         let work = match input.stock {
             StockShape::Box { min, max } => (
@@ -1764,6 +1801,7 @@ impl<'a> Run<'a> {
             fine,
             tri: None,
             rotary,
+            table_holder,
             move_joints: None,
             region,
             threads: Vec::new(),
@@ -3092,8 +3130,7 @@ impl<'a> Run<'a> {
             );
             return CylinderRapid::Stop;
         }
-        let plus_z = |p: &Pose| p.axis.get().z >= 1.0 - 1e-12;
-        if plus_z(&s.from) && plus_z(&s.to) {
+        if plus_z(s) {
             return CylinderRapid::PlusZ;
         }
         // Beyond is decided from the move's ends, as the rule above is: the pieces' forward
@@ -3202,10 +3239,11 @@ impl<'a> Run<'a> {
             )
         });
         let z = pathcraft_geom::UnitVec3::Z;
-        let seg = PoseSegment {
+        // Only a feed sweeps a segment; a rapid sweeps the box (review of #605, N3).
+        let seg = feed.then(|| PoseSegment {
             from: Pose::new(a, z),
             to: Pose::new(b, z),
-        };
+        });
         for p in pieces
             .iter()
             .filter(|p| p.kind != crate::holder::Kind::Shank)
@@ -3213,17 +3251,17 @@ impl<'a> Run<'a> {
             let p = p.grown(grow);
             let name = p.kind.name(sections);
             for (i, solid) in rot.checks.iter().flat_map(|c| &c.machine_solids) {
-                let worst = if feed {
-                    match solid.piece_contact(&p, &seg, 0.0) {
+                let worst = match &seg {
+                    Some(seg) => match solid.piece_contact(&p, seg, 0.0) {
                         Ok(g) => g,
                         Err(e) => {
-                            // Never dropped (review of #605, N1).
+                            // Never dropped (review of #605, N1); the other pieces and
+                            // fixtures are still judged (review of #605's fixes, N2).
                             out.push(Finding::new(e.code, Severity::Block, e.message));
-                            return;
+                            continue;
                         }
-                    }
-                } else {
-                    solid.piece_contact_box(&p, &corners, 0.0)
+                    },
+                    None => solid.piece_contact_box(&p, &corners, 0.0),
                 };
                 if let Some(g) = worst {
                     let fname = self.input.fixtures.get(*i).map_or("", |f| f.name.as_str());
@@ -3326,6 +3364,140 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// The holder pieces (M6.21, [`crate::holder`]) of a feed move on a table setup, the tip
+    /// from `a` to `b`, each piece grown by the arc chord tolerance `grow` on every side
+    /// ([`crate::holder::Frustum::grown`]; lowering would drop a section's top, review of
+    /// #608, B1): against the stock as it stands ([`Heightmap::probe_pieces`]), the part and
+    /// every fixture, exactly.
+    /// The shank keeps its own column check, so only the holder pieces are taken. A move whose
+    /// lowest holder piece stays `height_noise_mm` above the stock's top reads no column. M6.9's
+    /// values (the owner's): every contact blocks; stock more than `height_noise_mm` inside a
+    /// piece, part more than `gouge_mm`, a fixture at all.
+    fn holder_table(&self, tool: &ToolModel, a: Vec3, b: Vec3, grow: f64, out: &mut Vec<Finding>) {
+        let Some(th) = &self.table_holder else { return };
+        let Some(pieces) = th.pieces.get(&tool.number) else {
+            return;
+        };
+        let sections = self
+            .input
+            .tools
+            .get(&tool.number)
+            .map_or(0, |t| t.holder.len());
+        let holders: Vec<crate::holder::Frustum> = pieces
+            .iter()
+            .filter(|p| p.kind != crate::holder::Kind::Shank)
+            .map(|p| p.grown(grow))
+            .collect();
+        let noise = self.tol.height_noise_mm;
+        let low = a.z.min(b.z) + holders.iter().map(|p| p.z0).fold(f64::INFINITY, f64::min);
+        if low + noise < th.stock_top
+            && let Some(hm) = &self.hm
+            && let Some((d, at, i)) = hm.probe_pieces(&holders, a, b, noise)
+        {
+            let name = holders
+                .get(i)
+                .map_or(String::new(), |p| p.kind.name(sections));
+            out.push(
+                Finding::new(
+                    code::HOLDER_CONTACT,
+                    Severity::Block,
+                    format!("feed move: stock lies {d} mm inside the tool's {name}"),
+                )
+                .point(at.x, at.y, at.z)
+                .value(d)
+                .limit(noise)
+                .detail(name),
+            );
+        }
+        let names: Vec<&str> = self
+            .input
+            .fixtures
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        holder_solids(
+            &holders,
+            sections,
+            &HolderSweep::Move(a, b, grow),
+            self.exact.as_ref(),
+            &th.fixtures,
+            &|p: Vec3| p,
+            ("exact", self.tol.gouge_mm, "feed"),
+            &names,
+            out,
+        );
+    }
+
+    /// The holder pieces (M6.21) of a rapid on a table setup, the tip anywhere in the dog-leg
+    /// box from `a` to `b`: against the stock over that box ([`Heightmap::probe_pieces_box`],
+    /// conservative by the pieces' taper), and against the part and the fixtures exactly over
+    /// the whole box ([`HolderSweep::Box`]; its edges alone miss a narrowing or gapped stack,
+    /// review of #605, B2). Thresholds and severity as [`Run::holder_table`].
+    fn holder_table_rapid(&self, tool: &ToolModel, a: Vec3, b: Vec3, out: &mut Vec<Finding>) {
+        let Some(th) = &self.table_holder else { return };
+        let Some(pieces) = th.pieces.get(&tool.number) else {
+            return;
+        };
+        let sections = self
+            .input
+            .tools
+            .get(&tool.number)
+            .map_or(0, |t| t.holder.len());
+        let holders: Vec<crate::holder::Frustum> = pieces
+            .iter()
+            .copied()
+            .filter(|p| p.kind != crate::holder::Kind::Shank)
+            .collect();
+        let noise = self.tol.height_noise_mm;
+        let (lo, hi) = (a.min(b), a.max(b));
+        let low = lo.z + holders.iter().map(|p| p.z0).fold(f64::INFINITY, f64::min);
+        if low + noise < th.stock_top
+            && let Some(hm) = &self.hm
+            && let Some((d, at, i)) = hm.probe_pieces_box(&holders, lo, hi, noise)
+        {
+            let name = holders
+                .get(i)
+                .map_or(String::new(), |p| p.kind.name(sections));
+            out.push(
+                Finding::new(
+                    code::HOLDER_CONTACT,
+                    Severity::Block,
+                    format!(
+                        "rapid: stock lies {d} mm inside the tool's {name} (swept conservatively over the dog-leg box)"
+                    ),
+                )
+                .point(at.x, at.y, at.z)
+                .value(d)
+                .limit(noise)
+                .detail(name),
+            );
+        }
+        let corners: [Vec3; 8] = std::array::from_fn(|i| {
+            Vec3::new(
+                if i & 1 == 0 { lo.x } else { hi.x },
+                if i & 2 == 0 { lo.y } else { hi.y },
+                if i & 4 == 0 { lo.z } else { hi.z },
+            )
+        });
+        let names: Vec<&str> = self
+            .input
+            .fixtures
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        holder_solids(
+            &holders,
+            sections,
+            &HolderSweep::Box(corners),
+            self.exact.as_ref(),
+            &th.fixtures,
+            &|p: Vec3| p,
+            ("exact", self.tol.gouge_mm, "rapid"),
+            &names,
+            out,
+        );
+    }
+
     /// The holder and shank pieces (M6.9, [`crate::holder`]) of a move at the fixed axis `u`
     /// from `a` to `b` on a rotary setup, against the stock as it stands (the holder pieces;
     /// the shank's column is swept with the cut), the part and the workpiece-frame fixtures
@@ -3420,89 +3592,24 @@ impl<'a> Run<'a> {
                 return;
             }
         };
-        let z = pathcraft_geom::UnitVec3::Z;
         // In the turned frame: the move, or the box's corners (a rigid turn keeps their order
         // along the sides).
         let turned = match sweep {
             HolderSweep::Move(a, b, g) => HolderSweep::Move(t.turn.apply(a), t.turn.apply(b), g),
             HolderSweep::Box(c) => HolderSweep::Box(c.map(|p| t.turn.apply(p))),
         };
-        let contact = |solid: &ExactPart,
-                       p: &crate::holder::Frustum,
-                       tol: f64|
-         -> Result<Option<crate::exact::ExactGouge>, Unsupported> {
-            match turned {
-                HolderSweep::Move(a, b, _) => solid.piece_contact(
-                    p,
-                    &PoseSegment {
-                        from: Pose::new(a, z),
-                        to: Pose::new(b, z),
-                    },
-                    tol,
-                ),
-                HolderSweep::Box(c) => Ok(solid.piece_contact_box(p, &c, tol)),
-            }
-        };
-        // A refused search is reported, never dropped (review of #605, N1).
-        let mut unsupported: Option<Unsupported> = None;
-        let mut found = |r: Result<Option<crate::exact::ExactGouge>, Unsupported>| match r {
-            Ok(g) => g,
-            Err(e) => {
-                unsupported.get_or_insert(e);
-                None
-            }
-        };
-        for p in &pieces {
-            let name = p.kind.name(sections);
-            if let Some(ex) = &t.part
-                && let Some(g) = found(contact(ex, p, gouge_tol))
-            {
-                let at = t.turn.back(g.at);
-                let (code, text) = if p.kind == crate::holder::Kind::Shank {
-                    (code::GOUGE, "the shank reaches")
-                } else {
-                    (code::HOLDER_CONTACT, "the tool's holder reaches")
-                };
-                out.push(
-                    Finding::new(
-                        code,
-                        Severity::Block,
-                        format!("{what} move: {text} {} mm into the part ({name})", g.depth),
-                    )
-                    .point(at.x, at.y, at.z)
-                    .value(g.depth)
-                    .limit(gouge_tol)
-                    .detail(format!("{name}, exact, turned")),
-                );
-            }
-            if p.kind == crate::holder::Kind::Shank {
-                // The shank's column already meets the fixtures (`workpiece_fixture_contact`).
-                continue;
-            }
-            for (i, solid) in &t.fixtures {
-                if let Some(g) = found(contact(solid, p, 0.0)) {
-                    let at = t.turn.back(g.at);
-                    let fname = fixture_names.get(*i).copied().unwrap_or("");
-                    out.push(
-                        Finding::new(
-                            code::FIXTURE_CONTACT,
-                            Severity::Block,
-                            format!(
-                                "{what} move: the {name} reaches {} mm into fixture {i} ({fname})",
-                                g.depth
-                            ),
-                        )
-                        .point(at.x, at.y, at.z)
-                        .value(g.depth)
-                        .limit(0.0)
-                        .detail(name.clone()),
-                    );
-                }
-            }
-        }
-        if let Some(e) = unsupported {
-            out.push(Finding::new(e.code, Severity::Block, e.message));
-        }
+        let back = |p: Vec3| t.turn.back(p);
+        holder_solids(
+            &pieces,
+            sections,
+            &turned,
+            t.part.as_ref(),
+            &t.fixtures,
+            &back,
+            ("exact, turned", gouge_tol, what),
+            &fixture_names,
+            out,
+        );
     }
 
     /// The holder pieces (M6.9) of a rapid on a rotary setup: against the stock over the box
@@ -3909,8 +4016,7 @@ impl<'a> Run<'a> {
                             .get(o.index)
                             .is_some_and(|f| f.frame == FixtureFrame::Machine)
                     });
-                    let plus_z = |p: &Pose| p.axis.get().z >= 1.0 - 1e-12;
-                    if plus_z(&s.from) && plus_z(&s.to) {
+                    if plus_z(s) {
                         let column = column_of(tool, 0.0);
                         for o in &self.obstacles {
                             if let Some(h) = o.rapid_contact(&column, a, b) {
@@ -3974,6 +4080,9 @@ impl<'a> Run<'a> {
         }
         if !self.checks {
             return false; // rapids never change the stock
+        }
+        if plus_z(s) {
+            self.holder_table_rapid(tool, a, b, out);
         }
         let Some(hm) = &self.hm else { return false };
         let (shape, swept) = match keep_down {
@@ -4108,6 +4217,11 @@ impl<'a> Run<'a> {
             if let Some(h) = o.feed_contact(&column, lowered.from.p, lowered.to.p) {
                 out.push(fixture_finding(o, &h, "feed"));
             }
+        }
+        // The holder stack (M6.21), against the stock before this move cuts. A tool axis other
+        // than +Z is the cut's `unsupported_axis_mode` (rule 7): the stack is judged about +Z only.
+        if plus_z(s) {
+            self.holder_table(tool, s.from.p, s.to.p, grow, out);
         }
         // A thread mill's cut, its neck and shank and its spindle are the thread region's
         // (oracle.md §2c); the heightmap keeps the stock as it was, at or above the true top.
@@ -4788,12 +4902,24 @@ impl<'a> Run<'a> {
                 self.tol.height_noise_mm,
                 cancel,
             )?;
+            let blame = |tag: u32| {
+                self.moves
+                    .get((tag as usize).wrapping_sub(1))
+                    .copied()
+                    .unwrap_or((0, 0, 0))
+            };
             if let Some(why) = &r.unsupported {
-                col.push(Finding::new(
+                // Located at the move to blame where there is one (#539: rule 2's locations).
+                let mut f = Finding::new(
                     code::UNSUPPORTED,
                     Severity::Block,
                     format!("{why}: the thread region cannot be judged"),
-                ));
+                );
+                if let Some(tag) = r.unsupported_tag {
+                    let (fi, line, column) = blame(tag);
+                    f = f.at_line(fi, line, column);
+                }
+                col.push(f);
             }
             let ra = r.cell * r.cell;
             cov_total += r.columns as f64 * ra;
@@ -4801,12 +4927,6 @@ impl<'a> Run<'a> {
             by_area = r.columns > 0;
             met.removed_volume_mm3 += r.removed_mm3;
             met.sweep_error_mm = met.sweep_error_mm.max(r.sweep_error_mm);
-            let blame = |tag: u32| {
-                self.moves
-                    .get((tag as usize).wrapping_sub(1))
-                    .copied()
-                    .unwrap_or((0, 0, 0))
-            };
             for (tag, (depth, p)) in &r.gouges {
                 met.max_gouge_mm = met.max_gouge_mm.max(*depth);
                 let (fi, line, column) = blame(*tag);
@@ -5183,6 +5303,119 @@ enum CylinderRapid {
     /// Judged on the stock model: the heightmap's checks at +Z as at any 3-axis rapid, or a
     /// rotary setup's tri-dexel (M6.8).
     PlusZ,
+}
+
+/// A table setup's holder check (M6.21): the holder stacks of the tools with holder data,
+/// the fixtures as solids, and the stock's top.
+#[derive(Debug, Clone)]
+struct TableHolder {
+    pieces: BTreeMap<u32, Vec<crate::holder::Frustum>>,
+    /// `(fixture index, solid)` per fixture, in the WCS.
+    fixtures: Vec<(usize, ExactPart)>,
+    /// The highest the stock ever stands (its top before any move).
+    stock_top: f64,
+}
+
+/// The holder pieces against the part and the fixtures, exactly, in a frame where the tool
+/// axis is +Z (M6.9 turned, M6.21 as it is): the part more than `gouge_tol` inside a piece (the
+/// shank's is a `gouge`, a holder's `holder_contact`), a fixture at all (holder pieces only: the
+/// shank's column meets the fixtures already), along a move or over a rapid's whole box
+/// (`sweep`, in the frame; review of #605, B2). `back` takes a point of the frame back to the
+/// WCS; `frame` ends the part finding's detail (`exact`, `exact, turned`). One finding per
+/// piece and solid; a refused search is a finding, never dropped (review of #605, N1).
+#[allow(clippy::too_many_arguments)]
+fn holder_solids(
+    pieces: &[crate::holder::Frustum],
+    sections: usize,
+    sweep: &HolderSweep,
+    part: Option<&ExactPart>,
+    fixtures: &[(usize, ExactPart)],
+    back: &dyn Fn(Vec3) -> Vec3,
+    (frame, gouge_tol, what): (&str, f64, &str),
+    fixture_names: &[&str],
+    out: &mut Vec<Finding>,
+) {
+    let z = pathcraft_geom::UnitVec3::Z;
+    let contact = |solid: &ExactPart,
+                   p: &crate::holder::Frustum,
+                   tol: f64|
+     -> Result<Option<crate::exact::ExactGouge>, Unsupported> {
+        match *sweep {
+            HolderSweep::Move(a, b, _) => solid.piece_contact(
+                p,
+                &PoseSegment {
+                    from: Pose::new(a, z),
+                    to: Pose::new(b, z),
+                },
+                tol,
+            ),
+            HolderSweep::Box(c) => Ok(solid.piece_contact_box(p, &c, tol)),
+        }
+    };
+    let mut unsupported: Option<Unsupported> = None;
+    let mut found = |r: Result<Option<crate::exact::ExactGouge>, Unsupported>| match r {
+        Ok(g) => g,
+        Err(e) => {
+            unsupported.get_or_insert(e);
+            None
+        }
+    };
+    for p in pieces {
+        let name = p.kind.name(sections);
+        if let Some(ex) = part
+            && let Some(g) = found(contact(ex, p, gouge_tol))
+        {
+            let at = back(g.at);
+            let (code, text) = if p.kind == crate::holder::Kind::Shank {
+                (code::GOUGE, "the shank reaches")
+            } else {
+                (code::HOLDER_CONTACT, "the tool's holder reaches")
+            };
+            out.push(
+                Finding::new(
+                    code,
+                    Severity::Block,
+                    format!("{what} move: {text} {} mm into the part ({name})", g.depth),
+                )
+                .point(at.x, at.y, at.z)
+                .value(g.depth)
+                .limit(gouge_tol)
+                .detail(format!("{name}, {frame}")),
+            );
+        }
+        if p.kind == crate::holder::Kind::Shank {
+            continue;
+        }
+        for (i, solid) in fixtures {
+            if let Some(g) = found(contact(solid, p, 0.0)) {
+                let at = back(g.at);
+                let fname = fixture_names.get(*i).copied().unwrap_or("");
+                out.push(
+                    Finding::new(
+                        code::FIXTURE_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "{what} move: the {name} reaches {} mm into fixture {i} ({fname})",
+                            g.depth
+                        ),
+                    )
+                    .point(at.x, at.y, at.z)
+                    .value(g.depth)
+                    .limit(0.0)
+                    .detail(name.clone()),
+                );
+            }
+        }
+    }
+    if let Some(e) = unsupported {
+        out.push(Finding::new(e.code, Severity::Block, e.message));
+    }
+}
+
+/// Whether the tool axis is +Z at both ends of the move.
+fn plus_z(s: &PoseSegment) -> bool {
+    let z = |p: &Pose| p.axis.get().z >= 1.0 - 1e-12;
+    z(&s.from) && z(&s.to)
 }
 
 /// How a holder piece moves in [`Run::holder_exact`] (M6.9).
