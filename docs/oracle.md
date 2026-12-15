@@ -450,8 +450,10 @@ pub trait HeightField: StockModel {
      solids are kept per axis, at most eight. **Fixtures:** a workpiece-frame fixture turns with
      the part, so it is a box mesh judged like the part in the turned frame, the cutter up to
      its flutes and the shank's column above it without end, any overlap `fixture_contact`; a
-     rapid's piece checks it along the twelve edges of its machine box, which every order of its
-     axes runs along. A machine-frame fixture and a rotary unit's body do not turn: in machine
+     rapid's piece checks it as the table's rapid sweep does, with the tool's column over the
+     whole footprint of the box its axes span in machine coordinates, from the box's lowest tip
+     height up (in the turned frame, the distance between the footprint and each height slice of
+     the turned fixture box). A machine-frame fixture and a rotary unit's body do not turn: in machine
      coordinates the tool stands along +Z with its tip at the joints' XYZ, which a rotation
      does not move, so the vertical-column checks of a table setup judge them exactly on the
      joints of every move, rotations included. Not judged yet on a rotary setup, each refused

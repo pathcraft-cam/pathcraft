@@ -2843,13 +2843,80 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// A rapid's workpiece-frame fixtures on a rotary setup (review of #604, B1): in the frame
+    /// where the tool axis is +Z, the tool's column over the whole footprint of the box the
+    /// rapid spans in machine coordinates, from the box's lowest tip height up (the table's rapid
+    /// sweep), against each fixture box turned there (`fixture::column_over_polytope`).
+    fn workpiece_fixture_column(
+        &mut self,
+        tool: &ToolModel,
+        u: pathcraft_geom::UnitVec3,
+        corners: &[Vec3],
+        out: &mut Vec<Finding>,
+    ) {
+        let boxes = self.workpiece_fixtures();
+        if boxes.is_empty() {
+            return;
+        }
+        let Some(rot) = &mut self.rotary else { return };
+        let t = match rot.turned.get(u) {
+            Ok(t) => t,
+            Err(m) => {
+                out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
+                return;
+            }
+        };
+        let foot: Vec<Vec3> = corners.iter().map(|&c| t.turn.apply(c)).collect();
+        let Some(low) = foot.iter().copied().min_by(|p, q| p.z.total_cmp(&q.z)) else {
+            return;
+        };
+        let column = (
+            tool.shape.radius(),
+            tool.shape.flute_length(),
+            tool.shape.shank_radius(),
+        );
+        for (i, min, max) in boxes {
+            let body: Vec<Vec3> = (0..8usize)
+                .map(|m| {
+                    t.turn.apply(Vec3::new(
+                        if m & 1 == 0 { min.x } else { max.x },
+                        if m & 2 == 0 { min.y } else { max.y },
+                        if m & 4 == 0 { min.z } else { max.z },
+                    ))
+                })
+                .collect();
+            if let Some(depth) = crate::fixture::column_over_polytope(&foot, low.z, column, &body) {
+                let at = t.turn.back(low);
+                let name = self.input.fixtures.get(i).map_or("", |f| f.name.as_str());
+                out.push(
+                    Finding::new(
+                        code::FIXTURE_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "rapid move (swept conservatively over the box its axes span): the tool reaches {depth} mm into fixture {i} ({name}) across its axis"
+                        ),
+                    )
+                    .point(at.x, at.y, at.z)
+                    .value(depth)
+                    .limit(0.0),
+                );
+            }
+        }
+    }
+
     /// A rapid's piece on a rotary setup at a fixed tool axis (M6.8, D68): the workpiece-frame
-    /// fixtures over the twelve edges of the box the move spans in machine coordinates (every
-    /// order of its axes runs along them), the stock over that box (`rapid_contact_frame`), and a
-    /// descent along the tool axis held to the standoff, measured along the axis.
+    /// fixtures against the tool's column over the box the move spans in machine coordinates
+    /// ([`Run::workpiece_fixture_column`]), the stock over that box (`rapid_contact_frame`), and
+    /// a descent along the tool axis held to the standoff, measured along the axis.
     fn rapid_rotary(&mut self, tool: &ToolModel, s: &PoseSegment, out: &mut Vec<Finding>) -> bool {
         if s.from.axis != s.to.axis {
-            return false;
+            // Not reached: a rotating rapid's pieces each hold one axis. Never a silent pass.
+            out.push(Finding::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                Severity::Block,
+                "a rapid piece whose tool axis turns: judged from M7.6",
+            ));
+            return true;
         }
         let u = s.from.axis;
         let ua = u.get();
@@ -2869,7 +2936,7 @@ impl<'a> Run<'a> {
                 return true;
             }
         };
-        // The box's corners and its twelve edges.
+        // The box's corners.
         let c = [
             (b - a).dot(frame[0]),
             (b - a).dot(frame[1]),
@@ -2885,17 +2952,10 @@ impl<'a> Run<'a> {
             };
             a + frame[0] * pick(1, 0) + frame[1] * pick(2, 1) + frame[2] * pick(4, 2)
         };
-        let edges: Vec<(Vec3, Vec3)> = (0..8usize)
-            .flat_map(|m| {
-                [1usize, 2, 4]
-                    .into_iter()
-                    .filter(move |bit| m & bit == 0)
-                    .map(move |bit| (corner(m), corner(m | bit)))
-            })
-            .collect();
-        for (p, q) in edges {
-            self.workpiece_fixture_contact(tool, u, p, q, 0.0, "rapid", out);
-        }
+        // Workpiece-frame fixtures turn with the part: the tool's column over the whole box,
+        // from its lowest tip height up, as on a table (review of #604, B1).
+        let corners: Vec<Vec3> = (0..8usize).map(corner).collect();
+        self.workpiece_fixture_column(tool, u, &corners, out);
         let noise = self.tol.height_noise_mm;
         let Some(rot) = &self.rotary else {
             return false;

@@ -641,3 +641,43 @@ fn the_rotary_limits_hold_just_past_them() {
     assert_eq!(descent("10.999"), 1, "0.999 mm over the stock");
     assert_eq!(descent("11.001"), 0, "1.001 mm over the stock");
 }
+
+/// A rapid through a workpiece-frame clamp inside the box it spans is never passed (review of
+/// #604, B1). At A = 0 a coordinated rapid from (45, −20, 30) to (55, 20, 5), beside the bar's
+/// end, spans a 10 × 40 mm footprint from z = 5 up; a clamp at x 49–51, y ±1, z 10–12 lies over
+/// the footprint's middle, 4 mm from its sides (more than the 3 mm radius), clear of every column
+/// over the box's edges, and moving Z first the shank sweeps through it. The clearance cylinder
+/// takes the clamps' extent along its axis as the work's, so the rapid comes over the work
+/// inside the cylinder and is `rapid_clearance` first; a rapid that reaches the fixture check is
+/// more than the tool's radius from every clamp. The fixture check itself takes the tool's
+/// column over the whole box, as the table's rapid sweep does (`fixture::column_over_polytope`,
+/// its unit test). Above the clamp, outside the cylinder, the same rapid is clear.
+#[test]
+fn a_rapid_through_a_clamp_inside_its_box_is_blocked() {
+    let mut inp = bar();
+    inp.fixtures.push(KeepOut {
+        name: "middle clamp".into(),
+        min: v(49.0, -1.0, 10.0),
+        max: v(51.0, 1.0, 12.0),
+        frame: FixtureFrame::Workpiece,
+    });
+    let l = program(&[
+        "G0 X45 Y-20".to_owned(),
+        "G0 Z30".to_owned(),
+        "G0 X55 Y20 Z5".to_owned(),
+        "G0 Z30".to_owned(),
+    ]);
+    let r = verify(&text(&l), &inp);
+    assert!(!r.pass);
+    let f: Vec<_> = r.with_code(code::RAPID_CLEARANCE).collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(f[0].line, line_of(&l, "G0 X55 Y20 Z5"));
+    let above = program(&[
+        "G0 X45 Y-20".to_owned(),
+        "G0 Z30".to_owned(),
+        "G0 X55 Y20 Z20".to_owned(),
+        "G0 Z30".to_owned(),
+    ]);
+    let r = verify(&text(&above), &inp);
+    assert!(passes(&r), "{:?}", blocks(&r));
+}
