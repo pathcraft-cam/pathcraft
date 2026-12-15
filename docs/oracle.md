@@ -483,8 +483,9 @@ pub trait HeightField: StockModel {
      sections, a tip inside the box brings a wide section to heights no edge carries it to.
      Against the stock, the pieces see material only at the tri-dexel's rays, so the cell
      (`resolution.cell`) bounds how far a graze between rays can go unseen, next to
-     `height_noise_mm`, as for the rapid's cutter. Every contact blocks. Severity and thresholds are the owner's decisions in M6.9
-     (`height_noise_mm` and `gouge_mm` are existing values in new uses). **Scope of
+     `height_noise_mm`, as for the rapid's cutter. Every contact blocks. Severity and
+     thresholds are the owner's decisions in M6.9 (`height_noise_mm` and `gouge_mm` are
+     existing values in new uses). **Scope of
      the clearance cylinder:** for one part-side rotary joint with the tool along machine Z,
      every point of a holder piece lies further along the tool axis than the tip, so its
      tangent height is at least the tip's. A rapid whose tip stays at or above `safe_r` keeps

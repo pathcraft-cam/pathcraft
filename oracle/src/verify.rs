@@ -2884,10 +2884,11 @@ impl<'a> Run<'a> {
             )
         });
         let z = pathcraft_geom::UnitVec3::Z;
-        let seg = PoseSegment {
+        // Only a feed sweeps a segment; a rapid sweeps the box (review of #605, N3).
+        let seg = feed.then(|| PoseSegment {
             from: Pose::new(a, z),
             to: Pose::new(b, z),
-        };
+        });
         for p in pieces
             .iter()
             .filter(|p| p.kind != crate::holder::Kind::Shank)
@@ -2899,17 +2900,17 @@ impl<'a> Run<'a> {
             };
             let name = p.kind.name(sections);
             for (i, solid) in &rot.machine_solids {
-                let worst = if feed {
-                    match solid.piece_contact(&p, &seg, 0.0) {
+                let worst = match &seg {
+                    Some(seg) => match solid.piece_contact(&p, seg, 0.0) {
                         Ok(g) => g,
                         Err(e) => {
-                            // Never dropped (review of #605, N1).
+                            // Never dropped (review of #605, N1); the other pieces and
+                            // fixtures are still judged (review of #605's fixes, N2).
                             out.push(Finding::new(e.code, Severity::Block, e.message));
-                            return;
+                            continue;
                         }
-                    }
-                } else {
-                    solid.piece_contact_box(&p, &corners, 0.0)
+                    },
+                    None => solid.piece_contact_box(&p, &corners, 0.0),
                 };
                 if let Some(g) = worst {
                     let fname = self.input.fixtures.get(*i).map_or("", |f| f.name.as_str());
