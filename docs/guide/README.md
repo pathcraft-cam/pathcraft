@@ -1,6 +1,6 @@
 # User guide
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 PathCraft turns a part into G-code for a CNC mill or router and writes a program only after its
 verifier has replayed it against the part, the stock and the machine. This guide takes you from
@@ -79,7 +79,7 @@ pathcraft-cli describe job.run
 
 ## What this version does not do
 
-V-carving, engraved text, chamfering and circuit boards (Gerber and drill files) have no page
-here yet. Engraving a drawing's curves with a V-bit, an engraver or an end mill is in
-[2D](2d.md#engraving). The tool library already takes chamfer mills. A fourth axis is planned after version 1.0. The plan is the
+V-carving, engraved text, chamfering, thread milling and circuit boards (Gerber and drill
+files) have no page here. Engraving a drawing's curves with a V-bit, an engraver or an end mill is in
+[2D](2d.md#engraving). The tool library takes chamfer mills. A fourth axis is planned after version 1.0. The plan is the
 [roadmap](../roadmap.md).

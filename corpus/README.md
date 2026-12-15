@@ -8,7 +8,7 @@ and oracle, and must meet its floors. The rules are in
 
 | Here, in `corpus/` | In [`p3rd1x/pathcraft-corpus`](https://github.com/p3rd1x/pathcraft-corpus) |
 |---|---|
-| Small parts **generated in code** and the jobs that machine them | Real CAD files that cannot be generated (today: the 33 NIST STEP files) |
+| Small parts **generated in code** and the jobs that machine them | Real CAD files that cannot be generated (the 33 NIST STEP files and the owner's Advent wreath body) |
 | Changes with the code, in the same commit | Files only added, never changed; used at a pinned commit, checked against its `SHA256SUMS` |
 | Licence: PathCraft's own (`ATTRIBUTION.md`, "Assets") | Licence per source in that repository's `ATTRIBUTION.md` |
 

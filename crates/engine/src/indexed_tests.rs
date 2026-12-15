@@ -4,7 +4,8 @@
 //! runs in each operation frame under the clearance cylinder's tangent height, keeps the job's
 //! order and turns the part between index positions with a reorientation, and the IR is written
 //! in the workpiece frame as `Indexed` blocks. `job.run` then stops before the post with
-//! `unsupported_axis_mode` (rotary output is M6.13, its verification M6.6), writing nothing.
+//! `unsupported_axis_mode` (the post writes rotary words since M6.13; `job.run` posts and
+//! verifies a rotary setup in M6.14), writing nothing.
 //! The keep-outs (D44) are checked on table setups too: a mounted unit's body.
 
 use super::*;
@@ -108,7 +109,7 @@ fn a_rotary_setups_operations_plan_in_their_frames_and_stop_before_the_post() {
         )
         .unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE, "{e:?}");
-    assert!(e.message.contains("M6.13"), "{}", e.message);
+    assert!(e.message.contains("M6.14"), "{}", e.message);
     assert!(
         matches!(&e.location, Some(Location::File { pointer: Some(p), .. })
             if p == "/setups/0/workholding/rotary"),
