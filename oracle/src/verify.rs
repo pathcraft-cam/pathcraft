@@ -1448,12 +1448,24 @@ impl<'a> Run<'a> {
                     .map(|&z| f64::from(z))
                     .fold(f64::NEG_INFINITY, f64::max),
                 pieces: holder_pieces,
-                fixtures: obstacles
-                    .iter()
-                    .filter_map(|o| {
-                        crate::turned::box_mesh(o.min, o.max).map(|m| (o.index, ExactPart::new(&m)))
-                    })
-                    .collect(),
+                fixtures: {
+                    // Reported, never dropped, as on the rotary path (review of #608, N1).
+                    let mut solids = Vec::new();
+                    for o in &obstacles {
+                        match crate::turned::box_mesh(o.min, o.max) {
+                            Some(m) => solids.push((o.index, ExactPart::new(&m))),
+                            None => col.push(Finding::new(
+                                code::INVALID_INPUT,
+                                Severity::Block,
+                                format!(
+                                    "fixture {}: its box cannot be built for the holder check",
+                                    o.index
+                                ),
+                            )),
+                        }
+                    }
+                    solids
+                },
             }),
             _ => None,
         };
@@ -2778,8 +2790,7 @@ impl<'a> Run<'a> {
             );
             return CylinderRapid::Stop;
         }
-        let plus_z = |p: &Pose| p.axis.get().z >= 1.0 - 1e-12;
-        if plus_z(&s.from) && plus_z(&s.to) {
+        if plus_z(s) {
             return CylinderRapid::PlusZ;
         }
         // Beyond is decided from the move's ends, as the rule above is: the pieces' forward
@@ -2849,8 +2860,9 @@ impl<'a> Run<'a> {
     }
 
     /// The holder pieces (M6.9) against the machine-frame fixtures: the tool is +Z in machine
-    /// coordinates, its tip the joints' XYZ (lowered by `grow` for a feed, the pieces grown by
-    /// it); a feed sweeps the segment, a rapid the whole box its axes span (review of #605, B2).
+    /// coordinates, its tip the joints' XYZ, the pieces grown by `grow` for a feed
+    /// ([`crate::holder::Frustum::grown`]); a feed sweeps the segment, a rapid the whole box its
+    /// axes span (review of #605, B2).
     /// Exact, 0 mm.
     fn machine_fixtures_holder(
         &self,
@@ -2874,8 +2886,7 @@ impl<'a> Run<'a> {
             .get(&tool.number)
             .map_or(0, |t| t.holder.len());
         let grow = if feed { grow } else { 0.0 };
-        let down = Vec3::new(0.0, 0.0, grow);
-        let (a, b) = (ja.xyz - down, jb.xyz - down);
+        let (a, b) = (ja.xyz, jb.xyz);
         let corners: [Vec3; 8] = std::array::from_fn(|m| {
             Vec3::new(
                 if m & 1 == 0 { a.x } else { b.x },
@@ -2893,11 +2904,7 @@ impl<'a> Run<'a> {
             .iter()
             .filter(|p| p.kind != crate::holder::Kind::Shank)
         {
-            let p = crate::holder::Frustum {
-                r0: p.r0 + grow,
-                r1: p.r1 + grow,
-                ..*p
-            };
+            let p = p.grown(grow);
             let name = p.kind.name(sections);
             for (i, solid) in &rot.machine_solids {
                 let worst = match &seg {
@@ -3012,8 +3019,10 @@ impl<'a> Run<'a> {
     }
 
     /// The holder pieces (M6.21, [`crate::holder`]) of a feed move on a table setup, the tip
-    /// from `a` to `b` (lowered by the radial growth `grow`, the pieces widened by it): against
-    /// the stock as it stands ([`Heightmap::probe_pieces`]), the part and every fixture, exactly.
+    /// from `a` to `b`, each piece grown by the arc chord tolerance `grow` on every side
+    /// ([`crate::holder::Frustum::grown`]; lowering would drop a section's top, review of
+    /// #608, B1): against the stock as it stands ([`Heightmap::probe_pieces`]), the part and
+    /// every fixture, exactly.
     /// The shank keeps its own column check, so only the holder pieces are taken. A move whose
     /// lowest holder piece stays `height_noise_mm` above the stock's top reads no column. M6.9's
     /// values (the owner's): every contact blocks; stock more than `height_noise_mm` inside a
@@ -3031,14 +3040,9 @@ impl<'a> Run<'a> {
         let holders: Vec<crate::holder::Frustum> = pieces
             .iter()
             .filter(|p| p.kind != crate::holder::Kind::Shank)
-            .map(|p| crate::holder::Frustum {
-                r0: p.r0 + grow,
-                r1: p.r1 + grow,
-                ..*p
-            })
+            .map(|p| p.grown(grow))
             .collect();
-        let down = Vec3::new(0.0, 0.0, grow);
-        let (la, lb) = (a - down, b - down);
+        let (la, lb) = (a, b);
         let noise = self.tol.height_noise_mm;
         let low = la.z.min(lb.z) + holders.iter().map(|p| p.z0).fold(f64::INFINITY, f64::min);
         if low + noise < th.stock_top
@@ -3175,23 +3179,16 @@ impl<'a> Run<'a> {
             .tools
             .get(&tool.number)
             .map_or(0, |t| t.holder.len());
-        let pieces: Vec<crate::holder::Frustum> = pieces
-            .iter()
-            .map(|p| crate::holder::Frustum {
-                r0: p.r0 + grow,
-                r1: p.r1 + grow,
-                ..*p
-            })
-            .collect();
+        // Grown, not lowered: a section has a finite top (review of #608, B1).
+        let pieces: Vec<crate::holder::Frustum> = pieces.iter().map(|p| p.grown(grow)).collect();
         let ua = u.get();
-        let (la, lb) = (a - ua * grow, b - ua * grow);
         let noise = self.tol.height_noise_mm;
         let holders: Vec<crate::holder::Frustum> = pieces
             .iter()
             .copied()
             .filter(|p| p.kind != crate::holder::Kind::Shank)
             .collect();
-        if let Some((d, at, i)) = rot.tdx.probe_pieces(&holders, ua, la, lb, noise) {
+        if let Some((d, at, i)) = rot.tdx.probe_pieces(&holders, ua, a, b, noise) {
             let name = holders
                 .get(i)
                 .map_or(String::new(), |p| p.kind.name(sections));
@@ -3232,15 +3229,7 @@ impl<'a> Run<'a> {
         let Some(pieces) = rot.pieces.get(&tool.number) else {
             return;
         };
-        let pieces: Vec<crate::holder::Frustum> = pieces
-            .iter()
-            .map(|p| crate::holder::Frustum {
-                r0: p.r0 + grow,
-                r1: p.r1 + grow,
-                ..*p
-            })
-            .collect();
-        let ua = u.get();
+        let pieces: Vec<crate::holder::Frustum> = pieces.iter().map(|p| p.grown(grow)).collect();
         let gouge_tol = self.tol.gouge_mm;
         let fixture_names: Vec<&str> = self
             .input
@@ -3256,15 +3245,13 @@ impl<'a> Run<'a> {
                 return;
             }
         };
-        // In the turned frame: the lowered move, or the box's corners (a rigid turn keeps
-        // their order along the sides).
+        // In the turned frame: the move, or the box's corners (a rigid turn keeps their order
+        // along the sides).
         let turned = match sweep {
-            HolderSweep::Move(a, b, g) => {
-                HolderSweep::Move(t.turn.apply(a - ua * g), t.turn.apply(b - ua * g), g)
-            }
+            HolderSweep::Move(a, b, g) => HolderSweep::Move(t.turn.apply(a), t.turn.apply(b), g),
             HolderSweep::Box(c) => HolderSweep::Box(c.map(|p| t.turn.apply(p))),
         };
-        let back = |p: Vec3| t.turn.back(p) + ua * grow;
+        let back = |p: Vec3| t.turn.back(p);
         holder_solids(
             &pieces,
             sections,
@@ -3681,8 +3668,7 @@ impl<'a> Run<'a> {
                             .get(o.index)
                             .is_some_and(|f| f.frame == FixtureFrame::Machine)
                     });
-                    let plus_z = |p: &Pose| p.axis.get().z >= 1.0 - 1e-12;
-                    if plus_z(&s.from) && plus_z(&s.to) {
+                    if plus_z(s) {
                         let column = column_of(tool, 0.0);
                         for o in &self.obstacles {
                             if let Some(h) = o.rapid_contact(&column, a, b) {
@@ -5017,7 +5003,8 @@ fn plus_z(s: &PoseSegment) -> bool {
 /// How a holder piece moves in [`Run::holder_exact`] (M6.9).
 #[derive(Debug, Clone, Copy)]
 enum HolderSweep {
-    /// Along a move from the first tip to the second, lowered and grown by the third value.
+    /// Along a move from the first tip to the second, each piece grown by the third value
+    /// ([`crate::holder::Frustum::grown`]).
     Move(Vec3, Vec3, f64),
     /// Anywhere in a rapid's box: its eight corners in the order of their bits.
     Box([Vec3; 8]),

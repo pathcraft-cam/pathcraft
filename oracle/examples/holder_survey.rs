@@ -38,6 +38,14 @@ fn holder_findings(r: &pathcraft_oracle::Report) -> Vec<&Finding> {
         .iter()
         .filter(|f| f.code == code::HOLDER_CONTACT || f.code == code::FIXTURE_CONTACT)
         .filter(|f| !f.detail.as_deref().is_some_and(|d| d.ends_with("exact")))
+        // A fixture finding is the holder's only where it names a piece; the cutter column's
+        // own name the fixture (review of #608, N6).
+        .filter(|f| {
+            f.code == code::HOLDER_CONTACT
+                || f.detail
+                    .as_deref()
+                    .is_some_and(|d| d.starts_with("holder[") || d.starts_with("above holder["))
+        })
         .collect()
 }
 

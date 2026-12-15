@@ -806,7 +806,6 @@ impl Heightmap {
         Ok(out)
     }
 
-    /// Highest stock under a disc of radius `r` around `(x, y)`, if any stock is there.
     /// The deepest stock point inside one of `pieces` (M6.21, [`crate::holder`]: the holder
     /// stack of a +Z tool) swept while the tip moves from `a` to `b`, more than `noise` deep:
     /// `(depth, point, piece index)`. Each column within a piece's reach is the vertical segment
@@ -901,6 +900,7 @@ impl Heightmap {
         best
     }
 
+    /// Highest stock under a disc of radius `r` around `(x, y)`, if any stock is there.
     pub fn max_under(&self, x: f64, y: f64, r: f64) -> Option<f64> {
         let g = self.grid;
         let (i_lo, i_hi) = g.i_range(x - r, x + r);

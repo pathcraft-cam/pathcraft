@@ -130,6 +130,28 @@ impl Frustum {
         Some([(lo, rad(lo).max(0.0)), (hi, rad(hi).max(0.0))])
     }
 
+    /// The piece grown by `g` (mm) on every side: the points whose depth is at least `−g`,
+    /// from `z0 − g` to `z1 + g` with each radius `g·√(1+k²)` larger at the new heights (`k`
+    /// the flank's slope). It holds every point within `g` of the piece, so it covers a tool
+    /// whose tip lies anywhere within `g` of the given one: an arc's chord tolerance (review of
+    /// #608, B1). Lowering the tip instead would drop a section's finite top and narrow a
+    /// flank that narrows upward. A `g` that is not positive and finite gives the piece.
+    pub fn grown(&self, g: f64) -> Frustum {
+        if !(g.is_finite() && g > 0.0) {
+            return *self;
+        }
+        match self.shrunk(-g) {
+            Some([(z0, r0), (z1, r1)]) => Frustum {
+                kind: self.kind,
+                z0,
+                z1,
+                r0,
+                r1,
+            },
+            None => *self,
+        }
+    }
+
     /// The deepest point of the segment `p..q` in the piece swept while the tip moves from `a`
     /// to `b` at the axis `u`: `(depth, point)`. Concave in both parameters (module docs): a
     /// golden-section search along the segment of one along the move.
@@ -292,6 +314,67 @@ mod tests {
         }
         // Deeper than the half height: nothing.
         assert!(f.shrunk(5.1).is_none());
+    }
+
+    /// Review of #608, B1: a piece grown by `g` is the piece with every depth `g` larger, so it
+    /// holds every point within `g` of the piece: above its top, below its foot and beyond a
+    /// steep flank that narrows upward, where lowering the tip instead lost them.
+    #[test]
+    fn the_grown_piece_adds_g_to_every_depth() {
+        let steep = Frustum {
+            kind: Kind::Holder(0),
+            z0: 3.0,
+            z1: 15.0,
+            r0: 100.0,
+            r1: 10.0,
+        };
+        let g = 0.0125;
+        for f in [
+            cone(),
+            steep,
+            Frustum {
+                r0: 5.0,
+                r1: 10.0,
+                ..cone()
+            },
+        ] {
+            let big = f.grown(g);
+            assert!((big.z0 - (f.z0 - g)).abs() < 1e-12 && (big.z1 - (f.z1 + g)).abs() < 1e-12);
+            for i in 0..=60 {
+                let h = f.z0 - 1.0 + (f.z1 - f.z0 + 2.0) * f64::from(i) / 60.0;
+                for j in 0..=60 {
+                    let rho = 1.2 * f.rmax() * f64::from(j) / 60.0;
+                    let (d, e) = (f.depth(h, rho), big.depth(h, rho));
+                    assert!((e - (d + g)).abs() < 1e-9, "({h}, {rho}): {d} grown {e}");
+                }
+            }
+            // Lowering the tip by g and widening the radii by g, as before, misses a point
+            // just above the top, and on a flank narrowing upward one just beyond it.
+            let top = f.z1 + 0.5 * g;
+            assert!(big.depth(top, 0.0) > 0.0);
+            let lowered = Frustum {
+                z0: f.z0 - g,
+                z1: f.z1 - g,
+                r0: f.r0 + g,
+                r1: f.r1 + g,
+                ..f
+            };
+            assert!(lowered.depth(top, 0.0) < 0.0);
+        }
+        // The steep flank (slope −7.5): 0.05 mm across the axis beyond it at h = 9.
+        let rho = steep.radius_at(9.0) + 0.05;
+        assert!(steep.grown(g).depth(9.0, rho) > 0.0);
+        let lowered = Frustum {
+            z0: steep.z0 - g,
+            z1: steep.z1 - g,
+            r0: steep.r0 + g,
+            r1: steep.r1 + g,
+            ..steep
+        };
+        assert!(lowered.depth(9.0, rho) < 0.0);
+        // Nothing to grow by: the piece.
+        assert_eq!(steep.grown(0.0), steep);
+        assert_eq!(steep.grown(f64::NAN), steep);
     }
 
     #[test]

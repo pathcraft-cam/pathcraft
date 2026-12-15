@@ -277,3 +277,67 @@ fn a_diagonal_rapid_meets_a_post_beside_its_path() {
     assert!((feed - 3.33).abs() < 0.01, "{feed}");
     assert!(rapid >= feed - 1e-6, "{rapid} < {feed}");
 }
+
+/// An arc's chord tolerance grows each piece instead of lowering it (review of #608, B1). At
+/// the apex of `G2` about (100, 0) at Z30, two workpiece-frame posts:
+/// - one whose underside lies 0.005 mm into `holder[0]`'s top face, with the narrower section
+///   above leaving a gap over it;
+/// - one 0.05 mm across the axis inside a steep flank (slope −7.5) 16 mm above the tip.
+///
+/// A straight feed through the apex finds each; the arc must too, at least as deep. Lowering
+/// the tip by the chord tolerance (0.0125 mm at this cell) lost both.
+#[test]
+fn an_arc_meets_what_a_line_through_its_apex_meets() {
+    let mut top = holder_tool(10.0, 40.0, 40.0);
+    top.holder.push(HolderSection {
+        z0: 22.0,
+        z1: 34.0,
+        d0: 10.0,
+        d1: 10.0,
+    });
+    top.gauge_length = 74.0;
+    let steep = holder_tool(10.0, 200.0, 20.0);
+    // The top face at Z 52 (tip at Z 30); the flank at Z 46, radius 55.
+    let flank_r = 100.0 - 7.5 * 6.0;
+    let scenes = [
+        (
+            "top face",
+            top,
+            v(97.0, 49.0, 51.995),
+            v(103.0, 55.0, 57.0),
+            0.005,
+        ),
+        (
+            "steep flank",
+            steep,
+            v(99.0, 40.0 + flank_r - 0.05, 46.0),
+            v(101.0, 40.0 + flank_r + 1.0, 57.0),
+            0.05 / (1.0f64 + 7.5 * 7.5).sqrt(),
+        ),
+    ];
+    for (what, tool, min, max, line_depth) in scenes {
+        let depth = |body: &[&str]| {
+            let body: Vec<String> = body.iter().map(|s| s.to_string()).collect();
+            let mut inp = plate(tool.clone());
+            inp.fixtures.push(KeepOut {
+                name: "post".into(),
+                min,
+                max,
+                frame: FixtureFrame::Workpiece,
+            });
+            let mv = body.last().cloned().unwrap_or_default();
+            let (l, r) = run(&body, &inp);
+            let line = line_of(&l, &mv);
+            let hits: Vec<_> = r
+                .with_code(code::FIXTURE_CONTACT)
+                .filter(|f| f.line == line && f.detail.as_deref() == Some("holder[0]"))
+                .collect();
+            assert!(!hits.is_empty(), "{what}, {mv}: {:?}", blocks(&r));
+            hits.iter().filter_map(|f| f.value).fold(0.0, f64::max)
+        };
+        let line = depth(&["G0 X60 Y40", "G0 Z30", "G1 X140 F1000"]);
+        assert!((line - line_depth).abs() < 1e-4, "{what}: line {line}");
+        let arc = depth(&["G0 X60 Y0", "G0 Z30", "G2 X140 Y0 I40 J0 F1000"]);
+        assert!(arc >= line - 1e-6, "{what}: arc {arc} < line {line}");
+    }
+}
