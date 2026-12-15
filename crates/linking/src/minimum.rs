@@ -11,7 +11,11 @@
 //! A rapid at height `h` over a box is clear when `h` is at least `c` plus [`MARGIN`] plus the
 //! heightfield's tolerance above the highest bound of the cells that the box, grown by the
 //! tool's reach and `c`, meets, and above the top of every fixture that the grown box meets
-//! ([`KeepDownRapids::need`]). The reach is the wider of the cutter's and the shank's radius.
+//! ([`KeepDownRapids::need`]). The reach is the wider of the cutter's and the shank's radius;
+//! each holder section is a part of its own, with its radius and its height above the tip
+//! ([`body`]): it clears what stands within its radius and `c` by `c` from its bottom, which
+//! a low rapid needs where it passes beside what a rapid at `safe_z` passes over. (The oracle
+//! does not yet sweep the holder of a table setup, M6.21; linking keeps it clear regardless.)
 //! The heightfield is lowered by every chain once linking has linked it, so a lift sees what
 //! the operation and the ones before it have cut. A material the engine cannot model is the
 //! bare stock box: every rapid over the stock then keeps `c` from its top.
@@ -143,9 +147,28 @@ impl KeepDownRapids {
     }
 
     /// The lowest height a keep-down rapid over the box from `a` to `b` (its dog-leg box) may
-    /// travel at, for a tool of `reach` (its widest radius), and what sets it.
-    pub(crate) fn need(&self, a: Vec2, b: Vec2, reach: f64) -> Need {
-        let g = reach + self.clearance;
+    /// travel at, for a tool of `body`, and what sets it: the highest of what each part of the
+    /// body needs (what stands within the part's radius and `c` of the box, plus `c`, the
+    /// margin, less the part's height above the tip).
+    pub(crate) fn need(&self, a: Vec2, b: Vec2, body: &Body) -> Need {
+        let mut need = Need {
+            z: f64::NEG_INFINITY,
+            what: Obstacle::Nothing,
+        };
+        for part in &body.parts {
+            let (top, what) = self.top_near(a, b, part.radius);
+            let z = top + self.clearance + self.margin() - part.above_tip;
+            if z > need.z {
+                need = Need { z, what };
+            }
+        }
+        need
+    }
+
+    /// The highest that the material or a fixture stands within `radius` and `c` of the box
+    /// from `a` to `b`, and what it is.
+    fn top_near(&self, a: Vec2, b: Vec2, radius: f64) -> (f64, Obstacle) {
+        let g = radius + self.clearance;
         let lo = Vec2::new(a.x.min(b.x) - g, a.y.min(b.y) - g);
         let hi = Vec2::new(a.x.max(b.x) + g, a.y.max(b.y) + g);
         let mut what = Obstacle::Nothing;
@@ -166,19 +189,20 @@ impl KeepDownRapids {
                 };
             }
         }
-        Need {
-            z: top + self.clearance + self.margin(),
-            what,
-        }
+        (top, what)
     }
 
     /// The highest anything stands that a rapid anywhere could meet: the stock's top and the
-    /// fixtures' tops. A rapid at least the clearance and margin above it needs no search.
-    pub(crate) fn ceiling(&self) -> f64 {
+    /// fixtures' tops. A rapid of a tool of `body` at least the clearance and margin above it,
+    /// raised by how far below the tip the body's lowest part reaches (never: parts sit at or
+    /// above the tip), needs no search.
+    pub(crate) fn ceiling(&self, body: &Body) -> f64 {
+        let below = body.parts.iter().map(|p| -p.above_tip).fold(0.0, f64::max);
         self.fixtures
             .iter()
             .map(|f| f.bbox.max.z)
             .fold(self.stock.max.z, f64::max)
+            + below
     }
 
     /// Lowers the material by `chain`, cut by `tool` (the operation at `op_pointer`). A cut the
@@ -218,13 +242,53 @@ impl KeepDownRapids {
     }
 }
 
-/// The widest radius of the tool the oracle sweeps: the cutter's or the shank's.
-pub fn reach(tool: &Tool) -> f64 {
-    tool.cutter
+/// A part of the tool as the keep-down rapids see it: a cylinder of `radius` (mm) whose bottom
+/// lies `above_tip` (mm) above the tip, reaching up from there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BodyPart {
+    pub radius: f64,
+    pub above_tip: f64,
+}
+
+/// The tool as the keep-down rapids see it ([`body`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Body {
+    pub parts: Vec<BodyPart>,
+}
+
+/// The tool's body for the keep-down rapids: the cutter and shank from the tip (the wider of
+/// the two), and each holder section from its bottom (`z0`) with its wider radius. Low rapids
+/// pass beside fixtures and material that a rapid at `safe_z` passes over, so the holder must
+/// clear them too: a part clears what stands within its radius and `c` by `c` (Q1 (a)). A
+/// section whose numbers are not finite counts from the tip with the widest finite radius of
+/// the tool (a tool's data is checked when it loads; this only keeps such a section on the
+/// safe side).
+pub fn body(tool: &Tool) -> Body {
+    let reach = tool
+        .cutter
         .diameter()
         .max(tool.shank_d)
         .max(tool.effective_diameter())
-        / 2.0
+        / 2.0;
+    let mut parts = vec![BodyPart {
+        radius: reach,
+        above_tip: 0.0,
+    }];
+    let widest = tool
+        .holder
+        .iter()
+        .map(|h| h.d0.max(h.d1) / 2.0)
+        .filter(|r| r.is_finite())
+        .fold(reach, f64::max);
+    for h in &tool.holder {
+        let radius = h.d0.max(h.d1) / 2.0;
+        let ok = radius.is_finite() && h.z0.is_finite();
+        parts.push(BodyPart {
+            radius: if ok { radius } else { widest },
+            above_tip: if ok { h.z0.max(0.0) } else { 0.0 },
+        });
+    }
+    Body { parts }
 }
 
 /// `invalid_value` at the setup's `safe_z`: it lies below `need`, the height a keep-down rapid

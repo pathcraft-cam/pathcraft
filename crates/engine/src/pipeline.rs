@@ -346,7 +346,7 @@ pub(crate) fn generate(
     // A laser setup's operations are planned, linked and armed by `laser` (one head per setup).
     let laser = crate::laser::is_laser_setup(setup);
     // A setup that uses `retract: minimum` is linked with its keep-down rapids (M2h.16, D121).
-    let mut keep_down = if !laser && !rotary && crate::keep_down::uses_minimum(setup) {
+    let mut keep_down = if crate::keep_down::is_keep_down(setup) {
         Some(crate::keep_down::rapids(
             loaded,
             setup_index,
@@ -596,7 +596,7 @@ pub(crate) fn generate(
             current_tool = Some(op.tool.clone());
             spindle = None;
         }
-        let want = (op.feeds.rpm, SpindleDir::Cw);
+        let want = crate::keep_down::spindle(op);
         if spindle != Some(want) {
             items.push(Item::Spindle {
                 rpm: want.0,
@@ -993,7 +993,7 @@ pub(crate) fn post_mapped(
         wcs: setup.wcs.register,
         job_name: &loaded.job.meta.name,
         tool_names: &tool_names,
-        keep_down: !crate::laser::is_laser_setup(setup) && crate::keep_down::uses_minimum(setup),
+        keep_down: crate::keep_down::is_keep_down(setup),
     })
     .map_err(|e| {
         let mut err = CommandError::new(e.code, e.to_string());
@@ -1655,7 +1655,7 @@ fn verify_input_part(
             clearance: pathcraft_oracle::Clearance::Plane { z: context.safe_z },
             // A setup that uses `retract: minimum` is judged under the keep-down policy with the
             // owner's clearance (M2h.16, D121); every other under the strict one.
-            rapid_policy: if !laser && crate::keep_down::uses_minimum(s) {
+            rapid_policy: if crate::keep_down::is_keep_down(s) {
                 pathcraft_oracle::RapidPolicy::KeepDown {
                     clearance: tolerances.rapid_keep_down_min_mm,
                 }

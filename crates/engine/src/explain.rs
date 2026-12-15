@@ -954,11 +954,12 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "keep_down_material",
         "Keep-down rapids over the stock box",
-        "The setup uses minimum retracts, but its material could not be modelled (the stock is \
-         too large for the grid), so every low rapid keeps its clearance from the top of the \
-         stock instead of from the material that is left.",
-        "Nothing to do: these rapids are safe, only higher than they could be. A smaller stock \
-         or larger tools make the grid fit.",
+        "The setup uses minimum retracts, but its material could not be modelled (the message \
+         says why: usually a stock too large for the grid even at its coarsest cells), so every \
+         low rapid keeps its clearance from the top of the stock instead of from the material \
+         that is left.",
+        "Nothing to do: these rapids are safe, only higher than they could be. Where the grid is \
+         too large, a smaller stock or larger tools make it fit.",
     ),
     e(
         "minimum_retracts",

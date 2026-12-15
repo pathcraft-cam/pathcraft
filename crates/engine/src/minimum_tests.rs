@@ -341,3 +341,96 @@ fn a_deep_holes_pecks_in_a_keep_down_setup_are_measured() {
         }
     }
 }
+
+/// The Z of the last move before the first line that starts with `prefix`.
+fn z_before(program: &str, prefix: &str) -> Option<f64> {
+    let at = program.lines().position(|l| l.starts_with(prefix))?;
+    let head: Vec<&str> = program.lines().take(at).collect();
+    moves(&head.join("\n")).last().map(|m| m.3)
+}
+
+/// Two `minimum` pockets with one tool (review B1 on #611): at a different spindle speed, the
+/// first retracts to safe_z before the spindle changes and dwells; at the same speed it holds the
+/// tool down for the second, with no spindle line in between.
+#[test]
+fn a_spindle_change_between_minimum_operations_happens_at_safe_z() {
+    let two = |rpm: u32| {
+        let mut j = job("minimum", "minimum");
+        j["setups"][0]["operations"][1] = json!(
+            { "id": "deeper", "tool": "flat6", "kind": { "pocket": {} },
+              "heights": { "bottom": -4.0, "step_down": 1.5 },
+              "feeds": { "rpm": rpm, "cut": 1200, "plunge": 300 },
+              "linking": { "retract": "minimum" } });
+        let v = run(&j);
+        assert_eq!(
+            v["value"]["report"]["pass"],
+            json!(true),
+            "{:#}",
+            v["value"]["report"]
+        );
+        let files = texts(&v);
+        assert_eq!(files.len(), 1);
+        files.into_iter().next().unwrap()
+    };
+    let slower = two(9000);
+    assert_eq!(z_before(&slower, "M3 S9000"), Some(5.0), "{slower}");
+    let same = two(18000);
+    assert_eq!(same.matches("M3 ").count(), 1, "{same}");
+    assert_eq!(retracts_between_cuts(&same), 0, "{same}");
+}
+
+/// The oracle, not linking's own model, judges the lifts (review N5 on #611): the program of
+/// both pockets with `minimum`, with every lift and descent over the stock's top (1.07: the
+/// clearance 1 mm, the margin and the tolerance) lowered by 0.1 mm into the clearance, fails
+/// with `rapid_contact` or `rapid_clearance` at one of the lowered lines.
+#[test]
+fn the_oracle_reports_a_lift_lowered_into_the_clearance() {
+    let j = job("minimum", "minimum");
+    let files = texts(&run(&j));
+    assert!(files[0].contains("G0 Z1.07\n"), "{}", files[0]);
+    let low = files[0].replace("G0 Z1.07\n", "G0 Z0.97\n");
+    let lowered: Vec<u64> = low
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| *l == "G0 Z0.97")
+        .map(|(k, _)| k as u64 + 1)
+        .collect();
+    let verify = |a: &str| {
+        let mut ctx = ctx_with(&[
+            ("j/plate.dxf", square_dxf()),
+            ("j/job.json", serde_json::to_vec_pretty(&j).unwrap()),
+            ("j/a.nc", a.as_bytes().to_vec()),
+            ("j/b.nc", files[1].clone().into_bytes()),
+        ]);
+        Registry::new()
+            .invoke(
+                &mut ctx,
+                "gcode.verify",
+                json!({ "gcode": ["j/a.nc", "j/b.nc"], "tools": [1, 2], "path": "j/job.json" }),
+            )
+            .unwrap()
+    };
+    // The program as written passes.
+    assert_eq!(verify(&files[0])["value"]["pass"], json!(true));
+    let v = verify(&low);
+    assert_eq!(v["value"]["pass"], json!(false));
+    let found: Vec<(String, u64)> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["severity"] == json!("error"))
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap().to_owned(),
+                d["location"]["line"].as_u64().unwrap_or(0),
+            )
+        })
+        .collect();
+    assert!(
+        found
+            .iter()
+            .any(|(c, l)| (c == "rapid_contact" || c == "rapid_clearance")
+                && (lowered.contains(l) || lowered.contains(&(l - 1)))),
+        "{found:?} at {lowered:?}"
+    );
+}

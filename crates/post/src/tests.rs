@@ -1237,6 +1237,20 @@ fn keep_down_rapids_move_in_xy_below_the_clearance_height() {
     items.extend([rapid(10.0, 10.0, 5.0), rapid(20.0, 20.0, 1.0)]);
     let e = post_kd(items, at(0.0, 0.0, 5.0)).unwrap_err();
     assert!(e.message.contains("XY and along Z"), "{e}");
+    // X and Y at once below the clearance height: refused (docs/gcode.md §1).
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 10.0, 5.0),
+        rapid(10.0, 10.0, 1.0),
+        rapid(20.0, 30.0, 1.0),
+    ]);
+    let e = post_kd(items, at(0.0, 0.0, 5.0)).unwrap_err();
+    assert!(e.message.contains("X and Y at once"), "{e}");
+    // At the clearance height a rapid may still move in X and Y at once.
+    let mut items = head(1);
+    items.extend([rapid(10.0, 10.0, 5.0), rapid(20.0, 30.0, 5.0)]);
+    let text = &post_kd(items, at(0.0, 0.0, 5.0)).unwrap()[0].text;
+    assert!(text.contains("G0 X20 Y30\n"), "{text}");
     // A file starting below the clearance height cannot place its XY there.
     let mut items = head(1);
     items.push(rapid(0.0, 0.0, 1.0));

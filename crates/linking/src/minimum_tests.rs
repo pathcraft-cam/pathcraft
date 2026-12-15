@@ -158,7 +158,7 @@ fn assert_clear(items: &[Item], from: Vec3, cuts: Vec<Arc<Cut>>, tool: &Tool, op
     let mut fine = InProcess::new(OP, stock(), cuts)
         .heightfield(UnitVec3::Z, 0.1, 0.005)
         .unwrap();
-    let reach = super::reach(tool) + C;
+    let reach = super::body(tool).parts.first().unwrap().radius + C;
     let mut chain_k = 0;
     let mut at = from;
     for i in items {
@@ -659,4 +659,104 @@ fn the_next_operation_lifts_from_where_the_last_one_held_the_tool() {
         info(&b),
         "minimum: the tool lifts below safe_z between 1 of 1 pairs of cuts"
     );
+}
+
+/// The holder clears what a low rapid passes beside (review B2 on #611): deep in a channel, a
+/// clamp 11 mm to the side of the path, beyond the shank's reach and the clearance but within
+/// the holder's, lifts a tool with a holder of 34 mm 20 mm above the tip until the holder's
+/// bottom keeps the clearance and margin over the clamp. A tool without a holder takes the
+/// channel's floor.
+#[test]
+fn a_fixture_beside_the_path_within_the_holder_lifts_the_holder_over_it() {
+    let channel = || {
+        earlier(
+            flat(20.0),
+            vec![chain(vec![v(5.0, 50.0, -17.0), v(95.0, 50.0, -17.0)], 0.0)],
+        )
+    };
+    let clamp = KeepDownFixture {
+        name: "clamp".into(),
+        bbox: Aabb3 {
+            min: v(45.0, 61.0, 0.0),
+            max: v(55.0, 100.0, 10.0),
+        },
+    };
+    let mine = vec![
+        chain(vec![v(20.0, 50.0, -17.0), v(30.0, 50.0, -17.0)], -17.0),
+        chain(vec![v(70.0, 50.0, -17.0), v(80.0, 50.0, -17.0)], -17.0),
+    ];
+    let lift = |t: &Tool| {
+        let mut k = rapids(vec![channel()], vec![clamp.clone()]);
+        let linked = link_keep_down(
+            &toolpath(mine.clone()),
+            &params(Retract::Minimum, 15.0),
+            start(15.0),
+            &mut k,
+            t,
+        )
+        .unwrap();
+        let r = rapid_moves(&linked.items, v(0.0, 0.0, 15.0));
+        r.iter()
+            .find(|(a, b)| a.y == 50.0 && b.y == 50.0 && a.x == 30.0 && b.x == 70.0)
+            .map(|(a, _)| a.z)
+            .unwrap_or_else(|| panic!("no crossing in {r:?}"))
+    };
+    let mut held = flat(6.0);
+    held.stickout = 20.0;
+    held.holder = vec![pathcraft_tool::HolderSection {
+        z0: 20.0,
+        z1: 50.0,
+        d0: 34.0,
+        d1: 34.0,
+    }];
+    let h = lift(&held);
+    assert!(
+        (h - (10.0 + C + MARGIN + TOL - 20.0)).abs() < 1e-9,
+        "the holder's bottom keeps the clearance over the clamp: {h}"
+    );
+    let bare = lift(&flat(6.0));
+    assert!(bare < -15.0, "without a holder the floor sets it: {bare}");
+}
+
+/// An operation whose last chain has no path ends at safe_z when it does not hold the tool for
+/// the next one (review S3 on #611).
+#[test]
+fn a_last_chain_without_a_path_still_ends_at_safe_z() {
+    let mine = vec![
+        chain(vec![v(20.0, 50.0, -5.0), v(30.0, 50.0, -5.0)], 0.0),
+        chain(vec![], 0.0),
+    ];
+    let mut k = rapids(vec![], vec![]);
+    let linked = link_keep_down(
+        &toolpath(mine),
+        &params(Retract::Minimum, 5.0),
+        start(5.0),
+        &mut k,
+        &flat(6.0),
+    )
+    .unwrap();
+    assert_eq!(linked.end.p, v(30.0, 50.0, 5.0));
+}
+
+/// A tilted tool axis is `unsupported_axis_mode` with keep-down rapids too (rule 7), and the
+/// material model stays as it was.
+#[test]
+fn keep_down_linking_refuses_a_tilted_tool_axis() {
+    let mut tp = toolpath(vec![chain(
+        vec![v(20.0, 50.0, -5.0), v(30.0, 50.0, -5.0)],
+        0.0,
+    )]);
+    tp.axis = UnitVec3::new(Vec3::new(0.0, 1.0, 1.0)).unwrap();
+    let mut k = rapids(vec![], vec![]);
+    let before = k.material.clone();
+    let e = link_keep_down(
+        &tp,
+        &params(Retract::Minimum, 5.0),
+        start(5.0),
+        &mut k,
+        &flat(6.0),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "unsupported_axis_mode");
+    assert_eq!(k.material, before);
 }

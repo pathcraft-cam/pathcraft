@@ -274,7 +274,11 @@ fn link_with(
     let (taken, mut diagnostics) = taken_links(toolpath, &order, p, &stays);
     // `retract: minimum`: lifts between chains, with the setup's keep-down rapids.
     let minimum = p.linking.retract == Retract::Minimum;
-    let reach = keep.as_ref().map_or(0.0, |(_, t)| minimum::reach(t));
+    let body = keep
+        .as_ref()
+        .map_or(minimum::Body { parts: Vec::new() }, |(_, t)| {
+            minimum::body(t)
+        });
     let mut counted = MinimumCount::default();
     if minimum && keep.is_none() && chains.len() > 1 {
         diagnostics.push(Diagnostic {
@@ -411,7 +415,7 @@ fn link_with(
         // Under the keep-down policy a descent is swept grown by the clearance too (D121, Q2
         // (b)): it stops clear of the material and fixtures within its reach.
         if let Some((k, _)) = keep.as_ref() {
-            let need = k.need(start.xy(), start.xy(), reach);
+            let need = k.need(start.xy(), start.xy(), &body);
             if need.z > safe {
                 return Err(minimum::safe_too_low(
                     k,
@@ -438,7 +442,7 @@ fn link_with(
             && let Some((k, _)) = keep.as_ref()
         {
             let stop = start.z.max(floor);
-            match minimum_legs(k, at, start, reach, stop) {
+            match minimum_legs(k, at, start, &body, stop) {
                 Some((h, legs)) if h < safe => {
                     if at.z < h {
                         at = Vec3::new(at.x, at.y, h);
@@ -464,9 +468,9 @@ fn link_with(
             // A traverse at safe_z keeps the clearance from what it passes under the
             // keep-down policy.
             if let Some((k, _)) = keep.as_ref()
-                && k.ceiling() + k.clearance + k.margin() > safe
+                && k.ceiling(&body) + k.clearance + k.margin() > safe
             {
-                let need = k.need(at.xy(), start.xy(), reach);
+                let need = k.need(at.xy(), start.xy(), &body);
                 if need.z > safe {
                     return Err(minimum::safe_too_low(
                         k,
@@ -602,6 +606,14 @@ fn link_with(
             items.push(rapid(at));
         }
     }
+    // The tool ends at safe_z unless the next operation's first lift starts where it is: a
+    // last chain with no path, or a stay or link out of the last one, ends the loop with the
+    // tool down.
+    let held = minimum && keep.as_ref().is_some_and(|(k, _)| k.hold_end);
+    if !held && at.z < safe {
+        at = Vec3::new(at.x, at.y, safe);
+        items.push(rapid(at));
+    }
     if minimum && let Some((k, _)) = keep.as_ref() {
         let gaps = counted.low + counted.high;
         if gaps > 0 {
@@ -647,13 +659,13 @@ fn minimum_legs(
     k: &KeepDownRapids,
     a: Vec3,
     b: Vec3,
-    reach: f64,
+    body: &minimum::Body,
     stop: f64,
 ) -> Option<(f64, Vec<Vec2>)> {
     let (a2, b2) = (a.xy(), b.xy());
     let x_first = Vec2::new(b2.x, a2.y);
     let y_first = Vec2::new(a2.x, b2.y);
-    let over = |c: Vec2| k.need(a2, c, reach).z.max(k.need(c, b2, reach).z);
+    let over = |c: Vec2| k.need(a2, c, body).z.max(k.need(c, b2, body).z);
     let (hx, hy) = (over(x_first), over(y_first));
     let (h, corner) = if hy < hx {
         (hy, y_first)

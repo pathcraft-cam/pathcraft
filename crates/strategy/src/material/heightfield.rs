@@ -386,7 +386,7 @@ pub(super) fn build(
         }
     }
     for cut in &ip.cuts {
-        hf.apply(cut)?;
+        hf.apply(cut, None)?;
     }
     Ok(hf)
 }
@@ -411,16 +411,35 @@ impl Heightfield {
                 ),
             ));
         }
-        let before = (self.tops.clone(), self.bounds.clone(), self.work);
-        if let Err(e) = self.apply(cut) {
-            (self.tops, self.bounds, self.work) = before;
+        // An undo log of the cells the cut lowers, not a copy of the grid: a cut changes only
+        // the cells under it.
+        let work = self.work;
+        let mut undo = Vec::new();
+        if let Err(e) = self.apply(cut, Some(&mut undo)) {
+            for (k, bound, old) in undo.into_iter().rev() {
+                let cell = if bound {
+                    self.bounds.as_mut().and_then(|b| b.get_mut(k))
+                } else {
+                    self.tops.get_mut(k)
+                };
+                if let Some(c) = cell {
+                    *c = old;
+                }
+            }
+            self.work = work;
             return Err(e);
         }
         Ok(())
     }
 
     /// One cut, then the floor and the bounds' order (a bound is never below its cell's top).
-    fn apply(&mut self, cut: &super::Cut) -> Result<(), StrategyError> {
+    /// With `undo`, every cell the cut lowers is logged first as (index, whether it is a bound,
+    /// the value before); an error comes before the floor and the order, which only raise.
+    fn apply(
+        &mut self,
+        cut: &super::Cut,
+        mut undo: Option<&mut Vec<(usize, bool, f64)>>,
+    ) -> Result<(), StrategyError> {
         let (nx, ny, tol, bounded) = (self.nx, self.ny, self.tol, self.bounds.is_some());
         let stock_top = self.stock_top;
         let (big_r, paths) = cut_paths(cut)?;
@@ -504,6 +523,9 @@ impl Heightfield {
                                 if let Some(top) = bounds.get_mut(j * nx + i)
                                     && z < *top
                                 {
+                                    if let Some(u) = undo.as_deref_mut() {
+                                        u.push((j * nx + i, true, *top));
+                                    }
                                     *top = z;
                                 }
                             }
@@ -519,6 +541,9 @@ impl Heightfield {
                         if let Some(top) = self.tops.get_mut(j * nx + i)
                             && z < *top
                         {
+                            if let Some(u) = undo.as_deref_mut() {
+                                u.push((j * nx + i, false, *top));
+                            }
                             *top = z;
                         }
                     }

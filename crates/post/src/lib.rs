@@ -1111,7 +1111,9 @@ fn rapid_to(
     force_xy: bool,
 ) -> Result<(), PostError> {
     let [x, y, z] = xyz;
-    let moves_xy = force_xy || !out.same_as_written('X', x)? || !out.same_as_written('Y', y)?;
+    let moves_x = !out.same_as_written('X', x)?;
+    let moves_y = !out.same_as_written('Y', y)?;
+    let moves_xy = force_xy || moves_x || moves_y;
     let moves_z = !out.same_as_written('Z', z)?;
     if moves_xy && moves_z {
         return Err(err(
@@ -1121,21 +1123,29 @@ fn rapid_to(
         ));
     }
     // A file's first XY move stays at the clearance height under any policy: where the
-    // machine stands before it is unknown.
-    if moves_xy && (!c.keep_down || force_xy) {
-        let grid = |v: f64| rounded(v * c.k, c.dec);
-        match (grid(low_z), grid(c.safe_z)) {
-            (Some(low), Some(safe)) if low >= safe => {}
-            _ => {
-                return Err(err(
-                    code::INVALID_IR,
-                    format!(
-                        "a rapid would move in XY at Z {low_z}, below the clearance height {}",
-                        c.safe_z
-                    ),
-                ));
-            }
-        }
+    // machine stands before it is unknown. Below it, a keep-down rapid moves along one axis
+    // only (docs/gcode.md §1): the oracle sweeps it as its dog-leg box, which linking cleared
+    // one leg at a time.
+    let grid = |v: f64| rounded(v * c.k, c.dec);
+    let at_safe = matches!((grid(low_z), grid(c.safe_z)), (Some(low), Some(safe)) if low >= safe);
+    if moves_xy && !at_safe && (!c.keep_down || force_xy) {
+        return Err(err(
+            code::INVALID_IR,
+            format!(
+                "a rapid would move in XY at Z {low_z}, below the clearance height {}",
+                c.safe_z
+            ),
+        ));
+    }
+    if moves_x && moves_y && !at_safe {
+        return Err(err(
+            code::INVALID_IR,
+            format!(
+                "a rapid would move in X and Y at once at Z {low_z}, below the clearance height \
+                 {}; a keep-down rapid moves along one axis at a time",
+                c.safe_z
+            ),
+        ));
     }
     let mut words = out.axes(&[('X', x), ('Y', y)], force_xy)?;
     words.push_str(&out.axes(&[('Z', z)], false)?);

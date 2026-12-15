@@ -14,6 +14,8 @@ use crate::code;
 use crate::load::Loaded;
 use pathcraft_geom::Cancel;
 use pathcraft_geom::UnitVec3;
+use pathcraft_ir::SpindleDir;
+use pathcraft_job::Operation;
 use pathcraft_job::Retract;
 use pathcraft_job::Setup;
 use pathcraft_linking::KeepDownFixture;
@@ -41,6 +43,22 @@ pub(crate) fn uses_minimum(setup: &Setup) -> bool {
         .operations
         .iter()
         .any(|o| o.enabled && o.linking.retract == Retract::Minimum)
+}
+
+/// Whether a setup is linked, posted and judged with keep-down rapids: it [`uses_minimum`] and
+/// is neither a laser setup (its head has rapids of its own) nor a rotary one (its operations
+/// link in their own frames). The one test that linking, the post and the oracle's rapid policy
+/// share.
+pub(crate) fn is_keep_down(setup: &Setup) -> bool {
+    !crate::laser::is_laser_setup(setup)
+        && !matches!(setup.workholding, pathcraft_job::Workholding::Rotary { .. })
+        && uses_minimum(setup)
+}
+
+/// The spindle speed and direction an operation runs at: the engine starts the spindle (with
+/// its spin-up dwell) before an operation whose spindle differs from the one before it.
+pub(crate) fn spindle(op: &Operation) -> (f64, SpindleDir) {
+    (op.feeds.rpm, SpindleDir::Cw)
 }
 
 /// The owner's keep-down clearance (mm).
@@ -128,12 +146,16 @@ pub(crate) fn rapids(
 }
 
 /// Whether operation `j` of `setup` holds the tool down after its last cut for the next enabled
-/// operation: both use `retract: minimum` with the same tool, so no tool change comes between.
+/// operation: both use `retract: minimum` with the same tool and the same spindle, so nothing
+/// comes between them (no tool change, no spindle change and no spin-up dwell, which never run
+/// with the tool in the cut).
 pub(crate) fn holds_end(setup: &Setup, j: usize) -> bool {
     let Some(op) = setup.operations.get(j) else {
         return false;
     };
     let next = setup.operations.iter().skip(j + 1).find(|o| o.enabled);
     op.linking.retract == Retract::Minimum
-        && next.is_some_and(|n| n.linking.retract == Retract::Minimum && n.tool == op.tool)
+        && next.is_some_and(|n| {
+            n.linking.retract == Retract::Minimum && n.tool == op.tool && spindle(n) == spindle(op)
+        })
 }

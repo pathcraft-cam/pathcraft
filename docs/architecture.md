@@ -358,9 +358,11 @@ judged under the oracle's keep-down rapid policy ([oracle.md](oracle.md) §2 ste
 owner's clearance `c` (`rapid_keep_down_min_mm`): every rapid that does not rise keeps `c` from
 the simulated stock and the fixtures in every direction over its dog-leg box. Between two cuts
 of such an operation, and from its last cut to the next operation's first when that one uses
-`minimum` with the same tool, the tool rises straight up only to the lowest height that clears,
-by `c` and a margin, the material and fixtures under the move across, grown by the tool's reach
-(the wider of cutter and shank) plus `c`; it crosses along one axis and then the other, so each
+`minimum` with the same tool and spindle (a spindle change and its dwell never run with the
+tool in the cut), the tool rises straight up only to the lowest height that clears, by `c` and
+a margin, the material and fixtures under the move across, grown by the tool's reach (the wider
+of cutter and shank) plus `c`, and each holder section's bottom likewise by its radius plus
+`c`, since a low rapid passes beside what a rapid at `safe_z` passes over; it crosses along one axis and then the other, so each
 G0 still moves along one axis and its dog-leg box is a strip, and descends. The material is the
 setup's in-process material as a bounded heightfield, lowered by each chain as it is linked
 (`linking::minimum`), or the stock box where it cannot be modelled. Where the lift would reach
