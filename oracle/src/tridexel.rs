@@ -707,10 +707,10 @@ impl TriDexel {
         mut f: impl FnMut(usize, &Ray, [f32; 2], &[[f32; 2]]),
     ) {
         let (lo, hi) = (self.lo, self.hi);
-        let mut rays: Vec<(usize, usize, Ray)> = Vec::new();
-        self.each_ray(lo, hi, |fam, n, r| rays.push((fam, n, r)));
         let mut now: Vec<[f32; 2]> = Vec::new();
-        for (fam, n, ray) in rays {
+        // No list of the rays (review of #601, N5): each is rebuilt from its index.
+        for (fam, n) in self.ray_indices(lo, hi) {
+            let ray = self.ray_of(fam, n);
             let start = start_span(shape, lo, hi, ray.d, ray.o);
             if start[0] > start[1] {
                 continue;

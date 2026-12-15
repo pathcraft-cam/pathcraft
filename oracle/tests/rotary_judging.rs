@@ -590,3 +590,54 @@ fn a_move_the_turned_exact_check_cannot_judge_still_cuts() {
         r.metrics.removed_volume_mm3
     );
 }
+
+/// Just past the limits the rays and the turned checks hold at a turned index (review of
+/// #601's follow-up; AGENTS.md: a relaxed check ships with a test just past its limit). M6.6
+/// refused these as `unsupported_axis_mode`; M6.8 judges them, with the existing limits:
+/// - a face at A = 90 cut 0.011 mm into the part (`tol.gouge` 0.01) is `gouge`, 0.009 mm is not;
+/// - with all four faces cut, the one at A = 90 left 0.031 mm proud is `unexpected_leftover`,
+///   0.029 mm is not: the limit is `scallop_max + tol.leftover` (0.01 + 0.02), as on the
+///   heightmap path;
+/// - a descent at A = 90 that stops 0.999 mm over the stock (`rapid_standoff_mm` 1.0) is
+///   `rapid_clearance`, 1.001 mm is not.
+#[test]
+fn the_rotary_limits_hold_just_past_them() {
+    let tol = tolerances();
+    assert_eq!(
+        (tol.gouge_mm, tol.leftover_mm, tol.rapid_standoff_mm),
+        (0.01, 0.02, 1.0)
+    );
+    assert_eq!(bar().expect.scallop_max, 0.01);
+    let gouge = |z: f64| {
+        let r = verify(&text(&program(&faces(&[(90.0, z)]))), &bar());
+        r.count(code::GOUGE)
+    };
+    assert!(gouge(8.0 - 0.011) >= 1, "0.011 mm into the part");
+    assert_eq!(gouge(8.0 - 0.009), 0, "0.009 mm into the part");
+
+    let leftover = |z: f64| {
+        let r = verify(
+            &text(&program(&faces(&[
+                (0.0, 8.0),
+                (90.0, z),
+                (180.0, 8.0),
+                (270.0, 8.0),
+            ]))),
+            &bar(),
+        );
+        r.count(code::UNEXPECTED_LEFTOVER)
+    };
+    assert!(leftover(8.0 + 0.031) >= 1, "0.031 mm proud");
+    assert_eq!(leftover(8.0 + 0.029), 0, "0.029 mm proud");
+
+    let descent = |z: &str| {
+        let l = program(&[
+            "G0 A90".to_owned(),
+            "G0 X20 Y0".to_owned(),
+            format!("G0 Z{z}"),
+        ]);
+        verify(&text(&l), &bar()).count(code::RAPID_CLEARANCE)
+    };
+    assert_eq!(descent("10.999"), 1, "0.999 mm over the stock");
+    assert_eq!(descent("11.001"), 0, "1.001 mm over the stock");
+}
