@@ -869,9 +869,9 @@ impl TriDexel {
             let r = f.rmax();
             let pts = [a + u * f.z0, b + u * f.z0, a + u * f.z1, b + u * f.z1];
             let (bl, bh) = self.reach_bounded(&pts, u, r);
-            let mut rays: Vec<(usize, usize, Ray)> = Vec::new();
-            self.each_ray(bl, bh, |fam, n, ray| rays.push((fam, n, ray)));
-            for (fam, n, ray) in rays {
+            // No list of the rays (M6.7's review, N5): each is rebuilt from its index.
+            for (fam, n) in self.ray_indices(bl, bh) {
+                let ray = self.ray_of(fam, n);
                 let fam_rays = match fam {
                     0 => &self.z,
                     1 => &self.x,
@@ -944,9 +944,9 @@ impl TriDexel {
                 .flat_map(|&c| [c + u * f.z0, c + u * f.z1])
                 .collect();
             let (bl, bh) = self.reach_bounded(&pts, u, r);
-            let mut rays: Vec<(usize, usize, Ray)> = Vec::new();
-            self.each_ray(bl, bh, |fam, n, ray| rays.push((fam, n, ray)));
-            for (fam, n, ray) in rays {
+            // No list of the rays (M6.7's review, N5): each is rebuilt from its index.
+            for (fam, n) in self.ray_indices(bl, bh) {
+                let ray = self.ray_of(fam, n);
                 let fam_rays = match fam {
                     0 => &self.z,
                     1 => &self.x,
