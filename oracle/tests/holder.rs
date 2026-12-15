@@ -243,3 +243,124 @@ fn unusable_holder_data_is_refused() {
     );
     assert!(!r.pass);
 }
+
+/// A narrowing stack: radius 20 three mm above the tip, 5 at fifteen, 5 above.
+fn narrowing() -> pathcraft_tool::Tool {
+    holder_tool(3.0, 6.0, 3.0, 3.0, 40.0, 10.0)
+}
+
+fn post(
+    inp: &mut VerifyInput,
+    min: pathcraft_geom::Vec3,
+    max: pathcraft_geom::Vec3,
+    frame: FixtureFrame,
+) {
+    inp.fixtures.push(KeepOut {
+        name: "post".into(),
+        min,
+        max,
+        frame,
+    });
+}
+
+/// The deepest `fixture_contact` at `line` and the pieces it names.
+fn contact_at(r: &pathcraft_oracle::Report, line: usize) -> (f64, Vec<String>) {
+    let f: Vec<_> = r
+        .with_code(code::FIXTURE_CONTACT)
+        .filter(|f| f.line == line)
+        .collect();
+    (
+        f.iter().filter_map(|f| f.value).fold(0.0f64, f64::max),
+        f.iter().filter_map(|f| f.detail.clone()).collect(),
+    )
+}
+
+/// A long feed past a tall machine-frame post (review of #605, B1): the narrowing section
+/// reaches 3.68 mm into the post near X100, in the middle of a 200 mm move. Found on the whole
+/// move as on the move split there.
+#[test]
+fn a_long_feed_past_a_tall_post_is_found() {
+    let mut depths = Vec::new();
+    for body in [
+        vec!["G0 X-60 Y0", "G1 X140 F1000"],
+        vec!["G0 X-60 Y0", "G1 X100 F1000", "G1 X140"],
+    ] {
+        let l = program(&body);
+        let mut inp = bar(8.0, narrowing());
+        post(
+            &mut inp,
+            v(99.0, 9.5, -5000.0),
+            v(101.0, 12.0, 5000.0),
+            FixtureFrame::Machine,
+        );
+        let r = verify(&text(&l), &inp);
+        for mv in body.iter().filter(|m| m.starts_with("G1")) {
+            let (d, names) = contact_at(&r, line_of(&l, mv));
+            assert!(
+                names.iter().any(|n| n == "holder[0]"),
+                "{mv}: {:?}",
+                blocks(&r)
+            );
+            depths.push(d);
+        }
+    }
+    assert!(depths.iter().all(|d| (d - 3.68).abs() < 0.01), "{depths:?}");
+}
+
+/// A diagonal rapid on a narrowing stack (review of #605, B2): between its ends the wide
+/// section passes the height of a machine-frame post beside the path, which no edge of the
+/// box carries it to. Reported on the rapid, at least as deep as the feed along the same
+/// line finds it.
+#[test]
+fn a_diagonal_rapid_meets_a_machine_frame_post() {
+    let depth = |mv: &str| {
+        let l = program(&["G0 X-40 Y0", "G0 Z30", mv]);
+        let mut inp = bar(8.0, narrowing());
+        post(
+            &mut inp,
+            v(-2.0, 10.5, 43.0),
+            v(2.0, 12.0, 46.0),
+            FixtureFrame::Machine,
+        );
+        let r = verify(&text(&l), &inp);
+        let (d, names) = contact_at(&r, line_of(&l, mv));
+        assert!(
+            names.iter().any(|n| n == "holder[0]"),
+            "{mv}: {:?}",
+            blocks(&r)
+        );
+        d
+    };
+    let feed = depth("G1 X40 Z45 F1000");
+    let rapid = depth("G0 X40 Z45");
+    assert!((feed - 3.33).abs() < 0.01, "{feed}");
+    assert!(rapid >= feed - 1e-6, "{rapid} < {feed}");
+}
+
+/// The same on a workpiece-frame post at A0, beside the clearance cylinder (review of #605,
+/// B2): the rapid is reported, at least as deep as the feed along it.
+#[test]
+fn a_diagonal_rapid_meets_a_workpiece_frame_post() {
+    let depth = |mv: &str| {
+        let l = program(&["G0 X65 Y24", "G0 A0", "G0 Z-7.5", mv]);
+        let mut inp = bar(8.0, narrowing());
+        post(
+            &mut inp,
+            v(98.0, 8.0, 4.0),
+            v(102.0, 10.0, 5.5),
+            FixtureFrame::Workpiece,
+        );
+        let r = verify(&text(&l), &inp);
+        let (d, names) = contact_at(&r, line_of(&l, mv));
+        assert!(
+            names.iter().any(|n| n == "holder[0]"),
+            "{mv}: {:?}",
+            blocks(&r)
+        );
+        d
+    };
+    let feed = depth("G1 X135 Z7.5 F1000");
+    let rapid = depth("G0 X135 Z7.5");
+    assert!((feed - 2.10).abs() < 0.01, "{feed}");
+    assert!(rapid >= feed - 1e-6, "{rapid} < {feed}");
+}

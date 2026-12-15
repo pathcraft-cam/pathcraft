@@ -26,8 +26,10 @@
 use pathcraft_geom::Vec3;
 use pathcraft_tool::Tool;
 
-/// How far above the tip the last holder section is continued (mm): beyond any stock, part or
-/// fixture the oracle accepts (their sizes are capped far below it).
+/// How far above the tip the last holder section is continued (mm). The stock, the part and
+/// the workpiece-frame fixtures lie within the clearance cylinder, but neither its radius nor
+/// a machine-frame fixture is capped, so a solid more than this above the tip is not met by
+/// the stack (review of #605, N4: refusing such input is an owner question).
 pub(crate) const ABOVE: f64 = 1e5;
 
 /// Most steps of one golden-section search; each shrinks the bracket by 0.618, so 80 steps
@@ -105,11 +107,14 @@ impl Frustum {
         self.depth(h, rho)
     }
 
-    /// The piece shrunk by `d` (every point at least `d` inside it): the discs
-    /// `(height, radius)` whose hull it is, or `None` when nothing lies `d` inside.
+    /// The piece shrunk by `d` (every point at least `d` inside it, by [`Frustum::depth`]): the
+    /// discs `(height, radius)` whose hull it is, or `None` when nothing lies `d` inside. A
+    /// negative `d` grows it, with each edge of its section moved outward: the points whose
+    /// depth is at least `d`, still the hull of two discs. So the depth of a set into the piece
+    /// found by bisection on `d` is the concave [`Frustum::depth`] outside the piece too.
     pub fn shrunk(&self, d: f64) -> Option<[(f64, f64); 2]> {
         let (mut lo, mut hi) = (self.z0 + d, self.z1 - d);
-        if !(d >= 0.0 && lo <= hi) {
+        if !(d.is_finite() && lo <= hi) {
             return None;
         }
         let inset = d / self.cos();

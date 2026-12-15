@@ -55,6 +55,10 @@ pub struct ExactPart {
 
 const GOLDEN_STEPS: usize = 120;
 const BISECT_STEPS: usize = 80;
+
+/// Halvings per side when a swept piece's contact is located in a rapid's box: 2^-40 of the
+/// box's side, below 1e-7 mm on a 1e5 mm move. A place for the finding, not a tolerance.
+const LOCATE_STEPS: usize = 40;
 const T_ACCURACY_MM: f64 = 1e-7;
 
 impl ExactPart {
@@ -212,6 +216,63 @@ impl ExactPart {
             });
         }
         Ok(best)
+    }
+
+    /// [`ExactPart::piece_contact`] for a rapid: the tip anywhere in the parallelepiped whose
+    /// eight `corners` are given in the order of their bits (`corners[m]` with bit `k` of `m`
+    /// set lies along the `k`-th side), tool axis +Z (the caller turns the frame). Per triangle
+    /// in the swept piece's box, the depth by bisection on the shrunk piece swept over the box
+    /// ([`depth_frustum_hull`]); the place is a tip in the box where the triangle reaches that
+    /// deep. And the piece wholly inside the solid, found at `corners[0]`. The deepest reach
+    /// over the box, which an edge sweep misses on a narrowing stack or one with gaps (review of
+    /// #605, B2).
+    pub(crate) fn piece_contact_box(
+        &self,
+        piece: &Frustum,
+        corners: &[Vec3; 8],
+        tol: f64,
+    ) -> Option<ExactGouge> {
+        let r = piece.rmax();
+        let o = corners[0];
+        let e = [corners[1] - o, corners[2] - o, corners[4] - o];
+        let (mut min, mut max) = (o, o);
+        for c in corners {
+            min = Vec3::new(min.x.min(c.x), min.y.min(c.y), min.z.min(c.z));
+            max = Vec3::new(max.x.max(c.x), max.y.max(c.y), max.z.max(c.z));
+        }
+        let mut best: Option<(f64, [Vec3; 3])> = None;
+        let qmin = Vec3::new(min.x - r + tol, min.y - r + tol, min.z + piece.z0 + tol);
+        let qmax = Vec3::new(max.x + r - tol, max.y + r - tol, max.z + piece.z1 - tol);
+        if qmin.x <= qmax.x && qmin.y <= qmax.y && qmin.z <= qmax.z {
+            self.bvh.for_each_overlapping(qmin, qmax, |tri| {
+                let d = depth_frustum_hull(tri, corners, piece);
+                if d > tol && best.is_none_or(|(b, _)| d > b) {
+                    best = Some((d, *tri));
+                }
+            });
+        }
+        let mut out = best.map(|(d, tri)| ExactGouge {
+            depth: d,
+            at: locate_in_box(&tri, piece, d, o, e),
+            inside: false,
+        });
+        let mid = o + Vec3::new(
+            0.0,
+            0.0,
+            0.5 * (piece.z0 + piece.z1.min(piece.z0 + 2.0 * r)),
+        );
+        let d = self.bvh.distance(mid);
+        if d > tol && self.bvh.inside(mid) {
+            let g = ExactGouge {
+                depth: d.min(r),
+                at: o,
+                inside: true,
+            };
+            if out.is_none_or(|b| g.depth > b.depth) {
+                out = Some(g);
+            }
+        }
+        out
     }
 
     /// The opening at one XY (oracle.md §2, "Opening at one XY"): the lowest tip height at
@@ -664,58 +725,113 @@ pub fn depth_cone(tri: &[Vec3; 3], c: Vec3, shape: &CutterShape) -> f64 {
 
 /// How deep the triangle reaches into the piece with the tip at `c` (axis +Z): the largest `d`
 /// whose shrunk piece ([`Frustum::shrunk`], two discs) the triangle still meets, by bisection.
-/// Negative (a vertex's depth) when it does not meet the piece.
+/// Negative when it does not meet the piece: then the depth of the triangle's nearest point,
+/// as [`Frustum::depth`] measures it, so the value is concave in `c` inside and outside.
 pub(crate) fn depth_frustum(tri: &[Vec3; 3], c: Vec3, piece: &Frustum) -> f64 {
+    depth_frustum_hull(tri, &[c], piece)
+}
+
+/// [`depth_frustum`] with the tip anywhere in the hull of `tips` (axis +Z): the largest `d`
+/// for which the triangle meets the shrunk piece swept over the hull, the Minkowski sum of two
+/// convex sets whose support is the sum of theirs (review of #605, B2: a rapid's box).
+pub(crate) fn depth_frustum_hull(tri: &[Vec3; 3], tips: &[Vec3], piece: &Frustum) -> f64 {
     let z = Vec3::new(0.0, 0.0, 1.0);
-    let value = |y: Vec3| piece.depth_at(y, c, z);
     let centroid = (tri[0] + tri[1] + tri[2]) * (1.0 / 3.0);
-    let mut lo = value(centroid)
-        .max(value(tri[0]))
-        .max(value(tri[1]))
-        .max(value(tri[2]));
+    // Feasible: the piece grown by `-lo` with its tip at that place reaches that point.
+    let mut lo = f64::NEG_INFINITY;
+    for &c in tips {
+        for y in [centroid, tri[0], tri[1], tri[2]] {
+            lo = lo.max(piece.depth_at(y, c, z));
+        }
+    }
     let mut hi = piece.rmax().min((piece.z1 - piece.z0) / 2.0);
-    if lo >= hi {
-        return hi;
+    if !lo.is_finite() || lo >= hi {
+        return hi.min(lo);
     }
-    let feasible_at = |d: f64| -> bool {
-        piece.shrunk(d).is_some_and(|discs| {
-            let support = |v: Vec3| {
-                let h = (v.x * v.x + v.y * v.y).sqrt();
-                let (ux, uy) = if h > 0.0 {
-                    (v.x / h, v.y / h)
-                } else {
-                    (0.0, 0.0)
-                };
-                let mut best = c;
-                let mut bv = f64::NEG_INFINITY;
-                for &(zh, r) in &discs {
-                    let p = Vec3::new(c.x + r * ux, c.y + r * uy, c.z + zh);
-                    if p.dot(v) > bv {
-                        bv = p.dot(v);
-                        best = p;
-                    }
-                }
-                best
-            };
-            within_body(tri, &support, 0.0)
-        })
-    };
-    if !feasible_at(lo.max(0.0)) {
-        return lo;
-    }
-    lo = lo.max(0.0);
+    // `lo` is feasible: the piece grown by `-lo` reaches the point that set it. Bisecting from
+    // there, outside the piece too, keeps the value concave along a move (review of #605, B1):
+    // a vertex's depth alone is a lower bound that can mislead the golden section.
     for _ in 0..BISECT_STEPS {
         if hi - lo <= 1e-10 {
             break;
         }
         let mid = 0.5 * (lo + hi);
-        if feasible_at(mid) {
+        if meets_swept(tri, piece, mid, tips) {
             lo = mid;
         } else {
             hi = mid;
         }
     }
     lo
+}
+
+/// Whether the triangle meets the piece shrunk by `d` and swept over the hull of `tips` (axis
+/// +Z), by GJK on the sum of the supports (undecided counts as a meeting).
+fn meets_swept(tri: &[Vec3; 3], piece: &Frustum, d: f64, tips: &[Vec3]) -> bool {
+    piece.shrunk(d).is_some_and(|discs| {
+        let support = |v: Vec3| {
+            let h = (v.x * v.x + v.y * v.y).sqrt();
+            let (ux, uy) = if h > 0.0 {
+                (v.x / h, v.y / h)
+            } else {
+                (0.0, 0.0)
+            };
+            let mut best = Vec3::ZERO;
+            let mut bv = f64::NEG_INFINITY;
+            for &(zh, r) in &discs {
+                let p = Vec3::new(r * ux, r * uy, zh);
+                if p.dot(v) > bv {
+                    bv = p.dot(v);
+                    best = p;
+                }
+            }
+            best + poly_support(tips, v)
+        };
+        within_body(tri, &support, 0.0)
+    })
+}
+
+/// A tip in the parallelepiped `o + Σ s_k e_k` (`s_k` in `[0, 1]`) at which the triangle meets
+/// the piece shrunk by `d`, which it meets somewhere in it: each `s_k` halved
+/// [`LOCATE_STEPS`] times, keeping a half it still meets. Only where a finding is reported.
+fn locate_in_box(tri: &[Vec3; 3], piece: &Frustum, d: f64, o: Vec3, e: [Vec3; 3]) -> Vec3 {
+    let mut lo = [0.0f64; 3];
+    let mut hi = [1.0f64; 3];
+    let point = |s: [f64; 3]| o + e[0] * s[0] + e[1] * s[1] + e[2] * s[2];
+    for k in 0..3 {
+        for _ in 0..LOCATE_STEPS {
+            let (Some(&l), Some(&h)) = (lo.get(k), hi.get(k)) else {
+                break;
+            };
+            let mid = 0.5 * (l + h);
+            let mut tips = Vec::with_capacity(8);
+            for m in 0..8usize {
+                let mut s = [0.0f64; 3];
+                for (j, sj) in s.iter_mut().enumerate() {
+                    let (lj, hj) = (
+                        lo.get(j).copied().unwrap_or(0.0),
+                        hi.get(j).copied().unwrap_or(1.0),
+                    );
+                    let (lj, hj) = if j == k { (l, mid) } else { (lj, hj) };
+                    *sj = if m & (1 << j) == 0 { lj } else { hj };
+                }
+                tips.push(point(s));
+            }
+            let lower = meets_swept(tri, piece, d, &tips);
+            if let (Some(lk), Some(hk)) = (lo.get_mut(k), hi.get_mut(k)) {
+                if lower {
+                    *hk = mid;
+                } else {
+                    *lk = mid;
+                }
+            }
+        }
+    }
+    let mut s = [0.0f64; 3];
+    for (j, sj) in s.iter_mut().enumerate() {
+        *sj = 0.5 * (lo.get(j).copied().unwrap_or(0.0) + hi.get(j).copied().unwrap_or(1.0));
+    }
+    point(s)
 }
 
 /// `cos θ` and `sin θ` of the half angle whose tangent is `tan` (exact for 45°: both √½).
@@ -1077,5 +1193,100 @@ mod frustum_tests {
                 );
             }
         }
+    }
+
+    fn holder0(r0: f64, r1: f64) -> Frustum {
+        Frustum {
+            kind: Kind::Holder(0),
+            z0: 3.0,
+            z1: 15.0,
+            r0,
+            r1,
+        }
+    }
+
+    /// A contact strictly inside a long move, where the triangle misses the piece at both
+    /// golden-section probes and the vertices' depth is flat along the move (review of #605,
+    /// B1): the edge `(s, 9, s)` of the tetrahedron enters the piece (radius 10) by 1 mm with
+    /// the tip near x = 9. Found over the whole move as at the tip held there.
+    #[test]
+    fn a_narrow_contact_inside_a_long_move_is_found() {
+        let mesh = Mesh::new(
+            vec![
+                Vec3::new(-100.0, 9.0, -100.0),
+                Vec3::new(100.0, 9.0, 100.0),
+                Vec3::new(-60.0, 60.0, 0.0),
+                Vec3::new(-60.0, 60.0, 40.0),
+            ],
+            vec![[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]],
+        )
+        .expect("a tetrahedron");
+        let part = ExactPart::new(&mesh);
+        let piece = holder0(10.0, 10.0);
+        let z = pathcraft_geom::UnitVec3::Z;
+        let seg = |x0: f64, x1: f64| PoseSegment {
+            from: pathcraft_geom::Pose::new(Vec3::new(x0, 0.0, 0.0), z),
+            to: pathcraft_geom::Pose::new(Vec3::new(x1, 0.0, 0.0), z),
+        };
+        let held = part
+            .piece_contact(&piece, &seg(9.0, 9.0), 0.0)
+            .expect("+Z")
+            .expect("the tip held at x = 9 meets it");
+        assert!((held.depth - 1.0).abs() < 1e-6, "{}", held.depth);
+        let long = part
+            .piece_contact(&piece, &seg(-100.0, 100.0), 0.0)
+            .expect("+Z")
+            .expect("the long move meets it");
+        assert!((long.depth - held.depth).abs() < 1e-6, "{}", long.depth);
+    }
+
+    /// The depth over a box of tips (review of #605, B2) against the largest depth over a grid
+    /// of tips in it: never below, and within the grid's reach above, for a narrowing section
+    /// and a box that moves along the axis and across it at once.
+    #[test]
+    fn the_depth_over_a_box_bounds_a_grid_of_tips() {
+        let piece = holder0(20.0, 5.0);
+        let o = Vec3::new(-40.0, 0.0, 30.0);
+        let e = [
+            Vec3::new(80.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 15.0),
+        ];
+        let corners: [Vec3; 8] = std::array::from_fn(|m| {
+            o + e[0] * ((m & 1) as f64)
+                + e[1] * (((m >> 1) & 1) as f64)
+                + e[2] * (((m >> 2) & 1) as f64)
+        });
+        let tri = [
+            Vec3::new(-2.0, 10.5, 43.0),
+            Vec3::new(2.0, 10.5, 46.0),
+            Vec3::new(0.0, 12.0, 44.0),
+        ];
+        let hull = depth_frustum_hull(&tri, &corners, &piece);
+        let mut grid = f64::NEG_INFINITY;
+        let n = 200;
+        for i in 0..=n {
+            for k in 0..=n {
+                let c =
+                    o + e[0] * (f64::from(i) / f64::from(n)) + e[2] * (f64::from(k) / f64::from(n));
+                grid = grid.max(depth_frustum(&tri, c, &piece));
+            }
+        }
+        assert!(grid > 0.0, "the box reaches the triangle: {grid}");
+        assert!(hull >= grid - 1e-9, "{hull} < {grid}");
+        assert!(hull <= grid + 0.5, "{hull} far above {grid}");
+        // Along the box's twelve edges alone the triangle stays out of the piece.
+        let mut edges = f64::NEG_INFINITY;
+        for m in 0..8usize {
+            for bit in [1usize, 2, 4] {
+                if m & bit == 0 {
+                    let (Some(&p), Some(&q)) = (corners.get(m), corners.get(m | bit)) else {
+                        continue;
+                    };
+                    edges = edges.max(max_along(p, q, &|c| depth_frustum(&tri, c, &piece)).1);
+                }
+            }
+        }
+        assert!(edges <= 0.0, "an edge already meets it: {edges}");
     }
 }
