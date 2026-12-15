@@ -3042,12 +3042,11 @@ impl<'a> Run<'a> {
             .filter(|p| p.kind != crate::holder::Kind::Shank)
             .map(|p| p.grown(grow))
             .collect();
-        let (la, lb) = (a, b);
         let noise = self.tol.height_noise_mm;
-        let low = la.z.min(lb.z) + holders.iter().map(|p| p.z0).fold(f64::INFINITY, f64::min);
+        let low = a.z.min(b.z) + holders.iter().map(|p| p.z0).fold(f64::INFINITY, f64::min);
         if low + noise < th.stock_top
             && let Some(hm) = &self.hm
-            && let Some((d, at, i)) = hm.probe_pieces(&holders, la, lb, noise)
+            && let Some((d, at, i)) = hm.probe_pieces(&holders, a, b, noise)
         {
             let name = holders
                 .get(i)
@@ -3073,7 +3072,7 @@ impl<'a> Run<'a> {
         holder_solids(
             &holders,
             sections,
-            &HolderSweep::Move(la, lb, grow),
+            &HolderSweep::Move(a, b, grow),
             self.exact.as_ref(),
             &th.fixtures,
             &|p: Vec3| p,
