@@ -151,6 +151,14 @@ pub trait Settings {
     /// folder), in any order; `None` when there is no such folder. Every store answers for
     /// itself: there is no default, since "no folder" starts the tool libraries anew.
     fn names(&self, dir: &str) -> Result<Option<Vec<String>>, String>;
+    /// Renames the stored `from` to `to` (M2i.9: a tool library set aside). Never over a name
+    /// that is there: that is an error, as is a `from` that is not.
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), String>;
+    /// The folder the store keeps its files in, absolute, for the user to open (M2i.9: the
+    /// configuration folder); `None` when the store is no folder.
+    fn folder(&self) -> Option<String> {
+        None
+    }
 }
 
 /// What a file is, by its extension.
@@ -844,11 +852,16 @@ impl Shell {
         if let Some(read) = read {
             let path = im.path.clone();
             let opened = self.ws.job.is_some() || {
-                let p = json!({
+                let mut p = json!({
                     "machine": self.ws.new_machine,
                     "name": stem(&path),
                     "discard": im.discard,
                 });
+                // The Preferences' default tool libraries (M2i.9).
+                let libraries = self.new_job_libraries();
+                if !libraries.is_empty() {
+                    p["libraries"] = json!(libraries);
+                }
                 self.open_job_in("job.new", p)
             };
             if opened && self.add_part(&path, &read) {

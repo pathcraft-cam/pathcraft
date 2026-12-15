@@ -344,10 +344,16 @@ fn the_dialog_sets_the_new_job_defaults() {
     let mut h = shell(None, None);
     let mut s = Script::new(&mut h);
     s.click(PREFERENCES);
+    s.click(&crate::prefs::groups::group_label(
+        crate::prefs::groups::Group::NewJobs,
+    ));
     s.choose(ORIGIN, &OriginPref::TopCenter.text());
     s.type_into(&format!("{FIT_MARGIN} (mm)"), "-2");
     assert!(s.h.get_by_label(APPLY).accesskit_node().is_disabled());
     s.type_into(&format!("{FIT_MARGIN} (mm)"), "4");
+    s.click(&crate::prefs::groups::group_label(
+        crate::prefs::groups::Group::General,
+    ));
     s.click(OPEN_LAST);
     s.click(APPLY);
     let p = s.shell().prefs();
