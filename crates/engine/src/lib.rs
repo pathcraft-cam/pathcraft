@@ -22,6 +22,7 @@ pub mod cycle_time;
 pub mod edit;
 pub mod explain;
 pub mod faces;
+mod keep_outs;
 mod laser;
 pub mod libraries;
 mod load;

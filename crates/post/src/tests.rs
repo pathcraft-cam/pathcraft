@@ -557,7 +557,7 @@ fn facing_end_to_end() {
     };
     let params = pathcraft_linking::LinkParams {
         op_pointer: ctx.op_pointer.clone(),
-        setup_pointer: ctx.setup_pointer.clone(),
+        clearance_pointer: format!("{}/clearance/plane/safe_z", ctx.setup_pointer),
         safe_z: 5.0,
         feeds,
         linking: Linking::default(),

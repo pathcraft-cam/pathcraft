@@ -88,6 +88,28 @@ impl Settings for ConfigStore {
         ))
     }
 
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let (from, to) = (self.path(from)?, self.path(to)?);
+        if !Path::new(&from).is_file() {
+            return Err(format!("{from}: the file is not there"));
+        }
+        // Never over anything that is there, a dangling link or a file made since the caller
+        // picked the name included: a hard link fails when `to` exists; the old name then goes.
+        std::fs::hard_link(&from, &to).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                format!("{to}: there is a file of that name already")
+            }
+            _ => format!("{to}: {e}"),
+        })?;
+        std::fs::remove_file(&from).map_err(|e| {
+            format!("{from}: {e} (the library is also kept as {to}; remove one of them by hand)")
+        })
+    }
+
+    fn folder(&self) -> Option<String> {
+        self.dir.to_str().map(str::to_owned)
+    }
+
     /// A built-in example is there whenever its file is in the binary.
     fn exists(&self, path: &str) -> bool {
         match path.strip_prefix(pathcraft_mcp::library::BUILTIN) {
@@ -207,6 +229,57 @@ mod tests {
         assert!(s.store(&bad, b"{}").is_err());
         assert_eq!(s.names("tool-libraries"), Ok(None));
         assert!(dir.is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// M2i.9: a library set aside is renamed, never over a file that is there; the store's
+    /// folder is its directory.
+    #[test]
+    fn a_rename_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("pathcraft-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = ConfigStore::new(dir.clone());
+        assert_eq!(s.folder().as_deref(), dir.to_str());
+        s.store("tool-libraries/a.json", b"a").unwrap();
+        s.store("tool-libraries/a.json.removed", b"older").unwrap();
+        let e = s
+            .rename("tool-libraries/a.json", "tool-libraries/a.json.removed")
+            .unwrap_err();
+        assert!(e.contains("already"), "{e}");
+        assert_eq!(s.load("tool-libraries/a.json"), Ok(Some(b"a".to_vec())));
+        s.rename("tool-libraries/a.json", "tool-libraries/a.json.removed.1")
+            .unwrap();
+        assert_eq!(s.load("tool-libraries/a.json"), Ok(None));
+        assert_eq!(
+            s.load("tool-libraries/a.json.removed.1"),
+            Ok(Some(b"a".to_vec()))
+        );
+        assert_eq!(
+            s.load("tool-libraries/a.json.removed"),
+            Ok(Some(b"older".to_vec()))
+        );
+        assert!(
+            s.rename("tool-libraries/gone.json", "tool-libraries/x")
+                .is_err()
+        );
+        // A dangling link at the new name is not replaced either.
+        #[cfg(unix)]
+        {
+            let link = dir.join("tool-libraries").join("b.json.removed");
+            std::os::unix::fs::symlink(dir.join("nowhere"), &link).unwrap();
+            s.store("tool-libraries/b.json", b"b").unwrap();
+            assert!(
+                s.rename("tool-libraries/b.json", "tool-libraries/b.json.removed")
+                    .is_err()
+            );
+            assert_eq!(s.load("tool-libraries/b.json"), Ok(Some(b"b".to_vec())));
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

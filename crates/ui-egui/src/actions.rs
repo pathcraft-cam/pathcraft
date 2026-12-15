@@ -171,6 +171,8 @@ pub const ACTIONS: &[Action] = &[
     // the prompt (*Delete library tool* opens it, [`OPENERS`]); the edits applied before
     // PathCraft closes. Each checks the library before it is stored.
     act(crate::tool_library::edit::APPLY, &["tools.check"]),
+    // The Preferences' *Add library* (M2i.9): the new library's file, checked first.
+    act(crate::prefs::groups::ADD_LIBRARY, &["tools.check"]),
     act(crate::tool_library::edit::DUPLICATE, &["tools.check"]),
     act(crate::tool_library::edit::CONFIRM_DELETE, &["tools.check"]),
     act(crate::tool_library::edit::APPLY_EDITS, &["tools.check"]),
@@ -506,6 +508,12 @@ pub const LOCAL: &[&str] = &[
     crate::prefs::CLEAR_JOBS,
     crate::prefs::CHOOSE_PARTS,
     crate::prefs::CLEAR_PARTS,
+    // The Preferences in groups (M2i.9): removing a library sets its file aside, the folders
+    // show in the file manager; no command runs.
+    crate::prefs::groups::REMOVE_CONFIRM,
+    crate::prefs::groups::REMOVE_KEEP,
+    crate::prefs::groups::OPEN_LIBRARY_FOLDER,
+    crate::prefs::groups::OPEN_CONFIG_FOLDER,
     // The recovery prompt (M2i.10): *Discard* removes the autosave file, *Later* keeps it;
     // neither runs a command.
     crate::autosave::DISCARD,
@@ -558,6 +566,10 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::tool_library::edit::SHOW_NODE,
     crate::tool_library::edit::SORT_BY,
     crate::editors::MATERIAL_OF_PRESET,
+    // The Preferences in groups (M2i.9): a group's entry shows its rows; a library's *move
+    // up*, *move down* and *remove…* change the dialog's order or ask for the confirmation.
+    crate::prefs::groups::GROUP_ENTRY,
+    crate::prefs::groups::LIBRARY_BUTTON,
 ];
 
 /// What the shell reads back after an action changed what it shows: the job (`job.get`), the
