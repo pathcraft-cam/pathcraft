@@ -40,7 +40,6 @@ impl Shell {
         // it keeps its keys.
         let library = &self.library;
         let library_open = library.import.is_some()
-            || library.update.is_some()
             || library.feeds.is_some()
             || library.delete.is_some()
             || library.leaving;

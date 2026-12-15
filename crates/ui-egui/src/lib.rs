@@ -51,6 +51,7 @@ pub mod job_tree;
 mod labels;
 pub mod lay_flat;
 pub mod libraries;
+mod library_link;
 pub mod messages;
 pub mod move_turn;
 pub mod nest;
@@ -263,6 +264,9 @@ pub struct Shell {
     library: tool_library::ToolLibrary,
     /// The user's tool libraries (M2i.6, `libraries.rs`); `library` shows the first.
     libraries: Vec<libraries::LibraryView>,
+    /// A library store under way whose values the action itself puts into the job
+    /// (`library_link.rs`): the refresh that follows a library's change is left out.
+    linking: bool,
     /// The name of the library `library` shows: it stays the same one while it is there,
     /// whatever libraries are added beside it.
     library_shown: Option<String>,
@@ -357,6 +361,7 @@ impl Shell {
             msgs: messages::Messages::default(),
             library: tool_library::ToolLibrary::default(),
             libraries: Vec::new(),
+            linking: false,
             library_shown: None,
             central: egui::Rect::NOTHING,
             regions: Regions::default(),
@@ -826,7 +831,6 @@ impl Shell {
         self.delete_prompt_ui(ui.ctx());
         self.library_leave_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());
-        self.update_prompt_ui(ui.ctx());
         self.feeds_prompt_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
         self.recovery_ui(ui.ctx());

@@ -245,6 +245,8 @@ impl Shell {
             }
         }
         self.show_first();
+        // The open job's copies follow their libraries (`library_link.rs`).
+        self.refresh_from_libraries();
     }
 
     /// Notes beside the old `tools.json` that it was copied, so no later start copies it
@@ -404,6 +406,10 @@ impl Shell {
         self.show_first();
         self.msgs
             .push(Severity::Info, code::LIBRARY_SAVED, done, None, None);
+        // The open job's copies follow their library (`library_link.rs`).
+        if !self.linking {
+            self.refresh_from_libraries();
+        }
         true
     }
 
@@ -420,6 +426,13 @@ impl Shell {
             None => return false,
         };
         self.write_library(index, name, document, done)
+    }
+
+    /// The name of the library the single-library window and the Tool choice show ("My
+    /// tools" before there is one).
+    pub(crate) fn first_library_name(&self) -> String {
+        self.shown_library()
+            .map_or_else(|| LEGACY_NAME.to_owned(), |l| l.name.clone())
     }
 
     /// The library `name` as a library file's JSON with `tools` in place of its tools (what

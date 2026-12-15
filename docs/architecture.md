@@ -1868,8 +1868,8 @@ the program bar's. It has no button: what clears a state is the program bar's (*
 *Calculate setup*) or the job tree's.
 
 **The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
-work is done in the shop: the Job; Machine; Tools, each marked linked to the user's tool library,
-changed, or not in it (the library itself is no node); Parts; then each setup with its properties
+work is done in the shop: the Job; Machine; Tools, each marked with the tool library it is from, or as
+not in a library (the library itself is no node); Parts; then each setup with its properties
 (Stock, Origin, Workholding, Clearance) in one group, its operations in run order in a group of
 their own, and its Program after both, each row with its status in the Verify tab's words. The
 top-level nodes are headings; a node selected while a fold hides it unfolds the rows above it
@@ -1919,11 +1919,10 @@ operations whose lines hold its blocking findings; the setup's others read "not 
 **The inspector** (`editors.rs`, `editors/`) shows the selected element and changes it, and nothing
 else: no state of the job as a whole, of another element, or a list of what the job tree lists. Its
 actions are those that change the selected element: its form with *Apply* and *Cancel*, its modes
-(*Select geometry*), what fills its fields (the library's feeds for an operation, *Reset from
-library* for a tool), and the selected element's own entry in the user's tool
-library, which is the same tool or preset kept outside the job (*Update library tool*, *Save feeds
-to library*, after a prompt and outside the job's undo; the library as a whole is managed in its own
-window). It runs no tool of the ribbon (no Calculate, no Export), deletes nothing (the tree does)
+(*Select geometry*), what fills its fields (the library's feeds for an operation), and the selected element's own entry
+in the user's tool library, which is the same tool or preset kept outside the job (a tool from a
+library is edited into it by *Apply tool*; *Save feeds to library*, after a prompt and outside the
+job's undo; *Detach from library*; the library as a whole is managed in its own window). It runs no tool of the ribbon (no Calculate, no Export), deletes nothing (the tree does)
 and creates nothing but the new element whose editor it is. It may point to where the selected
 element is shown at length (a program's G-code and Verify tabs), running no command. A collection's
 heading (Tools, Parts, a setup's Operations) shows its name and count, since its rows are the list;
@@ -1937,8 +1936,8 @@ anchor on the same point of the stock's box (a drawing's plane on its top), one 
 *Align*, which opens the part's inspector at *Align with stock*, *Lay flat*, *Move / turn*),
 disabled with the reason without one (`arrange.rs`); they leave the anchor alone. What
 a field, a heading or a group is for is in its tooltip and description (a field's hint first in its
-label's tooltip), and only errors, warnings and states (out of date, switched off, linked or
-changed, unsaved) are lines of their own (`form.rs`, `ribbon_tests.rs`).
+label's tooltip), and only errors, warnings and states (out of date, switched off, from a
+library or not refreshed, unsaved) are lines of their own (`form.rs`, `ribbon_tests.rs`).
 
 **Editors and validation** (`editors.rs`, `editors/`, `form.rs`). An editor is a form over a value
 of the job: it knows which field is a number, a choice or a list, not what values mean. Applying
@@ -2081,10 +2080,9 @@ rewritten (`view3d/playback.rs`, `simulation.rs`). The G-code tab's current line
 **The tool library** (D58). Tools live in a persistent library in the user's configuration directory
 (`pathcraft.tools/1`, `pathcraft_job::ToolLibrary`, §3), read with caps and checked with the job
 validator's tool checks through `tools.load` and `tools.check`, the parser CLI and MCP share. A tool
-added to a job is copied into it, so a job stays complete on its own; "linked" is a status, not a
-live link (`tool_library::Link`: the same id and values, the T number aside), and a changed tool is
-updated into the library (after a prompt, outside the job's undo) or reset from it (one `job.edit`)
-by the user. The library is browsed where a tool is chosen and managed in its own window (Job
+added to a job is copied into it with the library it came from, so a job stays complete on its own
+(`tool_library::Link` is how a copy stands to the libraries; the paragraph below says what follows
+from it). The library is browsed where a tool is chosen and managed in its own window (Job
 tab, *Tool library…*), which is not modal, never as a node of the job tree, since a library gets
 long (`tool_library/link_tests.rs`). There every value of a library tool is edited and checked by
 `tools.check` before it is stored, and edits that are not applied are never dropped unseen: they
@@ -2092,13 +2090,14 @@ stay with their tool, and closing PathCraft asks about them first (`tool_library
 An operation's editor compares its feeds and speeds with its library
 tool's preset for the stock material and, where they differ, loads the preset into its fields
 (applied as any edit) or saves its values as that preset (after a prompt, outside the job's undo;
-the job does not change), the one place a single preset is saved (`editors/library_feeds.rs`).
+the refresh below then brings it to the job's copy), the one place a single preset is saved (`editors/library_feeds.rs`).
 Library files of the user's are imported with `tools.load` and merged (a clash of ids asks once per
 import) and exported with `tools.save`, which writes through the host (`tool_library.rs`). The demo
 tools of a fresh installation take their presets from cited public sources
 (`crates/job/src/demo_tools.rs`, `ATTRIBUTION.md`), never a vendor's library (rule 8), each marked
-as demo data to check against the tool maker's figures. An unreadable library is kept aside, never
-overwritten unread (`tool_library.rs`, `tool_library/tests.rs`).
+as demo data to check against the tool maker's figures. An unreadable library file is left as it is, never
+overwritten or moved unread, and a save goes to a file of its own (`libraries.rs`,
+`tool_library/tests.rs`).
 
 **The library as the one source of a job's tools** (D119, the owner, 2026-12-13; built in M2i).
 A tool is edited in its library, and a job keeps a copy of each of its tools with the library it came
@@ -2127,8 +2126,17 @@ more library. A job tool is linked to the library tool whose
 library its `library` names and whose id is its `library_id`, or its own `id` without one.
 `tools.sync` gives a linked tool the library tool's data and presets and leaves its T number, its
 id, the link and the job's `libraries` alone; it reports every changed value, and a library tool
-the job would not be valid with stays unrefreshed with a warning (`commands/libraries.rs`). This replaces the
-copies with a "linked" status and the modal window described above as M2i lands.
+the job would not be valid with stays unrefreshed with a warning (`commands/libraries.rs`). In the app the refresh is that command
+on the open job: it runs when a job is opened and when a library changes, never by itself after
+that, so a refresh the user undid stays undone until the next of the two. *Apply tool* on a tool
+from a library is all or nothing and one undo step: the job the edit would leave is validated, the
+library tool is checked and written (it keeps its own id, T number, notes and group; the tool's
+Name and T number in the job are the job's own), then the job is edited; its other copies of the
+same library tool take the values in that edit when the job is valid with them, and are named in a
+message otherwise. The library is outside the
+job's undo: Undo puts the job's copy back, which then shows as *not refreshed*
+(`library_link.rs`, `library_link/tests.rs`; the CLI's `tests/tool_libraries.rs` holds one job
+file to one program across a library's change).
 
 **Files and dialogs** (`files.rs`; the app's `dialog.rs`, `settings.rs`, `folder.rs`). Dialogs,
 drops and recent files only pick paths; opening, saving, importing and exporting stay commands. The
