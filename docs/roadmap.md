@@ -1288,7 +1288,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A keyframe's player carries the region's tiles and move log, which the oracle does not
   size: `engine::play` estimates them generously (a 64 × 64 block of cells a tile, 128 bytes
   a logged feed move). An accessor on `StockPlayer` would make the budget exact (an oracle
-  path, the owner's).
+  path, the owner's): issue #618, `StockPlayer::memory_bytes`.
 - `sim.stock` with `at_many` gives every stock its whole region. Only the oracle's snapshot
   budget bounds the response (about 0.8 GB of base64 on the M6 block), not `max_stocks`.
 - Where the thread region meets the grid, the grid's squares are left out by their centres

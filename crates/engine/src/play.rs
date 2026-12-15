@@ -26,11 +26,13 @@
 //!   keyframe) and forgets the changes on the way. So a front end can replay the last of many
 //!   calls alone and get the same result (architecture §9.1, the Commands tab).
 //! * A run that can have a thread region (M5.49, D92): a keyframe's player also carries the
-//!   region's tiles and its move log. The oracle does not size them, so they are estimated
-//!   generously ([`Play::region_cost`]) and counted in the budget; the keyframes are thinned
+//!   region's tiles and its move log. The oracle does not size them (issue #618 asks for
+//!   `StockPlayer::memory_bytes`), so they are estimated generously ([`Play::region_cost`])
+//!   and counted in the budget; the keyframes are thinned
 //!   again after each region result. The oracle is asked for the region only where it can
 //!   change: a whole result, a run of steps with a thread mill loaded, or, once there is a
-//!   region, a run whose moves reach it (any tool's moves are replayed into its tiles).
+//!   region, a run whose moves come within reach of it (any tool's moves are replayed into its
+//!   tiles; the reach is the widest of every tool's cutter, shank and holder, plus 1 mm).
 //! * A cancel (the command's token, which the oracle's player checks between the lines it
 //!   runs) returns `cancelled`. The player may then have stopped between two steps, so it goes
 //!   back to a fresh one at step 0; the keyframes, each taken at its step, stay. The next call
@@ -97,7 +99,7 @@ pub struct Play {
     /// columns (a facing over a thread caps them), so a run of steps whose moves reach the
     /// region, grown by [`Play::reach`], is asked about whatever the tool.
     extents: Vec<[f64; 4]>,
-    /// The largest radius of a tool of the input, mm (its cutting diameter's half).
+    /// How far any tool of the input reaches from its axis, mm ([`tool_reach`]).
     reach: f64,
     /// The rectangle `[x0, y0, x1, y1]` the region's columns have covered (it only grows); `None`
     /// before there is one.
@@ -183,13 +185,7 @@ impl Play {
             regions: crate::sim_region::may_have_region(&sim.input),
             mills: mill_steps(sim, t),
             extents: step_extents(t),
-            reach: sim
-                .input
-                .tools
-                .values()
-                .map(|t| t.effective_diameter() / 2.0)
-                .filter(|r| r.is_finite())
-                .fold(0.0, f64::max),
+            reach: sim.input.tools.values().map(tool_reach).fold(0.0, f64::max),
             region_box: None,
             feeds: step_feeds(t),
             region_at: None,
@@ -223,8 +219,9 @@ impl Play {
     }
 
     /// What a keyframe's player carries beside the grid, bytes, at step `k`: the region's
-    /// tiles and its move log (module docs). The oracle states neither, so this is an estimate
-    /// on the generous side: every 64 × 64 block of the region's cells a whole tile of 48-byte
+    /// tiles and its move log (module docs). The oracle states neither (an accessor is asked
+    /// for in issue #618, `StockPlayer::memory_bytes`), so this is an estimate on the generous
+    /// side: every 64 × 64 block of the region's cells a whole tile of 48-byte
     /// cells, 16 bytes an interval, 128 bytes a feed move logged.
     fn region_cost(&self, k: usize) -> usize {
         if !self.regions {
@@ -515,6 +512,23 @@ impl Play {
             let every = self.interval;
             self.keyframes.retain(|kf| kf.0 % every == 0);
         }
+    }
+}
+
+/// How far from its axis a tool can touch the stock, mm, on the generous side: the widest of
+/// its cutter, its shank and its holder sections (the oracle sweeps shank and holder too), plus
+/// 1 mm. A tool with a number that is not finite reaches everywhere.
+fn tool_reach(t: &pathcraft_tool::Tool) -> f64 {
+    let widest = t
+        .holder
+        .iter()
+        .flat_map(|h| [h.d0, h.d1])
+        .chain([t.effective_diameter(), t.shank_d])
+        .fold(0.0, f64::max);
+    if widest.is_finite() {
+        widest / 2.0 + 1.0
+    } else {
+        f64::INFINITY
     }
 }
 
