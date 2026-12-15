@@ -490,8 +490,11 @@ pub trait HeightField: StockModel {
      solids are kept per axis, at most eight. **Fixtures:** a workpiece-frame fixture turns with
      the part, so it is a box mesh judged like the part in the turned frame, the cutter up to
      its flutes and the shank's column above it without end, any overlap `fixture_contact`; a
-     rapid's piece checks it along the twelve edges of its machine box, which every order of its
-     axes runs along. A machine-frame fixture and a rotary unit's body do not turn: in machine
+     rapid's piece checks it as the table's rapid sweep does, with the tool's column over the
+     whole footprint of the box its axes span in machine coordinates, from the box's lowest tip
+     height up: the cutter's radius up to that tip's flutes, the larger of the cutter's and the
+     shank's radius above them, since the tip stands anywhere in the box (in the turned frame, the distance between the footprint and each height slice of
+     the turned fixture box). A machine-frame fixture and a rotary unit's body do not turn: in machine
      coordinates the tool stands along +Z with its tip at the joints' XYZ, which a rotation
      does not move, so the vertical-column checks of a table setup judge them exactly on the
      joints of every move, rotations included. Not judged yet on a rotary setup, each refused
@@ -514,7 +517,10 @@ pub trait HeightField: StockModel {
      material interval is a concave maximum). A rapid takes each holder piece as the cylinder
      of its larger radius over the box its axes span against the stock (it can only over-report,
      by the piece's taper) and exactly along the box's twelve edges against the part and the
-     fixtures. Every contact blocks. Severity and thresholds are the owner's decisions in M6.9
+     fixtures. The last section is continued upward (`above holder[i]`), so along the box's
+     lowest edges the holder stands at every height above them: a fixture beside the box is met
+     at the edge nearest it, and one inside the box's footprint is met by the cutter's column
+     first. Every contact blocks. Severity and thresholds are the owner's decisions in M6.9
      (`height_noise_mm` and `gouge_mm` are existing values in new uses). **Scope of
      the clearance cylinder:** for one part-side rotary joint with the tool along machine Z,
      every point of a holder piece lies further along the tool axis than the tip, so its
@@ -765,11 +771,15 @@ pub trait HeightField: StockModel {
    part is (start ∖ now ∩ part) is a gouge when its largest distance to the part's surface
    exceeds `tol.gouge` (`gouge`, detail "tri-dexel", in the final stock and so at no line; the
    exact check reports each move). Material left outside the part (now ∖ part) is leftover by
-   its largest distance to the part's surface less the allowance: D54's measure normal to the
-   surface, in three dimensions. The largest distance along a stretch is certified by
-   Piyavskii's method (the distance is 1-Lipschitz along a line), to a quarter of the
-   tolerance it is compared with, at most 4000 evaluations, the interval with the largest bound
-   split first. A search that runs out reports the largest bound still open, an upper bound,
+   its largest distance to the part's surface less the allowance (the smaller of
+   `allowance_xy` and `allowance_z`: the rays do not tell a wall from a floor; the owner's rule
+   is pending, review of #604): D54's measure normal to the
+   surface, in three dimensions. The largest distance along a stretch is decided against the
+   limit itself by Piyavskii's method (the distance is 1-Lipschitz along a line, and, per
+   triangle, convex along a segment, which bounds it by its values at the ends): the interval
+   with the largest bound is split first until every bound is at most the limit or a value past
+   it is found, at most 4000 evaluations; only a value past the limit is refined further, to a
+   quarter of the limit, for the report. A search that runs out reports the largest bound still open, an upper bound,
    never a value below the true largest distance, and the finding's `detail` says so.
    **Coverage** is measured at the
    part's surface: each stretch of the start outside the part that meets the part where a ray
@@ -778,8 +788,12 @@ pub trait HeightField: StockModel {
    the Z rays alone, as the heightmap's columns sample it), and a stretch that meets no part
    (waste stock) is judged for leftover but is no sample. A stretch belongs to the face nearest
    its end at the part (`Expectations::faces`, a face per triangle; without it the part is one
-   face): `coverage_by_face` gives each face's share, and `unexpected_leftover` is reported per
-   face with its worst point. There is no achievable surface on this path yet (open): leftover
+   face): `coverage_by_face` gives each face's share, every face listed (one no ray samples
+   with no share: its coverage is not known), and `unexpected_leftover` is reported per face
+   with its worst point; `faces` on a table setup is `unsupported`. Where a part face lies on a
+   stock face, the f32 rounding of the start can leave a stretch shorter than that rounding
+   beside the part, counted as covered: coverage there may read slightly high, but no leftover
+   is hidden (leftover is judged on the material left, not on samples). There is no achievable surface on this path yet (open): leftover
    is judged against part + allowance, so material a cutter cannot reach in an inside corner is
    reported as leftover, a warning. On a part whose stock lies above its top alone, the rays
    and the heightmap agree: both cover it or both miss it, the same exact gouges and rapid

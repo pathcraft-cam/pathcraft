@@ -20,11 +20,16 @@
 //!
 //! A stretch belongs to the part face nearest to its end at the part (its middle when it does
 //! not touch the part), from the face of each triangle (`Expectations::faces`; without it the
-//! part is one face). The largest distance along a stretch is found by Piyavskii's method: the
-//! distance to the surface is 1-Lipschitz along a line, so `(f(a) + f(b) + |b − a|)/2` bounds it
-//! on `[a, b]`, refined until the bound is within the accuracy of the best value, at most
-//! [`STEPS`] evaluations (AGENTS.md rule 3). A search that runs out reports the largest bound
-//! still open, never a value below the true largest one, and its finding says it is a bound.
+//! part is one face). The largest distance along a stretch is decided against the limit it is
+//! compared with by Piyavskii's method: the distance to the surface is 1-Lipschitz along a
+//! line, so `(f(a) + f(b) + |b − a|)/2` bounds it on `[a, b]`; and the distance to one triangle
+//! is convex along a segment, so the smallest over the triangles of its larger value at the two
+//! ends bounds it too (`Bvh::segment_bound`, exact over a triangle parallel to the segment). The
+//! interval with the largest bound is split until every bound is at most the limit (no
+//! finding) or a value past the limit is found (a finding, its value then refined to a quarter
+//! of the limit for the report), at most [`STEPS`] evaluations (AGENTS.md rule 3). A search
+//! that runs out reports the largest bound still open, never a value below the true largest
+//! one, and its finding says it is a bound.
 //!
 //! Source: S. A. Piyavskii, "An algorithm for finding the absolute extremum of a function",
 //! USSR Comput. Math. and Math. Phys. 12(4), 1972; the part's crossings and distances in
@@ -146,30 +151,37 @@ fn and(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
     out
 }
 
-/// The largest value of the 1-Lipschitz `f` on `[a, b]`, where, and whether it is a bound: to
-/// `acc`, in at most `steps` evaluations (module docs). The interval with the largest bound is
-/// split first, so the bound still open when the evaluations run out is as small as they allow;
-/// then the value is that bound, at the peak of its cone, and the flag is set: an upper bound,
-/// never a value below the true largest one.
+/// The largest value of the 1-Lipschitz `f` on `[a, b]` as it stands against `limit`, where,
+/// and whether it is a bound (module docs; review of #604, B2). `ub(l, h)` is a further upper
+/// bound of `f` over `[l, h]` (the part's [`Bvh::segment_bound`]), taken with the cone of the
+/// Lipschitz bound. The interval with the largest bound is split first, and the verdict is
+/// decided against `limit` itself, with no slack:
+/// - once every open bound is at most `limit`, the largest value is at most `limit`: the best
+///   value found is returned, not a bound;
+/// - once a value past `limit` is found, the search refines it to `acc` for the report (a
+///   value past the limit is past it, however precise), and returns it;
+/// - when the evaluations run out first, the largest bound still open, at the peak of its
+///   cone, with the flag set: an upper bound, never a value below the true largest one.
 fn max_lipschitz(
     f: &dyn Fn(f64) -> f64,
-    a: f64,
-    b: f64,
+    ub: &dyn Fn(f64, f64) -> f64,
+    (a, b): (f64, f64),
+    limit: f64,
     acc: f64,
     steps: usize,
 ) -> (f64, f64, bool) {
     let (fa, fb) = (f(a), f(b));
     let mut best = if fa >= fb { (fa, a) } else { (fb, b) };
     let mut heap = BinaryHeap::new();
-    heap.push(Open::new(a, b, fa, fb));
+    heap.push(Open::new(a, b, fa, fb, ub(a, b)));
     let mut evals = 2usize;
     while let Some(o) = heap.pop() {
-        if o.bound <= best.0 + acc {
+        if o.bound <= limit || (best.0 > limit && o.bound <= best.0 + acc) {
             break;
         }
         if evals >= steps {
             let peak = (0.5 * (o.l + o.h) + 0.5 * (o.fh - o.fl)).clamp(o.l, o.h);
-            return (o.bound, peak, true);
+            return (o.bound.max(best.0), peak, true);
         }
         let m = 0.5 * (o.l + o.h);
         let fm = f(m);
@@ -177,8 +189,8 @@ fn max_lipschitz(
         if fm > best.0 {
             best = (fm, m);
         }
-        heap.push(Open::new(o.l, m, o.fl, fm));
-        heap.push(Open::new(m, o.h, fm, o.fh));
+        heap.push(Open::new(o.l, m, o.fl, fm, ub(o.l, m)));
+        heap.push(Open::new(m, o.h, fm, o.fh, ub(m, o.h)));
     }
     (best.0, best.1, false)
 }
@@ -193,8 +205,8 @@ struct Open {
 }
 
 impl Open {
-    fn new(l: f64, h: f64, fl: f64, fh: f64) -> Self {
-        let bound = (fl + fh + (h - l)) / 2.0;
+    fn new(l: f64, h: f64, fl: f64, fh: f64, ub: f64) -> Self {
+        let bound = ((fl + fh + (h - l)) / 2.0).min(ub);
         Self {
             bound,
             l,
@@ -254,9 +266,11 @@ pub(crate) fn judge(
             .collect();
         let solid = part_along(part, fam, ray, s0, s1);
         let dist = |s: f64| part.distance(ray.at(s));
+        let seg_ub = |l: f64, h: f64| part.segment_bound(ray.at(l), ray.at(h));
         // Gouges: removed where the part is.
         for (l, h) in and(&minus(&start, &now), &solid) {
-            let (d, at, bound) = max_lipschitz(&dist, l, h, lim.gouge / 4.0, STEPS);
+            let (d, at, bound) =
+                max_lipschitz(&dist, &seg_ub, (l, h), lim.gouge, lim.gouge / 4.0, STEPS);
             if d > lim.gouge {
                 out.gouged_rays += 1;
                 if out.gouge.is_none_or(|g| d > g.0) {
@@ -279,7 +293,15 @@ pub(crate) fn judge(
             let face = face_of(ray.at(anchor));
             let mut worst: Option<(f64, f64, bool)> = None;
             for (a, b) in and(&left, &[(l, h)]) {
-                let (d, at, bound) = max_lipschitz(&dist, a, b, lim.slack / 4.0, STEPS);
+                // The slack is above the allowance: decide the distance against both.
+                let (d, at, bound) = max_lipschitz(
+                    &dist,
+                    &seg_ub,
+                    (a, b),
+                    lim.allowance + lim.slack,
+                    lim.slack / 4.0,
+                    STEPS,
+                );
                 let excess = d - lim.allowance;
                 if worst.is_none_or(|w| excess > w.0) {
                     worst = Some((excess, at, bound));
@@ -332,7 +354,7 @@ mod tests {
     fn the_largest_distance_is_found_to_the_accuracy() {
         // A tent: 1-Lipschitz, its top 3 at s = 4 on [0, 10].
         let f = |s: f64| 3.0 - (s - 4.0).abs();
-        let (v, at, bound) = max_lipschitz(&f, 0.0, 10.0, 1e-4, STEPS);
+        let (v, at, bound) = max_lipschitz(&f, &cone, (0.0, 10.0), 1.0, 1e-4, STEPS);
         assert!(
             (v - 3.0).abs() < 1e-4 && (at - 4.0).abs() < 1e-3 && !bound,
             "{v} {at} {bound}"
@@ -347,7 +369,7 @@ mod tests {
         let f = |s: f64| 5e-4 - (s.rem_euclid(1e-3) - 5e-4).abs();
         let truth = 5e-4;
         for steps in [3, 10, 50, STEPS] {
-            let (v, _, bound) = max_lipschitz(&f, 0.0, 10.0, 1e-9, steps);
+            let (v, _, bound) = max_lipschitz(&f, &cone, (0.0, 10.0), 0.0, 1e-9, steps);
             assert!(
                 v >= truth,
                 "steps {steps}: {v} below the true largest value {truth}"
@@ -358,7 +380,106 @@ mod tests {
             );
         }
         // With an accuracy the cap allows, the same search certifies its value.
-        let (v, _, bound) = max_lipschitz(&f, 0.0, 10.0, 1e-2, STEPS);
+        let (v, _, bound) = max_lipschitz(&f, &cone, (0.0, 10.0), 0.0, 1e-2, STEPS);
         assert!(!bound && (v - truth).abs() <= 1e-2, "{v} {bound}");
+    }
+
+    /// No further bound: the Lipschitz cone alone.
+    fn cone(_: f64, _: f64) -> f64 {
+        f64::INFINITY
+    }
+
+    /// The verdict is decided against the limit itself (review of #604, B2): a largest value
+    /// inside the stretch just past the limit is past it, and one just under it is not. Before,
+    /// the search stopped a quarter of the limit short and returned its best value, so 0.011
+    /// against 0.01 read 0.0100. The gouge limit (0.01) and the leftover's (0.03) both.
+    #[test]
+    fn the_verdict_is_decided_against_the_limit() {
+        for limit in [0.01, 0.03] {
+            let tent = |top: f64| move |s: f64| top - (s - 4.3).abs();
+            let past = tent(limit + 0.001);
+            let (v, _, bound) = max_lipschitz(&past, &cone, (0.0, 10.0), limit, limit / 4.0, STEPS);
+            assert!(v > limit && !bound, "{limit}: {v} {bound}");
+            let under = tent(limit - 0.001);
+            let (v, _, bound) =
+                max_lipschitz(&under, &cone, (0.0, 10.0), limit, limit / 4.0, STEPS);
+            assert!(v <= limit && !bound, "{limit}: {v} {bound}");
+        }
+    }
+
+    /// A flat stretch just under the limit: the cone alone cannot bring its bound down to the
+    /// limit within the cap over 40 mm, so it reports a flagged bound (an over-report, never an
+    /// under-report). The segment bound of a face parallel to the ray is exact, and decides it
+    /// at once.
+    #[test]
+    fn a_flat_stretch_just_under_the_limit_is_decided_by_the_segment_bound() {
+        let flat = |_: f64| 0.009;
+        let (v, _, bound) = max_lipschitz(&flat, &cone, (0.0, 40.0), 0.01, 0.0025, STEPS);
+        assert!(bound && v > 0.01, "{v} {bound}");
+        let exact = |_: f64, _: f64| 0.009;
+        let (v, _, bound) = max_lipschitz(&flat, &exact, (0.0, 40.0), 0.01, 0.0025, STEPS);
+        assert!(!bound && v == 0.009, "{v} {bound}");
+    }
+
+    /// `Bvh::segment_bound` bounds the distance over the segment: on a box's surface, every
+    /// sampled point of random segments inside and outside the box is no farther than the
+    /// bound; over one triangle of a face, on a segment parallel to it at 0.009 mm, the bound
+    /// is 0.009.
+    #[test]
+    fn the_segment_bound_holds_the_distance_over_the_segment() {
+        let v = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        let mesh = pathcraft_mesh::Mesh::new(
+            vec![
+                v(0.0, 0.0, 0.0),
+                v(10.0, 0.0, 0.0),
+                v(10.0, 10.0, 0.0),
+                v(0.0, 10.0, 0.0),
+                v(0.0, 0.0, 10.0),
+                v(10.0, 0.0, 10.0),
+                v(10.0, 10.0, 10.0),
+                v(0.0, 10.0, 10.0),
+            ],
+            vec![
+                [0, 2, 1],
+                [0, 3, 2],
+                [4, 5, 6],
+                [4, 6, 7],
+                [0, 1, 5],
+                [0, 5, 4],
+                [1, 2, 6],
+                [1, 6, 5],
+                [2, 3, 7],
+                [2, 7, 6],
+                [3, 0, 4],
+                [3, 4, 7],
+            ],
+        )
+        .expect("a mesh");
+        let bvh = Bvh::new(&mesh);
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut rnd = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) as f64 / (1u64 << 53) as f64 * 16.0 - 3.0
+        };
+        for _ in 0..300 {
+            let (a, b) = (v(rnd(), rnd(), rnd()), v(rnd(), rnd(), rnd()));
+            let ub = bvh.segment_bound(a, b);
+            for k in 0..=200 {
+                let p = a + (b - a) * (k as f64 / 200.0);
+                assert!(bvh.distance(p) <= ub + 1e-12, "{a:?} {b:?}");
+            }
+        }
+        // Within one triangle of the top face, the bound is exact.
+        let along = bvh.segment_bound(v(5.0, 1.0, 9.991), v(9.0, 5.0, 9.991));
+        assert!((along - 0.009).abs() < 1e-12, "{along}");
+        // Across the face's diagonal no one triangle holds both ends, but the search splits
+        // the segment until each piece lies over one, and decides 0.009 against 0.01.
+        let (a, b) = (v(1.0, 5.0, 9.991), v(9.0, 5.0, 9.991));
+        let dist = |s: f64| bvh.distance(a + (b - a) * s);
+        let ub = |l: f64, h: f64| bvh.segment_bound(a + (b - a) * l, a + (b - a) * h);
+        let (d, _, bound) = max_lipschitz(&dist, &ub, (0.0, 1.0), 0.01, 0.0025, STEPS);
+        assert!(!bound && (d - 0.009).abs() < 1e-12, "{d} {bound}");
     }
 }

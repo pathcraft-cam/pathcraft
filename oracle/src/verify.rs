@@ -1199,7 +1199,9 @@ pub(crate) struct LaserRun {
 impl<'a> Run<'a> {
     /// `checks: false` builds a run for stock snapshots only ([`stock_snapshots`],
     /// [`crate::StockPlayer`]): it skips the closed-mesh check, the exact part, the rapid checks
-    /// and the per-feed fixture and exact checks, none of which changes the stock.
+    /// and the per-feed fixture and exact checks, none of which changes the stock. Under the
+    /// clearance cylinder such a run has no stock model at all (a rotary setup is judged on the
+    /// tri-dexel, which a snapshot run does not build here), so its snapshots are `None`.
     pub(crate) fn new(
         input: InputRef<'a>,
         tol: &Tolerances,
@@ -1343,6 +1345,16 @@ impl<'a> Run<'a> {
                 ),
             );
             ok = false;
+        }
+        // Per-face coverage is judged on a rotary setup's rays only; on a table it would be
+        // checked and then ignored (review of #604): refused, never dropped.
+        if e.faces.is_some() && matches!(e.clearance, Clearance::Plane { .. }) {
+            col.push(Finding::new(
+                code::UNSUPPORTED,
+                Severity::Block,
+                "faces (`expect.faces`) are judged on a rotary setup only: a table setup's \
+                 coverage is not reported per face",
+            ));
         }
         if let Some(ids) = &e.faces
             && ids.len() != input.part.triangle_count()
@@ -3225,7 +3237,15 @@ impl<'a> Run<'a> {
                 (&cutter, seg(-grow), "cutter"),
                 (&shank, seg(fl - grow), "shank"),
             ] {
-                if let Ok(Some(g)) = solid.gouge(shape, &s, 0.0) {
+                let hit = match solid.gouge(shape, &s, 0.0) {
+                    Ok(h) => h,
+                    // Not reached: the turned frame holds the tool along +Z. Never dropped.
+                    Err(u) => {
+                        out.push(Finding::new(u.code, Severity::Block, u.message));
+                        continue;
+                    }
+                };
+                if let Some(g) = hit {
                     let at = t.turn.back(g.at);
                     let name = self.input.fixtures.get(*i).map_or("", |f| f.name.as_str());
                     out.push(
@@ -3412,7 +3432,10 @@ impl<'a> Run<'a> {
     /// The holder pieces (M6.9) of a rapid on a rotary setup: against the stock over the box
     /// its machine axes span (`corners`; [`TriDexel::probe_pieces_box`], conservative by the
     /// pieces' taper), and against the part and the workpiece-frame fixtures exactly along the
-    /// box's twelve `edges`, as M6.8 sweeps the shank's column. Thresholds and
+    /// box's twelve `edges`. The last section is continued upward (`Kind::Above`), so along
+    /// the lowest edges the holder stands at every height above them: a fixture beside the box
+    /// is met at its nearest edge, one inside the footprint by the cutter's column (M6.8's
+    /// `workpiece_fixture_column`) first. Thresholds and
     /// severity as [`Run::holder_rotary`].
     fn holder_rapid(
         &mut self,
@@ -3472,13 +3495,80 @@ impl<'a> Run<'a> {
         out.extend(kept);
     }
 
+    /// A rapid's workpiece-frame fixtures on a rotary setup (review of #604, B1): in the frame
+    /// where the tool axis is +Z, the tool's column over the whole footprint of the box the
+    /// rapid spans in machine coordinates, from the box's lowest tip height up (the table's rapid
+    /// sweep), against each fixture box turned there (`fixture::column_over_polytope`).
+    fn workpiece_fixture_column(
+        &mut self,
+        tool: &ToolModel,
+        u: pathcraft_geom::UnitVec3,
+        corners: &[Vec3],
+        out: &mut Vec<Finding>,
+    ) {
+        let boxes = self.workpiece_fixtures();
+        if boxes.is_empty() {
+            return;
+        }
+        let Some(rot) = &mut self.rotary else { return };
+        let t = match rot.turned.get(u) {
+            Ok(t) => t,
+            Err(m) => {
+                out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
+                return;
+            }
+        };
+        let foot: Vec<Vec3> = corners.iter().map(|&c| t.turn.apply(c)).collect();
+        let Some(low) = foot.iter().copied().min_by(|p, q| p.z.total_cmp(&q.z)) else {
+            return;
+        };
+        let column = (
+            tool.shape.radius(),
+            tool.shape.flute_length(),
+            tool.shape.shank_radius(),
+        );
+        for (i, min, max) in boxes {
+            let body: Vec<Vec3> = (0..8usize)
+                .map(|m| {
+                    t.turn.apply(Vec3::new(
+                        if m & 1 == 0 { min.x } else { max.x },
+                        if m & 2 == 0 { min.y } else { max.y },
+                        if m & 4 == 0 { min.z } else { max.z },
+                    ))
+                })
+                .collect();
+            if let Some(depth) = crate::fixture::column_over_polytope(&foot, low.z, column, &body) {
+                let at = t.turn.back(low);
+                let name = self.input.fixtures.get(i).map_or("", |f| f.name.as_str());
+                out.push(
+                    Finding::new(
+                        code::FIXTURE_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "rapid move (swept conservatively over the box its axes span): the tool reaches {depth} mm into fixture {i} ({name}) across its axis"
+                        ),
+                    )
+                    .point(at.x, at.y, at.z)
+                    .value(depth)
+                    .limit(0.0),
+                );
+            }
+        }
+    }
+
     /// A rapid's piece on a rotary setup at a fixed tool axis (M6.8, D68): the workpiece-frame
-    /// fixtures over the twelve edges of the box the move spans in machine coordinates (every
-    /// order of its axes runs along them), the stock over that box (`rapid_contact_frame`), and a
-    /// descent along the tool axis held to the standoff, measured along the axis.
+    /// fixtures against the tool's column over the box the move spans in machine coordinates
+    /// ([`Run::workpiece_fixture_column`]), the stock over that box (`rapid_contact_frame`), and
+    /// a descent along the tool axis held to the standoff, measured along the axis.
     fn rapid_rotary(&mut self, tool: &ToolModel, s: &PoseSegment, out: &mut Vec<Finding>) -> bool {
         if s.from.axis != s.to.axis {
-            return false;
+            // Not reached: a rotating rapid's pieces each hold one axis. Never a silent pass.
+            out.push(Finding::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                Severity::Block,
+                "a rapid piece whose tool axis turns: judged from M7.6",
+            ));
+            return true;
         }
         let u = s.from.axis;
         let ua = u.get();
@@ -3498,7 +3588,7 @@ impl<'a> Run<'a> {
                 return true;
             }
         };
-        // The box's corners and its twelve edges.
+        // The box's corners.
         let c = [
             (b - a).dot(frame[0]),
             (b - a).dot(frame[1]),
@@ -3522,11 +3612,11 @@ impl<'a> Run<'a> {
                     .map(move |bit| (corner(m), corner(m | bit)))
             })
             .collect();
-        for &(p, q) in &edges {
-            self.workpiece_fixture_contact(tool, u, p, q, 0.0, "rapid", out);
-        }
+        // Workpiece-frame fixtures turn with the part: the tool's column over the whole box,
+        // from its lowest tip height up, as on a table (review of #604, B1).
+        let corners: Vec<Vec3> = (0..8usize).map(corner).collect();
+        self.workpiece_fixture_column(tool, u, &corners, out);
         if self.checks {
-            let corners: Vec<Vec3> = (0..8).map(corner).collect();
             self.holder_rapid(tool, u, &corners, &edges, out);
         }
         let noise = self.tol.height_noise_mm;
@@ -4071,7 +4161,11 @@ impl<'a> Run<'a> {
         let lim = crate::ray_judge::Limits {
             gouge: self.tol.gouge_mm,
             slack: e.scallop_max + self.tol.leftover_mm,
-            allowance: e.allowance_xy.max(e.allowance_z),
+            // The smaller of the two: the distance is taken in three dimensions, so the rays
+            // cannot tell a wall from a floor, and the larger would hide a floor's leftover under
+            // a wall's allowance. Until the owner decides (review of #604, B3), this can only
+            // over-report.
+            allowance: e.allowance_xy.min(e.allowance_z),
         };
         let j = crate::ray_judge::judge(&rot.tdx, &self.input.stock, ex.bvh(), faces.as_ref(), lim);
         if let Some((d, p)) = j.gouge {
@@ -4089,9 +4183,14 @@ impl<'a> Run<'a> {
                 .value(d)
                 .limit(self.tol.gouge_mm)
                 .detail(if j.gouge_bound {
-                    "tri-dexel, upper bound: the search ran out of evaluations"
+                    "tri-dexel, upper bound: the search ran out of evaluations".to_owned()
                 } else {
-                    "tri-dexel"
+                    // The search refines a value past the limit to a quarter of it: the true
+                    // depth is up to that much deeper (re-review of #604).
+                    format!(
+                        "tri-dexel, a lower bound: the true depth is at most {} mm deeper",
+                        self.tol.gouge_mm / 4.0
+                    )
                 }),
             );
         }
@@ -4104,11 +4203,8 @@ impl<'a> Run<'a> {
             if faces.is_some() {
                 met.coverage_by_face.push(crate::report::FaceCoverage {
                     face,
-                    coverage_pct: if t.samples > 0 {
-                        100.0 * t.covered as f64 / t.samples as f64
-                    } else {
-                        100.0
-                    },
+                    coverage_pct: (t.samples > 0)
+                        .then(|| 100.0 * t.covered as f64 / t.samples as f64),
                     samples: t.samples,
                 });
             }
@@ -4124,7 +4220,7 @@ impl<'a> Run<'a> {
                         code::UNEXPECTED_LEFTOVER,
                         Severity::Warn,
                         format!(
-                            "unexpected leftover{on}: {} of {} stretches along the rays, up to {excess} mm above the target",
+                            "unexpected leftover{on}: {} stretches along the rays, up to {excess} mm above the target ({} surface samples)",
                             t.leftover, t.samples
                         ),
                     )
@@ -4136,10 +4232,28 @@ impl<'a> Run<'a> {
                             t.leftover
                         )
                     } else {
-                        format!("rays={}", t.leftover)
+                        format!(
+                            "rays={}, a lower bound: the true excess is at most {} mm larger",
+                            t.leftover,
+                            lim.slack / 4.0
+                        )
                     }),
                 );
             }
+        }
+        // Every face of the part is listed; one no ray sampled has no coverage (review of #604).
+        if let Some(ids) = e.faces.as_deref() {
+            let listed: std::collections::BTreeSet<u32> =
+                met.coverage_by_face.iter().map(|f| f.face).collect();
+            let all: std::collections::BTreeSet<u32> = ids.iter().copied().collect();
+            for face in all.difference(&listed) {
+                met.coverage_by_face.push(crate::report::FaceCoverage {
+                    face: *face,
+                    coverage_pct: None,
+                    samples: 0,
+                });
+            }
+            met.coverage_by_face.sort_by_key(|f| f.face);
         }
         met.coverage_pct = if samples > 0 {
             100.0 * covered as f64 / samples as f64

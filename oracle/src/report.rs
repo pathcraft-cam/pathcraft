@@ -250,7 +250,10 @@ pub struct Metrics {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FaceCoverage {
     pub face: u32,
-    pub coverage_pct: f64,
+    /// `None` for a face no ray sampled (review of #604): it is listed, but its coverage is
+    /// not known, and a per-face floor must not read it as covered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage_pct: Option<f64>,
     /// The stretches of the start outside the part that belong to the face.
     pub samples: u64,
 }
