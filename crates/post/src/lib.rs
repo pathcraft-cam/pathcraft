@@ -14,7 +14,9 @@
 //! it is such a rapid, else a rapid to the XY the program believes the tool is at, written
 //! before the move. No descent and no cut comes before it. Every `G0` is then checked as it is
 //! written (`rapid_to`): one that would change XY and Z on one line, or change XY below the
-//! clearance height, is an `invalid_ir` error and writes nothing.
+//! clearance height, is an `invalid_ir` error and writes nothing. A setup under the keep-down
+//! policy (`retract: minimum`, D121) may change XY below the clearance height (`PostInput::
+//! keep_down`); linking keeps those rapids clear, and the oracle judges them.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -116,6 +118,11 @@ pub struct PostInput<'a> {
     pub job_name: &'a str,
     /// Tool names by T number, for the header comment.
     pub tool_names: &'a BTreeMap<u32, String>,
+    /// Whether the setup's rapids are judged under the keep-down policy (it uses `retract:
+    /// minimum`, M2h.16, D121): a `G0` may then move in XY below the clearance height, which
+    /// linking keeps clear of the material and fixtures; it still never moves in XY and along
+    /// Z on one line.
+    pub keep_down: bool,
 }
 
 /// One output file: with split-file tool changes, one per tool change, in the order to run
@@ -653,6 +660,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
         dec,
         feed_dec,
         safe_z: input.safe_z,
+        keep_down: input.keep_down,
     };
 
     let mut files = Vec::new();
@@ -898,8 +906,11 @@ struct MoveCtx<'a> {
     k: f64,
     dec: usize,
     feed_dec: usize,
-    /// The clearance height (workpiece frame, mm): no rapid changes XY below it.
+    /// The clearance height (workpiece frame, mm): no rapid changes XY below it, unless
+    /// `keep_down`.
     safe_z: f64,
+    /// The keep-down policy: XY rapids below `safe_z` are linking's to keep clear.
+    keep_down: bool,
 }
 
 impl MoveCtx<'_> {
@@ -1109,7 +1120,9 @@ fn rapid_to(
              only in XY at the clearance height",
         ));
     }
-    if moves_xy {
+    // A file's first XY move stays at the clearance height under any policy: where the
+    // machine stands before it is unknown.
+    if moves_xy && (!c.keep_down || force_xy) {
         let grid = |v: f64| rounded(v * c.k, c.dec);
         match (grid(low_z), grid(c.safe_z)) {
             (Some(low), Some(safe)) if low >= safe => {}

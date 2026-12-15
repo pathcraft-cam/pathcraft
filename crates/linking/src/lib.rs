@@ -434,7 +434,6 @@ fn link_with(
         let mut lifted = false;
         if !down
             && minimum
-            && i > 0
             && at.z < safe
             && let Some((k, _)) = keep.as_ref()
         {
@@ -589,8 +588,12 @@ fn link_with(
             linked_in = true;
             continue;
         }
-        // `retract: minimum`: the lift to the next chain decides how high (not after the last).
-        if minimum && keep.is_some() && i + 1 < chains.len() {
+        // `retract: minimum`: the lift to the next chain decides how high (after the last, the
+        // next operation's first lift, where it holds the tool down).
+        if minimum
+            && let Some((k, _)) = keep.as_ref()
+            && (i + 1 < chains.len() || k.hold_end)
+        {
             continue;
         }
         // Full retract: straight up to safe_z.

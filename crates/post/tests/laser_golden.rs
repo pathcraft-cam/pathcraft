@@ -228,6 +228,7 @@ fn grbl_laser_goldens_match() {
             wcs: WcsRegister::G54,
             job_name: name,
             tool_names: &BTreeMap::new(),
+            keep_down: false,
         })
         .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(files.len(), 1, "{name}");

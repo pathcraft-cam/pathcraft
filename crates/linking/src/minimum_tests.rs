@@ -104,6 +104,7 @@ fn rapids(cuts: Vec<Arc<Cut>>, fixtures: Vec<KeepDownFixture>) -> KeepDownRapids
         setup_pointer: "/setups/0".into(),
         cancel: Cancel::never(),
         stopped: None,
+        hold_end: false,
     }
 }
 
@@ -615,4 +616,47 @@ fn minimum_without_a_material_retracts_fully_and_says_so() {
         "{r:?}"
     );
     assert!(info(&linked).contains("retracts fully between every pair"));
+}
+
+/// An operation that holds the tool down for the next one (`hold_end`, both `minimum` with one
+/// tool) ends low over its last cut; the next, linked from there, lifts to its first cut as
+/// between two of its own, without a retract to safe_z.
+#[test]
+fn the_next_operation_lifts_from_where_the_last_one_held_the_tool() {
+    let first = vec![chain(vec![v(20.0, 50.0, -5.0), v(30.0, 50.0, -5.0)], 0.0)];
+    let second = vec![chain(vec![v(70.0, 50.0, -5.0), v(80.0, 50.0, -5.0)], 0.0)];
+    let t = flat(6.0);
+    let mut k = rapids(vec![], vec![]);
+    k.hold_end = true;
+    let a = link_keep_down(
+        &toolpath(first),
+        &params(Retract::Minimum, 5.0),
+        start(5.0),
+        &mut k,
+        &t,
+    )
+    .unwrap();
+    assert_eq!(a.end.p, v(30.0, 50.0, -5.0));
+    k.hold_end = false;
+    let b = link_keep_down(
+        &toolpath(second),
+        &params(Retract::Minimum, 5.0),
+        a.end,
+        &mut k,
+        &t,
+    )
+    .unwrap();
+    let h = 0.0 + C + MARGIN + TOL;
+    let r = rapid_moves(&b.items, a.end.p);
+    assert_eq!(
+        r.first(),
+        Some(&(v(30.0, 50.0, -5.0), v(30.0, 50.0, h))),
+        "{r:?}"
+    );
+    assert!(r.contains(&(v(30.0, 50.0, h), v(70.0, 50.0, h))), "{r:?}");
+    assert_eq!(b.end.p, v(80.0, 50.0, 5.0));
+    assert_eq!(
+        info(&b),
+        "minimum: the tool lifts below safe_z between 1 of 1 pairs of cuts"
+    );
 }

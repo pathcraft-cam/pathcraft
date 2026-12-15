@@ -78,6 +78,10 @@ pub struct KeepDownRapids {
     /// Why the material stopped following the cuts, if it did (the first reason): it then
     /// holds more material than is left, never less.
     pub stopped: Option<String>,
+    /// Whether the operation being linked keeps the tool down after its last chain: the next
+    /// operation also uses `retract: minimum` with the same tool, and its first lift starts
+    /// there. Set by the caller per operation.
+    pub hold_end: bool,
 }
 
 /// What a keep-down rapid must clear.

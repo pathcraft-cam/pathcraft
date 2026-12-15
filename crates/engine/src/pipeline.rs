@@ -345,6 +345,18 @@ pub(crate) fn generate(
     let mut keys: Vec<plan_cache::Key> = Vec::new();
     // A laser setup's operations are planned, linked and armed by `laser` (one head per setup).
     let laser = crate::laser::is_laser_setup(setup);
+    // A setup that uses `retract: minimum` is linked with its keep-down rapids (M2h.16, D121).
+    let mut keep_down = if !laser && !rotary && crate::keep_down::uses_minimum(setup) {
+        Some(crate::keep_down::rapids(
+            loaded,
+            setup_index,
+            &first,
+            &ctx.cancel,
+            &mut diagnostics,
+        )?)
+    } else {
+        None
+    };
     if laser {
         let l = crate::laser::blocks(
             ctx,
@@ -548,7 +560,14 @@ pub(crate) fn generate(
             ramp_limit: c.tool.ramp_limit(),
             tool_radius: c.tool.effective_diameter() / 2.0,
         };
-        let mut linked = pathcraft_linking::link(&plan.toolpath, &params, at).map_err(fail)?;
+        let mut linked = match keep_down.as_mut() {
+            Some(k) => {
+                k.hold_end = crate::keep_down::holds_end(setup, j);
+                pathcraft_linking::link_keep_down(&plan.toolpath, &params, at, k, &c.tool)
+            }
+            None => pathcraft_linking::link(&plan.toolpath, &params, at),
+        }
+        .map_err(fail)?;
         ctx.checkpoint()?;
         for d in &linked.diagnostics {
             let severity = match d.severity {
@@ -974,6 +993,7 @@ pub(crate) fn post_mapped(
         wcs: setup.wcs.register,
         job_name: &loaded.job.meta.name,
         tool_names: &tool_names,
+        keep_down: !crate::laser::is_laser_setup(setup) && crate::keep_down::uses_minimum(setup),
     })
     .map_err(|e| {
         let mut err = CommandError::new(e.code, e.to_string());
@@ -1633,7 +1653,15 @@ fn verify_input_part(
                 .filter_map(|o| job.tool(&o.tool).map(|t| declared_scallop(o, &t.tool)))
                 .fold(tolerances.scallop_max_default_mm, f64::max),
             clearance: pathcraft_oracle::Clearance::Plane { z: context.safe_z },
-            rapid_policy: pathcraft_oracle::RapidPolicy::Retract,
+            // A setup that uses `retract: minimum` is judged under the keep-down policy with the
+            // owner's clearance (M2h.16, D121); every other under the strict one.
+            rapid_policy: if !laser && crate::keep_down::uses_minimum(s) {
+                pathcraft_oracle::RapidPolicy::KeepDown {
+                    clearance: tolerances.rapid_keep_down_min_mm,
+                }
+            } else {
+                pathcraft_oracle::RapidPolicy::Retract
+            },
             ignore_regions: if laser {
                 Vec::new()
             } else {
