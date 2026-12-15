@@ -148,6 +148,9 @@ impl Frustum {
                 r0,
                 r1,
             },
+            // Unreachable for a valid piece and a finite g > 0: both grown radii are at least
+            // the piece's, since √(1+k²) ≥ |k| (review of #605's arc fix, N2). Not a fallback
+            // that is safe for any other input.
             None => *self,
         }
     }

@@ -425,3 +425,42 @@ fn an_arc_meets_what_a_line_through_its_apex_meets() {
         assert!(arc >= line - 1e-6, "{what}: arc {arc} < line {line}");
     }
 }
+
+/// The same through the workpiece-frame path (review of #605's arc fix, N1): at A0 a post
+/// lies 0.005 mm into `holder[0]`'s top face, with the narrower section above leaving a gap
+/// over it. The line finds 0.005; the arc at least as much, at its own line (the rapids around
+/// it meet the post too).
+#[test]
+fn an_arc_meets_a_workpiece_frame_post_as_a_line_does() {
+    let mut top = holder_tool(3.0, 6.0, 3.0, 3.0, 40.0, 40.0);
+    top.holder.push(pathcraft_tool::HolderSection {
+        z0: 15.0,
+        z1: 27.0,
+        d0: 10.0,
+        d1: 10.0,
+    });
+    top.gauge_length = 70.0;
+    let depth = |body: &[&str]| {
+        let mv = body.last().copied().unwrap_or_default();
+        let l = program(body);
+        let mut inp = bar(8.0, top.clone());
+        post(
+            &mut inp,
+            v(99.0, 16.0, 3.0 - 0.005),
+            v(101.0, 18.0, 4.0),
+            FixtureFrame::Workpiece,
+        );
+        let r = verify(&text(&l), &inp);
+        let (d, names) = contact_at(&r, line_of(&l, mv));
+        assert!(
+            names.iter().any(|n| n == "holder[0]"),
+            "{mv}: {:?}",
+            blocks(&r)
+        );
+        d
+    };
+    let line = depth(&["G0 X90 Y10", "G0 A0", "G0 Z-12", "G1 X110 Y10 F1000"]);
+    assert!((line - 0.005).abs() < 1e-4, "line {line}");
+    let arc = depth(&["G0 X90 Y0", "G0 A0", "G0 Z-12", "G2 X110 Y0 I10 J0 F1000"]);
+    assert!(arc >= line - 1e-6, "arc {arc} < line {line}");
+}
