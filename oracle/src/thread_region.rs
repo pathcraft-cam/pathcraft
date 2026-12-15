@@ -2773,7 +2773,7 @@ mod tests {
         "-2.0])}, neck_gouges: {}, shank_gouges: {}, spindle_off: {}, ramps: {}, ",
         "leftover: Some((6.425, [6.575, 9.625, -5.0])), ",
         "leftover_area_mm2: 36.37500000000316, removed_mm3: 6.665139352048203, ",
-        "sweep_error_mm: 0.0, unsupported: None, exact_gouges: {}, exact_continued: {}, ",
-        "exact_evals: 0 }",
+        "sweep_error_mm: 0.0, unsupported: None, unsupported_tag: None, exact_gouges: {}, ",
+        "exact_continued: {}, exact_evals: 0 }",
     );
 }
