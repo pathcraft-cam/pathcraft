@@ -3121,8 +3121,9 @@ impl<'a> Run<'a> {
     }
 
     /// The holder pieces (M6.9) against the machine-frame fixtures: the tool is +Z in machine
-    /// coordinates, its tip the joints' XYZ (lowered by `grow` for a feed, the pieces grown by
-    /// it); a feed sweeps the segment, a rapid the whole box its axes span (review of #605, B2).
+    /// coordinates, its tip the joints' XYZ, the pieces grown by `grow` for a feed
+    /// ([`crate::holder::Frustum::grown`]); a feed sweeps the segment, a rapid the whole box its
+    /// axes span (review of #605, B2).
     /// Exact, 0 mm.
     fn machine_fixtures_holder(
         &self,
@@ -3150,8 +3151,7 @@ impl<'a> Run<'a> {
             .get(&tool.number)
             .map_or(0, |t| t.holder.len());
         let grow = if feed { grow } else { 0.0 };
-        let down = Vec3::new(0.0, 0.0, grow);
-        let (a, b) = (ja.xyz - down, jb.xyz - down);
+        let (a, b) = (ja.xyz, jb.xyz);
         let corners: [Vec3; 8] = std::array::from_fn(|m| {
             Vec3::new(
                 if m & 1 == 0 { a.x } else { b.x },
@@ -3168,11 +3168,7 @@ impl<'a> Run<'a> {
             .iter()
             .filter(|p| p.kind != crate::holder::Kind::Shank)
         {
-            let p = crate::holder::Frustum {
-                r0: p.r0 + grow,
-                r1: p.r1 + grow,
-                ..*p
-            };
+            let p = p.grown(grow);
             let name = p.kind.name(sections);
             for (i, solid) in rot.checks.iter().flat_map(|c| &c.machine_solids) {
                 let worst = if feed {
@@ -3314,23 +3310,16 @@ impl<'a> Run<'a> {
             .tools
             .get(&tool.number)
             .map_or(0, |t| t.holder.len());
-        let pieces: Vec<crate::holder::Frustum> = pieces
-            .iter()
-            .map(|p| crate::holder::Frustum {
-                r0: p.r0 + grow,
-                r1: p.r1 + grow,
-                ..*p
-            })
-            .collect();
+        // Grown, not lowered: a section has a finite top (review of #608, B1).
+        let pieces: Vec<crate::holder::Frustum> = pieces.iter().map(|p| p.grown(grow)).collect();
         let ua = u.get();
-        let (la, lb) = (a - ua * grow, b - ua * grow);
         let noise = self.tol.height_noise_mm;
         let holders: Vec<crate::holder::Frustum> = pieces
             .iter()
             .copied()
             .filter(|p| p.kind != crate::holder::Kind::Shank)
             .collect();
-        if let Some((d, at, i)) = rot.tdx.probe_pieces(&holders, ua, la, lb, noise) {
+        if let Some((d, at, i)) = rot.tdx.probe_pieces(&holders, ua, a, b, noise) {
             let name = holders
                 .get(i)
                 .map_or(String::new(), |p| p.kind.name(sections));
@@ -3371,15 +3360,7 @@ impl<'a> Run<'a> {
         let Some(pieces) = rot.checks.as_ref().and_then(|c| c.pieces.get(&tool.number)) else {
             return;
         };
-        let pieces: Vec<crate::holder::Frustum> = pieces
-            .iter()
-            .map(|p| crate::holder::Frustum {
-                r0: p.r0 + grow,
-                r1: p.r1 + grow,
-                ..*p
-            })
-            .collect();
-        let ua = u.get();
+        let pieces: Vec<crate::holder::Frustum> = pieces.iter().map(|p| p.grown(grow)).collect();
         let gouge_tol = self.tol.gouge_mm;
         let fixture_names: Vec<&str> = self
             .input
@@ -3398,12 +3379,10 @@ impl<'a> Run<'a> {
             }
         };
         let z = pathcraft_geom::UnitVec3::Z;
-        // In the turned frame: the lowered move, or the box's corners (a rigid turn keeps
-        // their order along the sides).
+        // In the turned frame: the move, or the box's corners (a rigid turn keeps their order
+        // along the sides).
         let turned = match sweep {
-            HolderSweep::Move(a, b, g) => {
-                HolderSweep::Move(t.turn.apply(a - ua * g), t.turn.apply(b - ua * g), g)
-            }
+            HolderSweep::Move(a, b, g) => HolderSweep::Move(t.turn.apply(a), t.turn.apply(b), g),
             HolderSweep::Box(c) => HolderSweep::Box(c.map(|p| t.turn.apply(p))),
         };
         let contact = |solid: &ExactPart,
@@ -3436,7 +3415,7 @@ impl<'a> Run<'a> {
             if let Some(ex) = &t.part
                 && let Some(g) = found(contact(ex, p, gouge_tol))
             {
-                let at = t.turn.back(g.at) + ua * grow;
+                let at = t.turn.back(g.at);
                 let (code, text) = if p.kind == crate::holder::Kind::Shank {
                     (code::GOUGE, "the shank reaches")
                 } else {
@@ -3460,7 +3439,7 @@ impl<'a> Run<'a> {
             }
             for (i, solid) in &t.fixtures {
                 if let Some(g) = found(contact(solid, p, 0.0)) {
-                    let at = t.turn.back(g.at) + ua * grow;
+                    let at = t.turn.back(g.at);
                     let fname = fixture_names.get(*i).copied().unwrap_or("");
                     out.push(
                         Finding::new(
@@ -5109,7 +5088,8 @@ enum CylinderRapid {
 /// How a holder piece moves in [`Run::holder_exact`] (M6.9).
 #[derive(Debug, Clone, Copy)]
 enum HolderSweep {
-    /// Along a move from the first tip to the second, lowered and grown by the third value.
+    /// Along a move from the first tip to the second, each piece grown by the third value
+    /// ([`crate::holder::Frustum::grown`]).
     Move(Vec3, Vec3, f64),
     /// Anywhere in a rapid's box: its eight corners in the order of their bits.
     Box([Vec3; 8]),

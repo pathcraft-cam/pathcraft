@@ -364,3 +364,64 @@ fn a_diagonal_rapid_meets_a_workpiece_frame_post() {
     assert!((feed - 2.10).abs() < 0.01, "{feed}");
     assert!(rapid >= feed - 1e-6, "{rapid} < {feed}");
 }
+
+/// An arc's chord tolerance grows each piece instead of lowering it (review of #608, B1). At
+/// the apex of `G2` about the origin (machine (0, 40, 30), A90), two machine-frame posts:
+/// - one whose underside lies 0.005 mm into `holder[0]`'s top face, with the narrower section
+///   above leaving a gap over it;
+/// - one 0.05 mm across the axis inside a steep flank (slope −7.5) 9 mm above the tip.
+///
+/// A straight feed through the apex finds each; the arc must too, at least as deep. Lowering
+/// the tip by the chord tolerance (0.0125 mm at this cell) lost both.
+#[test]
+fn an_arc_meets_what_a_line_through_its_apex_meets() {
+    let mut top = holder_tool(3.0, 6.0, 3.0, 3.0, 40.0, 40.0);
+    top.holder.push(pathcraft_tool::HolderSection {
+        z0: 15.0,
+        z1: 27.0,
+        d0: 10.0,
+        d1: 10.0,
+    });
+    top.gauge_length = 70.0;
+    let steep = holder_tool(3.0, 6.0, 3.0, 3.0, 200.0, 20.0);
+    // The top face at Z 45 (tip at Z 30); the flank at Z 39, radius 55.
+    let flank_r = 100.0 - 7.5 * 6.0;
+    let scenes = [
+        (
+            "top face",
+            top,
+            v(-3.0, 49.0, 44.995),
+            v(3.0, 55.0, 50.0),
+            0.005,
+        ),
+        (
+            "steep flank",
+            steep,
+            v(-1.0, 40.0 + flank_r - 0.05, 39.0),
+            v(1.0, 40.0 + flank_r + 1.0, 50.0),
+            0.05 / (1.0f64 + 7.5 * 7.5).sqrt(),
+        ),
+    ];
+    for (what, tool, min, max, line_depth) in scenes {
+        let depth = |body: &[&str], mv: &str| {
+            let l = program(body);
+            let mut inp = bar(8.0, tool.clone());
+            post(&mut inp, min, max, FixtureFrame::Machine);
+            let r = verify(&text(&l), &inp);
+            let (d, names) = contact_at(&r, line_of(&l, mv));
+            assert!(
+                names.iter().any(|n| n == "holder[0]"),
+                "{what}, {mv}: {:?}",
+                blocks(&r)
+            );
+            d
+        };
+        let line = depth(&["G0 X-40 Y40", "G1 X40 F1000"], "G1 X40 F1000");
+        assert!((line - line_depth).abs() < 1e-4, "{what}: line {line}");
+        let arc = depth(
+            &["G0 X-40 Y0", "G2 X40 Y0 I40 J0 F1000"],
+            "G2 X40 Y0 I40 J0 F1000",
+        );
+        assert!(arc >= line - 1e-6, "{what}: arc {arc} < line {line}");
+    }
+}
