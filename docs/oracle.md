@@ -698,10 +698,12 @@ pub trait HeightField: StockModel {
    exceeds `tol.gouge` (`gouge`, detail "tri-dexel", in the final stock and so at no line; the
    exact check reports each move). Material left outside the part (now ∖ part) is leftover by
    its largest distance to the part's surface less the allowance: D54's measure normal to the
-   surface, in three dimensions. The largest distance along a stretch is certified by
-   Piyavskii's method (the distance is 1-Lipschitz along a line), to a quarter of the
-   tolerance it is compared with, at most 4000 evaluations, the interval with the largest bound
-   split first. A search that runs out reports the largest bound still open, an upper bound,
+   surface, in three dimensions. The largest distance along a stretch is decided against the
+   limit itself by Piyavskii's method (the distance is 1-Lipschitz along a line, and, per
+   triangle, convex along a segment, which bounds it by its values at the ends): the interval
+   with the largest bound is split first until every bound is at most the limit or a value past
+   it is found, at most 4000 evaluations; only a value past the limit is refined further, to a
+   quarter of the limit, for the report. A search that runs out reports the largest bound still open, an upper bound,
    never a value below the true largest distance, and the finding's `detail` says so.
    **Coverage** is measured at the
    part's surface: each stretch of the start outside the part that meets the part where a ray

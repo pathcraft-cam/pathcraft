@@ -244,6 +244,35 @@ impl Bvh {
         best2.sqrt()
     }
 
+    /// An upper bound of the distance to the surface over the segment `a b`: the smallest, over
+    /// the triangles, of the larger of its distances from `a` and from `b`. The distance to one
+    /// triangle is convex along a segment, so its largest value there is at an end; the distance
+    /// to the surface is the smallest of them, so its largest value over the segment is at most
+    /// this. Over one triangle parallel to the segment it is exact (review of #604, B2); a search
+    /// that splits the segment reaches that on every face.
+    pub fn segment_bound(&self, a: Vec3, b: Vec3) -> f64 {
+        let mut best2 = f64::INFINITY;
+        let mut stack = vec![0usize];
+        while let Some(i) = stack.pop() {
+            let Some(n) = self.nodes.get(i) else { continue };
+            // Every triangle in the box is at least this far from one of the ends.
+            if box_dist2(n.min, n.max, a).max(box_dist2(n.min, n.max, b)) >= best2 {
+                continue;
+            }
+            if n.count > 0 {
+                for t in self.leaf(n) {
+                    let (qa, qb) = (closest_on_triangle(a, t), closest_on_triangle(b, t));
+                    let d2 = (qa - a).dot(qa - a).max((qb - b).dot(qb - b));
+                    best2 = best2.min(d2);
+                }
+            } else {
+                stack.push(n.first as usize + 1);
+                stack.push(n.first as usize);
+            }
+        }
+        best2.sqrt()
+    }
+
     /// Whether the ray from `o` along `d` crosses an odd number of triangles.
     fn parity(&self, o: Vec3, d: Vec3) -> bool {
         let mut odd = false;
