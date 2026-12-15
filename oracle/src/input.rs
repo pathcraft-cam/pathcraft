@@ -103,11 +103,19 @@ pub struct Expectations {
 pub enum Clearance {
     /// `z ≥ z` in the WCS.
     Plane { z: f64 },
-    /// `r ≥ radius` around a line (rotary work, M6): unsupported in M0.
+    /// `r ≥ radius` around a line (rotary work, M6): the line of the chain's one part-side
+    /// rotary joint (architecture §12.1).
     Cylinder {
         point: Vec3,
         axis: UnitVec3,
         radius: f64,
+        /// The caller's statement that the rotary unit's body (D44: its housing and tailstock)
+        /// is among the machine-frame `fixtures`, or that the unit has none. A fail-closed
+        /// guard: the oracle cannot check the statement, only refuse without it. Without it the
+        /// oracle cannot tell a unit without a body from one whose body did not reach it, so it
+        /// verifies no rotary setup (`unsupported_axis_mode`). The engine proves the statement
+        /// with an end-to-end test in the package that first builds `Clearance::Cylinder`.
+        unit_body_in_fixtures: bool,
     },
 }
 

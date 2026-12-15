@@ -2091,7 +2091,23 @@ undo step that leaves the job changed until it is saved; nothing changes a job's
 the job's alone. A library missing on another computer leaves the job on its copies, with a notice.
 The CLI and MCP plan from the job file alone and refresh only through `tools.sync`. The libraries are
 files in the configuration directory's `tool-libraries/`, beside the other settings; a job lists the
-libraries it uses, and a new job starts with the Preferences' default ones. This replaces the
+libraries it uses, and a new job starts with the Preferences' default ones. A library goes by its
+`name` (a file without one by its file name without `.json`), which is unique among the libraries
+loaded: of two files with one name the first by file name is used, and a notice names both; a file
+that is no valid library is a notice and is left as it is. One implementation decides this for
+every front end (`pathcraft_engine::libraries`; the front end hands in the files' bytes, so the
+engine reads no directory), and `tools.list` shows the result. Names are compared as written
+(`Shop` and `shop` are two libraries) and carry no outer white space. The `tools.json` of
+installations older than the folder is copied into it once by the desktop app, as "My tools" unless
+it has a name, to a file and under a name no library there has, with a notice, and is never written
+or removed. That the copy was made is a note beside it (`tools.json.copied`), not the folder's
+existence: while the old file is there without the note, every start of the app makes the copy or
+says why it could not, and the CLI and MCP, which write nothing there, read it where it is as one
+more library. A job tool is linked to the library tool whose
+library its `library` names and whose id is its `library_id`, or its own `id` without one.
+`tools.sync` gives a linked tool the library tool's data and presets and leaves its T number, its
+id, the link and the job's `libraries` alone; it reports every changed value, and a library tool
+the job would not be valid with stays unrefreshed with a warning (`commands/libraries.rs`). This replaces the
 copies with a "linked" status and the modal window described above as M2i lands.
 
 **Files and dialogs** (`files.rs`; the app's `dialog.rs`, `settings.rs`, `folder.rs`). Dialogs,
@@ -2101,7 +2117,7 @@ loaded at run time, `zenity` as fallback), elsewhere the system dialog. rfd's GT
 used: GTK is LGPL and links a C library at build time, which the Linux build needs nowhere else
 (§13). rfd reports failures only to `log`, so the app reads its log while a dialog is open to tell a
 failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`, else the platform's
-configuration directory; `recent.json` (`pathcraft.recent/1`), `tools.json`, `ui.json` and
+configuration directory; `recent.json` (`pathcraft.recent/1`), the tool libraries of `tool-libraries/`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
 job and of new operations, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
 start-up notice, never a panic. **A preference never changes a program** (D120, the owner, 2026-12-13): it

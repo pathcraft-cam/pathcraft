@@ -2,6 +2,7 @@
 
 pub mod edit;
 pub mod job;
+pub mod libraries;
 pub mod machine;
 pub mod meta;
 pub mod nest;
@@ -41,6 +42,8 @@ pub fn register(r: &mut Registry) {
     r.add::<tools::Load>();
     r.add::<tools::Check>();
     r.add::<tools::Save>();
+    r.add::<libraries::List>();
+    r.add::<libraries::Sync>();
     r.add::<part::Import>();
     r.add::<part::Transform>();
     r.add::<part::Pose>();

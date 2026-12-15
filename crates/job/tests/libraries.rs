@@ -187,6 +187,8 @@ fn bad_names() -> Vec<(Value, &'static str)> {
     vec![
         (json!(""), "an empty"),
         (json!("   "), "an empty"),
+        (json!(" Shop"), "start or end with a space"),
+        (json!("Shop "), "start or end with a space"),
         (json!("x".repeat(MAX_NAME_CHARS + 1)), "characters"),
         (json!("two\nlines"), "control character"),
     ]
@@ -301,11 +303,11 @@ fn a_library_id_round_trips_and_needs_a_library() {
     let errs = Job::from_json(&v.to_string(), &machines()).unwrap_err();
     assert!(errs[0].message.contains("`library`"), "{}", errs[0].message);
 
-    // A bad id, as every other name.
-    for (bad, says) in bad_names() {
+    // It is an id, under the rules of every id.
+    for bad in ["", "   ", "two words", "fl\u{e4}ch", &"x".repeat(65)] {
         let mut v = job();
         v["tools"][1]["library"] = json!("Shop");
-        v["tools"][1]["library_id"] = bad.clone();
+        v["tools"][1]["library_id"] = json!(bad);
         let errs = Job::from_json(&v.to_string(), &machines()).unwrap_err();
         let got: Vec<_> = errs
             .iter()
@@ -316,6 +318,27 @@ fn a_library_id_round_trips_and_needs_a_library() {
             vec![(code::INVALID_VALUE, "/tools/1/library_id".to_owned())],
             "{bad}"
         );
-        assert!(errs[0].message.contains(says), "{}", errs[0].message);
+        assert!(
+            errs[0].message.contains("is not an id"),
+            "{}",
+            errs[0].message
+        );
     }
+
+    // The tool's own id says nothing: the field is left out for it.
+    let mut v = job();
+    let own = v["tools"][1]["id"].clone();
+    v["tools"][1]["library"] = json!("Shop");
+    v["tools"][1]["library_id"] = own;
+    let errs = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(
+        (errs[0].code, errs[0].location.to_string()),
+        (code::INVALID_VALUE, "/tools/1/library_id".to_owned())
+    );
+    assert!(
+        errs[0].message.contains("leave the field out"),
+        "{}",
+        errs[0].message
+    );
 }
