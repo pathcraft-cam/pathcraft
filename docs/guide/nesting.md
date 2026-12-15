@@ -1,6 +1,6 @@
 # Nesting
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 Nesting packs copies of a setup's parts onto its stock: several parts, several copies of
 each, on one sheet. PathCraft places the copies, stores each copy's place in the job, and the

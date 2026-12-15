@@ -1,6 +1,6 @@
 # From a part to a verified program
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 A program comes from a **job**: the machine, the tools, the parts, and one or more **setups**.
 A setup is one clamping of the stock, with the stock's size, the program's zero (the origin you
@@ -39,12 +39,16 @@ selected. The examples are read-only: *Save as…* keeps a copy of your own.
    the stock as a *Size* with the part's place in it, or press *Fit to part* to take the
    part's box plus the *Fit margin* on every side, and choose the *Material*. Under *Origin*, click the corner of the stock where you will touch off, or
    the middle of its top. Confirm with *Add the properties*.
-4. **Tool.** On the ribbon's *Job* tab, press *Add tool*. Enter the cutter and its lengths, or
-   take one with *From your tool library…*, and confirm with *Add the tool*. A fresh
-   installation's library holds demo tools; their feeds are starting values to check against
-   your tool maker's figures.
+4. **Tool.** On the ribbon's *Job* tab, press *Add tool*. Enter the cutter and its lengths and
+   confirm with *Add the tool*, or press *From your tool library…*, which opens your tool
+   library, and copy one into the job with *Add to job*. A tool taken from a library stays
+   linked to it: the job keeps its own copy, a change you apply to it in the job also changes
+   the library's tool, and *Detach from library* in the tool's inspector makes it the job's
+   alone. A fresh installation's library holds demo tools; their feeds are starting values to
+   check against your tool maker's figures.
 5. **Operation.** On the *Toolpaths* tab, *Add 2D* and *Add 3D* list the operations. For the
-   example choose *Add pocket*, pick the tool, set the depth and the feeds, and confirm with
+   example choose *Add pocket*, pick the tool, set the depth, check the feeds (they start from the tool's preset for the
+   stock's material, where it has one), and confirm with
    *Add the operation*. The [2.5D](2d.md) and [3D](3d.md) pages say what each operation does.
 6. **Calculate.** Press *Calculate all* in the program bar under the 3D view (*Calculate setup*
    calculates the selected setup alone once a job has two). This generates the toolpaths,

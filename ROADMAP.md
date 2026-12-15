@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI.
 Next: **alpha** at the end of M1 ([stages](docs/roadmap.md#stages)).
@@ -19,8 +19,8 @@ agent-hours and so far run 5–8× high (D39). What each package changed is in i
 
 | Number | Value |
 |---|---|
-| Corpus | **36 parts pass** the oracle on their machine's dialect, and their 70 runs on the other dialects of the build (2 laser runs skipped: those dialects write no laser work): 0 gouges, 0 rapid or limit errors. Coverage is 100 % on 32 parts (the tabs of 15-plate-two-tools excused, D47) and the laser coverage 100 % on 35-laser-tag; 25-adaptive-sharp covers 99.87 %, 20-freeform (Z-level roughing at an allowance) 55.9 % and 21-nest-sheet 17.3 %, each at or above its floor. Measured by `cargo xtask verify-corpus`, never estimated |
-| STEP corpus | **32 of 33** NIST files import (floor 32); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
+| Corpus | **37 parts pass** the oracle on their machine's dialect, and their 70 runs on the other dialects of the build (4 laser runs skipped: those dialects write no laser work): 0 gouges, 0 rapid or limit errors. Coverage is 100 % on 32 parts (the tabs of 15-plate-two-tools excused, D47) and the laser coverage 100 % on 35-laser-tag and 37-laser-dome; 25-adaptive-sharp covers 99.87 %, 20-freeform (Z-level roughing at an allowance) 55.9 % and 21-nest-sheet 17.3 %, each at or above its floor. Measured by `cargo xtask verify-corpus`, never estimated |
+| STEP corpus | **33 of 34** files import (the 33 NIST files and the owner's Advent wreath body; floor 33); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
 | Owner questions open | **0** |
 
 ## Milestones
@@ -100,19 +100,14 @@ Agent time is not what limits progress; these items are (D39). In order:
 9. M4: review its work packages (docs/roadmap.md), and the logs of two machines' measured run
    times for the cycle-time criterion (M4.13).
 10. M5: review its work packages (docs/roadmap.md), then:
-    - the values of M5.48 (the tri-dexel stock's playback, D92, assigned to the oracle-only
-      session), decided in its pull request, and whether the oracle gains the `drill` cutter
-      kind's sweep (docs/roadmap.md, "Open");
+    - whether the oracle gains the `drill` cutter kind's sweep (docs/roadmap.md, "Open");
     - how GRBL 1.1 is signed off without hardware (docs/roadmap.md, "Open"); FluidNC, v1.0's
       conditional controller (D88), is accepted on your ESP32 without a machine (M5.25, M5.26);
     - which further machines you want in the machine library (M5.27); it may name real
       products, as the Makera Z1 and Z1 Pro (D100);
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and
       where the docs site is hosted while the repository is private (M5.33).
-11. M2h: review its work packages (docs/roadmap.md), and assign the oracle-only session (D33)
-    for M2h.13 (the reference for a waterline on selected faces) and M2h.15 (the keep-down rapid
-    policy), whose tolerance values are yours.
-12. Open pull requests waiting for review or merge.
+11. Open pull requests waiting for review or merge.
 
 ## Code structure
 

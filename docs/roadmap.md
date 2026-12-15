@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md); `cargo xtask roadmap`
 prints each milestone's progress.
@@ -442,8 +442,7 @@ Exit criteria:
 
 ## M2h — UI review 5 (≈ 82 h)
 
-Blocked by: — (packages: M2h.13 and M2h.15 wait for the oracle-only session the owner assigns
-and for its tolerance values; M2h.12 and M2h.16 come after them)
+Blocked by: —
 
 Goal: the owner's review of 2026-12-11, taken before the open M5 packages.
 
@@ -638,9 +637,8 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 344 h)
 
-Blocked by: — (packages: M5.48, assigned to the oracle-only session, waits only for its
-values, decided in its pull request; M5.25 for the owner's acceptance run of
-FluidNC (D88); M5.29's macOS package for the owner's licence review of the
+Blocked by: — (packages: M5.26's FluidNC column for the owner's acceptance run on the ESP32
+(D88); M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware and Makera columns of M5.21 and M5.26 for M1.18
 and M1.20)
 
@@ -1215,7 +1213,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   every level, so the bit cuts the whole wedge along the walls; pockets that step in with
   the wall's slope are not built. Every offset curve is entered by a plunge to its level.
 - V-carving in the app: while its contours are chosen in the 3D view, no cut region is shown
-  (`op.region` covers profile, pocket, adaptive clearing and drilling; the banner says so). The
+  (`op.region` covers profile, pocket, adaptive clearing, drilling and thread milling; the banner
+  says so). The
   carving's editor opens the floor's two pockets with the job's largest and smallest flat end
   mills; it does not ask which end mill reaches which corner.
   
@@ -1505,10 +1504,9 @@ code, not measured. The oracle's paths were not reviewed (D33).
 
 Seen and left out of the five:
 
-- `engine::pipeline::generate` is one function of about 230 lines that keys and looks up the
+- `engine::pipeline::generate` is one function of about 470 lines that keys and looks up the
   plan cache, builds each operation's context, links, limits feeds and assembles the IR, with
-  `AxisMode::Fixed` and `SpindleDir::Cw` written into it. It is split when M6 changes it (the
-  axis mode per block), not before.
+  the axis mode per block and `SpindleDir::Cw` written into it; it is not split.
 - `ui-egui`'s `form.rs` (about 2 700 lines) holds the field model, the form's state, the JSON
   patch and merge code and the drawing of every field kind in one file.
 - `impl Shell` is spread over 31 files that share 35 fields; changes 3 and 5 shrink what each of
