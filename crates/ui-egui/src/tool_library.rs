@@ -284,6 +284,8 @@ pub struct ToolLibrary {
 /// An operation's feeds as *Save to library* saves them (M2d.9), waiting on the prompt.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingFeeds {
+    /// The library the tool is in; `None` for the library the window shows.
+    pub library: Option<String>,
     /// The library tool.
     pub tool: String,
     /// The preset: `{ material, rpm, cut, plunge, step_down, step_over }`.
@@ -500,9 +502,13 @@ pub fn entry_for_job(job: &Value, library: &str, tool: &Value) -> Value {
     let mut physical = tool["tool"].clone();
     let number = job_number(physical["number"].as_u64(), &numbers);
     physical["number"] = json!(number);
-    let mut entry = json!({ "id": id, "tool": physical, "library": library });
-    if id != own {
-        entry["library_id"] = json!(own);
+    let mut entry = json!({ "id": id, "tool": physical });
+    // A tool that names no library gives a copy of the job's own.
+    if !library.is_empty() {
+        entry["library"] = json!(library);
+        if id != own {
+            entry["library_id"] = json!(own);
+        }
     }
     if let Some(p) = tool["presets"].as_array().filter(|p| !p.is_empty()) {
         entry["presets"] = Value::Array(p.clone());
@@ -655,15 +661,42 @@ impl Shell {
         self.begin(scope());
         let id = &pending.tool;
         let what = crate::editors::material_text(&pending.preset["material"]);
-        match with_library_preset(&self.library.tools, id, &pending.preset) {
+        // The tool's own library (M2i.8); a preset that names none goes to the one the window
+        // shows. A named library that is gone gets nothing written anywhere else.
+        let (library, tools) = match &pending.library {
+            Some(name) => match self.library(name) {
+                Some(l) => (Some(name.clone()), l.tools.clone()),
+                None => {
+                    self.msgs.push(
+                        Severity::Error,
+                        code::LIBRARY_NOT_SAVED,
+                        format!(
+                            "the feeds were not saved: the tool library {name} is not there \
+                             any more"
+                        ),
+                        None,
+                        None,
+                    );
+                    return;
+                }
+            },
+            None => (None, self.library.tools.clone()),
+        };
+        match with_library_preset(&tools, id, &pending.preset) {
             None => self.nothing_to_save(format!(
                 "the library holds tool {id}'s preset for {what} as it is"
             )),
             Some(tools) => {
-                self.store_library(
-                    tools,
-                    format!("the feeds saved as library tool {id}'s preset for {what}"),
-                );
+                let done = match &library {
+                    Some(name) => format!(
+                        "the feeds saved as tool {id}'s preset for {what} in the library {name}"
+                    ),
+                    None => format!("the feeds saved as library tool {id}'s preset for {what}"),
+                };
+                match library {
+                    Some(name) => self.store_library_tools(&name, tools, done),
+                    None => self.store_library(tools, done),
+                };
             }
         }
     }
@@ -682,7 +715,10 @@ impl Shell {
     /// first library, showing its first tool.
     pub(crate) fn open_library_window(&mut self) {
         if self.library.window.is_none() {
-            let first = self.libraries().first();
+            // The library shown so far, else the first.
+            let first = self
+                .library(&self.first_library_name())
+                .or_else(|| self.libraries().first());
             let shown = first
                 .and_then(|l| l.tools.first())
                 .and_then(|t| t["id"].as_str())
@@ -695,6 +731,38 @@ impl Shell {
             });
         }
         self.repaint = true;
+    }
+
+    /// A library's row of the job tree, clicked (M2i.8): the window, at that library's node,
+    /// with its first tool shown. A library that is not on this computer has no window to
+    /// open: a message says so, and nothing else changes.
+    pub(crate) fn open_library_at(&mut self, library: &str) {
+        let Some(first) = self.library(library).map(|l| {
+            l.tools
+                .first()
+                .and_then(|t| t["id"].as_str())
+                .map(str::to_owned)
+        }) else {
+            self.begin(scope());
+            self.msgs.push(
+                Severity::Info,
+                code::NOTHING_CHANGED,
+                format!(
+                    "The tool library {library} is not on this computer, so there is nothing \
+                     to open: the job plans from its own copies of the tools from it. Put the \
+                     library's file into the tool-libraries folder to use it here"
+                ),
+                None,
+                None,
+            );
+            return;
+        };
+        self.open_library_window();
+        if let Some(w) = self.library.window.as_mut() {
+            w.node = window::Node::library(library);
+            w.shown = first;
+        }
+        self.show_library(library);
     }
 
     /// *Close tool library* or the window's own close button. Edits that are not applied stay

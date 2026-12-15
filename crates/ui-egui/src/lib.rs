@@ -264,6 +264,9 @@ pub struct Shell {
     library: tool_library::ToolLibrary,
     /// The user's tool libraries (M2i.6, `libraries.rs`); `library` shows the first.
     libraries: Vec<libraries::LibraryView>,
+    /// The tools an operation's Tool choice offers (`library_link.rs`), worked out when the
+    /// libraries or the job change, not every frame.
+    offered: std::sync::Arc<Vec<serde_json::Value>>,
     /// A library store under way whose values the action itself puts into the job
     /// (`library_link.rs`): the refresh that follows a library's change is left out.
     linking: bool,
@@ -362,6 +365,7 @@ impl Shell {
             library: tool_library::ToolLibrary::default(),
             libraries: Vec::new(),
             linking: false,
+            offered: std::sync::Arc::default(),
             library_shown: None,
             central: egui::Rect::NOTHING,
             regions: Regions::default(),

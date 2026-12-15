@@ -791,10 +791,11 @@ pub trait HeightField: StockModel {
    part is (start ∖ now ∩ part) is a gouge when its largest distance to the part's surface
    exceeds `tol.gouge` (`gouge`, detail "tri-dexel", in the final stock and so at no line; the
    exact check reports each move). Material left outside the part (now ∖ part) is leftover by
-   its largest distance to the part's surface less the allowance (the smaller of
-   `allowance_xy` and `allowance_z`: the rays do not tell a wall from a floor; the owner's rule
-   is pending, review of #604): D54's measure normal to the
-   surface, in three dimensions. The largest distance along a stretch is decided against the
+   its largest distance to the part's surface less the allowance, which is the smaller of
+   `allowance_xy` and `allowance_z` (D122). The rays measure a 3-D distance to the surface and
+   cannot tell a wall from a floor, and the smaller allowance can only over-report leftover,
+   a warning, never pass excess stock. This is D54's measure normal to the surface, in three
+   dimensions. The largest distance along a stretch is decided against the
    limit itself by Piyavskii's method (the distance is 1-Lipschitz along a line, and, per
    triangle, convex along a segment, which bounds it by its values at the ends): the interval
    with the largest bound is split first until every bound is at most the limit or a value past
