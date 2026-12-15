@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -57,7 +57,8 @@ behind it.
   itself: that depends on a setting the text does not show [J]. `M5` disarms. A laser file has
   no spindle start, coolant (air assist is not modelled), T or M6 words. Spindle files carry no
   `$32` note yet ([roadmap](roadmap.md), "Open").
-- **Program.** M0 (optional pause), and M30 at the end (also M2).
+- **Program.** M30 at the end. M0 (a pause) and M2 are in the subset and no post writes them: a
+  program pause in the IR is an `unsupported` error.
 - **Tool changes.** Default: split files, one file per tool with the full preamble, and
   another file when a tool comes back (architecture §5, which names them). Emit `T… M6` only
   when the machine definition says the controller handles M6 (grblHAL with tool change,
@@ -94,8 +95,8 @@ behind it.
   Motion [V] C3D, and differs on Marlin and Smoothie; it is not emitted in v1 and could become a
   per-machine opt-in after the WCS retract.
 - **Rapids.** Every `G0` moves only along Z or only in XY at safe Z, never both (architecture §3,
-  "Rapid policy"; a rotary setup adds a `G0` that keeps the whole tool on or beyond the
-  clearance surface in any axis order, and the index rotation, D64, architecture §12.1), so a
+  "Rapid policy"; the rotary rapids of D64, architecture §12.1, come with the rotary output of
+  M6: a move that turns a rotary joint is an `unsupported_axis_mode` error), so a
   controller that moves axes independently during G0 ([oracle.md](oracle.md) §2) cannot dog-leg
   into stock or fixtures. A file assumes nothing
   about where the machine stands in XY when it starts: after its retract along Z, its first
@@ -271,8 +272,9 @@ is a documented divergence between controllers; a post that ignores one can cras
 ## 3. Lexical layer
 
 The `smoothieware` and `makera` profiles take away what their documentation lacks: lowercase
-words, `%` lines, N numbers and comments in parentheses (with them `(MSG, …)`) are errors there
-(`Profile::smoothieware` in `crates/gcode/src/profile.rs`).
+words, `%` lines, N numbers, comments in parentheses (with them `(MSG, …)`), the T word and the P
+word of an arc are errors there, and on `makera` R-format arcs too (`Profile::smoothieware` and
+`Profile::makera` in `crates/gcode/src/profile.rs`).
 
 - **Encoding.** ASCII. Accept UTF-8 only inside comments.
 - **Line endings.** CR, LF or CRLF [V] NIST §3.3.
@@ -391,8 +393,8 @@ profile can mark a code "unsupported", which gives an error.
    - Also error if G90.1 is active and an offset is missing [V] LC-G.
    - R format errors: both plane axes omitted, or end point equal to start point [V] NIST. Warn
      when the sweep is within 165–195° or above 345° [V] NIST.
-   - P word: integer turns. GRBL profile gives an error [V] GR-WIKI; the FluidNC profile reads
-     it [V] FNC-G.
+   - P word: integer turns. The GRBL, `smoothieware` and `makera` profiles give an error
+     (`arc_turns`) [V] GR-WIKI; the RS274NGC and FluidNC profiles read it [V] FNC-G.
    - The FluidNC profile uses the NIST tolerance, because FluidNC documents none (§2 item 13),
      and gives an error for G90.1.
    - Zero radius is an error [J].
@@ -431,7 +433,7 @@ The codes are defined in `crates/gcode/src/diag.rs`.
 | E-ARC-NOOFFSET | Missing in-plane I/J/K (or both under G90.1) | NIST; LC-G; GRBL err 35 |
 | E-ARC-RADIUS | Radius mismatch above tolerance | NIST §3.5.3.2; LC-G |
 | E-ARC-R | R arc with no in-plane end point, or end = start | NIST §3.5.3.1 |
-| E-ARC-P | P word on G2/G3 under the GRBL profile | GR-WIKI |
+| E-ARC-P | P word on G2/G3 on a profile without turns (`arc_turns`: GRBL, `smoothieware`, `makera`) | GR-WIKI |
 | E-INVTIME-F | G93 motion without F | LC-G |
 | E-G53 | G53 without G0/G1, or with comp on; on the FluidNC profile, without G0/G1 in its own block | LC-G; FNC-G |
 | E-COMP | G41/G42 or G41.1/G42.1 present | architecture §7 |

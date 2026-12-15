@@ -55,5 +55,6 @@ pub fn grbl_1_1() -> Dialect {
             full_power_setting: "$30",
             s_decimals: 0,
         }),
+        rotary: None,
     }
 }
