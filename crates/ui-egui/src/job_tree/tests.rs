@@ -91,7 +91,7 @@ fn the_tree_shows_the_job_in_shop_order() {
             "Machine, generic-grbl-300x300",
             "Tools, 1 tool",
             // The corpus job's flat6 is none of the demo library's (M2d.8).
-            "T1 flat6, 6 mm flat, not in the library",
+            "T1 flat6, 6 mm flat, not in a library",
             "Parts, 1 part",
             "plate, DXF drawing · mm",
             "Properties, Aluminium · box 80 × 60 × 15 mm",

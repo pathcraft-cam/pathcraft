@@ -90,6 +90,8 @@ pub mod code {
     pub const LIBRARY_NOT_SAVED: &str = "library_not_saved";
     /// A tool or preset was saved to the tool library, or removed from it (M2b.25).
     pub const LIBRARY_SAVED: &str = "library_saved";
+    /// The open job's linked tools were refreshed from their tool libraries (M2i.7).
+    pub const TOOLS_REFRESHED: &str = "tools_refreshed";
     /// An imported tool library holds laser heads, which an import leaves out (M5.10).
     pub const LASERS_NOT_IMPORTED: &str = "lasers_not_imported";
     /// A required editor field is empty; nothing was sent (headline "Required: <field>").
@@ -123,7 +125,7 @@ pub mod code {
     /// An autosave file offered for recovery did not open (M2i.10).
     pub const RECOVERY_FAILED: &str = "recovery_failed";
 
-    pub const ALL: [&str; 33] = [
+    pub const ALL: [&str; 34] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -144,6 +146,7 @@ pub mod code {
         DROPPED_PATH_UNUSABLE,
         LIBRARY_NOT_SAVED,
         LIBRARY_SAVED,
+        TOOLS_REFRESHED,
         LASERS_NOT_IMPORTED,
         REQUIRED_FIELD,
         FIELDS_TO_FIX,
@@ -319,6 +322,16 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "The tool library in PathCraft's settings was changed as the message says; jobs keep \
          their own copies of their tools.",
         "Nothing to do.",
+    ),
+    ui(
+        code::TOOLS_REFRESHED,
+        "Tools refreshed from their libraries",
+        "Tools of the job that come from a tool library took the values their library tools \
+         have now; the messages before this one name each tool and value. The job plans \
+         from its own copies, so nothing changes without this refresh, and the job's file \
+         is not written until you save.",
+        "Check the changes and calculate the job again. Undo takes the whole refresh back; \
+         Detach from library in a tool's inspector keeps a tool as the job's alone.",
     ),
     ui(
         code::LASERS_NOT_IMPORTED,

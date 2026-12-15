@@ -103,12 +103,12 @@ fn a_copy_into_a_job_gets_a_free_t_number() {
         lib_tool("a", Some(1), 3.0),
         lib_tool("b", Some(4), 3.0),
     ] });
-    let number = |t: Value| entry_for_job(&job, &t)["tool"]["number"].clone();
+    let number = |t: Value| entry_for_job(&job, "Shop", &t)["tool"]["number"].clone();
     assert_eq!(number(lib_tool("c", Some(2), 6.0)), 2);
     assert_eq!(number(lib_tool("c", Some(4), 6.0)), 5);
     assert_eq!(number(lib_tool("c", None, 6.0)), 5);
     assert_eq!(
-        entry_for_job(&json!({ "tools": [] }), &lib_tool("c", None, 6.0))["tool"]["number"],
+        entry_for_job(&json!({ "tools": [] }), "Shop", &lib_tool("c", None, 6.0))["tool"]["number"],
         1
     );
     // Past the format's largest number, the lowest free one.

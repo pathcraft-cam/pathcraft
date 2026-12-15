@@ -654,6 +654,8 @@ impl Shell {
         self.ws.forms.clear();
         if open {
             self.refresh();
+            // The job's tools from a library take what their library has now (M2i.7).
+            self.refresh_from_libraries();
         } else {
             self.refresh_from(None);
         }
