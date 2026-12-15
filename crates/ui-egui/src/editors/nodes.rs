@@ -280,6 +280,11 @@ impl Shell {
         if let Some(m) = self.default_material() {
             template["stock"]["material"] = m;
         }
+        // The origin of the preferences (M2i.12), said under the field while it is kept.
+        let origin = self.default_origin();
+        if let Some(o) = &origin {
+            template["wcs"]["origin"] = o.clone();
+        }
         let around = self.stock_around(None);
         let mut fields = setup_fields_in(&parts, &around, self.units());
         let (add, close) = if quiet {
@@ -291,6 +296,16 @@ impl Shell {
             ("Add the setup", "Close new setup")
         };
         self.pcb_preset_ui(ui, "new-setup", &template, &fields);
+        if let Some(o) = &origin {
+            let chosen = match o {
+                Value::String(s) => s.clone(),
+                _ => "stock_corner".to_owned(),
+            };
+            let form = self.form_mut("new-setup", &template, &fields);
+            form.sources
+                .entry("/wcs/origin".to_owned())
+                .or_insert((chosen, crate::prefs::new_op::SOURCE.to_owned()));
+        }
         let place = Place::Append("/setups".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,
@@ -401,8 +416,9 @@ impl Shell {
                  own. An operation's Tool choice offers the tools of your tool library too, and \
                  copies the one chosen into the job; the tool library's window (Job tab) \
                  manages your library and copies one beforehand (Add to job), Add tool (Job \
-                 tab) makes a new one. A tool's row says whether it is linked to your \
-                 library's, changed, or not in the library.",
+                 tab) makes a new one. A tool's row says which library it is from, or that \
+                 it is not in a library; a tool from a library is refreshed from it when \
+                 the job is opened.",
             ),
         );
         theme::label(ui, count_text(count, "tool", "tools"));

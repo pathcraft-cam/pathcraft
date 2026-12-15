@@ -621,3 +621,79 @@ fn a_ball_cannot_reach_into_a_corner_that_a_flat_cutter_reaches() {
         last = b;
     }
 }
+
+/// Inside the cutter with its tip at the origin, shank included, up to `top` above the tip.
+fn inside_with_shank(s: &CutterShape, p: Vec3, top: f64) -> bool {
+    let rho = (p.x * p.x + p.y * p.y).sqrt();
+    if p.z <= s.flute_length() {
+        inside(s, p)
+    } else {
+        rho <= s.shank_radius() && p.z <= top
+    }
+}
+
+/// The grown shape holds the shape moved by up to its growth with the shank too, whether the
+/// shank is wider than the flutes (it then reaches `e` below the flute length, M2h.15 review)
+/// or not. The growth is large, so the band where the two meet is sampled often.
+#[test]
+fn a_grown_shape_holds_the_shank_moved_by_up_to_its_growth() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let e = 0.5;
+    let cone = CutterShape::Cone {
+        radius: 3.0,
+        tip: 0.0,
+        tan: 1.0,
+        flute_length: 6.0,
+        shank_radius: 4.0,
+    };
+    let flat = |radius: f64, shank_radius: f64| CutterShape::Flat {
+        radius,
+        flute_length: 5.0,
+        shank_radius,
+    };
+    let ball_shank = CutterShape::Ball {
+        radius: 1.0,
+        flute_length: 5.0,
+        shank_radius: 4.0,
+    };
+    let bull_shank = CutterShape::Bull {
+        radius: 2.0,
+        corner: 0.5,
+        flute_length: 5.0,
+        shank_radius: 3.0,
+    };
+    for s in [
+        flat(1.0, 4.0),
+        flat(3.0, 2.0),
+        flat(3.0, 3.0),
+        ball_shank,
+        bull_shank,
+        cone,
+    ] {
+        let g = s.grown(e);
+        let top = s.flute_length() + 3.0;
+        let w = s.radius().max(s.shank_radius());
+        let mut n = 0;
+        while n < 20_000 {
+            let p = v(rng.range(-w, w), rng.range(-w, w), rng.range(0.0, top));
+            if !inside_with_shank(&s, p, top) {
+                continue;
+            }
+            let d = v(
+                rng.range(-1.0, 1.0),
+                rng.range(-1.0, 1.0),
+                rng.range(-1.0, 1.0),
+            );
+            let len = d.length();
+            if len == 0.0 || len > 1.0 {
+                continue;
+            }
+            let q = p + d * (e * rng.next() / len);
+            assert!(
+                inside_with_shank(&g, q + v(0.0, 0.0, e), top + 2.0 * e),
+                "{s:?}: {p:?} → {q:?}"
+            );
+            n += 1;
+        }
+    }
+}
