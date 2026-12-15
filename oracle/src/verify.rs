@@ -3498,7 +3498,11 @@ impl<'a> Run<'a> {
         let lim = crate::ray_judge::Limits {
             gouge: self.tol.gouge_mm,
             slack: e.scallop_max + self.tol.leftover_mm,
-            allowance: e.allowance_xy.max(e.allowance_z),
+            // The smaller of the two: the distance is taken in three dimensions, so the rays
+            // cannot tell a wall from a floor, and the larger would hide a floor's leftover under
+            // a wall's allowance. Until the owner decides (review of #604, B3), this can only
+            // over-report.
+            allowance: e.allowance_xy.min(e.allowance_z),
         };
         let j = crate::ray_judge::judge(&rot.tdx, &self.input.stock, ex.bvh(), faces.as_ref(), lim);
         if let Some((d, p)) = j.gouge {

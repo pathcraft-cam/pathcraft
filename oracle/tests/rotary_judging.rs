@@ -681,3 +681,22 @@ fn a_rapid_through_a_clamp_inside_its_box_is_blocked() {
     let r = verify(&text(&above), &inp);
     assert!(passes(&r), "{:?}", blocks(&r));
 }
+
+/// The rays take the smaller allowance (review of #604, B3, until the owner decides): with
+/// `allowance_xy` 0.3 (walls roughed) and `allowance_z` 0 (floors finished), a face left
+/// 0.25 mm proud is `unexpected_leftover`. The larger allowance would have hidden it; the rays
+/// measure in three dimensions and cannot tell a wall from a floor.
+#[test]
+fn the_rays_take_the_smaller_allowance() {
+    let mut inp = bar();
+    inp.expect.allowance_xy = 0.3;
+    inp.expect.allowance_z = 0.0;
+    let l = program(&faces(&[
+        (0.0, 8.0),
+        (90.0, 8.25),
+        (180.0, 8.0),
+        (270.0, 8.0),
+    ]));
+    let r = verify(&text(&l), &inp);
+    assert!(r.count(code::UNEXPECTED_LEFTOVER) >= 1, "{:?}", r.findings);
+}
