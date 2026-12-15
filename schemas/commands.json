@@ -17471,7 +17471,7 @@
               "type": "string"
             },
             "unsupported": {
-              "description": "Why the oracle could not follow the region; it then has no columns.",
+              "description": "Why the oracle could not follow the region, or could not give it (its snapshot\nbudget, a cap). It then has no columns: `cell_mm` 0, `columns` and `intervals` 0, and\nboth data strings empty; the stock is the grid's there.",
               "type": [
                 "string",
                 "null"
@@ -19016,7 +19016,7 @@
               "type": "string"
             },
             "unsupported": {
-              "description": "Why the oracle could not follow the region; it then has no columns.",
+              "description": "Why the oracle could not follow the region, or could not give it (its snapshot\nbudget, a cap). It then has no columns: `cell_mm` 0, `columns` and `intervals` 0, and\nboth data strings empty; the stock is the grid's there.",
               "type": [
                 "string",
                 "null"

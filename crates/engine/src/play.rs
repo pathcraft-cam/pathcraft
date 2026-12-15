@@ -25,6 +25,12 @@
 //!   where the player happened to be: a player elsewhere first moves to `from` (from a
 //!   keyframe) and forgets the changes on the way. So a front end can replay the last of many
 //!   calls alone and get the same result (architecture §9.1, the Commands tab).
+//! * A run that can have a thread region (M5.49, D92): a keyframe's player also carries the
+//!   region's tiles and its move log. The oracle does not size them, so they are estimated
+//!   generously ([`Play::region_cost`]) and counted in the budget; the keyframes are thinned
+//!   again after each region result. The oracle is asked for the region only where it can
+//!   change: a whole result, a run of steps with a thread mill loaded, or, once there is a
+//!   region, a run whose moves reach it (any tool's moves are replayed into its tiles).
 //! * A cancel (the command's token, which the oracle's player checks between the lines it
 //!   runs) returns `cancelled`. The player may then have stopped between two steps, so it goes
 //!   back to a fresh one at step 0; the keyframes, each taken at its step, stay. The next call
@@ -83,9 +89,22 @@ pub struct Play {
     /// Whether a run can have a thread region (`sim_region::may_have_region`): only then is
     /// the region followed.
     regions: bool,
-    /// Per step (index `k` for step `k + 1`): whether a thread mill is loaded, so its moves may
-    /// change the region. A run of steps without one leaves the region as it was.
+    /// Per step (index `k` for step `k + 1`): whether a thread mill is loaded, whose moves may
+    /// make or grow the region.
     mills: Vec<bool>,
+    /// Per step: the extent `[x0, y0, x1, y1]` of its moves' tips in the workpiece frame. Once
+    /// there is a region, every tool's moves are replayed into its tiles and may change its
+    /// columns (a facing over a thread caps them), so a run of steps whose moves reach the
+    /// region, grown by [`Play::reach`], is asked about whatever the tool.
+    extents: Vec<[f64; 4]>,
+    /// The largest radius of a tool of the input, mm (its cutting diameter's half).
+    reach: f64,
+    /// The rectangle `[x0, y0, x1, y1]` the region's columns have covered (it only grows); `None`
+    /// before there is one.
+    region_box: Option<[f64; 4]>,
+    /// Per step: the feed segments run once it has (the region's move log holds every feed
+    /// move, M5.48), for a keyframe's cost.
+    feeds: Vec<usize>,
     /// The step of the player's last region result, while the player is the one that made it
     /// (a keyframe or a restart forgets it): a call from there needs no new baseline.
     region_at: Option<usize>,
@@ -163,6 +182,16 @@ impl Play {
             interval: FIRST_INTERVAL,
             regions: crate::sim_region::may_have_region(&sim.input),
             mills: mill_steps(sim, t),
+            extents: step_extents(t),
+            reach: sim
+                .input
+                .tools
+                .values()
+                .map(|t| t.effective_diameter() / 2.0)
+                .filter(|r| r.is_finite())
+                .fold(0.0, f64::max),
+            region_box: None,
+            feeds: step_feeds(t),
             region_at: None,
             region_bytes: 0,
             span: None,
@@ -170,11 +199,44 @@ impl Play {
         }
     }
 
-    /// Whether a thread mill is loaded at any step after the first `from` up to `to`.
-    fn mills_run(&self, from: usize, to: usize) -> bool {
-        self.mills
-            .get(from.min(to)..to.min(self.mills.len()))
+    /// Whether the steps after the first `from` up to `to` may change the region: a thread
+    /// mill is loaded at one of them, or, once there is a region, the moves of one reach it
+    /// (grown by the largest tool radius).
+    fn may_change_region(&self, from: usize, to: usize) -> bool {
+        let span = from.min(to)..to.min(self.mills.len());
+        if self
+            .mills
+            .get(span.clone())
             .is_some_and(|m| m.iter().any(|&b| b))
+        {
+            return true;
+        }
+        let Some(b) = self.region_box else {
+            return false;
+        };
+        let r = self.reach;
+        self.extents.get(span).is_some_and(|e| {
+            e.iter().any(|x| {
+                x[0] <= b[2] + r && x[2] >= b[0] - r && x[1] <= b[3] + r && x[3] >= b[1] - r
+            })
+        })
+    }
+
+    /// What a keyframe's player carries beside the grid, bytes, at step `k`: the region's
+    /// tiles and its move log (module docs). The oracle states neither, so this is an estimate
+    /// on the generous side: every 64 × 64 block of the region's cells a whole tile of 48-byte
+    /// cells, 16 bytes an interval, 128 bytes a feed move logged.
+    fn region_cost(&self, k: usize) -> usize {
+        if !self.regions {
+            return 0;
+        }
+        let log = self
+            .feeds
+            .get(k.min(self.feeds.len()).saturating_sub(1))
+            .copied()
+            .unwrap_or(0)
+            .saturating_mul(128);
+        self.region_bytes.saturating_add(log)
     }
 
     /// The player's region now, its changes since its last result taken; the memory a keyframe
@@ -188,12 +250,28 @@ impl Play {
             Ok(r) => {
                 let changed = self.player.take_changed_region().is_some();
                 self.region_at = Some(self.at);
-                self.region_bytes = r.as_ref().map_or(0, |r| {
-                    let cols = r.columns().count();
+                if let Some(r) = &r {
+                    let c = r.cell();
+                    let mut tiles = std::collections::BTreeSet::new();
+                    let mut b = self.region_box;
+                    for ((i, j), _) in r.columns() {
+                        tiles.insert((i.div_euclid(64), j.div_euclid(64)));
+                        let (x0, y0) = (i as f64 * c, j as f64 * c);
+                        let (x1, y1) = (x0 + c, y0 + c);
+                        b = Some(b.map_or([x0, y0, x1, y1], |b| {
+                            [b[0].min(x0), b[1].min(y0), b[2].max(x1), b[3].max(y1)]
+                        }));
+                    }
+                    self.region_box = b;
                     let ivs = usize::try_from(r.intervals()).unwrap_or(usize::MAX);
-                    cols.saturating_mul(48)
+                    self.region_bytes = tiles
+                        .len()
+                        .saturating_mul(64 * 64 * 48)
                         .saturating_add(ivs.saturating_mul(16))
-                });
+                        .max(self.region_bytes);
+                }
+                // The keyframes kept so far carry what this player does: the budget again.
+                self.thin();
                 Ok(Ok((r, changed)))
             }
             Err(e) => {
@@ -230,7 +308,7 @@ impl Play {
             return Ok(RegionNews::Failed(why));
         }
         let full = matches!(change, Change::Full);
-        if !full && !self.span.is_some_and(|(f, t)| self.mills_run(f, t)) {
+        if !full && !self.span.is_some_and(|(f, t)| self.may_change_region(f, t)) {
             return Ok(RegionNews::Unchanged);
         }
         Ok(match self.take_region(cancel)? {
@@ -279,11 +357,11 @@ impl Play {
     /// counts them).
     pub fn keyframe_bytes(&self) -> usize {
         let cells = self.stock().map_or(0, |s| s.grid.cells());
-        self.keyframes.len().saturating_mul(
-            cells
-                .saturating_mul(KEYFRAME_BYTES_PER_CELL)
-                .saturating_add(self.region_bytes),
-        )
+        let grid = cells.saturating_mul(KEYFRAME_BYTES_PER_CELL);
+        self.keyframes
+            .iter()
+            .map(|kf| grid.saturating_add(self.region_cost(kf.0)))
+            .fold(0usize, usize::saturating_add)
     }
 
     /// The stock after `to` steps, from the stock after `from` (module docs): forward from
@@ -323,7 +401,7 @@ impl Play {
                 }
                 let reached = to.min(f.saturating_add(max_steps));
                 self.region_failed = None;
-                if self.regions && self.mills_run(f, reached) && self.region_at != Some(f) {
+                if self.regions && self.may_change_region(f, reached) && self.region_at != Some(f) {
                     // The region at `from`, so the changes `region` reports start there.
                     if let Err(why) = self.take_region(cancel)? {
                         self.region_failed = Some(why);
@@ -408,16 +486,7 @@ impl Play {
     /// Keeps the player as the keyframe at step `k` unless there is one, then thins the
     /// keyframes to the cap.
     fn keep(&mut self, k: usize) {
-        // A keyframe's player carries the region's tiles too (M5.48): its cost is the grid's
-        // and the region's, within the same budget.
-        let cells = self.stock().map_or(0, |s| s.grid.cells());
-        let each = cells
-            .saturating_mul(KEYFRAME_BYTES_PER_CELL)
-            .saturating_add(self.region_bytes)
-            .max(1);
-        let cap = self.cap.min(KEYFRAME_BUDGET / each);
-        if cap == 0 || self.stock().is_none() {
-            self.keyframes.clear();
+        if self.cap == 0 || self.stock().is_none() {
             return;
         }
         let i = self.keyframes.partition_point(|kf| kf.0 < k);
@@ -425,7 +494,17 @@ impl Play {
             return;
         }
         self.keyframes.insert(i, (k, self.player.clone()));
-        while self.keyframes.len() > cap {
+        self.thin();
+    }
+
+    /// Thins the keyframes (every other one goes, the interval doubles) until they fit the cap
+    /// and the budget, a keyframe costing its grid and what its player carries of the region
+    /// ([`Play::region_cost`]); after each region result too, which may raise that cost.
+    fn thin(&mut self) {
+        while self.keyframes.len() > self.cap || self.keyframe_bytes() > KEYFRAME_BUDGET {
+            if self.keyframes.is_empty() {
+                break;
+            }
             match self.interval.checked_mul(2) {
                 Some(next) => self.interval = next,
                 None => {
@@ -437,6 +516,58 @@ impl Play {
             self.keyframes.retain(|kf| kf.0 % every == 0);
         }
     }
+}
+
+/// Per step of `t`: the extent `[x0, y0, x1, y1]` of the tips of its segments (their start and
+/// end points).
+fn step_extents(t: &crate::sim::Timeline) -> Vec<[f64; 4]> {
+    let mut out = Vec::with_capacity(t.steps.len());
+    let mut first = 0usize;
+    for s in &t.steps {
+        let pts = t
+            .points
+            .get(first..=s.end.min(t.points.len().saturating_sub(1)));
+        let mut b = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for p in pts.into_iter().flatten() {
+            b = [
+                b[0].min(p.p.x),
+                b[1].min(p.p.y),
+                b[2].max(p.p.x),
+                b[3].max(p.p.y),
+            ];
+        }
+        out.push(b);
+        first = s.end;
+    }
+    out
+}
+
+/// Per step of `t`: the feed segments run once it has.
+fn step_feeds(t: &crate::sim::Timeline) -> Vec<usize> {
+    let mut n = 0usize;
+    let mut first = 0usize;
+    t.steps
+        .iter()
+        .map(|s| {
+            let class = t
+                .classes
+                .get(first..s.end.min(t.classes.len()))
+                .unwrap_or(&[]);
+            n = n.saturating_add(
+                class
+                    .iter()
+                    .filter(|&&c| c & 0x0f == crate::sim::seg::FEED)
+                    .count(),
+            );
+            first = s.end;
+            n
+        })
+        .collect()
 }
 
 /// Per step of `t`: whether the tool loaded is one the oracle judges as a thread mill

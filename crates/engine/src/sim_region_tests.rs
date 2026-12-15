@@ -20,7 +20,18 @@ use std::sync::Arc;
 /// which playback does not read (the stock and the region are the oracle's own passes): the
 /// judgement of the thread takes minutes, the stock and the region seconds.
 fn session() -> Ctx {
-    let mut ctx = ctx_with(&crate::thread_tests::m6_block_files());
+    session_with(|_| {})
+}
+
+/// [`session`] of the M6 block's job after `edit`.
+fn session_with(edit: impl Fn(&mut Value)) -> Ctx {
+    let mut files = crate::thread_tests::m6_block_files();
+    if let Some(f) = files.iter_mut().find(|f| f.0 == "j/job.json") {
+        let mut job: Value = serde_json::from_slice(&f.1).unwrap();
+        edit(&mut job);
+        f.1 = serde_json::to_vec(&job).unwrap();
+    }
+    let mut ctx = ctx_with(&files);
     let loaded = load::load_job(
         &ctx,
         &load::JobSource {
@@ -305,4 +316,73 @@ fn the_hillshade_shows_the_region_from_above() {
         .filter(|(a, b)| a != b)
         .count();
     assert!(differ > 0, "the region changes nothing");
+}
+
+/// Review N1 and S1 of #613: once there is a region, every tool's moves are replayed into its
+/// tiles, so a facing with the drill after the thread changes the region's columns (it caps
+/// them at −0.5). `sim.advance`, stepped forward in chunks, brings those changes too: the
+/// region it holds is the oracle's after every chunk, the facing's chunks included. The
+/// program is longer than the first keyframe interval, so keyframes are kept, and with the
+/// region's tiles and move log they carry they stay within the budget.
+#[test]
+fn another_tool_after_the_thread_changes_the_region_too() {
+    let mut ctx = session_with(|job| {
+        job["setups"][0]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "face", "tool": "drill", "kind": { "facing": {} },
+                "feeds": { "rpm": 18000, "cut": 1000, "plunge": 300 },
+                "heights": { "bottom": -0.5 }
+            }));
+    });
+    let r = Registry::new();
+    let advance = |ctx: &mut Ctx, from: Option<usize>, to: usize| {
+        let mut p = json!({ "path": "j/job.json", "to": to });
+        if let Some(f) = from {
+            p["from"] = json!(f);
+        }
+        r.invoke(ctx, "sim.advance", p)
+            .unwrap_or_else(|e| panic!("{e}"))["value"]
+            .clone()
+    };
+    let steps = advance(&mut ctx, None, 0)["steps"].as_u64().unwrap() as usize;
+    assert!(steps > crate::play::FIRST_INTERVAL, "{steps} steps");
+    // The thread's last step: the drill (T1) is loaded again after it.
+    let sim = ctx.session.simulations.values().next().unwrap();
+    let t = sim::timeline(sim, 10.0, crate::preview::MAX_SEGMENTS).unwrap();
+    let thread_end = t.tools.last().unwrap().0;
+    assert!(thread_end < steps);
+    let (mut held, mut at, mut after) = (None, 0, 0);
+    while at < steps {
+        let to = (at + 8).min(steps);
+        let v = advance(&mut ctx, Some(at), to);
+        if let Some(region) = v.get("region") {
+            held = Some(decode(region));
+            if at >= thread_end {
+                after += 1;
+            }
+        }
+        match (oracle_region(&ctx, to), &held) {
+            (Some(o), Some(h)) => assert_drawn_is(h, &o),
+            (None, None) => {}
+            (o, h) => panic!("at {to}: oracle {}, held {}", o.is_some(), h.is_some()),
+        }
+        at = to;
+    }
+    assert!(after >= 1, "the facing's change to the region never came");
+    let play = ctx
+        .session
+        .simulations
+        .values()
+        .next()
+        .and_then(|s| s.play.as_deref())
+        .unwrap();
+    assert!(!play.keyframe_steps().is_empty());
+    assert!(
+        play.keyframe_bytes() <= crate::play::KEYFRAME_BUDGET,
+        "{} bytes in {:?}",
+        play.keyframe_bytes(),
+        play.keyframe_steps()
+    );
 }

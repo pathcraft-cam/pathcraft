@@ -13,7 +13,10 @@
 //! region whose mesh is drawn, so a region without one shows the grid there, never a hole.
 //!
 //! A mesh is built on a worker thread ([`RegionJob`]), so playback through a thread does not
-//! stop the frame; while it is built the old one is gone and the grid shows over the region.
+//! stop the frame. While it is built the mesh shown stays, with the grid left out over its own
+//! cells: playing through a thread the region changes faster than a mesh is built (about a
+//! second for an M6 × 1 hole), so a finished mesh of an older region is shown too, and the
+//! next one is built from the latest region. The bar says when a mesh is being built.
 //! Each mesh has its own version from one counter for the whole process ([`next_version`]),
 //! so the GPU never takes one playback's mesh for another's.
 

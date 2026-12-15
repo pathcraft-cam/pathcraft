@@ -1480,4 +1480,19 @@ fn a_region_without_a_mesh_keeps_the_grid_and_says_why() {
     let (draw, version) = p.field_frame().region.unwrap();
     assert!(draw.index_count > 0);
     assert_ne!(version, capped_version);
+    // Review S3a: a new region keeps the mesh shown while the next one is built, and the bar
+    // says it is being built; then the new mesh replaces it.
+    let mut c = change_value(3, [0, 0, 0, 0], &[]);
+    c["region"] = region_value(&[[2, 2, 1]], &[-10.0, -1.0], 0.5);
+    p.take_stock(Ok(json!({ "value": c }))).unwrap();
+    p.flush_stock();
+    assert!(
+        p.region.is_some(),
+        "the mesh shown went while the next was built"
+    );
+    assert!(p.region_building() || p.stock.drawn.as_ref().unwrap().columns.len() == 1);
+    p.finish_region();
+    assert!(!p.region_building());
+    assert_eq!(p.stock.drawn.as_ref().unwrap().columns.len(), 1);
+    assert_ne!(p.field_frame().region.unwrap().1, version);
 }

@@ -213,7 +213,9 @@ pub struct SimRegion {
     /// Base64 of little-endian `f32`, two per interval in the columns' order: its bottom and
     /// top, mm, rising within a column.
     pub intervals_f32: String,
-    /// Why the oracle could not follow the region; it then has no columns.
+    /// Why the oracle could not follow the region, or could not give it (its snapshot
+    /// budget, a cap). It then has no columns: `cell_mm` 0, `columns` and `intervals` 0, and
+    /// both data strings empty; the stock is the grid's there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<String>,
 }

@@ -1635,13 +1635,15 @@ impl Playback {
             };
             self.region_job = None;
             match done {
-                Some((built, result))
-                    if self
+                Some((built, result)) => {
+                    // A mesh of an older region is still shown, with the grid left out over
+                    // its own cells, while the next one is built: playing through a thread,
+                    // the region changes faster than a mesh is built.
+                    let current = self
                         .stock
                         .region
                         .as_ref()
-                        .is_some_and(|r| Arc::ptr_eq(r, &built)) =>
-                {
+                        .is_some_and(|r| Arc::ptr_eq(r, &built));
                     match result {
                         Ok(d) if d.index_count > 0 => {
                             self.region = Some(Arc::new(d));
@@ -1649,16 +1651,27 @@ impl Playback {
                             self.region_note = None;
                         }
                         Ok(d) => {
+                            self.region = None;
+                            self.set_drawn(None);
                             self.region_note = Some(d.note.unwrap_or_else(|| {
                                 "the thread region has no faces to draw".to_owned()
                             }));
                         }
-                        Err(e) => self.region_note = Some(e),
+                        Err(e) => {
+                            self.region = None;
+                            self.set_drawn(None);
+                            self.region_note = Some(e);
+                        }
                     }
                     self.region_version = tridexel::next_version();
+                    if !current {
+                        self.region_stale = true;
+                    }
                 }
-                Some(_) => self.region_stale = true,
                 None => {
+                    self.region = None;
+                    self.set_drawn(None);
+                    self.region_version = tridexel::next_version();
                     self.region_note = Some("the thread region's mesh was lost".to_owned());
                 }
             }
@@ -1666,13 +1679,10 @@ impl Playback {
         if self.region_job.is_some() || !std::mem::take(&mut self.region_stale) {
             return;
         }
-        // The old mesh goes first: the grid shows over its cells until the new one comes.
-        self.region = None;
-        self.set_drawn(None);
-        self.region_version = tridexel::next_version();
-        self.region_note = None;
-        if let Some(r) = self.stock.region.clone() {
-            match tridexel::RegionJob::start(
+        match self.stock.region.clone() {
+            // The mesh shown stays until the new one comes (memory: the one shown and the one
+            // being built).
+            Some(r) => match tridexel::RegionJob::start(
                 r,
                 self.origin,
                 self.stock.bottom,
@@ -1681,8 +1691,20 @@ impl Playback {
             ) {
                 Ok(j) => self.region_job = Some(Arc::new(std::sync::Mutex::new(j))),
                 Err(e) => self.region_note = Some(e),
+            },
+            // No region (a whole stock before the thread): no mesh, the grid everywhere.
+            None => {
+                self.region = None;
+                self.set_drawn(None);
+                self.region_version = tridexel::next_version();
+                self.region_note = None;
             }
         }
+    }
+
+    /// Whether a mesh of the thread region is being built (the bar says so).
+    pub fn region_building(&self) -> bool {
+        self.region_job.is_some()
     }
 
     /// Makes `d` the region the grid leaves out; the squares the old one and the new one cover
@@ -2143,6 +2165,9 @@ impl View3d {
         });
         if let Some(e) = &p.error {
             ui.colored_label(ui.visuals().error_fg_color, e.clone());
+        }
+        if p.region_building() {
+            ui.label("Building the thread region's mesh…");
         }
         // A thread region drawn as the grid: why (golden rule 2).
         if let Some(n) = &p.region_note {
