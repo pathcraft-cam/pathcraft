@@ -756,7 +756,7 @@ pub fn stock_snapshots_cancellable(
         &mut RegionBudget::new(),
     )?
     .into_iter()
-    .map(|s| s.hm)
+    .map(|s| s.hm.map(|b| *b))
     .collect())
 }
 
@@ -787,7 +787,7 @@ pub fn region_snapshots(
         &mut RegionBudget::new(),
     )?
     .into_iter()
-    .map(|s| s.region)
+    .map(|s| s.region.map(|b| *b))
     .collect())
 }
 
@@ -819,7 +819,7 @@ pub fn tri_dexel_snapshots(
         &mut RegionBudget::new(),
     )?
     .into_iter()
-    .map(|s| s.tdx)
+    .map(|s| s.tdx.map(|b| *b))
     .collect())
 }
 
@@ -834,9 +834,11 @@ enum SnapMode {
 /// One snapshot of [`snapshot_pass`]: the stock its mode keeps.
 #[derive(Debug, Clone, Default)]
 struct Snap {
-    hm: Option<Heightmap>,
-    region: Option<RegionStock>,
-    tdx: Option<TriDexel>,
+    // Boxed: the pass sizes one per point before any cap is checked, so an empty one stays
+    // three pointers (review of #609's fixes, O1).
+    hm: Option<Box<Heightmap>>,
+    region: Option<Box<RegionStock>>,
+    tdx: Option<Box<TriDexel>>,
 }
 
 /// The pass of [`stock_snapshots`] and [`region_snapshots`]; the region's snapshots of the
@@ -978,7 +980,7 @@ fn snapshot_pass(
         };
         let stock = snapshot_pass(&prefix_files(files, a), input, &[end], cancel, mode, budget)?;
         let snap = stock.into_iter().next().unwrap_or_default();
-        add_intervals(&mut intervals, tdx_size(snap.tdx.as_ref()))?;
+        add_intervals(&mut intervals, tdx_size(snap.tdx.as_deref()))?;
         if let Some(o) = out.get_mut(i) {
             *o = snap;
         }
@@ -1018,17 +1020,20 @@ fn grab(
     // cloned, a region snapshot by its budget as it is built.
     let snap = match mode {
         SnapMode::Heightmap => Snap {
-            hm: run.hm.clone(),
+            hm: run.hm.clone().map(Box::new),
             ..Snap::default()
         },
         SnapMode::Region => Snap {
-            region: run.region_stock(cancel, budget).map_err(region_stop)?,
+            region: run
+                .region_stock(cancel, budget)
+                .map_err(region_stop)?
+                .map(Box::new),
             ..Snap::default()
         },
         SnapMode::TriDexel => {
             add_intervals(intervals, tdx_size(run.tri_dexel()))?;
             Snap {
-                tdx: run.tri_dexel().cloned(),
+                tdx: run.tri_dexel().cloned().map(Box::new),
                 ..Snap::default()
             }
         }
@@ -5224,16 +5229,16 @@ impl RotaryRun {
         grow: f64,
     ) -> Result<FeedContact, Unsupported> {
         // The rays the cut may change, as it walks them: the cutter's reach, unbounded along
-        // the tool axis (review of #609, B1). Taken before the cut; the stock's box is fixed.
-        let reach = self.tdx.cut_reach(shape, s, grow);
-        let c = self.tdx.cut(shape, s, grow)?;
-        self.removed += c.contact.removed_volume;
-        if let Some(bx) = reach {
+        // the tool axis (review of #609, B1). Added before the cut, which may change rays and
+        // then fail (too many intervals) while the file goes on (review of #609's fixes, S1).
+        if let Some(bx) = self.tdx.cut_reach(shape, s, grow) {
             self.changed = Some(match self.changed {
                 Some((l, h)) => (l.min(bx.0), h.max(bx.1)),
                 None => bx,
             });
         }
+        let c = self.tdx.cut(shape, s, grow)?;
+        self.removed += c.contact.removed_volume;
         Ok(c)
     }
 }

@@ -532,3 +532,30 @@ fn a_table_setup_has_no_tri_dexel_snapshot() {
         "the heightmap is the judged stock there"
     );
 }
+
+/// Review of #609's fixes, S1: a cut that fails on too many intervals has already changed
+/// rays, and the file goes on, so the changed box must hold them. A 0.02 mm cutter combs the
+/// bar with 255 Y slots, splitting the X rays at Z 0; the 256th, at a cell centre, lowers its
+/// Z rays and then fails.
+#[test]
+fn a_cut_that_fails_partway_still_marks_its_rays_changed() {
+    let mut inp = bar();
+    if let Some(t) = inp.tools.get_mut(&1) {
+        *t = flat_tool(1, 0.02);
+    }
+    let mut body = vec!["G0 A0".to_owned()];
+    let slot = |x: f64| {
+        [
+            format!("G0 X{} Y-13", f(x)),
+            "G1 Z0 F300".to_owned(),
+            "G1 Y13 F1000".to_owned(),
+            "G0 Z30".to_owned(),
+        ]
+    };
+    for n in 0..255 {
+        body.extend(slot(1.0 + 0.07 * f64::from(n)));
+    }
+    body.extend(slot(20.25));
+    let files = [file("comb", &rotary_program(&body))];
+    assert!(box_holds_changes("comb", &files, &inp) > 0, "the comb cuts");
+}
