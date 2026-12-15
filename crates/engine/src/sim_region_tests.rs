@@ -1,36 +1,108 @@
-//! The thread region's stock in simulation (M5.49, D92): `sim.stock` draws the tri-dexel
-//! columns the oracle judged a thread mill on as a mesh, and the drawn mesh is the oracle's
-//! stock: a vertical line through each column meets it exactly at the ends of the column's
-//! intervals, and the mesh's cells are the region's.
+//! The thread region's stock in simulation (M5.49, D92): `sim.stock` and `sim.advance` return
+//! the tri-dexel columns the oracle judged a thread mill on, and the mesh a front end draws from
+//! them (`sim_region::RegionColumns::mesh`) is the oracle's stock: a vertical line through each
+//! column meets it exactly at the ends of the column's intervals (to f32), and its cells are
+//! the region's. `sim.render_png`'s top view shows the region's column tops.
 
+use crate::load;
+use crate::pipeline;
+use crate::sim_region::RegionColumns;
 use crate::tests::ctx_with;
 use crate::*;
+use pathcraft_oracle::ProgramFile;
+use pathcraft_oracle::RegionStock;
+use pathcraft_oracle::SnapshotAt;
 use serde_json::json;
+use std::sync::Arc;
 
-/// The mesh of a `region` value: positions and triangles.
-fn decode(region: &Value) -> (Vec<[f32; 3]>, Vec<[u32; 3]>, Vec<[i32; 3]>) {
-    let bytes = |k: &str| base64::decode(region[k].as_str().unwrap()).unwrap();
-    let f: Vec<f32> = bytes("positions_f32")
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        .collect();
-    let i: Vec<u32> = bytes("indices_u32")
-        .chunks_exact(4)
-        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        .collect();
-    let s: Vec<i32> = bytes("spans_i32")
-        .chunks_exact(4)
-        .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        .collect();
-    (
-        f.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
-        i.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
-        s.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
+/// A session holding the M6 × 1 tapped block's simulation, made from its posted program and
+/// the oracle's input for the setup as `job.run` keeps it, but without the oracle's judgement,
+/// which playback does not read (the stock and the region are the oracle's own passes): the
+/// judgement of the thread takes minutes, the stock and the region seconds.
+fn session() -> Ctx {
+    let mut ctx = ctx_with(&crate::thread_tests::m6_block_files());
+    let loaded = load::load_job(
+        &ctx,
+        &load::JobSource {
+            path: Some("j/job.json".to_owned()),
+            job: None,
+            session: false,
+        },
     )
+    .unwrap();
+    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+    let machine = pipeline::machine(&ctx, &loaded).unwrap().clone();
+    let (posted, _) = pipeline::post_mapped(&loaded, &machine, &g).unwrap();
+    let (input, _) = pipeline::verify_input_for(
+        &ctx,
+        &loaded,
+        &machine,
+        g.setup_index,
+        &g.context,
+        &g.parts,
+        g.start,
+    )
+    .unwrap();
+    let tools: Vec<u32> = posted.files.iter().map(|f| f.tool).collect();
+    let files: Arc<[ProgramFile]> = posted
+        .files
+        .iter()
+        .zip(crate::verified::file_labels(&tools))
+        .map(|(f, name)| ProgramFile {
+            name,
+            text: f.text.clone().into_bytes(),
+            tool: Some(f.tool),
+        })
+        .collect();
+    let end = SnapshotAt {
+        file: files.len() - 1,
+        line: usize::MAX,
+    };
+    let final_stock = pathcraft_oracle::stock_snapshots(&files, &input, &[end])
+        .unwrap()
+        .pop()
+        .flatten()
+        .map(Arc::new);
+    ctx.session.simulations.insert(
+        (loaded.label(), g.setup_id.clone()),
+        sim::Simulation {
+            setup: g.setup_id,
+            files,
+            input: Arc::new(input),
+            pass: false,
+            final_stock,
+            limits: crate::cycle_time::Limits::of_machine(&machine),
+            play: None,
+        },
+    );
+    ctx
 }
 
-/// The heights at which the vertical line through `(x, y)` crosses the mesh, rising.
-fn crossings(p: &[[f32; 3]], t: &[[u32; 3]], x: f64, y: f64) -> Vec<f64> {
+/// The region of a `region` value, read back as a front end reads it.
+fn decode(region: &Value) -> RegionColumns {
+    let bytes = |k: &str| base64::decode(region[k].as_str().unwrap()).unwrap();
+    let cols: Vec<i32> = bytes("columns_i32")
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| i32::from_le_bytes(*b))
+        .collect();
+    let ivs: Vec<f32> = bytes("intervals_f32")
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    RegionColumns::from_flat(region["cell_mm"].as_f64().unwrap(), &cols, &ivs, None).unwrap()
+}
+
+/// The heights at which the vertical line through `(x, y)` crosses the triangles `t`, rising.
+fn crossings<'a>(
+    p: &[[f32; 3]],
+    t: impl Iterator<Item = &'a [u32; 3]>,
+    x: f64,
+    y: f64,
+) -> Vec<f64> {
     let mut zs = Vec::new();
     for tri in t {
         let [a, b, c] = tri.map(|k| p[k as usize].map(f64::from));
@@ -48,68 +120,49 @@ fn crossings(p: &[[f32; 3]], t: &[[u32; 3]], x: f64, y: f64) -> Vec<f64> {
     zs
 }
 
-/// M5.49's comparison: on the M6 × 1 tapped block, `sim.stock` after the last step draws the
-/// thread region, and its mesh is the oracle's region stock (`region_snapshots` on the
-/// simulation's own files and input), column for column: the line through a point of each
-/// column crosses the mesh at its intervals' ends (to f32), nowhere else; the spans cover
-/// exactly the region's columns. Before any thread-mill move there is no region.
-#[test]
-fn the_drawn_thread_region_is_the_oracles_stock() {
-    let mut ctx = ctx_with(&crate::thread_tests::m6_block_files());
-    let r = Registry::new();
-    let v = r
-        .invoke(
-            &mut ctx,
-            "sim.stock",
-            json!({ "path": "j/job.json", "include_path": false, "at_many": [0] }),
-        )
-        .unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
-    let value = &v["value"];
-    let region = &value["stock"]["region"];
-    assert!(
-        region.is_object(),
-        "no region: {:#}",
-        value["stock"]["cell_mm"]
-    );
-    assert!(region.get("unsupported").is_none(), "{region:#}");
-    // Step 0: nothing cut, no region.
-    assert!(value["stocks"][0]["stock"].get("region").is_none());
-
-    let (p, t, spans) = decode(region);
-    assert_eq!(region["triangles"], json!(t.len()));
+/// Asserts that the mesh drawn from `drawn` is the oracle's region `oracle` (module docs).
+fn assert_drawn_is(drawn: &RegionColumns, oracle: &RegionStock) {
+    let mesh = drawn.mesh(crate::sim_region::MAX_REGION_TRIANGLES);
+    assert!(mesh.unsupported.is_none(), "{:?}", mesh.unsupported);
+    let p: Vec<[f32; 3]> = mesh.positions.as_chunks::<3>().0.to_vec();
+    let t: Vec<[u32; 3]> = mesh.indices.as_chunks::<3>().0.to_vec();
     assert!(!t.is_empty());
-    let sim = ctx.session.simulations.values().next().unwrap();
-    let steps = sim::timeline(sim, 10.0, crate::preview::MAX_SEGMENTS)
-        .unwrap()
-        .steps;
-    let oracle = pathcraft_oracle::region_snapshots(
-        &sim.files,
-        &sim.input,
-        &[sim::snapshot_at(&steps, steps.len())],
-        &Cancel::never(),
-    )
-    .unwrap()
-    .remove(0)
-    .expect("the oracle's region");
     let c = oracle.cell();
-    assert_eq!(region["cell_mm"], json!(c));
-    assert_eq!(region["columns"], json!(oracle.columns().count()));
-    // Some column holds the thread: more than one interval (the teeth's grooves).
-    assert!(oracle.columns().any(|(_, iv)| iv.len() > 1));
+    assert_eq!(drawn.cell, c);
+    assert_eq!(drawn.columns.len(), oracle.columns().count());
+    assert_eq!(drawn.intervals() as u64, oracle.intervals());
     let mut cells: Vec<(i64, i64)> = Vec::new();
-    for s in &spans {
+    for s in drawn.spans() {
         for i in s[1]..s[2] {
-            cells.push((i64::from(i), i64::from(s[0])));
+            cells.push((i, s[0]));
         }
     }
     cells.sort_unstable();
     let mut want: Vec<(i64, i64)> = oracle.columns().map(|(k, _)| k).collect();
     want.sort_unstable();
     assert_eq!(cells, want);
+    // The faces seen from above, by the cell their centroid lies in: a vertical line inside a
+    // cell can cross no other (every face lies over one cell).
+    let mut by_cell: std::collections::BTreeMap<(i64, i64), Vec<[u32; 3]>> = Default::default();
+    for tri in &t {
+        let [a, b, d] = tri.map(|k| p[k as usize].map(f64::from));
+        let area = (b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1]);
+        if area.abs() < 1e-3 * c * c {
+            continue; // a side face
+        }
+        let (cx, cy) = ((a[0] + b[0] + d[0]) / 3.0, (a[1] + b[1] + d[1]) / 3.0);
+        by_cell
+            .entry(((cx / c).floor() as i64, (cy / c).floor() as i64))
+            .or_default()
+            .push(*tri);
+    }
+    let faces: usize = by_cell.values().map(Vec::len).sum();
+    let wanted: usize = oracle.columns().map(|(_, iv)| 4 * iv.len()).sum();
+    assert_eq!(faces, wanted, "two triangles per top and per bottom");
     for ((i, j), iv) in oracle.columns() {
         // A point inside the cell, off its quads' diagonals.
         let (x, y) = ((i as f64 + 0.3) * c, (j as f64 + 0.6) * c);
-        let zs = crossings(&p, &t, x, y);
+        let zs = crossings(&p, by_cell.get(&(i, j)).into_iter().flatten(), x, y);
         let ends: Vec<f64> = iv.iter().flat_map(|&(lo, hi)| [lo, hi]).collect();
         assert_eq!(zs.len(), ends.len(), "column ({i}, {j}): {zs:?} vs {iv:?}");
         for (a, b) in zs.iter().zip(&ends) {
@@ -119,4 +172,121 @@ fn the_drawn_thread_region_is_the_oracles_stock() {
             );
         }
     }
+}
+
+/// The oracle's region of the session's simulation after `k` steps.
+fn oracle_region(ctx: &Ctx, k: usize) -> Option<RegionStock> {
+    let sim = ctx.session.simulations.values().next().unwrap();
+    let steps = sim::timeline(sim, 10.0, crate::preview::MAX_SEGMENTS)
+        .unwrap()
+        .steps;
+    pathcraft_oracle::region_snapshots(
+        &sim.files,
+        &sim.input,
+        &[sim::snapshot_at(&steps, k.min(steps.len()))],
+        &Cancel::never(),
+    )
+    .unwrap()
+    .remove(0)
+}
+
+/// M5.49's comparison: on the M6 × 1 tapped block, `sim.stock` after the last step draws the
+/// thread region, and its mesh is the oracle's region stock (`region_snapshots` on the
+/// simulation's own files and input), column for column: the line through a point of each
+/// column crosses the mesh at its intervals' ends (to f32), nowhere else; its cells are the
+/// region's, and some column holds the thread's grooves. Before any move there is no region.
+#[test]
+fn the_drawn_thread_region_is_the_oracles_stock() {
+    let mut ctx = session();
+    let v = Registry::new()
+        .invoke(
+            &mut ctx,
+            "sim.stock",
+            json!({ "path": "j/job.json", "include_path": false, "at_many": [0] }),
+        )
+        .unwrap_or_else(|e| panic!("{e}\n{:#?}", e.diagnostics));
+    let value = &v["value"];
+    let region = &value["stock"]["region"];
+    assert!(region.is_object(), "no region: {value:#}");
+    assert!(region.get("unsupported").is_none(), "{region:#}");
+    assert!(value["stocks"][0]["stock"].get("region").is_none());
+    let steps = value["steps"].as_u64().unwrap() as usize;
+    let oracle = oracle_region(&ctx, steps).expect("the oracle's region");
+    assert!(oracle.columns().any(|(_, iv)| iv.len() > 1));
+    assert_eq!(region["columns"], json!(oracle.columns().count()));
+    assert_eq!(region["intervals"], json!(oracle.intervals()));
+    assert_drawn_is(&decode(region), &oracle);
+}
+
+/// `sim.advance` gives the region as `sim.stock` does: with a whole grid (`full`) the region at
+/// `to`; stepping forward, the region only when one of its columns changed since `from`, so a
+/// caller that applies every result holds the oracle's region at each step; none before the
+/// thread mill's first move.
+#[test]
+fn sim_advance_brings_the_region_when_it_changes() {
+    let mut ctx = session();
+    let r = Registry::new();
+    let advance = |ctx: &mut Ctx, from: Option<usize>, to: usize| {
+        let mut p = json!({ "path": "j/job.json", "to": to });
+        if let Some(f) = from {
+            p["from"] = json!(f);
+        }
+        r.invoke(ctx, "sim.advance", p)
+            .unwrap_or_else(|e| panic!("{e}"))["value"]
+            .clone()
+    };
+    let start = advance(&mut ctx, None, 0);
+    assert!(start.get("region").is_none());
+    let steps = start["steps"].as_u64().unwrap() as usize;
+    let whole = advance(&mut ctx, None, steps);
+    assert_eq!(whole["full"], json!(true));
+    assert_drawn_is(
+        &decode(&whole["region"]),
+        &oracle_region(&ctx, steps).unwrap(),
+    );
+    // Forward in chunks from the start: the held region is the oracle's after every chunk.
+    let chunk = steps.div_ceil(6).max(1);
+    let (mut held, mut at, mut sent) = (None, 0, 0);
+    while at < steps {
+        let to = (at + chunk).min(steps);
+        let v = advance(&mut ctx, Some(at), to);
+        assert_eq!(v["full"], json!(false));
+        if let Some(region) = v.get("region") {
+            held = Some(decode(region));
+            sent += 1;
+        }
+        match (oracle_region(&ctx, to), &held) {
+            (Some(o), Some(h)) => assert_drawn_is(h, &o),
+            (None, None) => {}
+            (o, h) => panic!("at {to}: oracle {}, held {}", o.is_some(), h.is_some()),
+        }
+        at = to;
+    }
+    assert!(sent >= 1);
+    // A call that runs no step changes no column and sends no region.
+    let v = advance(&mut ctx, Some(steps), steps);
+    assert!(v.get("region").is_none(), "{v:#}");
+}
+
+/// `sim.render_png`'s top view draws the region's column tops where it has them: the image with
+/// the region differs from the heightmap's alone.
+#[test]
+fn the_hillshade_shows_the_region_from_above() {
+    let ctx = session();
+    let sim = ctx.session.simulations.values().next().unwrap();
+    let hm = sim.final_stock.as_deref().unwrap();
+    let region = crate::sim_region::final_region(&sim.files, &sim.input, &Cancel::never())
+        .unwrap()
+        .expect("a region");
+    // The WCS is at the stock's top.
+    let with = crate::commands::render::hillshade(hm, 0.0, 4096, Some(&region));
+    let without = crate::commands::render::hillshade(hm, 0.0, 4096, None);
+    assert_eq!((with.width, with.height), (without.width, without.height));
+    let differ = with
+        .rgb
+        .chunks(3)
+        .zip(without.rgb.chunks(3))
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(differ > 0, "the region changes nothing");
 }

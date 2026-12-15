@@ -37,6 +37,7 @@ use crate::sim::Simulation;
 use crate::sim::Step;
 use crate::sim::snapshot_at;
 use pathcraft_oracle::ProgramFile;
+use pathcraft_oracle::RegionStock;
 use pathcraft_oracle::SnapshotAt;
 use pathcraft_oracle::StockPlayer;
 use pathcraft_oracle::VerifyInput;
@@ -80,6 +81,9 @@ pub struct Play {
     keyframes: Vec<(usize, StockPlayer)>,
     interval: usize,
     cap: usize,
+    /// Whether a run can have a thread region (a thread mill among the tools): only then is
+    /// the region followed.
+    regions: bool,
 }
 
 impl std::fmt::Debug for Play {
@@ -132,7 +136,36 @@ impl Play {
             at: 0,
             keyframes: Vec::new(),
             interval: FIRST_INTERVAL,
+            regions: crate::sim_region::has_thread_mill(&sim.input),
         }
+    }
+
+    /// The thread region's stock (M5.48, D92) after [`Play::at`] steps, as the last
+    /// [`Play::serve`] left it: after a [`Change::Full`] the region (`None` inside: no region);
+    /// after [`Change::Cells`] the region only when one of its columns changed between the
+    /// call's `from` and where it stopped, else `None` (the caller's is still right). So it
+    /// depends only on the steps, like the stock. Bit for bit `region_snapshots` at the
+    /// player's position. `cancelled` once `cancel` is set (the player then restarts).
+    pub fn region(
+        &mut self,
+        change: &Change,
+        cancel: &Cancel,
+    ) -> Result<Option<Option<RegionStock>>, CommandError> {
+        if !self.regions {
+            return Ok(matches!(change, Change::Full).then_some(None));
+        }
+        let region = match self.player.region(cancel) {
+            Ok(r) => r,
+            Err(e) => {
+                let e = oracle_error(e);
+                if e.code == code::CANCELLED {
+                    self.restart();
+                }
+                return Err(e);
+            }
+        };
+        let changed = self.player.take_changed_region().is_some();
+        Ok((matches!(change, Change::Full) || changed).then_some(region))
     }
 
     /// The steps of the timeline.
@@ -212,6 +245,11 @@ impl Play {
                     self.player.take_changed();
                 } else {
                     self.seek_checked(f, cancel)?;
+                }
+                if self.regions {
+                    // The region at `from`, so the changes `region` reports start there.
+                    self.player.region(cancel).map_err(oracle_error)?;
+                    self.player.take_changed_region();
                 }
                 let reached = to.min(f.saturating_add(max_steps));
                 let changed = self.advance(reached, cancel)?;

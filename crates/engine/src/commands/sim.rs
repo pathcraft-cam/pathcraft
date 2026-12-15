@@ -194,55 +194,46 @@ pub struct SimGrid {
     pub region: Option<SimRegion>,
 }
 
-/// The thread region's stock (D92, M5.48) as a triangle mesh in the workpiece frame: the
-/// boundary of its tri-dexel columns, each material interval of a column a box over its cell,
-/// so a vertical line through a cell centre meets the mesh exactly at the ends of that
-/// column's intervals (`engine::sim_region`). Outside the region the stock is the grid's.
+/// The thread region's stock (D92, M5.48): its tri-dexel columns, each the material along Z
+/// over one cell of the region's lattice, in the workpiece frame. Outside the region the stock
+/// is the grid's; over the region's cells it is these columns. Draw them as the boundary of
+/// their boxes (each interval of a column a box over its cell): `engine::sim_region`'s
+/// `RegionColumns::from_flat` and `mesh` build that mesh, which a vertical line through a cell
+/// meets exactly at the column's interval ends.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct SimRegion {
     /// The region's cell, mm: column `(i, j)` stands over `[i·cell_mm, (i+1)·cell_mm] ×
     /// [j·cell_mm, (j+1)·cell_mm]` of the workpiece frame.
     pub cell_mm: f64,
-    /// The region's columns.
     pub columns: usize,
-    pub triangles: usize,
-    /// Base64 of little-endian `f32`, three per vertex: x, y, z.
-    pub positions_f32: String,
-    /// Base64 of little-endian `u32`, three per triangle, counter-clockwise seen from outside
-    /// the material.
-    pub indices_u32: String,
-    /// Base64 of little-endian `i32`, three per span: row `j` and columns `i0..i1` of the
-    /// region's cells, row by row. The grid is the region's mesh there.
-    pub spans_i32: String,
-    /// Why the region has no triangles: the oracle could not follow it, or the mesh would
-    /// have more than 4 000 000 triangles.
+    pub intervals: usize,
+    /// Base64 of little-endian `i32`, three per column, rows (`j` rising) then `i` rising:
+    /// `i`, `j` and the column's number of intervals.
+    pub columns_i32: String,
+    /// Base64 of little-endian `f32`, two per interval in the columns' order: its bottom and
+    /// top, mm, rising within a column.
+    pub intervals_f32: String,
+    /// Why the oracle could not follow the region; it then has no columns.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<String>,
 }
 
 impl SimRegion {
-    pub(crate) fn of(m: &crate::sim_region::RegionMesh) -> SimRegion {
-        let f: Vec<u8> = m.positions.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let i: Vec<u8> = m.indices.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let spans: Vec<u8> = m
-            .spans
-            .iter()
-            .flatten()
-            .flat_map(|&v| {
-                i32::try_from(v)
-                    .unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
-                    .to_le_bytes()
-            })
-            .collect();
-        SimRegion {
-            cell_mm: m.cell,
-            columns: m.columns,
-            triangles: m.triangles(),
-            positions_f32: base64::encode(&f),
-            indices_u32: base64::encode(&i),
-            spans_i32: base64::encode(&spans),
-            unsupported: m.unsupported.clone(),
-        }
+    pub(crate) fn of(r: &pathcraft_oracle::RegionStock) -> Result<SimRegion, CommandError> {
+        let c = crate::sim_region::RegionColumns::of(r);
+        let (cols, ivs) = c
+            .to_flat()
+            .map_err(|e| CommandError::new(code::INVALID_PARAMS, format!("the region: {e}")))?;
+        let cb: Vec<u8> = cols.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let ib: Vec<u8> = ivs.iter().flat_map(|v| v.to_le_bytes()).collect();
+        Ok(SimRegion {
+            cell_mm: c.cell,
+            columns: c.columns.len(),
+            intervals: c.intervals(),
+            columns_i32: base64::encode(&cb),
+            intervals_f32: base64::encode(&ib),
+            unsupported: c.unsupported,
+        })
     }
 }
 
@@ -601,12 +592,7 @@ impl Command for Stock {
                     top: g.top,
                     heights_f32: base64::encode(&heights),
                     material_cells: g.material_cells,
-                    region: region.map(|r| {
-                        SimRegion::of(&crate::sim_region::region_mesh(
-                            &r,
-                            crate::sim_region::MAX_REGION_TRIANGLES,
-                        ))
-                    }),
+                    region: region.as_ref().map(SimRegion::of).transpose()?,
                 },
             });
         }
@@ -796,6 +782,11 @@ pub struct SimAdvance {
     /// Base64 of little-endian `f32`, the rectangle's heights row-major (`j · nx + i` within
     /// it), each in `[bottom, top]`; `bottom` where no material is left.
     pub heights_f32: String,
+    /// The thread region's stock at `at` (D92), as `sim.stock` gives it. With `full` it is the
+    /// region, and absent when there is none. Otherwise it comes only when a column of the
+    /// region changed from the stock after `from`; absent, the caller's region still holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<SimRegion>,
 }
 
 impl Command for Advance {
@@ -929,6 +920,16 @@ impl Command for Advance {
             Ok(s) => s,
             Err(e) => return Err(forget_if_cancelled(ctx, &key, made, e)),
         };
+        let region = match play.region(&change, &cancel) {
+            Ok(r) => r.flatten().as_ref().map(SimRegion::of).transpose()?,
+            Err(e) => return Err(forget_if_cancelled(ctx, &key, made, e)),
+        };
+        let play = ctx
+            .session
+            .simulations
+            .get_mut(&key)
+            .and_then(|s| s.play.as_deref_mut())
+            .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no playback"))?;
         let point = play.point(at);
         let hm = play.stock().ok_or_else(|| no_model(&diagnostics))?;
         let (full, rect) = match change {
@@ -983,6 +984,7 @@ impl Command for Advance {
                     ny: rect.ny,
                 },
                 heights_f32: base64::encode(&bytes),
+                region,
             },
             diagnostics,
         })

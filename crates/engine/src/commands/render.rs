@@ -122,17 +122,40 @@ fn pixels(n: usize, long: usize, size: u32) -> u32 {
 }
 
 /// Hillshade of the stock model. `top` is the stock's initial top (for the colour ramp). The
-/// image has at most `size` pixels on its longer side and never more pixels than cells.
-pub fn hillshade(hm: &Heightmap, top: f64, size: u32) -> Image {
+/// image has at most `size` pixels on its longer side and never more pixels than cells. Where
+/// the thread region's stock (`region`, D92) has a column, its top replaces the heightmap's
+/// height, cut when it lies below `top` or the column has a gap (a thread's groove), and
+/// background where the column holds no material.
+pub fn hillshade(
+    hm: &Heightmap,
+    top: f64,
+    size: u32,
+    region: Option<&pathcraft_oracle::RegionStock>,
+) -> Image {
     let g = hm.grid;
     let size = size.clamp(1, MAX_SIZE);
     let long = g.nx.max(g.ny).max(1);
     let (w, h) = (pixels(g.nx, long, size), pixels(g.ny, long, size));
     let bottom = hm.bottom();
     let span = (top - bottom).max(1e-9);
+    // The thread region's column under a heightmap cell's centre, if any: its top and
+    // whether it is cut (`None` inside: no material).
+    let region_at = |i: usize, j: usize| -> Option<Option<(f64, bool)>> {
+        let r = region?;
+        let c = r.cell();
+        let (x, y) = (g.cx(i), g.cy(j));
+        let iv = r.column((x / c).floor() as i64, (y / c).floor() as i64)?;
+        Some(
+            iv.last()
+                .map(|&(_, hi)| (hi.max(bottom), iv.len() > 1 || hi < top)),
+        )
+    };
     // Height of a cell for shading: through-cuts sit at the bottom; no stock is `None`.
     let at = |i: i64, j: i64| -> Option<f64> {
         let (i, j) = (usize::try_from(i).ok()?, usize::try_from(j).ok()?);
+        if let Some(col) = region_at(i, j) {
+            return col.map(|(z, _)| z);
+        }
         let (z, _) = hm.cell(i, j)?;
         let z = f64::from(z);
         z.is_finite().then(|| z.max(bottom))
@@ -146,8 +169,13 @@ pub fn hillshade(hm: &Heightmap, top: f64, size: u32) -> Image {
         let j = (g.ny.saturating_sub(1)).saturating_sub(py * g.ny / h as usize) as i64;
         for px in 0..w as usize {
             let i = (px * g.nx / w as usize) as i64;
-            let colour = match (at(i, j), hm.cell(i as usize, j as usize)) {
-                (Some(z), Some((_, tag))) => {
+            // A region column is cut by what its shape says; elsewhere the blame tag does.
+            let tag = match region_at(i as usize, j as usize) {
+                Some(col) => col.map(|(_, cut)| u32::from(cut)),
+                None => hm.cell(i as usize, j as usize).map(|(_, tag)| tag),
+            };
+            let colour = match (at(i, j), tag) {
+                (Some(z), Some(tag)) => {
                     let n = |di: i64, dj: i64| at(i + di * step, j + dj * step).unwrap_or(z);
                     let dzdx = ((n(1, 1) + 2.0 * n(1, 0) + n(1, -1))
                         - (n(-1, 1) + 2.0 * n(-1, 0) + n(-1, -1)))
@@ -253,7 +281,8 @@ impl Command for RenderPng {
                 session: p.session,
             },
         )?;
-        let (shape, report, stock, diagnostics, ops) = if p.gcode.is_empty() {
+        let cancel = ctx.cancel.clone();
+        let (shape, report, stock, diagnostics, ops, region) = if p.gcode.is_empty() {
             if !p.tools.is_empty() {
                 return Err(CommandError::new(
                     code::INVALID_PARAMS,
@@ -276,16 +305,27 @@ impl Command for RenderPng {
                 c.judged.report().pass,
                 pipeline::report_value(c.judged.report()),
             );
-            (c.input.stock, report, c.judged.stock().cloned(), d, ops)
+            let (files, _, _) = c.judged.playback_parts();
+            let region = crate::sim_region::final_region(&files, &c.input, &cancel)?;
+            (
+                c.input.stock,
+                report,
+                c.judged.stock().cloned(),
+                d,
+                ops,
+                region,
+            )
         } else {
             let c = pipeline::check_files(ctx, &loaded, p.setup.as_deref(), &p.gcode, &p.tools)?;
             let report = (c.report.pass, pipeline::report_value(&c.report));
+            let region = crate::sim_region::final_region(&c.files, &c.input, &cancel)?;
             (
                 c.input.stock,
                 report,
                 c.stock.map(Arc::new),
                 c.diagnostics,
                 c.ops,
+                region,
             )
         };
         let Some(hm) = stock else {
@@ -305,7 +345,7 @@ impl Command for RenderPng {
                 ));
             }
         };
-        let img = hillshade(&hm, top, size);
+        let img = hillshade(&hm, top, size, region.as_ref());
         let bytes = encode_png(&img)
             .map_err(|e| CommandError::new(code::INVALID_PARAMS, format!("PNG encoding: {e}")))?;
         if let Some(path) = &p.output {

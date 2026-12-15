@@ -10,36 +10,219 @@
 //!   and on each of its four sides the parts of `[z_lo, z_hi]` the neighbouring column has no
 //!   material at. So a vertical ray through a cell centre crosses the mesh exactly at the ends
 //!   of that column's intervals: the mesh is the oracle's stock, not an approximation of it.
-//! * Outside the region the stock is the heightmap's. `spans` lists the region's cells row by
-//!   row, so a front end leaves the heightmap out there and draws the mesh instead.
-//! * A mesh above [`MAX_REGION_TRIANGLES`] is not built: the region then comes without
-//!   triangles and says why (`unsupported`), never cut short.
+//! * Outside the region the stock is the heightmap's. [`RegionColumns::spans`] lists the
+//!   region's cells row by row, so a front end leaves the heightmap out there and draws the
+//!   mesh instead.
+//! * The commands return the columns themselves ([`RegionColumns::to_flat`], intervals in
+//!   f32), a few bytes per interval; a front end builds the mesh with [`RegionColumns::mesh`],
+//!   the one builder the comparison test checks against the oracle. The mesh is about eight
+//!   triangles per interval, far larger than its columns.
+//! * A mesh above [`MAX_REGION_TRIANGLES`] is not built: it then comes without triangles and
+//!   says why (`unsupported`), never cut short.
 //!
 //! Source: the boundary of a union of axis-aligned boxes on a grid (each face kept where the
 //! neighbouring cell is empty), as in voxel surface extraction; interval difference on sorted
 //! intervals. The columns' meaning is the oracle's (docs/oracle.md §2 step 3, "The thread
 //! region's stock").
 
+use crate::Cancel;
+use crate::CommandError;
+use crate::code;
+use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::RegionStock;
+use pathcraft_oracle::SnapshotAt;
 use pathcraft_oracle::VerifyInput;
 use pathcraft_tool::Cutter;
+use std::collections::BTreeMap;
 
 /// The most triangles of a region's mesh.
 pub const MAX_REGION_TRIANGLES: usize = 4_000_000;
+/// The most columns and intervals a region's data may give ([`RegionColumns::from_flat`]):
+/// the oracle's own snapshot cap (`MAX_SNAPSHOT_CELLS`) bounds what it can hold.
+pub const MAX_REGION_ENTRIES: usize = 64_000_000;
+
+/// A thread region's stock as data: its cell and the material intervals of each column, by
+/// cell index (module docs). The oracle's (`RegionStock`) in f64, or read back from a
+/// command's result in f32.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RegionColumns {
+    /// The region's cell, mm.
+    pub cell: f64,
+    /// The material intervals `(z_lo, z_hi)` of each column `(i, j)`, rising.
+    pub columns: BTreeMap<(i64, i64), Vec<(f64, f64)>>,
+    /// Why the oracle could not follow the region; its columns are then empty.
+    pub unsupported: Option<String>,
+}
+
+impl RegionColumns {
+    /// The oracle's region stock.
+    pub fn of(r: &RegionStock) -> RegionColumns {
+        RegionColumns {
+            cell: r.cell(),
+            columns: r.columns().map(|(k, iv)| (k, iv.to_vec())).collect(),
+            unsupported: r.unsupported().map(str::to_owned),
+        }
+    }
+
+    /// The columns in rows (`j` rising, then `i`): three `i32` per column (`i`, `j` and its
+    /// number of intervals) and two `f32` per interval (`z_lo`, `z_hi`), as `sim.stock`
+    /// returns them. A cell index beyond 32 bits is an error.
+    pub fn to_flat(&self) -> Result<(Vec<i32>, Vec<f32>), String> {
+        let mut keys: Vec<&(i64, i64)> = self.columns.keys().collect();
+        keys.sort_unstable_by_key(|&&(i, j)| (j, i));
+        let mut cols = Vec::with_capacity(keys.len().saturating_mul(3));
+        let mut ivs = Vec::new();
+        let n32 = |v: i64| i32::try_from(v).map_err(|_| format!("cell index {v} beyond 32 bits"));
+        for k in keys {
+            let iv = self.columns.get(k).map_or(&[][..], Vec::as_slice);
+            cols.extend([
+                n32(k.0)?,
+                n32(k.1)?,
+                n32(i64::try_from(iv.len()).unwrap_or(i64::MAX))?,
+            ]);
+            for &(lo, hi) in iv {
+                ivs.extend([lo as f32, hi as f32]);
+            }
+        }
+        Ok((cols, ivs))
+    }
+
+    /// The columns read back from [`RegionColumns::to_flat`]'s form. Counts that do not match,
+    /// a negative count, a non-finite or falling interval, or more than [`MAX_REGION_ENTRIES`]
+    /// entries is an error, never a partial region.
+    pub fn from_flat(
+        cell: f64,
+        cols: &[i32],
+        ivs: &[f32],
+        unsupported: Option<String>,
+    ) -> Result<RegionColumns, String> {
+        if !(cell.is_finite() && cell > 0.0) {
+            return Err(format!("cell {cell} is not a positive size"));
+        }
+        if !cols.len().is_multiple_of(3) || !ivs.len().is_multiple_of(2) {
+            return Err("the column or interval data is not whole".to_owned());
+        }
+        if cols.len() / 3 + ivs.len() / 2 > MAX_REGION_ENTRIES {
+            return Err(format!(
+                "more than {MAX_REGION_ENTRIES} columns and intervals"
+            ));
+        }
+        let mut columns = BTreeMap::new();
+        let mut at = 0usize;
+        for &[i, j, n] in cols.as_chunks::<3>().0 {
+            let n = usize::try_from(n).map_err(|_| format!("column ({i}, {j}): count {n}"))?;
+            let end = at
+                .checked_add(n.saturating_mul(2))
+                .filter(|&e| e <= ivs.len())
+                .ok_or_else(|| format!("column ({i}, {j}): more intervals than given"))?;
+            let mut iv = Vec::with_capacity(n);
+            for &[lo, hi] in ivs.get(at..end).unwrap_or(&[]).as_chunks::<2>().0 {
+                let (lo, hi) = (f64::from(lo), f64::from(hi));
+                if !(lo.is_finite() && hi.is_finite() && lo <= hi) {
+                    return Err(format!("column ({i}, {j}): interval {lo} to {hi}"));
+                }
+                iv.push((lo, hi));
+            }
+            at = end;
+            columns.insert((i64::from(i), i64::from(j)), iv);
+        }
+        if at != ivs.len() {
+            return Err("more intervals than the columns count".to_owned());
+        }
+        Ok(RegionColumns {
+            cell,
+            columns,
+            unsupported,
+        })
+    }
+
+    /// The number of intervals of all columns.
+    pub fn intervals(&self) -> usize {
+        self.columns.values().map(Vec::len).sum()
+    }
+
+    /// The region's cells, row by row: `[j, i0, i1]` for cells `i0..i1` of row `j`.
+    pub fn spans(&self) -> Vec<[i64; 3]> {
+        let mut keys: Vec<(i64, i64)> = self.columns.keys().copied().collect();
+        keys.sort_unstable_by_key(|&(i, j)| (j, i));
+        let mut spans: Vec<[i64; 3]> = Vec::new();
+        for (i, j) in keys {
+            match spans.last_mut() {
+                Some(s) if s[0] == j && s[2] == i => s[2] = i.saturating_add(1),
+                _ => spans.push([j, i, i.saturating_add(1)]),
+            }
+        }
+        spans
+    }
+
+    /// The region's stock as a mesh (module docs), with at most `max_triangles` triangles.
+    pub fn mesh(&self, max_triangles: usize) -> RegionMesh {
+        let c = self.cell;
+        let mut b = Builder {
+            positions: Vec::new(),
+            indices: Vec::new(),
+            max_triangles,
+            full: false,
+        };
+        let none: &[(f64, f64)] = &[];
+        let column = |i: i64, j: i64| self.columns.get(&(i, j)).map_or(none, Vec::as_slice);
+        for (&(i, j), ivs) in &self.columns {
+            let (x0, x1) = (i as f64 * c, (i as f64 + 1.0) * c);
+            let (y0, y1) = (j as f64 * c, (j as f64 + 1.0) * c);
+            for &(lo, hi) in ivs {
+                b.quad([[x0, y0, hi], [x1, y0, hi], [x1, y1, hi], [x0, y1, hi]]);
+                b.quad([[x0, y0, lo], [x0, y1, lo], [x1, y1, lo], [x1, y0, lo]]);
+            }
+            let side =
+                |di: i64, dj: i64| exposed(ivs, column(i.saturating_add(di), j.saturating_add(dj)));
+            for (a, z) in side(1, 0) {
+                b.quad([[x1, y0, a], [x1, y1, a], [x1, y1, z], [x1, y0, z]]);
+            }
+            for (a, z) in side(-1, 0) {
+                b.quad([[x0, y0, a], [x0, y0, z], [x0, y1, z], [x0, y1, a]]);
+            }
+            for (a, z) in side(0, 1) {
+                b.quad([[x0, y1, a], [x0, y1, z], [x1, y1, z], [x1, y1, a]]);
+            }
+            for (a, z) in side(0, -1) {
+                b.quad([[x0, y0, a], [x1, y0, a], [x1, y0, z], [x0, y0, z]]);
+            }
+            if b.full {
+                break;
+            }
+        }
+        let unsupported = if let Some(why) = &self.unsupported {
+            Some(why.clone())
+        } else if b.full {
+            Some(format!(
+                "the thread region's stock needs more than {max_triangles} triangles to draw"
+            ))
+        } else {
+            None
+        };
+        let (positions, indices) = if b.full {
+            (Vec::new(), Vec::new())
+        } else {
+            (b.positions, b.indices)
+        };
+        RegionMesh {
+            cell: c,
+            positions,
+            indices,
+            unsupported,
+        }
+    }
+}
 
 /// A region's stock as a mesh in the workpiece frame (module docs).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RegionMesh {
     /// The region's cell, mm.
     pub cell: f64,
-    /// The region's columns.
-    pub columns: usize,
     /// Three per vertex: x, y, z.
     pub positions: Vec<f32>,
     /// Three per triangle, counter-clockwise seen from outside the material.
     pub indices: Vec<u32>,
-    /// The region's cells, row by row: `[j, i0, i1]` for cells `i0..i1` of row `j`.
-    pub spans: Vec<[i64; 3]>,
     /// Why there is no mesh: the oracle could not follow the region, or the mesh is too large.
     pub unsupported: Option<String>,
 }
@@ -56,6 +239,40 @@ pub fn has_thread_mill(input: &VerifyInput) -> bool {
         .tools
         .values()
         .any(|t| matches!(t.cutter, Cutter::ThreadMill { .. }))
+}
+
+/// The thread region's stock after the whole sequence `files` (the oracle's
+/// `region_snapshots` at the end of the last file); `None` without a thread mill among the
+/// input's tools, or where the run has no region. `cancelled` once `cancel` is set.
+pub fn final_region(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    cancel: &Cancel,
+) -> Result<Option<RegionStock>, CommandError> {
+    let Some(last) = files.len().checked_sub(1) else {
+        return Ok(None);
+    };
+    if !has_thread_mill(input) {
+        return Ok(None);
+    }
+    let end = SnapshotAt {
+        file: last,
+        line: usize::MAX,
+    };
+    pathcraft_oracle::region_snapshots(files, input, &[end], cancel)
+        .map(|mut r| r.pop().flatten())
+        .map_err(|e| {
+            if e.code == code::CANCELLED {
+                return crate::cancelled();
+            }
+            CommandError::new(
+                code::INVALID_PARAMS,
+                format!(
+                    "the oracle's thread-region stock: {} ({})",
+                    e.message, e.code
+                ),
+            )
+        })
 }
 
 /// The parts of the intervals `a` not covered by any of `b` (both sorted and disjoint).
@@ -112,80 +329,6 @@ impl Builder {
             base.saturating_add(2),
             base.saturating_add(3),
         ]);
-    }
-}
-
-/// The region's stock as a mesh (module docs), with at most `max_triangles` triangles.
-pub fn region_mesh(r: &RegionStock, max_triangles: usize) -> RegionMesh {
-    let c = r.cell();
-    let mut keys: Vec<(i64, i64)> = r.columns().map(|(k, _)| k).collect();
-    keys.sort_unstable_by_key(|&(i, j)| (j, i));
-    let mut spans: Vec<[i64; 3]> = Vec::new();
-    for &(i, j) in &keys {
-        match spans.last_mut() {
-            Some(s) if s[0] == j && s[2] == i => s[2] = i.saturating_add(1),
-            _ => spans.push([j, i, i.saturating_add(1)]),
-        }
-    }
-    let mut b = Builder {
-        positions: Vec::new(),
-        indices: Vec::new(),
-        max_triangles,
-        full: false,
-    };
-    let none: &[(f64, f64)] = &[];
-    for &(i, j) in &keys {
-        let ivs = r.column(i, j).unwrap_or(none);
-        let (x0, x1) = (i as f64 * c, (i as f64 + 1.0) * c);
-        let (y0, y1) = (j as f64 * c, (j as f64 + 1.0) * c);
-        for &(lo, hi) in ivs {
-            b.quad([[x0, y0, hi], [x1, y0, hi], [x1, y1, hi], [x0, y1, hi]]);
-            b.quad([[x0, y0, lo], [x0, y1, lo], [x1, y1, lo], [x1, y0, lo]]);
-        }
-        let side = |di: i64, dj: i64| {
-            exposed(
-                ivs,
-                r.column(i.saturating_add(di), j.saturating_add(dj))
-                    .unwrap_or(none),
-            )
-        };
-        for (a, z) in side(1, 0) {
-            b.quad([[x1, y0, a], [x1, y1, a], [x1, y1, z], [x1, y0, z]]);
-        }
-        for (a, z) in side(-1, 0) {
-            b.quad([[x0, y0, a], [x0, y0, z], [x0, y1, z], [x0, y1, a]]);
-        }
-        for (a, z) in side(0, 1) {
-            b.quad([[x0, y1, a], [x0, y1, z], [x1, y1, z], [x1, y1, a]]);
-        }
-        for (a, z) in side(0, -1) {
-            b.quad([[x0, y0, a], [x1, y0, a], [x1, y0, z], [x0, y0, z]]);
-        }
-        if b.full {
-            break;
-        }
-    }
-    let unsupported = if let Some(why) = r.unsupported() {
-        Some(why.to_owned())
-    } else if b.full {
-        Some(format!(
-            "the thread region's stock needs more than {max_triangles} triangles to draw"
-        ))
-    } else {
-        None
-    };
-    let (positions, indices) = if b.full {
-        (Vec::new(), Vec::new())
-    } else {
-        (b.positions, b.indices)
-    };
-    RegionMesh {
-        cell: c,
-        columns: keys.len(),
-        positions,
-        indices,
-        spans,
-        unsupported,
     }
 }
 
