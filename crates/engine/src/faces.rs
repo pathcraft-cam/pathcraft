@@ -258,19 +258,41 @@ pub fn selected_triangles(
     Ok(mask)
 }
 
+/// The selection entry whose face each of the part's `triangles` triangles belongs to (`None`:
+/// none), for the entries `selected` (M2h.12, `Context::faces`): a STEP part's face index, or
+/// for a mesh the triangle that names its face ([`Faces::named`]). The strategy knows the
+/// selection by its entries, so a triangle carries its entry's value. Entries that name no
+/// face are left out here: [`selected_triangles`] refuses them first.
+pub fn selected_face_of(faces: &Faces, selected: &[u32], triangles: usize) -> Vec<Option<u32>> {
+    let mut of = vec![None; triangles];
+    for &entry in selected {
+        let Some((_, tris)) = usize::try_from(entry).ok().and_then(|e| faces.named(e)) else {
+            continue;
+        };
+        for t in tris {
+            if let Some(slot) = of.get_mut(t) {
+                *slot = Some(entry);
+            }
+        }
+    }
+    of
+}
+
 /// Checks the `faces` selection of operation `op` (operation `j` of setup `setup`) against the
 /// faces of its part, read again here (from the session's kept import when it has one): every
 /// index names a face of the part. An index beyond the part's faces, and a selection on a part
-/// without faces, are errors at the index; nothing is clamped or dropped (rule 2).
+/// without faces, are errors at the index; nothing is clamped or dropped (rule 2). Gives the
+/// selected face of each of the part's triangles ([`selected_face_of`]); `None` for another
+/// selection.
 pub(crate) fn check_selection(
     ctx: &Ctx,
     loaded: &Loaded,
     setup: usize,
     j: usize,
     op: &Operation,
-) -> Result<(), CommandError> {
+) -> Result<Option<Vec<Option<u32>>>, CommandError> {
     let Selection::Faces(selected) = &op.geometry.select else {
-        return Ok(());
+        return Ok(None);
     };
     let job = &loaded.job;
     let select = format!("/setups/{setup}/operations/{j}/geometry/select/faces");
@@ -310,44 +332,42 @@ pub(crate) fn check_selection(
         .at(loaded.locate(&select)));
     }
     let by_triangle = read.faces.is_by_triangle();
-    selected_triangles(&read.faces, selected, triangles)
-        .map(|_| ())
-        .map_err(|bad| {
-            let (i, message) = match bad {
-                BadEntry::NoFace(i, entry) if by_triangle => (
-                    i,
-                    format!(
-                        "operation {} selects the face of triangle {entry}, but part `{}` \
+    selected_triangles(&read.faces, selected, triangles).map_err(|bad| {
+        let (i, message) = match bad {
+            BadEntry::NoFace(i, entry) if by_triangle => (
+                i,
+                format!(
+                    "operation {} selects the face of triangle {entry}, but part `{}` \
                          (a mesh) has {triangles} triangles (0 to {}) and that one lies on no \
                          planar face: past the mesh or on a curved surface, whose facets are \
                          not offered",
-                        op.id,
-                        part.id,
-                        triangles.saturating_sub(1)
-                    ),
+                    op.id,
+                    part.id,
+                    triangles.saturating_sub(1)
                 ),
-                BadEntry::NoFace(i, face) => (
-                    i,
-                    format!(
-                        "operation {} selects face {face}, but part `{}` has {} faces (0 to {})",
-                        op.id,
-                        part.id,
-                        read.faces.len(),
-                        read.faces.len().saturating_sub(1)
-                    ),
+            ),
+            BadEntry::NoFace(i, face) => (
+                i,
+                format!(
+                    "operation {} selects face {face}, but part `{}` has {} faces (0 to {})",
+                    op.id,
+                    part.id,
+                    read.faces.len(),
+                    read.faces.len().saturating_sub(1)
                 ),
-                BadEntry::SameFace(i, entry, before) => (
-                    i,
-                    format!(
-                        "operation {} selects the face of triangle {entry}, which entry {before} \
+            ),
+            BadEntry::SameFace(i, entry, before) => (
+                i,
+                format!(
+                    "operation {} selects the face of triangle {entry}, which entry {before} \
                          already selects: a mesh's face is named once, by one of its triangles",
-                        op.id
-                    ),
+                    op.id
                 ),
-            };
-            CommandError::new(code::INVALID_JOB, message)
-                .at(loaded.locate(&format!("{select}/{i}")))
-        })
+            ),
+        };
+        CommandError::new(code::INVALID_JOB, message).at(loaded.locate(&format!("{select}/{i}")))
+    })?;
+    Ok(Some(selected_face_of(&read.faces, selected, triangles)))
 }
 
 #[cfg(test)]

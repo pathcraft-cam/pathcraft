@@ -74,6 +74,32 @@ struct Rays {
 
 const EMPTY: [f32; 2] = [f32::INFINITY, f32::NEG_INFINITY];
 
+/// How far the machine's axes at a rapid may be from orthonormal (dot products from 0 or 1):
+/// the forward kinematics' rounding, not a tolerance on motion.
+const FRAME_ROUNDING: f64 = 1e-9;
+
+/// How far a chord's end, searched to `T_ACCURACY_MM` of travel along the move, may lie from
+/// the same surface's end on a ray (mm): the measured agreement of the general sweep with the
+/// +Z path, where a chord's end moves faster than the tip near tangency (`tilted`'s tests).
+/// Not a tolerance on motion: it only tells a touch from an overlap.
+const CHORD_END_MM: f64 = 2e-6;
+
+/// The longest overlap of a ray's material `[m0, m1]` (f32) with a searched chord `[l, h]` that
+/// is a touch: the f32 spacing at the largest of the four ends plus [`CHORD_END_MM`].
+fn touch(m0: f32, m1: f32, l: f64, h: f64) -> f64 {
+    let m = f64::from(m0.abs().max(m1.abs())).max(l.abs()).max(h.abs());
+    m * f64::from(f32::EPSILON) + CHORD_END_MM
+}
+
+/// The overlap `(p, q)` of a ray's material `[m0, m1]` with the shank's chord `[l, h]`, or
+/// `None` when they only touch: the material's ends are f32 and the chord's are searched, so
+/// an overlap no longer than [`touch`] is within their rounding and the search's accuracy
+/// (review of #601, N1). Anything longer is contact.
+fn shank_overlap(m0: f32, m1: f32, l: f64, h: f64) -> Option<(f64, f64)> {
+    let (p, q) = (f64::from(m0).max(l), f64::from(m1).min(h));
+    (q - p > touch(m0, m1, l, h)).then_some((p, q))
+}
+
 impl Rays {
     fn new(n: usize) -> Rays {
         Rays {
@@ -98,6 +124,15 @@ impl Rays {
         {
             out.extend_from_slice(rest);
         }
+    }
+
+    /// Whether ray `k` is one interval starting at or below `bottom`.
+    fn single_from(&self, k: usize, bottom: f32) -> bool {
+        let one = self.more.get(k).copied().unwrap_or(0) == 0;
+        one && self
+            .head
+            .get(k)
+            .is_some_and(|h| h[0] <= h[1] && h[0] <= bottom)
     }
 
     fn top(&self, k: usize) -> Option<f32> {
@@ -330,6 +365,20 @@ impl TriDexel {
                 side: SideRemoval::default(),
             };
             t.fill(shape);
+            // A cylinder thinner than the lattice's spacing can miss every ray of a family: the
+            // model would hold no material in it and judge nothing there (review of #601, N7).
+            if t.round {
+                let some = |r: &Rays| r.head.iter().any(|h| h[0] <= h[1]);
+                if !(some(&t.z) && some(&t.x) && some(&t.y)) {
+                    return Err(Unsupported {
+                        code: crate::code::UNSUPPORTED,
+                        message: format!(
+                            "the cylinder stock is too thin for the tri-dexel lattice at {cell} mm: \
+                             a family of rays holds no material"
+                        ),
+                    });
+                }
+            }
             return Ok(t);
         }
         Err(Unsupported {
@@ -489,13 +538,16 @@ impl TriDexel {
                     continue;
                 }
                 let new = f64::from(new32);
+                // A box's Z ray that is still one interval from its bottom loses `old − new`,
+                // as before (bit for bit). A cylinder's Z rays end at their chord, and a ray
+                // that a cut at another axis split (a tunnel) loses what the cut removes.
+                let whole = !self.round && self.z.single_from(k, self.bottom as f32);
                 // Never more intervals than before: cutting off the top.
                 let cut = self.z.cut(k, new32, f32::INFINITY, usize::MAX, &mut buf);
-                // A box's Z rays reach down to its bottom; a cylinder's end at its chord.
-                let removed = if self.round {
-                    cut.unwrap_or(0.0)
-                } else {
+                let removed = if whole {
                     old - new.max(self.bottom)
+                } else {
+                    cut.unwrap_or(0.0)
                 };
                 out.contact.cells += 1;
                 out.contact.removed_volume += removed * area;
@@ -593,67 +645,56 @@ impl TriDexel {
         )
     }
 
-    /// Every ray of the three directions that crosses the box `[bl, bh]`, with its index in
-    /// its family and its extent through the stock's box: `(family, index, ray)`, family 0 for
-    /// Z, 1 for X, 2 for Y. A ray outside the box meets nothing in it.
-    fn each_ray(&self, bl: Vec3, bh: Vec3, mut f: impl FnMut(usize, usize, Ray)) {
+    /// The rays within the box `[bl, bh]` as (family, index): the Z rays, then per layer the X
+    /// and Y rays. The iterator holds copies of the ranges, not the model, so a caller may cut
+    /// while it walks them; nothing is collected (review of #601, N5).
+    fn ray_indices(&self, bl: Vec3, bh: Vec3) -> impl Iterator<Item = (usize, usize)> + use<> {
+        let g = self.grid;
+        let ok = bl.x <= bh.x && bl.y <= bh.y && bl.z <= bh.z;
+        let (i0, i1) = if ok { g.i_range(bl.x, bh.x) } else { (0, 0) };
+        let (j0, j1) = if ok { g.j_range(bl.y, bh.y) } else { (0, 0) };
+        let (k0, k1) = if ok {
+            (
+                self.k_from(bl.z),
+                self.k_from(bh.z).saturating_add(1).min(self.zl.nz),
+            )
+        } else {
+            (0, 0)
+        };
+        let (nx, ny) = (g.nx, g.ny);
+        let z = (j0..j1).flat_map(move |j| (i0..i1).map(move |i| (0usize, j * nx + i)));
+        let xy = (k0..k1).flat_map(move |k| {
+            (j0..j1)
+                .map(move |j| (1usize, k * ny + j))
+                .chain((i0..i1).map(move |i| (2usize, k * nx + i)))
+        });
+        z.chain(xy)
+    }
+
+    /// Ray `n` of family `fam` (0: Z, 1: X, 2: Y) over the stock's extent.
+    fn ray_of(&self, fam: usize, n: usize) -> Ray {
         let g = self.grid;
         let (lo, hi) = (self.lo, self.hi);
-        if !(bl.x <= bh.x && bl.y <= bh.y && bl.z <= bh.z) {
-            return;
-        }
-        let (i0, i1) = g.i_range(bl.x, bh.x);
-        let (j0, j1) = g.j_range(bl.y, bh.y);
-        let (k0, k1) = (
-            self.k_from(bl.z),
-            self.k_from(bh.z).saturating_add(1).min(self.zl.nz),
-        );
-        for j in j0..j1 {
-            for i in i0..i1 {
-                let o = Vec3::new(g.cx(i), g.cy(j), 0.0);
-                let d = Vec3::new(0.0, 0.0, 1.0);
-                f(
-                    0,
-                    j * g.nx + i,
-                    Ray {
-                        o,
-                        d,
-                        lo: lo.z,
-                        hi: hi.z,
-                    },
-                );
-            }
-        }
-        for k in k0..k1 {
-            let z = self.cz(k);
-            for j in j0..j1 {
-                let o = Vec3::new(0.0, g.cy(j), z);
-                let d = Vec3::new(1.0, 0.0, 0.0);
-                f(
-                    1,
-                    k * g.ny + j,
-                    Ray {
-                        o,
-                        d,
-                        lo: lo.x,
-                        hi: hi.x,
-                    },
-                );
-            }
-            for i in i0..i1 {
-                let o = Vec3::new(g.cx(i), 0.0, z);
-                let d = Vec3::new(0.0, 1.0, 0.0);
-                f(
-                    2,
-                    k * g.nx + i,
-                    Ray {
-                        o,
-                        d,
-                        lo: lo.y,
-                        hi: hi.y,
-                    },
-                );
-            }
+        let (nx, ny) = (g.nx.max(1), g.ny.max(1));
+        match fam {
+            0 => Ray {
+                o: Vec3::new(g.cx(n % nx), g.cy(n / nx), 0.0),
+                d: Vec3::new(0.0, 0.0, 1.0),
+                lo: lo.z,
+                hi: hi.z,
+            },
+            1 => Ray {
+                o: Vec3::new(0.0, g.cy(n % ny), self.cz(n / ny)),
+                d: Vec3::new(1.0, 0.0, 0.0),
+                lo: lo.x,
+                hi: hi.x,
+            },
+            _ => Ray {
+                o: Vec3::new(g.cx(n % nx), 0.0, self.cz(n / nx)),
+                d: Vec3::new(0.0, 1.0, 0.0),
+                lo: lo.y,
+                hi: hi.y,
+            },
         }
     }
 
@@ -731,14 +772,13 @@ impl TriDexel {
         let g = self.grid;
         let area = g.cell * g.cell;
         let (bl, bh) = self.reach(&[a, b], u, cutter.radius().max(rs));
-        let mut rays: Vec<(usize, usize, Ray)> = Vec::new();
-        self.each_ray(bl, bh, |f, n, r| rays.push((f, n, r)));
         let mut out = FeedContact::default();
         let mut deepest = 0.0f64;
         let mut shank_excess = 0.0f64;
         let mut buf: Vec<[f32; 2]> = Vec::new();
         let max = self.max_intervals;
-        for (fam, n, ray) in rays {
+        for (fam, n) in self.ray_indices(bl, bh) {
+            let ray = self.ray_of(fam, n);
             let rays = self.family(fam);
             rays.read(n, &mut buf);
             if buf.is_empty() {
@@ -746,11 +786,9 @@ impl TriDexel {
             }
             if let Some((l, h)) = tilted::chord(&shank, u, sa, sb, &ray, T_ACCURACY_MM) {
                 for &[m0, m1] in &buf {
-                    let (p, q) = (f64::from(m0).max(l), f64::from(m1).min(h));
-                    // A ray that only touches the shank's chord (zero length) meets nothing.
-                    if p >= q {
+                    let Some((p, q)) = shank_overlap(m0, m1, l, h) else {
                         continue;
-                    }
+                    };
                     // The higher end along u of the overlap.
                     let top = ray.at(p).dot(u).max(ray.at(q).dot(u));
                     if top - shank_low > shank_excess {
@@ -829,6 +867,25 @@ impl TriDexel {
                 message: "a tool axis that turns during a rapid (roadmap M7.6)".to_owned(),
             });
         }
+        // The machine's axes in the workpiece frame, from the forward kinematics: finite and
+        // orthonormal within its rounding (review of #601, N4). Any other frame would turn the
+        // box into one that misses the stock: an error, never a silent pass.
+        let ortho = (0..3).all(|i| {
+            (0..3).all(|j| {
+                let (Some(fi), Some(fj)) = (frame.get(i), frame.get(j)) else {
+                    return false;
+                };
+                let want = if i == j { 1.0 } else { 0.0 };
+                fi.is_finite() && (fi.dot(*fj) - want).abs() <= FRAME_ROUNDING
+            })
+        });
+        if !ortho {
+            return Err(Unsupported {
+                code: crate::code::INVALID_INPUT,
+                message: "the machine's axes at a rapid are not a finite orthonormal frame"
+                    .to_owned(),
+            });
+        }
         let u = seg.from.axis.get();
         let (a, b) = (seg.from.p, seg.to.p);
         let c = [
@@ -878,10 +935,9 @@ impl TriDexel {
         let mut out = RapidContact::default();
         let mut worst = 0.0f64;
         let mut buf: Vec<[f32; 2]> = Vec::new();
-        let mut rays: Vec<(usize, usize, Ray)> = Vec::new();
         let (bl, bh) = self.reach(&corners, u, r.max(rs));
-        self.each_ray(bl, bh, |f, n, r| rays.push((f, n, r)));
-        for (fam, n, ray) in rays {
+        for (fam, n) in self.ray_indices(bl, bh) {
+            let ray = self.ray_of(fam, n);
             let fam_rays = match fam {
                 0 => &self.z,
                 1 => &self.x,
@@ -1304,4 +1360,46 @@ fn bisect(out: f64, inn: f64, len: f64, inside: &dyn Fn(f64) -> bool) -> f64 {
     }
     // The outer end, so the chord is never short by the bracket.
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The touch rule's limit (review of #601, R1): an overlap of the shank's chord with
+    /// material just past `touch` (by 1e-6 mm) is contact; one just inside it is a touch. With
+    /// ends up to 12 mm the limit is 12 · 2⁻²³ + 2e-6 ≈ 3.4e-6 mm.
+    #[test]
+    fn an_overlap_just_past_the_touch_limit_is_contact() {
+        let (m0, m1) = (-10.0f32, 10.0f32);
+        let lim = touch(m0, m1, 9.0, 12.0);
+        assert!(lim > 3.0e-6 && lim < 3.5e-6, "{lim}");
+        let l = 10.0 - lim - 1e-6;
+        let (p, q) = shank_overlap(m0, m1, l, 12.0).expect("contact past the limit");
+        assert!((q - p - (lim + 1e-6)).abs() < 1e-9, "{p} {q}");
+        // Just inside the limit (at it exactly, the subtraction's rounding decides).
+        assert_eq!(shank_overlap(m0, m1, 10.0 - (lim - 1e-7), 12.0), None);
+        assert_eq!(shank_overlap(m0, m1, 10.0 - 0.5 * lim, 12.0), None);
+        assert_eq!(shank_overlap(m0, m1, 10.0, 12.0), None);
+    }
+
+    /// `hull_contains` (review of #601, N6): a square across +Z holds its centre and a point
+    /// near an edge inside, not points outside or beyond a corner; a hull without area across
+    /// u (collinear points, a single point) holds nothing.
+    #[test]
+    fn a_hull_holds_the_points_inside_it() {
+        let v = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+        let u = Vec3::new(0.0, 0.0, 1.0);
+        let square = [v(0.0, 0.0), v(4.0, 0.0), v(4.0, 4.0), v(0.0, 4.0)];
+        let inside = hull_contains(&square, u);
+        assert!(inside(v(2.0, 2.0)));
+        assert!(inside(v(3.9, 0.1)));
+        assert!(!inside(v(5.0, 2.0)));
+        assert!(!inside(v(-0.1, 2.0)));
+        assert!(!inside(v(4.5, 4.5)));
+        let line = [v(0.0, 0.0), v(2.0, 2.0), v(4.0, 4.0)];
+        assert!(!hull_contains(&line, u)(v(2.0, 2.0)));
+        let one = [v(1.0, 1.0)];
+        assert!(!hull_contains(&one, u)(v(1.0, 1.0)));
+    }
 }

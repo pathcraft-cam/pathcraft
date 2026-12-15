@@ -143,8 +143,14 @@ pub trait FileManager {
 pub trait Settings {
     /// The stored bytes, `None` when nothing was stored yet.
     fn load(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
+    /// Stores under `name`, which may lie in a folder of the store (`tool-libraries/a.json`):
+    /// the folder is made with its first file.
     fn store(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
     fn exists(&self, path: &str) -> bool;
+    /// The names of the files stored in the folder `dir` of the store (`a.json`, without the
+    /// folder), in any order; `None` when there is no such folder. Every store answers for
+    /// itself: there is no default, since "no folder" starts the tool libraries anew.
+    fn names(&self, dir: &str) -> Result<Option<Vec<String>>, String>;
 }
 
 /// What a file is, by its extension.
@@ -883,8 +889,10 @@ impl Shell {
     /// at a time; every file that is not used is said, with why.
     pub(crate) fn drop_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        // Files dropped while a long command ran are opened once it is done (M2e.8).
-        if !self.busy() && !self.dropped.is_empty() {
+        // Files dropped while a long command ran are opened once it is done (M2e.8), and the
+        // command line's once the recovery prompt is answered (M2i.10).
+        let hold = self.busy() || self.recovery_offer().is_some();
+        if !hold && !self.dropped.is_empty() {
             let waited = std::mem::take(&mut self.dropped);
             self.open_dropped(waited);
             self.repaint = true;
@@ -909,7 +917,7 @@ impl Shell {
                 }
             })
             .collect();
-        if self.busy() {
+        if hold {
             // At most one drop's worth waits; more is left out, never dropped unsaid.
             let room = MAX_DROPPED.saturating_sub(self.dropped.len());
             let left_out = paths.len().saturating_sub(room);

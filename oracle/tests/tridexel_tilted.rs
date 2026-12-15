@@ -244,6 +244,204 @@ fn a_shank_that_touches_the_slot_walls_is_not_contact() {
         .shank
         .expect("shank contact");
     assert!((s[2] - 1.0).abs() < 1e-6, "{s:?}");
+    // Near the touch rule's limit (review of #601, R1): a flute that puts the shank 0.01 mm
+    // below the first pass's floor (y = 4.5; the second pass's tip at 1.0, 3.49 mm of flute)
+    // meets 0.01 mm of material, which is contact.
+    let mut t = model(bar, 3.0);
+    let nearly = flat(3.0, 3.49);
+    t.cut(
+        &nearly,
+        &seg(v(-5.0, 4.5, 0.0), v(45.0, 4.5, 0.0), UnitVec3::Y),
+        0.0,
+    )
+    .expect("a cut");
+    let s = t
+        .cut(
+            &nearly,
+            &seg(v(-5.0, 1.0, 0.0), v(45.0, 1.0, 0.0), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut")
+        .shank
+        .expect("shank contact 0.01 mm deep");
+    assert!((s[2] - 0.01).abs() < 1e-5, "{s:?}");
+}
+
+/// The same two passes with the slot slanted, its floor rising from z = −3.7 to 3.7 along the
+/// bar (review of #601, N1): the walls' f32 ends no longer equal the shank chord's f64 ends
+/// exactly, so an overlap of rounding length met the shank and read as 1.375 mm of contact.
+/// Overlaps shorter than the f32 rounding of their ends plus the search accuracy are a touch.
+#[test]
+fn a_shank_that_touches_slanted_slot_walls_is_not_contact() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let tool = flat(3.0, 7.5);
+    let mut t = model(bar, 3.0);
+    let first = t
+        .cut(
+            &tool,
+            &seg(v(-5.0, 4.5, -3.7), v(45.0, 4.5, 3.7), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut");
+    assert_eq!(first.shank, None, "{first:?}");
+    let second = t
+        .cut(
+            &tool,
+            &seg(v(-5.0, 1.0, -3.7), v(45.0, 1.0, 3.7), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut");
+    assert_eq!(second.shank, None, "{second:?}");
+}
+
+/// A +Z plunge through a tunnel a cut along +Y left (review of #601, N3): the Z rays in the
+/// slot's band |z| ≤ 3 are two intervals, [−10, −3] and [3, 10]. A plunge of a 3 mm flat
+/// cutter to z = −6 removes 10 mm from each (7 above the tunnel, 3 below it), not the 16 mm from
+/// the top that a single interval from the bottom would lose: about π·9·10 ≈ 283 mm³, 10 mm
+/// deep.
+#[test]
+fn a_plunge_through_a_tunnel_removes_what_is_there() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let c = flat(3.0, 30.0);
+    let mut t = model(bar, 3.0);
+    t.cut(
+        &c,
+        &seg(v(-5.0, 0.0, 0.0), v(45.0, 0.0, 0.0), UnitVec3::Y),
+        0.0,
+    )
+    .expect("a cut");
+    let plunge = t
+        .cut(
+            &c,
+            &seg(v(20.0, 5.0, 12.0), v(20.0, 5.0, -6.0), UnitVec3::Z),
+            0.0,
+        )
+        .expect("a cut");
+    let want = std::f64::consts::PI * 9.0 * 10.0;
+    // The lattice samples the disc's boundary: a ring one cell wide, 10 mm high.
+    let ring = 2.0 * std::f64::consts::PI * 3.0 * CELL * 10.0;
+    let got = plunge.contact.removed_volume;
+    assert!((got - want).abs() < ring, "{got} against {want}");
+    assert!(
+        (plunge.contact.max_depth - 10.0).abs() < 1e-4,
+        "{:?}",
+        plunge.contact
+    );
+}
+
+/// Cylinder stock too thin for the lattice (review of #601, N7): a bar 0.1 mm in diameter at a
+/// cell of 0.25 mm, its axis midway between the rays (0.125 mm from each), misses a whole
+/// family of rays, and the model refuses it as `unsupported`
+/// instead of holding no material.
+#[test]
+fn cylinder_stock_too_thin_for_the_lattice_is_unsupported() {
+    let thin = StockShape::Cylinder {
+        base: v(0.0, 0.25, 0.25),
+        axis: UnitVec3::X,
+        radius: 0.05,
+        length: 40.0,
+    };
+    let e =
+        TriDexel::from_stock_capped(&thin, &Resolution { cell: CELL }, 0.0, 50_000_000, &[], 256)
+            .expect_err("too thin");
+    assert_eq!(e.code, pathcraft_oracle::code::UNSUPPORTED, "{e:?}");
+}
+
+/// The +Z path on cylinder stock (review of #601, N6): a bar of radius 10 along X faced at
+/// z = 7 by +Z passes loses the circular segment above the cut along its 40 mm,
+/// (100 acos 0.7 − 7√51)·40 ≈ 1182 mm³, in every ray family within the lattice's sampling.
+#[test]
+fn the_plus_z_path_cuts_cylinder_stock() {
+    let bar = StockShape::Cylinder {
+        base: v(0.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 10.0,
+        length: 40.0,
+    };
+    let mut t = model(bar, 3.0);
+    let before = volumes(&t);
+    let c = flat(3.0, 20.0);
+    for y in [-10.0, -5.0, 0.0, 5.0, 10.0] {
+        t.cut(&c, &seg(v(-5.0, y, 7.0), v(45.0, y, 7.0), UnitVec3::Z), 0.0)
+            .expect("a pass");
+    }
+    let after = volumes(&t);
+    let want = (100.0 * pathcraft_geom::m::acos(0.7) - 7.0 * 51f64.sqrt()) * 40.0;
+    for n in 0..3 {
+        let removed = before[n] - after[n];
+        assert!(
+            (removed - want).abs() < 0.05 * want,
+            "family {n}: {removed} against {want}"
+        );
+    }
+}
+
+/// An oblique axis end to end (review of #601, N6): a flat cutter of radius 3 standing with its
+/// tip at the bar's centre and its axis along (0, 1, 1)/√2 removes the half-cylinder up to the
+/// faces y = 10 and z = 10. Along the line through a point w of the disc it reaches
+/// √2·(10 − max(w_y, w_z)), so the volume is √2·(10·9π − 4·27/(3√2)) = √2·90π − 36 ≈ 363.9 mm³,
+/// in every ray family within the lattice's sampling.
+#[test]
+fn an_oblique_axis_removes_the_closed_form() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let mut t = model(bar, 3.0);
+    let before = volumes(&t);
+    let u = UnitVec3::new(v(0.0, 1.0, 1.0)).expect("a direction");
+    t.cut(
+        &flat(3.0, 30.0),
+        &seg(v(20.0, 0.0, 0.0), v(20.0, 0.0, 0.0), u),
+        0.0,
+    )
+    .expect("a cut");
+    let after = volumes(&t);
+    let want = 2f64.sqrt() * 90.0 * std::f64::consts::PI - 36.0;
+    for n in 0..3 {
+        let removed = before[n] - after[n];
+        assert!(
+            (removed - want).abs() < 0.05 * want,
+            "family {n}: {removed} against {want}"
+        );
+    }
+}
+
+/// A nearly +Z axis end to end (review of #601, N6): a slot cut with the axis tilted 1e-9 rad,
+/// past `ALIGNED`, takes the general sweep, and removes what the +Z path removes for the same
+/// slot at exactly +Z, in every ray family within a thousandth.
+#[test]
+fn a_nearly_plus_z_axis_matches_the_plus_z_path() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let c = flat(3.0, 20.0);
+    let a = v(-5.0, 0.0, 7.0);
+    let b = v(45.0, 0.0, 7.0);
+    let mut exact = model(bar, 3.0);
+    let full = volumes(&exact);
+    exact.cut(&c, &seg(a, b, UnitVec3::Z), 0.0).expect("a cut");
+    let mut tilted = model(bar, 3.0);
+    let t = 1e-9;
+    let u = UnitVec3::new(v(pathcraft_geom::m::sin(t), 0.0, pathcraft_geom::m::cos(t)))
+        .expect("a direction");
+    tilted.cut(&c, &seg(a, b, u), 0.0).expect("a cut");
+    let (ve, vt) = (volumes(&exact), volumes(&tilted));
+    for n in 0..3 {
+        let (re, rt) = (full[n] - ve[n], full[n] - vt[n]);
+        assert!(re > 0.0, "family {n}: the slot removes material");
+        assert!(
+            (re - rt).abs() <= 1e-3 * re,
+            "family {n}: +Z {re}, tilted {rt}"
+        );
+    }
 }
 
 /// Rapid contact over the box a move spans in machine coordinates: at +Y with the machine's
@@ -289,6 +487,33 @@ fn rapid_contact_over_the_machine_box() {
         )
         .expect("a check");
     assert!(dog.cells > 0);
+    // A turned frame turns the box (review of #601, N6): a rapid along the workpiece's X at
+    // y = 12 is clear with the machine's axes as the workpiece's, but with them turned 45°
+    // about Z the machine moves its X and Y apart, and the box reaches y = 7: 3 mm deep.
+    let along = seg(v(15.0, 12.0, 0.0), v(25.0, 12.0, 0.0), UnitVec3::Y);
+    let straight = t
+        .rapid_contact_frame(&c, &along, frame, 0.0005)
+        .expect("a check");
+    assert_eq!(straight.cells, 0);
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    let turned = [v(h, h, 0.0), v(-h, h, 0.0), v(0.0, 0.0, 1.0)];
+    let skew = t
+        .rapid_contact_frame(&c, &along, turned, 0.0005)
+        .expect("a check");
+    assert!(skew.cells > 0);
+    let w = skew.worst.expect("a worst point");
+    assert!((w[2] - 3.0).abs() < 1e-6, "{w:?}");
+    // A frame that is not finite and orthonormal is an error, never a silent pass (review of
+    // #601, N4).
+    let nan = [v(f64::NAN, 0.0, 0.0), v(0.0, 1.0, 0.0), v(0.0, 0.0, 1.0)];
+    let zero = [v(0.0, 0.0, 0.0); 3];
+    let sheared = [v(1.0, 0.0, 0.0), v(0.1, 1.0, 0.0), v(0.0, 0.0, 1.0)];
+    for bad in [nan, zero, sheared] {
+        let e = t
+            .rapid_contact_frame(&c, &along, bad, 0.0005)
+            .expect_err("a bad frame");
+        assert_eq!(e.code, pathcraft_oracle::code::INVALID_INPUT, "{bad:?}");
+    }
 }
 
 /// A tool axis that turns during a move is M7.6: `unsupported_axis_mode`, never a guess.
@@ -348,4 +573,105 @@ fn tilted_sweep_cost() {
         slot,
         facing
     );
+    // An oblique axis (review of #601, N5): no lattice ray runs along or across it, so every
+    // ray takes the nested searches. A 50 mm slot at 45° in the same block at 0.25 mm.
+    let mut t = TriDexel::from_stock_capped(
+        &block,
+        &Resolution { cell: 0.25 },
+        3.0,
+        16_000_000,
+        &[],
+        256,
+    )
+    .expect("a model");
+    let u = UnitVec3::new(v(0.0, 1.0, 1.0)).expect("a direction");
+    let start = std::time::Instant::now();
+    t.cut(&c, &seg(v(25.0, 45.0, 45.0), v(75.0, 45.0, 45.0), u), 0.0)
+        .expect("an oblique slot");
+    println!(
+        "oblique sweep at cell {}: {} rays; slot (50 mm at 45°) {:?}",
+        t.grid.cell,
+        t.rays(),
+        start.elapsed()
+    );
+}
+
+/// The +Z path's `line_chord` on ramping moves is never shorter than the swept chords (review
+/// of #601, after the general sweep's bracket fix): it bisects the stretch to its outer end,
+/// where the cutter's half chord is NaN, before golden searches of `lower` and `upper`. Those
+/// are strictly monotone or convex on a ramp, with no flat stretch for the search's tie rule to
+/// follow, and a NaN comparison moves the search away from that end. Pinned against a brute
+/// force over 200 000 tip positions, for flat and ball cutters, descending, ascending and
+/// skew ramps, rays from below the start to above it.
+#[test]
+fn line_chord_is_never_short_on_a_ramp() {
+    use pathcraft_oracle::tridexel::line_chord;
+    // Brute force: the union of the X chords of a flat or ball cutter over dense tip samples.
+    let section = |c: &CutterShape, h: f64| -> Option<f64> {
+        if h < 0.0 {
+            return None;
+        }
+        match *c {
+            CutterShape::Ball { radius: r, .. } => Some(if h >= r {
+                r
+            } else {
+                (r * r - (r - h) * (r - h)).sqrt()
+            }),
+            _ => Some(c.radius()),
+        }
+    };
+    let cutters = [
+        flat(3.0, 30.0),
+        CutterShape::Ball {
+            radius: 3.0,
+            flute_length: 30.0,
+            shank_radius: 3.0,
+        },
+    ];
+    let mut worst = 0.0f64;
+    let mut n = 0;
+    for c in &cutters {
+        for (a, b) in [
+            (v(-5.0, 0.0, 10.0), v(45.0, 0.0, 0.0)),
+            (v(45.0, 0.0, 10.0), v(-5.0, 0.0, 0.0)),
+            (v(-5.0, 0.0, 0.0), v(45.0, 0.0, 10.0)),
+            (v(-5.0, -2.0, 10.0), v(45.0, 3.0, 0.0)),
+            (v(0.0, -10.0, 10.0), v(10.0, 10.0, 2.0)),
+            (v(20.0, 0.0, 10.0), v(21.0, 0.0, -2.0)),
+        ] {
+            for y0 in [-2.9, -1.0, 0.0, 0.5, 2.0, 2.99] {
+                for z0 in [-1.0, 1.0, 3.0, 5.0, 7.0, 9.5] {
+                    let got = line_chord(c, a, b, y0, z0);
+                    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                    for k in 0..=200_000 {
+                        let t = k as f64 / 200_000.0;
+                        let p = a + (b - a) * t;
+                        let Some(rad) = section(c, z0 - p.z) else {
+                            continue;
+                        };
+                        let dy = (y0 - p.y).abs();
+                        if dy > rad {
+                            continue;
+                        }
+                        let w = (rad * rad - dy * dy).sqrt();
+                        lo = lo.min(p.x - w);
+                        hi = hi.max(p.x + w);
+                    }
+                    if lo > hi {
+                        continue;
+                    }
+                    n += 1;
+                    let (gl, gh) = got.unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
+                    let short = (gl - lo).max(hi - gh).max(0.0);
+                    assert!(
+                        short <= 1e-6,
+                        "{c:?} a {a:?} b {b:?} y0 {y0} z0 {z0}: {got:?} against ({lo}, {hi})"
+                    );
+                    worst = worst.max(short);
+                }
+            }
+        }
+    }
+    assert!(n > 300, "{n} cases with a chord");
+    assert!(worst <= 1e-6);
 }
