@@ -239,6 +239,37 @@ impl Heightfield {
         }
         Some(best)
     }
+
+    /// A height that no material within the box from `lo` to `hi` (in the plane) passes: the
+    /// highest bound of the cells the box meets, the stock's bottom where it meets none (no
+    /// material lies outside the stock). `None` for a heightfield built without bounds, or a
+    /// box whose corners are not finite or whose `lo` is not below `hi`. This is the height a
+    /// rapid's dog-leg box must stay above (oracle.md §2 step 3, M2h.16).
+    pub fn bound_in_box(&self, lo: Vec2, hi: Vec2) -> Option<f64> {
+        let bounds = self.bounds.as_ref()?;
+        if !(lo.is_finite() && hi.is_finite() && lo.x <= hi.x && lo.y <= hi.y) {
+            return None;
+        }
+        let cells = |lo: f64, hi: f64, o: f64, d: f64, n: usize| -> Option<(usize, usize)> {
+            let first = ((lo - o) / d).floor().max(0.0);
+            let last = ((hi - o) / d).floor().min(n as f64 - 1.0);
+            (first <= last).then_some((first as usize, last as usize))
+        };
+        let mut best = self.floor;
+        let (Some((i0, i1)), Some((j0, j1))) = (
+            cells(lo.x, hi.x, self.origin.x, self.cell.x, self.nx),
+            cells(lo.y, hi.y, self.origin.y, self.cell.y, self.ny),
+        ) else {
+            return Some(best);
+        };
+        for j in j0..=j1 {
+            let row = j.checked_mul(self.nx)?;
+            for b in bounds.get(row + i0..=row + i1)? {
+                best = best.max(*b);
+            }
+        }
+        Some(best)
+    }
 }
 
 /// The largest distance from the corners of the square `[lo, hi]` to the segment `ab`: the

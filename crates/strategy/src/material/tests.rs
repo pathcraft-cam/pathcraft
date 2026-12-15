@@ -1369,3 +1369,33 @@ fn a_refused_cut_leaves_the_heightfield_unchanged() {
     );
     assert_eq!(hf, before);
 }
+
+/// M2h.16: the bound over a box is the highest bound of the cells it meets, cells it only
+/// touches at an edge included; the stock's bottom beside the stock; `None` without bounds or
+/// for a box that is not one.
+#[test]
+fn the_bound_over_a_box_is_its_cells_highest() {
+    let ip = material(vec![slot(flat(6.0), -4.0)]);
+    let hf = ip.heightfield_bounded(UnitVec3::Z, 1.0, TOL).unwrap();
+    // Inside the slot (y from 27 to 33, x from 17 to 83, less the cover slack): cut.
+    assert_eq!(hf.bound_in_box(p2(30.2, 29.2), p2(60.8, 30.8)), Some(-4.0));
+    // A box reaching the cell row beside the slot meets stock that is not cut.
+    assert_eq!(hf.bound_in_box(p2(30.2, 29.2), p2(60.8, 33.0)), Some(0.0));
+    // Every cell it meets, against the cells' own bounds.
+    let (lo, hi) = (p2(14.5, 25.5), p2(40.0, 31.0));
+    let mut want = f64::NEG_INFINITY;
+    for j in 25..=31 {
+        for i in 14..=40 {
+            want = want.max(hf.bound(i, j).unwrap());
+        }
+    }
+    assert_eq!(hf.bound_in_box(lo, hi), Some(want));
+    assert_eq!(
+        hf.bound_in_box(p2(-30.0, 10.0), p2(-5.0, 20.0)),
+        Some(-20.0)
+    );
+    assert_eq!(hf.bound_in_box(p2(10.0, 10.0), p2(5.0, 20.0)), None);
+    assert_eq!(hf.bound_in_box(p2(f64::NAN, 10.0), p2(5.0, 20.0)), None);
+    let plain = ip.heightfield(UnitVec3::Z, 1.0, TOL).unwrap();
+    assert_eq!(plain.bound_in_box(p2(10.0, 10.0), p2(20.0, 20.0)), None);
+}
