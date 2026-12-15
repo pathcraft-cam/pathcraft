@@ -12,10 +12,12 @@ use crate::Command;
 use crate::CommandDocs;
 use crate::CommandError;
 use crate::Ctx;
+use crate::Diagnostic;
 use crate::Example;
 use crate::Expect;
 use crate::Location;
 use crate::Output;
+use crate::Severity;
 use crate::base64;
 use crate::code;
 use crate::load::JobSource;
@@ -30,6 +32,8 @@ use serde_json::Value;
 use std::sync::Arc;
 
 pub const NO_STOCK_MODEL: &str = "no_stock_model";
+/// The warning that the thread region's stock (D92) is not drawn, with the oracle's reason.
+pub const REGION_UNSUPPORTED: &str = "region_unsupported";
 
 /// Default and largest length of the image's longer side, in pixels.
 pub const DEFAULT_SIZE: u32 = 1024;
@@ -282,7 +286,7 @@ impl Command for RenderPng {
             },
         )?;
         let cancel = ctx.cancel.clone();
-        let (shape, report, stock, diagnostics, ops, region) = if p.gcode.is_empty() {
+        let (shape, report, stock, mut diagnostics, ops, region) = if p.gcode.is_empty() {
             if !p.tools.is_empty() {
                 return Err(CommandError::new(
                     code::INVALID_PARAMS,
@@ -343,6 +347,19 @@ impl Command for RenderPng {
                     code::UNSUPPORTED_AXIS_MODE,
                     "cylindrical stock has no top view (tri-dexel: roadmap M6)",
                 ));
+            }
+        };
+        // A region the oracle could not give leaves the heightmap's view, with the reason.
+        let region = match region {
+            Ok(r) => r,
+            Err(why) => {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    REGION_UNSUPPORTED,
+                    format!("the thread region is not drawn: {why}"),
+                    None,
+                ));
+                None
             }
         };
         let img = hillshade(&hm, top, size, region.as_ref());

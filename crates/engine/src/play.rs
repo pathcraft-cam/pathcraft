@@ -34,7 +34,6 @@ use crate::Cancel;
 use crate::CommandError;
 use crate::code;
 use crate::sim::Simulation;
-use crate::sim::Step;
 use crate::sim::snapshot_at;
 use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::RegionStock;
@@ -84,6 +83,31 @@ pub struct Play {
     /// Whether a run can have a thread region (`sim_region::may_have_region`): only then is
     /// the region followed.
     regions: bool,
+    /// Per step (index `k` for step `k + 1`): whether a thread mill is loaded, so its moves may
+    /// change the region. A run of steps without one leaves the region as it was.
+    mills: Vec<bool>,
+    /// The step of the player's last region result, while the player is the one that made it
+    /// (a keyframe or a restart forgets it): a call from there needs no new baseline.
+    region_at: Option<usize>,
+    /// The region's entries in the last result, as the oracle counts its snapshot memory
+    /// (48 bytes a column, 16 an interval): the region tiles a keyframe's player carries.
+    region_bytes: usize,
+    /// The steps the last [`Play::serve`] ran from and to (`None` after a whole grid).
+    span: Option<(usize, usize)>,
+    /// Why the region could not be followed at the last baseline (its budget, a tile cap).
+    region_failed: Option<String>,
+}
+
+/// What [`Play::region`] says of the thread region after a call.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RegionNews {
+    /// No column changed from the caller's region (or no run can have one).
+    Unchanged,
+    /// The region now (`None`: there is none).
+    Region(Option<RegionStock>),
+    /// The oracle could not give it (its snapshot budget, a cap): the stock still comes, the
+    /// region is unsupported with this reason.
+    Failed(String),
 }
 
 impl std::fmt::Debug for Play {
@@ -109,8 +133,9 @@ fn oracle_error(e: pathcraft_oracle::heightmap::Unsupported) -> CommandError {
 }
 
 impl Play {
-    /// Playback of `sim` over the steps of its timeline, at step 0.
-    pub fn new(sim: &Simulation, steps: &[Step]) -> Play {
+    /// Playback of `sim` over the steps of its timeline `t`, at step 0.
+    pub fn new(sim: &Simulation, t: &crate::sim::Timeline) -> Play {
+        let steps = &t.steps;
         let files = Arc::clone(&sim.files);
         let input = Arc::clone(&sim.input);
         let n = steps.len();
@@ -137,6 +162,49 @@ impl Play {
             keyframes: Vec::new(),
             interval: FIRST_INTERVAL,
             regions: crate::sim_region::may_have_region(&sim.input),
+            mills: mill_steps(sim, t),
+            region_at: None,
+            region_bytes: 0,
+            span: None,
+            region_failed: None,
+        }
+    }
+
+    /// Whether a thread mill is loaded at any step after the first `from` up to `to`.
+    fn mills_run(&self, from: usize, to: usize) -> bool {
+        self.mills
+            .get(from.min(to)..to.min(self.mills.len()))
+            .is_some_and(|m| m.iter().any(|&b| b))
+    }
+
+    /// The player's region now, its changes since its last result taken; the memory a keyframe
+    /// of it carries is noted for [`Play::keep`]. A failure other than a cancel is the
+    /// region's, not the call's.
+    fn take_region(
+        &mut self,
+        cancel: &Cancel,
+    ) -> Result<Result<(Option<RegionStock>, bool), String>, CommandError> {
+        match self.player.region(cancel) {
+            Ok(r) => {
+                let changed = self.player.take_changed_region().is_some();
+                self.region_at = Some(self.at);
+                self.region_bytes = r.as_ref().map_or(0, |r| {
+                    let cols = r.columns().count();
+                    let ivs = usize::try_from(r.intervals()).unwrap_or(usize::MAX);
+                    cols.saturating_mul(48)
+                        .saturating_add(ivs.saturating_mul(16))
+                });
+                Ok(Ok((r, changed)))
+            }
+            Err(e) => {
+                self.region_at = None;
+                let e = oracle_error(e);
+                if e.code == code::CANCELLED {
+                    self.restart();
+                    return Err(e);
+                }
+                Ok(Err(e.message))
+            }
         }
     }
 
@@ -146,26 +214,30 @@ impl Play {
     /// call's `from` and where it stopped, else `None` (the caller's is still right). So it
     /// depends only on the steps, like the stock. Bit for bit `region_snapshots` at the
     /// player's position. `cancelled` once `cancel` is set (the player then restarts).
-    pub fn region(
-        &mut self,
-        change: &Change,
-        cancel: &Cancel,
-    ) -> Result<Option<Option<RegionStock>>, CommandError> {
+    ///
+    /// The oracle is asked only where the answer can differ: for a whole grid, and for a run
+    /// of steps with a thread mill loaded (a run without one changes no column); its baseline
+    /// at `from` is the player's last result when the player made it there. A failure of the
+    /// region alone (its budget, a cap) is [`RegionNews::Failed`], never the call's error.
+    pub fn region(&mut self, change: &Change, cancel: &Cancel) -> Result<RegionNews, CommandError> {
         if !self.regions {
-            return Ok(matches!(change, Change::Full).then_some(None));
+            return Ok(match change {
+                Change::Full => RegionNews::Region(None),
+                Change::Cells(_) => RegionNews::Unchanged,
+            });
         }
-        let region = match self.player.region(cancel) {
-            Ok(r) => r,
-            Err(e) => {
-                let e = oracle_error(e);
-                if e.code == code::CANCELLED {
-                    self.restart();
-                }
-                return Err(e);
-            }
-        };
-        let changed = self.player.take_changed_region().is_some();
-        Ok((matches!(change, Change::Full) || changed).then_some(region))
+        if let Some(why) = self.region_failed.take() {
+            return Ok(RegionNews::Failed(why));
+        }
+        let full = matches!(change, Change::Full);
+        if !full && !self.span.is_some_and(|(f, t)| self.mills_run(f, t)) {
+            return Ok(RegionNews::Unchanged);
+        }
+        Ok(match self.take_region(cancel)? {
+            Ok((r, changed)) if full || changed => RegionNews::Region(r),
+            Ok(_) => RegionNews::Unchanged,
+            Err(why) => RegionNews::Failed(why),
+        })
     }
 
     /// The steps of the timeline.
@@ -202,13 +274,16 @@ impl Play {
         self.keyframes.iter().map(|k| k.0).collect()
     }
 
-    /// The keyframes' memory, bytes: [`KEYFRAME_BYTES_PER_CELL`] per oracle cell each.
+    /// The keyframes' memory, bytes: [`KEYFRAME_BYTES_PER_CELL`] per oracle cell each, and
+    /// the thread region's tiles the players carry (the last region's entries, as the oracle
+    /// counts them).
     pub fn keyframe_bytes(&self) -> usize {
         let cells = self.stock().map_or(0, |s| s.grid.cells());
-        self.keyframes
-            .len()
-            .saturating_mul(cells)
-            .saturating_mul(KEYFRAME_BYTES_PER_CELL)
+        self.keyframes.len().saturating_mul(
+            cells
+                .saturating_mul(KEYFRAME_BYTES_PER_CELL)
+                .saturating_add(self.region_bytes),
+        )
     }
 
     /// The stock after `to` steps, from the stock after `from` (module docs): forward from
@@ -246,17 +321,22 @@ impl Play {
                 } else {
                     self.seek_checked(f, cancel)?;
                 }
-                if self.regions {
-                    // The region at `from`, so the changes `region` reports start there.
-                    self.player.region(cancel).map_err(oracle_error)?;
-                    self.player.take_changed_region();
-                }
                 let reached = to.min(f.saturating_add(max_steps));
+                self.region_failed = None;
+                if self.regions && self.mills_run(f, reached) && self.region_at != Some(f) {
+                    // The region at `from`, so the changes `region` reports start there.
+                    if let Err(why) = self.take_region(cancel)? {
+                        self.region_failed = Some(why);
+                    }
+                }
                 let changed = self.advance(reached, cancel)?;
+                self.span = Some((f, reached));
                 Ok((reached, Change::Cells(changed)))
             }
             _ => {
                 self.seek_checked(to, cancel)?;
+                self.span = None;
+                self.region_failed = None;
                 Ok((to, Change::Full))
             }
         }
@@ -277,6 +357,7 @@ impl Play {
     fn restart(&mut self) {
         self.player = StockPlayer::shared(Arc::clone(&self.files), Arc::clone(&self.input));
         self.at = 0;
+        self.region_at = None;
     }
 
     fn seek_checked(&mut self, k: usize, cancel: &Cancel) -> Result<(), CommandError> {
@@ -289,6 +370,7 @@ impl Play {
             (Some((kk, p)), _) => {
                 self.player = p.clone();
                 self.at = *kk;
+                self.region_at = None;
             }
             (None, Some(_)) => {}
             (None, None) => self.restart(),
@@ -326,7 +408,16 @@ impl Play {
     /// Keeps the player as the keyframe at step `k` unless there is one, then thins the
     /// keyframes to the cap.
     fn keep(&mut self, k: usize) {
-        if self.cap == 0 || self.stock().is_none() {
+        // A keyframe's player carries the region's tiles too (M5.48): its cost is the grid's
+        // and the region's, within the same budget.
+        let cells = self.stock().map_or(0, |s| s.grid.cells());
+        let each = cells
+            .saturating_mul(KEYFRAME_BYTES_PER_CELL)
+            .saturating_add(self.region_bytes)
+            .max(1);
+        let cap = self.cap.min(KEYFRAME_BUDGET / each);
+        if cap == 0 || self.stock().is_none() {
+            self.keyframes.clear();
             return;
         }
         let i = self.keyframes.partition_point(|kf| kf.0 < k);
@@ -334,7 +425,7 @@ impl Play {
             return;
         }
         self.keyframes.insert(i, (k, self.player.clone()));
-        while self.keyframes.len() > self.cap {
+        while self.keyframes.len() > cap {
             match self.interval.checked_mul(2) {
                 Some(next) => self.interval = next,
                 None => {
@@ -346,6 +437,24 @@ impl Play {
             self.keyframes.retain(|kf| kf.0 % every == 0);
         }
     }
+}
+
+/// Per step of `t`: whether the tool loaded is one the oracle judges as a thread mill
+/// (`sim_region::is_mill`).
+fn mill_steps(sim: &Simulation, t: &crate::sim::Timeline) -> Vec<bool> {
+    let mut out = vec![false; t.steps.len()];
+    for (i, &(first, tool)) in t.tools.iter().enumerate() {
+        let end = t.tools.get(i + 1).map_or(out.len(), |n| n.0).min(out.len());
+        let mill = sim
+            .input
+            .tools
+            .get(&tool)
+            .is_some_and(crate::sim_region::is_mill);
+        if let Some(slots) = out.get_mut(first.min(end)..end) {
+            slots.fill(mill);
+        }
+    }
+    out
 }
 
 /// The most keyframes for a grid of `cells` oracle cells: as many as fit

@@ -228,7 +228,7 @@ fn the_keyframes_stay_within_their_cap() {
     );
     let sim = ctx.session.simulations.values().next().cloned().unwrap();
     let t = crate::sim::timeline(&sim, 0.01, 1_000_000).unwrap();
-    let mut play = Play::new(&sim, &t.steps);
+    let mut play = Play::new(&sim, &t);
     let cells = play.stock().unwrap().grid.cells();
     assert_eq!(play.cap(), keyframe_cap(cells));
     play.cap = 3;

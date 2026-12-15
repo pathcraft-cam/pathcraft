@@ -98,6 +98,14 @@ impl RegionColumns {
         ivs: &[f32],
         unsupported: Option<String>,
     ) -> Result<RegionColumns, String> {
+        // A region the oracle could not give has no columns and no cell, only its reason.
+        if cols.is_empty() && ivs.is_empty() && unsupported.is_some() && cell == 0.0 {
+            return Ok(RegionColumns {
+                cell: 0.0,
+                columns: BTreeMap::new(),
+                unsupported,
+            });
+        }
         if !(cell.is_finite() && cell > 0.0) {
             return Err(format!("cell {cell} is not a positive size"));
         }
@@ -123,10 +131,18 @@ impl RegionColumns {
                 if !(lo.is_finite() && hi.is_finite() && lo <= hi) {
                     return Err(format!("column ({i}, {j}): interval {lo} to {hi}"));
                 }
+                // Rising and apart, as the mesh's interval difference reads them.
+                if iv.last().is_some_and(|&(_, top): &(f64, f64)| lo < top) {
+                    return Err(format!(
+                        "column ({i}, {j}): interval {lo} to {hi} overlaps the one below"
+                    ));
+                }
                 iv.push((lo, hi));
             }
             at = end;
-            columns.insert((i64::from(i), i64::from(j)), iv);
+            if columns.insert((i64::from(i), i64::from(j)), iv).is_some() {
+                return Err(format!("column ({i}, {j}) is given twice"));
+            }
         }
         if at != ivs.len() {
             return Err("more intervals than the columns count".to_owned());
@@ -176,33 +192,51 @@ impl RegionColumns {
         // across X) and their heights (bits of `z`, or of the side's `(a, z)`), with the cells
         // along that line that have one: runs of consecutive cells become one quad.
         let mut faces: BTreeMap<(Face, i64, u64, u64), Vec<i64>> = BTreeMap::new();
-        let mut add = |f: Face, line: i64, a: f64, z: f64, at: i64| {
+        fn add(
+            faces: &mut BTreeMap<(Face, i64, u64, u64), Vec<i64>>,
+            f: Face,
+            line: i64,
+            a: f64,
+            z: f64,
+            at: i64,
+        ) {
             faces
                 .entry((f, line, a.to_bits(), z.to_bits()))
                 .or_default()
                 .push(at);
-        };
+        }
+        // Every entry of `faces` is at least one quad, two triangles: past the cap the mesh is
+        // not built, so the collection stops there, before it outgrows the mesh it would make.
+        let mut over = false;
         for (&(i, j), ivs) in &self.columns {
+            if faces.len().saturating_mul(2) > max_triangles {
+                over = true;
+                break;
+            }
             for &(lo, hi) in ivs {
-                add(Face::Top, j, hi, hi, i);
-                add(Face::Bottom, j, lo, lo, i);
+                add(&mut faces, Face::Top, j, hi, hi, i);
+                add(&mut faces, Face::Bottom, j, lo, lo, i);
             }
             let side =
                 |di: i64, dj: i64| exposed(ivs, column(i.saturating_add(di), j.saturating_add(dj)));
             for (a, z) in side(1, 0) {
-                add(Face::PlusX, i, a, z, j);
+                add(&mut faces, Face::PlusX, i, a, z, j);
             }
             for (a, z) in side(-1, 0) {
-                add(Face::MinusX, i, a, z, j);
+                add(&mut faces, Face::MinusX, i, a, z, j);
             }
             for (a, z) in side(0, 1) {
-                add(Face::PlusY, j, a, z, i);
+                add(&mut faces, Face::PlusY, j, a, z, i);
             }
             for (a, z) in side(0, -1) {
-                add(Face::MinusY, j, a, z, i);
+                add(&mut faces, Face::MinusY, j, a, z, i);
             }
         }
+        b.full = over;
         for ((f, line, a, z), mut cells) in faces {
+            if b.full {
+                break;
+            }
             let (a, z) = (f64::from_bits(a), f64::from_bits(z));
             cells.sort_unstable();
             let mut runs: Vec<(i64, i64)> = Vec::new();
@@ -274,51 +308,50 @@ impl RegionMesh {
     }
 }
 
-/// Whether a run of `input` can have a thread region: the oracle logs one only for the tools it
-/// judges as thread mills, those whose thread-mill data reads and gives a mill's shape
-/// (`profile::thread_mill_data`, `MillData::shape`, its own predicate), and returns a region
-/// only once one of them cut (`region_snapshots`). Asking the same, the drawing and the
-/// judgement never disagree about which runs have one; a run without such a tool makes no
-/// region pass at all.
+/// Whether a run of `input` can have a thread region. The oracle logs one only for the tools
+/// it judges as thread mills ([`is_mill`]: their thread-mill data reads and gives a mill's
+/// shape, through its own public API) and returns one only once such a tool cut. It also needs
+/// the tool's model and a stock model, which this does not ask, so the gate never misses a
+/// region: where it says yes and there is none, the pass returns `None`. A run without such a
+/// tool makes no region pass at all.
 pub fn may_have_region(input: &VerifyInput) -> bool {
-    input
-        .tools
-        .values()
-        .any(|t| pathcraft_oracle::profile::thread_mill_data(t).is_some_and(|d| d.shape().is_ok()))
+    input.tools.values().any(is_mill)
+}
+
+/// Whether the oracle judges `t` as a thread mill (`profile::thread_mill_data` that gives a
+/// mill's shape, `MillData::shape`).
+pub fn is_mill(t: &pathcraft_tool::Tool) -> bool {
+    pathcraft_oracle::profile::thread_mill_data(t).is_some_and(|d| d.shape().is_ok())
 }
 
 /// The thread region's stock after the whole sequence `files` (the oracle's
-/// `region_snapshots` at the end of the last file); `None` where no run can have one
-/// ([`may_have_region`]) or this one has none. `cancelled` once `cancel` is set.
+/// `region_snapshots` at the end of the last file): `Ok(None)` where no run can have one
+/// ([`may_have_region`]) or this one has none; the inner `Err` says why the oracle could not
+/// give it (its snapshot budget, a cap), which leaves the stock without its region but does not
+/// fail the caller. Only a cancel is an error.
 pub fn final_region(
     files: &[ProgramFile],
     input: &VerifyInput,
     cancel: &Cancel,
-) -> Result<Option<RegionStock>, CommandError> {
+) -> Result<Result<Option<RegionStock>, String>, CommandError> {
     let Some(last) = files.len().checked_sub(1) else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
     if !may_have_region(input) {
-        return Ok(None);
+        return Ok(Ok(None));
     }
     let end = SnapshotAt {
         file: last,
         line: usize::MAX,
     };
-    pathcraft_oracle::region_snapshots(files, input, &[end], cancel)
-        .map(|mut r| r.pop().flatten())
-        .map_err(|e| {
-            if e.code == code::CANCELLED {
-                return crate::cancelled();
-            }
-            CommandError::new(
-                code::INVALID_PARAMS,
-                format!(
-                    "the oracle's thread-region stock: {} ({})",
-                    e.message, e.code
-                ),
-            )
-        })
+    match pathcraft_oracle::region_snapshots(files, input, &[end], cancel) {
+        Ok(mut r) => Ok(Ok(r.pop().flatten())),
+        Err(e) if e.code == code::CANCELLED => Err(crate::cancelled()),
+        Err(e) => Ok(Err(format!(
+            "the oracle's thread-region stock: {} ({})",
+            e.message, e.code
+        ))),
+    }
 }
 
 /// The parts of the intervals `a` not covered by any of `b` (both sorted and disjoint).
@@ -423,6 +456,29 @@ mod tests {
             lost.mesh(MAX_REGION_TRIANGLES).unsupported.as_deref(),
             Some("the tile cap")
         );
+    }
+
+    /// Read-back data that does not make a region is refused whole: a column given twice,
+    /// intervals out of order or overlapping. A region the oracle could not give reads back as
+    /// no columns with its reason.
+    #[test]
+    fn flat_data_is_checked_whole() {
+        let ok = RegionColumns::from_flat(0.5, &[0, 0, 2], &[-3.0, -2.0, -1.0, 0.0], None);
+        assert_eq!(ok.unwrap().intervals(), 2);
+        let twice = RegionColumns::from_flat(0.5, &[0, 0, 1, 0, 0, 1], &[0.0, 1.0, 0.0, 1.0], None);
+        assert!(twice.unwrap_err().contains("twice"));
+        let order = RegionColumns::from_flat(0.5, &[0, 0, 2], &[-1.0, 0.0, -3.0, -2.0], None);
+        assert!(order.unwrap_err().contains("overlaps"));
+        let overlap = RegionColumns::from_flat(0.5, &[0, 0, 2], &[-3.0, -1.0, -2.0, 0.0], None);
+        assert!(overlap.unwrap_err().contains("overlaps"));
+        let failed =
+            RegionColumns::from_flat(0.0, &[], &[], Some("the budget".to_owned())).unwrap();
+        assert!(failed.columns.is_empty());
+        assert_eq!(
+            failed.mesh(MAX_REGION_TRIANGLES).unsupported.as_deref(),
+            Some("the budget")
+        );
+        assert!(RegionColumns::from_flat(0.0, &[], &[], None).is_err());
     }
 
     #[test]

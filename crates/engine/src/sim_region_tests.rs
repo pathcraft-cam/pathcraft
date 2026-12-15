@@ -265,6 +265,19 @@ fn sim_advance_brings_the_region_when_it_changes() {
         at = to;
     }
     assert!(sent >= 1);
+    // The keyframes, with the region's tiles their players carry, stay within the budget.
+    let play = ctx
+        .session
+        .simulations
+        .values()
+        .next()
+        .and_then(|s| s.play.as_deref())
+        .unwrap();
+    assert!(
+        play.keyframe_bytes() <= crate::play::KEYFRAME_BUDGET,
+        "{} bytes",
+        play.keyframe_bytes()
+    );
     // A call that runs no step changes no column and sends no region.
     let v = advance(&mut ctx, Some(steps), steps);
     assert!(v.get("region").is_none(), "{v:#}");
@@ -278,6 +291,7 @@ fn the_hillshade_shows_the_region_from_above() {
     let sim = ctx.session.simulations.values().next().unwrap();
     let hm = sim.final_stock.as_deref().unwrap();
     let region = crate::sim_region::final_region(&sim.files, &sim.input, &Cancel::never())
+        .unwrap()
         .unwrap()
         .expect("a region");
     // The WCS is at the stock's top.
