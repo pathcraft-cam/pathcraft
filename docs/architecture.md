@@ -67,7 +67,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `chamfer`, `drill`, `engrave`, `vcarve`, `dropcutter`, `waterline`, `zlevel`, `laser`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `chamfer`, `drill`, `engrave`, `vcarve`, `thread`, `dropcutter`, `waterline`, `zlevel`, `laser`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
 | L2 | `pathcraft-nest` | Nesting: an outline as the packer's polygon (`shape`, several regions joined by `bridge`), the packing onto a sheet with holes with sparrow on jagua-rs (`pack`, behind the `nest` feature, ATTRIBUTION.md "Nesting"), the layout check in `f64` (`check`) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
@@ -258,6 +258,7 @@ Job { schema: "pathcraft.job/1", $schema }
      ├─ workholding: table | rotary { joint, pivot }
      ├─ fixtures: [{ name, shape: box { min, max }, frame: workpiece | machine }]
      ├─ clearance: plane { clearance_z, safe_z } | cylinder { clearance_r, safe_r }
+     ├─ rotary_mounted: bool                   # a removable rotary unit is on the table (D44); default true
      ├─ verify_part: part id                   # what the oracle judges against (D30)
      ├─ nesting: { gap, keep_outs, flaws: [{ name, shape: box { min, max } }],
      │             instances: [{ id, part, placement: { offset, rotation_deg, axis } }] }
@@ -363,7 +364,9 @@ needs its own owner decision.
 `frame`, cylinder stock and rotary machine axes exist from the first file version, with defaults
 `fixed +Z`, `table`, `plane` and `workpiece`. A build that reads a value it cannot machine
 returns `unsupported_axis_mode` with the JSON pointer; 4-axis support then adds behaviour, not a
-file-format migration. v1 rejects so: a tool axis other than `{"fixed": [0, 0, 1]}` and a WCS
+file-format migration. This build rejects so: a `fixed` tool axis other than `[0, 0, 1]`, a
+`wrapped` or `simultaneous` axis, an `indexed` axis outside a rotary setup (table workholding,
+a joint other than the setup's, a machine with more than one rotary axis; §12.1), and a WCS
 orientation that tilts the tool axis (a turn about +Z keeps the axis but is `unsupported`: a
 rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
 cylinder clearance, box or cylinder stock) is validated in full, planned and linked (§12.1);
@@ -878,7 +881,7 @@ kind does. `chamfer` takes a chamfer mill or a V-bit, whose
 flank cuts the bevel. `engrave` takes the end mills, V-bits and engravers: the line it cuts is
 as wide as the cutter is at the depth (`Tool::cutting_radius`), which the run reports
 (`cut_width`). The oracle is given the job's tools a program can call
-(`pathcraft_job::some_operation_takes`, every cutter kind today), so a job that lists a tool of
+(`pathcraft_job::some_operation_takes`: every cutter kind), so a job that lists a tool of
 a kind no operation cuts with is verified as without it, and a program that calls one is
 blocked as `unknown_tool`.
 
@@ -1010,8 +1013,8 @@ that cuts at its centre.
 
 **Fixed-axis by design.** One `axis` holds for every chain; points are tip positions,
 `material_top` is a height along the axis, and `waste` is a side in the plane normal to it,
-the plane the arcs lie in. That covers 3-axis work and indexed 3+1 (M6: one `Toolpath` per
-index position, in a rotated frame). Simultaneous work (M7) needs a `Pose` per point and
+the plane the arcs lie in. That covers 3-axis work and indexed 3+1 (an indexed operation's
+`Toolpath` has +Z of its operation frame as its axis, the part turned to its index; §12.1). Simultaneous work (M7) needs a `Pose` per point and
 clearance as a surface; it gets its own chain type then. Until it exists, strategies match the
 full tool-axis policy and return `unsupported_axis_mode` for the rest (golden rule 7, §12).
 
