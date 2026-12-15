@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 Status: the design as built on `main`; where something is planned, the text names the milestone
 that adds it. Text marked **(proposed, open: Dn)** is a recommendation waiting for an owner
@@ -67,7 +67,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L1 | `pathcraft-job` | Pure serde job model: parts, stock, setups, WCS, machine definition, tool library, operations (§3, §5) | L0 |
 | L1 | `pathcraft-ir` | Machine-neutral toolpath IR (§4) | L0 |
 | L1 | `pathcraft-import` | DXF, SVG, 3MF and STEP (§3) to geom/mesh; tessellation. Takes `&[u8]`, never touches the file system | L0 |
-| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `chamfer`, `drill`, `engrave`, `vcarve`, `dropcutter`, `waterline`, `zlevel`, `laser`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
+| L2 | `pathcraft-strategy` | One module per operation kind (`facing`, `profile`, `pocket`, `adaptive`, `chamfer`, `drill`, `engrave`, `vcarve`, `thread`, `dropcutter`, `waterline`, `zlevel`, `laser`) behind a common `Strategy` trait, plus the shared selection, track, slope and unreachable-material code, the area an operation cuts (`area`), a setup's in-process material (`material`), engagement geometry (`engagement`), feed modulation (`feed`), 3D rest machining (`rest3d`), a part's outline for nesting (`outline`) and the order-preserving parallel map (`par`, §10) | L0, L1 |
 | L2 | `pathcraft-nest` | Nesting: an outline as the packer's polygon (`shape`, several regions joined by `bridge`), the packing onto a sheet with holes with sparrow on jagua-rs (`pack`, behind the `nest` feature, ATTRIBUTION.md "Nesting"), the layout check in `f64` (`check`) | L0, L1 |
 | L3 | `pathcraft-linking` | Entries (plunge, ramp, helix), leads, retract policy, ordering, keep-down links, feeds within the machine's limits (`crates/linking/src/`) | L0–L2 |
 | L4 | `pathcraft-post` | Post processors: IR to joint values (inverse kinematics) to text, driven by dialect data (§6) | L0–L3 |
@@ -258,6 +258,7 @@ Job { schema: "pathcraft.job/1", $schema }
      ├─ workholding: table | rotary { joint, pivot }
      ├─ fixtures: [{ name, shape: box { min, max }, frame: workpiece | machine }]
      ├─ clearance: plane { clearance_z, safe_z } | cylinder { clearance_r, safe_r }
+     ├─ rotary_mounted: bool                   # a removable rotary unit is on the table (D44); default true
      ├─ verify_part: part id                   # what the oracle judges against (D30)
      ├─ nesting: { gap, keep_outs, flaws: [{ name, shape: box { min, max } }],
      │             instances: [{ id, part, placement: { offset, rotation_deg, axis } }] }
@@ -363,12 +364,15 @@ needs its own owner decision.
 `frame`, cylinder stock and rotary machine axes exist from the first file version, with defaults
 `fixed +Z`, `table`, `plane` and `workpiece`. A build that reads a value it cannot machine
 returns `unsupported_axis_mode` with the JSON pointer; 4-axis support then adds behaviour, not a
-file-format migration. v1 rejects so: a tool axis other than `{"fixed": [0, 0, 1]}` and a WCS
+file-format migration. This build rejects so: a `fixed` tool axis other than `[0, 0, 1]`, a
+`wrapped` or `simultaneous` axis, an `indexed` axis outside a rotary setup (table workholding,
+a joint other than the setup's, a machine with more than one rotary axis; §12.1), and a WCS
 orientation that tilts the tool axis (a turn about +Z keeps the axis but is `unsupported`: a
 rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
 cylinder clearance, box or cylinder stock) is validated in full, planned and linked (§12.1);
-writing its G-code answers `unsupported_axis_mode` at `workholding.rotary` until the rotary
-post (M6.13) exists; cylinder stock under table workholding is `unsupported_axis_mode`.
+writing its G-code from a job answers `unsupported_axis_mode` at `workholding.rotary` until
+`job.run` posts and verifies it (M6.14; the LinuxCNC post writes rotary words, M6.13); cylinder
+stock under table workholding is `unsupported_axis_mode`.
 
 **Removable rotary units (D44).** A machine's rotary axis may be `removable` and carry its
 `body` (a keep-out box in machine coordinates: the unit's housing and tailstock), and a setup
@@ -878,7 +882,7 @@ kind does. `chamfer` takes a chamfer mill or a V-bit, whose
 flank cuts the bevel. `engrave` takes the end mills, V-bits and engravers: the line it cuts is
 as wide as the cutter is at the depth (`Tool::cutting_radius`), which the run reports
 (`cut_width`). The oracle is given the job's tools a program can call
-(`pathcraft_job::some_operation_takes`, every cutter kind today), so a job that lists a tool of
+(`pathcraft_job::some_operation_takes`: every cutter kind), so a job that lists a tool of
 a kind no operation cuts with is verified as without it, and a program that calls one is
 blocked as `unknown_tool`.
 
@@ -1010,8 +1014,8 @@ that cuts at its centre.
 
 **Fixed-axis by design.** One `axis` holds for every chain; points are tip positions,
 `material_top` is a height along the axis, and `waste` is a side in the plane normal to it,
-the plane the arcs lie in. That covers 3-axis work and indexed 3+1 (M6: one `Toolpath` per
-index position, in a rotated frame). Simultaneous work (M7) needs a `Pose` per point and
+the plane the arcs lie in. That covers 3-axis work and indexed 3+1 (an indexed operation's
+`Toolpath` has +Z of its operation frame as its axis, the part turned to its index; §12.1). Simultaneous work (M7) needs a `Pose` per point and
 clearance as a surface; it gets its own chain type then. Until it exists, strategies match the
 full tool-axis policy and return `unsupported_axis_mode` for the rest (golden rule 7, §12).
 
@@ -1198,8 +1202,8 @@ unwrap(chain, prev, next, hints: [(joint, rad)]) -> Result<Joints, KinError>  # 
 * `ik` enumerates every solution within the joint ranges and picks one deterministically: the IR
   hints if present, otherwise the least rotary travel from `prev`, with ties broken by joint order
   and then by the smaller angle. A singular pose (tool axis parallel to a rotary axis, where the
-  angle is undefined) keeps the previous angle if that is a solution, and otherwise returns
-  `KinError::Singular`. It never picks an arbitrary angle.
+  angle is undefined) takes the hint if one is given, else keeps the previous angle if that is a
+  solution, and otherwise returns `KinError::Singular`. It never picks an arbitrary angle.
 * `ik` solves the rotary angle in closed form for a chain whose only rotary joint is on the
   part side (§12.1, M6.4); on every other chain it keeps each rotary at its previous value and
   returns `NeedsRotaryMotion` when the pose's tool axis would need another value. `fk` is tested
@@ -1237,17 +1241,18 @@ built so far; the rotary and canned-cycle entries come with M6 and with a dialec
 Dialect {
   id: "grbl-1.1" | "smoothieware" | "linuxcnc" | ...,
   units: Mm | Inch,                         # program units; IR is always mm
-  decimals: { mm: 3, inch: 4, deg: 3, feed_mm: 1, feed_inch: 2, rpm: 0 },
+  decimals: { mm: 3, inch: 4, deg: 3, feed_mm: 1, feed_inch: 2, rpm: 0, seconds },
   arcs: { ijk: true, r: false, planes: [G17], max_radius, min_radius, linearize_tol: 0.002 },
   canned_cycles: { g81, g82, g83, g73 } -> bool,     # false ⇒ expand to G0/G1 (default: false everywhere; opt-in per machine)
   comments: Paren | Semicolon | None,  max_line_len: Option<usize>,
   line_numbers: Off | Every(n),  program_delims: Option<'%'>,
   preamble: [Word],   postamble: [Word],             # see below
   tool_change: M6 | M6Probe | PauseM0 | SplitFiles,
-  supports: { g43: bool, g61: bool, g91_1: bool, unit_words: bool, m7: bool, m8: bool, g53: bool },
+  supports: { g43: bool, g49: bool, g61: bool, g91_1: bool, unit_words: bool, m6: bool, m7: bool, m8: bool, g53: bool },
+  arc_segments: Option<{ setting, min_mm, max_mm, default_mm }>,   # the controller's arc chord setting (D94)
   laser: Option<{ mode_setting: "$32=1", full_power_setting: "$30", s_decimals }>,  # None: no laser output
-  rotary: { words: [A | B | C], wrap: Continuous | Shortest | Signed,      # how the controller treats
-            feed_mode: InverseTime | DegPerMin | None, tcp: None | G43_4 }, # rotary moves; empty = no rotaries
+  rotary: Option<{ letters: [A | B | C], wrap: Continuous | Shortest | Signed,  # None: no rotary output
+                   inverse_time: bool, config_note: "[AXIS_{axis}] WRAPPED_ROTARY = 0" }>,
   # never emitted by any dialect: G28, G28.1, G30, G92, G10, G41/G42, R-format arcs, N numbers
   # (semantics diverge across controllers; see gcode.md §2)
 }
@@ -1343,11 +1348,12 @@ Dialect {
 * **Drill cycles and pauses.** No strategy produces `Item::Cycle` (drilling is written as plain
   moves, §3) and canned cycles are off on every dialect; a cycle or a pause the post cannot
   write returns `unsupported`. Nothing is dropped.
-* **Rotary output** (designed now, built in M6). Per block: inverse kinematics (§5.1), then
+* **Rotary output** (M6; the design). Per block: inverse kinematics (§5.1), then
   unwrapping, then joint-space subdivision to `linearize_tol`, then feed conversion (inverse time
   where the dialect supports it, otherwise an error), then words. Rotary joints move only on the
-  clearance surface unless the block is `Simultaneous`. v1 posts implement the `Fixed(+Z)` path
-  and return `unsupported_axis_mode` for anything else.
+  clearance surface unless the block is `Simultaneous`. The posts write the moves that turn no
+  rotary joint and return `unsupported_axis_mode` for a `Reorient` and for a move that turns
+  one.
 * **Errors, never omissions**: unsupported tool axis, rotary axis, inch output on a dialect
   without G20, or a feed above machine limits all return `PostError` with the op id and IR
   index.
@@ -1403,8 +1409,8 @@ fails and no file is written), `warn` (quality: the file is written, the warning
 `metric` (a number the corpus floors compare). The full design (inputs, pipeline, severities,
 tolerances, analytic tests, reference corpus) is in [oracle.md](oracle.md), which belongs to the owner.
 
-It is implemented for flat, ball and bull-nose cutters (M0, M1.15, M3.3) and 3-axis motion:
-`verify` and `verify_sequence` (a split job on one stock model), strict reading, static checks,
+It is implemented: `verify` and `verify_sequence` (a split job on one stock model), strict
+reading, static checks,
 the closed-mesh check, the heightmap with the sweep (closed form for flat cutters,
 golden-section search for ball and bull-nose) and its order-dependent checks
 (rapid contact and clearance, shank, ramp angle, cutting with the spindle off), arcs and helices
@@ -1412,9 +1418,11 @@ as chords within `cell/20` that the safety checks treat conservatively, exact co
 against `KeepOut` fixtures, the exact part check, the comparison with part + allowance and the
 achievable surface of the program's tools, the measured scallop for ball and bull-nose
 programs, the radial engagement of the cutting moves per operation the caller names
-(`verify_operations`, M4.1), and the JSON report. Cutters it does not simulate (the M5 kinds)
-are `block` findings (`invalid_input`) until their sweep lands, and so is rotary motion (M6,
-`unsupported_axis_mode`).
+(`verify_operations`, M4.1), and the JSON report; beside them the laser checks (`verify_laser`),
+the thread region (`verify_threads`), the tri-dexel stock, keep-down rapids, and on a rotary
+setup the rapids against the clearance cylinder. Rotary motion beyond that rule is a `block`
+finding (`unsupported_axis_mode`): M6.8 and M7 are the open work, and [oracle.md](oracle.md) §2
+names each case.
 
 ---
 
@@ -1596,8 +1604,9 @@ belong to the session: the reset after an `internal_panic` (`session_reset`, §1
   its columns a few megabytes. The engine simulates nothing itself.
 
 **Editing** (`engine::edit`, `commands/edit.rs`). The session holds at most one job open for
-editing, with its undo and redo stacks (`job.new`, `job.open`, `job.get`, `job.save`). Opening
-or creating a job over unsaved edits is `unsaved_changes` unless `discard: true`. Edits are
+editing, with its undo and redo stacks (`job.new`, `job.open`, `job.close`, `job.get`,
+`job.save`). Opening, creating or closing a job over unsaved edits is `unsaved_changes` unless
+`discard: true`. Edits are
 `job.edit` (a JSON Patch, RFC 6902, so every field is editable with one general command),
 `op.add`, `op.update` (a JSON Merge Patch, RFC 7396, of one operation by its stable id),
 `op.remove`, `op.move`, `job.rename`, `job.nest` (a setup's instances packed onto its stock,
@@ -1644,8 +1653,9 @@ the example. A machine id is looked up in this order, the first that has it winn
 1. the explicit library: `--machines <dir>`, else `$PATHCRAFT_MACHINES` (for development);
 2. the user's own machines: `machines/*.json` in the configuration directory
    (`$PATHCRAFT_CONFIG_DIR`, else the platform's: `pathcraft` under `$XDG_CONFIG_HOME` or
-   `~/.config`, `~/Library/Application Support` or `%APPDATA%`), where the desktop app also
-   keeps its tool library and settings (§9.1);
+   `~/.config`, `~/Library/Application Support` or `%APPDATA%`), where the tool
+   libraries (`tool-libraries/`, read by every front end) and the desktop app's settings are
+   kept (§9.1);
 3. the built-in library.
 
 `machine.list` names each machine's `source` and the files of the same id it `shadows`. A file
@@ -1685,10 +1695,11 @@ so `job.validate` is `job_validate`), with the params schema as `inputSchema` an
   canonicalises the parent directory and writes the file name inside it (atomically; a write
   over a symlink replaces the link, never its target). A relative path is taken relative to the
   first root, never to the current directory. Without a root, every file read and write is
-  refused. The machine library is loaded at start ("Where the data comes from"), not through
-  the roots; the built-in examples (`builtin:…`) are readable without a root, never writable.
+  refused. The machine library and the tool libraries are loaded at start ("Where the data comes
+  from"), not through the roots; the built-in examples (`builtin:…`) are readable without a root, never writable.
 * Commands whose docs are not `read_only` (they write files: `job.save`, `job.run` with an
-  output, `job.nest` with an output, `sim.render_png` with an output, `tools.save`) carry MCP's
+  output, `job.nest` with an output, `sim.render_png` with an output, `tools.save`, `tools.sync` with an
+  output) carry MCP's
   `destructiveHint`, the others `readOnlyHint`, so hosts can ask the user before a write. Every
   tool carries `openWorldHint: false`.
 * **No machine control.** The registry has no command that talks to a machine (§1), so neither
@@ -1724,7 +1735,8 @@ true`) and which operations the next calculation plans again (`toolpath.plans`),
 that. It has no file system, thread or socket of its own: the front end
 supplies a `Host` (the app's `DesktopHost` takes absolute paths only and writes atomically, because
 a desktop app's working directory is wherever its launcher started it) and the traits `FileDialog`,
-`Settings` and `FileManager` (`files.rs`), and optionally a `WorkClock` (`lib.rs`) that bounds
+`Settings` and `FileManager` (`files.rs`), an `AutosaveStore` (`autosave.rs`, the autosave folder
+and its thread), and optionally a `WorkClock` (`lib.rs`) that bounds
 playback's work per frame; without one, the buttons that need it are disabled with the reason, and
 without a `WorkClock` one `sim.advance` call reaches the step. A long command (`busy::LONG`:
 `job.run`, `job.nest`, `sim.render_png`, `sim.stock`, `part.import`, `view.scene`) goes through
@@ -1741,7 +1753,8 @@ cancel after the result is in leaves the result as it is.
 (with `on_failure` after `verification_failed`). Everything else is classified too: `OPENERS` (open
 an editor, a prompt or a mode, with the action that applies it), `PLAYBACK`, `READS` (`job.get`, `view.scene`, `toolpath.plans`), `ON_LEAVE` (`job.validate`), `REFERENCES`
 (`job.references` when an item's name changes), `FOLLOW` (`sim.advance` for a playback's stock),
-`CUT_REGION` (`op.region` while an operation's geometry is chosen), `START`, `VIEW_CUBE` (the view
+`CUT_REGION` (`op.region` while an operation's geometry is chosen), `REFRESH` (`tools.sync` after a
+job is opened or a library changes), `START`, `VIEW_CUBE` (the view
 cube's faces, edges and corners), and the host-local
 actions in `LOCAL` and `LOCAL_PREFIXES`. A local action changes only what is shown or held in a form
 (selection, the job tree's rows and placeholders, the camera, masks, filters, panels, preferences,
@@ -1749,7 +1762,7 @@ Cancel, Acknowledge, copy), or asks the desktop for something outside the regist
 through `FileManager`, like the file dialog); it never changes the job or writes a file other than
 the app's own settings (below, "Files and dialogs"). Each command the shell runs is logged in the
 Commands tab as `pathcraft-cli call <id> '<params>'` and as MCP `tools/call` params, copyable; that
-tab and the command lines in tooltips stay (D60). A run of the calls playback makes each frame
+tab and the command lines in tooltips are part of the design (D60). A run of the calls playback makes each frame
 (`COLLAPSED`: `sim.advance`) is one entry with its count and the last call, which gives the same
 result alone. The one command run unlogged is the control channel's `ui.state` reading the job
 (`job.get`, which changes nothing).
@@ -1757,7 +1770,7 @@ result alone. The one command run unlogged is the control channel's `ui.state` r
 **The action test.** `every_ui_action_maps_to_a_registry_id` (`action_tests.rs`) works every action
 of the table under a recording `Dispatch`, with a failing calculation, a playback and every kind of
 job tree node: each action runs exactly the commands the table names (besides `READS`, `ON_LEAVE`,
-`REFERENCES`, `CUT_REGION`, `FOLLOW` and the part inspector's `part.pose`); every id is in `command.list`; every button shown is in one of the lists, so a new
+`REFERENCES`, `CUT_REGION`, `FOLLOW`, `REFRESH` and the part inspector's `part.pose`); every id is in `command.list`; every button shown is in one of the lists, so a new
 button must be classified; and replaying the log in a fresh engine returns every result again (jobs,
 programs, reports, stocks, errors) and writes the same files, so nothing the UI does is UI-only.
 `apps/pathcraft-cli/tests/ui_script.rs` builds, calculates, exports and saves the corpus 07 pocket
@@ -1790,7 +1803,7 @@ Each fact has one home. An element's state is on its row in the job tree, which 
 (a status as a badge on the row's icon, its words in the tooltip and the accessible value); an
 operation's inspector repeats neither its status nor its *In program* switch; the job-wide state is
 in the status bar; the selected setup's program's state, and why its export is locked, are in the
-program bar too, beside the actions that change them (M2g.9's proposal, approved in #351); nothing
+program bar too, beside the actions that change them; nothing
 is shown twice beyond that but the 3D view's empty state, which says why the canvas shows what it
 shows (no part, no stock, no operation, a failed calculation), since that is where the user looks
 for the toolpath; that a program is not calculated, out of date or failing verification is the
@@ -1858,8 +1871,9 @@ the program bar's. It has no button: what clears a state is the program bar's (*
 *Calculate setup*) or the job tree's.
 
 **The job tree** (`job_tree.rs`, D56) is the navigation model and the setup selector, in the order
-work is done in the shop: the Job; Machine; Tools, each marked with the tool library it is from, or as
-not in a library (the library itself is no node); Parts; then each setup with its properties
+work is done in the shop: the Job; Machine; Tools, the job's own under the library each comes from and
+under *Not in a library* (a library's row opens the library's window at it; a library's other
+tools are no rows, so a long library does not make the tree long); Parts; then each setup with its properties
 (Stock, Origin, Workholding, Clearance) in one group, its operations in run order in a group of
 their own, and its Program after both, each row with its status in the Verify tab's words. The
 top-level nodes are headings; a node selected while a fold hides it unfolds the rows above it
@@ -1940,7 +1954,9 @@ listed in the Messages tab, and nothing is sent while there is one; leaving a fi
 check once per change, sending nothing. An existing item is deleted in the job tree, never in its
 editor. A required field is never hidden under "Advanced", and a collapsed section opens while a
 field in it is marked. Defaults are never made up: a new operation's feeds, step down and stepover
-come from its tool's preset for the stock's material, saying so, or stay empty and required. The
+come from its tool's preset for the stock's material, saying so; its stepover, retract, leads and
+allowances else from the preferences' defaults of new operations (`prefs/new_op.rs`, D120), saying
+so; or they stay empty and required. The
 preset is the closest one (M2h.2, `editors::preset_for_material`, for the new operation and the
 library's feeds alike): the material's own, else one of its class (a plastic, a wood) without a
 kind, else one of its class with another kind, which a note names; never another class. With
@@ -2033,7 +2049,7 @@ arrows turn the view 90° about Z or tilt it 90° (no roll), and its menu (*View
 *Isometric*, *Fit all* and *Fit selection* (M2g.12); a move eases over a fraction of a second where
 egui animates, at once where it does not. On a canvas narrower than 480 points its arrows and
 menu show only while the pointer is over it, and stay buttons in the accessibility tree (M2g.13).
-The keys F and 1 to 4 stay. Picking runs no command; a click runs one only in *Lay flat* (below).
+The key F fits the view and 1 to 4 turn it to *Top*, *Front*, *Right* and *Iso* (`actions::SHORTCUTS`). Picking runs no command; a click runs one only in *Lay flat* (below).
 Outside the geometry mode nothing filters what a click and the hover pick: the pick rules decide.
 The selection filter (owner, 2026-12-06) lives in the geometry mode: its banner shows one chip per
 kind of `view3d::filter::PickKind` the operation can use (a drill's circles and contours; circles
@@ -2067,14 +2083,19 @@ by the front end's `WorkClock` (which decides only how much a frame does), the c
 the stock where it cannot keep up, and only the rows of the stock mesh around the changed cells are
 rewritten (`view3d/playback.rs`, `simulation.rs`). The G-code tab's current line follows playback.
 
-**The tool library** (D58). Tools live in a persistent library in the user's configuration directory
-(`pathcraft.tools/1`, `pathcraft_job::ToolLibrary`, §3), read with caps and checked with the job
+**The tool library** (D58). Tools live in persistent libraries in the user's configuration directory
+(`tool-libraries/`, `pathcraft.tools/1`, `pathcraft_job::ToolLibrary`, §3), read with caps and checked with the job
 validator's tool checks through `tools.load` and `tools.check`, the parser CLI and MCP share. A tool
 added to a job is copied into it with the library it came from, so a job stays complete on its own
 (`tool_library::Link` is how a copy stands to the libraries; the paragraph below says what follows
-from it). The library is browsed where a tool is chosen and managed in its own window (Job
-tab, *Tool library…*), which is not modal, never as a node of the job tree, since a library gets
-long (`tool_library/link_tests.rs`). There every value of a library tool is edited and checked by
+from it). The libraries the job names are browsed where a tool is chosen (an operation's Tool choice
+offers their tools, each copy linked and its library named in the job; a job that names none, or
+none that is on this computer, is offered the library the window shows, and a copy from it is
+linked to that library, which the job then names too) and a library is managed in its own window
+(Job tab, *Tool library…*), which is not modal. A library's own tools are never nodes of the job
+tree, since a library gets long: the tree has one row per library the job uses, over the job's
+tools from it, and a click on it opens the window at that library
+(`tool_library/link_tests.rs`, `library_link/tests.rs`). There every value of a library tool is edited and checked by
 `tools.check` before it is stored, and edits that are not applied are never dropped unseen: they
 stay with their tool, and closing PathCraft asks about them first (`tool_library/edit.rs`).
 An operation's editor compares its feeds and speeds with its library
@@ -2176,7 +2197,7 @@ on a font it cannot parse. Screen-reader support (`accesskit`) is off (roadmap, 
 **Shortcuts never fire while typing** (`actions::SHORTCUTS`, `actions::When`). A key runs the code
 its button runs, so the same commands, and the button's tooltip names it; a key with no button
 (Alt+Up/Down, which move the selected operation) runs what its gesture does (`actions::GESTURES`)
-and the row's tooltip names it. In a text field only keys no field uses fire (Ctrl+N/O/S/Shift+S,
+and the row's tooltip names it. In a text field only keys no field uses fire (Ctrl+N/O/W/S/Shift+S,
 the panels' Ctrl+B/I/J), and Enter applies the editor; Ctrl+Z and Ctrl+Y are the field's own undo.
 Plain keys fire only while no widget has the focus (Delete, H and P also on a focused tree row). No key
 fires while a prompt is open (`basics_tests.rs`).
@@ -2211,7 +2232,7 @@ it: the oracle verifies every program on the platform that produced it.
 | Dependencies | A dependency that influences output (offset kernels, geometry, import) is audited for `std` transcendental calls before it is adopted, and the audit is recorded in `ATTRIBUTION.md`. One that uses them is fixed upstream, forked, or kept out of output-affecting code. The cross-platform golden comparison catches any slip. A STEP part's mesh is PathCraft's own arithmetic, its ISO 10303-21 reader included (§3). Nesting (sparrow on jagua-rs) calls them, so its placements may differ between platforms: they are a command's result stored in the job, and G-code is made from the stored placements only (ATTRIBUTION.md, "Nesting"). Goldens use parts generated in code. |
 | FMA / fast-math | Rust never fuses implicitly. `mul_add` is banned outside `geom::m`. |
 | Float formatting | `core::fmt` (exact, platform independent) via `post::fmt_fixed`. |
-| Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. Nesting (§11, "The `nest` exception") takes its seed from the job and a count budget, and its placements are stored in the job, so G-code never depends on its search. `Instant::now` and `SystemTime::now` are disallowed methods, except in the desktop app's `WorkClock` (`apps/pathcraft`), which bounds how much playback work a frame does and never reaches a command's result or a file (§9.1), and in the measurements of dev tools and examples (`xtask`, the benches). The engine's thread in the app (§9.1) changes only when a result is taken, never what it is. |
+| Time, randomness, environment | No timestamps, user names, hostnames or paths in output. Optional header metadata comes only from the job. Any RNG is seeded from the job. Nesting (§11, "The `nest` exception") takes its seed from the job and a count budget, and its placements are stored in the job, so G-code never depends on its search. `Instant::now` and `SystemTime::now` are disallowed methods, except in the desktop app (`apps/pathcraft`): its `FrameClock` (the `WorkClock` of `pathcraft-ui-egui`), which bounds how much playback work a frame does, and `autosave::now_unix`, which stamps an autosave file; neither reaches a command's result, a job or G-code (§9.1). The other exception is in the measurements of dev tools and examples (`xtask`, the benches). The engine's thread in the app (§9.1) changes only when a result is taken, never what it is. |
 | Inverse kinematics | Solution choice follows the fixed policy in §5.1 (hints, least travel, fixed tie-breaks). No iterative solver whose result depends on start values or thread count. |
 | IDs | Op ids and region ids are deterministic (sequential, or derived from the input). No UUIDv4. |
 | Inputs | Part files are hashed. Import is deterministic (stable triangle order). |
@@ -2295,8 +2316,9 @@ milestones add implementations, not file-format migrations.
 | Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
-Readiness is tested, not assumed: a job with `tool_axis: Indexed`, a setup with rotary
-workholding, and G-code with an A word on a machine without A each return a typed error with a
+Readiness is tested, not assumed: an indexed tool axis on a table setup, a wrapped or
+simultaneous axis, `job.run` on a rotary setup (planned and linked, but no dialect writes its
+rotary word) and G-code with an A word on a machine without A each return a typed error with a
 location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis poses.
 
 ### 12.1 The 4th axis (M6, M7)
@@ -2313,8 +2335,8 @@ positive turn is the other way, a direction of −X ([gcode.md](gcode.md) §2 it
 * `ik` for one part-side rotary joint of direction `d`: a pose with axis `u` has a solution
   only if `u·d = (+Z)·d` (within 1e-9), otherwise `KinError::Unreachable`; the angle is the
   signed angle from `u` to +Z about `d`, plus whole turns. Among the angles in the joint's
-  range the choice is §5.1's (hints, least travel, joint order, smaller angle); `u ∥ d` keeps
-  the previous angle. The linear values follow as for a chain without rotary motion. Closed
+  range the choice is §5.1's (hints, least travel, joint order, smaller angle); `u ∥ d` takes
+  the hint, else keeps the previous angle. The linear values follow as for a chain without rotary motion. Closed
   form: no iteration (§10). Two rotary joints stay `unsupported_axis_mode`.
 * **The operation frame** of joint values `q` is the workpiece frame moved by `P(q)`
   (`kin::part_motion`). In it the tool axis is +Z and coordinates are the linear joint values,
@@ -2523,8 +2545,9 @@ checked on the owner's machine before its rotary post.
   finding ([oracle.md](oracle.md) §2, step 5). `job.run` returns the report and
   an error, and leaves the output file unwritten. `--unsafe-skip-verify` does not exist.
   The types carry it: `job.run` writes or returns G-code only from a `Verified`
-  (`engine/src/verified.rs`). Only a passing `Judged` hands one out, and only `verified::judge`
-  and `verified::judge_laser` (a laser setup's files) make a `Judged`, each by running the
+  (`engine/src/verified.rs`). Only a passing `Judged` hands one out, and only `verified::judge_threads`
+  (a milling setup's files, with the threads its operations cut) and `verified::judge_laser` (a
+  laser setup's files) make a `Judged`, each by running the
   oracle on the exact text it keeps, so the report always belongs to the text that goes out. A
   new G-code output (a UI export, an MCP tool) goes through `write_if_verified` and so needs a
   `Judged`. `Host::write` itself still takes plain bytes (`sim.render_png` writes images), so

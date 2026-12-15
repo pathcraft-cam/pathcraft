@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 Milestone detail. The one-page summary is [ROADMAP.md](../ROADMAP.md); `cargo xtask roadmap`
 prints each milestone's progress.
@@ -442,8 +442,7 @@ Exit criteria:
 
 ## M2h — UI review 5 (≈ 82 h)
 
-Blocked by: — (packages: M2h.13 and M2h.15 wait for the oracle-only session the owner assigns
-and for its tolerance values; M2h.12 and M2h.16 come after them)
+Blocked by: —
 
 Goal: the owner's review of 2026-12-11, taken before the open M5 packages.
 
@@ -545,23 +544,23 @@ and the preferences.
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M2i.1 | *Close job*: the `job.close` command (registered, its `docs()` examples; `discard: true` as `job.new` takes it, unsaved edits refused without it), no job open after it; the Job tab's *Close job* beside *New job*, with the prompt for unsaved edits, back to the start screen; the action test and architecture §9.1's files paragraph follow | 2 | |
-| M2i.2 | The colour key as the switch: each class's entry of the 3D view's key shows or hides it (dimmed and struck through when hidden, the tooltip saying what a click does), the key foldable to one chip; M2h.10's *Toolpath display* group leaves the job tree, which keeps the eyes; `actions.rs`' homes and the area test follow | 3 | |
-| M2i.3 | Shared change (additive, D27): a library file's optional `name`; a library tool's optional `group` (the user's folder under its kind); a job tool's optional `library` (the library it came from); a job's optional `libraries` (the libraries it uses); the schemas, the round trip of every old file and the validators follow | 3 | |
-| M2i.4 | The tool drawing: a widget drawn from a tool's own values to scale (the cutter's profile, flute length, shank, stickout, the holder's sections), its dimensions labelled; hovering a field highlights its dimension and the reverse; in the library window and the job tool's inspector; tests on every cutter kind (after M2i.3) | 5 | |
-| M2i.5 | The library window: not modal; the libraries, the kinds and the user's folders on the left with their counts, the tools of the selection in a sortable, searchable list, every value of the tool editable (*Apply* and *Reset*, checked by `tools.check` before it is stored), the drawing (M2i.4), the feeds and speeds per material in a table below; *Add* by kind, *Duplicate*, *Delete*, *Add to job*, *Import*, *Export* (after M2i.4) | 10 | |
-| M2i.6 | Several libraries (D119): the configuration folder's `tool-libraries/`, each file read and checked by `tools.load` and `tools.check`; `tools.json` copied once into it with a notice, the old file kept; the libraries listed by the engine for the CLI and MCP; `tools.sync`, which refreshes a job's linked tools from their libraries and returns each change as an info (after M2i.3) | 6 | |
-| M2i.7 | The library as the one source in the app (D119): the refresh on opening a job and on a library's change (a notice per tool and field, one undo step, the job changed until saved); editing a linked tool edits the library tool; *Detach from library*; a missing library's notice; *Update library tool* and *Reset from library* go; a test that `job.run` on the saved job file gives the same program before and after its library changes (after M2i.6) | 6 | |
-| M2i.8 | The job tree's *Tools* by library: the job's tools under the library each names and under *Not in a library*, a library's row opening the window at it; the Tool choice offers the job's libraries (after M2i.6) | 4 | |
-| M2i.9 | Preferences in groups with a search (General, Appearance, Units, New jobs, Tool libraries, Machines, Files and folders); the *Tool libraries* group: the list (add, remove, order), the default libraries of a new job, the folder with *Open folder* (after M2i.6) | 5 | |
-| M2i.10 | Autosave and recovery: an interval in the preferences, the open job's state written beside the settings (never over its file), and on the next start after a crash the offer to recover it, with what it holds and when it was written | 6 | |
-| M2i.11 | Defaults of new operations in the preferences (D120): retract policy, leads, allowances, the step-over as a share of the tool's diameter; a new operation's editor starts from them, each field's note naming the source; the job holds the values | 5 | |
-| M2i.12 | Defaults of a new job: where the origin goes on the stock, *Fit to part*'s margin, and whether the start screen opens the last job | 4 | |
+| M2i.1 | *Close job*: the `job.close` command (registered, its `docs()` examples; `discard: true` as `job.new` takes it, unsaved edits refused without it), no job open after it; the Job tab's *Close job* beside *New job*, with the prompt for unsaved edits, back to the start screen; the action test and architecture §9.1's files paragraph follow | 2 | ✓ #581 (1.0 h) |
+| M2i.2 | The colour key as the switch: each class's entry of the 3D view's key shows or hides it (dimmed and struck through when hidden, the tooltip saying what a click does), the key foldable to one chip; M2h.10's *Toolpath display* group leaves the job tree, which keeps the eyes; `actions.rs`' homes and the area test follow | 3 | ✓ #586 (0.3 h) |
+| M2i.3 | Shared change (additive, D27): a library file's optional `name`; a library tool's optional `group` (the user's folder under its kind); a job tool's optional `library` (the library it came from); a job's optional `libraries` (the libraries it uses); the schemas, the round trip of every old file and the validators follow | 3 | ✓ #585 (1.1 h) |
+| M2i.4 | The tool drawing: a widget drawn from a tool's own values to scale (the cutter's profile, flute length, shank, stickout, the holder's sections), its dimensions labelled; hovering a field highlights its dimension and the reverse; in the library window and the job tool's inspector; tests on every cutter kind (after M2i.3) | 5 | ✓ #588 (2.0 h) |
+| M2i.5 | The library window: not modal; the libraries, the kinds and the user's folders on the left with their counts, the tools of the selection in a sortable, searchable list, every value of the tool editable (*Apply* and *Reset*, checked by `tools.check` before it is stored), the drawing (M2i.4), the feeds and speeds per material in a table below; *Add* by kind, *Duplicate*, *Delete*, *Add to job*, *Import*, *Export* (after M2i.4) | 10 | ✓ #591 (3.0 h) |
+| M2i.6 | Several libraries (D119): the configuration folder's `tool-libraries/`, each file read and checked by `tools.load` and `tools.check`; `tools.json` copied once into it with a notice, the old file kept; the libraries listed by the engine for the CLI and MCP; `tools.sync`, which refreshes a job's linked tools from their libraries and returns each change as an info (after M2i.3) | 6 | ✓ #592 (2.5 h) |
+| M2i.7 | The library as the one source in the app (D119): the refresh on opening a job and on a library's change (a notice per tool and field, one undo step, the job changed until saved); editing a linked tool edits the library tool; *Detach from library*; a missing library's notice; *Update library tool* and *Reset from library* go; a test that `job.run` on the saved job file gives the same program before and after its library changes (after M2i.6) | 6 | ✓ #597 (4.0 h) |
+| M2i.8 | The job tree's *Tools* by library: the job's tools under the library each names and under *Not in a library*, a library's row opening the window at it; the Tool choice offers the job's libraries (after M2i.6) | 4 | ✓ #598 (3.0 h) |
+| M2i.9 | Preferences in groups with a search (General, Appearance, Units, New jobs, Tool libraries, Machines, Files and folders); the *Tool libraries* group: the list (add, remove, order), the default libraries of a new job, the folder with *Open folder* (after M2i.6) | 5 | ✓ #600 (3.0 h) |
+| M2i.10 | Autosave and recovery: an interval in the preferences, the open job's state written beside the settings (never over its file), and on the next start after a crash the offer to recover it, with what it holds and when it was written | 6 | ✓ #590 (2.5 h) |
+| M2i.11 | Defaults of new operations in the preferences (D120): retract policy, leads, allowances, the step-over as a share of the tool's diameter; a new operation's editor starts from them, each field's note naming the source; the job holds the values | 5 | ✓ #589 (1.7 h) |
+| M2i.12 | Defaults of a new job: where the origin goes on the stock, *Fit to part*'s margin, and whether the start screen opens the last job | 4 | ✓ #593 (1.2 h) |
 
 Exit criteria:
-- [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and M2f.6's area check pass.
-- [ ] A job file and a library file of every older form load as before; `tools.json` is carried into `tool-libraries/` once and stays where it was.
-- [ ] A change of a library tool reaches a reopened job only with a notice naming the tool and each field, as one undo step; `job.run` from the CLI on the saved job file gives the same program before and after the library changed (M2i.7's test).
+- [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and M2f.6's area check pass (`every_button_stands_in_its_home_area`, `the_placed_actions_have_their_homes`).
+- [ ] A job file and a library file of every older form load as before; `tools.json` is carried into `tool-libraries/` once and stays where it was (`corpus_jobs_read_and_write_without_the_new_fields`, `old_library_files_read_and_write_without_the_new_fields`, `the_old_tools_json_is_copied_once_with_a_notice_and_kept`).
+- [ ] A change of a library tool reaches a reopened job only with a notice naming the tool and each field, as one undo step; `job.run` from the CLI on the saved job file gives the same program before and after the library changed (`opening_a_job_refreshes_its_tools_from_their_library`, `job_run_gives_the_same_program_before_and_after_the_library_changes`).
 - [ ] No preference changes a program: the corpus jobs give byte-identical G-code under non-default preferences (D120).
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2i.
 
@@ -638,9 +637,8 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 344 h)
 
-Blocked by: — (packages: M5.48, assigned to the oracle-only session, waits only for its
-values, decided in its pull request; M5.25 for the owner's acceptance run of
-FluidNC (D88); M5.29's macOS package for the owner's licence review of the
+Blocked by: — (packages: M5.26's FluidNC column for the owner's acceptance run on the ESP32
+(D88); M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware and Makera columns of M5.21 and M5.26 for M1.18
 and M1.20)
 
@@ -784,7 +782,7 @@ a licence) follow in v1.x ("Later").
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
-- [ ] Each v1 dialect's output is accepted by the real controller or its official simulator, *in the owner's lab* (owner signs off; ≥ 3 test parts cut per dialect family; M5.26's checklist, the results in gcode.md). FluidNC (D88) is accepted on its firmware on the owner's ESP32 without a machine, as M5.26 describes, and counts as a v1 dialect with the owner's sign-off in M5.25's pull request.
+- [ ] Each v1 dialect's output is accepted by the real controller or its official simulator, *in the owner's lab* (owner signs off; ≥ 3 test parts cut per dialect family; M5.26's checklist, the results in gcode.md). FluidNC (D88) is accepted on its firmware on the owner's ESP32 without a machine, as M5.26 describes, and counts as a v1 dialect with the owner's sign-off in M5.26's pull request.
 - [ ] V-bit, chamfer mill and engraver in the oracle (added with owner approval, M5.2): a V-groove's simulated depth and width match the closed form within the bound the owner sets; injected faults (a V-bit cutting below the part by more than `tol.gouge`, an engraver's rapid into the stock) are each caught at their line.
 - [ ] Engraving: the engraved-text, chamfered-block and PCB isolation corpus parts pass the oracle with 0 gouges; a text whose font is missing from `PATHCRAFT_FONTS_DIR` is an error naming the font; on the PCB board every pair of nets is separated and every trace narrower than the cutter is a warning with its location.
 - [ ] Projected engraving on a corpus dome: the groove's depth below the surface within `tol.gouge` of the set depth along the whole path, for the cutter; the laser's focus height within its tolerance of the surface.
@@ -1215,7 +1213,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   every level, so the bit cuts the whole wedge along the walls; pockets that step in with
   the wall's slope are not built. Every offset curve is entered by a plunge to its level.
 - V-carving in the app: while its contours are chosen in the 3D view, no cut region is shown
-  (`op.region` covers profile, pocket, adaptive clearing and drilling; the banner says so). The
+  (`op.region` covers profile, pocket, adaptive clearing, drilling and thread milling; the banner
+  says so). The
   carving's editor opens the floor's two pockets with the job's largest and smallest flat end
   mills; it does not ask which end mill reaches which corner.
   
@@ -1284,6 +1283,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   calculating on every edit or on *Calculate*); finer units (decimal places, the feed per tooth
   beside the feed); then language, editable shortcuts and the sender's connections. None may
   change a program (D120).
+- D120's test covers a part of the corpus: `preferences_never_change_a_program` runs corpus jobs
+  06, 07, 09 and 23 (17 is left out for its run time) and
+  `the_library_preferences_never_change_a_program` runs 07. M2i's exit criterion names the
+  corpus jobs, so it stays open until the test runs every corpus job.
 - Whether laser heads in a tool library follow D119 (a `library` on a job's laser, groups in the
   library) is open; M2i covers tools only.
 - *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns

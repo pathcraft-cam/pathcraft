@@ -794,3 +794,58 @@ fn the_external_skin_is_judged_as_the_internal_one() {
     assert!(ok, "passed its budget");
     assert!(exact.is_empty(), "{exact:?}");
 }
+
+/// The geometry of #538: the correct helix's last turn crosses the part's top, over the skin
+/// a drilled bore 0.0087 mm inside the minor radius leaves, while another thread ending at the
+/// same height is listed first. The groove opens through the top over the skin, the thread's
+/// end face, which is the rays'; the exact check reports no gouge there whichever thread comes
+/// first in the list.
+#[test]
+fn the_top_over_a_skin_is_the_end_face_of_its_own_thread() {
+    let tol = tolerances();
+    let r1 = 0.5 * m6().minor_d();
+    let (e, z_start, _) = correct();
+    let other = ThreadSpec {
+        axis_point: [CX + 30.0, CY, 0.0],
+        ..m6()
+    };
+    // The turn whose tooth centre runs from −0.5 to 0.5: it crosses the top at θ = π.
+    let path = MillPath::Helix(
+        Helix {
+            cx: CX,
+            cy: CY,
+            e,
+            alpha0: 0.0,
+            sweep: TAU,
+            z0: z_start + DEPTH,
+            k: 1.0 / TAU,
+        },
+        0.0,
+    );
+    let mills = BTreeMap::from([(2, m6_mill())]);
+    let moves = [MillMove {
+        tool: 2,
+        path,
+        tag: 1,
+    }];
+    let bvh = Bvh::new(&block_with_hole(r1 - 0.0087));
+    for threads in [vec![m6()], vec![other, m6()]] {
+        let exact = exact_gouges(
+            &mills,
+            &moves,
+            &BTreeSet::new(),
+            &threads,
+            &bvh,
+            tol.gouge_mm,
+            &Cancel::never(),
+        )
+        .unwrap();
+        assert!(exact.unsupported.is_none(), "{:?}", exact.unsupported);
+        assert!(
+            exact.gouges.is_empty(),
+            "{} threads: {:?}",
+            threads.len(),
+            exact.gouges
+        );
+    }
+}

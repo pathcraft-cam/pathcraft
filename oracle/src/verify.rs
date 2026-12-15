@@ -53,6 +53,7 @@ use crate::thread_region::RegionStock;
 use crate::thread_region::RegionStop;
 use crate::tolerances::Tolerances;
 use crate::tridexel::TriDexel;
+use crate::turned::TurnedCache;
 use pathcraft_gcode as gcode;
 use pathcraft_gcode::EventKind;
 use pathcraft_gcode::FeedMode;
@@ -269,6 +270,13 @@ fn verify_run(
     run.set_threads(threads, &mut col);
     if let Some(spans) = operations {
         match Meter::new(spans, files.len(), tol.engagement_over_target_deg) {
+            // The engagement is measured on the heightmap (step 3c), which a rotary setup
+            // does not have (M6.8, D68).
+            Ok(_) if run.rotary.is_some() => col.push(Finding::new(
+                code::UNSUPPORTED,
+                Severity::Block,
+                "the radial engagement of a rotary setup is not measured yet",
+            )),
             Ok(m) => run.meter = Some(m),
             Err(e) => col.push(Finding::new(code::INVALID_INPUT, Severity::Block, e)),
         }
@@ -912,6 +920,11 @@ fn finish(col: Collector, per_file: Vec<(String, f64, u64)>, metrics: Metrics) -
         })
         .collect();
     let (pass, findings, counts) = col.finish();
+    let blind_spot = if metrics.tri_dexel {
+        crate::report::BLIND_SPOT_TRI_DEXEL
+    } else {
+        BLIND_SPOT
+    };
     Report {
         pass,
         findings,
@@ -919,13 +932,15 @@ fn finish(col: Collector, per_file: Vec<(String, f64, u64)>, metrics: Metrics) -
         files,
         metrics,
         engagement: None,
-        blind_spot: BLIND_SPOT,
+        blind_spot,
     }
 }
 
 fn empty_metrics(cell: f64) -> Metrics {
     Metrics {
         coverage_pct: 0.0,
+        coverage_by_face: Vec::new(),
+        tri_dexel: false,
         removed_volume_mm3: 0.0,
         max_gouge_mm: 0.0,
         max_leftover_mm: 0.0,
@@ -983,6 +998,11 @@ pub(crate) struct Run<'a> {
     hm: Option<Heightmap>,
     /// The tri-dexel stock beside the heightmap, for [`stock_agreement`] only.
     tri: Option<TriRun>,
+    /// A rotary setup's stock and turned solids (M6.8, D68): set under the clearance cylinder,
+    /// where the heightmap is not built.
+    rotary: Option<RotaryRun>,
+    /// The joint values of the move being run (M6.8: the machine's axes for its rapids).
+    move_joints: Option<(Joints, Joints)>,
     exact: Option<ExactPart>,
     part_closed: bool,
     /// (file, line, column) of every feed move, by blame tag − 1 (with `checks` only).
@@ -1046,7 +1066,9 @@ pub(crate) struct LaserRun {
 impl<'a> Run<'a> {
     /// `checks: false` builds a run for stock snapshots only ([`stock_snapshots`],
     /// [`crate::StockPlayer`]): it skips the closed-mesh check, the exact part, the rapid checks
-    /// and the per-feed fixture and exact checks, none of which changes the stock.
+    /// and the per-feed fixture and exact checks, none of which changes the stock. Under the
+    /// clearance cylinder such a run has no stock model at all (a rotary setup is judged on the
+    /// tri-dexel, which a snapshot run does not build here), so its snapshots are `None`.
     pub(crate) fn new(
         input: InputRef<'a>,
         tol: &Tolerances,
@@ -1225,6 +1247,29 @@ impl<'a> Run<'a> {
             );
             ok = false;
         }
+        // Per-face coverage is judged on a rotary setup's rays only; on a table it would be
+        // checked and then ignored (review of #604): refused, never dropped.
+        if e.faces.is_some() && matches!(e.clearance, Clearance::Plane { .. }) {
+            col.push(Finding::new(
+                code::UNSUPPORTED,
+                Severity::Block,
+                "faces (`expect.faces`) are judged on a rotary setup only: a table setup's \
+                 coverage is not reported per face",
+            ));
+        }
+        if let Some(ids) = &e.faces
+            && ids.len() != input.part.triangle_count()
+        {
+            bad(
+                col,
+                format!(
+                    "the faces name {} triangles, the part has {}",
+                    ids.len(),
+                    input.part.triangle_count()
+                ),
+            );
+            ok = false;
+        }
         if let Some(mask) = &e.target_triangles {
             let n = input.part.triangle_count();
             if mask.len() != n {
@@ -1357,7 +1402,8 @@ impl<'a> Run<'a> {
             },
             None => None,
         };
-        let hm = if laser.is_some() {
+        // A rotary setup is judged on the tri-dexel stock (M6.8, D68), never the heightmap.
+        let hm = if laser.is_some() || cylinder.is_some() {
             None
         } else {
             match Heightmap::from_stock(
@@ -1411,6 +1457,109 @@ impl<'a> Run<'a> {
                 mills,
             )
         });
+        let rotary = if checks && laser.is_none() && cylinder.is_some() {
+            // What the tri-dexel path does not judge yet is refused by name (rule 2).
+            let mut refuse = |what: &str| {
+                col.push(Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    format!("{what} on a rotary setup is not judged yet"),
+                ));
+            };
+            if tools.values().any(|t| t.thread) {
+                refuse("a thread mill (its thread region is judged on table setups only)");
+            }
+            if tools.values().any(|t| t.shape.cone().is_some()) {
+                refuse("a cone cutter (its fine tiles are judged on table setups only)");
+            }
+            if !e.ignore_regions.is_empty() {
+                refuse("an ignore region or a profile tab (a height-field region)");
+            }
+            match TriDexel::from_stock_capped(
+                &input.stock,
+                &res,
+                margin,
+                tol.tridexel_rays_max,
+                &tol.cell_coarsening_mm,
+                tol.dexel_intervals_max,
+            ) {
+                Ok(tdx) => {
+                    if tdx.coarsened {
+                        col.push(
+                            Finding::new(
+                                code::GRID_COARSENED,
+                                Severity::Warn,
+                                format!(
+                                    "the stock needs more than {} tri-dexel rays at {} mm; the rays use {} mm",
+                                    tol.tridexel_rays_max, res.cell, tdx.grid.cell
+                                ),
+                            )
+                            .value(tdx.grid.cell)
+                            .limit(res.cell),
+                        );
+                    }
+                    // The holder stacks (M6.9) and the machine-frame fixtures as solids for them.
+                    let mut pieces = BTreeMap::new();
+                    for (&n, t) in &input.tools {
+                        match crate::holder::pieces(t, 0.0) {
+                            Ok(p) if !p.is_empty() => {
+                                pieces.insert(n, p);
+                            }
+                            Ok(_) => {}
+                            Err(m) => {
+                                col.push(Finding::new(code::INVALID_INPUT, Severity::Block, m))
+                            }
+                        }
+                    }
+                    let mut machine_solids = Vec::new();
+                    for o in obstacles.iter().filter(|o| {
+                        input
+                            .fixtures
+                            .get(o.index)
+                            .is_some_and(|f| f.frame == FixtureFrame::Machine)
+                    }) {
+                        // A fixture the holder cannot be judged against is reported, never
+                        // dropped (review of #605, N1).
+                        match crate::turned::box_mesh(o.min, o.max) {
+                            Some(m) => machine_solids.push((o.index, ExactPart::new(&m))),
+                            None => col.push(Finding::new(
+                                code::INVALID_INPUT,
+                                Severity::Block,
+                                format!(
+                                    "fixture {}: its box cannot be built for the holder check",
+                                    o.index
+                                ),
+                            )),
+                        }
+                    }
+                    Some(RotaryRun {
+                        tdx,
+                        turned: TurnedCache::new(
+                            part_closed.then(|| input.part.clone()),
+                            obstacles
+                                .iter()
+                                .filter(|o| {
+                                    input
+                                        .fixtures
+                                        .get(o.index)
+                                        .is_some_and(|f| f.frame == FixtureFrame::Workpiece)
+                                })
+                                .map(|o| (o.index, o.min, o.max))
+                                .collect(),
+                        ),
+                        removed: 0.0,
+                        pieces,
+                        machine_solids,
+                    })
+                }
+                Err(u) => {
+                    col.push(Finding::new(u.code, Severity::Block, u.message));
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let pb = input.part.bbox();
         let work = match input.stock {
             StockShape::Box { min, max } => (
@@ -1450,6 +1599,8 @@ impl<'a> Run<'a> {
             meter: None,
             fine,
             tri: None,
+            rotary,
+            move_joints: None,
             region,
             threads: Vec::new(),
             laser,
@@ -2166,11 +2317,12 @@ impl<'a> Run<'a> {
                     "a rotary joint moves under a plane clearance: rotary work needs the \
                      clearance cylinder (architecture §12.1)",
                 )
-            } else if self
-                .input
-                .fixtures
-                .iter()
-                .any(|f| f.frame == FixtureFrame::Machine)
+            } else if self.rotary.is_none()
+                && self
+                    .input
+                    .fixtures
+                    .iter()
+                    .any(|f| f.frame == FixtureFrame::Machine)
             {
                 Some(
                     "a rotary joint moves beside a machine-frame fixture or a rotary unit's body: \
@@ -2189,6 +2341,7 @@ impl<'a> Run<'a> {
             }
         }
         self.rotating = rotating;
+        self.move_joints = Some((*from, *to));
         self.move_ends = if rotating {
             match (
                 fk::pose_of(&self.input.kinematics, from),
@@ -2400,6 +2553,11 @@ impl<'a> Run<'a> {
                 0.0
             };
             self.fk_bound = self.fk_bound.max(bound);
+            // Machine-frame fixtures on a rotary setup (M6.8): the tool is +Z in machine
+            // coordinates and its tip is the joints' XYZ, untouched by the rotation.
+            if self.checks && self.rotary.is_some() {
+                self.machine_fixtures(&tool, &ja, &jb, feed.is_some(), grow, &mut found);
+            }
             let seg = match (fk::values(chain, &ja), fk::values(chain, &jb)) {
                 (Ok(a), Ok(b)) => match fk::subdivide(chain, &a, &b, bound) {
                     Ok(s) => s,
@@ -2763,6 +2921,9 @@ impl<'a> Run<'a> {
         if low >= limit {
             return CylinderRapid::Beyond;
         }
+        if self.rotary.is_some() {
+            return CylinderRapid::PlusZ;
+        }
         out.push(Finding::new(
             code::UNSUPPORTED_AXIS_MODE,
             Severity::Block,
@@ -2770,6 +2931,773 @@ impl<'a> Run<'a> {
              is judged on the tri-dexel stock (M6.7)",
         ));
         CylinderRapid::Stop
+    }
+
+    /// The workpiece-frame fixtures as `(index, min, max)` in the WCS (M6.8): they turn with
+    /// the part.
+    fn workpiece_fixtures(&self) -> Vec<(usize, Vec3, Vec3)> {
+        self.obstacles
+            .iter()
+            .filter(|o| {
+                self.input
+                    .fixtures
+                    .get(o.index)
+                    .is_some_and(|f| f.frame == FixtureFrame::Workpiece)
+            })
+            .map(|o| (o.index, o.min, o.max))
+            .collect()
+    }
+
+    /// Machine-frame fixtures and a rotary unit's body on a rotary setup (M6.8; architecture
+    /// §12.1): they do not turn with the part, and in machine coordinates the tool stands along
+    /// +Z with its tip at the joints' XYZ (the fixtures are shifted into that frame by the WCS
+    /// origin, as on a table setup), so the vertical-column checks judge them exactly, a rotary
+    /// rapid included, the rotation moving nothing there.
+    fn machine_fixtures(
+        &self,
+        tool: &ToolModel,
+        ja: &Joints,
+        jb: &Joints,
+        feed: bool,
+        grow: f64,
+        out: &mut Vec<Finding>,
+    ) {
+        let machine = |o: &&Obstacle| {
+            self.input
+                .fixtures
+                .get(o.index)
+                .is_some_and(|f| f.frame == FixtureFrame::Machine)
+        };
+        for o in self.obstacles.iter().filter(machine) {
+            let hit = if feed {
+                let down = Vec3::new(0.0, 0.0, grow);
+                o.feed_contact(&column_of(tool, grow), ja.xyz - down, jb.xyz - down)
+            } else {
+                o.rapid_contact(&column_of(tool, 0.0), ja.xyz, jb.xyz)
+            };
+            if let Some(h) = hit {
+                out.push(fixture_finding(o, &h, if feed { "feed" } else { "rapid" }));
+            }
+        }
+        self.machine_fixtures_holder(tool, ja, jb, feed, grow, out);
+    }
+
+    /// The holder pieces (M6.9) against the machine-frame fixtures: the tool is +Z in machine
+    /// coordinates, its tip the joints' XYZ, the pieces grown by `grow` for a feed
+    /// ([`crate::holder::Frustum::grown`]); a feed sweeps the segment, a rapid the whole box its
+    /// axes span (review of #605, B2).
+    /// Exact, 0 mm.
+    fn machine_fixtures_holder(
+        &self,
+        tool: &ToolModel,
+        ja: &Joints,
+        jb: &Joints,
+        feed: bool,
+        grow: f64,
+        out: &mut Vec<Finding>,
+    ) {
+        let Some(rot) = &self.rotary else { return };
+        let Some(pieces) = rot.pieces.get(&tool.number) else {
+            return;
+        };
+        if rot.machine_solids.is_empty() {
+            return;
+        }
+        let sections = self
+            .input
+            .tools
+            .get(&tool.number)
+            .map_or(0, |t| t.holder.len());
+        let grow = if feed { grow } else { 0.0 };
+        let (a, b) = (ja.xyz, jb.xyz);
+        let corners: [Vec3; 8] = std::array::from_fn(|m| {
+            Vec3::new(
+                if m & 1 == 0 { a.x } else { b.x },
+                if m & 2 == 0 { a.y } else { b.y },
+                if m & 4 == 0 { a.z } else { b.z },
+            )
+        });
+        let z = pathcraft_geom::UnitVec3::Z;
+        let seg = PoseSegment {
+            from: Pose::new(a, z),
+            to: Pose::new(b, z),
+        };
+        for p in pieces
+            .iter()
+            .filter(|p| p.kind != crate::holder::Kind::Shank)
+        {
+            let p = p.grown(grow);
+            let name = p.kind.name(sections);
+            for (i, solid) in &rot.machine_solids {
+                let worst = if feed {
+                    match solid.piece_contact(&p, &seg, 0.0) {
+                        Ok(g) => g,
+                        Err(e) => {
+                            // Never dropped (review of #605, N1).
+                            out.push(Finding::new(e.code, Severity::Block, e.message));
+                            return;
+                        }
+                    }
+                } else {
+                    solid.piece_contact_box(&p, &corners, 0.0)
+                };
+                if let Some(g) = worst {
+                    let fname = self.input.fixtures.get(*i).map_or("", |f| f.name.as_str());
+                    out.push(
+                        Finding::new(
+                            code::FIXTURE_CONTACT,
+                            Severity::Block,
+                            format!(
+                                "{} move: the {name} reaches {} mm into fixture {i} ({fname})",
+                                if feed { "feed" } else { "rapid" },
+                                g.depth
+                            ),
+                        )
+                        .point(g.at.x, g.at.y, g.at.z)
+                        .value(g.depth)
+                        .limit(0.0)
+                        .detail(name.clone()),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The workpiece-frame fixtures against the tool moving from `a` to `b` at the axis `u`
+    /// (M6.8): in the frame where `u` is +Z the cutter (radius up to the flutes) and above it the
+    /// shank's column, without end, must not reach into any fixture box (0 mm, as on a table).
+    #[allow(clippy::too_many_arguments)]
+    fn workpiece_fixture_contact(
+        &mut self,
+        tool: &ToolModel,
+        u: pathcraft_geom::UnitVec3,
+        a: Vec3,
+        b: Vec3,
+        grow: f64,
+        what: &str,
+        out: &mut Vec<Finding>,
+    ) {
+        let boxes = self.workpiece_fixtures();
+        if boxes.is_empty() {
+            return;
+        }
+        let Some(rot) = &mut self.rotary else { return };
+        let t = match rot.turned.get(u) {
+            Ok(t) => t,
+            Err(m) => {
+                out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
+                return;
+            }
+        };
+        let z = pathcraft_geom::UnitVec3::Z;
+        let fl = tool.shape.flute_length();
+        let cutter = CutterShape::Flat {
+            radius: tool.shape.radius() + grow,
+            flute_length: fl,
+            shank_radius: tool.shape.radius() + grow,
+        };
+        let shank = CutterShape::Flat {
+            radius: tool.shape.shank_radius() + grow,
+            flute_length: 1e6,
+            shank_radius: tool.shape.shank_radius() + grow,
+        };
+        let ua = u.get();
+        let seg = |lift: f64| PoseSegment {
+            from: Pose::new(t.turn.apply(a + ua * lift), z),
+            to: Pose::new(t.turn.apply(b + ua * lift), z),
+        };
+        for (i, solid) in &t.fixtures {
+            for (shape, s, part) in [
+                (&cutter, seg(-grow), "cutter"),
+                (&shank, seg(fl - grow), "shank"),
+            ] {
+                let hit = match solid.gouge(shape, &s, 0.0) {
+                    Ok(h) => h,
+                    // Not reached: the turned frame holds the tool along +Z. Never dropped.
+                    Err(u) => {
+                        out.push(Finding::new(u.code, Severity::Block, u.message));
+                        continue;
+                    }
+                };
+                if let Some(g) = hit {
+                    let at = t.turn.back(g.at);
+                    let name = self.input.fixtures.get(*i).map_or("", |f| f.name.as_str());
+                    out.push(
+                        Finding::new(
+                            code::FIXTURE_CONTACT,
+                            Severity::Block,
+                            format!(
+                                "{what} move: the {part} reaches {} mm into fixture {i} ({name})",
+                                g.depth
+                            ),
+                        )
+                        .point(at.x, at.y, at.z)
+                        .value(g.depth)
+                        .limit(0.0),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The holder and shank pieces (M6.9, [`crate::holder`]) of a move at the fixed axis `u`
+    /// from `a` to `b` on a rotary setup, against the stock as it stands (the holder pieces;
+    /// the shank's column is swept with the cut), the part and the workpiece-frame fixtures
+    /// (every piece, exactly, in the frame where `u` is +Z). The owner's decisions
+    /// (M6.9): every contact blocks; stock more than `height_noise_mm` inside a piece, part
+    /// more than `gouge_mm`, a fixture at all.
+    #[allow(clippy::too_many_arguments)]
+    fn holder_rotary(
+        &mut self,
+        tool: &ToolModel,
+        u: pathcraft_geom::UnitVec3,
+        a: Vec3,
+        b: Vec3,
+        grow: f64,
+        what: &str,
+        out: &mut Vec<Finding>,
+    ) {
+        let Some(rot) = &self.rotary else { return };
+        let Some(pieces) = rot.pieces.get(&tool.number) else {
+            return;
+        };
+        let sections = self
+            .input
+            .tools
+            .get(&tool.number)
+            .map_or(0, |t| t.holder.len());
+        // Grown, not lowered: a section has a finite top (review of #608, B1).
+        let pieces: Vec<crate::holder::Frustum> = pieces.iter().map(|p| p.grown(grow)).collect();
+        let ua = u.get();
+        let noise = self.tol.height_noise_mm;
+        let holders: Vec<crate::holder::Frustum> = pieces
+            .iter()
+            .copied()
+            .filter(|p| p.kind != crate::holder::Kind::Shank)
+            .collect();
+        if let Some((d, at, i)) = rot.tdx.probe_pieces(&holders, ua, a, b, noise) {
+            let name = holders
+                .get(i)
+                .map_or(String::new(), |p| p.kind.name(sections));
+            out.push(
+                Finding::new(
+                    code::HOLDER_CONTACT,
+                    Severity::Block,
+                    format!("{what} move: stock lies {d} mm inside the tool's {name}"),
+                )
+                .point(at.x, at.y, at.z)
+                .value(d)
+                .limit(noise)
+                .detail(name),
+            );
+        }
+        self.holder_exact(tool, u, HolderSweep::Move(a, b, grow), sections, what, out);
+    }
+
+    /// Every piece (M6.9) of a move at `u` against the part and the workpiece-frame fixtures,
+    /// exactly, in the frame where `u` is +Z (part more than `gouge_mm` inside, a fixture at
+    /// all): along the move, or over a rapid's whole box ([`HolderSweep`]). The shank's column
+    /// meets the fixtures already (`workpiece_fixture_contact`, `workpiece_fixture_column`), so
+    /// only the holder pieces are taken there. One finding per piece and solid.
+    fn holder_exact(
+        &mut self,
+        tool: &ToolModel,
+        u: pathcraft_geom::UnitVec3,
+        sweep: HolderSweep,
+        sections: usize,
+        what: &str,
+        out: &mut Vec<Finding>,
+    ) {
+        let grow = match sweep {
+            HolderSweep::Move(_, _, g) => g,
+            HolderSweep::Box(_) => 0.0,
+        };
+        let Some(rot) = &self.rotary else { return };
+        let Some(pieces) = rot.pieces.get(&tool.number) else {
+            return;
+        };
+        let pieces: Vec<crate::holder::Frustum> = pieces.iter().map(|p| p.grown(grow)).collect();
+        let gouge_tol = self.tol.gouge_mm;
+        let fixture_names: Vec<&str> = self
+            .input
+            .fixtures
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        let Some(rot) = &mut self.rotary else { return };
+        let t = match rot.turned.get(u) {
+            Ok(t) => t,
+            Err(m) => {
+                out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
+                return;
+            }
+        };
+        let z = pathcraft_geom::UnitVec3::Z;
+        // In the turned frame: the move, or the box's corners (a rigid turn keeps their order
+        // along the sides).
+        let turned = match sweep {
+            HolderSweep::Move(a, b, g) => HolderSweep::Move(t.turn.apply(a), t.turn.apply(b), g),
+            HolderSweep::Box(c) => HolderSweep::Box(c.map(|p| t.turn.apply(p))),
+        };
+        let contact = |solid: &ExactPart,
+                       p: &crate::holder::Frustum,
+                       tol: f64|
+         -> Result<Option<crate::exact::ExactGouge>, Unsupported> {
+            match turned {
+                HolderSweep::Move(a, b, _) => solid.piece_contact(
+                    p,
+                    &PoseSegment {
+                        from: Pose::new(a, z),
+                        to: Pose::new(b, z),
+                    },
+                    tol,
+                ),
+                HolderSweep::Box(c) => Ok(solid.piece_contact_box(p, &c, tol)),
+            }
+        };
+        // A refused search is reported, never dropped (review of #605, N1).
+        let mut unsupported: Option<Unsupported> = None;
+        let mut found = |r: Result<Option<crate::exact::ExactGouge>, Unsupported>| match r {
+            Ok(g) => g,
+            Err(e) => {
+                unsupported.get_or_insert(e);
+                None
+            }
+        };
+        for p in &pieces {
+            let name = p.kind.name(sections);
+            if let Some(ex) = &t.part
+                && let Some(g) = found(contact(ex, p, gouge_tol))
+            {
+                let at = t.turn.back(g.at);
+                let (code, text) = if p.kind == crate::holder::Kind::Shank {
+                    (code::GOUGE, "the shank reaches")
+                } else {
+                    (code::HOLDER_CONTACT, "the tool's holder reaches")
+                };
+                out.push(
+                    Finding::new(
+                        code,
+                        Severity::Block,
+                        format!("{what} move: {text} {} mm into the part ({name})", g.depth),
+                    )
+                    .point(at.x, at.y, at.z)
+                    .value(g.depth)
+                    .limit(gouge_tol)
+                    .detail(format!("{name}, exact, turned")),
+                );
+            }
+            if p.kind == crate::holder::Kind::Shank {
+                // The shank's column already meets the fixtures (`workpiece_fixture_contact`).
+                continue;
+            }
+            for (i, solid) in &t.fixtures {
+                if let Some(g) = found(contact(solid, p, 0.0)) {
+                    let at = t.turn.back(g.at);
+                    let fname = fixture_names.get(*i).copied().unwrap_or("");
+                    out.push(
+                        Finding::new(
+                            code::FIXTURE_CONTACT,
+                            Severity::Block,
+                            format!(
+                                "{what} move: the {name} reaches {} mm into fixture {i} ({fname})",
+                                g.depth
+                            ),
+                        )
+                        .point(at.x, at.y, at.z)
+                        .value(g.depth)
+                        .limit(0.0)
+                        .detail(name.clone()),
+                    );
+                }
+            }
+        }
+        if let Some(e) = unsupported {
+            out.push(Finding::new(e.code, Severity::Block, e.message));
+        }
+    }
+
+    /// The holder pieces (M6.9) of a rapid on a rotary setup: against the stock over the box
+    /// its machine axes span (`corners`, in the order of their bits; [`TriDexel::probe_pieces_box`],
+    /// conservative by the pieces' taper), and against the part and the workpiece-frame
+    /// fixtures exactly over the whole box ([`HolderSweep::Box`]). Not along the box's edges
+    /// only: on a stack that narrows upward or has a gap, a tip inside the box can bring a wide
+    /// section to a height no edge carries it to (review of #605, B2). Thresholds and severity
+    /// as [`Run::holder_rotary`].
+    fn holder_rapid(
+        &mut self,
+        tool: &ToolModel,
+        u: pathcraft_geom::UnitVec3,
+        corners: &[Vec3; 8],
+        out: &mut Vec<Finding>,
+    ) {
+        let Some(rot) = &self.rotary else { return };
+        let Some(pieces) = rot.pieces.get(&tool.number) else {
+            return;
+        };
+        let sections = self
+            .input
+            .tools
+            .get(&tool.number)
+            .map_or(0, |t| t.holder.len());
+        let holders: Vec<crate::holder::Frustum> = pieces
+            .iter()
+            .copied()
+            .filter(|p| p.kind != crate::holder::Kind::Shank)
+            .collect();
+        let noise = self.tol.height_noise_mm;
+        if let Some((d, at, i)) = rot.tdx.probe_pieces_box(&holders, u.get(), corners, noise) {
+            let name = holders
+                .get(i)
+                .map_or(String::new(), |p| p.kind.name(sections));
+            out.push(
+                Finding::new(
+                    code::HOLDER_CONTACT,
+                    Severity::Block,
+                    format!(
+                        "rapid: stock lies {d} mm inside the tool's {name} (swept conservatively over the box its axes span)"
+                    ),
+                )
+                .point(at.x, at.y, at.z)
+                .value(d)
+                .limit(noise)
+                .detail(name),
+            );
+        }
+        self.holder_exact(tool, u, HolderSweep::Box(*corners), sections, "rapid", out);
+    }
+
+    /// A rapid's workpiece-frame fixtures on a rotary setup (review of #604, B1): in the frame
+    /// where the tool axis is +Z, the tool's column over the whole footprint of the box the
+    /// rapid spans in machine coordinates, from the box's lowest tip height up (the table's rapid
+    /// sweep), against each fixture box turned there (`fixture::column_over_polytope`).
+    fn workpiece_fixture_column(
+        &mut self,
+        tool: &ToolModel,
+        u: pathcraft_geom::UnitVec3,
+        corners: &[Vec3],
+        out: &mut Vec<Finding>,
+    ) {
+        let boxes = self.workpiece_fixtures();
+        if boxes.is_empty() {
+            return;
+        }
+        let Some(rot) = &mut self.rotary else { return };
+        let t = match rot.turned.get(u) {
+            Ok(t) => t,
+            Err(m) => {
+                out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
+                return;
+            }
+        };
+        let foot: Vec<Vec3> = corners.iter().map(|&c| t.turn.apply(c)).collect();
+        let Some(low) = foot.iter().copied().min_by(|p, q| p.z.total_cmp(&q.z)) else {
+            return;
+        };
+        let column = (
+            tool.shape.radius(),
+            tool.shape.flute_length(),
+            tool.shape.shank_radius(),
+        );
+        for (i, min, max) in boxes {
+            let body: Vec<Vec3> = (0..8usize)
+                .map(|m| {
+                    t.turn.apply(Vec3::new(
+                        if m & 1 == 0 { min.x } else { max.x },
+                        if m & 2 == 0 { min.y } else { max.y },
+                        if m & 4 == 0 { min.z } else { max.z },
+                    ))
+                })
+                .collect();
+            if let Some(depth) = crate::fixture::column_over_polytope(&foot, low.z, column, &body) {
+                let at = t.turn.back(low);
+                let name = self.input.fixtures.get(i).map_or("", |f| f.name.as_str());
+                out.push(
+                    Finding::new(
+                        code::FIXTURE_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "rapid move (swept conservatively over the box its axes span): the tool reaches {depth} mm into fixture {i} ({name}) across its axis"
+                        ),
+                    )
+                    .point(at.x, at.y, at.z)
+                    .value(depth)
+                    .limit(0.0),
+                );
+            }
+        }
+    }
+
+    /// A rapid's piece on a rotary setup at a fixed tool axis (M6.8, D68): the workpiece-frame
+    /// fixtures against the tool's column over the box the move spans in machine coordinates
+    /// ([`Run::workpiece_fixture_column`]), the stock over that box (`rapid_contact_frame`), and
+    /// a descent along the tool axis held to the standoff, measured along the axis.
+    fn rapid_rotary(&mut self, tool: &ToolModel, s: &PoseSegment, out: &mut Vec<Finding>) -> bool {
+        if s.from.axis != s.to.axis {
+            // Not reached: a rotating rapid's pieces each hold one axis. Never a silent pass.
+            out.push(Finding::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                Severity::Block,
+                "a rapid piece whose tool axis turns: judged from M7.6",
+            ));
+            return true;
+        }
+        let u = s.from.axis;
+        let ua = u.get();
+        let (a, b) = (s.from.p, s.to.p);
+        let frame = match self.move_joints.and_then(|(j, _)| self.linear_map(&j)) {
+            Some(map) => [
+                map(Vec3::new(1.0, 0.0, 0.0)),
+                map(Vec3::new(0.0, 1.0, 0.0)),
+                map(Vec3::new(0.0, 0.0, 1.0)),
+            ],
+            None => {
+                out.push(Finding::new(
+                    code::INVALID_INPUT,
+                    Severity::Block,
+                    "the machine's axes cannot be found at this pose",
+                ));
+                return true;
+            }
+        };
+        // The box's corners.
+        let c = [
+            (b - a).dot(frame[0]),
+            (b - a).dot(frame[1]),
+            (b - a).dot(frame[2]),
+        ];
+        let corner = |m: usize| {
+            let pick = |bit: usize, k: usize| {
+                if m & bit == 0 {
+                    0.0
+                } else {
+                    c.get(k).copied().unwrap_or(0.0)
+                }
+            };
+            a + frame[0] * pick(1, 0) + frame[1] * pick(2, 1) + frame[2] * pick(4, 2)
+        };
+        // Workpiece-frame fixtures turn with the part: the tool's column over the whole box,
+        // from its lowest tip height up, as on a table (review of #604, B1).
+        let corners: [Vec3; 8] = std::array::from_fn(corner);
+        self.workpiece_fixture_column(tool, u, &corners, out);
+        if self.checks {
+            self.holder_rapid(tool, u, &corners, out);
+        }
+        let noise = self.tol.height_noise_mm;
+        let Some(rot) = &self.rotary else {
+            return false;
+        };
+        match rot.tdx.rapid_contact_frame(&tool.shape, s, frame, noise) {
+            Err(u) => {
+                out.push(Finding::new(u.code, Severity::Block, u.message));
+                return true;
+            }
+            Ok(rc) if rc.cells > self.tol.rapid_contact_cells => {
+                let w = rc.worst.unwrap_or([b.x, b.y, 0.0]);
+                out.push(
+                    Finding::new(
+                        code::RAPID_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "rapid touches stock on {} rays (swept conservatively over the box its axes span), up to {} mm deep along the tool axis",
+                            rc.cells, w[2]
+                        ),
+                    )
+                    .point(w[0], w[1], a.z.min(b.z))
+                    .value(w[2])
+                    .limit(0.0),
+                );
+            }
+            Ok(_) => {}
+        }
+        // A descent along the tool axis stops the standoff short of the stock: the stock may
+        // not reach above the end lowered by the standoff.
+        let d = b - a;
+        let along = (d - ua * d.dot(ua)).length() == 0.0 && d.dot(ua) < 0.0;
+        if along {
+            let stand = self.tol.rapid_standoff_mm;
+            let low = b - ua * (stand - noise);
+            let probe = PoseSegment {
+                from: Pose::new(low, u),
+                to: Pose::new(low, u),
+            };
+            if let Ok(rc) = rot.tdx.rapid_contact_frame(&tool.shape, &probe, frame, 0.0)
+                && let Some(w) = rc.worst
+            {
+                let gap = stand - noise - w[2];
+                out.push(
+                    Finding::new(
+                        code::RAPID_CLEARANCE,
+                        Severity::Block,
+                        format!(
+                            "rapid descent stops {gap} mm above the stock along the tool axis, less than {stand} mm"
+                        ),
+                    )
+                    .point(b.x, b.y, b.z)
+                    .value(gap)
+                    .limit(stand),
+                );
+            }
+        }
+        false
+    }
+
+    /// A feed move's piece on a rotary setup at a fixed tool axis (M6.8, D68): the workpiece-
+    /// frame fixtures and the exact part check in the frame where the tool axis is +Z
+    /// ([`crate::turned`]), the cut on the tri-dexel stock, and the spindle, shank and ramp
+    /// checks measured along the tool axis. Thread mills and cone cutters are refused at the
+    /// start (`Run::new_with`).
+    fn feed_rotary(
+        &mut self,
+        st: &mut FileState,
+        tool: &ToolModel,
+        s: &PoseSegment,
+        grow: f64,
+        descent: Option<f64>,
+        out: &mut Vec<Finding>,
+    ) -> bool {
+        if s.from.axis != s.to.axis {
+            out.push(Finding::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                Severity::Block,
+                "a tool axis that turns during a feed move (roadmap M7)",
+            ));
+            return true;
+        }
+        let u = s.from.axis;
+        let ua = u.get();
+        let (a, b) = (s.from.p, s.to.p);
+        if self.checks {
+            self.workpiece_fixture_contact(tool, u, a, b, grow, "feed", out);
+            self.holder_rotary(tool, u, a, b, grow, "feed", out);
+        }
+        if tool.thread {
+            return false;
+        }
+        // The exact part check, turned. It never decides whether the move cuts: what it
+        // cannot judge is its own block finding, and the cut below runs.
+        if self.exact.is_some()
+            && let Some(rot) = &mut self.rotary
+        {
+            let shape = tool.shape.grown(grow);
+            let gouge_tol = self.tol.gouge_mm;
+            match rot.turned.get(u) {
+                Err(m) => out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m)),
+                Ok(t) => {
+                    // `exact` is set exactly when the part is closed, and the cache was built with the
+                    // part then: every frame holds it.
+                    debug_assert!(t.part.is_some());
+                    if let Some(ex) = &t.part {
+                        let z = pathcraft_geom::UnitVec3::Z;
+                        let low = |p: Vec3| t.turn.apply(p - ua * grow);
+                        let seg = PoseSegment {
+                            from: Pose::new(low(a), z),
+                            to: Pose::new(low(b), z),
+                        };
+                        match ex.gouge(&shape, &seg, gouge_tol) {
+                            Ok(Some(g)) => {
+                                let at = t.turn.back(g.at) + ua * grow;
+                                out.push(
+                                    Finding::new(
+                                        code::GOUGE,
+                                        Severity::Block,
+                                        format!(
+                                            "the cutter reaches {} mm into the part ({})",
+                                            g.depth,
+                                            if g.inside {
+                                                "tip inside the solid"
+                                            } else {
+                                                "surface inside the cutter"
+                                            }
+                                        ),
+                                    )
+                                    .point(at.x, at.y, at.z)
+                                    .value(g.depth)
+                                    .limit(gouge_tol)
+                                    .detail("exact, turned"),
+                                );
+                            }
+                            Ok(None) => {}
+                            Err(e) => out.push(Finding::new(e.code, Severity::Block, e.message)),
+                        }
+                    }
+                }
+            }
+        }
+        let Some(rot) = &mut self.rotary else {
+            return false;
+        };
+        let c = match rot.tdx.cut(&tool.shape, s, grow) {
+            Ok(c) => c,
+            Err(e) => {
+                out.push(Finding::new(e.code, Severity::Block, e.message));
+                return true;
+            }
+        };
+        rot.removed += c.contact.removed_volume;
+        st.removed += c.contact.removed_volume;
+        self.changed = union_rect(self.changed, c.changed);
+        if c.contact.cells > 0 && !st.spindle_on {
+            let p = c.deepest.unwrap_or([b.x, b.y, b.z]);
+            out.push(
+                Finding::new(
+                    code::SPINDLE_OFF_CUT,
+                    Severity::Block,
+                    format!(
+                        "feed move removes material on {} rays with the spindle off",
+                        c.contact.cells
+                    ),
+                )
+                .point(p[0], p[1], p[2])
+                .value(c.contact.max_depth),
+            );
+        }
+        if let Some([x, y, excess]) = c.shank {
+            out.push(
+                Finding::new(
+                    code::SHANK_CONTACT,
+                    Severity::Block,
+                    format!("stock reaches {excess} mm above the flutes into the shank, along the tool axis"),
+                )
+                .point(x, y, a.z.min(b.z))
+                .value(excess)
+                .limit(0.0),
+            );
+        }
+        // The descent angle from the plane across the tool axis.
+        let d = b - a;
+        let down = -d.dot(ua);
+        let angle = match descent {
+            Some(x) => x,
+            None if down > 0.0 => {
+                let across = (d - ua * d.dot(ua)).length();
+                if across == 0.0 {
+                    90.0
+                } else {
+                    m::atan2(down, across) * (180.0 / m::PI)
+                }
+            }
+            None => f64::NEG_INFINITY,
+        };
+        if angle > 0.0
+            && let Some([x, y, z]) = c.below_start
+            && angle > tool.max_ramp_deg
+        {
+            out.push(
+                Finding::new(
+                    code::RAMP_ANGLE,
+                    Severity::Block,
+                    format!(
+                        "descends into material at {angle}° from the plane across the tool axis, steeper than the tool's {}°",
+                        tool.max_ramp_deg
+                    ),
+                )
+                .point(x, y, z)
+                .value(angle)
+                .limit(tool.max_ramp_deg),
+            );
+        }
+        false
     }
 
     /// Rapid checks of one piece; `true` stops the move (a model that cannot represent it).
@@ -2780,8 +3708,11 @@ impl<'a> Run<'a> {
                 CylinderRapid::Stop => return true,
                 // Beyond the cylinder the tool touches no stock, part or workpiece-frame
                 // fixture (all lie within it), but a machine-frame fixture, such as the rotary
-                // unit's body, may stand anywhere. With the tool along +Z it is checked below
-                // as on the table; at a turned tool axis it is not verified yet.
+                // unit's body, may stand anywhere. On the tri-dexel run `machine_fixtures`
+                // judges those on the joints of every piece (M6.8). Otherwise, with the tool
+                // along +Z they are checked here as on the table; at a turned tool axis they are
+                // not verified.
+                CylinderRapid::Beyond if self.rotary.is_some() => return false,
                 CylinderRapid::Beyond => {
                     let machine = self.obstacles.iter().any(|o| {
                         self.input
@@ -2802,13 +3733,17 @@ impl<'a> Run<'a> {
                             code::UNSUPPORTED_AXIS_MODE,
                             Severity::Block,
                             "a rapid at a tool axis other than +Z beside a machine-frame fixture \
-                             or the rotary unit's body: these are judged from M6.8",
+                             or the rotary unit's body, without the tri-dexel stock that judges \
+                             them",
                         ));
                         return true;
                     }
                     return false;
                 }
                 CylinderRapid::PlusZ => {}
+            }
+            if self.rotary.is_some() {
+                return self.rapid_rotary(tool, s, out);
             }
         }
         // A keep-down rapid (M2h.15) keeps its clearance from the stock in every direction: the
@@ -2965,6 +3900,9 @@ impl<'a> Run<'a> {
         descent: Option<f64>,
         out: &mut Vec<Finding>,
     ) -> bool {
+        if self.rotary.is_some() {
+            return self.feed_rotary(st, tool, s, grow, descent, out);
+        }
         let down = Vec3::new(0.0, 0.0, grow);
         let lowered = PoseSegment {
             from: Pose::new(s.from.p - down, s.from.axis),
@@ -3115,6 +4053,142 @@ impl<'a> Run<'a> {
         false
     }
 
+    /// Step 4 on a rotary setup's tri-dexel rays (M6.8, D68; `crate::ray_judge`): gouge,
+    /// leftover and coverage, per face of the part. There is no achievable surface on this path
+    /// (an open item): leftover is judged against part + allowance alone, so material a cutter
+    /// cannot reach in an inside corner is reported as leftover, a warning, never hidden.
+    fn compare_rotary(&self, rot: &RotaryRun, col: &mut Collector, met: &mut Metrics) {
+        met.cell_mm = rot.tdx.grid.cell;
+        met.cell_coarsened = rot.tdx.coarsened;
+        met.grid_cells = rot.tdx.rays() as u64;
+        met.removed_volume_mm3 = rot.removed;
+        met.tri_dexel = true;
+        met.achievable_surface = false;
+        let e = &self.input.expect;
+        // Target faces (M2h.13) are judged on the heightmap's cells only: on the rays the mask
+        // would go unread, so it is refused rather than dropped (golden rule 2).
+        if e.target_triangles.is_some() {
+            col.push(Finding::new(
+                code::UNSUPPORTED,
+                Severity::Block,
+                "target faces (`expect.target_triangles`) are not judged on a rotary setup's \
+                 tri-dexel stock: leftover there is judged on the whole part"
+                    .to_owned(),
+            ));
+        }
+        // An open part has no inside: `part_not_closed` has blocked already.
+        let Some(ex) = &self.exact else { return };
+        let faces = crate::ray_judge::Faces::new(&self.input.part, e.faces.as_deref());
+        let lim = crate::ray_judge::Limits {
+            gouge: self.tol.gouge_mm,
+            slack: e.scallop_max + self.tol.leftover_mm,
+            // The smaller of the two: the distance is taken in three dimensions, so the rays
+            // cannot tell a wall from a floor, and the larger would hide a floor's leftover under
+            // a wall's allowance. It can only over-report (D122).
+            allowance: e.allowance_xy.min(e.allowance_z),
+        };
+        let j = crate::ray_judge::judge(&rot.tdx, &self.input.stock, ex.bvh(), faces.as_ref(), lim);
+        if let Some((d, p)) = j.gouge {
+            met.max_gouge_mm = met.max_gouge_mm.max(d);
+            col.push(
+                Finding::new(
+                    code::GOUGE,
+                    Severity::Block,
+                    format!(
+                        "the final stock lies {d} mm inside the part on {} rays",
+                        j.gouged_rays
+                    ),
+                )
+                .point(p.x, p.y, p.z)
+                .value(d)
+                .limit(self.tol.gouge_mm)
+                .detail(if j.gouge_bound {
+                    "tri-dexel, upper bound: the search ran out of evaluations".to_owned()
+                } else {
+                    // The search refines a value past the limit to a quarter of it: the true
+                    // depth is up to that much deeper (re-review of #604).
+                    format!(
+                        "tri-dexel, a lower bound: the true depth is at most {} mm deeper",
+                        self.tol.gouge_mm / 4.0
+                    )
+                }),
+            );
+        }
+        let (mut samples, mut covered) = (0u64, 0u64);
+        let mut scallop = 0.0f64;
+        for (&face, t) in &j.faces {
+            samples += t.samples;
+            covered += t.covered;
+            scallop = scallop.max(t.scallop);
+            if faces.is_some() {
+                met.coverage_by_face.push(crate::report::FaceCoverage {
+                    face,
+                    coverage_pct: (t.samples > 0)
+                        .then(|| 100.0 * t.covered as f64 / t.samples as f64),
+                    samples: t.samples,
+                });
+            }
+            if let Some((excess, p)) = t.worst {
+                met.max_leftover_mm = met.max_leftover_mm.max(excess);
+                let on = if faces.is_some() {
+                    format!(" on face {face}")
+                } else {
+                    String::new()
+                };
+                col.push(
+                    Finding::new(
+                        code::UNEXPECTED_LEFTOVER,
+                        Severity::Warn,
+                        format!(
+                            "unexpected leftover{on}: {} stretches along the rays, up to {excess} mm above the target ({} surface samples)",
+                            t.leftover, t.samples
+                        ),
+                    )
+                    .point(p.x, p.y, p.z)
+                    .value(excess)
+                    .detail(if t.worst_bound {
+                        format!(
+                            "rays={}, upper bound: the search ran out of evaluations",
+                            t.leftover
+                        )
+                    } else {
+                        format!(
+                            "rays={}, a lower bound: the true excess is at most {} mm larger",
+                            t.leftover,
+                            lim.slack / 4.0
+                        )
+                    }),
+                );
+            }
+        }
+        // Every face of the part is listed; one no ray sampled has no coverage (review of #604).
+        if let Some(ids) = e.faces.as_deref() {
+            let listed: std::collections::BTreeSet<u32> =
+                met.coverage_by_face.iter().map(|f| f.face).collect();
+            let all: std::collections::BTreeSet<u32> = ids.iter().copied().collect();
+            for face in all.difference(&listed) {
+                met.coverage_by_face.push(crate::report::FaceCoverage {
+                    face: *face,
+                    coverage_pct: None,
+                    samples: 0,
+                });
+            }
+            met.coverage_by_face.sort_by_key(|f| f.face);
+        }
+        met.coverage_pct = if samples > 0 {
+            100.0 * covered as f64 / samples as f64
+        } else {
+            100.0
+        };
+        if self
+            .tools
+            .values()
+            .any(|t| matches!(t.shape, CutterShape::Ball { .. } | CutterShape::Bull { .. }))
+        {
+            met.scallop_mm = Some(scallop);
+        }
+    }
+
     /// Step 4: final stock against part + allowance and the achievable surface; the metrics.
     /// `Err(Cancelled)` at a checkpoint that finds the token set.
     fn compare(&self, col: &mut Collector, profile_work: u64) -> Result<Metrics, Cancelled> {
@@ -3125,6 +4199,10 @@ impl<'a> Run<'a> {
         met.tessellation_tol_mm = self.input.tessellation_tol.filter(|t| t.is_finite());
         met.part_closed = self.part_closed;
         met.fk_subdivision_mm = self.fk_bound;
+        if let Some(rot) = &self.rotary {
+            self.compare_rotary(rot, col, &mut met);
+            return Ok(met);
+        }
         let Some(hm) = &self.hm else { return Ok(met) };
         let g = hm.grid;
         met.cell_mm = g.cell;
@@ -3907,6 +4985,30 @@ enum CylinderRapid {
     Stop,
     /// Wholly beyond the cylinder: no stock sweep.
     Beyond,
-    /// At +Z: the heightmap's checks as at any 3-axis rapid.
+    /// Judged on the stock model: the heightmap's checks at +Z as at any 3-axis rapid, or a
+    /// rotary setup's tri-dexel (M6.8).
     PlusZ,
+}
+
+/// How a holder piece moves in [`Run::holder_exact`] (M6.9).
+#[derive(Debug, Clone, Copy)]
+enum HolderSweep {
+    /// Along a move from the first tip to the second, each piece grown by the third value
+    /// ([`crate::holder::Frustum::grown`]).
+    Move(Vec3, Vec3, f64),
+    /// Anywhere in a rapid's box: its eight corners in the order of their bits.
+    Box([Vec3; 8]),
+}
+
+/// A rotary setup's judging state (M6.8, D68): the tri-dexel stock, the part and the
+/// workpiece-frame fixtures turned per tool axis, and the volume the feed moves removed.
+#[derive(Debug, Clone)]
+struct RotaryRun {
+    tdx: TriDexel,
+    turned: TurnedCache,
+    removed: f64,
+    /// The holder and shank pieces of each tool with holder data (M6.9).
+    pieces: BTreeMap<u32, Vec<crate::holder::Frustum>>,
+    /// `(fixture index, solid)` per machine-frame fixture, in machine coordinates (M6.9).
+    machine_solids: Vec<(usize, ExactPart)>,
 }

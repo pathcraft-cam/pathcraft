@@ -1106,8 +1106,10 @@ pub(crate) fn post_mapped(
         .setups
         .get(g.setup_index)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
-    // A rotary setup's program is linked (M6.12), but no dialect writes its rotary word yet
-    // (M6.13): no G-code is written for it, not even when every operation runs at the angle 0.
+    // A rotary setup's program is linked (M6.12) and the LinuxCNC post writes its rotary words
+    // (M6.13), but `job.run` hands it to the post with the chain, the oracle's kinematics and
+    // the clearance cylinder only in M6.14: until then no G-code is written for it, not even
+    // when every operation runs at the angle 0.
     match setup.workholding {
         pathcraft_job::Workholding::Table => {}
         pathcraft_job::Workholding::Rotary { .. } => {
@@ -1115,8 +1117,8 @@ pub(crate) fn post_mapped(
                 code::UNSUPPORTED_AXIS_MODE,
                 format!(
                     "setup `{}` turns the part on a rotary axis: its toolpath is linked, and \
-                     writing rotary G-code is not implemented yet (roadmap M6.13); no G-code is \
-                     written",
+                     writing and verifying its rotary G-code from a job is not implemented yet \
+                     (roadmap M6.14); no G-code is written",
                     setup.id
                 ),
             )
@@ -1134,6 +1136,7 @@ pub(crate) fn post_mapped(
         start: g.start,
         safe_z: g.context.safe_z,
         machine,
+        workholding: &setup.workholding,
         dialect: &dialect,
         wcs: setup.wcs.register,
         job_name: &loaded.job.meta.name,
@@ -1804,6 +1807,8 @@ fn verify_input_part(
             } else {
                 tab_regions(loaded, setup, context, parts)?
             },
+            // M6.14 sets it for a rotary setup's part.
+            faces: None,
             // Set by `verify_input_for` from the job's face selections (M2h.12).
             target_triangles: None,
         },
