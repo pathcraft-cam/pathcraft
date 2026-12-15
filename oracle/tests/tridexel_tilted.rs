@@ -574,3 +574,83 @@ fn tilted_sweep_cost() {
         start.elapsed()
     );
 }
+
+/// The +Z path's `line_chord` on ramping moves is never shorter than the swept chords (review
+/// of #601, after the general sweep's bracket fix): it bisects the stretch to its outer end,
+/// where the cutter's half chord is NaN, before golden searches of `lower` and `upper`. Those
+/// are strictly monotone or convex on a ramp, with no flat stretch for the search's tie rule to
+/// follow, and a NaN comparison moves the search away from that end. Pinned against a brute
+/// force over 200 000 tip positions, for flat and ball cutters, descending, ascending and
+/// skew ramps, rays from below the start to above it.
+#[test]
+fn line_chord_is_never_short_on_a_ramp() {
+    use pathcraft_oracle::tridexel::line_chord;
+    // Brute force: the union of the X chords of a flat or ball cutter over dense tip samples.
+    let section = |c: &CutterShape, h: f64| -> Option<f64> {
+        if h < 0.0 {
+            return None;
+        }
+        match *c {
+            CutterShape::Ball { radius: r, .. } => Some(if h >= r {
+                r
+            } else {
+                (r * r - (r - h) * (r - h)).sqrt()
+            }),
+            _ => Some(c.radius()),
+        }
+    };
+    let cutters = [
+        flat(3.0, 30.0),
+        CutterShape::Ball {
+            radius: 3.0,
+            flute_length: 30.0,
+            shank_radius: 3.0,
+        },
+    ];
+    let mut worst = 0.0f64;
+    let mut n = 0;
+    for c in &cutters {
+        for (a, b) in [
+            (v(-5.0, 0.0, 10.0), v(45.0, 0.0, 0.0)),
+            (v(45.0, 0.0, 10.0), v(-5.0, 0.0, 0.0)),
+            (v(-5.0, 0.0, 0.0), v(45.0, 0.0, 10.0)),
+            (v(-5.0, -2.0, 10.0), v(45.0, 3.0, 0.0)),
+            (v(0.0, -10.0, 10.0), v(10.0, 10.0, 2.0)),
+            (v(20.0, 0.0, 10.0), v(21.0, 0.0, -2.0)),
+        ] {
+            for y0 in [-2.9, -1.0, 0.0, 0.5, 2.0, 2.99] {
+                for z0 in [-1.0, 1.0, 3.0, 5.0, 7.0, 9.5] {
+                    let got = line_chord(c, a, b, y0, z0);
+                    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                    for k in 0..=200_000 {
+                        let t = k as f64 / 200_000.0;
+                        let p = a + (b - a) * t;
+                        let Some(rad) = section(c, z0 - p.z) else {
+                            continue;
+                        };
+                        let dy = (y0 - p.y).abs();
+                        if dy > rad {
+                            continue;
+                        }
+                        let w = (rad * rad - dy * dy).sqrt();
+                        lo = lo.min(p.x - w);
+                        hi = hi.max(p.x + w);
+                    }
+                    if lo > hi {
+                        continue;
+                    }
+                    n += 1;
+                    let (gl, gh) = got.unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
+                    let short = (gl - lo).max(hi - gh).max(0.0);
+                    assert!(
+                        short <= 1e-6,
+                        "{c:?} a {a:?} b {b:?} y0 {y0} z0 {z0}: {got:?} against ({lo}, {hi})"
+                    );
+                    worst = worst.max(short);
+                }
+            }
+        }
+    }
+    assert!(n > 300, "{n} cases with a chord");
+    assert!(worst <= 1e-6);
+}
