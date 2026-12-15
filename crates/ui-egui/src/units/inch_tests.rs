@@ -43,6 +43,9 @@ fn set_units(h: &mut Harness<'_, Shell>, units: Units) {
     let mut s = Script::new(h);
     s.click("Job");
     s.click(crate::prefs::PREFERENCES);
+    s.click(&crate::prefs::groups::group_label(
+        crate::prefs::groups::Group::Units,
+    ));
     s.choose(crate::prefs::UNITS, units.text());
     s.click(crate::prefs::APPLY);
     assert_eq!(h.state().units(), units, "{:?}", h.state().problem_lines());
@@ -269,6 +272,9 @@ fn units_wait_for_unapplied_edits() {
     let mut s = Script::new(&mut h);
     s.click("Job");
     s.click(crate::prefs::PREFERENCES);
+    s.click(&crate::prefs::groups::group_label(
+        crate::prefs::groups::Group::Units,
+    ));
     s.choose(crate::prefs::UNITS, "Inches");
     assert!(
         h.get_by_label(crate::prefs::APPLY)

@@ -757,11 +757,14 @@ impl Shell {
         // An operation with a tool of the library (M2b.18): its copy is in the job too, as the
         // edit will add it.
         let resolved = match place {
-            Place::NewOp(_) | Place::At(_) => {
-                tool_choice::with_library_tool(&job, &self.library.tools, value)
-                    .ok()
-                    .flatten()
-            }
+            Place::NewOp(_) | Place::At(_) => tool_choice::with_library_tool(
+                &job,
+                &self.first_library_name(),
+                &self.library.tools,
+                value,
+            )
+            .ok()
+            .flatten(),
             Place::Append(_) | Place::Params => None,
         };
         let value = match resolved {
@@ -1015,7 +1018,8 @@ impl Shell {
             }
             _ => None,
         };
-        let (tools, tool_texts) = tool_choice::tool_choices(&j.job, library);
+        let (tools, tool_texts) =
+            tool_choice::tool_choices(&j.job, &self.first_library_name(), library);
         OpContext {
             tools,
             tool_texts,
@@ -1055,7 +1059,12 @@ impl Shell {
         let mut probe = form.clone();
         let op = probe.build_all(&fields);
         Some(
-            match tool_choice::with_library_tool(&j.job, &self.library.tools, &op) {
+            match tool_choice::with_library_tool(
+                &j.job,
+                &self.first_library_name(),
+                &self.library.tools,
+                &op,
+            ) {
                 Ok(Some((op, entry))) => (op, setup, vec![entry]),
                 // A library tool gone from the library: the engine names the missing tool.
                 _ => (op, setup, Vec::new()),
@@ -1542,7 +1551,12 @@ impl Shell {
     fn library_tool_of(&mut self, op: &Value) -> Option<(Value, Value, String)> {
         let job = self.ws.job.as_ref().map(|j| j.job.clone())?;
         let choice = op["tool"].as_str().unwrap_or_default().to_owned();
-        match tool_choice::with_library_tool(&job, &self.library.tools, op) {
+        match tool_choice::with_library_tool(
+            &job,
+            &self.first_library_name(),
+            &self.library.tools,
+            op,
+        ) {
             Ok(Some((op, entry))) => {
                 let copied = tool_choice::copied_text(&choice, &entry);
                 Some((op, entry, copied))
@@ -1631,6 +1645,25 @@ impl Shell {
         new: &Value,
         summary: &str,
     ) {
+        self.patch_checked_after(key, fields, place, old, new, summary, |_| Some(Vec::new()));
+    }
+
+    /// [`Shell::patch_checked`] with a step between the validation and the edit: `between`
+    /// runs once the job the edit would leave has passed the validator, and the edit is sent
+    /// only when it returns `Some`, with the patch operations it returns after the edit's own
+    /// (a linked tool's library store and the other copies of its library tool,
+    /// `library_link.rs`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn patch_checked_after(
+        &mut self,
+        key: &str,
+        fields: &[Field],
+        place: &Place,
+        old: &Value,
+        new: &Value,
+        summary: &str,
+        between: impl FnOnce(&mut Shell) -> Option<Vec<Value>>,
+    ) {
         let base = match place {
             Place::At(p) => p.clone(),
             Place::Append(p) => p.clone(),
@@ -1646,6 +1679,9 @@ impl Shell {
         if !self.validated(key, fields, place, new) {
             return;
         }
+        let Some(more) = between(self) else {
+            return;
+        };
         // A new Name renames the item wherever the job names it, in the same edit (M2c.1).
         let rename = self.rename_of(place, new);
         let mut summary = summary.to_owned();
@@ -1655,6 +1691,7 @@ impl Shell {
             }
             summary = format!("{summary}, renamed {}", r.to);
         }
+        ops.extend(more);
         self.edit_renaming(
             "job.edit",
             json!({ "patch": ops, "summary": summary }),
@@ -1771,6 +1808,12 @@ impl Shell {
         if let Some(new) = self.form_ui(ui, &key, &old, &fields, &place, "Apply tool") {
             // A demo preset whose numbers the user changed is no longer demo data.
             let new = crate::tool_library::presets_changed_lose_demo(&old, &new);
+            // A tool from a library that is at hand: the values go to the library tool too
+            // (M2i.7, `library_link.rs`).
+            if crate::tool_library::link_status(&self.libraries, &old).at_hand() {
+                self.apply_linked_tool(&key, &fields, &place, &old, &new);
+                return;
+            }
             // A renamed tool stays selected under its new Name (M2c.1).
             self.patch_checked(&key, &fields, &place, &old, &new, &format!("tool {id}"));
         }
