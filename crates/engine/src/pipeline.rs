@@ -381,6 +381,31 @@ pub(crate) fn generate(
     } else {
         crate::keep_outs::machine_keep_outs(loaded, machine, setup_index)?
     };
+    // A setup that uses `retract: minimum` is linked with its keep-down rapids (M2h.16, D121),
+    // which keep their clearance from every fixture, machine-frame ones and mounted units'
+    // bodies included.
+    let mut keep_down = if crate::keep_down::is_keep_down(setup) {
+        Some(crate::keep_down::rapids(
+            loaded,
+            setup_index,
+            &first,
+            &fixed_keep_outs,
+            &ctx.cancel,
+            &mut diagnostics,
+        )?)
+    } else {
+        if rotary && !laser && crate::keep_down::uses_minimum(setup) {
+            diagnostics.push(Diagnostic::new(
+                Severity::Info,
+                pathcraft_linking::MINIMUM_RETRACTS,
+                "minimum: this setup turns the part on a rotary axis, and keep-down rapids model \
+                 the material and fixtures of a table setup only, so its operations retract \
+                 fully between cuts as under `full`",
+                Some(loaded.locate(&format!("/setups/{setup_index}/workholding"))),
+            ));
+        }
+        None
+    };
     // The index position the tool is at: the joint's angle and the motion from the workpiece
     // frame into its operation frame. The program starts at the angle 0.
     let mut index = (0.0, Iso3::IDENTITY);
@@ -611,7 +636,14 @@ pub(crate) fn generate(
             ramp_limit: c.tool.ramp_limit(),
             tool_radius: c.tool.effective_diameter() / 2.0,
         };
-        let mut linked = pathcraft_linking::link(&plan.toolpath, &params, from).map_err(fail)?;
+        let mut linked = match keep_down.as_mut() {
+            Some(k) => {
+                k.hold_end = crate::keep_down::holds_end(setup, j);
+                pathcraft_linking::link_keep_down(&plan.toolpath, &params, from, k, &c.tool)
+            }
+            None => pathcraft_linking::link(&plan.toolpath, &params, from),
+        }
+        .map_err(fail)?;
         ctx.checkpoint()?;
         for d in &linked.diagnostics {
             let severity = match d.severity {
@@ -651,7 +683,7 @@ pub(crate) fn generate(
             current_tool = Some(op.tool.clone());
             spindle = None;
         }
-        let want = (op.feeds.rpm, SpindleDir::Cw);
+        let want = crate::keep_down::spindle(op);
         if spindle != Some(want) {
             items.push(Item::Spindle {
                 rpm: want.0,
@@ -1141,6 +1173,7 @@ pub(crate) fn post_mapped(
         wcs: setup.wcs.register,
         job_name: &loaded.job.meta.name,
         tool_names: &tool_names,
+        keep_down: crate::keep_down::is_keep_down(setup),
     })
     .map_err(|e| {
         let mut err = CommandError::new(e.code, e.to_string());
@@ -1801,7 +1834,15 @@ fn verify_input_part(
                 .filter_map(|o| job.tool(&o.tool).map(|t| declared_scallop(o, &t.tool)))
                 .fold(tolerances.scallop_max_default_mm, f64::max),
             clearance,
-            rapid_policy: pathcraft_oracle::RapidPolicy::Retract,
+            // A setup that uses `retract: minimum` is judged under the keep-down policy with the
+            // owner's clearance (M2h.16, D121); every other under the strict one.
+            rapid_policy: if crate::keep_down::is_keep_down(s) {
+                pathcraft_oracle::RapidPolicy::KeepDown {
+                    clearance: tolerances.rapid_keep_down_min_mm,
+                }
+            } else {
+                pathcraft_oracle::RapidPolicy::Retract
+            },
             ignore_regions: if laser {
                 Vec::new()
             } else {

@@ -357,8 +357,35 @@ limit for a plunge entry, the ramp's or helix's angle otherwise); level and risi
 at the cut feed. A link that does not meet all of these is not taken: the tool retracts fully,
 and infos count those retracts by reason. Rapids are the one move a machine makes at full speed
 without thought, so their rule must be the simplest to verify.
-Clearance-based rapids (closer than `safe_z` over cleared stock) are a later opt-in mode that
-needs its own owner decision.
+
+**Keep-down rapids: `retract: minimum`** (the owner, 2026-12-11; D121). The strict policy stays
+the default; `retract: minimum` is an operation's opt-in, and a setup with such an operation is
+judged under the oracle's keep-down rapid policy ([oracle.md](oracle.md) §2 step 3) with the
+owner's clearance `c` (`rapid_keep_down_min_mm`): every rapid that does not rise keeps `c` from
+the simulated stock and the fixtures in every direction over its dog-leg box. Between two cuts
+of such an operation, and from its last cut to the next operation's first when that one uses
+`minimum` with the same tool and spindle (a spindle change and its dwell never run with the
+tool in the cut), the tool rises straight up only to the lowest height that clears, by `c` and
+a margin, the material and fixtures under the move across, grown by the tool's reach (the wider
+of cutter and shank) plus `c`, and each holder section's bottom likewise by its radius plus
+`c`, since a low rapid passes beside what a rapid at `safe_z` passes over. A tool without
+holder data counts as of unknown width above its stickout (the owner, 2026-12-15; D123): its
+holder face, tip + stickout, stays `c` and the margin above the setup's highest stock or fixture
+point, because nothing else bounds a holder nobody described and the oracle does not sweep a
+table setup's holder yet; refusing `minimum` for such a tool was rejected. The tool crosses along
+one axis and then the other, so each G0 still moves along one axis and its dog-leg box is a
+strip, and descends. The material is the setup's in-process material as a bounded heightfield,
+lowered by each chain as it is linked (`linking::minimum`), or the stock box where it cannot be
+modelled. Where the lift would reach `safe_z`, the tool retracts fully; infos count both. The
+oracle sweeps descents grown by `c` too, since "`c` in every direction" is the policy's whole
+promise (D121, Q2 (b)), so linking stops every descent of every operation of such a setup, `full`
+and `keep_down` ones included, at least `c` and the margin above the material and fixtures within
+the tool's reach plus `c`: a drill's peck re-enters above the hole's rim. Rejected: judging a
+straight-down descent as under the strict policy, which narrows that promise, and growing descents
+sideways only. Fixtures keep the same `c` (D121, Q1 (a)), machine-frame ones and the bodies of
+mounted rotary units included, and a `safe_z` that cannot keep `c` from them or the material is
+`invalid_value` at `clearance/plane/safe_z`, naming what it is too close to. Every other setup
+keeps the strict policy unchanged.
 
 **Multi-axis fields are part of schema 1.** `tool_axis`, `workholding`, `clearance`, fixture
 `frame`, cylinder stock and rotary machine axes exist from the first file version, with defaults

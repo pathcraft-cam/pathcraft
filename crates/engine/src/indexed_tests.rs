@@ -659,3 +659,51 @@ fn a_toolpath_into_a_workpiece_clamp_is_blocked_by_the_oracle() {
     );
     assert!(ctx.host.read("w/out.nc").is_err());
 }
+
+/// `retract: minimum` in a rotary setup (review on #611): the setup is not keep-down, so no
+/// keep-down model is built, its operations link as under `full` (the same program) and the
+/// oracle judges it under the strict rapid policy.
+#[test]
+fn a_rotary_setup_with_minimum_retracts_fully_and_is_judged_strict() {
+    let full = files();
+    let mut minimum = files();
+    let mut job: Value = serde_json::from_slice(&minimum[1].1).unwrap();
+    for op in job["setups"][0]["operations"].as_array_mut().unwrap() {
+        op["linking"] = json!({ "retract": "minimum" });
+    }
+    minimum[1].1 = serde_json::to_vec_pretty(&job).unwrap();
+    let (gf, gm) = (generated(&full).unwrap(), generated(&minimum).unwrap());
+    assert_eq!(gm.program, gf.program);
+    assert!(
+        !gm.diagnostics
+            .iter()
+            .any(|d| d.code == "keep_down_material"),
+        "no keep-down model is built: {:?}",
+        gm.diagnostics
+    );
+    assert!(
+        gm.diagnostics
+            .iter()
+            .any(|d| d.code == "minimum_retracts" && d.message.contains("rotary axis")),
+        "the info says why: {:?}",
+        gm.diagnostics
+    );
+    let ctx = ctx_with(&minimum);
+    let loaded = load::load_job(
+        &ctx,
+        &load::JobSource {
+            path: Some("w/job.json".to_owned()),
+            job: None,
+            session: false,
+        },
+    )
+    .unwrap();
+    assert!(!crate::keep_down::is_keep_down(&loaded.job.setups[0]));
+    let machine = pipeline::machine(&ctx, &loaded).unwrap();
+    let (input, _) =
+        pipeline::verify_input(&loaded, machine, 0, &gm.context, &gm.parts, gm.start).unwrap();
+    assert_eq!(
+        input.expect.rapid_policy,
+        pathcraft_oracle::RapidPolicy::Retract
+    );
+}
