@@ -1891,10 +1891,21 @@ impl Form {
     /// The line under field `key`: its note, and where its value came from while it is the
     /// value that came from there. Its hint is in its label's tooltip (M2d.3).
     fn hint_text(&self, field: &Field, key: &str) -> Option<String> {
+        // A variant's value is its choice and its fields: its source holds while none of them
+        // changed since it was loaded (a new setup's origin from the preferences, M2i.12).
+        let kept = |v: &str| match &field.kind {
+            Kind::Variant { absent, variants } => {
+                self.text(&format!("{key}#")) == v.trim()
+                    && self
+                        .variant_note(field, key, absent, variants, "none")
+                        .is_none()
+            }
+            _ => self.text(key) == v.trim(),
+        };
         let source = self
             .sources
             .get(key)
-            .filter(|(v, _)| self.text(key) == v.trim())
+            .filter(|(v, _)| kept(v))
             .map(|(_, s)| s.as_str());
         // The note, where its value came from and its second unit always.
         let own = field.note.as_deref();
@@ -2629,9 +2640,11 @@ impl Form {
         let unit = theme::split_unit(&field.label).1.unwrap_or("mm");
         let label = format!("{FIT_MARGIN} ({unit})");
         let mkey = format!("{key}/margin");
-        // The margin is the form's own: loaded as 0, so it changes nothing until it is used.
+        // The margin is the form's own: loaded as the preferences' (M2i.12), else 0, so it
+        // changes nothing until it is used.
         if !self.values.contains_key(&mkey) {
-            self.set_loaded(&mkey, "0".to_owned());
+            let mm = crate::prefs::new_job::margin(ui.ctx());
+            self.set_loaded(&mkey, self.units.num(mm));
         }
         let mut text = self.values.get(&mkey).cloned().unwrap_or_default();
         let error = self.error_text(&mkey);

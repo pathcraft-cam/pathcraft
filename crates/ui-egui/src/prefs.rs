@@ -55,7 +55,9 @@ use serde_json::Value;
 use serde_json::json;
 use std::path::Path;
 
+pub mod new_job;
 pub mod new_op;
+use new_job::OriginPref;
 use new_op::OpDefaults;
 use new_op::OpDraft;
 
@@ -63,11 +65,12 @@ use new_op::OpDraft;
 pub const PREFS_NAME: &str = "prefs.json";
 
 /// The schema id of the preferences (`{"schema", "tooltips", "hints", "units", "new_job":
-/// {"machine", "material"}, "new_operation": {…}, "folders": {"jobs", "parts"},
-/// "autosave_minutes"}`, every key but the schema optional; `units`, M2c.5, `new_operation`,
-/// M2i.11 ([`new_op`]), and `autosave_minutes`, M2i.10, are additive keys: a file without them is
-/// in mm, sets no defaults of new operations and autosaves every [`DEFAULT_AUTOSAVE_MINUTES`],
-/// and a shell that does not know them ignores them).
+/// {"machine", "material", "origin", "fit_margin", "open_last"}, "new_operation": {…},
+/// "folders": {"jobs", "parts"}, "autosave_minutes"}`, every key but the schema optional;
+/// `units`, M2c.5, `new_operation`, M2i.11 ([`new_op`]), `autosave_minutes`, M2i.10, and
+/// `new_job`'s `origin`, `fit_margin` and `open_last`, M2i.12 ([`new_job`]), are additive keys:
+/// a file without them is in mm, sets none of those defaults and autosaves every
+/// [`DEFAULT_AUTOSAVE_MINUTES`], and a shell that does not know them ignores them).
 pub const PREFS_SCHEMA: &str = "pathcraft.prefs/1";
 
 /// The largest preferences file read; a larger one is not one this shell wrote.
@@ -311,6 +314,12 @@ pub struct Prefs {
     pub autosave_minutes: u32,
     /// What a new operation's editor starts with (M2i.11).
     pub new_op: OpDefaults,
+    /// The coordinate origin a new setup's editor starts with (M2i.12; `None`: asked).
+    pub origin: Option<OriginPref>,
+    /// The margin *Fit to part* starts with, mm (M2i.12; `None`: 0).
+    pub fit_margin: Option<f64>,
+    /// Whether the last job opens at start (M2i.12).
+    pub open_last: bool,
 }
 
 impl Default for Prefs {
@@ -325,6 +334,9 @@ impl Default for Prefs {
             parts_folder: None,
             autosave_minutes: DEFAULT_AUTOSAVE_MINUTES,
             new_op: OpDefaults::default(),
+            origin: None,
+            fit_margin: None,
+            open_last: false,
         }
     }
 }
@@ -346,6 +358,15 @@ impl Prefs {
         }
         if let Some(m) = &self.material {
             new_job.insert("material".into(), m.to_value());
+        }
+        if let Some(o) = self.origin {
+            new_job.insert("origin".into(), o.to_value());
+        }
+        if let Some(m) = self.fit_margin {
+            new_job.insert("fit_margin".into(), json!(m));
+        }
+        if self.open_last {
+            new_job.insert("open_last".into(), json!(true));
         }
         if !new_job.is_empty() {
             v["new_job"] = Value::Object(new_job);
@@ -470,6 +491,37 @@ impl Prefs {
                     )),
                 }
             }
+            if let Some(x) = new_job.get("origin") {
+                match OriginPref::from_value(x) {
+                    Some(o) => prefs.origin = Some(o),
+                    None => problems.push(format!(
+                        "the preferences' default origin is {}, not a stock corner or the stock \
+                         top centre as the job format writes them; a new setup asks for its \
+                         origin",
+                        shown(x)
+                    )),
+                }
+            }
+            if let Some(x) = new_job.get("fit_margin") {
+                match x.as_f64().filter(|m| new_job::margin_ok(*m)) {
+                    Some(m) => prefs.fit_margin = Some(m),
+                    None => problems.push(format!(
+                        "the preferences' default Fit margin is {}, not a length of at least 0 \
+                         mm and at most {} mm; Fit to part starts with 0",
+                        shown(x),
+                        new_job::MAX_MARGIN_MM
+                    )),
+                }
+            }
+            match new_job.get("open_last") {
+                None => {}
+                Some(Value::Bool(b)) => prefs.open_last = *b,
+                Some(x) => problems.push(format!(
+                    "the preferences' `open_last` is {}, not true or false; the last job does \
+                     not open at start",
+                    shown(x)
+                )),
+            }
         }
         if let Some(o) = section("new_operation", &mut problems) {
             prefs.new_op = OpDefaults::parse(&o, &mut problems);
@@ -561,6 +613,11 @@ struct Draft {
     autosave_minutes: u32,
     /// The defaults of new operations, lengths in `units`.
     op: OpDraft,
+    /// An [`OriginPref::key`], or empty for none.
+    origin: String,
+    /// The Fit margin as typed, in `units`.
+    fit_margin: String,
+    open_last: bool,
     /// Why the last folder choice was not taken.
     error: Option<String>,
 }
@@ -588,6 +645,9 @@ impl Draft {
             parts_folder: p.parts_folder.clone(),
             autosave_minutes: p.autosave_minutes,
             op: OpDraft::of(&p.new_op, p.units),
+            origin: p.origin.map(OriginPref::key).unwrap_or_default(),
+            fit_margin: p.fit_margin.map(|m| p.units.num(m)).unwrap_or_default(),
+            open_last: p.open_last,
             error: None,
         }
     }
@@ -613,6 +673,9 @@ impl Draft {
             parts_folder: self.parts_folder.clone(),
             autosave_minutes: self.autosave_minutes,
             new_op: self.op.read(self.units)?,
+            origin: OriginPref::of_key(&self.origin),
+            fit_margin: new_job::read_margin(&self.fit_margin, self.units)?,
+            open_last: self.open_last,
         })
     }
 }
@@ -629,6 +692,9 @@ pub(crate) struct PrefsState {
     /// Why the stored display units were not taken (an unknown value), shown under the
     /// dialog's choice until units are applied.
     pub units_problem: Option<String>,
+    /// The last job is still to open at start (M2i.12): the preferences asked for it, and it
+    /// waits for the recovery offers ([`Shell::open_last_job`]).
+    pub open_last_pending: bool,
 }
 
 /// Which folder of the preferences.
@@ -802,6 +868,37 @@ impl Shell {
         }
         let hidden = !self.prefs.prefs.hints;
         ctx.data_mut(|d| d.insert_temp(hints_id(), hidden));
+        new_job::set_margin(ctx, self.prefs.prefs.fit_margin);
+    }
+
+    /// The coordinate origin a new setup starts with, as the job format writes it (M2i.12).
+    pub(crate) fn default_origin(&self) -> Option<Value> {
+        self.prefs.prefs.origin.map(OriginPref::to_value)
+    }
+
+    /// The last job at start (M2i.12), every frame until it is settled: once no recovery
+    /// offer is open (M2i.10), the newest recent job opens through the usual `job.open` when
+    /// the preferences asked for it at start and no job is open. A recovered job is open, so
+    /// nothing opens after *Recover*; after *Discard* or *Later* the last job does. Files named
+    /// on the command line (held as a drop is until the offers are answered) go first: with
+    /// any, nothing opens here.
+    pub(crate) fn open_last_job(&mut self) {
+        if !self.prefs.open_last_pending || self.recovery_offer().is_some() {
+            return;
+        }
+        self.prefs.open_last_pending = false;
+        if self.ws.job.is_some() || !self.dropped.is_empty() {
+            return;
+        }
+        let Some(path) = self
+            .files
+            .recent
+            .newest(FileKind::Job)
+            .map(|e| e.path.clone())
+        else {
+            return;
+        };
+        self.open_job_file(&path);
     }
 
     /// Applies what the dialog shows: the preferences in force and stored, and a new job for
@@ -893,6 +990,9 @@ impl Shell {
                 units_group(ui, &mut draft, units_problem.as_deref());
                 if draft.units != before {
                     draft.op.convert(before, draft.units);
+                    if let Ok(Some(m)) = new_job::read_margin(&draft.fit_margin, before) {
+                        draft.fit_margin = draft.units.num(m);
+                    }
                 }
                 tooltips_group(ui, &mut draft);
                 new_job_group(ui, &mut draft, &ids);
@@ -1070,6 +1170,36 @@ fn new_job_group(ui: &mut Ui, draft: &mut Draft, ids: &[String]) {
                 },
             );
         }
+        // M2i.12: the origin, the Fit margin and the last job.
+        let mut options = vec![(String::new(), new_job::ASKED.to_owned())];
+        options.extend(OriginPref::all().into_iter().map(|o| (o.key(), o.text())));
+        choice(ui, new_job::ORIGIN, &options, &mut draft.origin);
+        let margin = format!("{} ({})", new_job::FIT_MARGIN, draft.units.length());
+        theme::field_row(
+            ui,
+            theme::FieldRow::new(&margin)
+                .about("The margin Fit to part starts with, on every side of the part"),
+            |ui, w| {
+                theme::text_edit(ui, &mut draft.fit_margin, &margin, "0", w);
+            },
+        );
+        theme::field_row(
+            ui,
+            theme::FieldRow::new(new_job::OPEN_LAST)
+                .about("At start, the newest job of the recent files opens"),
+            |ui, _| {
+                let r = ui.add(egui::Checkbox::without_text(&mut draft.open_last));
+                let value = draft.open_last;
+                r.widget_info(move || {
+                    egui::WidgetInfo::selected(
+                        egui::Role::CheckBox,
+                        true,
+                        value,
+                        new_job::OPEN_LAST,
+                    )
+                });
+            },
+        );
     });
 }
 
