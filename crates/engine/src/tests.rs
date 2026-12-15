@@ -294,8 +294,10 @@ fn command_list_and_describe() {
             "toolpath.generate",
             "toolpath.plans",
             "tools.check",
+            "tools.list",
             "tools.load",
             "tools.save",
+            "tools.sync",
             "view.scene"
         ]
     );

@@ -138,30 +138,27 @@ fn a_fresh_installation_shows_the_demo_tools() {
     f.h.get_by_label_contains("Demo tools: demo values: check against your tool maker's figures");
     f.click(FLAT);
     f.h.get_by_label("Demo tool: demo values: check against your tool maker's figures");
-    f.h.get_by_label("aluminium (demo values)");
-    f.h.get_by_label("plastic (acrylic) (demo values)");
+    f.h.get_by_label_contains("aluminium (demo values)");
+    f.h.get_by_label_contains("plastic (acrylic) (demo values)");
     // The 3 mm end mill says why it has no presets.
     f.click("Library tool flat3");
     f.h.get_by_label("None: the feeds are typed in each operation.");
     f.h.get_by_label_contains("cover end mills from 1/4 in");
-    // The cone kinds show their angle and tip, and say what they are for: the V-bit and the
-    // engraver engrave (M5.3), no operation takes the chamfer mill yet.
-    for (row, shape) in [
-        (
-            "vbit90",
-            "T5, 90° V-bit Ø 6.35 mm, tip 0 mm, 2 flutes, centre cutting",
-        ),
-        (
-            "chamfer90",
-            "T6, 90° chamfer mill Ø 12.7 mm, tip 1 mm, 2 flutes",
-        ),
-        (
-            "engraver30",
-            "T7, 30° engraver Ø 3.175 mm, tip 0.2 mm, 1 flute, centre cutting",
-        ),
+    // The cone kinds show their angle and tip as fields, and say what they are for: the V-bit
+    // and the engraver engrave (M5.3), no operation takes the chamfer mill yet.
+    for (row, angle, tip, tip_value) in [
+        ("vbit90", "90", "Tip diameter (mm)", "0"),
+        ("chamfer90", "90", "Tip diameter (mm)", "1"),
+        ("engraver30", "30", "Tip flat (mm)", "0.2"),
     ] {
         f.click(&format!("Library tool {row}"));
-        f.h.get_by_label(shape);
+        let value = |label: &str| f.h.get_by_label(label).value();
+        assert_eq!(
+            value("Included angle (deg)").as_deref(),
+            Some(angle),
+            "{row}"
+        );
+        assert_eq!(value(tip).as_deref(), Some(tip_value), "{row}");
         f.h.get_by_label_contains(if row == "chamfer90" {
             "every operation refuses it"
         } else {
@@ -186,11 +183,7 @@ fn without_a_store_the_library_is_not_kept() {
     Script::new(&mut h).click(OPEN);
     h.get_by_label_contains("the tool library cannot be kept");
     Script::new(&mut h).click(FLAT);
-    assert!(
-        h.get_by_label("Remove from library")
-            .accesskit_node()
-            .is_disabled()
-    );
+    assert!(h.get_by_label(edit::DELETE).accesskit_node().is_disabled());
 }
 
 /// The library round trip: a demo tool copied into the job (linked), the job's copy changed
@@ -265,7 +258,9 @@ fn the_library_is_kept_and_read_back() {
     let again = Fixture::new(Some(&bytes));
     assert_eq!(again.lib().origin, Origin::Stored);
     assert_eq!(again.lib().tools, f.lib().tools);
-    assert_eq!(again.ran(), crate::actions::START);
+    // The stored files are read with the engine's library reader (`libraries.rs`); only a
+    // fresh installation asks `tools.load` for the demo tools.
+    assert_eq!(again.ran(), ["command.list", "machine.list"]);
 }
 
 /// A library tool copied into the job keeps M2b.4's defaults working: the job validates, and a
@@ -315,39 +310,35 @@ fn a_copied_tool_feeds_new_operations() {
     );
 }
 
-/// A library that is not one (not text, too large, not JSON, another schema, a bad tool) is a
-/// start-up notice and the library starts empty; nothing panics. The first save keeps the
-/// unreadable file as tools-unreadable.json.
+/// A library file that is not one (not text, too large, not JSON, another schema, a bad tool)
+/// is a start-up notice naming it and the library starts empty; nothing panics. The first save
+/// goes to a file of its own, and the unreadable file stays as it is.
 #[test]
 fn unreadable_libraries_are_notices() {
     let big = vec![b' '; MAX_LIBRARY_BYTES + 1];
     let bad_tool = br#"{"schema": "pathcraft.tools/1", "tools": [{"id": "x", "tool": {}}]}"#;
-    let cases: [(&[u8], &str, bool); 6] = [
-        (&[0xff, 0xfe, 0x00], "it is not text", false),
-        (&big, "larger than", false),
-        (b"{ not json", "parse", true),
-        (b"", "parse", true),
+    let cases: [(&[u8], &str); 6] = [
+        (&[0xff, 0xfe, 0x00], "it is not UTF-8 text"),
+        (&big, "limited to"),
+        (b"{ not json", "parse"),
+        (b"", "parse"),
         (
             br#"{"schema": "pathcraft.recent/1", "files": []}"#,
             "schema_version",
-            true,
         ),
-        (bad_tool, "parse", true),
+        (bad_tool, "parse"),
     ];
-    for (bytes, why, loaded) in cases {
+    for (bytes, why) in cases {
         let mut f = Fixture::new(Some(bytes));
         assert_eq!(f.lib().origin, Origin::Unreadable, "{why}");
         assert!(f.lib().tools.is_empty());
+        assert!(f.h.state().libraries().is_empty());
         let notice = f.h.state().notices().join("\n");
-        assert!(
-            notice.contains("the tool library (tools.json) cannot be read"),
-            "{notice}"
-        );
+        assert!(notice.contains(LIBRARY_NAME), "{notice}");
+        assert!(notice.contains("left as it is and not used"), "{notice}");
         assert!(notice.contains(why), "{why}: {notice}");
-        // Too large or not text: refused unread, no command.
-        assert_eq!(f.ran().contains(&"tools.load".to_owned()), loaded, "{why}");
 
-        // The first save keeps the unreadable file, then stores the new library.
+        // The first save goes to a new file; the unreadable one is not touched.
         f.open_job();
         f.window();
         f.h.get_by_label_contains("The stored library could not be read");
@@ -356,11 +347,17 @@ fn unreadable_libraries_are_notices() {
         f.click("Save to library");
         let store = f.settings.store.borrow().clone();
         assert_eq!(
-            store.get(UNREADABLE_NAME).map(Vec::as_slice),
+            store.get(LIBRARY_NAME).map(Vec::as_slice),
             Some(bytes),
             "{why}"
         );
-        let stored = f.stored().unwrap();
+        let stored: Value = serde_json::from_slice(
+            store
+                .get("tool-libraries/my-tools-2.json")
+                .unwrap_or_else(|| panic!("{why}: {:?}", store.keys())),
+        )
+        .unwrap();
+        assert_eq!(stored["name"], "My tools");
         assert_eq!(stored["tools"][0]["id"], "flat6");
         assert_eq!(f.lib().origin, Origin::Stored);
     }

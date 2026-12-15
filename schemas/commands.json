@@ -4776,7 +4776,7 @@
   },
   {
     "docs": {
-      "body": "Call it before editing a job (`job.edit`, `op.add`, `op.update`, …) or running it with `session: true`. Give a `path` (a built-in example is `builtin:examples/<name>/job.json`, readable but never writable) or an inline `job`. The job is validated as `job.validate` does; an invalid job is not opened. It replaces the open job and its history. The result is the job in its canonical form, as `job.save` writes it, with every default written out.\n\nErrors: `io` when the file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_job` with every problem located, as `job.validate` reports them; `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them.",
+      "body": "Call it before editing a job (`job.edit`, `op.add`, `op.update`, …) or running it with `session: true`. Give a `path` (a built-in example is `builtin:examples/<name>/job.json`, readable but never writable) or an inline `job`. Both open the inline job as the unsaved state of that file, which is not read: its parts are found beside it and `job.save` writes it (the desktop app recovers an autosaved job so). The job is validated as `job.validate` does; an invalid job is not opened. It replaces the open job and its history. The result is the job in its canonical form, as `job.save` writes it, with every default written out.\n\nErrors: `io` when the file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_job` with every problem located, as `job.validate` reports them; `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them.",
       "examples": [
         {
           "expect": {
@@ -4871,6 +4871,101 @@
             }
           },
           "title": "Open an inline job"
+        },
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "path": "recovered.pcjob.json"
+          },
+          "title": "An inline job for a file, opened unsaved"
         },
         {
           "expect": {
@@ -5391,11 +5486,11 @@
         },
         "job": {
           "default": null,
-          "description": "The job itself. Give this or `path`."
+          "description": "The job itself. Give this or `path`, or both to open it unsaved for that file."
         },
         "path": {
           "default": null,
-          "description": "Path of a `*.pcjob.json` file. Give this or `job`.",
+          "description": "Path of a `*.pcjob.json` file. Give this or `job`; with `job`, the file the job is\nsaved to, which is not read.",
           "type": [
             "string",
             "null"
@@ -20861,6 +20956,13 @@
               "description": "Demo data: a tool PathCraft ships for trying it out, not a product's data. Its\ndimensions are an example; measure your own tool. Default: false.",
               "type": "boolean"
             },
+            "group": {
+              "description": "The user's folder for the tool under its kind (D119), such as \"roughing\". Default: none,\nthe kind itself.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Unique in the library; the tool keeps it in a job when no job tool has it yet.",
               "type": "string"
@@ -21243,6 +21345,13 @@
               },
               "type": "array"
             },
+            "name": {
+              "description": "The library's name, as the user sees it and a job's `libraries` and a job tool's\n`library` name it (D119). Default: none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "schema": {
               "description": "Always `pathcraft.tools/1`.",
               "type": "string"
@@ -21299,7 +21408,303 @@
   },
   {
     "docs": {
-      "body": "Give the library file's `text` (with its `name` for the locations of its problems) or a `path` to read; with neither, the result is the demo tools a fresh installation starts with (`demo: true`, an info `demo_tools`). Every demo tool and preset is marked `demo`: their numbers are worked out from public-domain machining handbooks (US Army TC 9-524, US Navy NAVEDTRA 12204-A) and must be checked against the tool maker's figures before cutting. A file that is not a library (not JSON, another schema, larger than 1 MiB, a bad tool) is `invalid_tool_library` with every problem at its place. Add a tool to a job with `job.edit`, its entry being the library tool's `id`, `tool` and `presets`. A thread mill (cutter kind `thread_mill`: crest diameter `d`, the tooth's included `form_angle`, a `crest_flat` or `crest_r`, `teeth` and for more than one their `pitch`, the neck's `neck_d` and `neck_len`) may be listed, but no operation of this build cuts with one. Call it to find a tool and its feeds for a job; diameters and lengths are in mm, feeds in mm/min, speeds in rpm.\n\nErrors: `invalid_tool_library` with every problem at its place; `invalid_params` when both `text` and `path` are given; `io` when `path` cannot be read.",
+      "body": "The libraries are the `pathcraft.tools/1` files of `tool-libraries/` in the user's configuration directory, as the front end loaded them at start, in the order of their file names; before that folder exists, the one library is the `tools.json` beside it, called `My tools`. A library goes by its `name` (a file without one by its file name without `.json`), and names are unique: a file with the name of an earlier one, or one that is no valid library, is not listed (the front end says so at start). A job tool's `library` names the library it came from. Read a library's tools with `tools.load` and its `library`; refresh a job's linked tools with `tools.sync`. A front end without a configuration directory lists none.",
+      "examples": [
+        {
+          "expect": {
+            "ok": []
+          },
+          "params": {},
+          "title": "No libraries were loaded"
+        }
+      ],
+      "read_only": true,
+      "summary": "List the user's tool libraries: their names, files and sizes."
+    },
+    "id": "tools.list",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "LibrarySummary": {
+          "description": "One tool library the front end loaded.",
+          "properties": {
+            "lasers": {
+              "description": "The number of its laser heads.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "description": "The library's name: what a job tool's `library` and a job's `libraries` hold.",
+              "type": "string"
+            },
+            "source": {
+              "description": "The file it came from.",
+              "type": "string"
+            },
+            "tools": {
+              "description": "The number of its tools.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name",
+            "source",
+            "tools",
+            "lasers"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "curves": {
+                  "items": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "curves",
+                  "type": "string"
+                },
+                "part": {
+                  "description": "The drawing's part id.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "curves"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "items": {
+            "$ref": "#/$defs/LibrarySummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "ListParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "Give the library file's `text` (with its `name` for the locations of its problems), a `path` to read, or `library`, the name of one of the user's libraries (`tools.list`); with none of them, the result is the demo tools a fresh installation starts with (`demo: true`, an info `demo_tools`). Every demo tool and preset is marked `demo`: their numbers are worked out from public-domain machining handbooks (US Army TC 9-524, US Navy NAVEDTRA 12204-A) and must be checked against the tool maker's figures before cutting. A file that is not a library (not JSON, another schema, larger than 1 MiB, a bad tool) is `invalid_tool_library` with every problem at its place. Add a tool to a job with `job.edit`, its entry being the library tool's `id`, `tool` and `presets`. A thread mill (cutter kind `thread_mill`: crest diameter `d`, the tooth's included `form_angle`, a `crest_flat` or `crest_r`, `teeth` and for more than one their `pitch`, the neck's `neck_d` and `neck_len`) may be listed, but no operation of this build cuts with one. Call it to find a tool and its feeds for a job; diameters and lengths are in mm, feeds in mm/min, speeds in rpm.\n\nErrors: `invalid_tool_library` with every problem at its place; `invalid_params` when two of `text`, `path` and `library` are given; `unknown_reference` when no loaded library has the name `library`; `io` when `path` cannot be read.",
       "examples": [
         {
           "expect": {
@@ -21347,6 +21752,15 @@
             "text": "{\"schema\": \"pathcraft.recent/1\", \"files\": []}"
           },
           "title": "A file of another format"
+        },
+        {
+          "expect": {
+            "error": "unknown_reference"
+          },
+          "params": {
+            "library": "Shop tools"
+          },
+          "title": "A library the front end did not load"
         },
         {
           "expect": {
@@ -21800,6 +22214,13 @@
               "description": "Demo data: a tool PathCraft ships for trying it out, not a product's data. Its\ndimensions are an example; measure your own tool. Default: false.",
               "type": "boolean"
             },
+            "group": {
+              "description": "The user's folder for the tool under its kind (D119), such as \"roughing\". Default: none,\nthe kind itself.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "description": "Unique in the library; the tool keeps it in a job when no job tool has it yet.",
               "type": "string"
@@ -22182,6 +22603,13 @@
               },
               "type": "array"
             },
+            "name": {
+              "description": "The library's name, as the user sees it and a job's `libraries` and a job tool's\n`library` name it (D119). Default: none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "schema": {
               "description": "Always `pathcraft.tools/1`.",
               "type": "string"
@@ -22226,6 +22654,14 @@
       "additionalProperties": false,
       "description": "Where `tools.load` reads the library from: `text`, or a file at `path`; neither gives the\ndemo tools.",
       "properties": {
+        "library": {
+          "default": null,
+          "description": "The name of one of the user's libraries the front end loaded (`tools.list`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "default": null,
           "description": "What `text` is, for the locations of its problems (the file's name). Default: `<text>`.",
@@ -22640,6 +23076,1036 @@
         "path"
       ],
       "title": "SaveParams",
+      "type": "object"
+    }
+  },
+  {
+    "docs": {
+      "body": "A job plans from its own copies of its tools, so one job file gives one program on every computer; this command is the only one that brings a library's later changes into a job. A job tool is linked when it has a `library` (the library's name): its library tool is the one whose id is the job tool's `library_id`, or its `id` without one. The refresh replaces the job tool's `tool` data, except its T `number`, and its `presets` with the library tool's; the tool's `id`, `library` and `library_id` and the job's `libraries` stay as they are, and so does every tool without a `library`. The libraries are those the front end loaded (`tools.list`), or the `libraries` given.\n\nGive the job as a `path`, inline as `job`, or `session: true` for the open job, where the refresh is one undo step (saved with `job.save`). `output` writes the refreshed job of `path` or `job`; when it is the file `path` names and nothing changed, the file is not written. `changes` lists each refreshed tool with pointers to its changed values, and an info `tool_synced` says each change in words (old → new), located in the job; past 256 of them one info counts the rest. When nothing differs the job is unchanged (info `no_change`, no undo step). A library that is not at hand is an info `library_missing` and its name is in `missing`; a library without the tool is an info `library_tool_missing`; either way the job keeps its copy. A library tool that would make the job invalid (an operation cannot use its new cutter) is not taken: a warning `tool_not_synced` says why, and the other tools are still refreshed. Run `job.run` afterwards: a changed tool changes the program.\n\nErrors: `invalid_params` when not exactly one of `path`, `job` and `session` is given, `output` comes with `session`, or a library of `libraries` has no name or a name twice; `invalid_tool_library` when one of `libraries` is no valid library; `invalid_job` when the job itself is not valid; `no_open_job`; `io` when a file cannot be read or written.",
+      "examples": [
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "library": "My tools",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "libraries": [
+              {
+                "name": "My tools",
+                "schema": "pathcraft.tools/1",
+                "tools": [
+                  {
+                    "id": "flat6",
+                    "tool": {
+                      "center_cutting": true,
+                      "cutter": {
+                        "d": 6,
+                        "kind": "flat"
+                      },
+                      "flute_length": 22,
+                      "flutes": 2,
+                      "gauge_length": 70,
+                      "name": "6 mm flat",
+                      "shank_d": 6,
+                      "stickout": 30
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "title": "The library's tool has longer flutes than the job's copy"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "library": "My tools",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "libraries": [
+              {
+                "name": "My tools",
+                "schema": "pathcraft.tools/1",
+                "tools": [
+                  {
+                    "id": "flat6",
+                    "tool": {
+                      "center_cutting": true,
+                      "cutter": {
+                        "d": 6,
+                        "kind": "flat"
+                      },
+                      "flute_length": 22,
+                      "flutes": 2,
+                      "gauge_length": 70,
+                      "name": "6 mm flat",
+                      "shank_d": 6,
+                      "stickout": 30
+                    }
+                  }
+                ]
+              }
+            ],
+            "session": true
+          },
+          "title": "The open job, refreshed as one undo step"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "block",
+                      "source": {
+                        "format": "stl",
+                        "path": "part.stl",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "top",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 1200,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "op-1",
+                          "kind": {
+                            "facing": {}
+                          },
+                          "tool": "flat6"
+                        }
+                      ],
+                      "stock": {
+                        "material": "aluminium",
+                        "shape": {
+                          "box": {
+                            "max": [
+                              100,
+                              60,
+                              21
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat6",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 6,
+                          "kind": "flat"
+                        },
+                        "flute_length": 20,
+                        "flutes": 2,
+                        "gauge_length": 70,
+                        "name": "6 mm flat",
+                        "number": 1,
+                        "shank_d": 6,
+                        "stickout": 30
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changes": [],
+              "edit": {
+                "changed": [],
+                "modified": true,
+                "redo": 0,
+                "undo": 0
+              },
+              "missing": []
+            }
+          },
+          "params": {
+            "libraries": [
+              {
+                "name": "My tools",
+                "schema": "pathcraft.tools/1",
+                "tools": [
+                  {
+                    "id": "flat6",
+                    "tool": {
+                      "center_cutting": true,
+                      "cutter": {
+                        "d": 6,
+                        "kind": "flat"
+                      },
+                      "flute_length": 22,
+                      "flutes": 2,
+                      "gauge_length": 70,
+                      "name": "6 mm flat",
+                      "shank_d": 6,
+                      "stickout": 30
+                    }
+                  }
+                ]
+              }
+            ],
+            "session": true
+          },
+          "title": "A job without linked tools: nothing changes"
+        },
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "library": "Shop tools",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "libraries": []
+          },
+          "title": "The job's library is not on this computer: it keeps its copies"
+        },
+        {
+          "expect": {
+            "error": "no_open_job"
+          },
+          "params": {
+            "session": true
+          },
+          "title": "No job is open"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "output": "job.json",
+            "session": true
+          },
+          "title": "The session's job is not written by `output`"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "library": "My tools",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "libraries": [
+              {
+                "schema": "pathcraft.tools/1",
+                "tools": []
+              }
+            ]
+          },
+          "title": "A library without a name"
+        }
+      ],
+      "read_only": false,
+      "summary": "Refresh a job's linked tools from their tool libraries, and say what changed."
+    },
+    "id": "tools.sync",
+    "output_schema": {
+      "$defs": {
+        "Diagnostic": {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            }
+          },
+          "required": [
+            "severity",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "EditResult": {
+          "description": "The result of an edit, undo or redo.",
+          "properties": {
+            "changed": {
+              "description": "JSON pointers into the job of every value the step changed (empty when nothing changed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "modified": {
+              "type": "boolean"
+            },
+            "op_id": {
+              "description": "The id of the added operation (`op.add`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redo": {
+              "description": "Steps that can be redone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undo": {
+              "description": "Steps that can be undone now.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "changed",
+            "modified",
+            "undo",
+            "redo"
+          ],
+          "type": "object"
+        },
+        "Location": {
+          "description": "Where a diagnostic points.",
+          "oneOf": [
+            {
+              "description": "A JSON pointer into the command's params.",
+              "properties": {
+                "kind": {
+                  "const": "param",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A place in a file: a JSON pointer, or a line and column.",
+              "properties": {
+                "column": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "file",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "path"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An operation by id.",
+              "properties": {
+                "kind": {
+                  "const": "op",
+                  "type": "string"
+                },
+                "op_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "op_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A point in the workpiece frame (mm).",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "point",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "at"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A line of a G-code program (1-based).",
+              "properties": {
+                "kind": {
+                  "const": "gcode_line",
+                  "type": "string"
+                },
+                "line": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "line"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "properties": {
+                "kind": {
+                  "const": "job",
+                  "type": "string"
+                },
+                "pointer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "pointer"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Curves of a drawing, by their indices over every curve of it as the setup reads it\n(`geometry.select.curves`, counted from 0), and a place on them: a point in the\nworkpiece frame (mm). A message names the same curves as contours, numbered from 1\nas the desktop app numbers them: its \"contour 3\" is `2` here.",
+              "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "curves": {
+                  "items": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "const": "curves",
+                  "type": "string"
+                },
+                "part": {
+                  "description": "The drawing's part id.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "curves"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Saved": {
+          "properties": {
+            "bytes": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            },
+            "sha256": {
+              "description": "SHA-256 of the written bytes, hex.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "bytes",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        "Severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        },
+        "SyncView": {
+          "description": "What `tools.sync` did.",
+          "properties": {
+            "changes": {
+              "description": "The tools refreshed, in the job's order (empty when nothing differs).",
+              "items": {
+                "$ref": "#/$defs/SyncedTool"
+              },
+              "type": "array"
+            },
+            "edit": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EditResult"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The edit stored in the session (`session: true`)."
+            },
+            "job": {
+              "description": "The job after the refresh (`path` or `job`, without `output`), with every default\nwritten out."
+            },
+            "missing": {
+              "description": "The libraries job tools name that are not at hand; their tools keep the job's copies.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "written": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Saved"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The file the job was written to (`output`)."
+            }
+          },
+          "required": [
+            "changes",
+            "missing"
+          ],
+          "type": "object"
+        },
+        "SyncedTool": {
+          "description": "A job tool `tools.sync` refreshed.",
+          "properties": {
+            "fields": {
+              "description": "JSON pointers into the job tool of the values that changed (`/tool/flute_length`,\n`/presets/0/cut`; `/presets` when a preset was added or removed).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "library": {
+              "description": "The library it was refreshed from.",
+              "type": "string"
+            },
+            "library_id": {
+              "description": "The library tool's id.",
+              "type": "string"
+            },
+            "tool": {
+              "description": "The job tool's id.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "library",
+            "library_id",
+            "fields"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A command's result: the value plus every warning (warnings never vanish).",
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "value": {
+          "$ref": "#/$defs/SyncView"
+        }
+      },
+      "required": [
+        "value",
+        "diagnostics"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "params_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "job": {
+          "default": null,
+          "description": "The job itself; the refreshed job comes back in `job`, or is written to `output`."
+        },
+        "libraries": {
+          "default": null,
+          "description": "The libraries to refresh from (each a `pathcraft.tools/1` library with its `name`), in\nplace of those the front end loaded (`tools.list`). Default: the loaded ones.",
+          "items": true,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "output": {
+          "default": null,
+          "description": "Where to write the refreshed job (with `path` or `job`; it may be the file `path`\nnames, which is then written only when a tool changed). The result then has `written`\nin place of `job`. The session's job is saved with `job.save`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "default": null,
+          "description": "Path of the job file; the refreshed job comes back in `job`, or is written to `output`.\nGive this, `session` or `job`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "default": false,
+          "description": "True: the job open in the session; the refresh is stored there as one undo step.",
+          "type": "boolean"
+        }
+      },
+      "title": "SyncParams",
       "type": "object"
     }
   },

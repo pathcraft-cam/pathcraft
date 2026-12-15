@@ -111,13 +111,14 @@ fn select_geometry_starts_the_mode_on_the_parts_faces() {
         (m.form.as_str(), m.part.as_str(), m.count),
         ("op:finish", "block", 6)
     );
-    // Said before anyone calculates: the faces are kept, nothing cuts by them yet.
-    let note = crate::editors::fields::FACES_NOT_CUT_YET;
-    assert!(note.contains("Calculate refuses") && note.contains("M2h.12"));
+    // Said before anyone calculates: what the faces limit the waterline to (M2h.12).
+    let note = crate::editors::fields::FACES_NOTE;
+    assert!(note.contains("only near the chosen faces") && note.contains("warning"));
     {
         use crate::harness::egui_kittest::kittest::by;
         let said = s.h.query_all(by().predicate(|n| {
-            let has = |t: Option<String>| t.is_some_and(|t| t.contains("Calculate refuses"));
+            let has =
+                |t: Option<String>| t.is_some_and(|t| t.contains("only near the chosen faces"));
             has(n.label()) || has(n.description()) || has(n.value())
         }));
         assert!(said.count() >= 1, "the editor does not show the note");
@@ -129,7 +130,7 @@ fn select_geometry_starts_the_mode_on_the_parts_faces() {
         "the waterline's editor does not say it"
     );
     let other = format!("{:?}", crate::editors::fields::op_fields("pocket", &ctx));
-    assert!(!other.contains("M2h.12"));
+    assert!(!other.contains(note));
     assert_eq!(m.faces.as_deref(), Some(hash.as_str()));
     assert_eq!(m.chosen, [] as [usize; 0]);
     s.h.get_by_label("Choose the geometry of finish");

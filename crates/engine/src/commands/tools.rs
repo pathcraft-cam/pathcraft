@@ -45,6 +45,9 @@ pub struct LoadParams {
     /// A library file to read through the host.
     #[serde(default)]
     pub path: Option<String>,
+    /// The name of one of the user's libraries the front end loaded (`tools.list`).
+    #[serde(default)]
+    pub library: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -97,7 +100,10 @@ impl LibraryOut {
 }
 
 /// The library's problems as one error, each at its place: `at` maps a problem's location.
-fn invalid(errs: &[DataError], at: impl Fn(&pathcraft_job::Location) -> Location) -> CommandError {
+pub(super) fn invalid(
+    errs: &[DataError],
+    at: impl Fn(&pathcraft_job::Location) -> Location,
+) -> CommandError {
     let mut e = CommandError::new(
         code::INVALID_TOOL_LIBRARY,
         format!("the tool library has {} problem(s)", errs.len()),
@@ -179,7 +185,8 @@ impl Command for Load {
                       of a fresh installation."
                 .into(),
             body: "Give the library file's `text` (with its `name` for the locations of its \
-                   problems) or a `path` to read; with neither, the result is the demo tools a \
+                   problems), a `path` to read, or `library`, the name of one of the user's \
+                   libraries (`tools.list`); with none of them, the result is the demo tools a \
                    fresh installation starts with (`demo: true`, an info `demo_tools`). Every \
                    demo tool and preset is marked `demo`: their numbers are worked out from \
                    public-domain machining handbooks (US Army TC 9-524, US Navy NAVEDTRA \
@@ -194,8 +201,9 @@ impl Command for Load {
                    build cuts with one. Call it to find a tool and its feeds for a \
                    job; diameters and lengths are in mm, feeds in mm/min, speeds in rpm.\n\n\
                    Errors: `invalid_tool_library` with every problem at its place; \
-                   `invalid_params` when both `text` and `path` are given; `io` when `path` \
-                   cannot be read."
+                   `invalid_params` when two of `text`, `path` and `library` are given; \
+                   `unknown_reference` when no loaded library has the name `library`; `io` \
+                   when `path` cannot be read."
                 .into(),
             read_only: true,
             examples: vec![
@@ -234,6 +242,12 @@ impl Command for Load {
                     expect: Expect::Error(code::INVALID_TOOL_LIBRARY.into()),
                 },
                 Example {
+                    title: "A library the front end did not load".into(),
+                    before: vec![],
+                    params: json!({ "library": "Shop tools" }),
+                    expect: Expect::Error(code::UNKNOWN_REFERENCE.into()),
+                },
+                Example {
                     title: "Both text and a path".into(),
                     before: vec![],
                     params: json!({ "text": "{}", "path": "tools.json" }),
@@ -244,6 +258,39 @@ impl Command for Load {
     }
 
     fn run(ctx: &mut Ctx, p: LoadParams) -> Result<Output<LibraryOut>, CommandError> {
+        if let Some(name) = &p.library {
+            if p.text.is_some() || p.path.is_some() {
+                return Err(CommandError::new(
+                    code::INVALID_PARAMS,
+                    "give `text`, `path` or `library`, not two of them (none: the demo tools)",
+                )
+                .at(Location::Param {
+                    pointer: String::new(),
+                }));
+            }
+            let Some(found) = ctx.tool_libraries.iter().find(|l| &l.name == name) else {
+                let names: Vec<String> = ctx
+                    .tool_libraries
+                    .iter()
+                    .map(|l| format!("`{}`", l.name))
+                    .collect();
+                return Err(CommandError::new(
+                    code::UNKNOWN_REFERENCE,
+                    if names.is_empty() {
+                        format!("no tool library `{name}`: no library was loaded (tools.list)")
+                    } else {
+                        format!(
+                            "no tool library `{name}`; the libraries are {}",
+                            names.join(", ")
+                        )
+                    },
+                )
+                .at(Location::Param {
+                    pointer: "/library".to_owned(),
+                }));
+            };
+            return Ok(Output::new(LibraryOut::new(found.library.clone(), false)));
+        }
         let (text, name) = match (p.text, p.path) {
             (None, None) => {
                 let mut out = Output::new(LibraryOut::new(pathcraft_job::demo_library(), true));
@@ -287,7 +334,7 @@ impl Command for Load {
             (Some(_), Some(_)) => {
                 return Err(CommandError::new(
                     code::INVALID_PARAMS,
-                    "give `text` or `path`, not both (neither: the demo tools)",
+                    "give `text`, `path` or `library`, not two of them (none: the demo tools)",
                 )
                 .at(Location::Param {
                     pointer: String::new(),
