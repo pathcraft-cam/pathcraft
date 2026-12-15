@@ -15,11 +15,13 @@ use crate::load::Loaded;
 use pathcraft_geom::Cancel;
 use pathcraft_geom::UnitVec3;
 use pathcraft_ir::SpindleDir;
+use pathcraft_job::FixtureFrame;
 use pathcraft_job::Operation;
 use pathcraft_job::Retract;
 use pathcraft_job::Setup;
 use pathcraft_linking::KeepDownFixture;
 use pathcraft_linking::KeepDownRapids;
+use pathcraft_linking::keep_out::KeepOut;
 use pathcraft_strategy::SetupContext;
 use pathcraft_strategy::material::InProcess;
 
@@ -70,12 +72,14 @@ pub(crate) fn clearance() -> Result<f64, CommandError> {
 
 /// The keep-down rapids of setup `setup_index` (which [`uses_minimum`]), before its first
 /// operation: its stock as a bounded heightfield with cells a quarter of the smallest tool's
-/// radius (between 0.05 and 0.5 mm, doubled while the grid is too large), and its fixtures. A
-/// stock no grid fits is the bare stock box, with an info.
+/// radius (between 0.05 and 0.5 mm, doubled while the grid is too large), its workpiece-frame
+/// fixtures, and `fixed`: the keep-outs that stay put (machine-frame fixtures and mounted rotary
+/// units' bodies, in WCS terms). A stock no grid fits is the bare stock box, with an info.
 pub(crate) fn rapids(
     loaded: &Loaded,
     setup_index: usize,
     first: &SetupContext,
+    fixed: &[KeepOut],
     cancel: &Cancel,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<KeepDownRapids, CommandError> {
@@ -124,15 +128,32 @@ pub(crate) fn rapids(
             Some(loaded.locate(&format!("/setups/{setup_index}/stock"))),
         ));
     }
-    let fixtures = setup
+    // The workpiece-frame fixtures, in the order `setup_clearance` placed them (it skips the
+    // machine-frame ones), then every keep-out that stays put: machine-frame fixtures and mounted
+    // rotary units' bodies, already in WCS terms (`keep_outs::machine_keep_outs`).
+    let workpiece = setup
         .into_iter()
-        .flat_map(|s| &s.fixtures)
+        .flat_map(|s| s.fixtures.iter().enumerate())
+        .filter(|(_, f)| f.frame == FixtureFrame::Workpiece)
+        .map(|(i, f)| {
+            if f.name.is_empty() {
+                format!("the fixture {i}")
+            } else {
+                format!("the fixture `{}`", f.name)
+            }
+        });
+    let mut fixtures: Vec<KeepDownFixture> = workpiece
         .zip(&first.fixtures)
-        .map(|(f, b)| KeepDownFixture {
-            name: f.name.clone(),
-            bbox: *b,
-        })
+        .map(|(name, b)| KeepDownFixture { name, bbox: *b })
         .collect();
+    fixtures.extend(fixed.iter().map(|k| KeepDownFixture {
+        name: if k.name.starts_with("the ") {
+            k.name.clone()
+        } else {
+            format!("the {}", k.name)
+        },
+        bbox: k.bounds,
+    }));
     Ok(KeepDownRapids {
         clearance: clearance()?,
         stock: first.stock,

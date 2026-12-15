@@ -358,7 +358,7 @@ fn a_diagonal_lift_takes_the_lower_of_its_two_l_shapes() {
 #[test]
 fn a_fixture_in_between_lifts_the_tool_over_it() {
     let clamp = KeepDownFixture {
-        name: "clamp".into(),
+        name: "the fixture `clamp`".into(),
         bbox: Aabb3 {
             min: v(45.0, 0.0, -20.0),
             max: v(55.0, 100.0, 2.0),
@@ -514,7 +514,7 @@ fn a_cut_the_model_cannot_take_keeps_more_material_and_says_so() {
 #[test]
 fn a_safe_z_too_close_to_a_fixture_is_an_error_naming_it() {
     let clamp = |x0: f64| KeepDownFixture {
-        name: "clamp".into(),
+        name: "the fixture `clamp`".into(),
         bbox: Aabb3 {
             min: v(x0, 0.0, -20.0),
             max: v(x0 + 10.0, 100.0, 4.5),
@@ -675,7 +675,7 @@ fn a_fixture_beside_the_path_within_the_holder_lifts_the_holder_over_it() {
         )
     };
     let clamp = KeepDownFixture {
-        name: "clamp".into(),
+        name: "the fixture `clamp`".into(),
         bbox: Aabb3 {
             min: v(45.0, 61.0, 0.0),
             max: v(55.0, 100.0, 10.0),
@@ -820,7 +820,7 @@ fn a_tool_without_holder_data_keeps_its_holder_face_above_the_highest_fixture() 
         vec![chain(vec![v(5.0, 50.0, -10.0), v(95.0, 50.0, -10.0)], 0.0)],
     );
     let tower = KeepDownFixture {
-        name: "tower".into(),
+        name: "the fixture `tower`".into(),
         bbox: Aabb3 {
             min: v(0.0, 90.0, -20.0),
             max: v(5.0, 100.0, 25.0),

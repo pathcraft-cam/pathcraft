@@ -434,3 +434,87 @@ fn the_oracle_reports_a_lift_lowered_into_the_clearance() {
         "{found:?} at {lowered:?}"
     );
 }
+
+/// `job(minimum, minimum)` with safe_z 40 and a machine-frame fixture: the box from `min` to
+/// `max` in the WCS, given in machine coordinates through the generic machine's G54 origin
+/// (150, 150, −40).
+fn with_machine_fixture(min: [f64; 3], max: [f64; 3]) -> Value {
+    let mut j = job("minimum", "minimum");
+    j["setups"][0]["clearance"] = json!({ "plane": { "safe_z": 40.0 } });
+    let m = |p: [f64; 3]| json!([p[0] + 150.0, p[1] + 150.0, p[2] - 40.0]);
+    j["setups"][0]["fixtures"] = json!([{ "name": "tower", "frame": "machine",
+        "shape": { "box": { "min": m(min), "max": m(max) } } }]);
+    j
+}
+
+/// Review B3 on #611 with D123: a machine-frame fixture taller than the stock (its top at +35 in
+/// the WCS, far from the pocket) holds the holder faces of both tools, which have no holder
+/// data, `c` and the margin above it: no rapid below safe_z comes lower than 35 + 1.07 less the
+/// stickout (30 for the 6 mm tool, 20 for the 2 mm one). The program passes the oracle.
+#[test]
+fn a_machine_frame_fixture_taller_than_the_stock_holds_the_holder_faces_above_it() {
+    let v = run(&with_machine_fixture(
+        [90.0, 90.0, -21.0],
+        [95.0, 95.0, 35.0],
+    ));
+    assert_eq!(
+        v["value"]["report"]["pass"],
+        json!(true),
+        "{:#}",
+        v["value"]["report"]
+    );
+    let files = texts(&v);
+    assert_eq!(files.len(), 2);
+    for (f, stickout) in files.iter().zip([30.0, 20.0]) {
+        let lowest = moves(f)
+            .into_iter()
+            .filter(|m| m.0 && m.3 < 40.0)
+            .map(|m| m.3)
+            .fold(f64::INFINITY, f64::min);
+        assert!(lowest < 40.0, "some rapid stays low");
+        assert!(
+            lowest + stickout >= 35.0 + 1.0 + 0.05,
+            "the holder face at {} under the tower's top 35",
+            lowest + stickout
+        );
+    }
+}
+
+/// Review B3 on #611: a low machine-frame fixture just outside the pocket's wall (y 46 to 47,
+/// top +0.5) keeps every rapid below safe_z whose dog-leg box, grown by the tool's radius and
+/// `c`, meets it at least `c` above its top.
+#[test]
+fn a_machine_frame_fixture_beside_the_wall_keeps_the_clearance() {
+    let (lo, hi) = ([30.0, 46.0, -21.0], [70.0, 47.0, 0.5]);
+    let v = run(&with_machine_fixture(lo, hi));
+    assert_eq!(
+        v["value"]["report"]["pass"],
+        json!(true),
+        "{:#}",
+        v["value"]["report"]
+    );
+    let files = texts(&v);
+    let mut near = 0;
+    for (f, reach) in files.iter().zip([3.0, 1.5]) {
+        let g = reach + 1.0;
+        let m = moves(f);
+        for w in m.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if !b.0 || b.3 >= 40.0 || b.3 > a.3 {
+                continue;
+            }
+            let meets = a.1.min(b.1) - g <= hi[0]
+                && a.1.max(b.1) + g >= lo[0]
+                && a.2.min(b.2) - g <= hi[1]
+                && a.2.max(b.2) + g >= lo[1];
+            if meets {
+                near += 1;
+                assert!(
+                    a.3.min(b.3) >= hi[2] + 1.0,
+                    "rapid {a:?} -> {b:?} within the clearance of the fixture"
+                );
+            }
+        }
+    }
+    assert!(near > 0, "some rapid passes the fixture");
+}

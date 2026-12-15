@@ -376,16 +376,16 @@ table setup's holder yet; refusing `minimum` for such a tool was rejected. The t
 one axis and then the other, so each G0 still moves along one axis and its dog-leg box is a
 strip, and descends. The material is the setup's in-process material as a bounded heightfield,
 lowered by each chain as it is linked (`linking::minimum`), or the stock box where it cannot be
-modelled. Where the lift would reach
-`safe_z`, the tool retracts fully; infos count both. The oracle sweeps descents grown by `c`
-too, since "`c` in every direction" is the policy's whole promise (D121, Q2 (b)), so linking
-stops every descent of every operation of such a setup, `full` and `keep_down` ones included,
-at least `c` and the margin above the material and fixtures within the tool's reach plus `c`:
-a drill's peck re-enters above the hole's rim. Rejected: judging a straight-down descent as
-under the strict policy, which narrows that promise, and growing descents sideways only.
-Fixtures keep the same `c` (D121, Q1 (a)), and a `safe_z` that cannot keep `c` from them or the
-material is `invalid_value` at `clearance/plane/safe_z`, naming what it is too close to. Every
-other setup keeps the strict policy unchanged.
+modelled. Where the lift would reach `safe_z`, the tool retracts fully; infos count both. The
+oracle sweeps descents grown by `c` too, since "`c` in every direction" is the policy's whole
+promise (D121, Q2 (b)), so linking stops every descent of every operation of such a setup, `full`
+and `keep_down` ones included, at least `c` and the margin above the material and fixtures within
+the tool's reach plus `c`: a drill's peck re-enters above the hole's rim. Rejected: judging a
+straight-down descent as under the strict policy, which narrows that promise, and growing descents
+sideways only. Fixtures keep the same `c` (D121, Q1 (a)), machine-frame ones and the bodies of
+mounted rotary units included, and a `safe_z` that cannot keep `c` from them or the material is
+`invalid_value` at `clearance/plane/safe_z`, naming what it is too close to. Every other setup
+keeps the strict policy unchanged.
 
 **Multi-axis fields are part of schema 1.** `tool_axis`, `workholding`, `clearance`, fixture
 `frame`, cylinder stock and rotary machine axes exist from the first file version, with defaults

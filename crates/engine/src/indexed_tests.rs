@@ -681,6 +681,13 @@ fn a_rotary_setup_with_minimum_retracts_fully_and_is_judged_strict() {
         "no keep-down model is built: {:?}",
         gm.diagnostics
     );
+    assert!(
+        gm.diagnostics
+            .iter()
+            .any(|d| d.code == "minimum_retracts" && d.message.contains("rotary axis")),
+        "the info says why: {:?}",
+        gm.diagnostics
+    );
     let ctx = ctx_with(&minimum);
     let loaded = load::load_job(
         &ctx,

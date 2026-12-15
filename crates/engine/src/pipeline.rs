@@ -375,23 +375,36 @@ pub(crate) fn generate(
     let mut keys: Vec<plan_cache::Key> = Vec::new();
     // A laser setup's operations are planned, linked and armed by `laser` (one head per setup).
     let laser = crate::laser::is_laser_setup(setup);
-    // A setup that uses `retract: minimum` is linked with its keep-down rapids (M2h.16, D121).
-    let mut keep_down = if crate::keep_down::is_keep_down(setup) {
-        Some(crate::keep_down::rapids(
-            loaded,
-            setup_index,
-            &first,
-            &ctx.cancel,
-            &mut diagnostics,
-        )?)
-    } else {
-        None
-    };
     // The keep-outs that stay put while the part turns, the same in every operation frame.
     let fixed_keep_outs = if laser {
         Vec::new()
     } else {
         crate::keep_outs::machine_keep_outs(loaded, machine, setup_index)?
+    };
+    // A setup that uses `retract: minimum` is linked with its keep-down rapids (M2h.16, D121),
+    // which keep their clearance from every fixture, machine-frame ones and mounted units'
+    // bodies included.
+    let mut keep_down = if crate::keep_down::is_keep_down(setup) {
+        Some(crate::keep_down::rapids(
+            loaded,
+            setup_index,
+            &first,
+            &fixed_keep_outs,
+            &ctx.cancel,
+            &mut diagnostics,
+        )?)
+    } else {
+        if rotary && !laser && crate::keep_down::uses_minimum(setup) {
+            diagnostics.push(Diagnostic::new(
+                Severity::Info,
+                pathcraft_linking::MINIMUM_RETRACTS,
+                "minimum: this setup turns the part on a rotary axis, and keep-down rapids model \
+                 the material and fixtures of a table setup only, so its operations retract \
+                 fully between cuts as under `full`",
+                Some(loaded.locate(&format!("/setups/{setup_index}/workholding"))),
+            ));
+        }
+        None
     };
     // The index position the tool is at: the joint's angle and the motion from the workpiece
     // frame into its operation frame. The program starts at the angle 0.

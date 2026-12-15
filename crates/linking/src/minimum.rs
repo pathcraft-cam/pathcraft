@@ -54,8 +54,8 @@ pub const MARGIN: f64 = 0.05;
 /// how many retract fully, and why (an info, so that no full retract goes unexplained).
 pub const MINIMUM_RETRACTS: &str = "minimum_retracts";
 
-/// A fixture as the keep-down rapids see it: its name (for messages) and its box in the
-/// workpiece frame.
+/// A fixture or other keep-out as the keep-down rapids see it: what it is, as messages name it
+/// ("the fixture `vise`", "the body of rotary unit A"), and its box in the workpiece frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeepDownFixture {
     pub name: String,
@@ -118,7 +118,7 @@ impl Obstacle {
             Obstacle::Nothing => "nothing".to_owned(),
             Obstacle::Material { top } => format!("the material, whose top there is {top:.3}"),
             Obstacle::Fixture { name, top } => {
-                format!("the fixture `{name}`, whose top is {top:.3}")
+                format!("{name}, whose top is {top:.3}")
             }
         }
     }
