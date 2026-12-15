@@ -627,6 +627,7 @@ fn the_mesh_rewritten_around_a_change_equals_a_whole_rebuild() {
         bottom: -10.0,
         top: 0.0,
         heights: vec![0.0; nx * ny],
+        region: None,
     };
     let origin = [1.0, 2.0, -3.0];
     let stock_box = Some(Bounds {
@@ -690,6 +691,7 @@ fn the_mesh_rewritten_around_a_change_equals_a_whole_rebuild() {
             full: false,
             rect: r,
             heights,
+            region: None,
         };
         let written = s.apply(&c).unwrap();
         let rows = update_field_mesh(&mut m, &s, written).unwrap();
@@ -748,6 +750,7 @@ fn the_gpu_rewrites_the_rows_changed_since_its_version() {
         layout: 1,
         version: 7,
         edits: vec![(5, 10..12), (6, 0..0), (7, 3..6)],
+        region: None,
     };
     assert_eq!(f.rows_since(7), Some(0..0));
     assert_eq!(f.rows_since(6), Some(3..6));
@@ -1357,4 +1360,68 @@ fn the_clock_waits_for_a_slow_stock_and_the_bar_says_so() {
     h.get_by_label("Pause").click();
     h.run();
     assert!(h.query_by_label_contains("(limited to ").is_none());
+}
+
+/// A `region` value (D92): columns `[i, j, intervals]` and their intervals, cells of `cell` mm.
+fn region_value(cols: &[[i32; 3]], ivs: &[f32], cell: f64) -> Value {
+    let c: Vec<u8> = cols
+        .iter()
+        .flatten()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    json!({
+        "cell_mm": cell, "columns": cols.len(), "intervals": ivs.len() / 2,
+        "columns_i32": base64::encode(&c), "intervals_f32": f32_b64(ivs)
+    })
+}
+
+/// M5.49: a stock with a thread region decodes its columns, the grid leaves the squares over
+/// them out (the region's mesh stands in, `tridexel`), and a change brings a new region, keeps
+/// the one shown, or (a whole grid without one) drops it. Region data that does not add up is
+/// an error, never a part of a region.
+#[test]
+fn the_thread_region_stands_in_for_the_grid_over_its_cells() {
+    // Four 0.5 mm columns over x 1 to 2, y 1 to 2: the square between the first four cell
+    // centres of the 1 mm grid (its centre (1, 1)).
+    let region = region_value(
+        &[[2, 2, 1], [3, 2, 2], [2, 3, 1], [3, 3, 1]],
+        &[-10.0, 0.0, -10.0, -6.0, -5.0, 0.0, -10.0, 0.0, -10.0, 0.0],
+        0.5,
+    );
+    let mut v = sim_value(3);
+    v["stock"]["region"] = region.clone();
+    let s = StockField::from_value(&v).unwrap();
+    let r = s.region.as_deref().unwrap();
+    assert_eq!((r.columns.len(), r.intervals()), (4, 5));
+    let plain = StockField::from_value(&sim_value(3)).unwrap();
+    let with = field_mesh(&s, [0.0; 3], None).unwrap();
+    let without = field_mesh(&plain, [0.0; 3], None).unwrap();
+    assert_eq!(triangles(&with), triangles(&without) - 2);
+    // The region's own mesh: every face a quad of the stock's vertices.
+    let d = tridexel::region_draw(r, [0.0; 3], s.bottom, s.top);
+    assert!(d.note.is_none() && d.index_count > 0);
+    assert_eq!(d.vertices.len() % (4 * playback::STOCK_VERTEX_BYTES), 0);
+
+    // Changes: a step forward with a region replaces it, one without keeps it, a whole grid
+    // without one drops it.
+    let mut s = s;
+    let mut c = change_value(3, [0, 0, 0, 0], &[]);
+    c["region"] = region_value(&[[2, 2, 1]], &[-10.0, -1.0], 0.5);
+    s.apply(&StockChange::from_value(&c, &s).unwrap());
+    assert_eq!(s.region.as_deref().unwrap().columns.len(), 1);
+    s.apply(&StockChange::from_value(&change_value(3, [0, 0, 0, 0], &[]), &s).unwrap());
+    assert!(s.region.is_some());
+    s.apply(&StockChange::from_value(&change_value(3, [0, 0, 4, 3], &heights()), &s).unwrap());
+    assert!(s.region.is_none());
+
+    // Bad data: a count beyond the intervals given, a falling interval, a non-finite one.
+    let bad = |region: Value| {
+        let mut v = sim_value(3);
+        v["stock"]["region"] = region;
+        StockField::from_value(&v).unwrap_err()
+    };
+    assert!(bad(region_value(&[[0, 0, 3]], &[0.0, 1.0], 0.5)).contains("more intervals"));
+    assert!(bad(region_value(&[[0, 0, 1]], &[1.0, 0.0], 0.5)).contains("interval"));
+    assert!(bad(region_value(&[[0, 0, 1]], &[0.0, f32::NAN], 0.5)).contains("intervals_f32"));
+    assert!(bad(region_value(&[[0, 0, 1]], &[0.0, 1.0], 0.0)).contains("cell"));
 }
