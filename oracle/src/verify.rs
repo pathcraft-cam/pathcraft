@@ -974,7 +974,9 @@ pub(crate) struct LaserRun {
 impl<'a> Run<'a> {
     /// `checks: false` builds a run for stock snapshots only ([`stock_snapshots`],
     /// [`crate::StockPlayer`]): it skips the closed-mesh check, the exact part, the rapid checks
-    /// and the per-feed fixture and exact checks, none of which changes the stock.
+    /// and the per-feed fixture and exact checks, none of which changes the stock. Under the
+    /// clearance cylinder such a run has no stock model at all (a rotary setup is judged on the
+    /// tri-dexel, which a snapshot run does not build here), so its snapshots are `None`.
     pub(crate) fn new(
         input: InputRef<'a>,
         tol: &Tolerances,
@@ -1118,6 +1120,16 @@ impl<'a> Run<'a> {
                 ),
             );
             ok = false;
+        }
+        // Per-face coverage is judged on a rotary setup's rays only; on a table it would be
+        // checked and then ignored (review of #604): refused, never dropped.
+        if e.faces.is_some() && matches!(e.clearance, Clearance::Plane { .. }) {
+            col.push(Finding::new(
+                code::UNSUPPORTED,
+                Severity::Block,
+                "faces (`expect.faces`) are judged on a rotary setup only: a table setup's \
+                 coverage is not reported per face",
+            ));
         }
         if let Some(ids) = &e.faces
             && ids.len() != input.part.triangle_count()
@@ -2822,7 +2834,15 @@ impl<'a> Run<'a> {
                 (&cutter, seg(-grow), "cutter"),
                 (&shank, seg(fl - grow), "shank"),
             ] {
-                if let Ok(Some(g)) = solid.gouge(shape, &s, 0.0) {
+                let hit = match solid.gouge(shape, &s, 0.0) {
+                    Ok(h) => h,
+                    // Not reached: the turned frame holds the tool along +Z. Never dropped.
+                    Err(u) => {
+                        out.push(Finding::new(u.code, Severity::Block, u.message));
+                        continue;
+                    }
+                };
+                if let Some(g) = hit {
                     let at = t.turn.back(g.at);
                     let name = self.input.fixtures.get(*i).map_or("", |f| f.name.as_str());
                     out.push(
@@ -3535,11 +3555,8 @@ impl<'a> Run<'a> {
             if faces.is_some() {
                 met.coverage_by_face.push(crate::report::FaceCoverage {
                     face,
-                    coverage_pct: if t.samples > 0 {
-                        100.0 * t.covered as f64 / t.samples as f64
-                    } else {
-                        100.0
-                    },
+                    coverage_pct: (t.samples > 0)
+                        .then(|| 100.0 * t.covered as f64 / t.samples as f64),
                     samples: t.samples,
                 });
             }
@@ -3571,6 +3588,20 @@ impl<'a> Run<'a> {
                     }),
                 );
             }
+        }
+        // Every face of the part is listed; one no ray sampled has no coverage (review of #604).
+        if let Some(ids) = e.faces.as_deref() {
+            let listed: std::collections::BTreeSet<u32> =
+                met.coverage_by_face.iter().map(|f| f.face).collect();
+            let all: std::collections::BTreeSet<u32> = ids.iter().copied().collect();
+            for face in all.difference(&listed) {
+                met.coverage_by_face.push(crate::report::FaceCoverage {
+                    face: *face,
+                    coverage_pct: None,
+                    samples: 0,
+                });
+            }
+            met.coverage_by_face.sort_by_key(|f| f.face);
         }
         met.coverage_pct = if samples > 0 {
             100.0 * covered as f64 / samples as f64

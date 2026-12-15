@@ -716,8 +716,12 @@ pub trait HeightField: StockModel {
    the Z rays alone, as the heightmap's columns sample it), and a stretch that meets no part
    (waste stock) is judged for leftover but is no sample. A stretch belongs to the face nearest
    its end at the part (`Expectations::faces`, a face per triangle; without it the part is one
-   face): `coverage_by_face` gives each face's share, and `unexpected_leftover` is reported per
-   face with its worst point. There is no achievable surface on this path yet (open): leftover
+   face): `coverage_by_face` gives each face's share, every face listed (one no ray samples
+   with no share: its coverage is not known), and `unexpected_leftover` is reported per face
+   with its worst point; `faces` on a table setup is `unsupported`. Where a part face lies on a
+   stock face, the f32 rounding of the start can leave a stretch shorter than that rounding
+   beside the part, counted as covered: coverage there may read slightly high, but no leftover
+   is hidden (leftover is judged on the material left, not on samples). There is no achievable surface on this path yet (open): leftover
    is judged against part + allowance, so material a cutter cannot reach in an inside corner is
    reported as leftover, a warning. On a part whose stock lies above its top alone, the rays
    and the heightmap agree: both cover it or both miss it, the same exact gouges and rapid

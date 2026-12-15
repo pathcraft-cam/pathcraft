@@ -354,7 +354,16 @@ fn coverage_is_reported_per_face() {
         .collect();
     assert_eq!(long.len(), 4, "{:?}", r.metrics.coverage_by_face);
     for f in &long {
-        assert!(f.coverage_pct >= 99.5, "{f:?}");
+        assert!(f.coverage_pct.is_some_and(|c| c >= 99.5), "{f:?}");
+    }
+    // Every face is listed (review of #604): the bar's end faces lie on the stock's, so no ray
+    // samples them; they are there with no samples and no coverage, never read as covered.
+    let ids: std::collections::BTreeSet<u32> = six_faces().expect("faces").into_iter().collect();
+    let listed: std::collections::BTreeSet<u32> =
+        r.metrics.coverage_by_face.iter().map(|f| f.face).collect();
+    assert_eq!(listed, ids, "{:?}", r.metrics.coverage_by_face);
+    for f in &r.metrics.coverage_by_face {
+        assert_eq!(f.samples == 0, f.coverage_pct.is_none(), "{f:?}");
     }
     assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{:?}", r.findings);
     let three = program(&faces(&[(0.0, 8.0), (90.0, 8.0), (180.0, 8.0)]));
@@ -366,7 +375,7 @@ fn coverage_is_reported_per_face() {
         .metrics
         .coverage_by_face
         .iter()
-        .filter(|f| f.coverage_pct < 99.5)
+        .filter(|f| f.coverage_pct.is_some_and(|c| c < 99.5))
         .collect();
     assert_eq!(low.len(), 1, "{:?}", r.metrics.coverage_by_face);
     assert!(
@@ -559,7 +568,10 @@ fn a_hex_bar_from_round_stock_is_covered_on_every_face() {
         .collect();
     assert_eq!(sides.len(), 6, "{:?}", r.metrics.coverage_by_face);
     for f in sides {
-        assert!(f.coverage_pct >= 99.5 && f.samples > 0, "{f:?}");
+        assert!(
+            f.coverage_pct.is_some_and(|c| c >= 99.5) && f.samples > 0,
+            "{f:?}"
+        );
     }
 }
 
@@ -699,4 +711,24 @@ fn the_rays_take_the_smaller_allowance() {
     ]));
     let r = verify(&text(&l), &inp);
     assert!(r.count(code::UNEXPECTED_LEFTOVER) >= 1, "{:?}", r.findings);
+}
+
+/// Faces on a table setup are refused (review of #604): the table judges coverage on the
+/// heightmap, not per face, so a faces list there would be checked and then ignored.
+#[test]
+fn faces_on_a_table_setup_are_unsupported() {
+    let mut inp = input(
+        box_mesh(v(0.0, 0.0, -10.0), v(20.0, 20.0, -2.0)),
+        v(0.0, 0.0, -10.0),
+        v(20.0, 20.0, 0.0),
+    );
+    inp.expect.faces = Some(vec![0; 12]);
+    let r = verify(&text(&program(&[])), &inp);
+    assert!(
+        r.with_code(code::UNSUPPORTED)
+            .any(|f| f.message.contains("`expect.faces`")),
+        "{:?}",
+        blocks(&r)
+    );
+    assert!(!r.pass);
 }
