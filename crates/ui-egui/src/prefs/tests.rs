@@ -35,6 +35,7 @@ fn every_pref() -> Prefs {
         new_op: OpDefaults::default(),
         library_order: vec!["Shop".to_owned(), "Bench".to_owned()],
         libraries: vec!["Bench".to_owned()],
+        ..Prefs::default()
     }
 }
 

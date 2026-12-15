@@ -140,6 +140,11 @@ pub fn group_label(g: Group) -> String {
 pub const ROWS: &[Row] = &[
     Row {
         group: Group::General,
+        label: super::new_job::OPEN_LAST,
+        words: "open last job start recent",
+    },
+    Row {
+        group: Group::General,
         label: super::AUTOSAVE,
         words: "autosave save recover recovery crash minutes",
     },
@@ -162,6 +167,16 @@ pub const ROWS: &[Row] = &[
         group: Group::NewJobs,
         label: super::MATERIAL,
         words: "stock material setup aluminium plastic wood pcb kind",
+    },
+    Row {
+        group: Group::NewJobs,
+        label: super::new_job::ORIGIN,
+        words: "origin setup stock corner top centre center work offset zero",
+    },
+    Row {
+        group: Group::NewJobs,
+        label: super::new_job::FIT_MARGIN,
+        words: "fit to part margin stock size",
     },
     Row {
         group: Group::NewJobs,
