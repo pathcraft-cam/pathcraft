@@ -481,6 +481,9 @@ fn the_dialog_sets_the_defaults() {
     let mut h = shell_over(1, None);
     let mut s = Script::new(&mut h);
     s.click(PREFERENCES);
+    s.click(&crate::prefs::groups::group_label(
+        crate::prefs::groups::Group::NewJobs,
+    ));
     s.choose(RETRACT, "Keep down");
     assert!(
         s.h.query_by_label(&format!("{LEAD_IN_SIZE} (mm)"))

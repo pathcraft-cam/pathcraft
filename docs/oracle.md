@@ -385,10 +385,36 @@ pub trait HeightField: StockModel {
      error (no failing line, no `%` still open), and plus nothing otherwise. Entering a file
      reads it once; each call then costs the moves it runs. Memory is one stock model and the
      current file's events, plus, only inside a file whose reading fails after lines that cut,
-     the stock from before that file.
-   * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`
-     and `StockPlayer::advance_to_cancellable` take the command's `geom::Cancel` token. They
-     check it between moves, between the pieces of a long move, every few thousand cells or
+     the stock from before that file, and, once a thread mill has cut and the region's stock is
+     asked for, the region's kept tiles (below).
+   * **The thread region's stock** (M5.48, D92): `region_snapshots` and `StockPlayer::region`
+     give the region's tri-dexel columns (§2c item 2) at a point, bit for bit those of a run of
+     the sequence cut off there, with the snapshot rules above; outside the region the stock is
+     the heightmap's, which a thread mill never cuts. The region is that of the cut-off run:
+     the tiles its thread-mill moves reach. A column is the stock below the heightmap's height
+     there, minus what the teeth of the moves so far removed. Capping and removal only copy
+     interval ends, so the columns do not depend on when a cap is applied. The judgement and
+     the snapshots step a tile with the same code (`TileStock`), the judgement watching each
+     step and the snapshots not: what a watcher sees cannot change the stock. A snapshot keeps
+     the region's tiles between points and steps them forward, so a pass costs about one
+     replay of the region; a tile the region gains replays the moves before it. The X and Y
+     rays are not part of a snapshot: they judge the region, and their span grows with it, so
+     a snapshot is the region's Z columns, not a full 3-D stock. A region the log or the replay
+     cannot follow (its tile and cell caps, an interval cap) gives a snapshot with no columns and
+     the reason. A snapshot does not run the judgement's own bounds (the ray budget, the part's
+     cache, the neck and shank sweep), so a region whose judgement is `unsupported` for one of
+     them still gives its columns. **Memory:** the entries of a region's stock count against
+     `MAX_SNAPSHOT_CELLS`, a column one entry (its map node, about 48 bytes) and each of its
+     intervals one more (16 bytes), over all snapshots of one call; the kept tiles count
+     against it too, each tile's 4096 cells (48 bytes each: its heights, blame, start heights
+     and column slots) and its intervals. Both are checked before anything is allocated past
+     them (a tile at its bound before it is copied), and past either the call is an error,
+     never a shorter result; kept tiles past theirs are dropped. At the cap a call's snapshots
+     hold at most about 3 GB (all columns) and the kept tiles about 3 GB, against 512 MB for the
+     heightmap's snapshots: a separate, smaller cap for the region is the owner's choice.
+   * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`,
+     `region_snapshots`, `StockPlayer::advance_to_cancellable` and `StockPlayer::region` take
+     the command's `geom::Cancel` token. They check it between moves, between the pieces of a long move, every few thousand cells or
      items in the comparison with the part, in the closing of the achievable surface (once per
      row it filters, and every few hundred cells of a ball or bull-nose closing), and, in the
      player, every few thousand lines while it reads a file it enters. The rasterising of the
@@ -403,6 +429,24 @@ pub trait HeightField: StockModel {
      axis-aligned box spanned by start and end, at the *lower* of the two Z values, without
      removing stock. Stock reaching more than `height_noise_mm` (§3) into it is `rapid_contact`. The tool here, as in the shank and fixture checks, is the cylinder of the
      cutter's radius from its tip, which holds a ball or bull-nose cutter: on the safe side.
+     **Keep-down rapids** (M2h.15, `RapidPolicy::KeepDown { clearance: c }`): a rapid may
+     travel below the clearance plane, and is held to `c` from the simulated stock instead.
+     The same sweep runs with the cutter grown by `c` in every direction and its tip lowered by
+     `c` (`CutterShape::grown`, the construction of the arc chords), so stock closer than `c`
+     to the tool anywhere along the dog-leg box is `rapid_contact`, its distance, measured
+     vertically into the grown tool, the value and `c` the limit. A rapid straight up (same XY,
+     rising) moves away from the stock and is swept as a retract rapid: it starts where the cut
+     left the tool, beside its floor and walls. Every other rapid, a descent included, is swept
+     grown (D121, Q2 (b)): "`c` in every direction" is the policy's whole promise, so the oracle
+     does not narrow it for descents; linking keeps a setup's descents `c` clear instead. Vertical
+     descents keep their standoff too. Fixtures keep the same clearance (D121, Q1 (a)): the
+     fixture check runs with the tool grown by `c` and lowered by it, so a low rapid past a clamp
+     closer than `c` is `fixture_contact`; cutting moves and retract rapids keep their 0 mm rule.
+     The plane check (a rapid across the work below the clearance plane) does not apply. Keep-down
+     rapids on a rotary setup (the clearance cylinder) are `unsupported_axis_mode`. `c` is the
+     job's stated clearance, bounded below by the owner's `rapid_keep_down_min_mm` (§3): a
+     smaller one is `rapid_clearance` (the job asks for less than the owner allows), one not
+     finite and above 0 is `invalid_input` (`oracle/tests/keep_down.rs`).
    * **The clearance cylinder** (M6.6; architecture §12.1, D63, D64; `oracle/src/rotary.rs`,
      tests `oracle/tests/rotary.rs`). `Clearance::Cylinder { point, axis, radius = safe_r }` must
      be the line of the chain's one part-side rotary joint (an identity check of two copies of
@@ -815,7 +859,7 @@ pub trait HeightField: StockModel {
 
    | Severity | Effect | Findings |
    |---|---|---|
-   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: keep-down rapids, an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, or an arc for a controller that cuts arcs as line segments and a machine that states none, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
+   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, or an arc for a controller that cuts arcs as line segments and a machine that states none, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code), `part_not_held` (step 4b), `unburnt` (laser, §2b) |
    | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), `unselected_leftover` (leftover on faces the job does not ask to finish, step 4 "Target faces": its area and height), `coverage_by_face` (a rotary setup's coverage per face, step 4a), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
 
@@ -1222,7 +1266,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | `tol.rapid_contact` | **0** cells (stock reaching more than the height noise into the rapid's tool; any contact is an error) | Rapids must never touch stock. |
 | Fixture contact | **0 mm**: any overlap of the tool column with a `KeepOut` box below its top, decided exactly (no grid, no noise allowance) | A clamp hit is a crash. Tool data and fixtures are exact numbers, so no f32 noise arises. |
 | Height noise (`height_noise_mm`) | **0.0005 mm**: stock reaching at most this into a rapid is no contact, and a descent may stop this much short of the standoff | Half the post resolution: two programs closer than that cannot be told apart in the G-code, so they must not be judged apart. Far above the f32 rounding of stock heights (≈ 1e-5 mm at 100 mm), which would make a retract from a floor at −6.667 "touch" it. |
-| Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane; for a cylinder the tip at least `safe_r` above the rotary axis along the tool axis, at the lower end of a rapid that turns a rotary joint or comes over the part, §2 step 3, M6.6). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. A keep-down rapid policy is a later, opt-in mode (`rapid_policy = clearance(2.0 mm)`). |
+| Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane; for a cylinder the tip at least `safe_r` above the rotary axis along the tool axis, at the lower end of a rapid that turns a rotary joint or comes over the part, §2 step 3, M6.6). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. Under the keep-down rapid policy (M2h.15, §2 step 3) a rapid may travel lower, held to the job's stated clearance from the stock in every direction, which may not be below `rapid_keep_down_min_mm` (**1.0 mm**, the owner's decision in M2h.15: equal to `rapid_standoff`, it covers stock-top, tool-length and Z-repeatability error). |
 | Feed limits | exact (relative tolerance 1e-9 after unit conversion) | Hard machine limits. |
 | Ramp angle | exact, against the tool's `max_ramp_angle` | A tool data limit, like the feed limits. |
 | Engagement over target (`engagement_over_target_deg`) | **5°** above the operation's declared target (D71) | The M4 exit criterion's number. It has to hold the measurement's own excess (§2 step 3c): up to 1.3° for a 6 mm tool at 40 % stepover, up to 3.8° for a 2 mm tool. |

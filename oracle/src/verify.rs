@@ -46,7 +46,11 @@ use crate::solid::first_open_edge;
 use crate::thread::ThreadError;
 use crate::thread::ThreadSpec;
 use crate::thread_region::MillPath;
+use crate::thread_region::RegionBudget;
 use crate::thread_region::RegionLog;
+use crate::thread_region::RegionRect;
+use crate::thread_region::RegionStock;
+use crate::thread_region::RegionStop;
 use crate::tolerances::Tolerances;
 use crate::tridexel::TriDexel;
 use crate::turned::TurnedCache;
@@ -710,6 +714,53 @@ pub fn stock_snapshots_cancellable(
     at: &[SnapshotAt],
     cancel: &Cancel,
 ) -> Result<Vec<Option<Heightmap>>, Unsupported> {
+    Ok(
+        snapshot_pass(files, input, at, cancel, false, &mut RegionBudget::new())?
+            .into_iter()
+            .map(|s| s.0)
+            .collect(),
+    )
+}
+
+/// The thread region's stock after each point of `at` (simulation playback, M5.48): each
+/// exactly the region's stock ([`RegionStock`]) of a full run of [`prefix_files`]`(files,
+/// at[i])`, column for column and bit for bit, from the same pass as [`stock_snapshots`] and
+/// with its rules for a point whose cut-off text reads differently. `None` where that run has
+/// no region (no thread mill cut, or no stock model). Outside the region the stock is
+/// [`stock_snapshots`]' heightmap.
+///
+/// A snapshot holds the region's Z columns only, not a full 3-D stock: the region's X and Y
+/// rays judge it (oracle.md §2c item 2) but are not part of a snapshot.
+///
+/// Errors: a point names no file, or the snapshots (a column and each of its intervals an
+/// entry), or the tiles kept to make them, would hold more than [`MAX_SNAPSHOT_CELLS`] entries.
+pub fn region_snapshots(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    at: &[SnapshotAt],
+    cancel: &Cancel,
+) -> Result<Vec<Option<RegionStock>>, Unsupported> {
+    Ok(
+        snapshot_pass(files, input, at, cancel, true, &mut RegionBudget::new())?
+            .into_iter()
+            .map(|s| s.1)
+            .collect(),
+    )
+}
+
+/// One snapshot of [`snapshot_pass`]: the heightmap and, when asked, the region's stock.
+type Snap = (Option<Heightmap>, Option<RegionStock>);
+
+/// The pass of [`stock_snapshots`] and [`region_snapshots`]; the region's snapshots of the
+/// whole call, its fallback points included, share `budget`.
+fn snapshot_pass(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    at: &[SnapshotAt],
+    cancel: &Cancel,
+    region: bool,
+    budget: &mut RegionBudget,
+) -> Result<Vec<Snap>, Unsupported> {
     cancel.check().map_err(cancelled)?;
     let bad = |m: String| Unsupported {
         code: code::INVALID_INPUT,
@@ -722,7 +773,7 @@ pub fn stock_snapshots_cancellable(
             files.len()
         )));
     }
-    let mut out: Vec<Option<Heightmap>> = vec![None; at.len()];
+    let mut out: Vec<Snap> = vec![(None, None); at.len()];
     let Ok(tol) = Tolerances::owner() else {
         return Ok(out); // as verify_sequence_with_stock: no stock model
     };
@@ -731,7 +782,7 @@ pub fn stock_snapshots_cancellable(
     let Some(cells) = run.hm.as_ref().map(|h| h.grid.cells() as u64) else {
         return Ok(out);
     };
-    if cells.saturating_mul(at.len() as u64) > MAX_SNAPSHOT_CELLS {
+    if !region && cells.saturating_mul(at.len() as u64) > MAX_SNAPSHOT_CELLS {
         return Err(bad(format!(
             "{} snapshots of {cells} cells each are more than {MAX_SNAPSHOT_CELLS} cells",
             at.len()
@@ -777,9 +828,7 @@ pub fn stock_snapshots_cancellable(
         let mut d = 0usize;
         for (k, ev) in events.iter().enumerate() {
             while let Some(&(_, i)) = direct.get(d).filter(|(dk, _)| *dk == k) {
-                if let Some(o) = out.get_mut(i) {
-                    o.clone_from(&run.hm);
-                }
+                grab(&mut run, &mut out, i, (region, cancel), budget)?;
                 d += 1;
             }
             if last && d >= direct.len() {
@@ -789,9 +838,7 @@ pub fn stock_snapshots_cancellable(
             run.go().map_err(cancelled)?;
         }
         for &(_, i) in direct.get(d..).unwrap_or(&[]) {
-            if let Some(o) = out.get_mut(i) {
-                o.clone_from(&run.hm);
-            }
+            grab(&mut run, &mut out, i, (region, cancel), budget)?;
         }
     }
     // Points whose cut-off text reads differently: the cut-off sequence itself, read whole
@@ -802,12 +849,54 @@ pub fn stock_snapshots_cancellable(
             file: a.file,
             line: usize::MAX,
         };
-        let stock = stock_snapshots_cancellable(&prefix_files(files, a), input, &[end], cancel)?;
+        let stock = snapshot_pass(
+            &prefix_files(files, a),
+            input,
+            &[end],
+            cancel,
+            region,
+            budget,
+        )?;
+        let snap = stock.into_iter().next().unwrap_or((None, None));
         if let Some(o) = out.get_mut(i) {
-            *o = stock.into_iter().next().flatten();
+            *o = snap;
         }
     }
     Ok(out)
+}
+
+/// Takes the snapshot `i` of the pass from the run as it stands.
+fn grab(
+    run: &mut Run<'_>,
+    out: &mut [Snap],
+    i: usize,
+    (region, cancel): (bool, &Cancel),
+    budget: &mut RegionBudget,
+) -> Result<(), Unsupported> {
+    let r = if region {
+        run.region_stock(cancel, budget).map_err(region_stop)?
+    } else {
+        None
+    };
+    if let Some(o) = out.get_mut(i) {
+        // A region pass returns no heightmaps, so it keeps none.
+        if !region {
+            o.0.clone_from(&run.hm);
+        }
+        o.1 = r;
+    }
+    Ok(())
+}
+
+/// The error a region snapshot or playback call returns when it stops without a stock.
+pub(crate) fn region_stop(s: RegionStop) -> Unsupported {
+    match s {
+        RegionStop::Cancelled(c) => cancelled(c),
+        RegionStop::TooLarge(m) => Unsupported {
+            code: code::INVALID_INPUT,
+            message: m,
+        },
+    }
 }
 
 /// The error a cancelled snapshot or playback call returns.
@@ -930,6 +1019,8 @@ pub(crate) struct Run<'a> {
     missing_axes: BTreeSet<char>,
     inputs_ok: bool,
     clearance_z: Option<f64>,
+    /// The keep-down rapid policy's clearance (M2h.15); `None`: rapids retract.
+    keep_down: Option<f64>,
     /// The clearance cylinder of a rotary setup (M6.6), checked against the chain and the
     /// stock; `None` under a plane.
     cylinder: Option<Cylinder>,
@@ -958,7 +1049,8 @@ pub(crate) struct Run<'a> {
     /// The feed-move log for the engraving region's fine cells, when a tool is a cone cutter
     /// (oracle.md §3; [`crate::fine`]).
     fine: Option<FineLog>,
-    /// The thread region's log, when a tool is a thread mill (oracle.md §2c).
+    /// The thread region's log, when a tool is a thread mill (oracle.md §2c); a snapshot run
+    /// keeps it too, for the region's stock (M5.48).
     region: Option<RegionLog>,
     /// The part's threads (oracle.md §2c item 4), checked at the start of the run.
     threads: Vec<ThreadSpec>,
@@ -1090,16 +1182,50 @@ impl<'a> Run<'a> {
                 }
             },
         };
-        if let RapidPolicy::KeepDown { clearance } = e.rapid_policy {
-            col.push(
-                Finding::new(
-                    code::UNSUPPORTED,
-                    Severity::Block,
-                    "keep-down rapids are a later, opt-in mode; this oracle checks retract rapids only",
-                )
-                .value(clearance),
-            );
-        }
+        // Keep-down rapids (M2h.15): the stated clearance, at least the owner's minimum.
+        let keep_down = match e.rapid_policy {
+            RapidPolicy::Retract => None,
+            RapidPolicy::KeepDown { clearance: c } if !(fin(c) && c > 0.0) => {
+                bad(
+                    col,
+                    format!("the keep-down clearance {c} mm is not a finite value above 0"),
+                );
+                ok = false;
+                None
+            }
+            RapidPolicy::KeepDown { clearance: c } => {
+                // The keep-down rule is judged against a plane clearance only: under the
+                // clearance cylinder (M6.6) a rapid's height is the cylinder's, and no low rapid
+                // there is verified.
+                if matches!(e.clearance, Clearance::Cylinder { .. }) {
+                    col.push(
+                        Finding::new(
+                            code::UNSUPPORTED_AXIS_MODE,
+                            Severity::Block,
+                            "keep-down rapids on a rotary setup (the clearance cylinder) are not \
+                             verified yet",
+                        )
+                        .value(c),
+                    );
+                }
+                if c < tol.rapid_keep_down_min_mm {
+                    col.push(
+                        Finding::new(
+                            code::RAPID_CLEARANCE,
+                            Severity::Block,
+                            format!(
+                                "the keep-down rapids keep {c} mm from the stock, less than the \
+                                 {} mm the owner allows",
+                                tol.rapid_keep_down_min_mm
+                            ),
+                        )
+                        .value(c)
+                        .limit(tol.rapid_keep_down_min_mm),
+                    );
+                }
+                Some(c)
+            }
+        };
         let mut vertices = 0usize;
         for r in &e.ignore_regions {
             vertices = vertices.saturating_add(r.points().len());
@@ -1324,7 +1450,8 @@ impl<'a> Run<'a> {
                     .map(|sh| (n, sh))
             })
             .collect();
-        let region = (checks && hm.is_some() && !mills.is_empty()).then(|| {
+        // A snapshot run logs it too: the region's stock is a snapshot's (M5.48).
+        let region = (hm.is_some() && !mills.is_empty()).then(|| {
             RegionLog::new(
                 tol.cell_thread_mm,
                 tol.cell_cap,
@@ -1493,6 +1620,7 @@ impl<'a> Run<'a> {
             missing_axes: BTreeSet::new(),
             inputs_ok: ok,
             clearance_z,
+            keep_down,
             cylinder,
             rotating: false,
             move_ends: None,
@@ -1601,6 +1729,37 @@ impl<'a> Run<'a> {
     /// The stock model, if the run has one.
     pub(crate) fn stock(&self) -> Option<&Heightmap> {
         self.hm.as_ref()
+    }
+
+    /// The thread region's stock after the moves run so far ([`RegionLog::stock`]); `None`
+    /// when no thread mill has cut.
+    pub(crate) fn region_stock(
+        &mut self,
+        cancel: &Cancel,
+        budget: &mut RegionBudget,
+    ) -> Result<Option<RegionStock>, RegionStop> {
+        let input = self.input.clone();
+        match &mut self.region {
+            Some(r) => r.stock(&input.stock, cancel, budget),
+            None => Ok(None),
+        }
+    }
+
+    /// [`RegionLog::take_changed`] of the run's region.
+    pub(crate) fn take_region_changed(&mut self) -> Option<RegionRect> {
+        self.region.as_mut().and_then(RegionLog::take_changed)
+    }
+
+    /// The rectangle of the run's region tiles ([`RegionLog::rect`]).
+    pub(crate) fn region_rect(&self) -> Option<RegionRect> {
+        self.region.as_ref().and_then(RegionLog::rect)
+    }
+
+    /// [`RegionLog::mark_changed`] of the run's region, if it has one.
+    pub(crate) fn mark_region_changed(&mut self, r: RegionRect) {
+        if let Some(g) = self.region.as_mut() {
+            g.mark_changed(r);
+        }
     }
 
     /// Runs one file; returns its removed volume and move count.
@@ -3692,10 +3851,36 @@ impl<'a> Run<'a> {
                 return self.rapid_rotary(tool, s, out);
             }
         }
-        let column = column_of(tool, 0.0);
+        // A keep-down rapid (M2h.15) keeps its clearance from the stock in every direction: the
+        // cutter grown by it and lowered by it, the construction of the arc chords
+        // (`CutterShape::grown`), swept as any rapid. A rapid straight up moves away from the
+        // stock and is swept as a retract rapid: it starts where the cut left the tool.
+        let up = a.x == b.x && a.y == b.y && b.z > a.z;
+        let keep_down = self.keep_down.filter(|_| !up);
+        // Fixtures keep the same clearance (D121, Q1 (a)): a low rapid past a clamp is checked
+        // against the tool grown by `c` and lowered by it, not at 0 mm.
+        let c = keep_down.unwrap_or(0.0);
+        let column = column_of(tool, c);
+        let lower = Vec3::new(0.0, 0.0, c);
         for o in &self.obstacles {
-            if let Some(h) = o.rapid_contact(&column, a, b) {
-                out.push(fixture_finding(o, &h, "rapid"));
+            if let Some(h) = o.rapid_contact(&column, a - lower, b - lower) {
+                out.push(match keep_down {
+                    None => fixture_finding(o, &h, "rapid"),
+                    Some(c) => Finding::new(
+                        code::FIXTURE_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "keep-down rapid: the {} grown by its clearance {c} mm reaches {} mm below the top of fixture {} ({}), measured vertically",
+                            if h.shank { "shank" } else { "cutter" },
+                            h.depth,
+                            o.index,
+                            o.name
+                        ),
+                    )
+                    .point(h.at.x, h.at.y, h.at.z + c)
+                    .value(h.depth)
+                    .limit(0.0),
+                });
             }
         }
         if !self.checks {
@@ -3705,9 +3890,22 @@ impl<'a> Run<'a> {
             self.holder_table_rapid(tool, a, b, out);
         }
         let Some(hm) = &self.hm else { return false };
-        let rc = hm.rapid_contact(&tool.shape, s, self.tol.height_noise_mm);
+        let (shape, swept) = match keep_down {
+            Some(c) => {
+                let down = Vec3::new(0.0, 0.0, c);
+                (
+                    tool.shape.grown(c),
+                    PoseSegment {
+                        from: Pose::new(s.from.p - down, s.from.axis),
+                        to: Pose::new(s.to.p - down, s.to.axis),
+                    },
+                )
+            }
+            None => (tool.shape, *s),
+        };
+        let rc = hm.rapid_contact(&shape, &swept, self.tol.height_noise_mm);
         if let (Some(t), Ok(r)) = (&mut self.tri, &rc) {
-            t.rapid(&tool.shape, s, self.tol.height_noise_mm, r);
+            t.rapid(&shape, &swept, self.tol.height_noise_mm, r);
         }
         match rc {
             Err(u) => {
@@ -3716,8 +3914,9 @@ impl<'a> Run<'a> {
             }
             Ok(rc) if rc.cells > self.tol.rapid_contact_cells => {
                 let w = rc.worst.unwrap_or([s.to.p.x, s.to.p.y, 0.0]);
-                out.push(
-                    Finding::new(
+                let low = s.from.p.z.min(s.to.p.z);
+                let f = match keep_down {
+                    None => Finding::new(
                         code::RAPID_CONTACT,
                         Severity::Block,
                         format!(
@@ -3725,10 +3924,24 @@ impl<'a> Run<'a> {
                             rc.cells, w[2]
                         ),
                     )
-                    .point(w[0], w[1], s.from.p.z.min(s.to.p.z))
                     .value(w[2])
                     .limit(0.0),
-                );
+                    // The depth into the grown tool, measured vertically (the heightmap's
+                    // measure): the stock is within `c - depth` of the rapid's tool vertically,
+                    // and no farther than that in any direction.
+                    Some(c) => Finding::new(
+                        code::RAPID_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "keep-down rapid comes within {} mm of the stock, measured vertically, in {} cells (swept conservatively over the dog-leg box), less than its clearance {c} mm",
+                            (c - w[2]).max(0.0),
+                            rc.cells
+                        ),
+                    )
+                    .value((c - w[2]).max(0.0))
+                    .limit(c),
+                };
+                out.push(f.point(w[0], w[1], low));
             }
             Ok(_) => {}
         }
@@ -3753,7 +3966,9 @@ impl<'a> Run<'a> {
                     .limit(self.tol.rapid_standoff_mm),
                 );
             }
-        } else if let Some(cz) = self.clearance_z {
+        } else if let (Some(cz), None) = (self.clearance_z, self.keep_down) {
+            // Under keep-down rapids a rapid may travel below the plane: the sweep above holds
+            // it to its clearance from the stock instead.
             let (x0, x1, y0, y1) = self.work;
             let over = a.x.min(b.x) - r <= x1
                 && a.x.max(b.x) + r >= x0
@@ -4813,15 +5028,18 @@ impl<'a> Run<'a> {
     }
 }
 
-/// The tool as the fixture check sees it, grown by `grow` (mm).
 /// Grid rows the comparison hands to several cores between two runs of checkpoints.
 const ROWS_PER_HANDOVER: usize = 16;
 
+/// The tool as the fixture check sees it, grown by `grow` (mm), its tip to be lowered by `grow`
+/// by the caller: the column of `CutterShape::grown`, whose flute length follows the wider of
+/// flutes and shank, so the column holds the tool moved by up to `grow` with its shank too.
 fn column_of(tool: &ToolModel, grow: f64) -> ToolColumn {
+    let g = tool.shape.grown(grow);
     ToolColumn {
-        radius: tool.shape.radius() + grow,
-        flute_length: tool.shape.flute_length(),
-        shank_radius: tool.shape.shank_radius() + grow,
+        radius: g.radius(),
+        flute_length: g.flute_length(),
+        shank_radius: g.shank_radius(),
     }
 }
 

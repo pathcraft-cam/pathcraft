@@ -320,6 +320,9 @@ fn load_from_library_in_inches_sends_the_presets_values() {
     let mut s = Script::new(&mut f.h);
     s.click("Job");
     s.click(crate::prefs::PREFERENCES);
+    s.click(&crate::prefs::groups::group_label(
+        crate::prefs::groups::Group::Units,
+    ));
     s.choose(crate::prefs::UNITS, Units::Inch.text());
     s.click(crate::prefs::APPLY);
     f.click("Operation pocket");

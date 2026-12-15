@@ -225,17 +225,25 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
             s.click("Undo");
             s.click("Tool flat6.35");
         }
-        assert_eq!(s.shell().tool_link("flat6.35"), Some(Link::Changed));
-        s.click(RESET);
-        s.click("Undo");
-        s.click(UPDATE);
-        s.click(CANCEL_UPDATE);
-        s.click(UPDATE);
-        s.click(CONFIRM_UPDATE);
-        assert_eq!(s.shell().tool_link("flat6.35"), Some(Link::Linked));
+        let mine = || Link::From {
+            library: "My tools".to_owned(),
+        };
+        // The feeds saved to the library came into the job with the refresh that follows a
+        // library's change; that refresh was undone with the applies, so the copy differs
+        // from its library tool until the next refresh (M2i.7).
+        assert_eq!(
+            s.shell().tool_link("flat6.35"),
+            Some(Link::NotRefreshed {
+                library: "My tools".to_owned()
+            })
+        );
+        // A tool of the job's own saved to the library is from it afterwards; *Detach from
+        // library* makes it the job's alone again (M2i.7).
         s.click("Tool flat6");
         s.click("Save to library");
-        assert_eq!(s.shell().tool_link("flat6"), Some(Link::Linked));
+        assert_eq!(s.shell().tool_link("flat6"), Some(mine()));
+        s.click(DETACH);
+        assert_eq!(s.shell().tool_link("flat6"), Some(Link::NotInLibrary));
     }
     // Library files (M2d.7), in the window opened from the Job tab: the library exported;
     // imported with a tool removed (merged at once); with a tool's T number cleared or
@@ -833,7 +841,19 @@ const START_SCREEN: [StartScript; 10] = [
         s.click(crate::prefs::PREFERENCES);
         s.click(crate::prefs::CANCEL);
         s.click(crate::prefs::PREFERENCES);
+        // The Tool libraries group's *Add library* runs tools.check on the new library's file.
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::ToolLibraries,
+        ));
+        s.type_into(crate::prefs::groups::NEW_LIBRARY, "Bench");
+        s.click(crate::prefs::groups::ADD_LIBRARY);
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::Machines,
+        ));
         s.choose(crate::prefs::MACHINE, PREFS_MACHINE);
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::Files,
+        ));
         d.pick("/w");
         s.click(crate::prefs::CHOOSE_JOBS);
         s.click(crate::prefs::CLEAR_JOBS);
@@ -1103,9 +1123,12 @@ fn check_session<'a>(
             let cut_region = id == crate::actions::CUT_REGION;
             // A part's editor reads where its anchor is (M2g.15), changing nothing.
             let pose = id == crate::anchor::POSE;
+            // A job opened or a library changed refreshes the job's linked tools (M2i.7).
+            let refresh = id == crate::actions::REFRESH;
             assert!(
                 READS.contains(&id)
                     || named
+                    || refresh
                     || follow
                     || on_leave
                     || references

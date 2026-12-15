@@ -438,3 +438,90 @@ fn the_loaded_libraries_are_listed_read_and_synced_from() {
     .unwrap();
     assert_eq!(v["value"]["missing"], json!(["Shop"]));
 }
+
+/// M2i.9: `job.new`'s `libraries` become the job's `libraries`, names only (no tool comes in).
+/// Each name's form is checked (`invalid_value` at the param: empty, too long, twice, too
+/// many); a name that is not a library loaded here is refused when the front end loaded some,
+/// and taken when it loaded none (the desktop app, which checks its own). Never dropped.
+#[test]
+fn job_new_takes_the_libraries_the_job_uses() {
+    let new = |ctx: &mut Ctx, libraries: Value| {
+        invoke(
+            ctx,
+            "job.new",
+            json!({ "machine": "generic-grbl-300x300", "libraries": libraries, "discard": true }),
+        )
+    };
+    let at = |e: &crate::CommandError| match &e.location {
+        Some(crate::Location::Param { pointer }) => pointer.clone(),
+        other => format!("{other:?}"),
+    };
+    // No libraries loaded: the names are taken as they are.
+    let mut ctx = ctx_with(&[]);
+    new(&mut ctx, json!(["Shop", "Router bits"])).expect("job.new");
+    let job = invoke(&mut ctx, "job.get", json!({})).expect("job.get")["value"]["job"].clone();
+    assert_eq!(job["libraries"], json!(["Shop", "Router bits"]));
+    assert_eq!(job["tools"], json!([]));
+    // Without them: no `libraries`, the same tools.
+    new(&mut ctx, json!([])).expect("job.new");
+    let plain = invoke(&mut ctx, "job.get", json!({})).expect("job.get")["value"]["job"].clone();
+    assert!(plain.get("libraries").is_none(), "{plain}");
+    assert_eq!(plain["tools"], job["tools"]);
+    // Each form error.
+    let long = "x".repeat(pathcraft_job::MAX_NAME_CHARS + 1);
+    let many: Vec<String> = (0..=pathcraft_job::MAX_JOB_LIBRARIES)
+        .map(|i| format!("L{i}"))
+        .collect();
+    for (bad, pointer) in [
+        (json!(["Shop", ""]), "/libraries/1"),
+        (json!(["  "]), "/libraries/0"),
+        (json!([long]), "/libraries/0"),
+        (json!(["Shop", "Bench", "Shop"]), "/libraries/2"),
+        (json!(many), "/libraries"),
+    ] {
+        let e = new(&mut ctx, bad.clone()).expect_err("refused");
+        assert_eq!(e.code, code::INVALID_VALUE, "{bad}");
+        assert_eq!(at(&e), pointer, "{bad}");
+    }
+    // Libraries loaded here (CLI, MCP): one that is not among them is refused, by name.
+    let file = |name: &str| LibraryFile {
+        source: format!("tool-libraries/{name}.json"),
+        bytes: Ok(library(name, vec![]).to_string().into_bytes()),
+    };
+    ctx.tool_libraries = assemble(vec![file("Shop")]).libraries;
+    new(&mut ctx, json!(["Shop"])).expect("a loaded library");
+    let e = new(&mut ctx, json!(["Shop", "Lathe"])).expect_err("unknown");
+    assert_eq!(e.code, code::INVALID_VALUE);
+    assert!(e.message.contains("`Lathe`"), "{}", e.message);
+    assert_eq!(at(&e), "/libraries/1");
+    // The same name with no libraries loaded: taken.
+    ctx.tool_libraries.clear();
+    new(&mut ctx, json!(["Shop", "Lathe"])).expect("taken");
+    // A name the job's own rules refuse beyond its form (a control character): the job's
+    // `invalid_job`, at the param, not at a job pointer.
+    let e = new(&mut ctx, json!(["Sh\u{7}op"])).expect_err("refused");
+    assert_eq!(e.code, code::INVALID_JOB);
+    assert_eq!(at(&e), "/libraries/0");
+}
+
+/// The lead's N4 on #600: on the CLI's path, with libraries of tools loaded, a new job that
+/// uses them still has no tools: names only.
+#[test]
+fn job_new_with_loaded_libraries_brings_no_tools() {
+    let mut ctx = ctx_with_libraries();
+    let v = invoke(
+        &mut ctx,
+        "job.new",
+        json!({ "machine": "generic-grbl-300x300", "libraries": ["Shop", "Bench"] }),
+    )
+    .expect("job.new");
+    let job = invoke(&mut ctx, "job.get", json!({})).expect("job.get")["value"]["job"].clone();
+    assert_eq!(job["libraries"], json!(["Shop", "Bench"]), "{v}");
+    assert_eq!(job["tools"], json!([]));
+    // Shop has a tool: it stays in the library.
+    assert!(
+        ctx.tool_libraries
+            .iter()
+            .any(|l| l.name == "Shop" && !l.library.tools.is_empty())
+    );
+}
