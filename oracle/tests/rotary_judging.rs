@@ -167,7 +167,11 @@ fn a_gouge_at_a_turned_index_is_found_at_its_line() {
     // The rays find it too, in the final stock (no move to blame: line 0).
     let rays: Vec<_> = r
         .with_code(code::GOUGE)
-        .filter(|f| f.detail.as_deref() == Some("tri-dexel"))
+        .filter(|f| {
+            f.detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("tri-dexel"))
+        })
         .collect();
     assert_eq!(rays.len(), 1, "{:?}", blocks(&r));
     assert!(
@@ -177,7 +181,11 @@ fn a_gouge_at_a_turned_index_is_found_at_its_line() {
     );
     let g: Vec<_> = r
         .with_code(code::GOUGE)
-        .filter(|f| f.detail.as_deref() != Some("tri-dexel"))
+        .filter(|f| {
+            !f.detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("tri-dexel"))
+        })
         .collect();
     assert!(!g.is_empty(), "{:?}", blocks(&r));
     let first = g.iter().map(|f| f.line).min().expect("a line");
@@ -731,4 +739,42 @@ fn faces_on_a_table_setup_are_unsupported() {
         blocks(&r)
     );
     assert!(!r.pass);
+}
+
+/// A rapid descent past a workpiece clamp with the cutter wider than its shank (re-review of
+/// #604): a 10 mm cutter on a 6 mm shank, 10 mm flutes, comes down at X45 beside a clamp at
+/// x 49..51, z 14..17. The cutter passes 1 mm into it on the way down, above the lowest
+/// tip's flutes; at X43.99 (0.01 mm clear) it passes.
+#[test]
+fn a_descent_past_a_clamp_with_a_wide_cutter_is_blocked() {
+    let mut inp = bar();
+    let t = inp.tools.get_mut(&1).expect("tool 1");
+    t.cutter = pathcraft_tool::Cutter::Flat { d: 10.0 };
+    t.shank_d = 6.0;
+    t.flute_length = 10.0;
+    inp.fixtures.push(KeepOut {
+        name: "high clamp".into(),
+        min: v(49.0, -1.0, 14.0),
+        max: v(51.0, 1.0, 17.0),
+        frame: FixtureFrame::Workpiece,
+    });
+    let down = |x: &str| {
+        program(&[
+            format!("G0 X{x} Y0"),
+            "G0 Z2".to_owned(),
+            "G0 Z30".to_owned(),
+        ])
+    };
+    let l = down("45");
+    let r = verify(&text(&l), &inp);
+    assert!(!r.pass);
+    let f: Vec<_> = r.with_code(code::FIXTURE_CONTACT).collect();
+    assert!(!f.is_empty(), "{:?}", blocks(&r));
+    let clear = verify(&text(&down("43.99")), &inp);
+    assert_eq!(
+        clear.count(code::FIXTURE_CONTACT),
+        0,
+        "{:?}",
+        blocks(&clear)
+    );
 }

@@ -389,8 +389,11 @@ fn slab_section(body: &[Vec3], lo: f64, hi: f64) -> Vec<[f64; 2]> {
 /// A rapid's tool column against a convex body (review of #604, B1), in the frame where the
 /// tool axis is +Z, as the table's rapid sweep (§2 step 3, "Rapids"): the tool stands anywhere
 /// over the footprint of `footprint` (the corners of the box the rapid spans) with its tip at
-/// `zl`, the box's lowest height; the cutter is radius `r` from the tip up to `zl + fl`, the
-/// shank's column `rs` above it without end. The deepest the column reaches into the body
+/// `zl`, the box's lowest height; the column is radius `r` from the tip up to `zl + fl`, and
+/// `max(r, rs)` above it without end: over the box the tip stands anywhere from `zl` up, so
+/// the cutter's radius reaches above the lowest tip's flutes too, as in the table's
+/// `Obstacle::rapid_contact` (re-review of #604: a descent past a clamp, cutter wider than its
+/// shank). The deepest the column reaches into the body
 /// across its axis (its radius less the distance to the body's slice), `None` when it does not
 /// reach it (0 mm: touching is contact).
 pub fn column_over_polytope(
@@ -401,7 +404,7 @@ pub fn column_over_polytope(
 ) -> Option<f64> {
     let foot = hull2(footprint.iter().map(|p| [p.x, p.y]).collect());
     let mut best: Option<f64> = None;
-    for (lo, hi, radius) in [(zl, zl + fl, r), (zl + fl, f64::INFINITY, rs)] {
+    for (lo, hi, radius) in [(zl, zl + fl, r), (zl + fl, f64::INFINITY, r.max(rs))] {
         let slice = hull2(slab_section(body, lo, hi));
         let d = hull_distance(&foot, &slice);
         if d <= radius {
@@ -417,6 +420,25 @@ pub fn column_over_polytope(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A descent past a clamp with the cutter wider than its shank (re-review of #604): the
+    /// clamp stands above the lowest tip's flutes, and the cutter reaches it on the way down.
+    #[test]
+    fn the_cutter_reaches_above_the_lowest_flutes() {
+        let path = [Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 0.0, 30.0)];
+        let clamp = bx(Vec3::new(4.0, -1.0, 20.0), Vec3::new(6.0, 1.0, 25.0));
+        let d = column_over_polytope(&path, 5.0, (5.0, 10.0, 3.0), &clamp);
+        assert!(d.is_some_and(|d| (d - 1.0).abs() < 1e-12), "{d:?}");
+        // Just past the cutter: 5.001 mm away is clear, and the shank (3 mm) does not reach.
+        let clear = bx(Vec3::new(5.001, -1.0, 20.0), Vec3::new(6.0, 1.0, 25.0));
+        assert_eq!(
+            column_over_polytope(&path, 5.0, (5.0, 10.0, 3.0), &clear),
+            None
+        );
+        // A shank wider than the cutter keeps its own radius above the flutes.
+        let wide = column_over_polytope(&path, 5.0, (2.0, 10.0, 5.0), &clamp);
+        assert!(wide.is_some_and(|d| (d - 1.0).abs() < 1e-12), "{wide:?}");
+    }
 
     fn bx(min: Vec3, max: Vec3) -> Vec<Vec3> {
         (0..8)

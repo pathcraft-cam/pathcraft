@@ -3540,9 +3540,14 @@ impl<'a> Run<'a> {
                 .value(d)
                 .limit(self.tol.gouge_mm)
                 .detail(if j.gouge_bound {
-                    "tri-dexel, upper bound: the search ran out of evaluations"
+                    "tri-dexel, upper bound: the search ran out of evaluations".to_owned()
                 } else {
-                    "tri-dexel"
+                    // The search refines a value past the limit to a quarter of it: the true
+                    // depth is up to that much deeper (re-review of #604).
+                    format!(
+                        "tri-dexel, a lower bound: the true depth is at most {} mm deeper",
+                        self.tol.gouge_mm / 4.0
+                    )
                 }),
             );
         }
@@ -3572,7 +3577,7 @@ impl<'a> Run<'a> {
                         code::UNEXPECTED_LEFTOVER,
                         Severity::Warn,
                         format!(
-                            "unexpected leftover{on}: {} of {} stretches along the rays, up to {excess} mm above the target",
+                            "unexpected leftover{on}: {} stretches along the rays, up to {excess} mm above the target ({} surface samples)",
                             t.leftover, t.samples
                         ),
                     )
@@ -3584,7 +3589,11 @@ impl<'a> Run<'a> {
                             t.leftover
                         )
                     } else {
-                        format!("rays={}", t.leftover)
+                        format!(
+                            "rays={}, a lower bound: the true excess is at most {} mm larger",
+                            t.leftover,
+                            lim.slack / 4.0
+                        )
                     }),
                 );
             }
