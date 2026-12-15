@@ -97,7 +97,9 @@ behind it.
   "Rapid policy"; a rotary setup adds a `G0` that keeps the whole tool on or beyond the
   clearance surface in any axis order, and the index rotation, D64, architecture §12.1), so a
   controller that moves axes independently during G0 ([oracle.md](oracle.md) §2) cannot dog-leg
-  into stock or fixtures. A file assumes nothing
+  into stock or fixtures. A setup that uses `retract: minimum` (architecture §3, D121) may also
+  move in XY below safe Z, still along one axis per `G0`, linking keeping each such rapid's
+  dog-leg box clear of the material and fixtures. A file assumes nothing
   about where the machine stands in XY when it starts: after its retract along Z, its first
   motion is a `G0` with both X and Y at that height, before any descent or cut. The post checks
   every `G0` as it writes it, and one that breaks this rule is an error, never a line
