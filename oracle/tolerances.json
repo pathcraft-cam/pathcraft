@@ -12,6 +12,7 @@
   "scallop_max_default_mm": 0.01,
   "rapid_contact_cells": 0,
   "rapid_standoff_mm": 1.0,
+  "rapid_keep_down_min_mm": 1.0,
   "height_noise_mm": 0.0005,
   "feed_relative": 1e-9,
   "ramp_angle_deg": 0.0,

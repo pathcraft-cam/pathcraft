@@ -36,6 +36,10 @@ pub struct Job {
     /// share their ids. Default: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lasers: Vec<LaserEntry>,
+    /// The names of the tool libraries the job uses (D119), in the user's order; a tool's
+    /// `library` names one of them. Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub libraries: Vec<String>,
     pub parts: Vec<Part>,
     pub setups: Vec<Setup>,
 }
@@ -69,6 +73,16 @@ pub struct ToolEntry {
     /// Feeds and speeds per material. Default: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presets: Vec<FeedPreset>,
+    /// The name of the tool library the tool came from (D119), if any. It need not be among
+    /// the job's `libraries`: the library may be missing on this computer, and the job plans
+    /// from its own copy either way. Default: none, the job's own tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
+    /// The id of the library tool it is linked to, given only where it differs from the job
+    /// tool's `id` (a copy renamed because the job had another tool of that id). Needs
+    /// `library`. Default: none, the same id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<String>,
 }
 
 /// A laser head of the job: the laser's data under the id operations name it by.
@@ -83,7 +97,10 @@ pub struct LaserEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeedPreset {
-    pub material: Material,
+    /// The stock material these feeds are for. Default: none, the tool's default preset (M2h.1),
+    /// for a material no other preset of the tool names; a tool has at most one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Material>,
     pub rpm: f64,
     /// mm/min.
     pub cut: f64,
@@ -113,8 +130,16 @@ pub(crate) fn is_false(b: &bool) -> bool {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Material {
     Aluminium,
-    Plastic { kind: String },
-    Wood { kind: String },
+    /// A plastic; `kind` names which (PMMA, POM). Default: none, any plastic (M2h.1).
+    Plastic {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
+    /// A wood; `kind` names which (oak, MDF). Default: none, any wood (M2h.1).
+    Wood {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
     Pcb,
     Other(String),
 }
@@ -694,6 +719,15 @@ impl OpKind {
             self,
             OpKind::Dropcutter(_) | OpKind::Waterline(_) | OpKind::Zlevel(_)
         )
+    }
+
+    /// Whether the operation takes a `faces` selection of its 3D part (`geometry.select`,
+    /// architecture §3 "Face selections"): the waterline, which then finishes only where the
+    /// cutter touches the selected faces. Every other kind refuses `faces` as `unsupported`.
+    /// This is what the job accepts; a strategy that does not read the faces yet refuses them
+    /// itself, located at the selection.
+    pub fn reads_faces(&self) -> bool {
+        matches!(self, OpKind::Waterline(_))
     }
 
     /// The 3D part the operation's curves are projected onto (`engrave.onto`, M5.14;
@@ -1393,6 +1427,30 @@ pub struct Waterline {
     /// beside a raster with `{"max_deg": 45}` for the shallow rest. Default: everywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slope: Option<Slope>,
+    /// The order the loops are cut in (M2h.14): `level`, every loop of a level before the next
+    /// level down; `region`, each stack of loops nested level to level down to its bottom before
+    /// the next stack. Default: `level` (left out of the file).
+    #[serde(default, skip_serializing_if = "WaterlineOrder::is_level")]
+    pub order: WaterlineOrder,
+}
+
+/// The order of a waterline's loops (M2h.14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WaterlineOrder {
+    /// Level by level, top first; each level's loops nearest first.
+    #[default]
+    Level,
+    /// Stack by stack: the loops nested from one level to the next form a stack, cut down to its
+    /// bottom before the next stack, nearest first.
+    Region,
+}
+
+impl WaterlineOrder {
+    /// The default, which the file leaves out.
+    pub fn is_level(&self) -> bool {
+        *self == WaterlineOrder::Level
+    }
 }
 
 impl Default for Waterline {
@@ -1401,6 +1459,7 @@ impl Default for Waterline {
             direction: CutDirection::default(),
             flat_levels: true,
             slope: None,
+            order: WaterlineOrder::default(),
         }
     }
 }
@@ -1493,6 +1552,14 @@ pub struct GeometrySel {
     /// Default: `all`.
     #[serde(default)]
     pub select: Selection,
+    /// With a `faces` selection, the part file its indices count in: the lower-case hex
+    /// SHA-256 of the file when the faces were chosen (`parts[].source.sha256` then). Required
+    /// with `faces` and unset otherwise. A face is known by its index (or a mesh's by one of
+    /// its triangles) alone, which says nothing once the file is another one: when this
+    /// differs from the part's `sha256`, the selection is refused (`selection_stale`) until
+    /// the faces are chosen again, never counted in the new file. Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faces_sha256: Option<String>,
     /// How closed curves that cross, overlap or touch are read where the operation reads
     /// regions (D97). Default: `refuse`.
     #[serde(default, skip_serializing_if = "Overlaps::is_refuse")]
@@ -1574,6 +1641,13 @@ impl Overlaps {
 pub enum Selection {
     #[default]
     All,
+    /// Faces of a 3D part (architecture §3 "Face selections"). For a STEP part the entries are
+    /// face indices, from 0: its B-rep faces, its solids in the order of the file's entity names
+    /// and each solid's faces in the order of its shell. For an STL or 3MF part the entries are
+    /// triangle indices, from 0 in the file's order: each names the planar face that holds that
+    /// triangle (any triangle of it, each face once; the facets of curved surfaces are none).
+    /// With it, `geometry.faces_sha256` names the file the entries count in. Only an operation that
+    /// reads faces takes it ([`OpKind::reads_faces`]).
     Faces(Vec<u32>),
     Edges(Vec<u32>),
     /// Curves of a 2D part by index: every curve of the file (closed and open) in the order it

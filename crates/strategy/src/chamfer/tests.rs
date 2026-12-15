@@ -92,6 +92,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         cancel: Default::default(),
         fixtures: Vec::new(),
         feed_cap: None,
+        faces: None,
     }
 }
 
@@ -718,14 +719,17 @@ fn only_a_chamfer_mill_or_a_v_bit_bevels() {
 #[test]
 fn other_tool_axes_are_unsupported_axis_modes() {
     let c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
+    // An indexed context is in its operation frame (M6.11): planned as +Z.
+    let mut indexed = c.clone();
+    indexed.tool_axis = ToolAxis::Indexed {
+        joints: [("A".to_owned(), 90.0)].into(),
+    };
+    assert_eq!(
+        plan(&kind(chamfer(1.0, 0.5)), &indexed).unwrap().toolpath,
+        plan(&kind(chamfer(1.0, 0.5)), &c).unwrap().toolpath
+    );
     for (axis, field) in [
         (ToolAxis::Fixed([1.0, 0.0, 0.0]), "fixed"),
-        (
-            ToolAxis::Indexed {
-                joints: [("a".to_owned(), 90.0)].into(),
-            },
-            "indexed",
-        ),
         (ToolAxis::Wrapped { joint: "a".into() }, "wrapped"),
         (
             ToolAxis::Simultaneous {

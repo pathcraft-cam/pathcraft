@@ -1014,6 +1014,88 @@ fn a_variant_the_editor_does_not_offer_is_kept() {
     assert_eq!(f.build(&fields), Some(json!({ "select": "all" })));
 }
 
+/// M2h.11: a value kept with a variant (the file an operation's faces count in) is never
+/// shown, is written beside the value while its variant is chosen, goes when another variant
+/// is chosen, and is reset with the variant's field, so it never describes another list than
+/// the one it came with.
+#[test]
+fn a_kept_value_goes_with_its_variant() {
+    let fields = vec![Field::new(
+        "Selection",
+        "/geometry/select",
+        Kind::Variant {
+            absent: Absent::First,
+            variants: vec![
+                Variant::unit("all"),
+                Variant::with(
+                    "faces",
+                    vec![
+                        Field::new(
+                            "Faces",
+                            "",
+                            Kind::IntList {
+                                first: 1,
+                                one: "face",
+                                many: "faces",
+                            },
+                        ),
+                        Field::new(
+                            "",
+                            "#file",
+                            Kind::Kept {
+                                at: "/geometry/faces_sha256",
+                            },
+                        ),
+                    ],
+                ),
+            ],
+        },
+    )];
+    let v = json!({ "geometry": { "select": { "faces": [0, 4] }, "faces_sha256": "aa" } });
+    let mut f = Form::load(&fields, &v);
+    assert_eq!(f.values["/geometry/select/faces"], "1, 5");
+    assert_eq!(f.values["/geometry/select/faces#file"], "aa");
+    assert_eq!(f.build(&fields), Some(v.clone()));
+    assert!(!f.changed());
+    // Faces chosen again, in another file: both are written.
+    f.values.insert("/geometry/select/faces".into(), "2".into());
+    f.values
+        .insert("/geometry/select/faces#file".into(), "bb".into());
+    assert_eq!(
+        f.build(&fields),
+        Some(json!({ "geometry": { "select": { "faces": [1] }, "faces_sha256": "bb" } }))
+    );
+    // The Selection's reset brings the list back with its own file, not the new one.
+    f.reset_field(&fields[0], "/geometry/select");
+    assert_eq!(f.build(&fields), Some(v.clone()));
+    // All of the part: the file goes with the faces.
+    f.values.insert("/geometry/select#".into(), "all".into());
+    assert_eq!(
+        f.build(&fields),
+        Some(json!({ "geometry": { "select": "all" } }))
+    );
+    // From all, faces without a file are written without one (the job then asks for it).
+    let mut f = Form::load(&fields, &json!({ "geometry": {} }));
+    assert_eq!(f.values["/geometry/select/faces#file"], "");
+    f.values.insert("/geometry/select#".into(), "faces".into());
+    f.values.insert("/geometry/select/faces".into(), "3".into());
+    assert_eq!(
+        f.build(&fields),
+        Some(json!({ "geometry": { "select": { "faces": [2] } } }))
+    );
+    // A variant the editor does not offer keeps its file as the job has it.
+    let other = vec![Field::new(
+        "Selection",
+        "/geometry/select",
+        Kind::Variant {
+            absent: Absent::First,
+            variants: vec![Variant::unit("all")],
+        },
+    )];
+    let mut f = Form::load(&other, &v);
+    assert_eq!(f.build(&other), Some(v));
+}
+
 #[test]
 fn hostile_numbers_are_errors_not_panics() {
     let fields = vec![
@@ -1204,6 +1286,8 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     }
     advanced(&mut h, "Direction");
     choose(&mut h, "Direction", "Conventional");
+    // M2h.14: each region down to its bottom first.
+    choose(&mut h, "Order", "Region by region");
     type_into(&mut h, "Step down (mm)", "1");
     click(&mut h, "Slope limit");
     type_into(&mut h, "Least slope (deg)", "45");
@@ -1230,7 +1314,7 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     assert_eq!(
         ops[2]["kind"],
         json!({ "waterline": { "direction": "conventional", "flat_levels": true,
-                               "slope": { "min_deg": 45.0 } } })
+                               "slope": { "min_deg": 45.0 }, "order": "region" } })
     );
     assert_eq!(ops[2]["heights"]["step_down"], json!(1.0));
     assert_eq!(

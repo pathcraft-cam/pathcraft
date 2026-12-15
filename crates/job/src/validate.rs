@@ -20,6 +20,30 @@ pub const MAX_TEXT_CHARS: usize = 4_096;
 /// The largest cap height and letter spacing of an engraved text (mm).
 pub const MAX_TEXT_MM: f64 = 1_000.0;
 
+/// The most characters of a library's name, a tool's group and a job's library reference
+/// (D119).
+pub const MAX_NAME_CHARS: usize = 128;
+/// The most tool libraries a job lists (D119).
+pub const MAX_JOB_LIBRARIES: usize = 64;
+
+/// A library's name or a tool's group (`what`) that is blank, starts or ends with white space,
+/// is longer than [`MAX_NAME_CHARS`] or holds a control character (a name is one line of a
+/// list). Names are compared as they are written: `Shop` and `shop` are two names.
+pub(crate) fn name_problem(at: String, name: &str, what: &str) -> Option<DataError> {
+    let chars = name.chars().count();
+    let msg = if name.trim().is_empty() {
+        format!("an empty {what}; leave the field out instead")
+    } else if name.trim() != name {
+        format!("a {what} does not start or end with a space")
+    } else if chars > MAX_NAME_CHARS {
+        format!("{chars} characters; a {what} has at most {MAX_NAME_CHARS}")
+    } else {
+        let c = name.chars().find(|c| c.is_control())?;
+        format!("the control character {c:?}: a {what} is one line")
+    };
+    Some(DataError::at(code::INVALID_VALUE, at, msg))
+}
+
 struct Errors(Vec<DataError>);
 
 impl Errors {
@@ -75,6 +99,10 @@ impl Errors {
 }
 
 /// Whether two turns in degrees are the same up to full turns (within 1e-9°).
+/// The largest index angle (degrees, either sign): a thousand turns, far beyond any program and
+/// well inside the kinematics' own bound.
+pub const MAX_INDEX_DEG: f64 = 360_000.0;
+
 fn same_turn(a: f64, b: f64) -> bool {
     let d = (a - b).rem_euclid(360.0);
     d <= 1e-9 || 360.0 - d <= 1e-9
@@ -103,8 +131,23 @@ pub(crate) fn tool_problems(at: &str, tool: &Tool, presets: &[FeedPreset]) -> Ve
     if tool.number == 0 {
         e.invalid(ptr(&tool_at, "number"), "T numbers start at 1");
     }
+    // The tool's default preset, the one without a material (M2h.1): at most one.
+    let mut default_at: Option<usize> = None;
     for (j, p) in presets.iter().enumerate() {
         let pa = ptr(&ptr(at, "presets"), j);
+        if p.material.is_none() {
+            match default_at {
+                Some(first) => e.push(
+                    code::INVALID_VALUE,
+                    ptr(&pa, "material"),
+                    format!(
+                        "preset {first} is already the tool's default (a preset without a \
+                         material); a tool has at most one, so give this one a material"
+                    ),
+                ),
+                None => default_at = Some(j),
+            }
+        }
         for (f, v) in [
             ("rpm", p.rpm),
             ("cut", p.cut),
@@ -168,12 +211,54 @@ impl Job {
             }
         };
 
+        if self.libraries.len() > MAX_JOB_LIBRARIES {
+            e.push(
+                code::TOO_LARGE,
+                "/libraries".into(),
+                format!(
+                    "{} libraries; a job uses at most {MAX_JOB_LIBRARIES}",
+                    self.libraries.len()
+                ),
+            );
+        } else {
+            let mut names = BTreeSet::new();
+            for (i, name) in self.libraries.iter().enumerate() {
+                let at = ptr("/libraries", i);
+                if let Some(p) = name_problem(at.clone(), name, "library name") {
+                    e.0.push(p);
+                } else if !names.insert(name.as_str()) {
+                    e.push(
+                        code::DUPLICATE_ID,
+                        at,
+                        format!("the library `{name}` is listed twice"),
+                    );
+                }
+            }
+        }
+
         let mut tool_ids = BTreeSet::new();
         let mut numbers = BTreeSet::new();
         for (i, t) in self.tools.iter().enumerate() {
             let at = ptr("/tools", i);
             e.id(ptr(&at, "id"), &t.id, &mut tool_ids, "tool");
             e.0.extend(tool_problems(&at, &t.tool, &t.presets));
+            // A library the job does not list is allowed: it may be missing here (D119).
+            if let Some(name) = &t.library {
+                e.0.extend(name_problem(ptr(&at, "library"), name, "library name"));
+            }
+            if let Some(id) = &t.library_id {
+                let id_at = ptr(&at, "library_id");
+                if let Err(m) = check_id(id) {
+                    e.invalid(id_at, m);
+                } else if t.library.is_none() {
+                    e.invalid(id_at, "a library tool id needs the `library` it is in");
+                } else if *id == t.id {
+                    e.invalid(
+                        id_at,
+                        "the library tool's id is the tool's own; leave the field out instead",
+                    );
+                }
+            }
             let tool_at = ptr(&at, "tool");
             if t.tool.number != 0 && !numbers.insert(t.tool.number) {
                 e.push(
@@ -236,6 +321,7 @@ impl Job {
                 let oa = ptr(&ptr(&at, "operations"), j);
                 e.id(ptr(&oa, "id"), &op.id, &mut op_ids, "operation");
                 self.check_operation(&mut e, &oa, op, machine);
+                self.check_indexed(&mut e, &oa, s, op, machine);
                 self.isolation_top(&mut e, &oa, s, op);
             }
             self.check_setup_heads(&mut e, &at, s);
@@ -1026,6 +1112,96 @@ impl Job {
         }
     }
 
+    /// An indexed tool axis (architecture §12.1, M6.11): the operation is cut at one angle of
+    /// the setup's rotary joint, the part turned under a +Z tool. It needs rotary workholding
+    /// on a machine with one rotary axis, and names that joint, and only it, at a finite angle
+    /// inside its range. A table setup, or a machine with more rotary axes, is
+    /// `unsupported_axis_mode` (rule 7): never planned as +Z.
+    fn check_indexed(
+        &self,
+        e: &mut Errors,
+        at: &str,
+        s: &Setup,
+        op: &Operation,
+        machine: Option<&Machine>,
+    ) {
+        let ToolAxis::Indexed { joints } = &op.tool_axis else {
+            return;
+        };
+        let ia = ptr(&ptr(at, "tool_axis"), "indexed");
+        let Workholding::Rotary { joint, .. } = &s.workholding else {
+            e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ia,
+                "an indexed tool axis turns the part on the setup's rotary axis: it needs rotary \
+                 workholding (`workholding.rotary`); a table setup machines with +Z only",
+            );
+            return;
+        };
+        let ja = ptr(&ia, "joints");
+        if joints.is_empty() {
+            e.invalid(ja, format!("names no joint; give the angle of `{joint}`"));
+            return;
+        }
+        for name in joints.keys().filter(|n| *n != joint) {
+            e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ptr(&ja, name),
+                format!(
+                    "only the setup's rotary joint `{joint}` is indexed in this build: `{name}` \
+                     is not it"
+                ),
+            );
+        }
+        let Some(&deg) = joints.get(joint) else {
+            e.invalid(
+                ja,
+                format!("gives no angle for the setup's rotary joint `{joint}`"),
+            );
+            return;
+        };
+        let at_joint = ptr(&ja, joint);
+        if !(deg.is_finite() && deg.abs() <= MAX_INDEX_DEG) {
+            e.invalid(
+                at_joint,
+                format!("{deg} is not a finite angle within ±{MAX_INDEX_DEG}°"),
+            );
+            return;
+        }
+        // The machine's absence, or a joint that is not its rotary axis, is reported where the
+        // setup names it (`check_rotary`).
+        let Some(m) = machine else {
+            return;
+        };
+        let rotary = m
+            .axes
+            .iter()
+            .filter(|a| matches!(a, crate::machine::Axis::Rotary { .. }))
+            .count();
+        if rotary > 1 {
+            e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ia,
+                format!(
+                    "the machine has {rotary} rotary axes; indexed work is planned on a machine \
+                     with one rotary axis in this build"
+                ),
+            );
+            return;
+        }
+        if let Some(crate::machine::Axis::Rotary {
+            range: crate::machine::RotaryRange::Limited { min, max },
+            ..
+        }) = m.axis(joint)
+            && !(*min..=*max).contains(&deg)
+        {
+            e.invalid(
+                at_joint,
+                format!("{deg}° is outside the range of `{joint}`, {min}° to {max}°"),
+            );
+        }
+    }
+
     fn check_operation(&self, e: &mut Errors, at: &str, op: &Operation, machine: Option<&Machine>) {
         if self.tool_ref(&op.tool).is_none() {
             e.push(
@@ -1090,11 +1266,8 @@ impl Job {
                     );
                 }
             }
-            ToolAxis::Indexed { .. } => e.push(
-                code::UNSUPPORTED_AXIS_MODE,
-                ptr(&axis, "indexed"),
-                "indexed tool axes are not implemented yet (roadmap M6)",
-            ),
+            // Checked with the setup it turns (`check_indexed`).
+            ToolAxis::Indexed { .. } => {}
             ToolAxis::Wrapped { .. } => e.push(
                 code::UNSUPPORTED_AXIS_MODE,
                 ptr(&axis, "wrapped"),
@@ -1602,8 +1775,22 @@ impl Job {
                     ),
                 );
             }
-            if op.geometry.select != Selection::All {
-                e.push(
+            match &op.geometry.select {
+                Selection::All => {}
+                Selection::Faces(faces) if op.kind.reads_faces() => {
+                    check_faces(e, &geo, faces, op.geometry.faces_sha256.as_deref(), part);
+                }
+                _ if op.kind.reads_faces() => e.push(
+                    code::UNSUPPORTED,
+                    ptr(&geo, "select"),
+                    format!(
+                        "{} machines the whole part (`all`) or faces of it (`faces`); a 3D \
+                         part has no curves or regions, and selecting edges is not \
+                         implemented yet",
+                        op.kind.name()
+                    ),
+                ),
+                _ => e.push(
                     code::UNSUPPORTED,
                     ptr(&geo, "select"),
                     format!(
@@ -1611,13 +1798,22 @@ impl Job {
                          implemented yet, only `all` applies",
                         op.kind.name()
                     ),
-                );
+                ),
             }
         } else if op.geometry.select != Selection::All {
             e.push(
                 code::UNSUPPORTED,
                 ptr(&geo, "select"),
                 "facing works on the whole stock; only `all` applies",
+            );
+        }
+
+        // The check value belongs to a `faces` selection; beside anything else it says nothing.
+        if op.geometry.faces_sha256.is_some() && !matches!(op.geometry.select, Selection::Faces(_))
+        {
+            e.invalid(
+                ptr(&geo, "faces_sha256"),
+                "only a `faces` selection has it; remove it",
             );
         }
 
@@ -1903,5 +2099,68 @@ mod rotary_setup {
                 }
             }
         }
+    }
+}
+
+/// Most faces one selection names: the STEP import reads no solid with more.
+pub const MAX_SELECTED_FACES: usize = 200_000;
+
+/// A `faces` selection of an operation that reads faces (architecture §3 "Face selections"):
+/// it names at least one face, none twice and at most [`MAX_SELECTED_FACES`], and its
+/// `faces_sha256` is the part's file as the job records it. Whether the part has the faces is
+/// the import's to say (the engine checks the indices against the part's faces).
+fn check_faces(
+    e: &mut Errors,
+    geo: &str,
+    faces: &[u32],
+    sha256: Option<&str>,
+    part: Option<&Part>,
+) {
+    let at = ptr(&ptr(geo, "select"), "faces");
+    if faces.is_empty() {
+        e.invalid(at.clone(), "names no face; `all` takes the whole part");
+    } else if faces.len() > MAX_SELECTED_FACES {
+        e.push(
+            code::TOO_LARGE,
+            at.clone(),
+            format!("{} faces, more than {MAX_SELECTED_FACES}", faces.len()),
+        );
+    } else {
+        let mut sorted = faces.to_vec();
+        sorted.sort_unstable();
+        if let Some(w) = sorted.windows(2).find(|w| w.first() == w.get(1)) {
+            let twice = w.first().copied().unwrap_or_default();
+            e.invalid(at.clone(), format!("face {twice} is named twice"));
+        }
+    }
+    let sha_at = ptr(geo, "faces_sha256");
+    let Some(sha256) = sha256 else {
+        e.invalid(
+            sha_at,
+            "required with a `faces` selection: the sha256 of the part file the faces were \
+             chosen in (the part's `source.sha256` then), so that a changed file is noticed",
+        );
+        return;
+    };
+    let hex = sha256.len() == 64
+        && sha256
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !hex {
+        e.invalid(sha_at, "must be 64 lower-case hex digits");
+    } else if let Some(p) = part
+        && p.source.sha256 != sha256
+    {
+        e.push(
+            code::SELECTION_STALE,
+            at,
+            format!(
+                "these faces were chosen in another file than part `{}` reads now (the \
+                 selection's file has sha256 {sha256}, the part's {}); a face is known by its \
+                 index in its file, so choose the faces again in the part as it is, or select \
+                 `all`",
+                p.id, p.source.sha256
+            ),
+        );
     }
 }

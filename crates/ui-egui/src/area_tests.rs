@@ -1,7 +1,8 @@
 //! M2f.6 (D62): every button stands in its home area. After every step of a walkthrough that
 //! visits each kind of node, a button of a placed action ([`crate::actions::home`]) is found in
 //! its home only: a row's bin and eye and the run order in the job tree, the ribbon's tools in
-//! the ribbon, calculating, simulating and exporting the program in the program bar (M2g.10);
+//! the ribbon, calculating, simulating and exporting the program in the program bar (M2g.10),
+//! the colour key's switches in the 3D view (M2i.2);
 //! the status bar holds no button; the ribbon holds no state (its texts besides its
 //! buttons are its groups' names, `ribbon_tests::the_ribbon_holds_no_notes`). A context menu's
 //! entries are actions with a home button (`context_menu_tests`), so no action lives in a menu
@@ -38,6 +39,7 @@ fn areas(h: &Harness<'_, Shell>, step: &str) -> Result<(), String> {
             Area::Ribbon => r.ribbon.contains(at),
             Area::Tree => r.left.contains(at),
             Area::ProgramBar => r.program_bar.contains(at),
+            Area::View => r.view.contains(at),
         };
         if !inside {
             wrong.push(format!("{label}: outside its home {home:?} at {at:?}"));
@@ -155,11 +157,8 @@ fn the_placed_actions_have_their_homes() {
         "Add pocket",
         "Import part…",
         crate::tool_library::OPEN,
-        // The Place group (M2g.14): the picker's cells and its two buttons.
-        crate::placement::CENTRE_ON_TOP,
-        crate::placement::ORIGIN,
-        crate::placement::BACK_RIGHT,
-        crate::placement::MIDDLE,
+        // The Arrange group's *Align* (M2h.9); *Align with stock* is the part inspector's own.
+        crate::align::ALIGN,
     ] {
         assert_eq!(home(label), Some(Area::Ribbon), "{label}");
     }
@@ -172,8 +171,18 @@ fn the_placed_actions_have_their_homes() {
     ] {
         assert_eq!(home(label), Some(Area::ProgramBar), "{label}");
     }
+    // The colour key (M2i.2): the switch of the move classes stands in the 3D view.
+    for label in [
+        "Hide moves Rapid",
+        "Show moves Cut",
+        crate::view3d::KEY_FOLD,
+        crate::view3d::KEY_UNFOLD,
+    ] {
+        assert_eq!(home(label), Some(Area::View), "{label}");
+    }
     for label in [
         "Apply operation",
+        crate::align::ALIGN_WITH_STOCK,
         crate::editors::SHOW_REPORT,
         crate::view3d::FIT_ALL,
     ] {

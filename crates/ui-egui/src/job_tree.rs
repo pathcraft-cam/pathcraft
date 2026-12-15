@@ -170,12 +170,12 @@
 //! is no node of the tree, since a library gets long; it is browsed where a tool is chosen (an
 //! operation's Tool choice, M2b.18) and managed in its own window ([`crate::tool_library`]:
 //! the Job tab's *Tool library…* and the new tool editor's
-//! *From your tool library…*). A job keeps its own copy of every tool (D58), so a tool's row
-//! shows how that copy stands to the library, as a status with an icon drawn in code
-//! ([`crate::tool_library::Link`]): **linked** (a chain: the library has a tool with its id and
-//! the same values, the T number aside, since a library tool's number is optional), **changed**
-//! (the chain with a dot: the same id, other values; the tool's inspector updates the library
-//! tool or resets the job's from it) or **not in the library** (the chain broken). The word is
+//! *From your tool library…*). A job keeps its own copy of every tool (D119), so a tool's row
+//! shows how that copy stands to the libraries, as a status with an icon drawn in code
+//! ([`crate::tool_library::Link`]): **from <library>** (a chain), **not refreshed** (the chain
+//! with a dot: the library tool has other values than the copy), **library <name> missing**
+//! and **not in <library> any more** (the chain broken: the copy is edited as the job's own)
+//! or **not in a library**. The words are
 //! the row's accessibility text and its tooltip says what it means.
 //!
 //! Each row's accessibility label names its node ("Setup top", "Operation pocket",
@@ -1230,11 +1230,11 @@ impl Shell {
                 let value = tool["tool"]["name"].as_str().unwrap_or_default();
                 let mut r =
                     Row::new(1, Selection::Tool(id.to_owned()), Icon::Tool, name).value(value);
-                let link = crate::tool_library::link_status(&self.library.tools, tool);
+                let link = crate::tool_library::link_status(&self.libraries, tool);
                 r.status = Some(Status {
                     icon: link.icon(),
                     color: link.color(),
-                    text: link.text().to_owned(),
+                    text: link.text(),
                 });
                 r.tooltip = Some(link.meaning(id));
                 rows.push(r);

@@ -18,6 +18,13 @@
         "$ref": "#/$defs/LaserEntry"
       }
     },
+    "libraries": {
+      "description": "The names of the tool libraries the job uses (D119), in the user's order; a tool's\n`library` names one of them. Default: none.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "machine": {
       "$ref": "#/$defs/MachineSel"
     },
@@ -960,7 +967,15 @@
           "type": "boolean"
         },
         "material": {
-          "$ref": "#/$defs/Material"
+          "description": "The stock material these feeds are for. Default: none, the tool's default preset (M2h.1),\nfor a material no other preset of the tool names; a tool has at most one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Material"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "plunge": {
           "description": "mm/min.",
@@ -984,7 +999,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "material",
         "rpm",
         "cut",
         "plunge",
@@ -1105,6 +1119,13 @@
     "GeometrySel": {
       "type": "object",
       "properties": {
+        "faces_sha256": {
+          "description": "With a `faces` selection, the part file its indices count in: the lower-case hex\nSHA-256 of the file when the faces were chosen (`parts[].source.sha256` then). Required\nwith `faces` and unset otherwise. A face is known by its index (or a mesh's by one of\nits triangles) alone, which says nothing once the file is another one: when this\ndiffers from the part's `sha256`, the selection is refused (`selection_stale`) until\nthe faces are chosen again, never counted in the new file. Default: none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "overlaps": {
           "description": "How closed curves that cross, overlap or touch are read where the operation reads\nregions (D97). Default: `refuse`.",
           "$ref": "#/$defs/Overlaps"
@@ -1771,19 +1792,20 @@
           ]
         },
         {
+          "description": "A plastic; `kind` names which (PMMA, POM). Default: none, any plastic (M2h.1).",
           "type": "object",
           "properties": {
             "plastic": {
               "type": "object",
               "properties": {
                 "kind": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "kind"
-              ]
+              "additionalProperties": false
             }
           },
           "additionalProperties": false,
@@ -1792,19 +1814,20 @@
           ]
         },
         {
+          "description": "A wood; `kind` names which (oak, MDF). Default: none, any wood (M2h.1).",
           "type": "object",
           "properties": {
             "wood": {
               "type": "object",
               "properties": {
                 "kind": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "kind"
-              ]
+              "additionalProperties": false
             }
           },
           "additionalProperties": false,
@@ -2444,6 +2467,7 @@
           ]
         },
         {
+          "description": "Faces of a 3D part (architecture §3 \"Face selections\"). For a STEP part the entries are\nface indices, from 0: its B-rep faces, its solids in the order of the file's entity names\nand each solid's faces in the order of its shell. For an STL or 3MF part the entries are\ntriangle indices, from 0 in the file's order: each names the planar face that holds that\ntriangle (any triangle of it, each face once; the facets of curved surfaces are none).\nWith it, `geometry.faces_sha256` names the file the entries count in. Only an operation that\nreads faces takes it ([`OpKind::reads_faces`]).",
           "type": "object",
           "properties": {
             "faces": {
@@ -3228,6 +3252,20 @@
         "id": {
           "type": "string"
         },
+        "library": {
+          "description": "The name of the tool library the tool came from (D119), if any. It need not be among\nthe job's `libraries`: the library may be missing on this computer, and the job plans\nfrom its own copy either way. Default: none, the job's own tool.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "library_id": {
+          "description": "The id of the library tool it is linked to, given only where it differs from the job\ntool's `id` (a copy renamed because the job had another tool of that id). Needs\n`library`. Default: none, the same id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "presets": {
           "description": "Feeds and speeds per material. Default: none.",
           "type": "array",
@@ -3293,6 +3331,10 @@
           "type": "boolean",
           "default": true
         },
+        "order": {
+          "description": "The order the loops are cut in (M2h.14): `level`, every loop of a level before the next\nlevel down; `region`, each stack of loops nested level to level down to its bottom before\nthe next stack. Default: `level` (left out of the file).",
+          "$ref": "#/$defs/WaterlineOrder"
+        },
         "slope": {
           "description": "Cut only where the part's slope lies in this range (D53), for example `{\"min_deg\": 45}`\nbeside a raster with `{\"max_deg\": 45}` for the shallow rest. Default: everywhere.",
           "anyOf": [
@@ -3306,6 +3348,21 @@
         }
       },
       "additionalProperties": false
+    },
+    "WaterlineOrder": {
+      "description": "The order of a waterline's loops (M2h.14).",
+      "oneOf": [
+        {
+          "description": "Level by level, top first; each level's loops nearest first.",
+          "type": "string",
+          "const": "level"
+        },
+        {
+          "description": "Stack by stack: the loops nested from one level to the next form a stack, cut down to its\nbottom before the next stack, nearest first.",
+          "type": "string",
+          "const": "region"
+        }
+      ]
     },
     "Wcs": {
       "description": "The workpiece frame (all rotary joints at 0).",

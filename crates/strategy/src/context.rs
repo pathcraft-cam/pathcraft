@@ -1,11 +1,20 @@
-//! What a strategy needs from a job, resolved into the setup's workpiece frame.
+//! What a strategy needs from a job, resolved into the setup's workpiece frame, or for an
+//! indexed operation (architecture §12.1, M6.11) into its operation frame: the workpiece frame
+//! moved by the part's motion at the operation's angle (`kin::part_motion`), where the tool axis
+//! is +Z. There the stock is its bounding box (which holds at least the real material, so a plan
+//! may cut air and never meets material it does not expect), the fixtures and the part's top
+//! are turned with it, and `safe_z` is the clearance cylinder's tangent height above the axis.
+//! Every strategy then plans as for +Z.
 
 use crate::StrategyError;
 use crate::code;
 use crate::material::InProcess;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Cancel;
+use pathcraft_geom::ClearanceSurface;
+use pathcraft_geom::Iso3;
 use pathcraft_geom::Polyline;
+use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
 use pathcraft_job::Clearance;
 use pathcraft_job::Face;
@@ -13,12 +22,15 @@ use pathcraft_job::FixtureFrame;
 use pathcraft_job::FixtureShape;
 use pathcraft_job::Heights;
 use pathcraft_job::Job;
+use pathcraft_job::Machine;
 use pathcraft_job::ROT_IDENTITY;
 use pathcraft_job::Selection;
 use pathcraft_job::Side;
 use pathcraft_job::StockShape;
 use pathcraft_job::ToolAxis;
 use pathcraft_job::WcsOrigin;
+use pathcraft_job::Workholding;
+use pathcraft_job::rotary::StockSolid;
 use pathcraft_mesh::Mesh;
 use pathcraft_tool::Tool;
 use std::sync::Arc;
@@ -81,14 +93,37 @@ pub struct Context {
     /// and for an operation that does not read it (`reads_feed_cap`); set by the caller after
     /// `from_job`, like `planar`.
     pub feed_cap: Option<f64>,
+    /// For a `faces` selection (M2h.12): the selection entry each triangle of `solid` belongs
+    /// to, one per triangle in the mesh's order (`None`: not of a selected face); an entry is a
+    /// STEP part's face index, or for a mesh the triangle that names its planar face. The
+    /// engine reads the faces from the part's file; `None` where no faces are selected or the
+    /// caller has none (a strategy that cuts by faces then refuses, never cutting the whole
+    /// part). Set by the caller after `from_job`, like `planar`.
+    pub faces: Option<Arc<[Option<u32>]>>,
 }
 
 impl Context {
-    /// Resolves operation `op` of setup `setup`. `part_bbox` gives each part's bounding box in
-    /// the job frame (after import, unit conversion and the part transform). The job must have
-    /// passed `Job::validate`; checks repeated here keep a bad call from producing a toolpath.
+    /// Resolves operation `op` of setup `setup` without the machine: [`Self::from_job_on`]
+    /// with none, so a rotary setup (its clearance cylinder and the operation frame need the
+    /// machine's chain) is `unsupported_axis_mode`.
     pub fn from_job(
         job: &Job,
+        setup: usize,
+        op: usize,
+        part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
+    ) -> Result<Context, StrategyError> {
+        Self::from_job_on(job, None, setup, op, part_bbox)
+    }
+
+    /// Resolves operation `op` of setup `setup` on `machine` (the job's), in the operation's
+    /// frame ([`operation_motion`]; the workpiece frame for a fixed axis). `part_bbox` gives
+    /// each part's bounding box in the job frame (after import, unit conversion and the part
+    /// transform). The job must have passed `Job::validate`; checks repeated here keep a bad
+    /// call from producing a toolpath. In an operation frame the part's top is that of its
+    /// bounding box turned there, an upper bound.
+    pub fn from_job_on(
+        job: &Job,
+        machine: Option<&Machine>,
         setup: usize,
         op: usize,
         part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
@@ -153,13 +188,12 @@ impl Context {
             .tool
             .clone();
         let SetupFrame {
-            stock,
+            stock: _,
             wcs_origin: origin,
         } = setup_frame(job, setup, part_bbox)?;
-        let to_wp = |b: Aabb3| Aabb3 {
-            min: b.min - origin,
-            max: b.max - origin,
-        };
+        let motion = operation_motion(job, machine, setup, op)?;
+        let stock = stock_in_frame(job, setup, part_bbox, origin, &motion)?;
+        let to_wp = |b: Aabb3| turned_box(b.min - origin, b.max - origin, &motion);
         let bbox = |part: &str, at: String| {
             part_bbox(part).ok_or_else(|| {
                 StrategyError::new(
@@ -177,7 +211,8 @@ impl Context {
             None => None,
         };
 
-        let (fixtures, safe_z) = setup_clearance(s, &setup_pointer, stock, origin)?;
+        let (fixtures, safe_z) =
+            clearance_in_frame(job, machine, setup, stock, origin, &motion, part_bbox)?;
 
         Ok(Context {
             op_pointer,
@@ -200,6 +235,7 @@ impl Context {
             keep_down: o.linking.retract == pathcraft_job::Retract::KeepDown,
             material: None,
             feed_cap: None,
+            faces: None,
             cancel: Cancel::never(),
             fixtures,
         })
@@ -213,8 +249,8 @@ impl Context {
     }
 }
 
-/// A setup's fixtures as boxes in the workpiece frame and its clearance height `safe_z`
-/// (architecture §3), checked to lie at least 1 mm above the stock and the fixtures. `stock` is
+/// A setup's workpiece-frame fixtures as boxes in the workpiece frame and its clearance height
+/// `safe_z` (architecture §3), checked to lie at least 1 mm above the stock and those fixtures. `stock` is
 /// in the workpiece frame and `origin` is the WCS origin in the job frame ([`setup_frame`]).
 pub fn setup_clearance(
     s: &pathcraft_job::Setup,
@@ -224,14 +260,12 @@ pub fn setup_clearance(
 ) -> Result<(Vec<Aabb3>, f64), StrategyError> {
     let mut top = stock.max.z;
     let mut fixtures = Vec::with_capacity(s.fixtures.len());
-    for (i, f) in s.fixtures.iter().enumerate() {
-        let at = format!("{setup_pointer}/fixtures/{i}");
+    for f in &s.fixtures {
+        // A machine-frame fixture is placed through the WCS origin in machine coordinates, which
+        // only the machine gives: linking keeps the rapids out of it (`pathcraft_linking`'s
+        // keep-outs, placed by the engine) and the oracle judges every move against it.
         if f.frame == FixtureFrame::Machine {
-            return Err(StrategyError::new(
-                code::UNSUPPORTED,
-                format!("{at}/frame"),
-                "fixtures in the machine frame are not implemented yet",
-            ));
+            continue;
         }
         match f.shape {
             FixtureShape::Box { min, max } => {
@@ -256,7 +290,8 @@ pub fn setup_clearance(
             return Err(StrategyError::new(
                 code::UNSUPPORTED_AXIS_MODE,
                 format!("{setup_pointer}/clearance/cylinder"),
-                "a cylindrical clearance surface needs rotary work",
+                "a cylindrical clearance surface is resolved with the machine's rotary axis \
+                 (`setup_context_on`, `Context::from_job_on`)",
             ));
         }
     };
@@ -289,23 +324,35 @@ pub struct SetupContext {
     pub fixtures: Vec<Aabb3>,
 }
 
-/// Resolves setup `setup` ([`setup_frame`], then the fixtures and the clearance height);
-/// `part_bbox` as for [`Context::from_job`].
+/// Resolves setup `setup` without the machine: [`setup_context_on`] with none.
 pub fn setup_context(
     job: &Job,
     setup: usize,
     part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
 ) -> Result<SetupContext, StrategyError> {
+    setup_context_on(job, None, setup, part_bbox)
+}
+
+/// Resolves setup `setup` on `machine` ([`setup_frame`], then the fixtures and the clearance
+/// height); `part_bbox` as for [`Context::from_job`]. A rotary setup is resolved at the angle 0
+/// of its joint, where its program starts (`safe_z` the clearance cylinder's tangent height).
+pub fn setup_context_on(
+    job: &Job,
+    machine: Option<&Machine>,
+    setup: usize,
+    part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
+) -> Result<SetupContext, StrategyError> {
     let setup_pointer = format!("/setups/{setup}");
-    let s = job.setups.get(setup).ok_or_else(|| {
-        StrategyError::new(
-            code::INVALID_VALUE,
-            "/setups",
-            format!("the job has no setup {setup}"),
-        )
-    })?;
     let frame = setup_frame(job, setup, part_bbox)?;
-    let (fixtures, safe_z) = setup_clearance(s, &setup_pointer, frame.stock, frame.wcs_origin)?;
+    let (fixtures, safe_z) = clearance_in_frame(
+        job,
+        machine,
+        setup,
+        frame.stock,
+        frame.wcs_origin,
+        &Iso3::IDENTITY,
+        part_bbox,
+    )?;
     Ok(SetupContext {
         setup_pointer,
         stock: frame.stock,
@@ -368,14 +415,6 @@ pub fn setup_frame(
         })
     };
 
-    // A rotary setup validates (crates/job, architecture §12.1); planning it comes with M6.
-    if let pathcraft_job::Workholding::Rotary { .. } = s.workholding {
-        return Err(StrategyError::new(
-            code::UNSUPPORTED_AXIS_MODE,
-            format!("{setup_pointer}/workholding/rotary"),
-            "planning a rotary setup is not implemented yet (roadmap M6)",
-        ));
-    }
     let shape_at = format!("{setup_pointer}/stock/shape");
     let stock = match &s.stock.shape {
         StockShape::Box { min, max } => Aabb3 {
@@ -388,6 +427,23 @@ pub fn setup_frame(
             Aabb3 {
                 min: b.min - o,
                 max: b.max + o,
+            }
+        }
+        // Round stock on the rotary axis (D117): its bounding box here, its round section where
+        // the material is read (`material`). On the table it needs rotary work.
+        StockShape::Cylinder { .. } if matches!(s.workholding, Workholding::Rotary { .. }) => {
+            let (lo, hi) = StockSolid::of(&s.stock.shape)
+                .map(|c| c.bbox())
+                .ok_or_else(|| {
+                    StrategyError::new(
+                        code::INVALID_VALUE,
+                        format!("{shape_at}/cylinder"),
+                        "no stock",
+                    )
+                })?;
+            Aabb3 {
+                min: v(lo),
+                max: v(hi),
             }
         }
         StockShape::Cylinder { .. } => {
@@ -441,6 +497,245 @@ pub fn setup_frame(
         },
         wcs_origin: origin,
     })
+}
+
+/// The rigid motion from the workpiece frame of setup `setup` into the operation frame of its
+/// operation `op` (architecture §12.1): the identity for a fixed tool axis (a fixed axis other
+/// than +Z, a wrapped or simultaneous one, is refused by the strategy, `fixed_axis`); for an
+/// indexed one, the part's motion `kin::part_motion` at the operation's angle of the setup's
+/// rotary joint, on the setup's chain (`Machine::setup_chain`: the joint turns about the WCS
+/// origin, D63). An indexed axis on a table setup, without the machine, or on a chain without
+/// exactly that one part-side rotary joint is `unsupported_axis_mode`, never +Z (rule 7).
+pub fn operation_motion(
+    job: &Job,
+    machine: Option<&Machine>,
+    setup: usize,
+    op: usize,
+) -> Result<Iso3, StrategyError> {
+    let s = job.setups.get(setup).ok_or_else(|| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            "/setups",
+            format!("the job has no setup {setup}"),
+        )
+    })?;
+    let o = s.operations.get(op).ok_or_else(|| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            format!("/setups/{setup}/operations"),
+            format!("setup {} has no operation {op}", s.id),
+        )
+    })?;
+    let ToolAxis::Indexed { joints } = &o.tool_axis else {
+        return Ok(Iso3::IDENTITY);
+    };
+    let at = format!("/setups/{setup}/operations/{op}/tool_axis/indexed");
+    let axis_mode = |msg: String| StrategyError::new(code::UNSUPPORTED_AXIS_MODE, at.clone(), msg);
+    let Workholding::Rotary { joint, .. } = &s.workholding else {
+        return Err(axis_mode(
+            "an indexed tool axis needs rotary workholding; a table setup machines with +Z only"
+                .to_owned(),
+        ));
+    };
+    let Some(machine) = machine else {
+        return Err(axis_mode(
+            "an indexed operation is resolved on the machine's kinematic chain, and none is given"
+                .to_owned(),
+        ));
+    };
+    let chain = machine
+        .setup_chain(&s.workholding, None)
+        .map_err(|e| axis_mode(format!("the setup's kinematic chain: {}", e.message)))?;
+    let r = chain
+        .single_part_rotary()
+        .filter(|&i| chain.joints().get(i).is_some_and(|j| &j.name == joint))
+        .ok_or_else(|| {
+            axis_mode(format!(
+                "the machine's chain has no single part-side rotary joint `{joint}` to index"
+            ))
+        })?;
+    let deg = match (joints.len(), joints.get(joint)) {
+        (1, Some(&d)) => d,
+        _ => {
+            return Err(axis_mode(format!(
+                "an indexed operation gives the angle of `{joint}`, and only it"
+            )));
+        }
+    };
+    let mut q = vec![0.0; chain.joints().len()];
+    if let Some(slot) = q.get_mut(r) {
+        *slot = deg.to_radians();
+    }
+    pathcraft_kin::part_motion(&chain, &pathcraft_kin::Joints(q)).map_err(|e| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{at}/joints/{joint}"),
+            format!("the operation frame at {deg}°: {e:?}"),
+        )
+    })
+}
+
+/// The round stock of setup `setup` (D117) in the frame `motion` turns its workpiece frame
+/// into (`origin` the WCS origin in the job frame), for the in-process material's round section
+/// (`InProcess::with_round`); `None` for any other stock.
+pub fn round_stock(
+    job: &Job,
+    setup: usize,
+    origin: Vec3,
+    motion: &Iso3,
+) -> Option<crate::material::Round> {
+    let StockShape::Cylinder {
+        axis,
+        center,
+        radius,
+        length,
+    } = job.setups.get(setup)?.stock.shape
+    else {
+        return None;
+    };
+    Some(crate::material::Round {
+        center: motion.point(v(center) - origin),
+        axis: UnitVec3::new(motion.vector(v(axis)))?,
+        radius,
+        length,
+    })
+}
+
+/// The bounding box of the box `min`..`max` turned by `motion`.
+fn turned_box(min: Vec3, max: Vec3, motion: &Iso3) -> Aabb3 {
+    if *motion == Iso3::IDENTITY {
+        return Aabb3 { min, max };
+    }
+    let corners = (0..8).map(|i| {
+        motion.point(Vec3::new(
+            if i & 1 == 0 { min.x } else { max.x },
+            if i & 2 == 0 { min.y } else { max.y },
+            if i & 4 == 0 { min.z } else { max.z },
+        ))
+    });
+    let mut lo = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut hi = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for c in corners {
+        lo = lo.min(c);
+        hi = hi.max(c);
+    }
+    Aabb3 { min: lo, max: hi }
+}
+
+/// The stock's bounding box in the frame `motion` turns the workpiece frame into: a box's
+/// corners turned, a cylinder's own bounding box about its turned axis (exact, not that of its
+/// box).
+fn stock_in_frame(
+    job: &Job,
+    setup: usize,
+    part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
+    origin: Vec3,
+    motion: &Iso3,
+) -> Result<Aabb3, StrategyError> {
+    let frame = setup_frame(job, setup, part_bbox)?;
+    let shape = job.setups.get(setup).map(|s| &s.stock.shape);
+    if let Some(StockShape::Cylinder {
+        axis,
+        center,
+        radius,
+        length,
+    }) = shape
+        && *motion != Iso3::IDENTITY
+    {
+        let a = motion.vector(v(*axis));
+        let c = motion.point(v(*center) - origin);
+        let (lo, hi) = StockSolid::Cylinder {
+            axis: [a.x, a.y, a.z],
+            center: [c.x, c.y, c.z],
+            radius: *radius,
+            length: *length,
+        }
+        .bbox();
+        return Ok(Aabb3 {
+            min: v(lo),
+            max: v(hi),
+        });
+    }
+    Ok(turned_box(frame.stock.min, frame.stock.max, motion))
+}
+
+/// The fixtures (boxes in the frame) and `safe_z` of setup `setup` in the frame `motion` turns
+/// its workpiece frame into; `stock` is already in that frame. A plane clearance is
+/// [`setup_clearance`]'s (a table setup, whose motion is the identity). A clearance cylinder
+/// (D64, its radii's defaults filled in by `Job::cylinder_radii`) is the plane of its tangent
+/// height across the +Z tool axis there, `safe_r` above the axis (architecture §12.1).
+fn clearance_in_frame(
+    job: &Job,
+    machine: Option<&Machine>,
+    setup: usize,
+    stock: Aabb3,
+    origin: Vec3,
+    motion: &Iso3,
+    part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
+) -> Result<(Vec<Aabb3>, f64), StrategyError> {
+    let setup_pointer = format!("/setups/{setup}");
+    let s = job.setups.get(setup).ok_or_else(|| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            "/setups",
+            format!("the job has no setup {setup}"),
+        )
+    })?;
+    let Clearance::Cylinder { .. } = s.clearance else {
+        return setup_clearance(s, &setup_pointer, stock, origin);
+    };
+    let at = format!("{setup_pointer}/clearance/cylinder");
+    let axis_mode = |msg: String| StrategyError::new(code::UNSUPPORTED_AXIS_MODE, at.clone(), msg);
+    let Some(machine) = machine else {
+        return Err(axis_mode(
+            "a cylindrical clearance surface is resolved on the machine's rotary axis, and no \
+             machine is given"
+                .to_owned(),
+        ));
+    };
+    let job_stock = match StockSolid::of(&s.stock.shape) {
+        Some(st) => st,
+        None => {
+            // A stock from a part's box: its box in the job frame.
+            let f = setup_frame(job, setup, part_bbox)?;
+            let (lo, hi) = (f.stock.min + origin, f.stock.max + origin);
+            StockSolid::Box {
+                min: [lo.x, lo.y, lo.z],
+                max: [hi.x, hi.y, hi.z],
+            }
+        }
+    };
+    let radii = job
+        .cylinder_radii(setup, machine, &job_stock)
+        .ok_or_else(|| {
+            axis_mode("a clearance cylinder needs rotary workholding on a rotary axis".to_owned())
+        })?
+        .map_err(|e| StrategyError::new(code::INVALID_VALUE, at.clone(), e.message))?;
+    let (dir, _) = pathcraft_job::rotary::setup_axis(s, machine).ok_or_else(|| {
+        axis_mode("the setup's joint is no rotary axis of the machine".to_owned())
+    })?;
+    let axis = UnitVec3::new(motion.vector(v(dir)))
+        .ok_or_else(|| axis_mode("the rotary axis has no direction".to_owned()))?;
+    // The axis runs through the WCS origin (D63), the workpiece frame's origin.
+    let surface = ClearanceSurface::cylinder(motion.point(Vec3::ZERO), axis, radii.safe_r)
+        .map_err(|e| StrategyError::new(code::INVALID_VALUE, at.clone(), format!("{e:?}")))?;
+    let safe_z = surface.tangent_height(UnitVec3::Z).map_err(|e| {
+        axis_mode(format!(
+            "the clearance cylinder across the tool axis: {e:?}"
+        ))
+    })?;
+    let mut fixtures = Vec::with_capacity(s.fixtures.len());
+    for f in &s.fixtures {
+        // A machine-frame fixture does not turn with the part; linking keeps the rapids out of it
+        // in each operation frame (as in `setup_clearance`).
+        if f.frame == FixtureFrame::Machine {
+            continue;
+        }
+        let FixtureShape::Box { min, max } = f.shape;
+        let (a, b) = (v(min), v(max));
+        fixtures.push(turned_box(a.min(b) - origin, a.max(b) - origin, motion));
+    }
+    Ok((fixtures, safe_z))
 }
 
 fn v(a: [f64; 3]) -> Vec3 {

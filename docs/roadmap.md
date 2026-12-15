@@ -53,11 +53,13 @@ progress is the owner's time (oracle packages, reviews, decisions, hardware chec
 Work packages have IDs `Mn.k`. IDs are stable: a dropped package keeps its number unused, new
 packages get the next free k, and a milestone inserted between two others takes the earlier
 one's number and a letter (M2b). A milestone gets its package table when the one before it is
-under way. A package is done when its pull request is merged; the pull request that finishes a
-milestone's last package fills the **Done** column with `✓ #n (N h)` (D38) and updates
-ROADMAP.md. When every open package of a milestone waits on the owner, agents may start the next
-one (D41). **Blocked by** lists the open owner questions (`Dn`) that must be answered before the
-milestone starts; an agent never starts a milestone whose line is not empty.
+under way. A package is done when its pull request is merged; the pull request of a milestone's
+first package sets its state in ROADMAP.md to `under way` (`cargo xtask docs` counts a pull
+request's own package as done), and the pull request that finishes a milestone's last package
+fills the **Done** column with `✓ #n (N h)` (D38) and updates ROADMAP.md. When every open
+package of a milestone waits on the owner, agents may start the next one (D41). **Blocked by**
+lists the open owner questions (`Dn`) that must be answered before the milestone starts; an
+agent never starts a milestone whose line is not empty.
 
 Coverage means the share of target cells within tolerance of the target surface (part +
 allowance, or the achievable surface), as the oracle computes it ([oracle.md](oracle.md)).
@@ -438,11 +440,10 @@ Exit criteria:
 - [ ] On `17-hemisphere-r25` no raster finishing line retracts between two pieces closer than the keep-down budget, and no waterline level retracts to the next; a test counts the retracts.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2g.
 
-## M2h — UI review 5 (≈ 94 h)
+## M2h — UI review 5 (≈ 82 h)
 
-Blocked by: — (packages: M2h.4 and M2h.5 wait for D117; M2h.5, M2h.13 and M2h.15 for the
-oracle-only session the owner assigns and for its tolerance values; M2h.12 and M2h.16 come after
-them)
+Blocked by: — (packages: M2h.13 and M2h.15 wait for the oracle-only session the owner assigns
+and for its tolerance values; M2h.12 and M2h.16 come after them)
 
 Goal: the owner's review of 2026-12-11, taken before the open M5 packages.
 
@@ -456,7 +457,8 @@ Goal: the owner's review of 2026-12-11, taken before the open M5 packages.
   Z), placed against the part like the box; the format keeps its axis vector (rule 7). *Part
   plus margins* leaves the shape chooser: the size form fills its X, Y and Z from the part's
   box plus one margin (*Fit to part*). A job file with `from_part` still loads and shows (the
-  owner, 2026-12-11).
+  owner, 2026-12-11). Round stock is machined with M6's rotary work, not in 3-axis: a cylinder
+  stays refused for planning until then (the owner, 2026-12-11, D117).
 - **Lay flat.** Every planar face of the part and every facet of its convex hull is offered,
   hull facets that bridge curved faces included, a curved face never. The stable facets stay
   marked as recommended; an unstable one is offered with the reason, never hidden (the owner,
@@ -477,9 +479,7 @@ Goal: the owner's review of 2026-12-11, taken before the open M5 packages.
 | M2h.1 | Shared change: a plastic's and a wood's `kind` optional (`Material`, additive, D27; an absent kind reads as none), and a feed preset without a material, the tool's default (`FeedPreset.material` optional, additive); the schema, the round trip of every old file, `Job::validate` and the tool library format follow | 3 | |
 | M2h.2 | Material kind optional in the app: the stock's and the preset's *Wood kind* and *Plastic kind* fields are optional. A preset is found for the stock's material by an exact match first, else a preset of the same class without a kind, else one of the same class with any kind, with an info naming the preset taken; never one of another class. One function serves the new operation's editor (`editors::tool_defaults`) and the tool library's feeds (`library_feeds`), with tests of each step of the order (after M2h.1) | 4 | |
 | M2h.3 | Feeds from the tool: when no preset matches the stock's material, a new operation's feeds and steps are filled in from the tool's default preset (M2h.1), its source named as now ("from flat6's default"); still no value is made up, and a tool with neither leaves the fields empty with the note it has now. The tool library editor adds, changes and removes a tool's default (after M2h.1) | 5 | |
-| M2h.4 | Shared change: a cylinder stock for 3-axis work. A cylinder whose axis is ±X, ±Y or ±Z is accepted (`Job::validate`); any other axis stays `unsupported_axis_mode` until M6 (rule 7). The strategies' stock (`strategy::context`, the in-process material) and the engine's stock views take it: its box for the plans, the round section where the material is read; `sim.stock` and `sim.render_png` show it (proposed, open: D117) | 6 | |
-| M2h.5 | Oracle (oracle-only session, D33; assigned by the owner): the heightmap's initial stock from a cylinder with its axis along X, Y or Z (each column's top and bottom from the circle), in place of today's `unsupported` (`oracle/src/heightmap.rs`), with analytic tests and an injected fault; the values are the owner's (proposed, open: D117) | 6 | |
-| M2h.6 | The cylinder in the setup form: diameter, length and an axis chosen from X, Y and Z, placed against the part like the box (its centre over the part's, its length along the axis), written as the format's axis vector, centre, radius and length; a cylinder with another axis is shown as it is and refused with the reason. Until M2h.4 and M2h.5 land, a cylinder entered here is refused for planning with today's reason | 4 | |
+| M2h.6 | The cylinder in the setup form: diameter, length and an axis chosen from X, Y and Z, placed against the part like the box (its centre over the part's, its length along the axis), written as the format's axis vector, centre, radius and length; a cylinder with another axis is shown as it is and refused with the reason. A cylinder entered here is refused for planning with today's reason: round stock needs M6's rotary work (D117) | 4 | |
 | M2h.7 | *Fit to part*: *Part plus margins* leaves the stock shape chooser; the size form gets *Fit to part* with one margin, which fills X, Y and Z from the part's box plus the margin on every side. A setup whose file has `from_part` still loads, shows its shape as now and keeps it until the user changes it | 3 | |
 | M2h.8 | Lay flat, wider: the candidates are the part's planar faces (its coplanar triangles within a tight angle, a tessellated curved surface's facets never: their neighbours turn by more) and its hull's facets, those that bridge curved faces included (`mesh::hull`). A facet the part rests on stably (`rest_facets`) stays marked as recommended; any other is offered with the reason ("the part would tip over"; for a face inside the hull, that the part rests on other points), never hidden. Tests on a cube, a cylinder, a wedge, an L-shaped part and a part with a pocket | 8 | |
 | M2h.9 | *Align with stock* in the part inspector: it moves the part so that its anchor (D87) lies on the same of the 27 points of the stock's box, as one `part.transform` and one undo step. The ribbon's *Place* group (the X/Y and Z pickers and its buttons, `placement.rs`) leaves the Geometry tab; one *Align* button there opens the selected part's inspector at the alignment. `actions.rs`' homes, the action test and the user guide follow | 5 | |
@@ -497,6 +497,73 @@ Exit criteria:
 - [ ] A job file of every older form (a kind on every material, `from_part` stock, no default preset) loads and plans as before.
 - [ ] On `17-hemisphere-r25` with `retract: minimum`, no move retracts to `safe_z` between two cuts where the material between them is lower, and the oracle passes it.
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2h.
+
+## M2i — UI review 6 (≈ 59 h)
+
+Blocked by: —
+
+Goal: the owner's review of 2026-12-13: closing a job, the toolpath display, the tool library
+and the preferences.
+
+- **Close job.** The Job tab closes the open job, after the prompt that *New* and *Open* show
+  for unsaved edits, back to the start screen; `job.close` is the command (the owner,
+  2026-12-13).
+- **Toolpath display.** The 3D view's colour key is the switch: each move class's entry shows
+  or hides that class, a hidden one dimmed; the job tree keeps the operations' eyes only, in
+  place of M2h.10's group (the owner, 2026-12-13).
+- **The tool library is the one source of a job's tools (D119).** A tool is edited in the
+  library; the job keeps a copy, which is what it plans from, and the library it came from. On
+  opening a job, and when a library changes while it is open, the app refreshes its linked
+  tools from their library: a notice names each tool and each field that changed, the refresh
+  is one undo step, and the job shows as changed until it is saved. Editing a linked tool in a
+  job edits the library tool; *Detach from library* makes a tool the job's alone. A library
+  missing on another computer leaves the job on its own copies, with a notice. The CLI and MCP
+  plan from the job file alone, and `tools.sync` refreshes on request: one job file gives one
+  program on every computer, which verification and its receipts (D104) rely on. A live link
+  without the copy was rejected for that reason (the owner, 2026-12-13).
+- **Several libraries.** The libraries are files in the configuration folder's
+  `tool-libraries/`, beside the other settings; import and export move them elsewhere. Today's
+  `tools.json` becomes the first, copied once with a notice, the old file kept. A job lists the
+  libraries it uses, and a new job starts with the default ones of the preferences (the owner,
+  2026-12-13).
+- **The library window.** Not modal. On the left the libraries, each tool kind under them and
+  the user's own folders under a kind; in the middle the tools of the selection, sortable and
+  searchable; on the right every value of the tool shown, editable, with a dimension drawing
+  drawn in code from the tool's own values (rule 8), the field under the pointer and its
+  dimension highlighted together; below it the feeds and speeds per material. The job tree's
+  *Tools* lists the job's tools under the library each comes from, and under *Not in a
+  library*; a library's row opens the window. Only the job's tools are in the tree, so a long
+  library does not make it long (the owner, 2026-12-13).
+- **Preferences (D120).** In groups as the library window, with a search; the *Tool
+  libraries* group lists the libraries, the defaults of a new job and the folder, with *Open
+  folder*. A preference changes how the app behaves and what it shows; it may set a default a
+  new job or operation starts with, which is then the job's own value, and it never changes how
+  a job becomes G-code: that is the job's and the machine definition's (the owner,
+  2026-12-13). Added now: autosave and recovery, the defaults of new operations and those of a
+  new job; the rest of the review's list (export naming, the 3D view's navigation and look, the
+  theme, the simulation, performance, finer units) waits ("Open").
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2i.1 | *Close job*: the `job.close` command (registered, its `docs()` examples; `discard: true` as `job.new` takes it, unsaved edits refused without it), no job open after it; the Job tab's *Close job* beside *New job*, with the prompt for unsaved edits, back to the start screen; the action test and architecture §9.1's files paragraph follow | 2 | |
+| M2i.2 | The colour key as the switch: each class's entry of the 3D view's key shows or hides it (dimmed and struck through when hidden, the tooltip saying what a click does), the key foldable to one chip; M2h.10's *Toolpath display* group leaves the job tree, which keeps the eyes; `actions.rs`' homes and the area test follow | 3 | |
+| M2i.3 | Shared change (additive, D27): a library file's optional `name`; a library tool's optional `group` (the user's folder under its kind); a job tool's optional `library` (the library it came from); a job's optional `libraries` (the libraries it uses); the schemas, the round trip of every old file and the validators follow | 3 | |
+| M2i.4 | The tool drawing: a widget drawn from a tool's own values to scale (the cutter's profile, flute length, shank, stickout, the holder's sections), its dimensions labelled; hovering a field highlights its dimension and the reverse; in the library window and the job tool's inspector; tests on every cutter kind (after M2i.3) | 5 | |
+| M2i.5 | The library window: not modal; the libraries, the kinds and the user's folders on the left with their counts, the tools of the selection in a sortable, searchable list, every value of the tool editable (*Apply* and *Reset*, checked by `tools.check` before it is stored), the drawing (M2i.4), the feeds and speeds per material in a table below; *Add* by kind, *Duplicate*, *Delete*, *Add to job*, *Import*, *Export* (after M2i.4) | 10 | |
+| M2i.6 | Several libraries (D119): the configuration folder's `tool-libraries/`, each file read and checked by `tools.load` and `tools.check`; `tools.json` copied once into it with a notice, the old file kept; the libraries listed by the engine for the CLI and MCP; `tools.sync`, which refreshes a job's linked tools from their libraries and returns each change as an info (after M2i.3) | 6 | |
+| M2i.7 | The library as the one source in the app (D119): the refresh on opening a job and on a library's change (a notice per tool and field, one undo step, the job changed until saved); editing a linked tool edits the library tool; *Detach from library*; a missing library's notice; *Update library tool* and *Reset from library* go; a test that `job.run` on the saved job file gives the same program before and after its library changes (after M2i.6) | 6 | |
+| M2i.8 | The job tree's *Tools* by library: the job's tools under the library each names and under *Not in a library*, a library's row opening the window at it; the Tool choice offers the job's libraries (after M2i.6) | 4 | |
+| M2i.9 | Preferences in groups with a search (General, Appearance, Units, New jobs, Tool libraries, Machines, Files and folders); the *Tool libraries* group: the list (add, remove, order), the default libraries of a new job, the folder with *Open folder* (after M2i.6) | 5 | |
+| M2i.10 | Autosave and recovery: an interval in the preferences, the open job's state written beside the settings (never over its file), and on the next start after a crash the offer to recover it, with what it holds and when it was written | 6 | |
+| M2i.11 | Defaults of new operations in the preferences (D120): retract policy, leads, allowances, the step-over as a share of the tool's diameter; a new operation's editor starts from them, each field's note naming the source; the job holds the values | 5 | |
+| M2i.12 | Defaults of a new job: where the origin goes on the stock, *Fit to part*'s margin, and whether the start screen opens the last job | 4 | |
+
+Exit criteria:
+- [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and M2f.6's area check pass.
+- [ ] A job file and a library file of every older form load as before; `tools.json` is carried into `tool-libraries/` once and stays where it was.
+- [ ] A change of a library tool reaches a reopened job only with a notice naming the tool and each field, as one undo step; `job.run` from the CLI on the saved job file gives the same program before and after the library changed (M2i.7's test).
+- [ ] No preference changes a program: the corpus jobs give byte-identical G-code under non-default preferences (D120).
+- [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2i.
 
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
@@ -571,8 +638,8 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 344 h)
 
-Blocked by: — (packages: M5.48 waits for the oracle-only session the owner assigns and for its
-tolerance values; M5.25 for the owner's acceptance run of
+Blocked by: — (packages: M5.48, assigned to the oracle-only session, waits only for its
+values, decided in its pull request; M5.25 for the owner's acceptance run of
 FluidNC (D88); M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware and Makera columns of M5.21 and M5.26 for M1.18
 and M1.20)
@@ -732,7 +799,7 @@ Exit criteria:
 - [ ] Laser: injected faults (beam on during a rapid, power above the machine's range, a program ending with the beam on) are each caught at their line; the laser corpus part passes the oracle.
 - [ ] Tri-dexel and heightmap results agree within the [oracle.md](oracle.md) §3 bounds on every M0–M3 corpus case (the 3-axis corpus serves as known answers) (M5.47's test over the corpus).
 
-## M6 — Indexed 4th axis, 3+1 (≈ 189 h, ±100 %)
+## M6 — Indexed 4th axis, 3+1 (≈ 195 h, ±100 %)
 
 Blocked by: —
 
@@ -747,7 +814,7 @@ multi-axis research first (`local/research/controller-dialects.md`).
 
 The design is [architecture §12.1](architecture.md#121-the-4th-axis-m6-m7). A package that
 builds on text marked proposed there waits for the owner's answer (AGENTS.md, "Picking work").
-M6.6–M6.10 and M6.20 are the oracle's (D33): the owner assigns them to an oracle-only session, and each
+M6.6–M6.10, M6.20 and M6.21 are the oracle's (D33): the owner assigns them to an oracle-only session, and each
 lands before the generator packages it judges. The corpus parts are generated in code and
 numbered when they are added.
 
@@ -763,16 +830,17 @@ numbered when they are added.
 | M6.8 | Oracle: judging on the tri-dexel stock: the exact part and fixture checks at any pose (workpiece-frame fixtures turn with the part, machine-frame ones and a unit's `body` do not), target, leftover and coverage per face of an indexed part, the report (D33; after M6.7; values (comparison tolerances): owner decides in this package) | 14 | |
 | M6.9 | Oracle: shank and holder collision: the tool's holder stack as a solid of revolution above the stickout against stock, part and fixtures at every pose, with injected faults (D33; after M6.7; values (severity of a holder or shank finding): owner decides in this package) | 12 | |
 | M6.10 | Oracle: M5.48's snapshots and playback of the tri-dexel stock for cylinder stock and any fixed axis, bit for bit the stock of a full run (D33; after M6.7, before M6.17) | 3 | |
-| M6.11 | Indexed operations in the strategies: a `Context` resolved in the operation frame (part mesh, fixtures, the stock's bounding box there, heights and `safe_z` from the clearance cylinder); every operation kind accepts `indexed` on a one-rotary machine and plans as for +Z; a 2D operation reads its drawing in the operation frame; everything else stays `unsupported_axis_mode` (after M6.3–M6.5) | 12 | |
+| M6.11 | Indexed operations in the strategies: a `Context` resolved in the operation frame (part mesh, fixtures, the stock's bounding box there, heights and `safe_z` from the clearance cylinder); every operation kind accepts `indexed` on a one-rotary machine and plans as for +Z; a 2D operation reads its drawing in the operation frame; the in-process material (`strategy::material`) of a cylinder stock, its round section where the material is read; everything else stays `unsupported_axis_mode` (after M6.3–M6.5) | 12 | |
 | M6.12 | Linking for rotary setups: links at the tangent height of the clearance cylinder, fixtures of both frames and the unit's `body` avoided, a `Reorient` on the clearance surface between index positions, operations ordered by position as the job lists them, the IR written in the workpiece frame as `Indexed` blocks; the D44 keep-out in a table setup with the unit mounted (after M6.5, M6.11) | 12 | |
 | M6.13 | Post: rotary output for LinuxCNC: the dialect's `rotary` entry as M6.1 verified it, `Indexed` blocks and `Reorient` as a rapid with the rotary word alone, every rotary joint commanded in a file's first rapid on the clearance surface, exact index angles, the rotary range and the envelope, a rotary word on a dialect without the entry `unsupported`; goldens (after M6.1, M6.4, M6.5) | 12 | |
-| M6.14 | Engine, CLI and MCP: `job.run` and `gcode.verify` for rotary setups (the chain, the oracle's kinematics, clearance cylinder and fixtures of both frames; `verify_part` or a 3D part required), the round-trip test IR pose → post → reader → `oracle::fk`, cycle time with rotary rapids, `view.scene` with poses at an index, placement notices on a machine with a rotary axis, `explain` texts; a 4-axis LinuxCNC machine in `machines/` (original data, `ATTRIBUTION.md`) (after M6.6, M6.11–M6.13) | 14 | |
+| M6.14 | Engine, CLI and MCP: `job.run` and `gcode.verify` for rotary setups (the chain, the oracle's kinematics, clearance cylinder and fixtures of both frames; `verify_part` or a 3D part required), the round-trip test IR pose → post → reader → `oracle::fk`, cycle time with rotary rapids, `view.scene` with poses at an index, placement notices on a machine with a rotary axis, `explain` texts; a 4-axis LinuxCNC machine in `machines/` (original data, `ATTRIBUTION.md`) (after M6.6, M6.8: a cut at A ≠ 0 is judged only on the tri-dexel stock; M6.11–M6.13) | 14 | |
 | M6.15 | Post: rotary output for Smoothieware as the hardware check decides, goldens (after M6.2, M6.13 and M1.18) | 4 | |
 | M6.16 | Desktop UI: rotary workholding, cylinder stock, cylindrical clearance and `rotary_mounted` in the setup editor, the index angle in the operation editor, the 3D view with the rotary axis, the clearance cylinder and the part turned to the selected operation's index; every action a registry command (after M6.14) | 14 | |
 | M6.17 | Simulation of rotary programs: M5.49's tri-dexel mesh in `sim.stock`, `sim.advance` and `sim.render_png` for rotary setups, playback with the part turning (after M6.10, M6.14) | 6 | |
 | M6.18 | Corpus: the hex bar from round stock (facing at six 60° indices, its `verify_part` a prism generated in code), a square bar with a pocket and holes on four faces, a 3D part machined from 0° and 180°, and a 3-axis job on the machine with its unit mounted; goldens, floors, the injected faults of the exit criteria (after M6.14) | 14 | |
 | M6.19 | Owner sign-off: the hex bar cut on the owner's Smoothieware machine with its A axis, and the rotary corpus programs run in LinuxCNC's simulator as the second reference; results in gcode.md (waits on the owner; after M6.15, M6.18) | 4 | |
 | M6.20 | Oracle: the tri-dexel sweep's run time (D93): rays that hold no material skipped, a single-interval fast path for the Z rays, a parallel sweep bit-identical to the serial one; it matches or comes close to the heightmap's run time on the M0–M3 corpus, before any table setup moves to the tri-dexel stock (D68) (D33; after M6.7; values (the run-time bound): owner decides in this package) | 8 | |
+| M6.21 | Oracle: the tool holder on the heightmap path (table setups, D118): M6.9's holder stack (`oracle::holder`) against stock, part and fixtures; each verify-corpus verdict that changes reviewed one by one and listed in the pull request; with injected faults (D33; after M6.9; values as M6.9's) | 6 | |
 
 Exit criteria:
 - [ ] Hex bar from round stock (6 faces at 60° indices): 0 errors; coverage ≥ 99.5 % on every face (M6.18's corpus part, judged by M6.8's per-face coverage; its floor in `expect.json`).
@@ -1207,6 +1275,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Desktop UI, engine and front ends**
 
+- The preferences M2i leaves for later (the owner, 2026-12-13, in this order): export naming
+  (the file extension per machine, the export folder, a file name pattern, opening the folder
+  afterwards); the 3D view's navigation (the mouse mapping of orbit, pan and zoom, inverted zoom,
+  the view a job opens in) and its look (grid and axes, the stock's transparency, the toolpath's
+  line width, a palette for colour-blind users); the theme and the UI's scale; the simulation
+  (playback speed, the stock's resolution, the holder shown); performance (calculation threads,
+  calculating on every edit or on *Calculate*); finer units (decimal places, the feed per tooth
+  beside the feed); then language, editable shortcuts and the sender's connections. None may
+  change a program (D120).
+- Whether laser heads in a tool library follow D119 (a `library` on a job's laser, groups in the
+  library) is open; M2i covers tools only.
 - *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns
   (`part_paths_relative`), but copies no part file beside the new job, so the saved job finds no
   part until the user imports one; copying them needs a decision on where `job.save` may write.
@@ -1351,8 +1430,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
   cut every rotary part mirrored.
 - A WCS origin off the rotary axis, a rotary axis on the tool side, and two rotary joints
   (3+2, "Later").
+- M6's rotary judging has no achievable surface: inside corners a cutter cannot reach in an
+  operation frame are reported as leftover warnings. A per-index achievable surface (a
+  heightmap closing in each operation frame) is open.
+- A thread mill on a rotary setup is refused (`unsupported`, M6.8): the oracle judges threads
+  only in a table setup's thread region (M5.42–M5.48). Judging a thread milled at an index is
+  open.
 - A wrapped operation plans with a round footprint and refuses a tool too large for the
   cylinder; offsetting by the true footprint on the unrolled plane would lift that limit.
+- The default `safe_r` (D64, `job::rotary`) counts the tops of the rotary units' bodies but
+  not those of the setup's machine-frame fixtures, so linking refuses a rapid into a tall
+  machine-frame fixture instead of clearing it; counting them needs a job-crate change.
 
 **Code structure** (tech-debt review of `main` at #286, 2026-11-18)
 

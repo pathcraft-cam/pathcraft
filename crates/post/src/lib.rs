@@ -787,7 +787,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                     // A rotary joint may stand anywhere when the file starts: its angle comes
                     // next, on the clearance surface, before any other motion (D66).
                     if mc.rotary.is_some() {
-                        rotate_to(&mc, &mut nw, &joints, true)?;
+                        rotate_to(&mc, &mut nw, &joints, true, &|| Ok(()))?;
                     }
                     w = Some((Head::Tool(*number), nw));
                     return Ok(());
@@ -882,14 +882,14 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                     Item::Cycle(_) => {
                         Err(err(code::UNSUPPORTED, "drill cycle expansion lands in M1"))
                     }
-                    Item::Reorient { axis, hint } => {
+                    Item::Reorient { axis, hint, to } => {
                         if mc.rotary.is_none() {
                             return Err(err(
                                 code::UNSUPPORTED_AXIS_MODE,
                                 "a reorientation needs a setup held by rotary workholding",
                             ));
                         }
-                        write_reorient(&mc, out, &mut joints, &mut at, *axis, hint)
+                        write_reorient(&mc, out, &mut joints, &mut at, *axis, hint, *to)
                     }
                     Item::Laser { .. } => Ok(()),
                     Item::Move(mv) => {
@@ -1257,10 +1257,17 @@ fn joint_hints(
         })
 }
 
+/// How far (mm) the tip after a reorientation, through the machine's kinematics, may lie from
+/// the IR's `to`: the round trip's agreement of `kin::fk` and the oracle's (architecture §12.1).
+const REORIENT_TOL: f64 = 1e-6;
+
 /// A reorientation (architecture §12.1): the rotary joint turns the part so the tool axis is
 /// `axis` in the workpiece frame, X, Y and Z stay, and the line is a `G0` with the rotary word
-/// alone, written with Z on the clearance surface. Nothing is written when the angle is the
-/// one the controller has.
+/// alone, written with Z on the clearance surface. The tip that rotary-only move leaves, through
+/// the machine's kinematics, must be the IR's `to` within `REORIENT_TOL`, else the IR and the
+/// machine disagree and the post returns an error before writing the line; it never moves the
+/// linear axes to make up the difference. Nothing is written when the angle is the one the
+/// controller has.
 fn write_reorient(
     c: &MoveCtx<'_>,
     out: &mut Writer<'_>,
@@ -1268,6 +1275,7 @@ fn write_reorient(
     at: &mut Pose,
     axis: UnitVec3,
     hint: &[pathcraft_ir::JointHint],
+    to: Vec3,
 ) -> Result<(), PostError> {
     let Some(r) = &c.rotary else {
         return Err(err(
@@ -1283,9 +1291,25 @@ fn write_reorient(
         (Some(slot), Some(&angle)) => *slot = angle,
         _ => return Err(err(code::INVALID_IR, "no value for the rotary joint")),
     }
-    rotate_to(c, out, &next, false)?;
     let pose =
         pathcraft_kin::fk(c.chain, &next).map_err(|e| err(code::INVALID_IR, e.to_string()))?;
+    // After the rotation's own checks (the angle's grid, the clearance), before its line.
+    let reaches = || {
+        let off = (pose.p - to).length();
+        if off <= REORIENT_TOL {
+            return Ok(());
+        }
+        Err(err(
+            code::INVALID_IR,
+            format!(
+                "the reorientation leaves the tip at {} through the machine's kinematics, {off} mm \
+                 from the position the program gives ({to}); a rotation moves no linear axis, so \
+                 the program and the machine disagree",
+                pose.p
+            ),
+        ))
+    };
+    rotate_to(c, out, &next, false, &reaches)?;
     *joints = next;
     *at = pose;
     Ok(())
@@ -1299,6 +1323,7 @@ fn rotate_to(
     out: &mut Writer<'_>,
     joints: &Joints,
     force: bool,
+    before_line: &dyn Fn() -> Result<(), PostError>,
 ) -> Result<(), PostError> {
     let Some(r) = &c.rotary else {
         return Err(err(code::INVALID_IR, "a rotary word in a table setup"));
@@ -1327,6 +1352,7 @@ fn rotate_to(
             ),
         ));
     }
+    before_line()?;
     out.last.insert(r.letter, word.clone());
     out.line(format!("G0 {}{word}", r.letter))
 }

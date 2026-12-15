@@ -266,6 +266,7 @@ fn command_list_and_describe() {
             "command.describe",
             "command.list",
             "gcode.verify",
+            "job.close",
             "job.edit",
             "job.get",
             "job.nest",
@@ -293,8 +294,10 @@ fn command_list_and_describe() {
             "toolpath.generate",
             "toolpath.plans",
             "tools.check",
+            "tools.list",
             "tools.load",
             "tools.save",
+            "tools.sync",
             "view.scene"
         ]
     );
@@ -1238,7 +1241,7 @@ fn nothing_is_written_when_verification_fails() {
     .unwrap();
     let mut d = Vec::new();
     let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
-    let c = pipeline::setup_context(&loaded, 0, &parts).unwrap();
+    let c = pipeline::setup_context(&loaded, None, 0, &parts).unwrap();
     let m = ctx.machines.get("generic-grbl-300x300").unwrap().clone();
     let start = pathcraft_geom::Pose::new(Vec3::new(0.0, 0.0, 5.0), pathcraft_geom::UnitVec3::Z);
     let (input, _) = pipeline::verify_input(&loaded, &m, 0, &c, &parts, start).unwrap();

@@ -75,7 +75,10 @@ impl Shell {
                     self.select_nothing();
                 }
             }
-            Some(Picked::Part { id }) | Some(Picked::Instance { part: id, .. }) => {
+            // A face is picked only in the geometry mode (above); it would select its part.
+            Some(Picked::Part { id })
+            | Some(Picked::Instance { part: id, .. })
+            | Some(Picked::Face { part: id, .. }) => {
                 if has_part(self, &id) {
                     self.select(Selection::Part(id));
                 }

@@ -379,7 +379,8 @@ pub(crate) struct Workspace {
     /// The other rows hidden with their eye: a setup's stock and the groups (the parts, a
     /// setup, its properties, its operations), by row label ("Stock of top", "Parts of the
     /// job"). The same view state: a group hidden hides what is under it in the view, and
-    /// each row under it keeps its own eye.
+    /// each row under it keeps its own eye. The move classes the 3D view's colour key hides
+    /// are kept here too ("Rapid moves", M2i.2, [`crate::basics::class_key`]).
     pub hidden_rows: std::collections::BTreeSet<String>,
     /// What `toolpath.plans` said of each setup whose program is not current (M2g.3), by setup
     /// id ([`Shell::ask_plans`]).
@@ -394,6 +395,9 @@ pub(crate) struct Workspace {
     /// Enter on a row of the tree: the inspector's first field or button takes the focus when
     /// next drawn.
     pub focus_inspector: bool,
+    /// The ribbon's *Align* (M2h.9): the part inspector's *Align with stock* is scrolled to and
+    /// takes the focus when next drawn.
+    pub focus_align: bool,
     /// The new operation's editor opened by a preset (M5.8: a flat-bottom carving's floor
     /// pockets): its starting value and the operation it goes before. Any other selection drops
     /// it.
@@ -508,9 +512,14 @@ impl Shell {
 
     /// Reads the open job (`job.get`) and everything shown from it.
     pub(crate) fn refresh(&mut self) {
-        self.view_stale = true;
+        let job = self.read_job();
+        self.refresh_from(job);
+    }
+
+    /// The open job as `job.get` reads it; `None` when none is open.
+    fn read_job(&mut self) -> Option<JobState> {
         let got = self.call("job.get", json!({}));
-        self.ws.job = match got {
+        match got {
             Ok(v) => {
                 let v = &v["value"];
                 let summaries = |list: &Value| -> Vec<String> {
@@ -536,7 +545,16 @@ impl Shell {
                 }
                 None
             }
-        };
+        }
+    }
+
+    /// Everything shown from the open job `job` (as [`Shell::refresh`] read it, or `None` once
+    /// `job.close` closed it, which needs no `job.get` to know).
+    pub(crate) fn refresh_from(&mut self, job: Option<JobState>) {
+        self.view_stale = true;
+        // Autosave (M2i.10) writes the job once its interval has passed, or removes its file.
+        self.autosave_changed();
+        self.ws.job = job;
         // The setup selector and the selection follow the job.
         self.setups = self
             .ws

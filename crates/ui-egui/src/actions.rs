@@ -80,6 +80,7 @@ pub const ACTIONS: &[Action] = &[
     act("Open…", &["job.open"]),
     act("Save", &["job.save"]),
     act("Save as…", &["job.save"]),
+    act(crate::ribbon::CLOSE_JOB, &["job.close"]),
     act("Undo", &["job.undo"]),
     act("Redo", &["job.redo"]),
     // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
@@ -138,24 +139,9 @@ pub const ACTIONS: &[Action] = &[
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
-    // The Geometry tab's *Place* group (M2b.16, M2g.14): the selected part's placement
-    // presets, each one `job.edit` of its transform. The picker (M2c.8) draws the nine places
-    // in X and Y and the three levels in Z; *Centre on the stock top* and *Part zero on the
-    // origin* are buttons beside it.
-    act(crate::placement::BACK_LEFT, &["job.edit"]),
-    act(crate::placement::BACK, &["job.edit"]),
-    act(crate::placement::BACK_RIGHT, &["job.edit"]),
-    act(crate::placement::LEFT, &["job.edit"]),
-    act(crate::placement::CENTRE, &["job.edit"]),
-    act(crate::placement::RIGHT, &["job.edit"]),
-    act(crate::placement::FRONT_LEFT, &["job.edit"]),
-    act(crate::placement::FRONT, &["job.edit"]),
-    act(crate::placement::FRONT_RIGHT, &["job.edit"]),
-    act(crate::placement::TOP, &["job.edit"]),
-    act(crate::placement::MIDDLE, &["job.edit"]),
-    act(crate::placement::BOTTOM, &["job.edit"]),
-    act(crate::placement::CENTRE_ON_TOP, &["job.edit"]),
-    act(crate::placement::ORIGIN, &["job.edit"]),
+    // The part inspector's *Align with stock* (M2h.9): the part's anchor onto the same point of
+    // the stock's box, one `part.transform` of a `place` step, one undo step.
+    act(crate::align::ALIGN_WITH_STOCK, &["part.transform"]),
     // The part's anchor (D87, M2g.15): the point its Position is typed for, one `job.edit` of
     // the part's `anchor`; it never moves the part. Reading where it is runs
     // [`crate::anchor::POSE`].
@@ -177,14 +163,20 @@ pub const ACTIONS: &[Action] = &[
     act("Apply tool", &["job.validate", "job.edit"]),
     // The user's tool library (M2b.25), managed in its window (M2d.8): a library tool copied
     // into the job; a job tool not in the library saved to it, which the engine checks before
-    // the shell stores it in its settings. A changed job tool (M2d.8): its values saved over
-    // its library tool's after the prompt (*Update library tool* opens it, [`OPENERS`]), or
-    // the library tool's copied into it, one `job.edit` that Undo takes back.
+    // the shell stores it in its settings and links the job tool to it (M2i.7). A tool from a
+    // library made the job's alone: one `job.edit` that Undo takes back.
     act("Add to job", &["job.edit"]),
-    act("Save to library", &["tools.check"]),
-    act("Remove from library", &["tools.check"]),
-    act(crate::tool_library::CONFIRM_UPDATE, &["tools.check"]),
-    act(crate::tool_library::RESET, &["job.edit"]),
+    act("Save to library", &["tools.check", "job.edit"]),
+    // The library window's own (M2i.5): the tool shown applied, duplicated, or deleted after
+    // the prompt (*Delete library tool* opens it, [`OPENERS`]); the edits applied before
+    // PathCraft closes. Each checks the library before it is stored.
+    act(crate::tool_library::edit::APPLY, &["tools.check"]),
+    // The Preferences' *Add library* (M2i.9): the new library's file, checked first.
+    act(crate::prefs::groups::ADD_LIBRARY, &["tools.check"]),
+    act(crate::tool_library::edit::DUPLICATE, &["tools.check"]),
+    act(crate::tool_library::edit::CONFIRM_DELETE, &["tools.check"]),
+    act(crate::tool_library::edit::APPLY_EDITS, &["tools.check"]),
+    act(crate::tool_library::DETACH, &["job.edit"]),
     // An operation's feeds saved as its library tool's preset for the stock material (M2d.9),
     // after the prompt (*Save feeds to library* opens it, [`OPENERS`]); the job is unchanged.
     act(crate::editors::CONFIRM_SAVE_FEEDS, &["tools.check"]),
@@ -198,7 +190,6 @@ pub const ACTIONS: &[Action] = &[
     act(crate::tool_library::TAKE_THEIRS, &["tools.check"]),
     act(crate::tool_library::KEEP_BOTH, &["tools.check"]),
     act(crate::tool_library::EXPORT, &["tools.save"]),
-    act(crate::tool_library::APPLY_NUMBER, &["tools.check"]),
     // The program bar's Simulate opens the 3D view's playback (M2.6, M2g.10).
     act(crate::view3d::SIMULATE, &["sim.stock"]),
     // Locate on an oracle finding, in the Verify tab or as a message's *Show in 3D view*:
@@ -208,18 +199,34 @@ pub const ACTIONS: &[Action] = &[
     locate(crate::messages::SHOW_PLACE),
     // The prompt before unsaved edits are replaced (M2b.14): *Save changes* runs `job.save`
     // (or *Save as…*'s dialog) and then what was asked for, *Don't save* runs that with
-    // `discard: true`: a new job, a job opened, or a drop that opens one and imports parts
-    // into it.
+    // `discard: true`: a new job, a job opened, a drop that opens one and imports parts
+    // into it, or the job closed.
     act(
         crate::basics::SAVE_CHANGES,
-        &["job.save", "job.new", "job.open", "part.import", "job.edit"],
+        &[
+            "job.save",
+            "job.new",
+            "job.open",
+            "part.import",
+            "job.edit",
+            "job.close",
+        ],
     ),
     act(
         crate::basics::DONT_SAVE,
-        &["job.new", "job.open", "part.import", "job.edit"],
+        &[
+            "job.new",
+            "job.open",
+            "part.import",
+            "job.edit",
+            "job.close",
+        ],
     ),
     // The 3D view's empty states (M2b.10): the same as the ribbon's Import part….
     act(crate::empty_state::IMPORT, &["part.import", "job.edit"]),
+    // The recovery prompt after a crash (M2i.10): the autosaved job opens, unsaved, for its
+    // file.
+    act(crate::autosave::RECOVER, &["job.open"]),
 ];
 
 /// Buttons whose label ends in data, by the prefix of their label: the rows of the start
@@ -244,6 +251,9 @@ pub const ROWS: &[Action] = &[
         &["part.import", "job.new", "job.edit"],
     ),
     act(crate::files::EXAMPLE, &["job.open"]),
+    // A row of *Lay flat*'s list of faces (M2h.8): one `part.transform` that turns that face
+    // down, as a click on it in the 3D view does.
+    act(crate::lay_flat::LAY_FACE, &["part.transform"]),
 ];
 
 /// Files dropped onto the window (M2b.5), no button: a job file opens; a part is imported into
@@ -316,16 +326,18 @@ pub const OPENERS: &[(&str, &str)] = &[
     // The Arrange group's *Lay flat* (M2e.6): the mode in the 3D view; a click on a face of
     // the part applies it.
     (crate::arrange::LAY_FLAT, crate::lay_flat::CLICK_FACE),
+    // The Arrange group's *Align* (M2h.9): the part's inspector, at *Align with stock*.
+    (crate::align::ALIGN, crate::align::ALIGN_WITH_STOCK),
     // The Arrange group's *Move / turn* (M2e.7): the handles in the 3D view; *Done* applies
     // what they were dragged to.
     (crate::move_turn::MOVE_TURN, crate::move_turn::DONE),
     // The Nest group's *Nest parts…* (M5.20): the nesting editor in the inspector.
     (crate::nest::NEST, crate::nest::APPLY),
-    // A changed job tool's *Update library tool* (M2d.8): the prompt, since the library is
+    // The library window's *Delete library tool* (M2i.5): the prompt, since the library is
     // outside the job's undo.
     (
-        crate::tool_library::UPDATE,
-        crate::tool_library::CONFIRM_UPDATE,
+        crate::tool_library::edit::DELETE,
+        crate::tool_library::edit::CONFIRM_DELETE,
     ),
     // An operation's *Save to library* of its feeds (M2d.9): the prompt, for the same reason.
     (
@@ -361,6 +373,9 @@ pub const LOCAL: &[&str] = &[
     // *Use PCB board*, which fills the stock's fields; the editor's Apply sends them.
     crate::pcb::PCB_BOARD,
     crate::pcb::USE_PCB_BOARD,
+    // *Fit to part* under the stock's sizes (M2h.7): it fills the sizes and the placement from
+    // the part's box and its margin; the editor's Apply sends them.
+    crate::form::FIT_TO_PART,
     // The view cube's menu (M2g.12): the isometric view, the whole scene fitted (its key F,
     // or a double-click on the canvas), the selection fitted; it opens with *View options*.
     crate::view3d::VIEW_OPTIONS,
@@ -416,12 +431,19 @@ pub const LOCAL: &[&str] = &[
     // job's own editor (M2c.11, M2f.3); so does a click on the 3D view's canvas that picks
     // nothing, which is no button.
     crate::job_tree::SPACE,
-    // The tool library window (M2d.8): opened from the Job tab and the new tool editor, closed with its button (or Escape, or a click beside it); its rows show a
-    // library tool ([`LOCAL_PREFIXES`]). The update prompt's *Cancel update* saves nothing.
+    // The tool library window (M2i.5): opened from the Job tab and the new tool editor,
+    // closed with its button; its rows show a library tool ([`LOCAL_PREFIXES`]).
     crate::tool_library::OPEN,
     crate::tool_library::FROM_LIBRARY,
     crate::tool_library::CLOSE,
-    crate::tool_library::CANCEL_UPDATE,
+    // The library window (M2i.5): *Add library tool* shows the kinds; the delete prompt's
+    // *Keep the library tool*; the answers before PathCraft closes that apply nothing.
+    // egui's close button of the library window, which is a window of its own.
+    "Close window",
+    crate::tool_library::edit::ADD,
+    crate::tool_library::edit::CANCEL_DELETE,
+    crate::tool_library::edit::DROP_EDITS,
+    crate::tool_library::edit::STAY_OPEN,
     // An operation's *Load from library* (M2d.9) puts its library tool's preset into the
     // editor's fields, which *Apply operation* sends; the feeds prompt's Cancel saves nothing.
     crate::editors::LOAD_FEEDS,
@@ -486,6 +508,16 @@ pub const LOCAL: &[&str] = &[
     crate::prefs::CLEAR_JOBS,
     crate::prefs::CHOOSE_PARTS,
     crate::prefs::CLEAR_PARTS,
+    // The Preferences in groups (M2i.9): removing a library sets its file aside, the folders
+    // show in the file manager; no command runs.
+    crate::prefs::groups::REMOVE_CONFIRM,
+    crate::prefs::groups::REMOVE_KEEP,
+    crate::prefs::groups::OPEN_LIBRARY_FOLDER,
+    crate::prefs::groups::OPEN_CONFIG_FOLDER,
+    // The recovery prompt (M2i.10): *Discard* removes the autosave file, *Later* keeps it;
+    // neither runs a command.
+    crate::autosave::DISCARD,
+    crate::autosave::LATER,
 ];
 
 /// Buttons that run no command, by the start of their label: a list item's removal in a form
@@ -510,6 +542,12 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::job_tree::SHOW_PROPERTIES,
     crate::job_tree::HIDE_SETUP,
     crate::job_tree::SHOW_SETUP,
+    // The 3D view's colour key (M2i.2): a class's entry hides or shows those moves, and the
+    // key folds to one chip; view state with no command and no undo step.
+    crate::view3d::KEY_HIDE,
+    crate::view3d::KEY_SHOW,
+    crate::view3d::KEY_FOLD,
+    crate::view3d::KEY_UNFOLD,
     "Remove preset ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
@@ -521,12 +559,28 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::program_bar::VERIFICATION_FAILED,
     crate::program_bar::CALCULATION_FAILED,
     crate::tool_library::TOOL_ROW,
+    // The library window (M2i.5): a kind under *Add library tool* starts a new tool that is in
+    // no library until it is applied; a tree row and a sort heading change what the list
+    // shows; a preset's material button shows its fields.
+    crate::tool_library::edit::NEW_KIND,
+    crate::tool_library::edit::SHOW_NODE,
+    crate::tool_library::edit::SORT_BY,
+    crate::editors::MATERIAL_OF_PRESET,
+    // The Preferences in groups (M2i.9): a group's entry shows its rows; a library's *move
+    // up*, *move down* and *remove…* change the dialog's order or ask for the confirmation.
+    crate::prefs::groups::GROUP_ENTRY,
+    crate::prefs::groups::LIBRARY_BUTTON,
 ];
 
 /// What the shell reads back after an action changed what it shows: the job (`job.get`), the
 /// 3D view (`view.scene`) and, for a setup whose program is no longer current, which of its
 /// operations the next calculation plans again ([`PLANS`], M2g.3). They change nothing.
 pub const READS: [&str; 3] = ["job.get", "view.scene", PLANS];
+
+/// What follows an action that opens a job or changes a tool library while a job with tools
+/// from a library is open (M2i.7, `library_link.rs`): the job's linked tools are refreshed
+/// from their libraries, as one undo step that the Messages tab spells out.
+pub const REFRESH: &str = "tools.sync";
 
 /// Which operations of a setup the next calculation plans again (M2g.3): what marks them out
 /// of date ([`crate::Shell::ask_plans`]).
@@ -572,7 +626,7 @@ pub struct Shortcut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum When {
     /// Also while a text field has focus: no text field uses the key (*Ctrl+N*, *Ctrl+O*,
-    /// *Ctrl+S*, *Ctrl+Shift+S*).
+    /// *Ctrl+W*, *Ctrl+S*, *Ctrl+Shift+S*).
     Always,
     /// While no text field has focus: a text field undoes and redoes its own typing with
     /// *Ctrl+Z* and *Ctrl+Y*; *Ctrl+,* (the Preferences) waits until the typing is done.
@@ -614,6 +668,12 @@ const ALT: egui::Modifiers = egui::Modifiers::ALT;
 pub const SHORTCUTS: &[Shortcut] = &[
     key(CTRL, egui::Key::N, &["New job"], When::Always),
     key(CTRL, egui::Key::O, &["Open…"], When::Always),
+    key(
+        CTRL,
+        egui::Key::W,
+        &[crate::ribbon::CLOSE_JOB],
+        When::Always,
+    ),
     key(CTRL_SHIFT, egui::Key::S, &["Save as…"], When::Always),
     Shortcut {
         otherwise: &["Save as…"],
@@ -795,17 +855,29 @@ pub enum Area {
     Ribbon,
     Tree,
     ProgramBar,
+    /// The 3D view's panel: its colour key's entries and fold (M2i.2).
+    View,
 }
 
 /// The home of the action labelled `label`, for the actions D62 places (M2f.6, M2g.10): the
 /// job tree's structure edits (a row's bin, eye and switch, the run order), the program bar's
-/// *Calculate setup*, *Calculate all*, *Simulate* and *Export G-code…*, and the ribbon's tools.
-/// `None` for the rest: an editor's own buttons, the 3D view's and the bottom panel's controls,
+/// *Calculate setup*, *Calculate all*, *Simulate* and *Export G-code…*, the ribbon's tools, and
+/// the 3D view's colour key (M2i.2). `None` for the rest: an editor's own buttons, the 3D view's
+/// other controls and the bottom panel's,
 /// windows and prompts. A button of a placed action stands in its home only; its secondary
 /// routes (keys, context menus) are no buttons of an area.
 pub fn home(label: &str) -> Option<Area> {
     if crate::program_bar::ACTIONS.contains(&label) {
         return Some(Area::ProgramBar);
+    }
+    // The colour key is the switch of the move classes drawn (M2i.2): it stands in the 3D
+    // view, not in the job tree.
+    if [crate::view3d::KEY_HIDE, crate::view3d::KEY_SHOW]
+        .iter()
+        .any(|p| label.starts_with(p))
+        || [crate::view3d::KEY_FOLD, crate::view3d::KEY_UNFOLD].contains(&label)
+    {
+        return Some(Area::View);
     }
     let tree = [
         crate::job_tree::REMOVE_OP,
@@ -834,11 +906,7 @@ pub fn home(label: &str) -> Option<Area> {
     {
         return Some(Area::Tree);
     }
-    // The placement picker's cells are drawn, not icon buttons (M2g.14).
-    if crate::ribbon::action_icon(label).is_some()
-        || label == "Open recent"
-        || crate::placement::Preset::all().any(|p| p.label() == label)
-    {
+    if crate::ribbon::action_icon(label).is_some() || label == "Open recent" {
         return Some(Area::Ribbon);
     }
     None

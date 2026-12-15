@@ -87,13 +87,14 @@ fn feed(to: Pose) -> Item {
     )
 }
 
-fn reorient(axis: UnitVec3, deg: f64) -> Item {
+fn reorient(axis: UnitVec3, deg: f64, to: (f64, f64, f64)) -> Item {
     Item::Reorient {
         axis,
         hint: vec![JointHint {
             joint: "A".into(),
             deg,
         }],
+        to: Vec3::new(to.0, to.1, to.2),
     }
 }
 
@@ -117,7 +118,7 @@ fn three_faces() -> Vec<Item> {
         feed(pose((10.0, 0.0, 10.0), z)),
         feed(pose((40.0, 0.0, 10.0), z)),
         rapid(pose((40.0, 0.0, SAFE_R), z)),
-        reorient(y, 90.0),
+        reorient(y, 90.0, (40.0, -SAFE_R, 0.0)),
         rapid(pose((10.0, -SAFE_R, 0.0), y)),
         feed(pose((10.0, -10.0, 0.0), y)),
         Item::Move(Move {
@@ -135,7 +136,7 @@ fn three_faces() -> Vec<Item> {
             hint: vec![],
         }),
         rapid(pose((40.0, -SAFE_R, 0.0), y)),
-        reorient(b, 180.0),
+        reorient(b, 180.0, (40.0, 0.0, -SAFE_R)),
         rapid(pose((10.0, 0.0, -SAFE_R), b)),
         feed(pose((10.0, 0.0, -10.0), b)),
         feed(pose((40.0, 0.0, -10.0), b)),

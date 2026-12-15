@@ -320,6 +320,9 @@ fn load_from_library_in_inches_sends_the_presets_values() {
     let mut s = Script::new(&mut f.h);
     s.click("Job");
     s.click(crate::prefs::PREFERENCES);
+    s.click(&crate::prefs::groups::group_label(
+        crate::prefs::groups::Group::Units,
+    ));
     s.choose(crate::prefs::UNITS, Units::Inch.text());
     s.click(crate::prefs::APPLY);
     f.click("Operation pocket");
@@ -512,4 +515,47 @@ fn the_material_switches_the_preset_compared() {
     f.material(json!("pcb"));
     assert!(!f.shown(LOAD) && f.shown(SAVE));
     f.h.get_by_label("Your library tool flat6 has no preset for pcb");
+}
+
+/// M2h.2: the library feeds compare with the closest preset, as a new operation takes it: a
+/// stock of oak against the library's birch preset (the same class, another kind); Load fills
+/// the birch values in, and Save adds a preset for oak beside it, keeping the birch one.
+#[test]
+fn the_feeds_compare_with_the_closest_preset() {
+    let oak = json!({ "wood": { "kind": "oak" } });
+    let birch = json!({ "wood": { "kind": "birch" } });
+    let mut f = Fixture::new(&[flat6(vec![
+        aluminium(),
+        preset(birch.clone(), 9000.0, 2000.0, 500.0, 3.0, 3.0),
+    ])]);
+    f.material(oak.clone());
+    assert!(f.shown(LOAD) && f.shown(SAVE));
+    f.h.get_by_label_contains("Not your library tool flat6's preset for wood (birch)");
+    f.click(LOAD);
+    assert_eq!(f.value("/feeds/rpm"), "9000");
+    // Another class (pcb) has none: only Save.
+    f.material(json!("pcb"));
+    assert!(!f.shown(LOAD) && f.shown(SAVE));
+    // The library's feeds by the same function: the preset found is birch, the material saved
+    // the stock's.
+    let job = job_with(oak.clone());
+    let lib = [flat6(vec![preset(
+        birch.clone(),
+        9000.0,
+        2000.0,
+        500.0,
+        3.0,
+        3.0,
+    )])];
+    let v = values(&[
+        ("/tool", "flat6"),
+        ("/feeds/rpm", "9000"),
+        ("/feeds/cut", "2000"),
+        ("/feeds/plunge", "500"),
+        ("/heights/step_down", "3"),
+        ("/kind/pocket/stepover", "0.5"),
+    ]);
+    let feeds = library_feeds(&job, &lib, 0, "pocket", &v).expect("feeds");
+    assert_eq!(feeds.preset_material, Some(birch));
+    assert_eq!(feeds.save.expect("saves")["material"], oak);
 }

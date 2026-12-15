@@ -358,6 +358,7 @@ fn an_indexed_block_is_refused_at_its_reorientation() {
     items.push(Item::Reorient {
         axis: UnitVec3::Y,
         hint: vec![],
+        to: Vec3::new(0.0, 30.0, 0.0),
     });
     let mut p = program(items);
     p.blocks[0].axis_mode = AxisMode::Indexed;
@@ -540,6 +541,7 @@ fn facing_end_to_end() {
         cancel: Default::default(),
         fixtures: Vec::new(),
         feed_cap: None,
+        faces: None,
     };
     let f = Facing {
         stepover: 0.6,
@@ -557,7 +559,7 @@ fn facing_end_to_end() {
     };
     let params = pathcraft_linking::LinkParams {
         op_pointer: ctx.op_pointer.clone(),
-        setup_pointer: ctx.setup_pointer.clone(),
+        clearance_pointer: format!("{}/clearance/plane/safe_z", ctx.setup_pointer),
         safe_z: 5.0,
         feeds,
         linking: Linking::default(),
@@ -1729,13 +1731,14 @@ fn run_rotary(
     })
 }
 
-fn reorient_to(axis: UnitVec3, deg: f64) -> Item {
+fn reorient_to(axis: UnitVec3, deg: f64, to: (f64, f64, f64)) -> Item {
     Item::Reorient {
         axis,
         hint: vec![pathcraft_ir::JointHint {
             joint: "A".into(),
             deg,
         }],
+        to: Vec3::new(to.0, to.1, to.2),
     }
 }
 
@@ -1746,7 +1749,7 @@ fn top_then_front() -> Vec<Item> {
         rapid(10.0, 0.0, SAFE_R),
         feed(500.0, 10.0, 0.0, 10.0),
         rapid(10.0, 0.0, SAFE_R),
-        reorient_to(-UnitVec3::Y, 90.0),
+        reorient_to(-UnitVec3::Y, 90.0, (10.0, -SAFE_R, 0.0)),
         mv(
             MoveKind::Rapid,
             Pose::new(Vec3::new(20.0, -SAFE_R, 0.0), -UnitVec3::Y),
@@ -1812,7 +1815,7 @@ fn a_rotation_below_the_clearance_surface_is_refused() {
     items.extend([
         rapid(10.0, 0.0, SAFE_R),
         feed(500.0, 10.0, 0.0, 10.0),
-        reorient_to(-UnitVec3::Y, 90.0),
+        reorient_to(-UnitVec3::Y, 90.0, (10.0, -SAFE_R, 0.0)),
     ]);
     let e = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap_err();
     assert_eq!(e.code, "invalid_ir");
@@ -1826,7 +1829,10 @@ fn an_index_angle_off_the_controllers_grid_is_an_error_naming_the_nearest() {
     let (s, c) = pathcraft_geom::m::sin_cos_deg(90.0004);
     let axis = UnitVec3::new(Vec3::new(0.0, -s, c)).unwrap();
     let mut items = head(1);
-    items.extend([rapid(10.0, 0.0, SAFE_R), reorient_to(axis, 90.0004)]);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        reorient_to(axis, 90.0004, (10.0, -SAFE_R, 0.0)),
+    ]);
     let e = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap_err();
     assert_eq!(e.code, "unsupported");
     assert!(e.message.contains("90° and 90.001°"), "{e}");
@@ -1839,7 +1845,10 @@ fn the_rotary_range_is_the_envelope() {
         max: 100.0,
     });
     let mut items = head(1);
-    items.extend([rapid(10.0, 0.0, SAFE_R), reorient_to(-UnitVec3::Z, 180.0)]);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        reorient_to(-UnitVec3::Z, 180.0, (10.0, 0.0, -SAFE_R)),
+    ]);
     let e = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap_err();
     assert_eq!(e.code, "envelope");
 }
@@ -1901,4 +1910,33 @@ fn a_table_setup_writes_no_rotary_word() {
         !text.contains(" A") && !text.contains("WRAPPED_ROTARY"),
         "{text}"
     );
+}
+
+/// The IR gives the tip after a reorientation (`to`); a rotary-only move must leave it there
+/// through the machine's kinematics, or the post refuses before writing the rotation: it never
+/// moves X, Y or Z to make up the difference.
+#[test]
+fn a_reorientation_whose_tip_the_machine_does_not_reach_is_refused() {
+    let m = rotary_machine(continuous());
+    let with_to = |to: (f64, f64, f64)| {
+        let mut items = head(1);
+        items.extend([
+            rapid(10.0, 0.0, SAFE_R),
+            reorient_to(-UnitVec3::Y, 90.0, to),
+        ]);
+        run_rotary(items, &m, &dialects::linuxcnc(), &on_a())
+    };
+    // Within the tolerance: written.
+    let ok = with_to((10.0, -SAFE_R + 0.5e-6, 0.0)).unwrap();
+    assert!(ok[0].text.contains("\nG0 A90\n"));
+    // Off by more, or turned the other way (A = +90 about -X takes +Z to -Y, not +Y).
+    for to in [(10.0, -SAFE_R + 2e-6, 0.0), (10.0, SAFE_R, 0.0)] {
+        let e = with_to(to).unwrap_err();
+        assert_eq!(e.code, "invalid_ir", "{to:?}");
+        assert!(
+            e.message.contains("the program and the machine disagree"),
+            "{e}"
+        );
+        assert_eq!((e.block, e.item), (Some(0), Some(4)));
+    }
 }

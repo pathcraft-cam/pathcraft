@@ -3,8 +3,8 @@
 //! buttons name it in their tooltips.
 //!
 //! A key fires only where it cannot mean something else ([`crate::actions::When`]): while a
-//! text field has focus, only *Ctrl+N*, *Ctrl+O*, *Ctrl+S* and *Ctrl+Shift+S* (a field has no
-//! use for them) and *Enter* (it applies the editor of the field); *Ctrl+Z* and *Ctrl+Y* are
+//! text field has focus, only *Ctrl+N*, *Ctrl+O*, *Ctrl+W*, *Ctrl+S* and *Ctrl+Shift+S* (a
+//! field has no use for them) and *Enter* (it applies the editor of the field); *Ctrl+Z* and *Ctrl+Y* are
 //! the field's own undo there, and *Alt+Up* and *Alt+Down* (which move the selected
 //! operation in its setup's run order, M2c.7) fire only while no text field has focus, where
 //! they would move the text cursor. The plain keys (*F*, *1*–*4*, *Space*, and the left and right
@@ -35,13 +35,14 @@ impl Shell {
         self.basics.enter = None;
         ctx.data_mut(|d| d.insert_temp(history_id(), self.history_next()));
         // Nor while Export asks to recalculate (D61, M2b.23).
-        // Nor while the Preferences dialog is open (M2c.4), nor the tool library's window or
-        // its prompts (M2d.7, M2d.8, M2d.9).
+        // Nor while the Preferences dialog is open (M2c.4), nor one of the tool library's
+        // prompts (M2d.7, M2d.8, M2d.9, M2i.5). Its window is not modal (M2i.5): the job behind
+        // it keeps its keys.
         let library = &self.library;
-        let library_open = library.window.is_some()
-            || library.import.is_some()
-            || library.update.is_some()
-            || library.feeds.is_some();
+        let library_open = library.import.is_some()
+            || library.feeds.is_some()
+            || library.delete.is_some()
+            || library.leaving;
         if self.basics.prompt.is_some()
             || self.export_ui.ask.is_some()
             || self.prefs_open()
@@ -113,6 +114,7 @@ impl Shell {
         match first {
             "New job" => self.new_job(),
             "Open…" => self.open_dialog(),
+            crate::ribbon::CLOSE_JOB => self.close_job(),
             "Save" if job => {
                 if self.ws.job.as_ref().is_some_and(|j| j.path.is_some()) {
                     self.save_job();

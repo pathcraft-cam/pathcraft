@@ -44,6 +44,11 @@ pub struct Program {
     /// what incremental words added: the reader's assumption, not the program's statement. From
     /// it on, the axis no longer depends on the start.
     pub axis_set: [Option<usize>; 3],
+    /// Per rotary axis (A, B, C): the index in `events` of the first motion that sets it to a
+    /// programmed angle (a word in absolute distance mode), `None` when the program has none.
+    /// Before it the angle is [`Machine::start`]'s, the reader's assumption: a rotary joint may
+    /// stand anywhere when a file starts (D66).
+    pub rotary_set: [Option<usize>; 3],
 }
 
 /// Reads G-code text: lexes and interprets every line up to M2/M30 or the closing `%`. The
@@ -158,6 +163,11 @@ impl<'a> Reader<'a> {
         self.it.axis_set
     }
 
+    /// [`Program::rotary_set`] of the lines read so far.
+    pub fn rotary_set(&self) -> [Option<usize>; 3] {
+        self.it.rotary_set
+    }
+
     /// The check [`read`] makes at the end of the text, as if the text ended here: an opening
     /// `%` without its closing `%` is an error, and so is a program without an end word where
     /// the profile requires one (`end_required`).
@@ -184,6 +194,7 @@ impl<'a> Reader<'a> {
         self.check_end()?;
         Ok(Program {
             axis_set: self.it.axis_set,
+            rotary_set: self.it.rotary_set,
             events: self.it.events,
             warnings: self.sink.finish(),
         })
@@ -356,6 +367,8 @@ struct Interp<'a> {
     pos: Joints,
     /// [`Program::axis_set`] so far.
     axis_set: [Option<usize>; 3],
+    /// [`Program::rotary_set`] so far.
+    rotary_set: [Option<usize>; 3],
     /// The line of a G28/G30 move: the position since then is controller state.
     pos_lost: Option<usize>,
     moved: bool,
@@ -424,6 +437,7 @@ impl<'a> Interp<'a> {
             mist: false,
             pos: machine.start,
             axis_set: [None; 3],
+            rotary_set: [None; 3],
             pos_lost: None,
             moved: false,
             warned_nounits: false,
@@ -1128,21 +1142,27 @@ impl<'a> Interp<'a> {
         Ok(())
     }
 
-    /// The linear axes the block's words set to a programmed place: a word in absolute distance
-    /// mode or under G53. Read before [`Interp::target`] takes the words.
-    fn sets_axes(&self, cls: &Cls, g53: bool) -> [bool; 3] {
+    /// The axes the block's words set to a programmed place, X, Y, Z, A, B, C: a word in
+    /// absolute distance mode, or a linear word under G53. Read before [`Interp::target`] takes
+    /// the words.
+    fn sets_axes(&self, cls: &Cls, g53: bool) -> [bool; 6] {
         let abs = g53 || self.distance == Distance::Absolute;
+        let rot = self.distance == Distance::Absolute;
         [
             abs && cls.has(b'X'),
             abs && cls.has(b'Y'),
             abs && cls.has(b'Z'),
+            rot && cls.has(b'A'),
+            rot && cls.has(b'B'),
+            rot && cls.has(b'C'),
         ]
     }
 
     /// Records the event about to be emitted as the first that sets the axes of `set`.
-    fn mark_axes(&mut self, set: [bool; 3]) {
+    fn mark_axes(&mut self, set: [bool; 6]) {
         let next = self.events.len();
-        for (slot, s) in self.axis_set.iter_mut().zip(set) {
+        let slots = self.axis_set.iter_mut().chain(self.rotary_set.iter_mut());
+        for (slot, s) in slots.zip(set) {
             if s && slot.is_none() {
                 *slot = Some(next);
             }

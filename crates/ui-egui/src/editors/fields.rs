@@ -175,6 +175,14 @@ pub(crate) fn new_op_name(fields: &mut [Field]) {
     }
 }
 
+/// The note under a waterline's *Select geometry* (M2h.12, [`Field::note`]): what limiting it
+/// to faces cuts, and that a face it cannot reach is said, so nobody expects a face's floor
+/// to be finished by a waterline.
+pub(crate) const FACES_NOTE: &str = "The waterline cuts only near the chosen faces: where its \
+     cutter comes within the step down (at most the tool radius) of them, at every level. A \
+     chosen face no level reaches, such as a flat top or an underside, gets a warning after \
+     Calculate.";
+
 /// The fields of an operation of `kind`.
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let k = format!("/kind/{kind}");
@@ -251,6 +259,51 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             ],
         ));
     }
+    // An operation that reads faces (M2h.11: the waterline) chooses faces of its 3D part in
+    // the 3D view instead; with them goes the part file they count in, kept and never shown.
+    let by_face =
+        crate::view3d::filter::usable_by(kind).contains(crate::view3d::filter::PickKind::Face);
+    if by_face {
+        variants = vec![
+            Variant::unit("all"),
+            Variant::with(
+                "faces",
+                vec![
+                    Field::new(
+                        "Faces",
+                        "",
+                        Kind::IntList {
+                            first: 1,
+                            one: "face",
+                            many: "faces",
+                        },
+                    )
+                    .hint("Chosen in the 3D view with Select geometry")
+                    .tooltip(
+                        "The faces of the 3D part this operation works on: the faces of a STEP \
+                         file's solid, numbered from 1 in the file's order, as the 3D view \
+                         names them (Face 1), or the flat faces of an STL or 3MF mesh, each \
+                         numbered by its first triangle in the file (from 1); curved surfaces \
+                         of a mesh are not offered. Select geometry chooses them in the 3D \
+                         view. The job file counts from 0 and records the file they were \
+                         chosen in: after the part's file changes, they are chosen again.",
+                    ),
+                    Field::new(
+                        "",
+                        "#file",
+                        Kind::Kept {
+                            at: "/geometry/faces_sha256",
+                        },
+                    )
+                    .hint("The part file the faces were chosen in; kept, not shown")
+                    .tooltip(
+                        "The SHA-256 of the part file the faces count in, recorded with them \
+                         (the job file's faces_sha256).",
+                    ),
+                ],
+            ),
+        ];
+    }
     let selection = Field::new(
         "Selection",
         "/geometry/select",
@@ -263,8 +316,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     .hint("What of the part this operation works on")
     .tooltip(
         "All of the part: every contour or region. Contours: the ones chosen in the 3D view \
-         with Select geometry (open ones too). Facing, Z-level roughing, raster finishing and \
-         waterline work on the whole part only.",
+         with Select geometry (open ones too). Faces: the faces of a 3D part chosen in the 3D \
+         view (waterline). Facing, Z-level roughing and raster finishing work on the whole \
+         part only.",
     );
     // Profile, pocket and drill choose their contours in the 3D view (M2d.1).
     let select_geometry = Field::new(
@@ -274,13 +328,30 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             why_not: c.choose.clone(),
         },
     )
-    .hint("Click contours in the 3D view to add or remove them")
-    .tooltip(
+    .hint(if by_face {
+        "Click faces of the part in the 3D view to add or remove them"
+    } else {
+        "Click contours in the 3D view to add or remove them"
+    })
+    .tooltip(if by_face {
+        "Starts choosing in the 3D view: a click on a face of the part adds it, a click on a \
+         chosen one removes it; Done puts the choice into this editor and its Apply sends it, \
+         Cancel or Escape keeps what was chosen before. A STEP part has its faces; a mesh (STL, \
+         3MF) offers its planar faces. The waterline then cuts only where its cutter comes within the \
+         step down (at most the tool radius) of the chosen faces, as open pieces where a \
+         loop leaves them; a chosen face no level reaches gets a warning that says why."
+    } else {
         "Starts choosing in the 3D view: a click on a contour of the part adds it, a click on \
          a chosen one removes it; Done puts the choice into this editor and its Apply sends \
          it, Cancel or Escape keeps what was chosen before. A drill drills the full circles \
-         among them.",
-    );
+         among them."
+    });
+    // Said under the button, before anyone calculates (M2h.12).
+    let select_geometry = if by_face {
+        select_geometry.note(FACES_NOTE)
+    } else {
+        select_geometry
+    };
     let part = Field::new(
         "Geometry part",
         "/geometry/part",
@@ -830,6 +901,21 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                          each horizontal upward face plus the Z allowance, so every floor keeps \
                          exactly the allowance.",
                     ),
+                // M2h.14: level first (the default) or each stack of contours down to its
+                // bottom before the next.
+                choices(
+                    "Order",
+                    &format!("{k}/order"),
+                    &labels::WATERLINE_ORDER,
+                    "level",
+                )
+                .hint("Level by level, or each region down to its bottom first")
+                .tooltip(
+                    "Level by level (the default): every contour of a level before the next level \
+                     down. Region by region: the contours stacked from one level to the next \
+                     around one feature are cut down to their bottom before the next feature, \
+                     which can save retracts between features.",
+                ),
             ],
         ),
         // V-carving (M5.7, M5.8): its flat-bottom switch and the floor's clearing pockets.
@@ -1069,6 +1155,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let mut geometry_advanced = Vec::new();
     match kind {
         "facing" => geometry_advanced.extend([part, selection]),
+        // Its faces are chosen in the 3D view, as a 2D operation's contours are (M2h.11).
+        _ if by_face => out.push(Field::section(
+            "Geometry selection",
+            vec![part, selection, select_geometry],
+        )),
         _ if solid => {
             out.push(Field::section("Geometry selection", vec![part]));
             geometry_advanced.push(selection);
@@ -1390,22 +1481,57 @@ fn laser_fields(
     ]
 }
 
-/// The material of a stock or a feed preset (no default in the format: it is chosen).
-fn material(label: &str, ptr: &str) -> Field {
+/// The stock's material field alone, for tests of its kinds (M2h.2).
+#[cfg(test)]
+pub(crate) fn stock_material_field() -> Field {
+    material("Material", "/material", Absent::Ask)
+}
+
+/// The preset material field alone, for tests of the tool's default preset (M2h.3).
+#[cfg(test)]
+pub(crate) fn preset_material_field() -> Field {
+    preset_material()
+}
+
+/// What the material choice of a preset shows for none: the tool's default (M2h.1).
+pub(crate) const DEFAULT_PRESET: &str = "default (any material)";
+
+/// A feed preset's material: one material, or none for the tool's default (M2h.3), which a
+/// new operation takes when the tool has no preset for the stock's material.
+fn preset_material() -> Field {
+    material("Preset material", "/material", Absent::Omit)
+        .default_text(DEFAULT_PRESET)
+        .hint("The stock material these feeds are for, or the tool's default")
+        .tooltip(
+            "A new operation on stock of this material takes these feeds. The default (no \
+             material, at most one per tool) is taken when the tool has no preset for the \
+             stock's material nor a close one.",
+        )
+}
+
+/// The material of a stock (no default in the format: it is chosen, `absent` [`Absent::Ask`])
+/// or a feed preset (none is the tool's default, [`Absent::Omit`]).
+fn material(label: &str, ptr: &str, absent: Absent) -> Field {
     let kind = |what: &str| {
         Field::new(
             &format!("{what} kind"),
             "/kind",
-            Kind::Text { required: true },
+            Kind::Text { required: false },
         )
-        .hint("Its name, as the tool presets name it")
-        .tooltip("Free text; a feed preset applies when its material is the same.")
+        .omit_empty()
+        .default_text(&format!("any {}", what.to_lowercase()))
+        .hint("Its name, as the tool presets name it; empty for any")
+        .tooltip(
+            "Free text, optional. A feed preset is found by the closest material: the preset \
+             for this kind, else one for the class without a kind, else one for the class with \
+             any kind (the editor names it); never one of another material.",
+        )
     };
     Field::new(
         label,
         ptr,
         Kind::Variant {
-            absent: Absent::Ask,
+            absent,
             variants: vec![
                 Variant::unit("aluminium"),
                 Variant::with("plastic", vec![kind("Plastic")]),
@@ -1479,6 +1605,8 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
                         ),
                     ],
                 ),
+                // Retired (M2h.7): Fit to part under the size does it as a box. A file that has
+                // it shows it and keeps it until the user chooses another shape.
                 Variant::with(
                     "from_part",
                     vec![
@@ -1492,23 +1620,24 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
                                  has one); not negative, 0 is the part's box itself.",
                             ),
                     ],
-                ),
+                )
+                .retired(),
                 Variant::with(
                     "cylinder",
                     vec![
-                        // A direction, not a length: shown alike in every display unit.
-                        point("Cylinder axis", "/axis")
-                            .hint("Direction of the round stock's axis (no unit)")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        point("Cylinder centre (mm)", "/center")
-                            .hint("A point on the axis")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        Field::req("Cylinder radius (mm)", "/radius")
-                            .hint("Radius of the round stock")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
-                        Field::req("Cylinder length (mm)", "/length")
-                            .hint("Length along the axis")
-                            .tooltip("Round stock needs rotary work (roadmap M6)."),
+                        Field::new(
+                            "Cylinder size (mm)",
+                            "",
+                            Kind::SizedCylinder {
+                                around: around.clone(),
+                            },
+                        )
+                        .hint("Its diameter and its length along the axis, each above 0")
+                        .tooltip(
+                            "Round stock along X, Y or Z of the job frame, its centre over the \
+                             centre of the part's box. It needs rotary workholding, which this \
+                             build cannot plan for (roadmap M6).",
+                        ),
                     ],
                 ),
             ],
@@ -1517,11 +1646,12 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
     .labels(&labels::STOCK_SHAPE)
     .hint("The raw material before the first operation")
     .tooltip(
-        "Size: a block of the sizes you give, placed around the part. Part plus margins: the \
-         part's bounding box with a margin on every side. Cylinder: round stock, for rotary \
-         work (not machinable in this build).",
+        "Size: a block of the sizes you give, placed around the part; Fit to part fills them \
+         from the part's box plus a margin on every side. Cylinder: round stock, for rotary \
+         work (not machinable in this build). Part plus margins, which older files use, is \
+         shown for them and kept until you choose another shape.",
     );
-    let material = material("Material", "/stock/material")
+    let material = material("Material", "/stock/material", Absent::Ask)
         .hint("What the stock is; it picks the tools' feed presets")
         .tooltip(
             "No default: choose it. A new operation takes its feeds from its tool's preset for \
@@ -1778,9 +1908,7 @@ pub(crate) fn part_fields() -> Vec<Field> {
 /// The fields of a feed preset of a tool, for one material.
 fn preset_fields() -> Vec<Field> {
     vec![
-        material("Preset material", "/material")
-            .hint("The stock material these feeds are for")
-            .tooltip("A new operation on stock of this material takes these feeds."),
+        preset_material(),
         Field::req("Preset spindle (rpm)", "/rpm")
             .hint("Spindle speed for this material")
             .tooltip("From the tool maker's data; above 0."),
@@ -1971,7 +2099,9 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                 .hint("Feeds and steps for each material, from the tool maker's data")
                 .tooltip(
                     "A new operation with this tool on stock of a preset's material starts \
-                     with that preset's spindle speed, feeds, step down and stepover.",
+                     with that preset's spindle speed, feeds, step down and stepover; on any \
+                     other material, with the tool's default preset (one without a material), \
+                     if it has one.",
                 ),
             ],
         ),
@@ -1983,6 +2113,89 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
         Field::section("Cutting", cutting),
         Field::advanced_for("Advanced tool fields", advanced),
     ]
+}
+
+/// The fields of a tool of the user's library in its window (M2i.5): a job tool's
+/// ([`tool_fields_in`]) with the library's own. Its T number is optional (only a job's tools
+/// need one), it may lie in a folder under its kind and carry notes, and its feed presets are
+/// the window's table: the second value is their list field, which the form loads and builds
+/// with the first's fields but the window draws itself.
+pub(crate) fn library_tool_fields_in(units: Units) -> (Vec<Field>, Field) {
+    let mut fields = tool_fields_in(units);
+    let mut presets = None;
+    for section in &mut fields {
+        let Kind::Section {
+            title,
+            fields: inner,
+            ..
+        } = &mut section.kind
+        else {
+            continue;
+        };
+        for f in inner.iter_mut() {
+            match f.ptr.as_str() {
+                "/id" => {
+                    *f = Field::new("Tool name", "/id", Kind::Text { required: true })
+                        .hint("A short name, unique in the library: flat6")
+                        .tooltip(&name_tooltip("tools"));
+                }
+                "/tool/number" => {
+                    *f = Field::new(
+                        "Tool number (T)",
+                        "/tool/number",
+                        Kind::Int { required: false },
+                    )
+                    .default_text("none")
+                    .hint("Optional: the T word a job calls it by")
+                    .tooltip(
+                        "A whole number from 1, or empty. A job gives the tool this number \
+                             when no other tool of the job has it, else the next free one.",
+                    );
+                }
+                _ => {}
+            }
+        }
+        if title == "Identification" {
+            inner.push(
+                Field::new("Folder", "/group", Kind::Text { required: false })
+                    .omit_empty()
+                    .default_text("none")
+                    .hint("Your own folder under the tool's kind: roughing")
+                    .tooltip(
+                        "Tools with the same folder stand together under their kind in the \
+                         library's tree. Empty for none.",
+                    ),
+            );
+            inner.push(
+                Field::new("Notes", "/notes", Kind::Text { required: false })
+                    .omit_empty()
+                    .default_text("none")
+                    .hint("Anything worth remembering about the tool")
+                    .tooltip("Free text, kept in the library only; a job's copy has none."),
+            );
+        }
+        // The presets leave the advanced fields for the table.
+        if let Some(at) = inner.iter().position(|f| f.label == "Feeds per material") {
+            let held = inner.remove(at);
+            if let Kind::Section {
+                fields: mut list, ..
+            } = held.kind
+            {
+                presets = list.pop();
+            }
+        }
+    }
+    let presets = presets.unwrap_or_else(|| {
+        Field::new(
+            "Feed presets",
+            "/presets",
+            Kind::List {
+                item: "preset".to_owned(),
+                fields: preset_fields(),
+            },
+        )
+    });
+    (fields, presets)
 }
 
 /// The thread mill's fields (M5.43): the crest diameter shares the other kinds' `/d`, so it
