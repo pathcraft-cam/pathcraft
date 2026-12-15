@@ -19,11 +19,10 @@
 //!   form, and under them the feeds and speeds per material as a table, one row a preset;
 //!   *Apply library tool* and *Reset library tool* (`tool_library::edit`).
 //!
-//! A job tool's inspector says whether it is linked to its library tool, changed, or not in
-//! the library ([`crate::tool_library::Link`]); a changed one offers *Update library tool*
-//! (after a prompt, since the library is outside the job's undo) and *Reset from library*
-//! (one `job.edit`, undoable), one not in the library *Save to library*. What the buttons do
-//! is [`crate::tool_library`]'s.
+//! A job tool's inspector says how it stands to the libraries ([`crate::tool_library::Link`]):
+//! a tool from a library offers *Detach from library* (one `job.edit`, undoable), one that is
+//! not in a library *Save to library*, which links it; both offer *Save as preset for
+//! <material>*. What the buttons do is `library_link.rs`'.
 
 use super::material_text;
 use crate::Shell;
@@ -177,7 +176,7 @@ impl Shell {
             (Ask::New(kind), _) => self.new_library_tool(kind),
             (Ask::Duplicate, Some(id)) => self.duplicate_library_tool(library, id),
             (Ask::Delete, Some(id)) => self.ask_delete_library_tool(library, id),
-            (Ask::AddToJob, Some(id)) => self.add_library_tool(id),
+            (Ask::AddToJob, Some(id)) => self.add_library_tool(library, id),
             (Ask::Apply, Some(id)) => {
                 self.apply_library_tool(library, id);
             }
@@ -521,78 +520,65 @@ impl Shell {
         }
     }
 
-    /// Whether the open job holds the library tool `t`: its tool with the same id, and how
-    /// that copy stands to it.
+    /// Whether the open job holds a copy of the library tool `t` (a tool linked to it), and
+    /// how that copy stands to it.
     fn in_job_line(&self, ui: &mut Ui, t: &Value) {
         let Some(j) = &self.ws.job else {
             theme::hint(ui, "No job open: open or start one to add the tool to it.");
             return;
         };
         let id = t["id"].as_str().unwrap_or_default();
-        let copy = j.job["tools"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|e| e["id"] == id);
-        match copy {
+        // The library the window shows the tool of.
+        let library = self
+            .library
+            .window
+            .as_ref()
+            .map_or_else(|| self.first_library_name(), |w| w.node.library.clone());
+        match tool_library::job_copy(&j.job, &library, id) {
             None => {
                 theme::hint(ui, "Not in this job.");
             }
             Some(e) => {
-                let link = tool_library::link_status(std::slice::from_ref(t), e);
+                let link = tool_library::link_status(&self.libraries, e);
                 let number = crate::form::number_text(&e["tool"]["number"]);
+                let copy = e["id"].as_str().unwrap_or_default();
                 theme::icon_text(
                     ui,
                     link.icon(),
                     link.color(),
-                    format!("In this job as T{number} {id}: {}", link.text()),
+                    format!("In this job as T{number} {copy}: {}", link.text()),
                 );
             }
         }
     }
 
-    /// Over a job tool's editor (M2d.8): how it stands to the library, and what can be done
-    /// about it, each button saying why when it is disabled: a changed tool's *Update library
-    /// tool* and *Reset from library*, and *Save to library* for one not in the library. A
-    /// single preset is saved from an operation's feeds (M2d.9, `library_feeds`).
+    /// Over a job tool's editor (M2d.8, M2i.7): how it stands to the libraries, and what can
+    /// be done about it, each button saying why when it is disabled: *Detach from library*
+    /// for a tool from one, *Save to library* for one that is not in a library. A single
+    /// preset is saved from an operation's feeds (M2d.9, `library_feeds`).
     pub(super) fn library_link_ui(&mut self, ui: &mut Ui, id: &str, tool: &Value) {
-        let link = tool_library::link_status(&self.library.tools, tool);
+        let link = tool_library::link_status(&self.libraries, tool);
         ui.add_space(theme::space::XS);
         theme::icon_text(ui, link.icon(), link.color(), link.meaning(id));
-        if link == Link::Linked {
-            return;
-        }
         let kept = self.library_kept();
         ui.horizontal_wrapped(|ui| {
-            if link == Link::Changed {
-                let r = ui.add_enabled(
-                    kept.is_ok(),
-                    ActionButton::new(tool_library::UPDATE).icon(Icon::Save),
-                );
-                let r = match kept {
-                    Err(why) => r.on_disabled_hover_text(why),
-                    Ok(()) => r.on_hover_text(
-                        "Saves this tool's values, as applied in the job, over your library \
-                         tool's (its T number and notes stay); asks first, since Undo does not \
-                         take it back",
-                    ),
-                };
-                if r.clicked() {
-                    self.ask_update_library_tool(id);
-                }
+            if link != Link::NotInLibrary {
                 let hover = format!(
-                    "Gives this tool your library tool's values (its id and T number stay); \
-                     Undo takes it back\n{}",
-                    crate::actions::tooltip(tool_library::RESET).unwrap_or_default()
+                    "Makes this tool the job's alone: it is no longer refreshed from its \
+                     library, and applying a change no longer changes the library tool; Undo \
+                     takes it back\n{}",
+                    crate::actions::tooltip(tool_library::DETACH).unwrap_or_default()
                 );
                 if ui
-                    .add(ActionButton::new(tool_library::RESET).icon(Icon::Undo))
+                    .add(ActionButton::new(tool_library::DETACH).icon(Icon::Unlinked))
                     .on_hover_text(hover)
                     .clicked()
                 {
-                    self.reset_from_library(id);
+                    self.detach_tool(id);
                 }
-            } else {
+            }
+            // A tool of the job's own, or one its library lost, can be kept in a library.
+            if matches!(link, Link::NotInLibrary | Link::ToolMissing { .. }) {
                 let r = ui.add_enabled(
                     kept.is_ok(),
                     ActionButton::new("Save to library").icon(Icon::Save),
@@ -601,7 +587,8 @@ impl Shell {
                     Err(why) => r.on_disabled_hover_text(why),
                     Ok(()) => r.on_hover_text(
                         "Keeps the tool for other jobs: the values as applied in the job, with \
-                         all its presets, go to your tool library",
+                         all its presets, go to your tool library, and this tool is from the \
+                         library from then on",
                     ),
                 };
                 if r.clicked() {

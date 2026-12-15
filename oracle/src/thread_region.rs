@@ -20,7 +20,13 @@
 //!   - its teeth cut their intervals. Removal with the spindle off is `spindle_off_cut`.
 //!
 //!   Removal is a union, so the final stock does not depend on the order. Only these checks
-//!   ask how the column stood before the move.
+//!   ask how the column stood before the move. A tile's replay is [`TileStock`]: the
+//!   judgement watches its steps ([`Watch`]), a snapshot does not, and a watcher only reads
+//!   the stock, so both hold the same columns.
+//! * **Snapshots** (M5.48, oracle.md §2 step 3): [`RegionLog::stock`] gives the region's
+//!   columns after the moves logged so far, from tiles it keeps and steps forward; it is bit
+//!   for bit the replay of every tile from the start, as the judgement replays them. The
+//!   stock and the kept tiles are held to a budget (`RegionBudget`).
 //! * **The judgement, per column.** The part's material along the column comes from
 //!   [`crate::dexel::thread_material`] inside a thread's ring and Z range, and from
 //!   [`crate::solid::Bvh::column_material`] elsewhere.
@@ -144,6 +150,11 @@ pub struct RegionLog {
     tile_cap: usize,
     overflow: Option<String>,
     drift: f64,
+    /// The tiles [`RegionLog::stock`] keeps between calls.
+    cache: Option<Box<RegionCache>>,
+    /// The entries the tiles kept between calls of [`RegionLog::stock`] may hold
+    /// ([`RegionBudget`]): [`crate::MAX_SNAPSHOT_CELLS`].
+    keep_cap: u64,
 }
 
 /// What the region's judgement found, keyed by blame tag where a move is to blame.
@@ -197,6 +208,8 @@ impl RegionLog {
             tile_cap: MAX_TILE_REFS,
             overflow,
             drift: 0.0,
+            cache: None,
+            keep_cap: crate::verify::MAX_SNAPSHOT_CELLS,
         }
     }
 
@@ -453,7 +466,6 @@ impl RegionLog {
         let runout: Vec<[bool; 2]> = threads.iter().map(|t| runout_ends(t, bvh)).collect();
         let stock_top = stock_top(stock);
         let budget = Cell::new(MAX_EVALS);
-        let z = UnitVec3::Z;
         let s = self.side();
         let c = self.cell;
         // The region's X and Y rays first (oracle.md §2c item 2): they name the columns a gouge
@@ -491,338 +503,48 @@ impl RegionLog {
             }
         }
         // The covered columns: neither leftover nor gouged (on any ray).
-        let mut good: u64 = 0;
+        // The columns, tile by tile: the replay (one stepping code for the judgement and the
+        // snapshots, [`TileStock`]) with the judgement watching it.
+        let mut judge = Judge {
+            threads,
+            bvh,
+            gouge_tol,
+            leftover_tol,
+            allowance,
+            noise,
+            stock_bottom,
+            stock_top,
+            max_intervals: self.max_intervals as usize,
+            reach: &reach,
+            runout: &runout,
+            uncovered: &uncovered,
+            budget: &budget,
+            cell: c,
+            out: &mut out,
+            good: 0,
+            parts: Vec::new(),
+            gouged: Vec::new(),
+            i0: 0,
+            j0: 0,
+        };
+        let mut failed: Option<String> = None;
         for &(tx, ty) in &self.region {
             cancel.check()?;
             if budget.get() == 0 {
-                out.unsupported = Some(format!(
+                failed = Some(format!(
                     "the thread region's distance searches passed their budget of {MAX_EVALS} evaluations"
                 ));
-                return Ok(out);
+                break;
             }
-            let grid = Grid {
-                cell: c,
-                i0: tx.saturating_mul(TILE as i64),
-                j0: ty.saturating_mul(TILE as i64),
-                nx: TILE,
-                ny: TILE,
-            };
-            let mut hm = match Heightmap::tile(stock, grid) {
-                Ok(h) => h,
-                Err(u) => {
-                    out.unsupported = Some(u.message);
-                    return Ok(out);
-                }
-            };
-            let (x0, y0) = (tx as f64 * s, ty as f64 * s);
-            // The columns, from the stock: its bottom up to the tile's top.
-            let mut cols: Vec<Option<Column>> = (0..TILE * TILE)
-                .map(|k| {
-                    let (i, j) = (k % TILE, k / TILE);
-                    if !self.contains(grid.cx(i), grid.cy(j)) {
-                        return None;
-                    }
-                    // A cell outside the stock's XY is no column (the main grid skips it too).
-                    hm.cell(i, j)
-                        .map(|(h, _)| f64::from(h))
-                        .filter(|h| h.is_finite())
-                        .map(|h| Column::full(stock_bottom, h))
-                })
-                .collect();
-            // Per column, the part's material along it, computed once when first needed.
-            let mut parts: Vec<Option<Vec<(f64, f64)>>> = vec![None; TILE * TILE];
-            // Per column, whether a gouge was found in it (it is then not covered).
-            let mut gouged = vec![false; TILE * TILE];
-            for (n, e) in self.entries.iter().enumerate() {
-                if n % 4096 == 4095 {
-                    cancel.check()?;
-                }
-                match *e {
-                    Entry::Convex { shape, a, b, tag } => {
-                        let r = shape.radius();
-                        if !box_near(a, b, r, x0, y0, s) {
-                            continue;
-                        }
-                        let seg = PoseSegment {
-                            from: Pose::new(Vec3::new(a[0], a[1], a[2]), z),
-                            to: Pose::new(Vec3::new(b[0], b[1], b[2]), z),
-                        };
-                        if let Err(u) = hm.cut(&shape, &seg, tag, 0.0) {
-                            out.unsupported = Some(u.message);
-                            return Ok(out);
-                        }
-                    }
-                    Entry::Mill {
-                        tool,
-                        path,
-                        tag,
-                        spindle_on,
-                        descent,
-                        max_ramp,
-                    } => {
-                        let Some(shape) = self.mills.get(&tool) else {
-                            continue;
-                        };
-                        let reach = shape.crest_radius.max(shape.shank_radius);
-                        if !path_near(&path, reach, x0, y0, s) {
-                            continue;
-                        }
-                        let grow = match path {
-                            MillPath::Helix(_, d) => 0.5 * d,
-                            MillPath::Line(..) => 0.0,
-                        };
-                        let teeth: Vec<Piece> =
-                            shape.teeth.iter().map(|p| p.grown_radial(grow)).collect();
-                        let neck = shape.neck.grown_radial(grow);
-                        let shank = Piece {
-                            bot: vec![
-                                (0.0, shape.neck_top),
-                                (shape.shank_radius + grow, shape.neck_top),
-                            ],
-                            top: vec![(0.0, 1e6), (shape.shank_radius + grow, 1e6)],
-                            crest: None,
-                        };
-                        for j in 0..TILE {
-                            // A checkpoint a row: a helix of many turns gives a column many candidates.
-                            cancel.check()?;
-                            for i in 0..TILE {
-                                let k = j * TILE + i;
-                                let Some(Some(col)) = cols.get_mut(k) else {
-                                    continue;
-                                };
-                                let (x, y) = (grid.cx(i), grid.cy(j));
-                                if !column_near(&path, reach + grow, x, y) {
-                                    continue;
-                                }
-                                let part = match cached_part(
-                                    &mut parts,
-                                    k,
-                                    threads,
-                                    bvh,
-                                    x,
-                                    y,
-                                    (stock_bottom, stock_top),
-                                    self.max_intervals as usize,
-                                ) {
-                                    Ok(p) => p,
-                                    Err(m) => {
-                                        out.unsupported = Some(m);
-                                        return Ok(out);
-                                    }
-                                };
-                                if let Some((h, htag)) = hm.cell(i, j) {
-                                    let (len, g) = cap_checked(
-                                        col,
-                                        f64::from(h),
-                                        htag,
-                                        x,
-                                        y,
-                                        &part,
-                                        threads,
-                                        bvh,
-                                        gouge_tol,
-                                        &mut out.gouges,
-                                        &budget,
-                                        gouged.get(k).copied().unwrap_or(false),
-                                    );
-                                    out.removed_mm3 += c * c * len;
-                                    if g && let Some(f) = gouged.get_mut(k) {
-                                        *f = true;
-                                    }
-                                }
-                                // Neck and shank, against the column as it stands: contact
-                                // with stock, and the part's material inside them.
-                                for (name, piece) in [("neck", &neck), ("shank", &shank)] {
-                                    let swept = match sweep(piece, &path, x, y) {
-                                        Ok(v) => v,
-                                        Err(m) => {
-                                            out.unsupported = Some(m);
-                                            return Ok(out);
-                                        }
-                                    };
-                                    for (lo, hi) in swept {
-                                        let met = intersect(&col.iv, lo, hi);
-                                        if gouge_check(
-                                            &met,
-                                            x,
-                                            y,
-                                            &part,
-                                            threads,
-                                            bvh,
-                                            gouge_tol,
-                                            tag,
-                                            if name == "neck" {
-                                                &mut out.neck_gouges
-                                            } else {
-                                                &mut out.shank_gouges
-                                            },
-                                            &budget,
-                                            gouged.get(k).copied().unwrap_or(false),
-                                        ) && let Some(g) = gouged.get_mut(k)
-                                        {
-                                            *g = true;
-                                        }
-                                        let ov = col.overlap(lo, hi);
-                                        if ov > noise {
-                                            let e = out.contacts.entry(tag).or_insert((
-                                                name,
-                                                0.0,
-                                                [x, y, lo],
-                                            ));
-                                            if ov > e.1 {
-                                                *e = (name, ov, [x, y, lo]);
-                                            }
-                                        }
-                                    }
-                                }
-                                for tooth in &teeth {
-                                    let swept = match sweep(tooth, &path, x, y) {
-                                        Ok(v) => v,
-                                        Err(m) => {
-                                            out.unsupported = Some(m);
-                                            return Ok(out);
-                                        }
-                                    };
-                                    for (lo, hi) in swept {
-                                        let ov = col.overlap(lo, hi);
-                                        // Every removal counts toward the volume and is
-                                        // judged for a gouge; the ramp and spindle findings
-                                        // wait for more than the height noise (a split
-                                        // groove leaves the next helix a sliver).
-                                        out.removed_mm3 += total_overlap(col, lo, hi) * c * c;
-                                        if ov > noise {
-                                            if descent > 0.0 && descent > max_ramp {
-                                                out.ramps.entry(tag).or_insert((
-                                                    descent,
-                                                    max_ramp,
-                                                    [x, y, lo],
-                                                ));
-                                            }
-                                            if !spindle_on {
-                                                let e = out
-                                                    .spindle_off
-                                                    .entry(tag)
-                                                    .or_insert((0.0, [x, y, lo]));
-                                                e.0 = e.0.max(ov);
-                                            }
-                                        }
-                                        // A gouge this move made: removed part material.
-                                        let removed = intersect(&col.iv, lo, hi);
-                                        col.cut(lo, hi);
-                                        if gouge_check(
-                                            &removed,
-                                            x,
-                                            y,
-                                            &part,
-                                            threads,
-                                            bvh,
-                                            gouge_tol,
-                                            tag,
-                                            &mut out.gouges,
-                                            &budget,
-                                            gouged.get(k).copied().unwrap_or(false),
-                                        ) && let Some(g) = gouged.get_mut(k)
-                                        {
-                                            *g = true;
-                                        }
-                                    }
-                                }
-                                if col.len() > self.max_intervals as usize {
-                                    out.unsupported = Some(format!(
-                                        "a thread-region column needs more than {} intervals",
-                                        self.max_intervals
-                                    ));
-                                    return Ok(out);
-                                }
-                            }
-                        }
-                    }
-                }
+            if let Err(m) = self.replay_tile(stock, (tx, ty), stock_bottom, &mut judge, cancel)? {
+                failed = Some(m);
+                break;
             }
-            // The final columns: cap at the tile's height, then judge.
-            for j in 0..TILE {
-                for i in 0..TILE {
-                    let k = j * TILE + i;
-                    let Some(Some(col)) = cols.get_mut(k) else {
-                        continue;
-                    };
-                    let (x, y) = (grid.cx(i), grid.cy(j));
-                    let part = match cached_part(
-                        &mut parts,
-                        k,
-                        threads,
-                        bvh,
-                        x,
-                        y,
-                        (stock_bottom, stock_top),
-                        self.max_intervals as usize,
-                    ) {
-                        Ok(p) => p,
-                        Err(m) => {
-                            out.unsupported = Some(m);
-                            return Ok(out);
-                        }
-                    };
-                    if let Some((h, htag)) = hm.cell(i, j) {
-                        let (len, g) = cap_checked(
-                            col,
-                            f64::from(h),
-                            htag,
-                            x,
-                            y,
-                            &part,
-                            threads,
-                            bvh,
-                            gouge_tol,
-                            &mut out.gouges,
-                            &budget,
-                            gouged.get(k).copied().unwrap_or(false),
-                        );
-                        out.removed_mm3 += c * c * len;
-                        if g && let Some(f) = gouged.get_mut(k) {
-                            *f = true;
-                        }
-                    }
-                    out.columns += 1;
-                    let zt = col.iv.last().map_or(stock_bottom, |v| v.1);
-                    // Stock in a runout band is excused (D103): the band is not searched.
-                    let outside = difference(
-                        &difference(&col.iv, &part),
-                        &runout_bands(threads, &runout, x, y),
-                    );
-                    let mut worst: f64 = 0.0;
-                    let mut at = [x, y, zt];
-                    // Each column is decided against the leftover limit itself (its area
-                    // counts); past it, only a worse value within the column matters.
-                    let floor = allowance + leftover_tol;
-                    let global = out.leftover.map_or(0.0, |(w, _)| w + allowance);
-                    for &(lo, hi) in &outside {
-                        let thr = if worst > floor {
-                            worst.max(global)
-                        } else {
-                            floor
-                        };
-                        let (d, zz) = max_distance(lo, hi, thr, 1.0, &budget, &|zz| {
-                            leftover_distance(threads, &reach, bvh, [x, y, zz])
-                        });
-                        if d > worst {
-                            worst = d;
-                            at = [x, y, zz];
-                        }
-                    }
-                    let excess = worst - allowance;
-                    if excess > leftover_tol {
-                        out.leftover_area_mm2 += c * c;
-                        if out.leftover.is_none_or(|(w, _)| excess > w) {
-                            out.leftover = Some((excess, at));
-                        }
-                    } else if !gouged.get(k).copied().unwrap_or(false)
-                        && !uncovered.holds(grid.i0 + i as i64, grid.j0 + j as i64)
-                    {
-                        good += 1;
-                    }
-                }
-            }
+        }
+        let good = judge.good;
+        if let Some(m) = failed {
+            out.unsupported = Some(m);
+            return Ok(out);
         }
         out.good_columns = good;
         if budget.get() == 0 {
@@ -974,6 +696,885 @@ impl RegionLog {
             done += len;
         }
         Ok(uncovered)
+    }
+}
+
+/// What the replay of a tile ([`TileStock`]) shows the code that watches it: the judgement
+/// ([`Judge`]) or nothing (a snapshot, [`Quiet`]). A watcher sees each step before the replay
+/// applies it and never changes the stock, so every watcher sees the same stock. An `Err` is
+/// the region's `unsupported`.
+trait Watch {
+    /// A tile's replay starts.
+    fn start_tile(&mut self, grid: &Grid);
+    /// Whether the neck and shank of a thread-mill move are swept (they remove nothing).
+    fn wants_neck(&self) -> bool;
+    /// Column `k` at `(x, y)` is about to be capped or cut, or is final.
+    fn column(&mut self, k: usize, x: f64, y: f64) -> Result<(), String>;
+    /// Column `k` is about to be capped at the tile's height `h` (blame `htag`).
+    fn cap(&mut self, k: usize, col: &Column, h: f64, htag: u32, x: f64, y: f64);
+    /// The neck or shank of move `m` meets `[lo, hi]` of column `k` (nothing is removed).
+    fn neck(&mut self, k: usize, piece: NeckPiece<'_>, x: f64, y: f64);
+    /// A tooth of move `m` is about to remove `[lo, hi]` from column `k`.
+    fn tooth(&mut self, k: usize, col: &Column, span: (f64, f64), m: &MillStep, x: f64, y: f64);
+    /// Column `k` (cell `(i, j)` of the tile) is final.
+    fn finish(&mut self, k: usize, i: usize, col: &Column, j: usize, x: f64, y: f64);
+}
+
+/// A thread-mill move as the replay applies it.
+#[derive(Debug, Clone, Copy)]
+struct MillStep {
+    tag: u32,
+    spindle_on: bool,
+    descent: f64,
+    max_ramp: f64,
+}
+
+/// A neck or shank sweep through a column, for [`Watch::neck`].
+struct NeckPiece<'a> {
+    name: &'static str,
+    col: &'a Column,
+    lo: f64,
+    hi: f64,
+    tag: u32,
+}
+
+/// The watcher of a snapshot: it sees nothing.
+pub(crate) struct Quiet;
+
+impl Watch for Quiet {
+    fn start_tile(&mut self, _: &Grid) {}
+    fn wants_neck(&self) -> bool {
+        false
+    }
+    fn column(&mut self, _: usize, _: f64, _: f64) -> Result<(), String> {
+        Ok(())
+    }
+    fn cap(&mut self, _: usize, _: &Column, _: f64, _: u32, _: f64, _: f64) {}
+    fn neck(&mut self, _: usize, _: NeckPiece<'_>, _: f64, _: f64) {}
+    fn tooth(&mut self, _: usize, _: &Column, _: (f64, f64), _: &MillStep, _: f64, _: f64) {}
+    fn finish(&mut self, _: usize, _: usize, _: &Column, _: usize, _: f64, _: f64) {}
+}
+
+/// One tile of the region's stock during the replay (module docs, "The replay, per tile"):
+/// its heightmap tile, which takes the convex pieces as the main grid did, and its Z columns.
+#[derive(Debug, Clone)]
+pub(crate) struct TileStock {
+    pub(crate) grid: Grid,
+    hm: Heightmap,
+    /// The stock's height at each cell before any move (`None` outside the stock's XY).
+    h0: Vec<Option<f64>>,
+    /// The columns a thread-mill move has reached so far, by `j · TILE + i`.
+    cols: Vec<Option<Column>>,
+    /// Entries of the log applied, from the first.
+    pub(crate) applied: usize,
+    /// Columns a thread-mill move reached while [`RegionLog::contains`] did not hold them yet
+    /// (a move on a tile edge the log filed under the next tile). A later move can bring them
+    /// into the region; the replay from the start then gives them that move's cut, so a cache
+    /// holding such a column replays the tile again ([`RegionCache::sync`]).
+    skipped: BTreeSet<usize>,
+}
+
+impl TileStock {
+    /// Tile `(tx, ty)` of `log` before any move.
+    fn new(log: &RegionLog, stock: &StockShape, (tx, ty): (i64, i64)) -> Result<TileStock, String> {
+        let grid = Grid {
+            cell: log.cell,
+            i0: tx.saturating_mul(TILE as i64),
+            j0: ty.saturating_mul(TILE as i64),
+            nx: TILE,
+            ny: TILE,
+        };
+        let hm = Heightmap::tile(stock, grid).map_err(|u| u.message)?;
+        // A cell outside the stock's XY is no column (the main grid skips it too).
+        let h0 = (0..TILE * TILE)
+            .map(|k| {
+                hm.cell(k % TILE, k / TILE)
+                    .map(|(h, _)| f64::from(h))
+                    .filter(|h| h.is_finite())
+            })
+            .collect();
+        Ok(TileStock {
+            grid,
+            hm,
+            h0,
+            cols: vec![None; TILE * TILE],
+            applied: 0,
+            skipped: BTreeSet::new(),
+        })
+    }
+
+    /// The intervals of the columns reached so far.
+    fn intervals(&self) -> u64 {
+        self.cols
+            .iter()
+            .flatten()
+            .map(|c| c.len() as u64)
+            .fold(0u64, u64::saturating_add)
+    }
+
+    /// Applies the log's next entry; `Ok(Ok(true))` when it reached the tile (its heightmap
+    /// or a column may have changed). A column first reached by a thread-mill move starts as
+    /// the stock from its bottom to its height before any move, as every column of the region
+    /// does: no earlier move touched it.
+    fn step<W: Watch>(
+        &mut self,
+        log: &RegionLog,
+        stock_bottom: f64,
+        w: &mut W,
+        cancel: &pathcraft_geom::Cancel,
+    ) -> Result<Result<bool, String>, pathcraft_geom::Cancelled> {
+        let n = self.applied;
+        let Some(e) = log.entries.get(n) else {
+            return Ok(Ok(false));
+        };
+        self.applied += 1;
+        if n % 4096 == 4095 {
+            cancel.check()?;
+        }
+        let s = log.side();
+        let grid = self.grid;
+        let (x0, y0) = (grid.i0 as f64 * log.cell, grid.j0 as f64 * log.cell);
+        match *e {
+            Entry::Convex { shape, a, b, tag } => {
+                let r = shape.radius();
+                if !box_near(a, b, r, x0, y0, s) {
+                    return Ok(Ok(false));
+                }
+                let z = UnitVec3::Z;
+                let seg = PoseSegment {
+                    from: Pose::new(Vec3::new(a[0], a[1], a[2]), z),
+                    to: Pose::new(Vec3::new(b[0], b[1], b[2]), z),
+                };
+                if let Err(u) = self.hm.cut(&shape, &seg, tag, 0.0) {
+                    return Ok(Err(u.message));
+                }
+            }
+            Entry::Mill {
+                tool,
+                path,
+                tag,
+                spindle_on,
+                descent,
+                max_ramp,
+            } => {
+                let Some(shape) = log.mills.get(&tool) else {
+                    return Ok(Ok(false));
+                };
+                let reach = shape.crest_radius.max(shape.shank_radius);
+                if !path_near(&path, reach, x0, y0, s) {
+                    return Ok(Ok(false));
+                }
+                let grow = match path {
+                    MillPath::Helix(_, d) => 0.5 * d,
+                    MillPath::Line(..) => 0.0,
+                };
+                let teeth: Vec<Piece> = shape.teeth.iter().map(|p| p.grown_radial(grow)).collect();
+                let neck = shape.neck.grown_radial(grow);
+                let shank = Piece {
+                    bot: vec![
+                        (0.0, shape.neck_top),
+                        (shape.shank_radius + grow, shape.neck_top),
+                    ],
+                    top: vec![(0.0, 1e6), (shape.shank_radius + grow, 1e6)],
+                    crest: None,
+                };
+                let step = MillStep {
+                    tag,
+                    spindle_on,
+                    descent,
+                    max_ramp,
+                };
+                for j in 0..TILE {
+                    // A checkpoint a row: a helix of many turns gives a column many candidates.
+                    cancel.check()?;
+                    for i in 0..TILE {
+                        let k = j * TILE + i;
+                        let (x, y) = (grid.cx(i), grid.cy(j));
+                        if !column_near(&path, reach + grow, x, y) {
+                            continue;
+                        }
+                        let Some(slot) = self.cols.get_mut(k) else {
+                            continue;
+                        };
+                        // A column of the region (as the log holds it now) not reached
+                        // before.
+                        if slot.is_none() {
+                            let Some(h0) = self.h0.get(k).copied().flatten() else {
+                                continue;
+                            };
+                            if !log.contains(x, y) {
+                                self.skipped.insert(k);
+                                continue;
+                            }
+                            *slot = Some(Column::full(stock_bottom, h0));
+                        }
+                        let Some(col) = slot.as_mut() else {
+                            continue;
+                        };
+                        if let Err(m) = w.column(k, x, y) {
+                            return Ok(Err(m));
+                        }
+                        if let Some((h, htag)) = self.hm.cell(i, j) {
+                            w.cap(k, col, f64::from(h), htag, x, y);
+                            col.cap(f64::from(h));
+                        }
+                        // Neck and shank, against the column as it stands.
+                        if w.wants_neck() {
+                            for (name, piece) in [("neck", &neck), ("shank", &shank)] {
+                                let swept = match sweep(piece, &path, x, y) {
+                                    Ok(v) => v,
+                                    Err(m) => return Ok(Err(m)),
+                                };
+                                for (lo, hi) in swept {
+                                    let p = NeckPiece {
+                                        name,
+                                        col,
+                                        lo,
+                                        hi,
+                                        tag,
+                                    };
+                                    w.neck(k, p, x, y);
+                                }
+                            }
+                        }
+                        for tooth in &teeth {
+                            let swept = match sweep(tooth, &path, x, y) {
+                                Ok(v) => v,
+                                Err(m) => return Ok(Err(m)),
+                            };
+                            for (lo, hi) in swept {
+                                w.tooth(k, col, (lo, hi), &step, x, y);
+                                col.cut(lo, hi);
+                            }
+                        }
+                        if col.len() > log.max_intervals as usize {
+                            return Ok(Err(format!(
+                                "a thread-region column needs more than {} intervals",
+                                log.max_intervals
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Ok(true))
+    }
+
+    /// The final columns: every column of the region in the tile (those
+    /// [`RegionLog::contains`] holds) capped at the tile's height, each shown to `w` as final.
+    /// A column no thread-mill move has reached is the stock below the tile's height.
+    fn finish<W: Watch>(
+        &mut self,
+        log: &RegionLog,
+        stock_bottom: f64,
+        w: &mut W,
+    ) -> Result<(), String> {
+        let grid = self.grid;
+        for j in 0..TILE {
+            for i in 0..TILE {
+                let k = j * TILE + i;
+                let (x, y) = (grid.cx(i), grid.cy(j));
+                let Some(slot) = self.cols.get_mut(k) else {
+                    continue;
+                };
+                if slot.is_none() {
+                    if !log.contains(x, y) {
+                        continue;
+                    }
+                    let Some(h0) = self.h0.get(k).copied().flatten() else {
+                        continue;
+                    };
+                    *slot = Some(Column::full(stock_bottom, h0));
+                }
+                let Some(col) = slot.as_mut() else {
+                    continue;
+                };
+                w.column(k, x, y)?;
+                if let Some((h, htag)) = self.hm.cell(i, j) {
+                    w.cap(k, col, f64::from(h), htag, x, y);
+                    col.cap(f64::from(h));
+                }
+                w.finish(k, i, col, j, x, y);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl RegionLog {
+    /// The replay of tile `(tx, ty)` over the whole log, watched by `w`, and its final columns.
+    /// `Ok(Err)`: the region's `unsupported`.
+    fn replay_tile<W: Watch>(
+        &self,
+        stock: &StockShape,
+        tile: (i64, i64),
+        stock_bottom: f64,
+        w: &mut W,
+        cancel: &pathcraft_geom::Cancel,
+    ) -> Result<Result<TileStock, String>, pathcraft_geom::Cancelled> {
+        let mut t = match TileStock::new(self, stock, tile) {
+            Ok(t) => t,
+            Err(m) => return Ok(Err(m)),
+        };
+        w.start_tile(&t.grid);
+        while t.applied < self.entries.len() {
+            if let Err(m) = t.step(self, stock_bottom, w, cancel)? {
+                return Ok(Err(m));
+            }
+        }
+        if let Err(m) = t.finish(self, stock_bottom, w) {
+            return Ok(Err(m));
+        }
+        Ok(Ok(t))
+    }
+}
+
+/// A rectangle of the region's cells: columns `i0..i1` and rows `j0..j1` (ends excluded), in
+/// cell indices of the `cell_thread_mm` lattice (cell `(i, j)` has its centre at
+/// `((i + ½)·cell, (j + ½)·cell)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegionRect {
+    pub i0: i64,
+    pub j0: i64,
+    pub i1: i64,
+    pub j1: i64,
+}
+
+impl RegionRect {
+    pub(crate) fn union(self, o: RegionRect) -> RegionRect {
+        RegionRect {
+            i0: self.i0.min(o.i0),
+            j0: self.j0.min(o.j0),
+            i1: self.i1.max(o.i1),
+            j1: self.j1.max(o.j1),
+        }
+    }
+
+    fn of_tile(grid: &Grid) -> RegionRect {
+        RegionRect {
+            i0: grid.i0,
+            j0: grid.j0,
+            i1: grid.i0.saturating_add(TILE as i64),
+            j1: grid.j0.saturating_add(TILE as i64),
+        }
+    }
+}
+
+/// The thread region's stock at a point of the run (oracle.md §2 step 3, "Snapshots"): its Z
+/// columns, each the material along Z at a cell centre of the region, as the judgement's
+/// replay holds them after the run's last move, capped at the convex tools' height. Outside
+/// the region the stock is the heightmap's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RegionStock {
+    cell: f64,
+    /// The region's columns by cell index `(i, j)`; empty where it could not be followed.
+    columns: BTreeMap<(i64, i64), Column>,
+    unsupported: Option<String>,
+}
+
+impl RegionStock {
+    /// The cell size (`cell_thread_mm`).
+    pub fn cell(&self) -> f64 {
+        self.cell
+    }
+
+    /// The material intervals `(z_lo, z_hi)` along Z of column `(i, j)`, rising; `None` where
+    /// the cell is not in the region.
+    pub fn column(&self, i: i64, j: i64) -> Option<&[(f64, f64)]> {
+        self.columns.get(&(i, j)).map(|c| c.iv.as_slice())
+    }
+
+    /// Every column of the region, by cell index, rows then columns rising.
+    pub fn columns(&self) -> impl Iterator<Item = ((i64, i64), &[(f64, f64)])> {
+        self.columns.iter().map(|(&k, c)| (k, c.iv.as_slice()))
+    }
+
+    /// Why the region's stock could not be followed (the region's `unsupported`); its columns
+    /// are then empty.
+    pub fn unsupported(&self) -> Option<&str> {
+        self.unsupported.as_deref()
+    }
+
+    /// The number of intervals of all columns.
+    pub fn intervals(&self) -> u64 {
+        self.columns.values().map(|c| c.len() as u64).sum()
+    }
+
+    fn failed(cell: f64, why: String) -> RegionStock {
+        RegionStock {
+            cell,
+            columns: BTreeMap::new(),
+            unsupported: Some(why),
+        }
+    }
+
+    /// The final columns of `tiles` (each a clone finished on its own), held to `budget`
+    /// entries (a column and each of its intervals one entry, [`RegionBudget`]). A tile is
+    /// counted at its bound before it is cloned and at its columns after, so nothing past the
+    /// budget is allocated.
+    fn of_tiles<'t>(
+        log: &RegionLog,
+        stock_bottom: f64,
+        tiles: impl Iterator<Item = &'t TileStock>,
+        budget: &mut RegionBudget,
+    ) -> Result<RegionStock, String> {
+        let mut columns = BTreeMap::new();
+        for t in tiles {
+            // Finishing gives every region cell of the tile a column of at most one interval;
+            // a reached column keeps its intervals.
+            budget.check(t.intervals().saturating_add(3 * (TILE * TILE) as u64))?;
+            let mut t = t.clone();
+            // `Quiet` never fails a column.
+            let _ = t.finish(log, stock_bottom, &mut Quiet);
+            let mut used = 0u64;
+            for (k, c) in t.cols.into_iter().enumerate() {
+                if let Some(c) = c {
+                    used = used.saturating_add(1 + c.len() as u64);
+                    let (i, j) = ((k % TILE) as i64, (k / TILE) as i64);
+                    columns.insert((t.grid.i0 + i, t.grid.j0 + j), c);
+                }
+            }
+            budget.spend(used);
+        }
+        Ok(RegionStock {
+            cell: log.cell,
+            columns,
+            unsupported: None,
+        })
+    }
+}
+
+/// The entries a region's stock may hold (oracle.md §2 step 3, "The thread region's stock"):
+/// [`crate::MAX_SNAPSHOT_CELLS`] for one call, over all its snapshots. A column is one entry
+/// (its map node, about 48 bytes) and each of its intervals one more (16 bytes); the cache a
+/// playback keeps counts each tile's 4096 cells (48 bytes each) and its intervals.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RegionBudget {
+    pub(crate) left: u64,
+}
+
+impl RegionBudget {
+    pub(crate) fn new() -> RegionBudget {
+        RegionBudget {
+            left: crate::verify::MAX_SNAPSHOT_CELLS,
+        }
+    }
+
+    /// An error when `n` more entries would pass the budget.
+    fn check(&self, n: u64) -> Result<(), String> {
+        if n > self.left {
+            return Err(format!(
+                "the thread region's stock would hold more than {} entries (columns and \
+                 their intervals)",
+                crate::verify::MAX_SNAPSHOT_CELLS
+            ));
+        }
+        Ok(())
+    }
+
+    fn spend(&mut self, n: u64) {
+        self.left = self.left.saturating_sub(n);
+    }
+}
+
+/// Why [`RegionLog::stock`] stopped without a stock.
+#[derive(Debug)]
+pub(crate) enum RegionStop {
+    Cancelled(pathcraft_geom::Cancelled),
+    /// The stock, or the tiles kept for it, would pass the [`RegionBudget`].
+    TooLarge(String),
+}
+
+impl From<pathcraft_geom::Cancelled> for RegionStop {
+    fn from(c: pathcraft_geom::Cancelled) -> RegionStop {
+        RegionStop::Cancelled(c)
+    }
+}
+
+/// The region's tiles kept between calls of [`RegionLog::stock`], stepped forward as the log
+/// grows. It lives in the log, so a clone of the run (a playback keyframe, the stock before a
+/// file that stops reading) carries the tiles that match its log.
+#[derive(Debug, Clone, Default)]
+struct RegionCache {
+    tiles: BTreeMap<(i64, i64), TileStock>,
+    changed: Option<RegionRect>,
+}
+
+impl RegionCache {
+    /// Steps every tile of the region to the log's end; a tile the region gained replays the
+    /// log from the start, as does a tile with a skipped column the region now holds.
+    ///
+    /// The kept tiles are held to the [`RegionBudget`]: each tile's cells and every interval
+    /// of its columns count, checked before a tile is made and after it is stepped.
+    fn sync(
+        &mut self,
+        log: &RegionLog,
+        stock: &StockShape,
+        stock_bottom: f64,
+        cancel: &pathcraft_geom::Cancel,
+    ) -> Result<Result<(), String>, RegionStop> {
+        let slots = (TILE * TILE) as u64;
+        let mut cost: u64 = self
+            .tiles
+            .values()
+            .map(|t| t.intervals().saturating_add(slots))
+            .fold(0u64, u64::saturating_add);
+        let budget = RegionBudget { left: log.keep_cap };
+        for &key in &log.region {
+            let stale = self.tiles.get(&key).is_none_or(|t| {
+                t.applied > log.entries.len()
+                    || t.skipped
+                        .iter()
+                        .any(|&k| log.contains(t.grid.cx(k % TILE), t.grid.cy(k / TILE)))
+            });
+            if stale {
+                match self.tiles.get(&key) {
+                    Some(old) => cost = cost.saturating_sub(old.intervals()),
+                    None => {
+                        budget
+                            .check(cost.saturating_add(slots))
+                            .map_err(RegionStop::TooLarge)?;
+                        cost = cost.saturating_add(slots);
+                    }
+                }
+                let t = match TileStock::new(log, stock, key) {
+                    Ok(t) => t,
+                    Err(m) => return Ok(Err(m)),
+                };
+                self.changed = Some(match self.changed {
+                    Some(c) => c.union(RegionRect::of_tile(&t.grid)),
+                    None => RegionRect::of_tile(&t.grid),
+                });
+                self.tiles.insert(key, t);
+            }
+            let Some(t) = self.tiles.get_mut(&key) else {
+                continue;
+            };
+            let mut touched = false;
+            let before = t.intervals();
+            while t.applied < log.entries.len() {
+                match t.step(log, stock_bottom, &mut Quiet, cancel)? {
+                    Ok(hit) => touched |= hit,
+                    Err(m) => return Ok(Err(m)),
+                }
+            }
+            cost = cost.saturating_sub(before).saturating_add(t.intervals());
+            budget.check(cost).map_err(RegionStop::TooLarge)?;
+            if touched {
+                let r = RegionRect::of_tile(&t.grid);
+                self.changed = Some(self.changed.map_or(r, |c| c.union(r)));
+            }
+        }
+        Ok(Ok(()))
+    }
+}
+
+impl RegionLog {
+    /// The region's stock after the moves logged so far (`None` when no thread mill has cut):
+    /// bit for bit a replay of every tile from the start, as the judgement replays them, from
+    /// the tiles kept since the last call, stepped by the moves logged since (simulation
+    /// playback and snapshots). The stock is held
+    /// to `budget` and the kept tiles to a [`RegionBudget`] of their own; past either it stops
+    /// with [`RegionStop::TooLarge`] and drops the tiles.
+    pub(crate) fn stock(
+        &mut self,
+        stock: &StockShape,
+        cancel: &pathcraft_geom::Cancel,
+        budget: &mut RegionBudget,
+    ) -> Result<Option<RegionStock>, RegionStop> {
+        if !self.active() {
+            return Ok(None);
+        }
+        if let Some(why) = &self.overflow {
+            self.cache = None;
+            return Ok(Some(RegionStock::failed(self.cell, why.clone())));
+        }
+        let bottom = stock_bottom(stock);
+        let mut cache = self.cache.take().map(|b| *b).unwrap_or_default();
+        let synced = cache.sync(self, stock, bottom, cancel);
+        let out = match synced {
+            Err(RegionStop::TooLarge(m)) => {
+                self.cache = None;
+                return Err(RegionStop::TooLarge(m));
+            }
+            Err(c) => {
+                // A cancelled sync may stop inside an entry (a mill move checks the token at
+                // every row) after counting it applied, so its tiles are no replay prefix: drop
+                // them. The next call replays every tile, and its changed rectangle covers them.
+                self.cache = None;
+                return Err(c);
+            }
+            Ok(Err(m)) => RegionStock::failed(self.cell, m),
+            Ok(Ok(())) => match RegionStock::of_tiles(
+                self,
+                bottom,
+                self.region.iter().filter_map(|k| cache.tiles.get(k)),
+                budget,
+            ) {
+                Ok(r) => r,
+                Err(m) => {
+                    self.cache = Some(Box::new(cache));
+                    return Err(RegionStop::TooLarge(m));
+                }
+            },
+        };
+        self.cache = Some(Box::new(cache));
+        Ok(Some(out))
+    }
+
+    /// The smallest rectangle of the region's cells holding every column [`RegionLog::stock`]
+    /// may have changed since this was last called; then it forgets them.
+    pub fn take_changed(&mut self) -> Option<RegionRect> {
+        self.cache.as_mut().and_then(|c| c.changed.take())
+    }
+
+    /// The smallest rectangle holding every tile of the region; `None` when it has none.
+    pub(crate) fn rect(&self) -> Option<RegionRect> {
+        let n = TILE as i64;
+        self.region
+            .iter()
+            .map(|&(tx, ty)| RegionRect {
+                i0: tx.saturating_mul(n),
+                j0: ty.saturating_mul(n),
+                i1: tx.saturating_mul(n).saturating_add(n),
+                j1: ty.saturating_mul(n).saturating_add(n),
+            })
+            .reduce(RegionRect::union)
+    }
+
+    /// Adds `r` to the rectangle [`RegionLog::take_changed`] reports next (a playback that
+    /// puts back an earlier run reports the columns that went back).
+    pub(crate) fn mark_changed(&mut self, r: RegionRect) {
+        let c = self.cache.get_or_insert_with(Box::default);
+        c.changed = Some(c.changed.map_or(r, |c| c.union(r)));
+    }
+}
+
+/// The judgement of the region's columns (module docs, "The judgement, per column"), as it
+/// watches the replay.
+struct Judge<'a> {
+    threads: &'a [ThreadSpec],
+    bvh: &'a Bvh,
+    gouge_tol: f64,
+    leftover_tol: f64,
+    allowance: f64,
+    noise: f64,
+    stock_bottom: f64,
+    stock_top: f64,
+    max_intervals: usize,
+    reach: &'a [Option<Achievable>],
+    runout: &'a [[bool; 2]],
+    uncovered: &'a Uncovered,
+    budget: &'a Cell<u64>,
+    cell: f64,
+    out: &'a mut RegionResult,
+    /// The covered columns: neither leftover nor gouged (on any ray).
+    good: u64,
+    /// Per column of the tile, the part's material along it, computed once when first needed.
+    parts: Vec<Option<Vec<(f64, f64)>>>,
+    /// Per column of the tile, whether a gouge was found in it (it is then not covered).
+    gouged: Vec<bool>,
+    i0: i64,
+    j0: i64,
+}
+
+impl Judge<'_> {
+    fn part(&self, k: usize) -> &[(f64, f64)] {
+        self.parts.get(k).and_then(|p| p.as_deref()).unwrap_or(&[])
+    }
+
+    fn gouged(&self, k: usize) -> bool {
+        self.gouged.get(k).copied().unwrap_or(false)
+    }
+
+    fn set_gouged(&mut self, k: usize, g: bool) {
+        if g && let Some(f) = self.gouged.get_mut(k) {
+            *f = true;
+        }
+    }
+}
+
+impl Watch for Judge<'_> {
+    fn start_tile(&mut self, grid: &Grid) {
+        self.parts = vec![None; TILE * TILE];
+        self.gouged = vec![false; TILE * TILE];
+        self.i0 = grid.i0;
+        self.j0 = grid.j0;
+    }
+
+    fn wants_neck(&self) -> bool {
+        true
+    }
+
+    fn column(&mut self, k: usize, x: f64, y: f64) -> Result<(), String> {
+        cached_part(
+            &mut self.parts,
+            k,
+            self.threads,
+            self.bvh,
+            x,
+            y,
+            (self.stock_bottom, self.stock_top),
+            self.max_intervals,
+        )
+        .map(|_| ())
+    }
+
+    fn cap(&mut self, k: usize, col: &Column, h: f64, htag: u32, x: f64, y: f64) {
+        let removed = intersect(&col.iv, h, f64::INFINITY);
+        let already = self.gouged(k);
+        let mut gouges = std::mem::take(&mut self.out.gouges);
+        let g = htag != 0
+            && !removed.is_empty()
+            && gouge_check(
+                &removed,
+                x,
+                y,
+                self.part(k),
+                self.threads,
+                self.bvh,
+                self.gouge_tol,
+                htag,
+                &mut gouges,
+                self.budget,
+                already,
+            );
+        self.out.gouges = gouges;
+        self.out.removed_mm3 +=
+            self.cell * self.cell * removed.iter().map(|(a, b)| b - a).sum::<f64>();
+        self.set_gouged(k, g);
+    }
+
+    fn neck(&mut self, k: usize, p: NeckPiece<'_>, x: f64, y: f64) {
+        let met = intersect(&p.col.iv, p.lo, p.hi);
+        let already = self.gouged(k);
+        let mut map = std::mem::take(if p.name == "neck" {
+            &mut self.out.neck_gouges
+        } else {
+            &mut self.out.shank_gouges
+        });
+        let g = gouge_check(
+            &met,
+            x,
+            y,
+            self.part(k),
+            self.threads,
+            self.bvh,
+            self.gouge_tol,
+            p.tag,
+            &mut map,
+            self.budget,
+            already,
+        );
+        if p.name == "neck" {
+            self.out.neck_gouges = map;
+        } else {
+            self.out.shank_gouges = map;
+        }
+        self.set_gouged(k, g);
+        let ov = p.col.overlap(p.lo, p.hi);
+        if ov > self.noise {
+            let e = self
+                .out
+                .contacts
+                .entry(p.tag)
+                .or_insert((p.name, 0.0, [x, y, p.lo]));
+            if ov > e.1 {
+                *e = (p.name, ov, [x, y, p.lo]);
+            }
+        }
+    }
+
+    fn tooth(
+        &mut self,
+        k: usize,
+        col: &Column,
+        (lo, hi): (f64, f64),
+        m: &MillStep,
+        x: f64,
+        y: f64,
+    ) {
+        let c = self.cell;
+        let ov = col.overlap(lo, hi);
+        // Every removal counts toward the volume and is judged for a gouge; the ramp and
+        // spindle findings wait for more than the height noise (a split groove leaves the next
+        // helix a sliver).
+        self.out.removed_mm3 += total_overlap(col, lo, hi) * c * c;
+        if ov > self.noise {
+            if m.descent > 0.0 && m.descent > m.max_ramp {
+                self.out
+                    .ramps
+                    .entry(m.tag)
+                    .or_insert((m.descent, m.max_ramp, [x, y, lo]));
+            }
+            if !m.spindle_on {
+                let e = self
+                    .out
+                    .spindle_off
+                    .entry(m.tag)
+                    .or_insert((0.0, [x, y, lo]));
+                e.0 = e.0.max(ov);
+            }
+        }
+        // A gouge this move makes: removed part material.
+        let removed = intersect(&col.iv, lo, hi);
+        let already = self.gouged(k);
+        let mut gouges = std::mem::take(&mut self.out.gouges);
+        let g = gouge_check(
+            &removed,
+            x,
+            y,
+            self.part(k),
+            self.threads,
+            self.bvh,
+            self.gouge_tol,
+            m.tag,
+            &mut gouges,
+            self.budget,
+            already,
+        );
+        self.out.gouges = gouges;
+        self.set_gouged(k, g);
+    }
+
+    fn finish(&mut self, k: usize, i: usize, col: &Column, j: usize, x: f64, y: f64) {
+        let c = self.cell;
+        self.out.columns += 1;
+        let zt = col.iv.last().map_or(self.stock_bottom, |v| v.1);
+        // Stock in a runout band is excused (D103): the band is not searched.
+        let outside = difference(
+            &difference(&col.iv, self.part(k)),
+            &runout_bands(self.threads, self.runout, x, y),
+        );
+        let mut worst: f64 = 0.0;
+        let mut at = [x, y, zt];
+        // Each column is decided against the leftover limit itself (its area counts); past
+        // it, only a worse value within the column matters.
+        let floor = self.allowance + self.leftover_tol;
+        let global = self.out.leftover.map_or(0.0, |(w, _)| w + self.allowance);
+        for &(lo, hi) in &outside {
+            let thr = if worst > floor {
+                worst.max(global)
+            } else {
+                floor
+            };
+            let (d, zz) = max_distance(lo, hi, thr, 1.0, self.budget, &|zz| {
+                leftover_distance(self.threads, self.reach, self.bvh, [x, y, zz])
+            });
+            if d > worst {
+                worst = d;
+                at = [x, y, zz];
+            }
+        }
+        let excess = worst - self.allowance;
+        if excess > self.leftover_tol {
+            self.out.leftover_area_mm2 += c * c;
+            if self.out.leftover.is_none_or(|(w, _)| excess > w) {
+                self.out.leftover = Some((excess, at));
+            }
+        } else if !self.gouged(k) && !self.uncovered.holds(self.i0 + i as i64, self.j0 + j as i64) {
+            self.good += 1;
+        }
     }
 }
 
@@ -1283,35 +1884,6 @@ fn gouge_check(
         }
     }
     found
-}
-
-/// Caps the column at the convex tools' height `h` and judges what that removed as a gouge of
-/// the move `tag` (the earliest move that left the cell there): the main grid leaves the
-/// region's cells, so a convex tool's gouge there is judged here. Returns the length removed and
-/// whether it was a gouge.
-#[allow(clippy::too_many_arguments)]
-fn cap_checked(
-    col: &mut Column,
-    h: f64,
-    tag: u32,
-    x: f64,
-    y: f64,
-    part: &[(f64, f64)],
-    threads: &[ThreadSpec],
-    bvh: &Bvh,
-    tol: f64,
-    gouges: &mut BTreeMap<u32, (f64, [f64; 3])>,
-    budget: &Cell<u64>,
-    already: bool,
-) -> (f64, bool) {
-    let removed = intersect(&col.iv, h, f64::INFINITY);
-    col.cap(h);
-    let gouged = tag != 0
-        && !removed.is_empty()
-        && gouge_check(
-            &removed, x, y, part, threads, bvh, tol, tag, gouges, budget, already,
-        );
-    (removed.iter().map(|(a, b)| b - a).sum(), gouged)
 }
 
 /// The part's material along column `k`, computed on first use and kept.
@@ -2048,4 +2620,156 @@ mod tests {
         let _ = max_distance(0.0, 1.0, 0.5, 1.0, &budget, &|_| 0.0);
         assert!(budget.get() > 0);
     }
+
+    /// The region's stock and the tiles kept for it are held to their budgets (review of #599,
+    /// B3): a stock that would pass its budget, or tiles that would pass theirs, stop with
+    /// `TooLarge` before they are allocated, and the kept tiles are dropped. Within its budget
+    /// the stock spends one entry for each column and each interval.
+    #[test]
+    fn the_region_stock_and_its_kept_tiles_are_bounded() {
+        let mill = crate::thread::MillData {
+            d: 3.2,
+            form_angle: 60.0,
+            crest_flat: Some(0.125),
+            crest_r: None,
+            teeth: 1,
+            pitch: None,
+            neck_d: 2.0,
+            neck_len: 15.0,
+            shank_d: 4.0,
+        };
+        let shape = mill.shape().expect("a valid mill");
+        let make = || {
+            let mut log = RegionLog::new(0.02, u64::MAX, 256, BTreeMap::from([(2, shape.clone())]));
+            let h = Helix {
+                cx: 10.0,
+                cy: 10.0,
+                e: 1.45,
+                alpha0: -0.3,
+                sweep: 0.6,
+                z0: -2.0,
+                k: 0.0,
+            };
+            log.record_mill(2, MillPath::Helix(h, 0.0), 1, true, 90.0);
+            log
+        };
+        let stock = StockShape::Box {
+            min: Vec3::new(0.0, 0.0, -5.0),
+            max: Vec3::new(20.0, 20.0, 0.0),
+        };
+        let never = pathcraft_geom::Cancel::never();
+        let mut log = make();
+        let mut budget = RegionBudget::new();
+        let r = log.stock(&stock, &never, &mut budget);
+        let Ok(Some(r)) = r else {
+            panic!("a region stock: {r:?}");
+        };
+        let entries: u64 = r.columns().map(|(_, iv)| 1 + iv.len() as u64).sum();
+        assert!(entries > 0);
+        assert_eq!(budget.left, crate::verify::MAX_SNAPSHOT_CELLS - entries);
+        // A budget too small for one tile's bound: no stock, and the call says why.
+        let mut small = RegionBudget { left: 4096 };
+        assert!(matches!(
+            log.stock(&stock, &never, &mut small),
+            Err(RegionStop::TooLarge(_))
+        ));
+        assert_eq!(small.left, 4096);
+        // Kept tiles one cell short of a tile: none is made, and nothing is kept.
+        let mut log = make();
+        log.keep_cap = (TILE * TILE) as u64 - 1;
+        assert!(matches!(
+            log.stock(&stock, &never, &mut RegionBudget::new()),
+            Err(RegionStop::TooLarge(_))
+        ));
+        assert!(log.cache.is_none());
+    }
+
+    /// One small thread's judgement pinned field for field (review of #599, nit): a helix of the
+    /// thread mill reaching 0.05 mm into a slab from x = 13. `f64`'s `Debug` form gives back its
+    /// bits, so the string pins every value bit for bit, as the A/B run of the review showed
+    /// the snapshot work leaves the judgement.
+    #[test]
+    fn a_small_threads_judgement_is_pinned_field_for_field() {
+        let mill = crate::thread::MillData {
+            d: 3.2,
+            form_angle: 60.0,
+            crest_flat: Some(0.125),
+            crest_r: None,
+            teeth: 1,
+            pitch: None,
+            neck_d: 2.0,
+            neck_len: 15.0,
+            shank_d: 4.0,
+        };
+        let mut log = RegionLog::new(
+            0.05,
+            u64::MAX,
+            256,
+            BTreeMap::from([(2, mill.shape().expect("a valid mill"))]),
+        );
+        let h = Helix {
+            cx: 10.0,
+            cy: 10.0,
+            e: 1.45,
+            alpha0: -0.3,
+            sweep: 0.6,
+            z0: -2.0,
+            k: 0.0,
+        };
+        log.record_mill(2, MillPath::Helix(h, 0.0), 1, true, 90.0);
+        let stock = StockShape::Box {
+            min: Vec3::new(0.0, 0.0, -5.0),
+            max: Vec3::new(20.0, 20.0, 0.0),
+        };
+        let v = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        let verts = vec![
+            v(13.0, 0.0, -5.0),
+            v(20.0, 0.0, -5.0),
+            v(20.0, 20.0, -5.0),
+            v(13.0, 20.0, -5.0),
+            v(13.0, 0.0, 0.0),
+            v(20.0, 0.0, 0.0),
+            v(20.0, 20.0, 0.0),
+            v(13.0, 20.0, 0.0),
+        ];
+        let tris = vec![
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ];
+        let bvh = Bvh::new(&pathcraft_mesh::Mesh::new(verts, tris).expect("a valid mesh"));
+        let out = log
+            .judge(
+                &stock,
+                &bvh,
+                &[],
+                0.01,
+                0.01,
+                0.0,
+                0.0005,
+                &pathcraft_geom::Cancel::never(),
+            )
+            .expect("not cancelled");
+        assert_eq!(format!("{out:?}"), PINNED);
+    }
+
+    const PINNED: &str = concat!(
+        "RegionResult { cell: 0.05, columns: 14964, good_columns: 394, ",
+        "gouges: {1: (0.04989754999999896, [13.049897549999999, 9.975000000000001, ",
+        "-1.625])}, contacts: {1: (\"neck\", 2.0, [11.325000000000001, 8.575000000000001, ",
+        "-2.0])}, neck_gouges: {}, shank_gouges: {}, spindle_off: {}, ramps: {}, ",
+        "leftover: Some((6.425, [6.575, 9.625, -5.0])), ",
+        "leftover_area_mm2: 36.37500000000316, removed_mm3: 6.665139352048203, ",
+        "sweep_error_mm: 0.0, unsupported: None, exact_gouges: {}, exact_continued: {}, ",
+        "exact_evals: 0 }",
+    );
 }

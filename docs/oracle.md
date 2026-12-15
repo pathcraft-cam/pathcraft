@@ -385,10 +385,36 @@ pub trait HeightField: StockModel {
      error (no failing line, no `%` still open), and plus nothing otherwise. Entering a file
      reads it once; each call then costs the moves it runs. Memory is one stock model and the
      current file's events, plus, only inside a file whose reading fails after lines that cut,
-     the stock from before that file.
-   * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`
-     and `StockPlayer::advance_to_cancellable` take the command's `geom::Cancel` token. They
-     check it between moves, between the pieces of a long move, every few thousand cells or
+     the stock from before that file, and, once a thread mill has cut and the region's stock is
+     asked for, the region's kept tiles (below).
+   * **The thread region's stock** (M5.48, D92): `region_snapshots` and `StockPlayer::region`
+     give the region's tri-dexel columns (§2c item 2) at a point, bit for bit those of a run of
+     the sequence cut off there, with the snapshot rules above; outside the region the stock is
+     the heightmap's, which a thread mill never cuts. The region is that of the cut-off run:
+     the tiles its thread-mill moves reach. A column is the stock below the heightmap's height
+     there, minus what the teeth of the moves so far removed. Capping and removal only copy
+     interval ends, so the columns do not depend on when a cap is applied. The judgement and
+     the snapshots step a tile with the same code (`TileStock`), the judgement watching each
+     step and the snapshots not: what a watcher sees cannot change the stock. A snapshot keeps
+     the region's tiles between points and steps them forward, so a pass costs about one
+     replay of the region; a tile the region gains replays the moves before it. The X and Y
+     rays are not part of a snapshot: they judge the region, and their span grows with it, so
+     a snapshot is the region's Z columns, not a full 3-D stock. A region the log or the replay
+     cannot follow (its tile and cell caps, an interval cap) gives a snapshot with no columns and
+     the reason. A snapshot does not run the judgement's own bounds (the ray budget, the part's
+     cache, the neck and shank sweep), so a region whose judgement is `unsupported` for one of
+     them still gives its columns. **Memory:** the entries of a region's stock count against
+     `MAX_SNAPSHOT_CELLS`, a column one entry (its map node, about 48 bytes) and each of its
+     intervals one more (16 bytes), over all snapshots of one call; the kept tiles count
+     against it too, each tile's 4096 cells (48 bytes each: its heights, blame, start heights
+     and column slots) and its intervals. Both are checked before anything is allocated past
+     them (a tile at its bound before it is copied), and past either the call is an error,
+     never a shorter result; kept tiles past theirs are dropped. At the cap a call's snapshots
+     hold at most about 3 GB (all columns) and the kept tiles about 3 GB, against 512 MB for the
+     heightmap's snapshots: a separate, smaller cap for the region is the owner's choice.
+   * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`,
+     `region_snapshots`, `StockPlayer::advance_to_cancellable` and `StockPlayer::region` take
+     the command's `geom::Cancel` token. They check it between moves, between the pieces of a long move, every few thousand cells or
      items in the comparison with the part, in the closing of the achievable surface (once per
      row it filters, and every few hundred cells of a ball or bull-nose closing), and, in the
      player, every few thousand lines while it reads a file it enters. The rasterising of the
