@@ -239,8 +239,11 @@ serves files, CLI and MCP, which speaks the same JSON.
 Job { schema: "pathcraft.job/1", $schema }
 ├─ meta: { name, notes }                       # no timestamps, no user names (determinism)
 ├─ machine: { ref: { id } } | { inline: Machine }   # §5; an inline copy keeps a job portable
-├─ tools: [{ id, tool: Tool, presets: [FeedPreset] }]   # copied from the user's library
+├─ tools: [{ id, tool: Tool, presets: [FeedPreset],
+│            library?,                         # copied from the library it names (D119)
+│            library_id? }]                    # its id there, where not `id`; needs `library`
 ├─ lasers: [{ id, laser: Laser }]                     # the laser operations' tools
+├─ libraries: [name]                           # the tool libraries the job uses (D119)
 ├─ parts: [{ id, source: { path, sha256, format }, transform, units_in_file,
 │            anchor,                           # the point its pose is expressed by (D87)
 │            nest_rotations }]                 # the turns nesting may give its instances
@@ -277,7 +280,10 @@ Job { schema: "pathcraft.job/1", $schema }
 ```
 
 The user's tool library (`pathcraft.tools/1`, D58; `crates/job/src/library.rs`) holds the job's
-tool entries with a demo mark and notes. A tool added to a job is copied into it, so a job stays
+tool entries with a demo mark, notes and an optional `group` (the user's folder under the tool's
+kind), under an optional `name`, the name a job's `libraries` and a tool's `library` give it. A
+tool's `library` need not be among the job's `libraries`: the library may be missing on another
+computer, and the job plans from its copies (D119). A tool added to a job is copied into it, so a job stays
 complete on its own. A preset marked `demo: true` is demo data PathCraft ships, to be checked
 against the tool maker's figures. T numbers are unique among a job's tools (`duplicate_id`); in
 the library a tool's `number` is optional and may repeat, since a T number is a slot of the
@@ -425,7 +431,9 @@ part does not have, or any face of a part without faces, is `invalid_job` at the
 selection over a part with several instances in the setup is `unsupported`, as every index
 selection is. `view.scene` gives a STEP solid's `face_triangles`, a mesh solid's `planar_faces`
 (each face's triangles) and `faces_sha256`, from which a front end picks faces and records their
-file.
+file. The waterline cuts only where its cutter comes within a band of the selected faces, and
+warns at each selected face no loop reaches (M2h.12; the rule and the band in
+`strategy::waterline::faces`).
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
@@ -2056,9 +2064,12 @@ validator's tool checks through `tools.load` and `tools.check`, the parser CLI a
 added to a job is copied into it, so a job stays complete on its own; "linked" is a status, not a
 live link (`tool_library::Link`: the same id and values, the T number aside), and a changed tool is
 updated into the library (after a prompt, outside the job's undo) or reset from it (one `job.edit`)
-by the user. The library is browsed where a tool is chosen and managed in its own modal window (Job
-tab, *Tool library…*), never as a node of the job tree, since a library gets long
-(`tool_library/link_tests.rs`). An operation's editor compares its feeds and speeds with its library
+by the user. The library is browsed where a tool is chosen and managed in its own window (Job
+tab, *Tool library…*), which is not modal, never as a node of the job tree, since a library gets
+long (`tool_library/link_tests.rs`). There every value of a library tool is edited and checked by
+`tools.check` before it is stored, and edits that are not applied are never dropped unseen: they
+stay with their tool, and closing PathCraft asks about them first (`tool_library/edit.rs`).
+An operation's editor compares its feeds and speeds with its library
 tool's preset for the stock material and, where they differ, loads the preset into its fields
 (applied as any edit) or saves its values as that preset (after a prompt, outside the job's undo;
 the job does not change), the one place a single preset is saved (`editors/library_feeds.rs`).
@@ -2080,7 +2091,23 @@ undo step that leaves the job changed until it is saved; nothing changes a job's
 the job's alone. A library missing on another computer leaves the job on its copies, with a notice.
 The CLI and MCP plan from the job file alone and refresh only through `tools.sync`. The libraries are
 files in the configuration directory's `tool-libraries/`, beside the other settings; a job lists the
-libraries it uses, and a new job starts with the Preferences' default ones. This replaces the
+libraries it uses, and a new job starts with the Preferences' default ones. A library goes by its
+`name` (a file without one by its file name without `.json`), which is unique among the libraries
+loaded: of two files with one name the first by file name is used, and a notice names both; a file
+that is no valid library is a notice and is left as it is. One implementation decides this for
+every front end (`pathcraft_engine::libraries`; the front end hands in the files' bytes, so the
+engine reads no directory), and `tools.list` shows the result. Names are compared as written
+(`Shop` and `shop` are two libraries) and carry no outer white space. The `tools.json` of
+installations older than the folder is copied into it once by the desktop app, as "My tools" unless
+it has a name, to a file and under a name no library there has, with a notice, and is never written
+or removed. That the copy was made is a note beside it (`tools.json.copied`), not the folder's
+existence: while the old file is there without the note, every start of the app makes the copy or
+says why it could not, and the CLI and MCP, which write nothing there, read it where it is as one
+more library. A job tool is linked to the library tool whose
+library its `library` names and whose id is its `library_id`, or its own `id` without one.
+`tools.sync` gives a linked tool the library tool's data and presets and leaves its T number, its
+id, the link and the job's `libraries` alone; it reports every changed value, and a library tool
+the job would not be valid with stays unrefreshed with a warning (`commands/libraries.rs`). This replaces the
 copies with a "linked" status and the modal window described above as M2i lands.
 
 **Files and dialogs** (`files.rs`; the app's `dialog.rs`, `settings.rs`, `folder.rs`). Dialogs,
@@ -2090,7 +2117,7 @@ loaded at run time, `zenity` as fallback), elsewhere the system dialog. rfd's GT
 used: GTK is LGPL and links a C library at build time, which the Linux build needs nowhere else
 (§13). rfd reports failures only to `log`, so the app reads its log while a dialog is open to tell a
 failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`, else the platform's
-configuration directory; `recent.json` (`pathcraft.recent/1`), `tools.json`, `ui.json` and
+configuration directory; `recent.json` (`pathcraft.recent/1`), the tool libraries of `tool-libraries/`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
 job and of new operations, the folders the dialogs start in; `prefs.rs`) are the app's own files, and a malformed one is a
 start-up notice, never a panic. **A preference never changes a program** (D120, the owner, 2026-12-13): it
@@ -2099,7 +2126,16 @@ starts with, which is then the job's own value; how a job becomes G-code is the 
 machine definition's alone, so one job file gives the same program on every computer. A job with
 unsaved edits is replaced (New, Open, a drop, *Close job* (`job.close`, back to the start screen),
 closing the window) only after *Save changes* / *Don't save* (`discard: true`, as CLI and MCP send it) /
-*Cancel* (`basics.rs`). The start screen's examples are the built-in ones, or the jobs of
+*Cancel* (`basics.rs`). **Autosave** (`autosave.rs`; the app's `autosave.rs`): while the job has
+unsaved edits it is written at the Preferences' interval, off the UI thread and atomically, to
+`autosave/<slot>.json` (`pathcraft.autosave/1`: the job, its file's path, when) in the configuration
+directory, never over the job's file, and removed once nothing is unsaved or the app closes; each
+running app holds a lock on its slot, so only files of an app that is gone are offered at the next
+start (*Recover*, opened unsaved for its file by `job.open` with `job` and `path`; *Discard*;
+*Later*); one that cannot be recovered (over 16 MiB and 8 KiB, the job format's cap and room for
+the rest, not JSON, not an autosave, a job that does not open) is a start-up notice and is renamed
+`<name>.bad-<time>`, never deleted unread nor offered again.
+The start screen's examples are the built-in ones, or the jobs of
 `$PATHCRAFT_EXAMPLES` (§9, "Where the data comes from"); a built-in example is saved only with
 *Save as…*. Wayland drops are open
 (roadmap, "Open"). Tests: `file_tests.rs` with the harness's `FakeDialog` and `MemSettings`.

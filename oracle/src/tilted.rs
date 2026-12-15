@@ -90,6 +90,21 @@ pub(crate) fn bisect(
     acc: f64,
     inside: &dyn Fn(f64) -> bool,
 ) -> f64 {
+    bracket(out, inn, scale, acc, inside).0
+}
+
+/// [`bisect`]'s last bracket, `(outer, inner)`: `inside` fails at the outer end and holds at the
+/// inner one. A search after it runs between the inner ends, where what it searches is
+/// defined: at an outer end the cutter just misses the ray, and a golden search that ties on a
+/// flat stretch (it keeps the left part) would run into that end and miss the stretch (review
+/// of #601).
+pub(crate) fn bracket(
+    out: f64,
+    inn: f64,
+    scale: f64,
+    acc: f64,
+    inside: &dyn Fn(f64) -> bool,
+) -> (f64, f64) {
     let (mut o, mut n) = (out, inn);
     for _ in 0..STEPS {
         if (n - o).abs() * scale < acc {
@@ -102,7 +117,7 @@ pub(crate) fn bisect(
             o = m;
         }
     }
-    o
+    (o, n)
 }
 
 /// The interval of `s` on `ray` where the cutter with its tip at `p` and axis `u` holds the
@@ -154,10 +169,14 @@ fn at_tip(c: &CutterShape, u: Vec3, p: Vec3, ray: &Ray, acc: f64) -> (f64, Optio
     (fm, Some((sl, sr)))
 }
 
-/// How far from 1 or from 0 the cosine of a ray's direction to the tool axis may be for the
-/// ray to be taken as along or across the axis: the forward kinematics' rounding of a quarter
-/// turn (about 1e-16), not a tolerance on motion. Over the stock's extent the angle moves a
-/// point by far less than `sweep_search_mm`.
+/// How small the sine (along) or the cosine (across) of the angle between a ray's direction
+/// and the tool axis may be for the ray to be taken as along or across the axis: the forward
+/// kinematics' rounding of a quarter turn (about 1e-16), not a tolerance on motion. Both bound
+/// the angle itself by 1e-12 rad. A ray taken as along the axis has its distance from the
+/// cutter's axis measured at the middle of its extent, so the angle moves its points by at
+/// most half the extent times 1e-12, far less than `sweep_search_mm` on any stock the oracle
+/// accepts. (A bound on `1 − |cos|` would let the angle reach √(2e-12) ≈ 1.4e-6 rad: review
+/// of #601, B1.)
 const ALIGNED: f64 = 1e-12;
 
 /// The interval of `s` on `ray` that the cutter `c` with the fixed axis `u` (a unit vector)
@@ -183,7 +202,7 @@ pub(crate) fn chord(
         return None;
     }
     let du = ray.d.dot(u);
-    if (du.abs() - 1.0).abs() <= ALIGNED {
+    if ray.d.cross(u).length() <= ALIGNED {
         along_axis(c, u, a, b, ray, du.signum(), acc)
     } else if du.abs() <= ALIGNED {
         across_axis(c, u, a, b, ray, acc)
@@ -233,7 +252,9 @@ fn along_axis(
     let len = e.length().max(acc);
     let tip = |t: f64| a + e * t;
     let flat = |p: Vec3| p - u * p.dot(u);
-    let rad = |t: f64| flat(ray.o - tip(t)).length();
+    // The ray's distance from the cutter's axis, taken at the middle of its extent (`ALIGNED`).
+    let mid = ray.at(0.5 * (ray.lo + ray.hi));
+    let rad = |t: f64| flat(mid - tip(t)).length();
     let r = c.radius();
     let tm = golden(0.0, 1.0, len, acc, &rad);
     let tm = [0.0, 1.0, tm]
@@ -243,15 +264,15 @@ fn along_axis(
     if rad(tm) > r {
         return None;
     }
-    let tl = if rad(0.0) <= r {
-        0.0
+    let (tl, tli) = if rad(0.0) <= r {
+        (0.0, 0.0)
     } else {
-        bisect(0.0, tm, len, acc, &|t| rad(t) <= r)
+        bracket(0.0, tm, len, acc, &|t| rad(t) <= r)
     };
-    let tr = if rad(1.0) <= r {
-        1.0
+    let (tr, tri) = if rad(1.0) <= r {
+        (1.0, 1.0)
     } else {
-        bisect(1.0, tm, len, acc, &|t| rad(t) <= r)
+        bracket(1.0, tm, len, acc, &|t| rad(t) <= r)
     };
     // The cutter's near end along the ray: s with sign·s = (p − o)·u + lowest, i.e.
     // s = sign·((p − o)·u + lowest); with sign −1 the far end of the ray's extent is the start.
@@ -259,8 +280,13 @@ fn along_axis(
         Some(h) => (tip(t) - ray.o).dot(u) + h,
         None => f64::INFINITY,
     };
-    let tn = golden(tl, tr, len, acc, &near);
-    let n = near(tl).min(near(tr)).min(near(tn)).min(near(tm));
+    let tn = golden(tli, tri, len, acc, &near);
+    let n = near(tl)
+        .min(near(tr))
+        .min(near(tli))
+        .min(near(tri))
+        .min(near(tn))
+        .min(near(tm));
     if !n.is_finite() {
         return None;
     }
@@ -327,15 +353,15 @@ fn across_axis(
     if g(tm) < 0.0 {
         return None;
     }
-    let tl = if g(t0) >= 0.0 {
-        t0
+    let (tl, tli) = if g(t0) >= 0.0 {
+        (t0, t0)
     } else {
-        bisect(t0, tm, len, acc, &|t| g(t) >= 0.0)
+        bracket(t0, tm, len, acc, &|t| g(t) >= 0.0)
     };
-    let tr = if g(t1) >= 0.0 {
-        t1
+    let (tr, tri) = if g(t1) >= 0.0 {
+        (t1, t1)
     } else {
-        bisect(t1, tm, len, acc, &|t| g(t) >= 0.0)
+        bracket(t1, tm, len, acc, &|t| g(t) >= 0.0)
     };
     let half = |t: f64| {
         let (st, dt) = (sec(t), near(t).1);
@@ -353,10 +379,18 @@ fn across_axis(
         let v = near(t).0 + half(t);
         if v.is_nan() { f64::NEG_INFINITY } else { v }
     };
-    let tlo = golden(tl, tr, len, acc, &lo);
-    let thi = golden(tl, tr, len, acc, &|t| -hi(t));
-    let l = lo(tl).min(lo(tr)).min(lo(tlo)).min(lo(tm)).max(ray.lo);
-    let r = hi(tl).max(hi(tr)).max(hi(thi)).max(hi(tm)).min(ray.hi);
+    let tlo = golden(tli, tri, len, acc, &lo);
+    let thi = golden(tli, tri, len, acc, &|t| -hi(t));
+    let l = [tl, tr, tli, tri, tlo, tm]
+        .into_iter()
+        .map(lo)
+        .fold(f64::INFINITY, f64::min)
+        .max(ray.lo);
+    let r = [tl, tr, tli, tri, thi, tm]
+        .into_iter()
+        .map(hi)
+        .fold(f64::NEG_INFINITY, f64::max)
+        .min(ray.hi);
     (l <= r && l.is_finite() && r.is_finite()).then_some((l, r))
 }
 
@@ -424,24 +458,30 @@ fn chord_general(
     } else {
         tm
     };
-    let tl = if mt0 <= 0.0 {
-        t0
+    let (tl, tli) = if mt0 <= 0.0 {
+        (t0, t0)
     } else {
-        bisect(t0, tm, len, acc, &|t| m(t) <= 0.0)
+        bracket(t0, tm, len, acc, &|t| m(t) <= 0.0)
     };
-    let tr = if mt1 <= 0.0 {
-        t1
+    let (tr, tri) = if mt1 <= 0.0 {
+        (t1, t1)
     } else {
-        bisect(t1, tm, len, acc, &|t| m(t) <= 0.0)
+        bracket(t1, tm, len, acc, &|t| m(t) <= 0.0)
     };
-    // The entry is convex and the exit concave over [tl, tr]; a bracket end just outside the
-    // stretch has no interval and does not count.
+    // The entry is convex and the exit concave over the stretch, searched between its inner
+    // ends (`bracket`); an outer end just outside it has no interval and does not count.
     let lo = |t: f64| at_tip(c, u, tip(t), ray, acc).1.map_or(ray.hi, |i| i.0);
     let hi = |t: f64| at_tip(c, u, tip(t), ray, acc).1.map_or(ray.lo, |i| i.1);
-    let tlo = golden(tl, tr, len, acc, &lo);
-    let thi = golden(tl, tr, len, acc, &|t| -hi(t));
-    let s_lo = lo(tl).min(lo(tr)).min(lo(tlo)).min(lo(tm));
-    let s_hi = hi(tl).max(hi(tr)).max(hi(thi)).max(hi(tm));
+    let tlo = golden(tli, tri, len, acc, &lo);
+    let thi = golden(tli, tri, len, acc, &|t| -hi(t));
+    let s_lo = [tl, tr, tli, tri, tlo, tm]
+        .into_iter()
+        .map(lo)
+        .fold(f64::INFINITY, f64::min);
+    let s_hi = [tl, tr, tli, tri, thi, tm]
+        .into_iter()
+        .map(hi)
+        .fold(f64::NEG_INFINITY, f64::max);
     (s_lo <= s_hi && s_lo.is_finite() && s_hi.is_finite()).then_some((s_lo, s_hi))
 }
 
@@ -539,6 +579,40 @@ mod tests {
     /// bisection returns the outer end of its bracket, and the nested searches add their
     /// errors; on these moves and rays the ends differ by under 1e-6 mm.
     const AGREE: f64 = 2e-6;
+
+    /// A ray along the tool axis is taken as along it only within an angle of `ALIGNED` (review
+    /// of #601, B1): a flat cutter of radius 3 with its tip at z 450, the stock from z 440 to
+    /// 460 far from z = 0, and a Z ray 2e-4 mm inside the cutter's edge. At every tilt of the
+    /// axis from 0 to 1.5e-6 rad, just inside and outside the threshold included, the cutter
+    /// holds the ray from about its tip up. Before the fix the closed form took 1.3e-6 rad as
+    /// along the axis, measured the ray at z = 0, and missed it.
+    #[test]
+    fn a_ray_is_along_the_axis_only_within_the_threshold() {
+        let c = CutterShape::Flat {
+            radius: 3.0,
+            flute_length: 20.0,
+            shank_radius: 3.0,
+        };
+        let ray = Ray {
+            o: v(3.0 - 2e-4, 0.0, 0.0),
+            d: v(0.0, 0.0, 1.0),
+            lo: 440.0,
+            hi: 460.0,
+        };
+        let tip = v(0.0, 0.0, 450.0);
+        for theta in [0.0, 0.9e-12, 1.1e-12, 1e-9, 1.3e-6, 1.5e-6] {
+            let u = v(
+                pathcraft_geom::m::sin(theta),
+                0.0,
+                pathcraft_geom::m::cos(theta),
+            );
+            let got = chord(&c, u, tip, tip, &ray, 1e-7);
+            let Some((lo, hi)) = got else {
+                panic!("{theta}: the cutter misses the ray");
+            };
+            assert!((lo - 450.0).abs() < 1e-5 && hi == 460.0, "{theta}: {got:?}");
+        }
+    }
 
     fn cutters() -> Vec<CutterShape> {
         vec![

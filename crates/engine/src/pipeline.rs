@@ -394,7 +394,9 @@ pub(crate) fn generate(
         c.cancel = ctx.cancel.clone();
         c.feed_cap = feed_cap(job.resolve_machine(&ctx.machines), op);
         // A face selection names faces the part has (M2h.11), before anything is planned.
-        crate::faces::check_selection(ctx, loaded, setup_index, j, op)?;
+        // The strategy cuts by the faces' triangles (M2h.12), in the mesh's order, which the
+        // workpiece frame keeps (`faces` module).
+        c.faces = crate::faces::check_selection(ctx, loaded, setup_index, j, op)?.map(Arc::from);
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
         let key = op_key(
@@ -1411,7 +1413,10 @@ pub(crate) fn final_allowance(
         .unwrap_or(0.0)
 }
 
-/// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job).
+/// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job),
+/// without target faces: the tests' entry, which reads no file ([`verify_input_for`] is the
+/// pipeline's).
+#[cfg(test)]
 pub(crate) fn verify_input(
     loaded: &Loaded,
     machine: &Machine,
@@ -1420,6 +1425,85 @@ pub(crate) fn verify_input(
     parts: &BTreeMap<String, PartGeom>,
     start: Pose,
 ) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
+    verify_input_part(loaded, machine, setup, context, parts, start).map(|(i, n, _)| (i, n))
+}
+
+/// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job), with
+/// the faces the program is to finish (M2h.12, oracle.md §2 step 4
+/// "Target faces"): the verification reference's reading of the job (D36,
+/// `pathcraft_reference::faces::target_triangles`) over the verified part's faces, read from
+/// its file here; `None` (the whole part) when no operation selects faces of it.
+pub(crate) fn verify_input_for(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    machine: &Machine,
+    setup: usize,
+    context: &SetupContext,
+    parts: &BTreeMap<String, PartGeom>,
+    start: Pose,
+) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
+    let (mut input, note, part_id) =
+        verify_input_part(loaded, machine, setup, context, parts, start)?;
+    if let Some(id) = part_id {
+        input.expect.target_triangles = target_triangles(ctx, loaded, setup, &id)?;
+    }
+    Ok((input, note))
+}
+
+/// The target of part `id` in setup `setup` ([`verify_input_for`]).
+fn target_triangles(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    setup: usize,
+    id: &str,
+) -> Result<Option<Vec<bool>>, CommandError> {
+    let job = &loaded.job;
+    // No operation of the setup selects faces: the whole part, without reading its faces.
+    let selects_faces = job.setups.get(setup).is_some_and(|s| {
+        s.operations
+            .iter()
+            .any(|o| matches!(o.geometry.select, pathcraft_job::Selection::Faces(_)))
+    });
+    let Some((index, part)) = job.parts.iter().enumerate().find(|(_, p)| p.id == id) else {
+        return Ok(None);
+    };
+    if !selects_faces {
+        return Ok(None);
+    }
+    let read = crate::load::load_part_with_faces(ctx, loaded, index, part, true)?;
+    let PartGeom::Solid(mesh) = &read.geom else {
+        return Ok(None);
+    };
+    let runs = read.faces.runs();
+    let faces = match part.source.format {
+        pathcraft_job::PartFormat::Step => pathcraft_reference::faces::PartFaces::Step {
+            face_runs: &runs,
+            triangles: mesh.triangle_count(),
+        },
+        pathcraft_job::PartFormat::Stl | pathcraft_job::PartFormat::ThreeMf => {
+            pathcraft_reference::faces::PartFaces::Mesh(mesh)
+        }
+        pathcraft_job::PartFormat::Dxf | pathcraft_job::PartFormat::Svg => return Ok(None),
+    };
+    pathcraft_reference::faces::target_triangles(job, setup, id, faces).map_err(|e| {
+        CommandError::new(
+            e.code,
+            format!("the faces to verify the program against: {}", e.message),
+        )
+        .at(loaded.locate(&e.pointer))
+    })
+}
+
+/// The oracle's plain inputs for one setup and the id of the part it verifies against (`None`
+/// for a laser setup).
+fn verify_input_part(
+    loaded: &Loaded,
+    machine: &Machine,
+    setup: usize,
+    context: &SetupContext,
+    parts: &BTreeMap<String, PartGeom>,
+    start: Pose,
+) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic, Option<String>), CommandError> {
     let job = &loaded.job;
     let s = job
         .setups
@@ -1436,6 +1520,7 @@ pub(crate) fn verify_input(
     };
     // A STEP part is a tessellation; the oracle's report states its tolerance (oracle.md §1).
     let tessellation_tol = part_id
+        .as_deref()
         .and_then(|id| job.parts.iter().find(|p| p.id == id))
         .and_then(|p| crate::load::tessellation_tolerance(p.source.format));
 
@@ -1556,7 +1641,7 @@ pub(crate) fn verify_input(
             },
             // M6.14 sets it for a rotary setup's part.
             faces: None,
-            // M2h.12 sets it from a face-limited waterline's selection.
+            // Set by `verify_input_for` from the job's face selections (M2h.12).
             target_triangles: None,
         },
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
@@ -1589,7 +1674,7 @@ pub(crate) fn verify_input(
             })
             .collect(),
     };
-    Ok((input, note))
+    Ok((input, note, part_id))
 }
 
 /// The report as diagnostics: `block` findings are errors, `warn` warnings, metrics info.
@@ -1818,7 +1903,8 @@ pub(crate) fn check_setup(
         dialect,
     ) = post_mapped(loaded, machine, &g)?;
     ctx.checkpoint()?;
-    let (input, note) = verify_input(
+    let (input, note) = verify_input_for(
+        ctx,
         loaded,
         machine,
         g.setup_index,
@@ -1951,7 +2037,7 @@ pub(crate) fn check_files(
     let machine = machine(ctx, loaded)?;
     let context = setup_context(loaded, Some(machine), setup, &parts)?;
     let start = Pose::new(Vec3::new(0.0, 0.0, context.safe_z), UnitVec3::Z);
-    let (input, note) = verify_input(loaded, machine, setup, &context, &parts, start)?;
+    let (input, note) = verify_input_for(ctx, loaded, machine, setup, &context, &parts, start)?;
     ctx.checkpoint()?;
     diagnostics.push(note);
     let mut files = Vec::new();
