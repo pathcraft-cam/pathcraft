@@ -115,6 +115,14 @@ impl Shell {
             .or_else(|| self.libraries.first())
     }
 
+    /// Makes `name` the library the single-library actions and the window work on.
+    pub(crate) fn show_library(&mut self, name: &str) {
+        if self.library(name).is_some() {
+            self.library_shown = Some(name.to_owned());
+            self.show_first();
+        }
+    }
+
     /// Shows that library to the single-library actions, and every library to the window
     /// (`tool_library::window`): its tree is built from these views.
     fn show_first(&mut self) {
@@ -140,6 +148,8 @@ impl Shell {
                 self.library_shown = None;
             }
         }
+        // What the Tool choice offers follows the libraries and the one shown (M2i.8).
+        self.update_offered();
     }
 
     /// The demo tools of a fresh installation as the library "My tools", not stored yet.

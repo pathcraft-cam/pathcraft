@@ -219,6 +219,9 @@ pub enum Selection {
     Tool(String),
     /// A new tool of the job, not yet added.
     NewTool,
+    /// A group of the job's tools in the job tree (M2i.8): those from the library of this
+    /// name, or (`None`) those not in a library.
+    ToolGroup(Option<String>),
     /// The job's parts.
     Parts,
     Part(String),
@@ -555,6 +558,8 @@ impl Shell {
         // Autosave (M2i.10) writes the job once its interval has passed, or removes its file.
         self.autosave_changed();
         self.ws.job = job;
+        // What the Tool choice offers follows the job's libraries (M2i.8).
+        self.update_offered();
         // The setup selector and the selection follow the job.
         self.setups = self
             .ws
@@ -586,6 +591,16 @@ impl Shell {
                 | Selection::Parts,
                 Some(_),
             ) => false,
+            // A group of tools goes with its last tool, and a library's with its name.
+            (Selection::ToolGroup(group), Some(j)) => {
+                let named = j.job["libraries"]
+                    .as_array()
+                    .is_some_and(|l| l.iter().any(|n| n.as_str() == group.as_deref()));
+                let used = j.job["tools"]
+                    .as_array()
+                    .is_some_and(|t| t.iter().any(|t| t["library"].as_str() == group.as_deref()));
+                !(used || (group.is_some() && named))
+            }
             // A placeholder of a setup goes with the setup; the others give way to the node in
             // their place when their step is done (`Shell::settle_todo`).
             (Selection::Todo(t), Some(j)) => t.setup().is_some_and(|s| j.setup_index(s).is_none()),
