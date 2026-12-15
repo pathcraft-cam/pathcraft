@@ -558,9 +558,9 @@ and the preferences.
 | M2i.12 | Defaults of a new job: where the origin goes on the stock, *Fit to part*'s margin, and whether the start screen opens the last job | 4 | ✓ #593 (1.2 h) |
 
 Exit criteria:
-- [x] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and M2f.6's area check pass (`every_button_stands_in_its_home_area`, `the_placed_actions_have_their_homes`).
-- [x] A job file and a library file of every older form load as before; `tools.json` is carried into `tool-libraries/` once and stays where it was (`corpus_jobs_read_and_write_without_the_new_fields`, `old_library_files_read_and_write_without_the_new_fields`, `the_old_tools_json_is_copied_once_with_a_notice_and_kept`).
-- [x] A change of a library tool reaches a reopened job only with a notice naming the tool and each field, as one undo step; `job.run` from the CLI on the saved job file gives the same program before and after the library changed (`opening_a_job_refreshes_its_tools_from_their_library`, `job_run_gives_the_same_program_before_and_after_the_library_changes`).
+- [ ] Each package's behaviour has its tests; `every_ui_action_maps_to_a_registry_id` and M2f.6's area check pass (`every_button_stands_in_its_home_area`, `the_placed_actions_have_their_homes`).
+- [ ] A job file and a library file of every older form load as before; `tools.json` is carried into `tool-libraries/` once and stays where it was (`corpus_jobs_read_and_write_without_the_new_fields`, `old_library_files_read_and_write_without_the_new_fields`, `the_old_tools_json_is_copied_once_with_a_notice_and_kept`).
+- [ ] A change of a library tool reaches a reopened job only with a notice naming the tool and each field, as one undo step; `job.run` from the CLI on the saved job file gives the same program before and after the library changed (`opening_a_job_refreshes_its_tools_from_their_library`, `job_run_gives_the_same_program_before_and_after_the_library_changes`).
 - [ ] No preference changes a program: the corpus jobs give byte-identical G-code under non-default preferences (D120).
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2i.
 
@@ -782,7 +782,7 @@ a licence) follow in v1.x ("Later").
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
-- [ ] Each v1 dialect's output is accepted by the real controller or its official simulator, *in the owner's lab* (owner signs off; ≥ 3 test parts cut per dialect family; M5.26's checklist, the results in gcode.md). FluidNC (D88) is accepted on its firmware on the owner's ESP32 without a machine, as M5.26 describes, and counts as a v1 dialect with the owner's sign-off in M5.25's pull request.
+- [ ] Each v1 dialect's output is accepted by the real controller or its official simulator, *in the owner's lab* (owner signs off; ≥ 3 test parts cut per dialect family; M5.26's checklist, the results in gcode.md). FluidNC (D88) is accepted on its firmware on the owner's ESP32 without a machine, as M5.26 describes, and counts as a v1 dialect with the owner's sign-off in M5.26's pull request.
 - [ ] V-bit, chamfer mill and engraver in the oracle (added with owner approval, M5.2): a V-groove's simulated depth and width match the closed form within the bound the owner sets; injected faults (a V-bit cutting below the part by more than `tol.gouge`, an engraver's rapid into the stock) are each caught at their line.
 - [ ] Engraving: the engraved-text, chamfered-block and PCB isolation corpus parts pass the oracle with 0 gouges; a text whose font is missing from `PATHCRAFT_FONTS_DIR` is an error naming the font; on the PCB board every pair of nets is separated and every trace narrower than the cutter is a warning with its location.
 - [ ] Projected engraving on a corpus dome: the groove's depth below the surface within `tol.gouge` of the set depth along the whole path, for the cutter; the laser's focus height within its tolerance of the surface.
@@ -1283,6 +1283,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   calculating on every edit or on *Calculate*); finer units (decimal places, the feed per tooth
   beside the feed); then language, editable shortcuts and the sender's connections. None may
   change a program (D120).
+- D120's test covers a part of the corpus: `preferences_never_change_a_program` runs corpus jobs
+  06, 07, 09 and 23 (17 is left out for its run time) and
+  `the_library_preferences_never_change_a_program` runs 07. M2i's exit criterion names the
+  corpus jobs, so it stays open until the test runs every corpus job.
 - Whether laser heads in a tool library follow D119 (a `library` on a job's laser, groups in the
   library) is open; M2i covers tools only.
 - *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns
@@ -1504,9 +1508,10 @@ code, not measured. The oracle's paths were not reviewed (D33).
 
 Seen and left out of the five:
 
-- `engine::pipeline::generate` is one function of about 470 lines that keys and looks up the
+- `engine::pipeline::generate` is one function of about 230 lines that keys and looks up the
   plan cache, builds each operation's context, links, limits feeds and assembles the IR, with
-  the axis mode per block and `SpindleDir::Cw` written into it; it is not split.
+  `AxisMode::Fixed` and `SpindleDir::Cw` written into it. It is split when M6 changes it (the
+  axis mode per block), not before.
 - `ui-egui`'s `form.rs` (about 2 700 lines) holds the field model, the form's state, the JSON
   patch and merge code and the drawing of every field kind in one file.
 - `impl Shell` is spread over 31 files that share 35 fields; changes 3 and 5 shrink what each of

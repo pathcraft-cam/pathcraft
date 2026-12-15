@@ -1408,7 +1408,8 @@ fails and no file is written), `warn` (quality: the file is written, the warning
 `metric` (a number the corpus floors compare). The full design (inputs, pipeline, severities,
 tolerances, analytic tests, reference corpus) is in [oracle.md](oracle.md), which belongs to the owner.
 
-It is implemented for every cutter kind: `verify` and `verify_sequence` (a split job on one stock model), strict reading, static checks,
+It is implemented: `verify` and `verify_sequence` (a split job on one stock model), strict
+reading, static checks,
 the closed-mesh check, the heightmap with the sweep (closed form for flat cutters,
 golden-section search for ball and bull-nose) and its order-dependent checks
 (rapid contact and clearance, shank, ramp angle, cutting with the spindle off), arcs and helices
@@ -1418,9 +1419,9 @@ achievable surface of the program's tools, the measured scallop for ball and bul
 programs, the radial engagement of the cutting moves per operation the caller names
 (`verify_operations`, M4.1), and the JSON report; beside them the laser checks (`verify_laser`),
 the thread region (`verify_threads`), the tri-dexel stock, keep-down rapids, and on a rotary
-setup the rapids against the clearance cylinder, the rotary range and a fixed tilted axis. A
-tool axis that turns during a move (M7) is a `block` finding (`unsupported_axis_mode`);
-[oracle.md](oracle.md) names every such case.
+setup the rapids against the clearance cylinder. Rotary motion beyond that rule is a `block`
+finding (`unsupported_axis_mode`): M6.8 and M7 are the open work, and [oracle.md](oracle.md) §2
+names each case.
 
 ---
 

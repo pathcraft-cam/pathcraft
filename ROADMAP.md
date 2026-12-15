@@ -42,7 +42,7 @@ has every package done.
 | M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar, the view cube, a part's pose with an anchor (D87) | packages done; closes with the owner's walkthrough sign-off | — |
 | M2h | UI review 5: material kind optional, feeds from the tool, the cylinder in the setup form and *Fit to part*, lay flat on every planar face, *Align with stock*, toolpath display in the job tree, waterline on faces and by region, `retract: minimum` | under way | — |
 | M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | packages done; closes with the owner's walkthrough sign-off | — |
-| M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) and a corpus credential for CI | — |
+| M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
 | M6 | Indexed 4th axis (3+1) | under way | — |
@@ -94,12 +94,9 @@ Agent time is not what limits progress; these items are (D39). In order:
      is an item's one name), are removed (a format change);
    - the T number a library tool gets in a job where its own is taken: the next after the job's
      highest (as built) or the lowest free one.
-8. M3's exit criteria; all its packages are in: a read-only credential for
-   `p3rd1x/pathcraft-corpus` as a repository secret, so CI runs `step-corpus` (it reads "not
-   run" without one).
-9. M4: review its work packages (docs/roadmap.md), and the logs of two machines' measured run
+8. M4: review its work packages (docs/roadmap.md), and the logs of two machines' measured run
    times for the cycle-time criterion (M4.13).
-10. M5: review its work packages (docs/roadmap.md), then:
+9. M5: review its work packages (docs/roadmap.md), then:
     - whether the oracle gains the `drill` cutter kind's sweep (docs/roadmap.md, "Open");
     - how GRBL 1.1 is signed off without hardware (docs/roadmap.md, "Open"); FluidNC, v1.0's
       conditional controller (D88), is accepted on your ESP32 without a machine (M5.25, M5.26);
@@ -107,7 +104,7 @@ Agent time is not what limits progress; these items are (D39). In order:
       products, as the Makera Z1 and Z1 Pro (D100);
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and
       where the docs site is hosted while the repository is private (M5.33).
-11. Open pull requests waiting for review or merge.
+10. Open pull requests waiting for review or merge.
 
 ## Code structure
 
