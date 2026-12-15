@@ -26,12 +26,15 @@ pub const MAX_NAME_CHARS: usize = 128;
 /// The most tool libraries a job lists (D119).
 pub const MAX_JOB_LIBRARIES: usize = 64;
 
-/// A library's name or a tool's group (`what`) that is blank, longer than [`MAX_NAME_CHARS`]
-/// or holds a control character (a name is one line of a list).
+/// A library's name or a tool's group (`what`) that is blank, starts or ends with white space,
+/// is longer than [`MAX_NAME_CHARS`] or holds a control character (a name is one line of a
+/// list). Names are compared as they are written: `Shop` and `shop` are two names.
 pub(crate) fn name_problem(at: String, name: &str, what: &str) -> Option<DataError> {
     let chars = name.chars().count();
     let msg = if name.trim().is_empty() {
         format!("an empty {what}; leave the field out instead")
+    } else if name.trim() != name {
+        format!("a {what} does not start or end with a space")
     } else if chars > MAX_NAME_CHARS {
         format!("{chars} characters; a {what} has at most {MAX_NAME_CHARS}")
     } else {
@@ -245,10 +248,15 @@ impl Job {
             }
             if let Some(id) = &t.library_id {
                 let id_at = ptr(&at, "library_id");
-                if let Some(p) = name_problem(id_at.clone(), id, "library tool id") {
-                    e.0.push(p);
+                if let Err(m) = check_id(id) {
+                    e.invalid(id_at, m);
                 } else if t.library.is_none() {
                     e.invalid(id_at, "a library tool id needs the `library` it is in");
+                } else if *id == t.id {
+                    e.invalid(
+                        id_at,
+                        "the library tool's id is the tool's own; leave the field out instead",
+                    );
                 }
             }
             let tool_at = ptr(&at, "tool");

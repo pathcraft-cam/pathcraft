@@ -1,9 +1,9 @@
 //! Editing the library in its window (M2i.5): the window's state, the form of each library
 //! tool, and the actions over them. How it is drawn is `editors::library_ui`'s.
 //!
-//! A library is addressed by its name ([`LibraryView::name`], the string a job's `library`
-//! names): [`Shell::libraries`] lists them and [`Shell::store_library_tools`] stores one's
-//! tools, the two places that know how many libraries there are (one, [`MY_TOOLS`]).
+//! A library is addressed by its name (the string a job's `library` names):
+//! [`Shell::libraries`] lists them and [`Shell::store_library_tools`] stores one's tools
+//! (`crate::libraries`, M2i.6: the files of `tool-libraries/`).
 //!
 //! **Editing.** Every value of a library tool is a field of its form
 //! (`editors::library_tool_fields_in`: a job tool's fields, an optional T number, the folder,
@@ -28,7 +28,6 @@
 
 use super::Origin;
 use super::free_id;
-use super::window::LibraryView;
 use super::window::Node;
 use super::window::Sort;
 use crate::Shell;
@@ -131,11 +130,6 @@ fn inside_tool(location: Option<&Location>, i: usize) -> Option<&str> {
 }
 
 impl Shell {
-    /// The libraries, in the order the window's tree shows them.
-    pub fn libraries(&self) -> &[LibraryView] {
-        &self.library.views
-    }
-
     /// The window's tree and the places of the list's tools in their library, for the window
     /// as `state` has it: worked out when the tools, the node, the search or the sort changed,
     /// and kept between ([`Listing`]).
@@ -167,33 +161,14 @@ impl Shell {
         self.library.listing.get_or_insert_with(Listing::default)
     }
 
-    /// Drops the forms that hold no edits, but the one of the tool `keep`: a form is kept for
-    /// its edits, not for every tool that was looked at.
-    pub(crate) fn prune_library_forms(&mut self, keep: Option<&str>) {
-        self.library.forms.retain(|key, form| {
-            form.changed() || key.split_once('\n').is_some_and(|(_, id)| Some(id) == keep)
-        });
-    }
-
-    /// Checks `tools` as the library `library` (`tools.check`) and stores them; the library
-    /// shown changes only when it is stored. `done` is what the Messages tab then says.
-    pub(crate) fn store_library_tools(
-        &mut self,
-        library: &str,
-        tools: Vec<Value>,
-        done: String,
-    ) -> bool {
-        if library != MY_TOOLS {
-            self.msgs.push(
-                Severity::Error,
-                code::LIBRARY_NOT_SAVED,
-                format!("there is no tool library named {library}"),
-                None,
-                None,
-            );
-            return false;
-        }
-        self.store_library(tools, done)
+    /// Drops the forms that hold no edits, but the one of the tool `keep` (its library and
+    /// id): a form is kept for its edits, not for every tool that was looked at.
+    pub(crate) fn prune_library_forms(&mut self, keep: Option<(&str, &str)>) {
+        // By library and id: two libraries may hold a tool of one id.
+        let keep = keep.map(|(library, id)| form_key(library, id));
+        self.library
+            .forms
+            .retain(|key, form| form.changed() || Some(key) == keep.as_ref());
     }
 
     /// The tool library window's state, while it is open.
@@ -303,10 +278,15 @@ impl Shell {
 
     /// Shows tool `id` beside the window's list.
     pub(crate) fn show_library_tool(&mut self, id: &str) {
+        let mut library = None;
         if let Some(w) = self.library.window.as_mut() {
             w.shown = Some(id.to_owned());
+            library = Some(w.node.library.clone());
         }
-        self.prune_library_forms(Some(id));
+        match &library {
+            Some(library) => self.prune_library_forms(Some((library, id))),
+            None => self.prune_library_forms(None),
+        }
         self.repaint = true;
     }
 
@@ -391,7 +371,7 @@ impl Shell {
             }
         };
         // Checked first, so that each problem stands beside its field; the store checks again.
-        let file = self.library.file(&tools);
+        let file = self.library_document(library, &tools);
         if let Err(e) = self.call("tools.check", json!({ "library": file })) {
             let key = form_key(library, id);
             if let Some(form) = self.library.forms.get_mut(&key) {
