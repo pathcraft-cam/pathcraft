@@ -1093,8 +1093,10 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
        edge inside the skin band is judged by the witness, on purpose
        (`the_external_skin_is_judged_as_the_internal_one`,
        `the_cap_prunes_only_points_with_a_witness`).
-     - **The prune.** A skin cell is capped at `max(s, tol.gouge)`, `s` the skin's thickness
-       over `cos β`, when the move holds the *certificate*: a wall search over the wall's
+     - **The prune.** A skin cell (one that may also run into the thread's ring, whose points
+       are not kept, as a mesh at the major or minor diameter does) is capped at
+       `max(s, tol.gouge)`, `s` the skin's thickness over `cos β`, when the move holds the
+       *certificate*: a wall search over the wall's
        offset `tol.gouge` into the material, against a limit of `−2·DIST_EPS`, finds no point
        inside the tool. The proof is in the module docs: along the chord the radius grows at
        least `cos β` per mm; a skin sample is within `s` of the bore; a thread sample past
