@@ -17,7 +17,7 @@
 //! [`failed`] (M2b.13) draws a program the oracle failed dimmed, with its findings marked, and
 //! a toolpath an edit made stale dimmed. M2b.21 makes the preview readable: the view buttons
 //! carry their names, one operation can be shown alone, the others hidden
-//! ([`OperationFocus`], a mask like the legend's), and rapids are drawn dashed. The selection
+//! ([`OperationFocus`], a mask like the move classes' eyes), and rapids are drawn dashed. The selection
 //! [`filter`] (M2c.12) lives in the geometry mode: the kinds its banner's chips leave on are
 //! the ones a click, the hover and the keyboard pick ([`Choosing`]).
 //! While a part is laid flat (M2e.6), [`face`] picks and lights the face of it under the
@@ -75,6 +75,12 @@ pub const CUT_REGION_ALPHA: f32 = 0.3;
 
 /// How much of its colour a contour keeps while the chip of its kind is off (M2c.12).
 pub const GREYED: f32 = 0.35;
+/// How opaque a chosen or hovered face is filled while an operation's faces are chosen
+/// (M2h.11): the part's shading stays readable under it.
+pub const FACE_FILL_ALPHA: f32 = 0.45;
+/// Most triangles filled in one frame for the chosen and hovered faces; a face beyond it is
+/// shown by its outline alone.
+pub const MAX_FACE_FILL: usize = 60_000;
 
 /// How long the coordinate origin's arrows are on screen, points.
 pub const ORIGIN_ARROW: f32 = 36.0;
@@ -94,9 +100,13 @@ pub const SIMULATE_ABOUT: &str = "Plays the program the bar shows back in the 3D
     cutting the stock as the verifier does; the playback bar over the canvas holds the program \
     by operation, play, step, speed and the simulated stock";
 
-/// The legend's choice of the operations shown (M2b.21), and its first entry.
-pub const OPERATIONS: &str = "Operations shown";
-pub const ALL_OPERATIONS: &str = "All operations";
+/// The colour key's entries (M2i.2): a click on a move class's entry hides that class in the
+/// view, or shows it again ("Hide moves Rapid", "Show moves Rapid"). View state only.
+pub const KEY_HIDE: &str = "Hide moves ";
+pub const KEY_SHOW: &str = "Show moves ";
+/// The colour key folded to one chip (M2i.2), and the chip that unfolds it.
+pub const KEY_FOLD: &str = "Fold the colour key";
+pub const KEY_UNFOLD: &str = "Colour key";
 /// The job tree's menu on an operation's row (M2b.21).
 pub const SHOW_ONLY_OP: &str = "Show only this operation";
 pub const SHOW_ALL_OPS: &str = "Show all operations";
@@ -184,7 +194,9 @@ impl ViewSelection {
                     *self = ViewSelection::default();
                 }
             }
-            Some(Picked::Part { id }) => {
+            // A face is picked only while an operation's faces are chosen (M2h.11), whose
+            // clicks do not come here; it would select its part.
+            Some(Picked::Part { id }) | Some(Picked::Face { part: id, .. }) => {
                 if !toggle {
                     *self = ViewSelection::default();
                 }
@@ -230,7 +242,10 @@ impl ViewSelection {
 /// An operation's contours being chosen (M2d.1, `crate::geometry_mode`): while it is set, the
 /// view draws every contour of the drawing, the chosen ones in the accent and the keyboard's
 /// current one with a halo (the contours of a kind whose chip is off greyed), and the pointer
-/// picks only what [`Choosing::pick`] lets it pick. A
+/// picks only what [`Choosing::pick`] lets it pick. For an operation that reads faces
+/// (M2h.11, [`Choosing::faces`]) the part is a solid and the indices are its faces: the chosen
+/// faces are filled in the accent where they face the eye and outlined, the hovered one in
+/// the warning colour. A
 /// click there changes nothing in the view (its [`ViewSelection`] stays as it was) and is kept
 /// for the shell, which adds or removes the contour. The shell sets it every frame from its
 /// mode.
@@ -243,12 +258,23 @@ pub struct Choosing {
     /// The kinds whose chips are on in the banner (M2c.12): a click and the hover pick only
     /// these (within `usable`).
     pub kinds: PickKinds,
-    /// The drawing whose contours are chosen.
+    /// The drawing whose contours are chosen, or the solid whose faces are.
     pub part: String,
-    /// The chosen curves (`geometry.select.curves` indices), ascending.
+    /// The chosen curves (`geometry.select.curves` indices) or faces (`geometry.select.faces`
+    /// indices), ascending.
     pub chosen: Vec<usize>,
-    /// The contour the keyboard is on (Up and Down move it, Space adds or removes it).
+    /// The contour or face the keyboard is on (Up and Down move it, Space adds or removes it).
     pub current: Option<usize>,
+}
+
+/// What of the scene is drawn, for a pick of faces: a face is picked where the ray meets its
+/// solid first, so the solids must be drawn and the hidden parts are passed through.
+#[derive(Debug, Clone, Copy)]
+pub struct Drawn<'a> {
+    /// Solids are drawn (*Part* is on).
+    pub solids: bool,
+    /// The parts hidden with the eye on their row (M2g.2).
+    pub hidden_parts: &'a [String],
 }
 
 impl Choosing {
@@ -256,14 +282,32 @@ impl Choosing {
     /// kind whose chip is on, nothing else (no part, no toolpath segment, no other drawing's
     /// contour; a contour of a kind switched off is passed through). This is the one place
     /// that decides what is pickable while an operation's geometry is chosen.
+    ///
+    /// For an operation that reads faces: the face of its solid that the ray through the
+    /// pointer meets first, while the faces' chip is on and the solid is drawn (`drawn`);
+    /// nothing else, and nothing behind another part.
     pub fn pick(
         &self,
-        scene: &PickScene,
+        scene: &mut PickScene,
         camera: &Camera,
         aspect: f64,
         ndc: [f64; 2],
         tol: f64,
+        drawn: Drawn<'_>,
     ) -> Option<Picked> {
+        if self.faces() {
+            let on = self.allows(PickKind::Face);
+            return scene.pick_face(
+                camera,
+                aspect,
+                ndc,
+                &self.part,
+                drawn.solids,
+                drawn.hidden_parts,
+                |_| on,
+            );
+        }
+        let scene = &*scene;
         let d = scene.drawing(&self.part)?;
         let p = scene.pick_contour(camera, aspect, ndc, tol, &self.part, |curve| {
             self.allows(self.kind_of(d, curve))
@@ -286,15 +330,42 @@ impl Choosing {
         self.usable.and(self.kinds).contains(kind)
     }
 
+    /// Whether the faces of a solid are chosen (the operation reads faces, M2h.11) instead
+    /// of the contours of a drawing.
+    pub fn faces(&self) -> bool {
+        self.usable.contains(PickKind::Face)
+    }
+
+    /// What index `index` of the part is as a pick: a face of the solid, or a contour of the
+    /// drawing.
+    pub fn picked(&self, index: usize) -> Picked {
+        if self.faces() {
+            Picked::Face {
+                part: self.part.clone(),
+                face: index,
+            }
+        } else {
+            Picked::Contour {
+                part: self.part.clone(),
+                curve: index,
+            }
+        }
+    }
+
     /// Whether the mode can use `p` (see [`Choosing::pick`]).
     pub fn pickable(&self, scene: &PickScene, p: &Picked) -> bool {
-        let Picked::Contour { part, curve } = p else {
-            return false;
-        };
-        *part == self.part
-            && scene
-                .drawing(part)
-                .is_some_and(|d| *curve < d.curves.len() && self.allows(self.kind_of(d, *curve)))
+        match p {
+            Picked::Contour { part, curve } if !self.faces() => {
+                *part == self.part
+                    && scene.drawing(part).is_some_and(|d| {
+                        *curve < d.curves.len() && self.allows(self.kind_of(d, *curve))
+                    })
+            }
+            Picked::Face { part, face } if self.faces() => {
+                *part == self.part && *face < scene.face_count(part) && self.allows(PickKind::Face)
+            }
+            _ => false,
+        }
     }
 }
 
@@ -341,6 +412,11 @@ pub struct View3d {
     state: ViewState,
     camera: Camera,
     hidden: Vec<MoveClass>,
+    /// The colour key folded to one chip (M2i.2).
+    key_folded: bool,
+    /// The move class whose entry in the colour key was clicked this frame (M2i.2), for the
+    /// shell ([`View3d::take_key_click`]).
+    key_click: Option<MoveClass>,
     show_part: bool,
     show_stock: bool,
     /// The diagnostics of the last `view.scene` that the shell's empty states do not say
@@ -453,6 +529,8 @@ impl View3d {
             state: ViewState::NoJob,
             camera: Camera::default(),
             hidden: Vec::new(),
+            key_folded: false,
+            key_click: None,
             show_part: true,
             show_stock: true,
             notes: Vec::new(),
@@ -538,6 +616,17 @@ impl View3d {
 
     pub fn is_hidden(&self, c: MoveClass) -> bool {
         self.hidden.contains(&c)
+    }
+
+    /// The move class whose entry in the colour key was clicked (M2i.2), once: the shell
+    /// keeps which classes are hidden and hides it ([`crate::Shell::toggle_class`]).
+    pub fn take_key_click(&mut self) -> Option<MoveClass> {
+        self.key_click.take()
+    }
+
+    /// Whether the colour key is folded to its chip (M2i.2).
+    pub fn key_folded(&self) -> bool {
+        self.key_folded
     }
 
     pub fn set_hidden(&mut self, c: MoveClass, hidden: bool) {
@@ -867,7 +956,18 @@ impl View3d {
     /// lets it pick.
     pub fn pick(&mut self, ndc: [f64; 2], tol: f64) -> Option<Picked> {
         if let Some(c) = &self.choosing {
-            return c.pick(self.pick.as_ref()?, &self.camera, self.aspect, ndc, tol);
+            let drawn = Drawn {
+                solids: self.show_part,
+                hidden_parts: &self.hidden_parts,
+            };
+            return c.pick(
+                self.pick.as_mut()?,
+                &self.camera,
+                self.aspect,
+                ndc,
+                tol,
+                drawn,
+            );
         }
         let focus = self.op_focus();
         let only = match (&self.focus, focus.slot != 0) {
@@ -970,7 +1070,7 @@ impl View3d {
         self.focus = focus;
     }
 
-    /// The names the legend gives the operations, by id (the shell's, from the job); an
+    /// The names the view gives the operations, by id (the shell's, from the job); an
     /// operation without one is named by its id.
     pub fn set_op_labels(&mut self, labels: Vec<(String, String)>) {
         self.op_labels = labels;
@@ -1195,73 +1295,87 @@ impl View3d {
         Some(loaded)
     }
 
+    /// The colour key of the toolpath's move classes, the switch of what is drawn (M2i.2):
+    /// each class's entry (its line sample, name and count in its colour, its length on
+    /// hovering it) hides that class on a click and shows it again on the next; a hidden entry
+    /// is dimmed and struck through. The shell keeps which classes are hidden
+    /// ([`View3d::take_key_click`]). The key folds to one chip, [`KEY_UNFOLD`].
     fn legend_ui(&mut self, ui: &mut Ui, l: &Loaded) {
+        // Without a toolpath the empty state on the canvas says why (M2b.10).
+        if l.segments == 0 {
+            return;
+        }
+        let classes: Vec<_> = l.totals.iter().filter(|t| t.segments > 0).collect();
         ui.horizontal_wrapped(|ui| {
-            // Without a toolpath the empty state on the canvas says why (M2b.10).
-            if l.segments == 0 {
+            if self.key_folded {
+                let hidden = classes.iter().filter(|t| self.is_hidden(t.class)).count();
+                let mut tip = format!(
+                    "Show the colour key: {} segments in {} kinds of move",
+                    l.segments,
+                    classes.len()
+                );
+                if hidden > 0 {
+                    tip.push_str(&format!(", {hidden} of them hidden"));
+                }
+                let chip = crate::theme::ActionButton::new(KEY_UNFOLD)
+                    .icon(crate::icons::Icon::ChevronRight)
+                    .small();
+                if ui.add(chip).on_hover_text(tip).clicked() {
+                    self.key_folded = false;
+                }
                 return;
             }
+            let fold =
+                crate::theme::ActionButton::icon_only(crate::icons::Icon::ChevronLeft, KEY_FOLD)
+                    .small();
+            if ui
+                .add(fold)
+                .on_hover_text("Fold the colour key to one chip")
+                .clicked()
+            {
+                self.key_folded = true;
+            }
             ui.label(format!("{} segments", l.segments));
-            for t in l.totals.iter().filter(|t| t.segments > 0) {
+            for t in classes {
+                let hidden = self.is_hidden(t.class);
                 let [r, g, b, _] = buffers::class_color(t.class).map(|x| (x * 255.0) as u8);
-                let color = egui::Color32::from_rgb(r, g, b);
-                let mut shown = !self.is_hidden(t.class);
+                let mut color = egui::Color32::from_rgb(r, g, b);
+                if hidden {
+                    color = color.gamma_multiply(0.4);
+                }
                 // A sample of the line as drawn: rapids dashed, so they differ by more than
                 // their colour (review K3).
                 line_sample(ui, color, t.class == MoveClass::Rapid);
-                let text =
-                    egui::RichText::new(format!("{} ({})", class_label(t.class), t.segments))
-                        .color(color);
+                let name = class_label(t.class);
+                let mut text = egui::RichText::new(format!("{name} ({})", t.segments)).color(color);
+                if hidden {
+                    text = text.strikethrough();
+                }
                 // In the display units (M2c.5): one decimal in mm, as many as an inch takes.
                 let u = crate::units::of(ui.ctx());
                 let length = match u {
                     crate::units::Units::Mm => format!("{:.1} mm", t.length),
                     crate::units::Units::Inch => u.len(t.length),
                 };
-                let tip = match t.class {
-                    MoveClass::Rapid => {
-                        format!("{length} of rapid moves, drawn dashed; untick to hide them")
-                    }
-                    _ => length,
-                };
-                if ui.checkbox(&mut shown, text).on_hover_text(tip).changed() {
-                    self.set_hidden(t.class, !shown);
+                let verb = if hidden { "Show" } else { "Hide" };
+                let mut tip = format!("{verb} the {} moves: {length}", name.to_lowercase());
+                if t.class == MoveClass::Rapid {
+                    tip.push_str(", drawn dashed");
+                }
+                // Named by what a click does, its value what it shows ("Cut (12)").
+                let action = format!("{}{name}", if hidden { KEY_SHOW } else { KEY_HIDE });
+                let shown = format!("{name} ({})", t.segments);
+                let r = ui.add(egui::Button::new(text).frame(false));
+                r.widget_info(|| {
+                    let mut info =
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, action.clone());
+                    info.current_text_value = Some(shown.clone());
+                    info
+                });
+                if r.on_hover_text(tip).clicked() {
+                    self.key_click = Some(t.class);
                 }
             }
-        });
-        self.operations_ui(ui, l);
-    }
-
-    /// The choice of the operations shown (M2b.21, review V3): all, or one alone. Only for a preview of more than one operation, and not while a
-    /// playback or a failing program is drawn (they are drawn whole).
-    fn operations_ui(&mut self, ui: &mut Ui, l: &Loaded) {
-        let ops = &l.buffers.ops;
-        if ops.len() < 2 || self.playback.is_some() || self.failed.is_some() {
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            let mut chosen = self.focus.as_ref().map(|f| f.op.clone());
-            let shown = chosen
-                .as_deref()
-                .map_or_else(|| ALL_OPERATIONS.to_owned(), |op| self.op_label(op));
-            crate::theme::label(ui, "Operations");
-            let r = egui::ComboBox::from_id_salt("view_operations")
-                .selected_text(shown.clone())
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut chosen, None, ALL_OPERATIONS);
-                    for o in ops {
-                        let text = format!("{} ({} segments)", self.op_label(&o.op), o.segments);
-                        ui.selectable_value(&mut chosen, Some(o.op.clone()), text);
-                    }
-                })
-                .response
-                .on_hover_text("Show one operation's toolpath alone, or all of them");
-            r.widget_info(move || {
-                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, OPERATIONS);
-                info.current_text_value = Some(shown.clone());
-                info
-            });
-            self.focus = chosen.map(|op| OperationFocus { op });
         });
     }
 
@@ -1519,6 +1633,10 @@ impl View3d {
         scene: &PickScene,
         c: &Choosing,
     ) {
+        if c.faces() {
+            self.paint_choosing_faces(ui, painter, rect, scene, c);
+            return;
+        }
         // Under everything: the area the operation would cut (M2d.2).
         if let Some(r) = &self.cut_region {
             self.paint_cut_region(painter, rect, r);
@@ -1571,6 +1689,106 @@ impl View3d {
         let curve = &curve;
         if let Some(at) = ui.input(|i| i.pointer.hover_pos()) {
             let what = if c.chosen.binary_search(curve).is_ok() {
+                "click to remove"
+            } else {
+                "click to add"
+            };
+            let text = format!("{} · {what}", h.describe());
+            let font = egui::FontId::proportional(crate::theme::size::SMALL + 1.0);
+            let galley = painter.layout_no_wrap(text, font, crate::theme::color::HEADING);
+            let pos = at + egui::vec2(14.0, 10.0);
+            let frame = egui::Rect::from_min_size(pos, galley.size()).expand(4.0);
+            painter.rect_filled(frame, 3.0, crate::theme::color::RIBBON);
+            painter.galley(pos, galley, crate::theme::color::HEADING);
+        }
+    }
+
+    /// The faces being chosen (M2h.11): the chosen faces filled in the accent where they face
+    /// the eye and outlined, greyed while the faces' chip is off; the keyboard's current face
+    /// with a blue halo round it; the hovered face filled and outlined in the warning colour,
+    /// with a label at the pointer that says what a click does. A fill is drawn over the
+    /// scene without its depth, so a chosen face behind the part shows through its outline
+    /// only (its triangles face away), and one behind another part shows through that part.
+    fn paint_choosing_faces(
+        &self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        scene: &PickScene,
+        c: &Choosing,
+    ) {
+        let n = scene.face_count(&c.part);
+        let (_, _, eye) = self.camera.basis();
+        let live = c.allows(PickKind::Face);
+        // Triangles filled this frame, over all faces: beyond it a face keeps its outline.
+        let mut budget = MAX_FACE_FILL;
+        let mut fill = |face: usize, color: egui::Color32| {
+            let mut mesh = egui::Mesh::default();
+            for t in scene.face_triangles(&c.part, face) {
+                let [a, b, c3] = t;
+                let (u, v) = (
+                    [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                    [c3[0] - a[0], c3[1] - a[1], c3[2] - a[2]],
+                );
+                let normal = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                if normal[0] * eye[0] + normal[1] * eye[1] + normal[2] * eye[2] <= 0.0 {
+                    continue;
+                }
+                let [Some(pa), Some(pb), Some(pc)] = t.map(|p| self.to_canvas(rect, p)) else {
+                    continue;
+                };
+                let (Some(left), Ok(i)) =
+                    (budget.checked_sub(1), u32::try_from(mesh.vertices.len()))
+                else {
+                    break;
+                };
+                budget = left;
+                for p in [pa, pb, pc] {
+                    mesh.colored_vertex(p, color);
+                }
+                mesh.add_triangle(i, i + 1, i + 2);
+            }
+            painter.add(egui::Shape::mesh(mesh));
+        };
+        let outline = |face: usize, stroke: egui::Stroke| {
+            for [a, b] in scene.outline(&c.picked(face)) {
+                if let (Some(a), Some(b)) = (self.to_canvas(rect, a), self.to_canvas(rect, b)) {
+                    painter.line_segment([a, b], stroke);
+                }
+            }
+        };
+        let accent = crate::theme::color::ACCENT_HIGHLIGHT;
+        let dim = if live { 1.0 } else { GREYED };
+        for &face in c.chosen.iter().filter(|&&f| f < n) {
+            fill(face, accent.gamma_multiply(FACE_FILL_ALPHA * dim));
+        }
+        if let Some(k) = c.current.filter(|&k| k < n) {
+            outline(
+                k,
+                egui::Stroke::new(9.0, crate::theme::color::INFO.gamma_multiply(0.7)),
+            );
+        }
+        let hovered = match &self.hover {
+            Some(h @ Picked::Face { face, .. }) if *face < n => Some((h, *face)),
+            _ => None,
+        };
+        if let Some((_, face)) = hovered {
+            let warn = crate::theme::color::WARNING;
+            fill(face, warn.gamma_multiply(FACE_FILL_ALPHA));
+            outline(face, egui::Stroke::new(4.0, warn));
+        }
+        for &face in c.chosen.iter().filter(|&&f| f < n) {
+            outline(face, egui::Stroke::new(2.0, accent.gamma_multiply(dim)));
+        }
+        let Some((h, face)) = hovered else {
+            return;
+        };
+        if let Some(at) = ui.input(|i| i.pointer.hover_pos()) {
+            let what = if c.chosen.binary_search(&face).is_ok() {
                 "click to remove"
             } else {
                 "click to add"
@@ -1851,6 +2069,9 @@ mod cube_tests;
 
 #[cfg(test)]
 mod filter_tests;
+
+#[cfg(test)]
+mod faces_tests;
 
 #[cfg(test)]
 pub(crate) mod readability_tests;

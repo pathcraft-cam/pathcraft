@@ -316,6 +316,38 @@ pub const EXPLANATIONS: &[Explanation] = &[
          own tools to the library from a job.",
     ),
     e(
+        "tool_synced",
+        "Tool refreshed from its library",
+        "A tool of the job is linked to a tool of a tool library, and the library tool had \
+         another value than the job's copy. The job's copy took the library's value; the \
+         message names the tool, the value and both numbers.",
+        "Check the change, then calculate the job again: a changed tool changes the program. \
+         Undo takes the refresh back.",
+    ),
+    e(
+        "library_missing",
+        "Tool library not on this computer",
+        "Tools of the job name a tool library that is not among this computer's libraries. \
+         The job keeps its own copies of those tools and plans from them as before.",
+        "Nothing to do to run the job. To refresh the tools from their library, put the \
+         library file into the configuration directory's tool-libraries folder.",
+    ),
+    e(
+        "library_tool_missing",
+        "Tool not in its library any more",
+        "A tool of the job is linked to a library tool that the library does not hold (it \
+         was removed or renamed there). The job keeps its own copy.",
+        "Nothing to do to run the job. Save the job's tool to the library again to link it.",
+    ),
+    e(
+        "tool_not_synced",
+        "Tool not refreshed from its library",
+        "The library's tool differs from the job's copy, but the job would not be valid \
+         with it (for example, an operation cannot cut with its new cutter), so the job \
+         kept its copy. The message gives the reason.",
+        "Change the operation or the library tool so that they fit, then refresh again.",
+    ),
+    e(
         "import_failed",
         "Part file not readable",
         "The file is not a valid STL, STEP, 3MF, DXF or SVG file, or uses something PathCraft \
@@ -338,6 +370,17 @@ pub const EXPLANATIONS: &[Explanation] = &[
          imported, so the job may now describe another shape.",
         "If the new file is the one you want, remove the part and import it again so the job \
          records it; otherwise restore the original file.",
+    ),
+    e(
+        "selection_stale",
+        "The faces were chosen in another file",
+        "The operation's faces were chosen in the part file as it was then. A face is known only \
+         by its number in that file, and the part now reads another file, where the same numbers \
+         may be other faces. So nothing is cut from them.",
+        "In the operation's editor, choose its faces again with Select geometry before you \
+         apply, or set its Selection to All of the part. In a job file, set the operation's \
+         select to all, or to the faces of the new file with that file's sha256 as \
+         faces_sha256.",
     ),
     e(
         "bounding_box",
@@ -787,6 +830,18 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Use a wider or blunter V-bit, or make the region narrower.",
     ),
     e(
+        "deeper_than_flutes",
+        "Walls deeper than the flutes",
+        "The operation cuts deeper than the tool's flutes reach, so the shank runs below the \
+         top of the material. In Z-level roughing a shank as wide as the cut clears walls that \
+         slope away above each level, but rubs a wall that stands vertical above a level (a \
+         warning); a shank narrower than the cut, a reduced neck, may pass where the flutes cut \
+         (an info). The verifier checks whether the shank touches the walls or the stock. A 2D \
+         operation's walls are vertical, so there a shank as wide as the cut is refused.",
+        "Nothing to correct if the verifier passes. Otherwise use a tool with longer flutes or a \
+         reduced neck, or cut less deep.",
+    ),
+    e(
         "bevels_meet",
         "Bevels cut a wall's top away",
         "A wall between bevelled edges (a rib, a thin wall between two pockets, a sharp corner) \
@@ -809,6 +864,29 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "A laser fill of the whole drawing fills its closed regions; the drawing's open curves \
          enclose nothing and are not filled. The count and the first curve are given.",
         "Burn the open curves with a `laser_line` operation, or close them in the drawing.",
+    ),
+    e(
+        "focus_slope",
+        "Surface too steep for the Z axis at the beam feed",
+        "A laser line projected onto a part keeps its focus on the part's surface, but there \
+         the surface rises or falls faster than the machine's Z axis can follow while the head \
+         moves at the burn feed. The beam feed is never lowered (with dynamic power a lower \
+         feed burns more), so the focus is held above the surface there, never below it where the surface is \
+         sampled (every half spot along the curve). The \
+         message gives the first place, the count, the most lift, the steepest slope and the \
+         fastest feed that would follow it. As an info: the machine's Z feed is not known.",
+        "Lower the burn feed to the one the message gives (and the power with it, for the same \
+         burn), or accept the line out of focus there; a focus error beyond the tolerance is \
+         reported separately.",
+    ),
+    e(
+        "focus_error",
+        "Line burnt out of focus",
+        "The focus of a laser line projected onto a part lies further from the part's surface \
+         than the operation's focus tolerance: on a slope the Z axis cannot follow, or on a step \
+         or ridge of the surface. The message gives the first place, the count and the most.",
+        "Lower the burn feed where the slope is the cause, raise `onto.focus_tolerance` if the \
+         laser's depth of focus allows it, or leave that stretch out of the drawing.",
     ),
     e(
         "crossing_curves",
@@ -1067,6 +1145,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Shank in the material",
         "The tool cuts deeper than its flute length, so its shank would rub the material.",
         "Use a tool with longer flutes, or reduce the depth.",
+    ),
+    e(
+        "holder_contact",
+        "Tool holder hits the work",
+        "The tool holder, or the stack above it, touches the stock or the part: the tool sticks \
+         out too little for this cut.",
+        "Use a tool with more stickout or a slimmer holder, or cut this region from another \
+         index.",
     ),
     e(
         "fixture_contact",

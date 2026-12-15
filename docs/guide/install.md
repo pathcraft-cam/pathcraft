@@ -1,17 +1,19 @@
 # Installing and the first start
 
-> **Last reviewed:** 2026-11-23 (written in M5.34)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 PathCraft is two programs: `pathcraft`, the desktop app, and `pathcraft-cli`, the command line
 (which is also the MCP server for agents). Both carry the machine library and the examples
 inside them and run from any directory, so installing means unpacking one folder. Nothing is
-written outside that folder except your settings ([below](#where-your-settings-live)).
+written outside that folder except your settings ([below](#where-your-settings-live)) and,
+after a crash, its report.
 
 ## The package
 
 A build is a portable zip, `pathcraft-<version>-<platform>.zip`. It holds one folder with the
-two programs and the licence texts (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`,
-`ATTRIBUTION.md` and the licences of the app's fonts). Unpack it where you keep programs and
+two programs and, in `licences/`, the licence texts (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`,
+`ATTRIBUTION.md`, the licences of the app's fonts, and jagua-rs's MPL-2.0 licence with where
+its source is). Unpack it where you keep programs and
 start `pathcraft` from there. To use `pathcraft-cli` from any terminal, put the folder on your
 `PATH`.
 
@@ -110,11 +112,13 @@ first written to it:
 | macOS | `~/Library/Application Support/pathcraft` |
 | Linux | `$XDG_CONFIG_HOME/pathcraft`, else `~/.config/pathcraft` |
 
-It holds your tool library (`tools.json`), your own machines (`machines/*.json`, see
-[Choosing a machine and controller](machines.md)), the app's preferences, its panel layout and
-its list of recent files. A fresh installation starts with a set of demo tools; they are
-written to `tools.json` when you first change the library. Setting `PATHCRAFT_CONFIG_DIR`
-moves the directory.
+It holds your tool libraries (`tool-libraries/*.json`), your own machines (`machines/*.json`,
+see [Choosing a machine and controller](machines.md)), the app's preferences, its panel layout,
+its list of recent files and its autosave folder (`autosave/`). A fresh installation starts
+with a library of demo tools, "My tools"; it is written to `tool-libraries/my-tools.json` when
+you first change it. A `tools.json` in the directory is the one library of an older
+installation: the app copies it into `tool-libraries/` once and leaves the old file as it is.
+Setting `PATHCRAFT_CONFIG_DIR` moves the directory.
 
 To uninstall, delete the program folder, and the configuration directory if you do not want to
 keep your tools and machines.

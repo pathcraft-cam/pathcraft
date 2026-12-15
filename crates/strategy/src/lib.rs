@@ -25,6 +25,8 @@ pub mod engrave;
 pub mod facing;
 pub mod feed;
 #[cfg(test)]
+mod flute_tests;
+#[cfg(test)]
 mod kind_tests;
 pub mod laser;
 pub mod material;
@@ -47,7 +49,10 @@ pub use context::SetupContext;
 pub use context::SetupFrame;
 pub use context::cancelled;
 pub use context::checkpoint;
+pub use context::operation_motion;
+pub use context::round_stock;
 pub use context::setup_context;
+pub use context::setup_context_on;
 pub use context::setup_frame;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
@@ -133,6 +138,12 @@ pub mod code {
     /// operation's maximum depth) where the walls would ask for more (an info, with the
     /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
     pub const DEPTH_LIMITED: &str = "depth_limited";
+    /// The operation cuts walls deeper than the tool's flutes and the shank runs below them:
+    /// z-level roughing with a shank as wide as the cut (a warning: it clears sloped walls but
+    /// rubs a vertical one above a level) or any strategy with a reduced neck (an info). Both
+    /// name the depth, the flute length and the shank; the verifier judges contact
+    /// (`shank_contact`).
+    pub const DEEPER_THAN_FLUTES: &str = "deeper_than_flutes";
     /// The bevels of two edges facing each other across a wall narrower than twice the bevel
     /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
     /// width and how far the edge drops).
@@ -143,6 +154,13 @@ pub mod code {
     /// Open curves a laser fill of the whole drawing does not fill: a fill needs closed curves
     /// (a warning, with the count and the first curve).
     pub const NOT_FILLED: &str = "not_filled";
+    /// A projected laser line's surface rises or falls faster than the machine's Z axis follows
+    /// at the beam feed, so the focus is held above it there (a warning, with the first place,
+    /// the count, the most lift and the steepest slope); an info when the Z feed is unknown.
+    pub const FOCUS_SLOPE: &str = "focus_slope";
+    /// A projected laser line's focus lies further than its focus tolerance from the surface
+    /// under the curve (a warning, with the first place, the count and the most).
+    pub const FOCUS_ERROR: &str = "focus_error";
     /// Closed curves of the drawing cross or touch (each other or themselves), so they bound no
     /// regions: an error that lists the places ([`crate::ErrorDetail`]), each with its curves
     /// and its point.
@@ -603,7 +621,97 @@ pub fn flat_end_mill(ctx: &Context, operation: &str) -> Result<f64, StrategyErro
     }
 }
 
-/// The fixed tool axis of a policy, or `unsupported_axis_mode` for everything v1 cannot machine.
+/// The walls an operation leaves above its lowest cut, for [`flute_depth`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Walls {
+    /// A 2D operation's walls (pocket, profile, adaptive): vertical by construction, so a shank as
+    /// wide as the cut rubs them below the flutes.
+    Vertical,
+    /// Z-level roughing's levels: above a level the part's walls slope away or step back, and the
+    /// levels above cleared at least the cut's width, so a shank as wide as the cut usually
+    /// clears them; where a wall stands vertical above a level it rubs.
+    Levels,
+}
+
+/// The deepest wall an operation cuts, `depth` mm (from the top of the material it enters to its
+/// lowest cut), against its tool's flute length (#556), so the user learns at planning time what
+/// the verifier would find (`shank_contact`). Deeper than the flutes:
+///
+/// * a shank wider than the cut rubs every wall below the flutes, and so does a shank as wide as
+///   the cut along vertical walls (`Walls::Vertical`): refused with `invalid_value` at
+///   `heights/bottom`, naming the depth, the flute length and the shank;
+/// * a shank as wide as the cut under z-level's levels (`Walls::Levels`) clears sloped walls but
+///   rubs a vertical one above a level: a warning (`deeper_than_flutes`), and the verifier judges;
+/// * a reduced neck (a shank narrower than the cut) may pass where the flutes cut: an info
+///   (`deeper_than_flutes`), and the verifier judges.
+///
+/// `what` names the cut in the message ("the pocket"). Every tool has a flute length
+/// (`Tool::flute_length` is required data), so the check always applies.
+pub fn flute_depth(
+    ctx: &Context,
+    what: &str,
+    depth: f64,
+    walls: Walls,
+) -> Result<Option<Diagnostic>, StrategyError> {
+    let tool = &ctx.tool;
+    if depth.is_nan() || depth <= tool.flute_length {
+        return Ok(None);
+    }
+    let d = tool.effective_diameter();
+    let depth_s = format!("{}", (depth * 1000.0).round() / 1000.0);
+    let deep = format!(
+        "{what} is {depth_s} mm deep, more than the flute length {} mm of tool T{} ({})",
+        tool.flute_length, tool.number, tool.name
+    );
+    let pointer = format!("{}/heights/bottom", ctx.op_pointer);
+    let note = |severity: Severity, message: String| {
+        Ok(Some(Diagnostic {
+            severity,
+            code: code::DEEPER_THAN_FLUTES,
+            pointer: pointer.clone(),
+            message,
+        }))
+    };
+    if tool.shank_d < d {
+        return note(
+            Severity::Info,
+            format!(
+                "{deep}; its neck ({} mm) is narrower than the cut ({d} mm), so the verifier \
+                 judges whether the shank clears the walls",
+                tool.shank_d
+            ),
+        );
+    }
+    if walls == Walls::Levels && tool.shank_d <= d {
+        return note(
+            Severity::Warning,
+            format!(
+                "{deep}, and its shank ({} mm) runs below the flutes: it clears sloped walls, \
+                 but a vertical wall above a level rubs it; the verifier judges contact",
+                tool.shank_d
+            ),
+        );
+    }
+    let wide = if tool.shank_d > d {
+        "wider than"
+    } else {
+        "as wide as"
+    };
+    Err(StrategyError::new(
+        code::INVALID_VALUE,
+        pointer,
+        format!(
+            "{deep}, and its shank ({} mm) is {wide} the cut ({d} mm): the shank would rub the \
+             walls; use a tool with longer flutes or a reduced neck, or cut less deep",
+            tool.shank_d
+        ),
+    ))
+}
+
+/// The tool axis a strategy plans with, in its context's frame: +Z for the fixed +Z axis, and
+/// +Z for an indexed one, whose context is resolved in the operation frame where the tool axis
+/// is +Z (`Context::from_job_on`, architecture §12.1); `unsupported_axis_mode` for everything
+/// else this build cannot machine (a fixed axis other than +Z, wrapped, simultaneous).
 pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, StrategyError> {
     let at = format!("{op_pointer}/tool_axis");
     match policy {
@@ -613,11 +721,7 @@ pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, Strat
             format!("{at}/fixed"),
             "this build machines with the tool axis +Z only",
         )),
-        ToolAxis::Indexed { .. } => Err(StrategyError::new(
-            code::UNSUPPORTED_AXIS_MODE,
-            format!("{at}/indexed"),
-            "indexed tool axes are not implemented yet",
-        )),
+        ToolAxis::Indexed { .. } => Ok(UnitVec3::Z),
         ToolAxis::Wrapped { .. } => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{at}/wrapped"),

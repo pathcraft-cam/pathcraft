@@ -90,6 +90,16 @@ pub struct Expectations {
     pub rapid_policy: RapidPolicy,
     /// Regions whose leftover the job declares acceptable; reported as metrics, never hidden.
     pub ignore_regions: Vec<IgnoreRegion>,
+    /// The face of each of `part`'s triangles (M6.8): a rotary setup's coverage and leftover
+    /// are reported per face (oracle.md §2 step 4, "On the tri-dexel rays"). `None`: the part is
+    /// one face.
+    pub faces: Option<Vec<u32>>,
+    /// The part's triangles the program is to finish, as a mask over `part`'s triangles
+    /// (`true`: target), from the faces the job selects (M2h.13, oracle.md §2 step 4;
+    /// `pathcraft_reference::faces::target_triangles`). Leftover whose nearest part point lies
+    /// on another triangle is `unselected_leftover`, a metric; every safety check, the gouge
+    /// included, stays on the whole part. `None`: the whole part is the target.
+    pub target_triangles: Option<Vec<bool>>,
 }
 
 /// The clearance surface (architecture §12).
@@ -97,11 +107,19 @@ pub struct Expectations {
 pub enum Clearance {
     /// `z ≥ z` in the WCS.
     Plane { z: f64 },
-    /// `r ≥ radius` around a line (rotary work, M6): unsupported in M0.
+    /// `r ≥ radius` around a line (rotary work, M6): the line of the chain's one part-side
+    /// rotary joint (architecture §12.1).
     Cylinder {
         point: Vec3,
         axis: UnitVec3,
         radius: f64,
+        /// The caller's statement that the rotary unit's body (D44: its housing and tailstock)
+        /// is among the machine-frame `fixtures`, or that the unit has none. A fail-closed
+        /// guard: the oracle cannot check the statement, only refuse without it. Without it the
+        /// oracle cannot tell a unit without a body from one whose body did not reach it, so it
+        /// verifies no rotary setup (`unsupported_axis_mode`). The engine proves the statement
+        /// with an end-to-end test in the package that first builds `Clearance::Cylinder`.
+        unit_body_in_fixtures: bool,
     },
 }
 

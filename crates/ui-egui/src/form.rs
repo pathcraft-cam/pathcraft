@@ -70,6 +70,7 @@ use crate::theme;
 use crate::theme::FieldRow;
 use crate::units;
 use crate::units::Units;
+use crate::view3d::scene::Bounds;
 use egui::Ui;
 use serde_json::Map;
 use serde_json::Value;
@@ -101,6 +102,16 @@ pub(crate) enum Kind {
         first: u32,
         one: &'static str,
         many: &'static str,
+    },
+    /// A text value the form keeps and never shows, written at the absolute pointer `at`
+    /// beside the value it belongs to (M2h.11: the part file an operation's faces were chosen
+    /// in, `geometry.faces_sha256`, which `crate::geometry_mode` sets with the faces). It is a
+    /// field of a [`Kind::Variant`]'s variant: its key lies under the variant's, so it is
+    /// reset with the variant's field, it is written while that variant is chosen, and it is
+    /// left out when another variant is (the value goes with what it describes). Empty leaves
+    /// it out.
+    Kept {
+        at: &'static str,
     },
     /// A button in the form that asks its editor for what the form cannot do itself (M2d.1:
     /// *Select geometry*, choosing an operation's contours in the 3D view): it has no value,
@@ -166,6 +177,16 @@ pub(crate) enum Kind {
     SizedBox {
         around: Around,
     },
+    /// A cylinder `{axis, center, radius, length}` given by its diameter, length and an axis
+    /// chosen from X, Y and Z of the job frame (M2h.6), its centre over the part's box's, its
+    /// length along the axis. The axis is kept under `axis` (`x`, `y`, `z`, or `other` for a
+    /// loaded axis along none of them, shown as it is and not edited), the diameter and length
+    /// under `size/0` and `size/1`. A cylinder whose axis, diameter and length are as loaded
+    /// keeps the value's numbers exactly; a new axis is the positive unit vector, an axis
+    /// left as loaded keeps its own vector (−X stays −X).
+    SizedCylinder {
+        around: Around,
+    },
 }
 
 /// One button of a [`Kind::Buttons`] row.
@@ -200,6 +221,9 @@ pub(crate) struct Variant {
     /// The body's fields, pointers relative to the body (`""`: the body itself, a newtype).
     /// Empty: a unit variant, written as the bare name.
     pub fields: Vec<Field>,
+    /// Offered only to a value loaded with it: the editor no longer makes this choice, but a
+    /// file that has it shows it and keeps it until the user chooses another ([`Self::retired`]).
+    pub retired: bool,
 }
 
 impl Variant {
@@ -207,6 +231,7 @@ impl Variant {
         Variant {
             name: name.to_owned(),
             fields: Vec::new(),
+            retired: false,
         }
     }
 
@@ -214,7 +239,14 @@ impl Variant {
         Variant {
             name: name.to_owned(),
             fields,
+            retired: false,
         }
+    }
+
+    /// This variant, offered only while the value was loaded with it.
+    pub fn retired(mut self) -> Self {
+        self.retired = true;
+        self
     }
 }
 
@@ -259,6 +291,9 @@ pub(crate) struct Field {
     /// passes): it shows on where the value is absent, such as in an optional group just
     /// switched on.
     pub absent_on: bool,
+    /// An optional text whose format leaves it out when there is none (a wood's or a
+    /// plastic's kind, M2h.2): left empty, it is written absent, never as an empty text.
+    pub omit_empty: bool,
 }
 
 /// A number field's value shown in a second unit as well (M2b.20): a stepover as a fraction of
@@ -321,7 +356,14 @@ impl Field {
             fallback: None,
             omit_false: false,
             absent_on: false,
+            omit_empty: false,
         }
+    }
+
+    /// An optional text the format leaves out when empty ([`Field::omit_empty`]).
+    pub fn omit_empty(mut self) -> Self {
+        self.omit_empty = true;
+        self
     }
 
     /// A switch that is on where its value is absent ([`Field::absent_on`]).
@@ -502,6 +544,16 @@ pub(crate) struct Form {
     pub focus: Option<String>,
     /// The field focused last (for tests and `ui.state`).
     pub focused: Option<String>,
+    /// The key of the value field (a number, a text, a switch, a choice) whose row is under
+    /// the pointer, else of the one that holds the keyboard focus, as of the last
+    /// [`Form::ui`]: what a picture beside the form highlights (the tool drawing's dimension,
+    /// M2i.4).
+    pub hover: Option<String>,
+    /// The key of the value field whose row [`Form::ui`] highlights: the one a picture beside
+    /// the form points at.
+    pub lit: Option<String>,
+    /// The field that holds the keyboard focus, while [`Form::ui`] draws.
+    held: Option<String>,
     /// The values as loaded (and as a new operation's preset filled them): a form whose values
     /// differ has unsaved changes ([`Form::changed`], M2b.20).
     pub loaded: BTreeMap<String, String>,
@@ -518,6 +570,8 @@ pub(crate) struct Form {
     pub reveal: bool,
     /// The keys of the form's [`Kind::SizedBox`] fields, for [`Form::field_key`].
     pub sized: Vec<String>,
+    /// The keys of the form's [`Kind::SizedCylinder`] fields, for [`Form::field_key`].
+    pub cylinders: Vec<String>,
     /// The label of the [`Kind::Request`] button clicked this frame, for the editor to act on
     /// (it takes it).
     pub requested: Option<String>,
@@ -751,8 +805,9 @@ impl Form {
                 | Kind::Bool
                 | Kind::Choice(_)
                 | Kind::IntList { .. } => add(self.differs(&key)),
-                // A button, no value of its own (M2d.1).
-                Kind::Request { .. } | Kind::Buttons(_) => {}
+                // A button, no value of its own (M2d.1); a kept value is not shown, and
+                // changes only with the field it belongs to.
+                Kind::Request { .. } | Kind::Buttons(_) | Kind::Kept { .. } => {}
                 Kind::Nums { n, .. } => add((0..*n).any(|i| self.differs(&format!("{key}/{i}")))),
                 Kind::Matrix { rows, cols, .. } => add((0..*rows).any(|r| {
                     cols.clone()
@@ -762,6 +817,9 @@ impl Form {
                     self.differs(&format!("{key}/size/{i}"))
                         || self.differs(&format!("{key}/at/{i}"))
                 })),
+                Kind::SizedCylinder { .. } => {
+                    add(cylinder_keys(&key).iter().any(|k| self.differs(k)))
+                }
                 Kind::Variant { absent, variants } => {
                     let none = field.placeholder.as_deref().unwrap_or("none");
                     add(self
@@ -818,6 +876,10 @@ impl Form {
             }
             // A button has no value.
             Kind::Request { .. } | Kind::Buttons(_) => {}
+            Kind::Kept { at } => {
+                let s = root.pointer(at).and_then(Value::as_str).unwrap_or_default();
+                self.values.insert(key, s.to_owned());
+            }
             Kind::IntList { first, .. } => {
                 let shown = |n: &Value| match n.as_u64() {
                     Some(i) => i.saturating_add(u64::from(*first)).to_string(),
@@ -924,6 +986,21 @@ impl Form {
                     self.values.insert(format!("{key}/at/{i}"), at.to_owned());
                 }
                 self.sized.push(key);
+            }
+            Kind::SizedCylinder { .. } => {
+                let axis = match v.and_then(|c| c.get("axis")) {
+                    None => "x",
+                    Some(a) => cylinder_axis(a).unwrap_or("other"),
+                };
+                self.values.insert(format!("{key}/axis"), axis.to_owned());
+                let d = v
+                    .and_then(|c| c.get("radius"))
+                    .and_then(Value::as_f64)
+                    .map(|r| number(2.0 * r));
+                let len = v.and_then(|c| c.get("length")).cloned();
+                self.load_num(format!("{key}/size/0"), d.as_ref(), scale(field));
+                self.load_num(format!("{key}/size/1"), len.as_ref(), scale(field));
+                self.cylinders.push(key);
             }
             Kind::List { fields, .. } => {
                 let n = v.and_then(Value::as_array).map_or(0, Vec::len);
@@ -1054,12 +1131,12 @@ impl Form {
     }
 
     /// The number of items of list `key`.
-    fn count(&self, key: &str) -> usize {
+    pub(crate) fn count(&self, key: &str) -> usize {
         self.text(&format!("{key}#")).parse().unwrap_or(0)
     }
 
     /// Appends an item with empty fields to list `key`.
-    fn add_item(&mut self, key: &str, fields: &[Field]) {
+    pub(crate) fn add_item(&mut self, key: &str, fields: &[Field]) {
         let n = self.count(key);
         let item = format!("{key}/{n}");
         self.values.insert(format!("{item}#"), String::new());
@@ -1156,6 +1233,7 @@ impl Form {
                 (true, true) => self.fail(&field.label, &key, "required"),
                 // An empty optional text stays empty where the value is written out (a name),
                 // and absent where it was absent.
+                (true, false) if field.omit_empty => remove(out, &key),
                 (true, false) => {
                     let other = field
                         .fallback
@@ -1188,6 +1266,8 @@ impl Form {
                 }
             }
             Kind::Request { .. } | Kind::Buttons(_) => {}
+            Kind::Kept { at } if s.is_empty() => remove(out, at),
+            Kind::Kept { at } => set(out, at, Value::String(s)),
             Kind::IntList { .. } if s.is_empty() => {
                 self.fail(
                     &field.label,
@@ -1286,6 +1366,14 @@ impl Form {
                     }
                     return;
                 };
+                // A variant that is not chosen takes its kept values with it.
+                for other in variants.iter().filter(|v| v.name != chosen) {
+                    for sub in &other.fields {
+                        if let Kind::Kept { at } = &sub.kind {
+                            remove(out, at);
+                        }
+                    }
+                }
                 if var.fields.is_empty() {
                     return set(out, &key, Value::String(var.name.clone()));
                 }
@@ -1340,6 +1428,7 @@ impl Form {
                 }
             }
             Kind::SizedBox { around } => self.build_sized(field, &key, around, out),
+            Kind::SizedCylinder { around } => self.build_cylinder(field, &key, around, out),
             Kind::List { fields, .. } => {
                 let n = self.count(&key);
                 if n == 0 {
@@ -1456,6 +1545,92 @@ impl Form {
         set(out, &format!("{key}/max"), Value::Array(hi));
     }
 
+    /// Writes sized cylinder `key` ([`Kind::SizedCylinder`]) into `out`: as loaded when its
+    /// axis, diameter and length are (and always for an axis along none of X, Y and Z), else
+    /// worked out from them, its centre over the part's box's.
+    fn build_cylinder(&mut self, field: &Field, key: &str, around: &Around, out: &mut Value) {
+        let old = out.pointer(key).cloned();
+        let ak = format!("{key}/axis");
+        let axis = self.text(&ak).to_owned();
+        if axis == "other" {
+            return;
+        }
+        let keys = cylinder_keys(key);
+        if old.is_some() && !keys.iter().any(|k| self.touched(k)) {
+            return;
+        }
+        let mut read = |k: &str, what: &str| -> Option<f64> {
+            match self
+                .read_num(k, self.text(k), scale(field))
+                .map(|v| v.as_f64())
+            {
+                Ok(Some(x)) if x > 0.0 => Some(x),
+                Ok(Some(_)) => {
+                    self.fail(&field.label, k, &format!("the {what} must be above 0"));
+                    None
+                }
+                Ok(None) => {
+                    self.fail(&field.label, k, "not a number");
+                    None
+                }
+                Err(e) => {
+                    self.fail(&field.label, k, &e);
+                    None
+                }
+            }
+        };
+        let d = read(&keys[1], "diameter");
+        let len = read(&keys[2], "length");
+        let i = match axis.as_str() {
+            "x" => 0,
+            "y" => 1,
+            "z" => 2,
+            _ => {
+                self.fail(CYLINDER_AXIS, &ak, "required: choose X, Y or Z");
+                return;
+            }
+        };
+        let centre = match around {
+            Around::Part(b) => [0, 1, 2].map(|k| (b.min[k] + b.max[k]) / 2.0),
+            Around::NoPart => {
+                let c = old.as_ref().and_then(|c| c.get("center"));
+                [0, 1, 2].map(|k| {
+                    c.and_then(|c| c.get(k))
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0)
+                })
+            }
+            Around::Unknown(why) => {
+                self.fail(
+                    CYLINDER_AXIS,
+                    &ak,
+                    &format!("the part's box is not known: {why}"),
+                );
+                return;
+            }
+        };
+        let (Some(d), Some(len)) = (d, len) else {
+            return;
+        };
+        // An axis left as loaded keeps its own vector; a new one is the positive unit vector.
+        let vector = match old.as_ref().and_then(|c| c.get("axis")) {
+            Some(a) if !self.touched(&ak) => a.clone(),
+            _ => {
+                let mut u = [0.0; 3];
+                u[i] = 1.0;
+                Value::Array(u.into_iter().map(number).collect())
+            }
+        };
+        set(out, &format!("{key}/axis"), vector);
+        set(
+            out,
+            &format!("{key}/center"),
+            Value::Array(centre.into_iter().map(round_number).collect()),
+        );
+        set(out, &format!("{key}/radius"), number(d / 2.0));
+        set(out, &format!("{key}/length"), number(len));
+    }
+
     fn fail(&mut self, label: &str, key: &str, message: &str) {
         if self.text(key).is_empty() {
             self.missing.insert(key.to_owned(), label.to_owned());
@@ -1474,6 +1649,22 @@ impl Form {
         }
         if let Some((k, _)) = self.sized_key(pointer) {
             return Some(k);
+        }
+        for b in &self.cylinders {
+            let at = |end: &str| {
+                pointer
+                    .strip_prefix(b.as_str())
+                    .is_some_and(|r| r.starts_with(end))
+            };
+            if at("/radius") {
+                return Some(format!("{b}/size/0"));
+            }
+            if at("/length") {
+                return Some(format!("{b}/size/1"));
+            }
+            if at("/axis") || at("/center") {
+                return Some(format!("{b}/axis"));
+            }
         }
         if self.values.contains_key(pointer) {
             return Some(pointer.to_owned());
@@ -1563,6 +1754,9 @@ impl Form {
 
     /// Focuses `response` and scrolls to it when it is the field to focus.
     fn take_focus(&mut self, key: &str, response: &egui::Response) {
+        if response.has_focus() {
+            self.held = Some(key.to_owned());
+        }
         if self.focus.as_deref() == Some(key) {
             if self.reveal {
                 response.scroll_to_me(Some(egui::Align::TOP));
@@ -1590,11 +1784,35 @@ impl Form {
             quiet = without_hints(fields);
             &quiet
         };
+        self.hover = None;
+        self.held = None;
         for field in fields {
             self.field_ui(ui, salt, field, "");
         }
+        if self.hover.is_none() {
+            self.hover = self.held.take();
+        }
         theme::clear_reset(ui);
         self.focus = None;
+    }
+
+    /// Notes whether the row `rect` of the value field `key` is under the pointer
+    /// ([`Form::hover`]; without one it is the field with the keyboard focus), and highlights
+    /// it in `slot`, a shape reserved behind it, while it is the row to highlight
+    /// ([`Form::lit`]).
+    fn link_row(&mut self, ui: &Ui, key: &str, rect: egui::Rect, slot: egui::layers::ShapeIdx) {
+        if ui.rect_contains_pointer(rect) {
+            self.hover = Some(key.to_owned());
+        }
+        if self.lit.as_deref() == Some(key) {
+            let rect = rect.expand2(egui::vec2(2.0, 1.0));
+            let bar = egui::Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height()));
+            let shapes = vec![
+                egui::Shape::rect_filled(rect, 3.0, theme::color::SELECTION),
+                egui::Shape::rect_filled(bar, 1.0, theme::color::ACCENT_STROKE),
+            ];
+            ui.painter().set(slot, egui::Shape::Vec(shapes));
+        }
     }
 
     /// Puts field `field` at `key` back to its saved value (M2g.5, its reset arrow): every
@@ -1614,6 +1832,7 @@ impl Form {
                 let keys: Vec<String> = (0..3).map(|i| format!("{key}/size/{i}")).collect();
                 self.reset_keys(&keys);
             }
+            Kind::SizedCylinder { .. } => self.reset_keys(&cylinder_keys(key)),
             _ => self.reset_under(key),
         }
     }
@@ -1672,10 +1891,21 @@ impl Form {
     /// The line under field `key`: its note, and where its value came from while it is the
     /// value that came from there. Its hint is in its label's tooltip (M2d.3).
     fn hint_text(&self, field: &Field, key: &str) -> Option<String> {
+        // A variant's value is its choice and its fields: its source holds while none of them
+        // changed since it was loaded (a new setup's origin from the preferences, M2i.12).
+        let kept = |v: &str| match &field.kind {
+            Kind::Variant { absent, variants } => {
+                self.text(&format!("{key}#")) == v.trim()
+                    && self
+                        .variant_note(field, key, absent, variants, "none")
+                        .is_none()
+            }
+            _ => self.text(key) == v.trim(),
+        };
         let source = self
             .sources
             .get(key)
-            .filter(|(v, _)| self.text(key) == v.trim())
+            .filter(|(v, _)| kept(v))
             .map(|(_, s)| s.as_str());
         // The note, where its value came from and its second unit always.
         let own = field.note.as_deref();
@@ -1810,10 +2040,29 @@ impl Form {
         row
     }
 
+    /// Draws `field` at `base` on its own, for a caller that lays a form's fields out itself
+    /// (the library window's table of feeds, M2i.5); `field` is in the form's units
+    /// ([`units::localise`]).
+    pub(crate) fn field_at(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
+        self.field_ui(ui, salt, field, base);
+    }
+
     /// Draws `field` at `base`; a click on its reset arrow (M2g.5) puts its saved value back
     /// once it is drawn.
     fn field_ui(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
+        let value = matches!(
+            field.kind,
+            Kind::Num { .. } | Kind::Int { .. } | Kind::Text { .. } | Kind::Bool | Kind::Choice(_)
+        );
+        // A value field's row, with a shape behind it for its highlight ([`Form::link_row`]).
+        let row = value.then(|| (ui.painter().add(egui::Shape::Noop), ui.cursor().min.y));
         self.field_ui_once(ui, salt, field, base);
+        if let Some((slot, top)) = row {
+            let bottom = ui.cursor().min.y - ui.spacing().item_spacing.y;
+            let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
+            let rect = egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
+            self.link_row(ui, &format!("{base}{}", field.ptr), rect, slot);
+        }
         let (name, _) = theme::split_unit(&field.label);
         if !name.is_empty() && theme::take_reset(ui, name) {
             self.reset_field(field, &format!("{base}{}", field.ptr));
@@ -1937,6 +2186,8 @@ impl Form {
                 let r = describe(ui, r, note.as_deref(), field);
                 self.take_focus(&key, &r);
             }
+            // Kept, never shown.
+            Kind::Kept { .. } => {}
             Kind::Request { why_not } => {
                 let row = Self::row(field, "", hint, None);
                 let r = theme::field_row(ui, row, |ui, _| {
@@ -2081,9 +2332,11 @@ impl Form {
                 if *absent == Absent::Omit {
                     options.push((String::new(), none));
                 }
+                let loaded = self.loaded.get(&ckey).cloned().unwrap_or_default();
                 options.extend(
                     variants
                         .iter()
+                        .filter(|v| !v.retired || v.name == loaded)
                         .map(|v| (v.name.clone(), field.words(&v.name))),
                 );
                 let r = theme::field_row(ui, row, |ui, w| {
@@ -2196,6 +2449,9 @@ impl Form {
                 }
             }
             Kind::SizedBox { around } => self.sized_ui(ui, salt, field, &key, hint, around),
+            Kind::SizedCylinder { around } => {
+                self.cylinder_ui(ui, salt, field, &key, hint, around);
+            }
             Kind::List { item, fields } => {
                 let (name, _) = theme::split_unit(&field.label);
                 let note = self.list_note(&key, item);
@@ -2297,7 +2553,146 @@ impl Form {
                 }
             }
         }
+        if let Around::Part(b) = around {
+            self.fit_ui(ui, field, key, b);
+        }
         theme::hint(ui, stock_size::around_text(around, self.units));
+    }
+
+    /// Sized cylinder `key` ([`Kind::SizedCylinder`]): its axis from X, Y and Z, its diameter
+    /// and length side by side, and under them what the part's box is. A loaded axis along
+    /// none of X, Y and Z is shown as it is, with why it is not edited here.
+    fn cylinder_ui(
+        &mut self,
+        ui: &mut Ui,
+        salt: &str,
+        field: &Field,
+        key: &str,
+        hint: Option<&str>,
+        around: &Around,
+    ) {
+        let ak = format!("{key}/axis");
+        let current = self.text(&ak).to_owned();
+        if current == "other" {
+            let v = self.source.pointer(key).cloned().unwrap_or(Value::Null);
+            let row = FieldRow::new(CYLINDER_AXIS)
+                .error(Some("⚠ along none of X, Y and Z: not editable here"));
+            theme::field_row(ui, row, |ui, _| {
+                ui.label(format!(
+                    "axis {}, centre {}, radius {}, length {}",
+                    v["axis"], v["center"], v["radius"], v["length"]
+                ));
+            });
+            theme::hint(
+                ui,
+                "Round stock along another axis needs rotary work (roadmap M6). It stays as the \
+                 file has it; choose another stock shape to change it.",
+            );
+            return;
+        }
+        let mut chosen = current.clone();
+        let options: Vec<(String, &str)> = ["x", "y", "z"]
+            .into_iter()
+            .zip(["Along X", "Along Y", "Along Z"])
+            .map(|(n, w)| (n.to_owned(), w))
+            .collect();
+        let shown = options
+            .iter()
+            .find(|(n, _)| *n == current)
+            .map_or("choose one", |(_, w)| *w);
+        let error = self.error_text(&ak);
+        let note = self.note(&ak, |was| was.to_uppercase());
+        let mut row = FieldRow::new(CYLINDER_AXIS)
+            .error(error.as_deref())
+            .required(true)
+            .changed(note.as_deref());
+        row.tooltip = Some(
+            "The cylinder's axis, along X, Y or Z of the job frame; its centre is over the \
+             centre of the part's box, its length along the axis.",
+        );
+        let r = theme::field_row(ui, row, |ui, w| {
+            combo(
+                ui,
+                &format!("{salt}{ak}"),
+                CYLINDER_AXIS,
+                shown,
+                w,
+                &options,
+                &mut chosen,
+            )
+        });
+        let r = describe(ui, r, note.as_deref(), field);
+        self.take_focus(&ak, &r);
+        if chosen != current {
+            self.values.insert(ak.clone(), chosen);
+            self.left = true;
+        }
+        let keys = cylinder_keys(key);
+        self.parts_ui(ui, field, hint, true, &["diameter", "length"], &keys[1..]);
+        theme::hint(ui, stock_size::around_text(around, self.units));
+    }
+
+    /// *Fit to part* (M2h.7) under sized box `key`: one margin, and a button that sets each
+    /// size to the part's box `b` plus the margin on both sides and centres the part along
+    /// every axis, so the margin lies on every side. The margin is the form's own; the job
+    /// keeps only the box it gives.
+    fn fit_ui(&mut self, ui: &mut Ui, field: &Field, key: &str, b: &Bounds) {
+        let unit = theme::split_unit(&field.label).1.unwrap_or("mm");
+        let label = format!("{FIT_MARGIN} ({unit})");
+        let mkey = format!("{key}/margin");
+        // The margin is the form's own: loaded as the preferences' (M2i.12), else 0, so it
+        // changes nothing until it is used.
+        if !self.values.contains_key(&mkey) {
+            let mm = crate::prefs::new_job::margin(ui.ctx());
+            self.set_loaded(&mkey, self.units.num(mm));
+        }
+        let mut text = self.values.get(&mkey).cloned().unwrap_or_default();
+        let error = self.error_text(&mkey);
+        let mut row = FieldRow::new(&label).error(error.as_deref());
+        row.tooltip = Some(
+            "Added on every side of the part's box when you press Fit to part: X and Y each \
+             side, Z top and bottom. Not negative; 0 is the part's box itself.",
+        );
+        let mut pressed = false;
+        theme::field_row(ui, row, |ui, w| {
+            ui.horizontal(|ui| {
+                theme::text_edit(ui, &mut text, &label, "0", (w - 110.0).max(60.0));
+                let b = theme::ActionButton::new(FIT_TO_PART);
+                pressed = ui
+                    .add(b)
+                    .on_hover_text(
+                        "Sets X, Y and Z to the part's box plus the margin on every side, the \
+                         part centred in the stock",
+                    )
+                    .clicked();
+            });
+        });
+        self.values.insert(mkey.clone(), text.clone());
+        if !pressed {
+            return;
+        }
+        let f = scale(field).unwrap_or(1.0);
+        let margin = match text.trim().parse::<f64>() {
+            Ok(m) if m.is_finite() && m >= 0.0 => m * f,
+            _ => {
+                self.errors.insert(mkey, "a number, 0 or more".to_owned());
+                return;
+            }
+        };
+        self.errors.remove(&mkey);
+        for i in 0..3 {
+            let mm = b.max[i] - b.min[i] + 2.0 * margin;
+            let k = format!("{key}/size/{i}");
+            let shown = match scale(field) {
+                Some(f) => units::trimmed(mm / f, units::INCH_DECIMALS),
+                None => stock_size::size_text(mm),
+            };
+            self.exact.remove(&k);
+            self.values.insert(k, shown);
+            self.values
+                .insert(format!("{key}/at/{i}"), At::Centre.name().to_owned());
+        }
+        self.left = true;
     }
 
     /// The parts of a point, a range or a matrix column side by side, each with its name
@@ -2503,6 +2898,47 @@ fn without_hints(fields: &[Field]) -> Vec<Field> {
         })
         .collect()
 }
+
+/// The label of a [`Kind::SizedCylinder`]'s axis choice (M2h.6).
+pub(crate) const CYLINDER_AXIS: &str = "Cylinder axis";
+
+/// The value keys of sized cylinder `key`: its axis, diameter and length.
+fn cylinder_keys(key: &str) -> [String; 3] {
+    [
+        format!("{key}/axis"),
+        format!("{key}/size/0"),
+        format!("{key}/size/1"),
+    ]
+}
+
+/// The name of the job frame's axis `a` lies along (`x`, `y` or `z`, either sense), if any.
+fn cylinder_axis(a: &Value) -> Option<&'static str> {
+    let c: Vec<f64> = a
+        .as_array()?
+        .iter()
+        .map(Value::as_f64)
+        .collect::<Option<_>>()?;
+    let [x, y, z] = c.as_slice() else {
+        return None;
+    };
+    match (*x != 0.0, *y != 0.0, *z != 0.0) {
+        (true, false, false) => Some("x"),
+        (false, true, false) => Some("y"),
+        (false, false, true) => Some("z"),
+        _ => None,
+    }
+}
+
+/// `x` rounded to the stock's grid ([`stock_size::GRID`]), as a JSON number.
+fn round_number(x: f64) -> Value {
+    number((x / stock_size::GRID).round() * stock_size::GRID)
+}
+
+/// The label of *Fit to part*'s margin (M2h.7), before its unit.
+const FIT_MARGIN: &str = "Fit margin";
+
+/// *Fit to part*'s button (M2h.7).
+pub(crate) const FIT_TO_PART: &str = "Fit to part";
 
 /// The tooltip of a [`Kind::SizedBox`]'s placement choices.
 const PLACEMENT_TIP: &str = "Where the part sits in the stock along this axis of the job frame: \

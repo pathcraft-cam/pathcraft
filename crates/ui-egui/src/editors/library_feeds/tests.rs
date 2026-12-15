@@ -320,6 +320,9 @@ fn load_from_library_in_inches_sends_the_presets_values() {
     let mut s = Script::new(&mut f.h);
     s.click("Job");
     s.click(crate::prefs::PREFERENCES);
+    s.click(&crate::prefs::groups::group_label(
+        crate::prefs::groups::Group::Units,
+    ));
     s.choose(crate::prefs::UNITS, Units::Inch.text());
     s.click(crate::prefs::APPLY);
     f.click("Operation pocket");
@@ -512,4 +515,126 @@ fn the_material_switches_the_preset_compared() {
     f.material(json!("pcb"));
     assert!(!f.shown(LOAD) && f.shown(SAVE));
     f.h.get_by_label("Your library tool flat6 has no preset for pcb");
+}
+
+/// M2h.2: the library feeds compare with the closest preset, as a new operation takes it: a
+/// stock of oak against the library's birch preset (the same class, another kind); Load fills
+/// the birch values in, and Save adds a preset for oak beside it, keeping the birch one.
+#[test]
+fn the_feeds_compare_with_the_closest_preset() {
+    let oak = json!({ "wood": { "kind": "oak" } });
+    let birch = json!({ "wood": { "kind": "birch" } });
+    let mut f = Fixture::new(&[flat6(vec![
+        aluminium(),
+        preset(birch.clone(), 9000.0, 2000.0, 500.0, 3.0, 3.0),
+    ])]);
+    f.material(oak.clone());
+    assert!(f.shown(LOAD) && f.shown(SAVE));
+    f.h.get_by_label_contains("Not your library tool flat6's preset for wood (birch)");
+    f.click(LOAD);
+    assert_eq!(f.value("/feeds/rpm"), "9000");
+    // Another class (pcb) has none: only Save.
+    f.material(json!("pcb"));
+    assert!(!f.shown(LOAD) && f.shown(SAVE));
+    // The library's feeds by the same function: the preset found is birch, the material saved
+    // the stock's.
+    let job = job_with(oak.clone());
+    let lib = [flat6(vec![preset(
+        birch.clone(),
+        9000.0,
+        2000.0,
+        500.0,
+        3.0,
+        3.0,
+    )])];
+    let v = values(&[
+        ("/tool", "flat6"),
+        ("/feeds/rpm", "9000"),
+        ("/feeds/cut", "2000"),
+        ("/feeds/plunge", "500"),
+        ("/heights/step_down", "3"),
+        ("/kind/pocket/stepover", "0.5"),
+    ]);
+    let feeds = library_feeds(&job, &lib, 0, "pocket", &v).expect("feeds");
+    assert_eq!(feeds.preset_material, Some(birch));
+    assert_eq!(feeds.save.expect("saves")["material"], oak);
+}
+
+/// M2i.8: the feeds row follows the job tool's link. With two libraries that hold a tool of
+/// one id, a job tool from a library is compared with that library's tool (a renamed copy
+/// through its `library_id`); a job tool of the job's own has a row only while exactly one
+/// offered library tool has its id.
+#[test]
+fn the_feeds_follow_the_tools_link() {
+    let of = |library: &str, cut: f64| {
+        let mut t = flat6(vec![preset(
+            json!("aluminium"),
+            12000.0,
+            cut,
+            300.0,
+            1.5,
+            2.4,
+        )]);
+        t["library"] = json!(library);
+        t
+    };
+    let libs = vec![of("Shop", 1500.0), of("Bench", 900.0)];
+    let form = |tool: &str| {
+        values(&[
+            ("/tool", tool),
+            ("/feeds/rpm", "12000"),
+            ("/feeds/cut", "1500"),
+            ("/feeds/plunge", "300"),
+        ])
+    };
+    let cut = |f: &LibraryFeeds| f.preset.as_ref().and_then(|p| p.get("/feeds/cut").cloned());
+
+    // From Bench: Bench's tool, though Shop's comes first.
+    let mut job = job_with(json!("aluminium"));
+    job["tools"][0]["library"] = json!("Bench");
+    let f = library_feeds(&job, &libs, 0, "pocket", &form("flat6")).unwrap();
+    assert_eq!(f.library.as_deref(), Some("Bench"));
+    assert_eq!(f.tool, "flat6");
+    assert_eq!(cut(&f).as_deref(), Some("900"));
+
+    // A renamed copy is found through its `library_id`.
+    let mut renamed = job_with(json!("aluminium"));
+    renamed["tools"][0]["id"] = json!("flat6-2");
+    renamed["tools"][0]["library"] = json!("Shop");
+    renamed["tools"][0]["library_id"] = json!("flat6");
+    let f = library_feeds(&renamed, &libs, 0, "pocket", &form("flat6-2")).unwrap();
+    assert_eq!(
+        (f.library.as_deref(), f.tool.as_str()),
+        (Some("Shop"), "flat6")
+    );
+    assert_eq!(cut(&f).as_deref(), Some("1500"));
+
+    // From a library that is not offered, or that lost the tool: no row.
+    let mut gone = job_with(json!("aluminium"));
+    gone["tools"][0]["library"] = json!("Elsewhere");
+    assert_eq!(
+        library_feeds(&gone, &libs, 0, "pocket", &form("flat6")),
+        None
+    );
+    let mut lost = job_with(json!("aluminium"));
+    lost["tools"][0]["library"] = json!("Shop");
+    lost["tools"][0]["library_id"] = json!("other");
+    assert_eq!(
+        library_feeds(&lost, &libs, 0, "pocket", &form("flat6")),
+        None
+    );
+
+    // The job's own tool: two libraries hold its id, so it is no one's; with one, that one.
+    let own = job_with(json!("aluminium"));
+    assert_eq!(
+        library_feeds(&own, &libs, 0, "pocket", &form("flat6")),
+        None
+    );
+    let f = library_feeds(&own, &libs[1..], 0, "pocket", &form("flat6")).unwrap();
+    assert_eq!(f.library.as_deref(), Some("Bench"));
+
+    // A library tool chosen for a new operation: its own library's.
+    let f = library_feeds(&own, &libs, 0, "pocket", &form("library:flat6@Bench")).unwrap();
+    assert_eq!(f.library.as_deref(), Some("Bench"));
+    assert_eq!(cut(&f).as_deref(), Some("900"));
 }

@@ -206,9 +206,11 @@ pub struct PoseSegment {
 pub const MAX_PIECES: usize = 1 << 16;
 
 /// Splits a joint-space move into pose segments, interpolating joints linearly as the
-/// controller does, until each piece's midpoint deviates from its chord by less than `tol` (mm,
-/// tip position; the axis deviation, in radians times 1 mm, counts the same). A move whose
-/// rotary joints do not change is one segment.
+/// controller does, until each piece turns every rotary joint by at most a quarter turn and its
+/// midpoint deviates from its chord by less than `tol` (mm, tip position; the axis deviation,
+/// in radians times 1 mm, counts the same). The quarter turn comes first: a piece of whole
+/// turns has its midpoint pose at its ends, so the midpoint alone would pass it (M6.6). A move
+/// whose rotary joints do not change is one segment.
 pub fn subdivide(
     chain: &Chain,
     from: &[f64],
@@ -224,6 +226,14 @@ pub fn subdivide(
         let v: Vec<f64> = from.iter().zip(to).map(|(a, b)| a + (b - a) * s).collect();
         pose(chain, &v)
     };
+    // The largest change of a rotary joint over the whole move (degrees).
+    let turn = chain
+        .joints()
+        .iter()
+        .enumerate()
+        .filter(|(_, j)| j.is_rotary())
+        .filter_map(|(i, _)| Some((to.get(i)? - from.get(i)?).abs()))
+        .fold(0.0f64, f64::max);
     let p0 = pose(chain, from)?;
     let p1 = pose(chain, to)?;
     if !rotary_moves {
@@ -244,8 +254,9 @@ pub fn subdivide(
         let dev = (mid.p - chord)
             .length()
             .max((mid.axis.get() - axis_mid).length());
-        if dev < tol || out.len() + stack.len() >= MAX_PIECES {
-            if dev >= tol {
+        let fine = dev < tol && (s1 - s0) * turn <= 90.0;
+        if fine || out.len() + stack.len() >= MAX_PIECES {
+            if !fine {
                 return Err(FkError::TooManyPieces);
             }
             out.push(PoseSegment { from: a, to: b });

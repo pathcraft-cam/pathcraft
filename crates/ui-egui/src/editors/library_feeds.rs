@@ -70,12 +70,17 @@ pub(crate) const ROW: &str = "Feeds from your tool library";
 /// How an operation's feeds stand to its library tool's preset for the stock material.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LibraryFeeds {
+    /// The library the tool is in, when the offered tool names it.
+    pub library: Option<String>,
     /// The library tool's id.
     pub tool: String,
     /// The setup's stock material.
     pub material: Value,
+    /// The material of the preset found when it is not the stock's own (M2h.2: one of the same
+    /// class without a kind, or with another kind); `None` for the stock's own preset or none.
+    pub preset_material: Option<Value>,
     /// The texts the library tool's preset for the material gives the form (field key → text);
-    /// `None` when it has no preset for the material.
+    /// `None` when it has no preset for the material nor a close one (M2h.2).
     pub preset: Option<BTreeMap<String, String>>,
     /// The labels of the fields whose values differ from the preset, in form order.
     pub differing: Vec<String>,
@@ -138,12 +143,14 @@ fn preset_for<'a>(tool: &'a Value, material: &Value) -> Option<&'a Value> {
     tool["presets"]
         .as_array()?
         .iter()
-        .find(|p| p["material"] == *material)
+        .find(|p| super::same_material(&p["material"], material))
 }
 
 /// How the feeds of an operation of `kind` in setup `setup` of `job`, as its form holds them
 /// (`values`, field key → text, its tool under `/tool`), stand to the user's `library`;
-/// `None` when its tool is not in the library or the stock has no material.
+/// `None` when its tool has no library tool (a job tool from a library: the one it is linked
+/// to; a job tool of the job's own: the one offered library tool of its id, none when several
+/// libraries hold it) or the stock has no material.
 pub(crate) fn library_feeds(
     job: &Value,
     library: &[Value],
@@ -152,8 +159,33 @@ pub(crate) fn library_feeds(
     values: &BTreeMap<String, String>,
 ) -> Option<LibraryFeeds> {
     let choice = values.get("/tool")?.trim();
-    let id = tool_choice::library_id(choice).unwrap_or(choice);
-    let lib = library.iter().find(|t| t["id"] == id)?;
+    // The library tool chosen; for a tool of the job, the one it is linked to (M2i.8), and
+    // for a tool of the job's own, the library tool of its id.
+    let lib = match tool_choice::library_id(choice) {
+        Some(_) => tool_choice::chosen_library_tool(library, choice)?,
+        None => {
+            let own = job["tools"].as_array()?.iter().find(|t| t["id"] == choice);
+            match own.and_then(|t| Some((t["library"].as_str()?, t))) {
+                Some((name, t)) => {
+                    let id = crate::tool_library::library_tool_id(t);
+                    library
+                        .iter()
+                        .find(|l| l["library"] == name && l["id"] == id)?
+                }
+                // A tool of the job's own: the one offered library tool of its id. With
+                // several (two libraries hold the id) it is no one's, and there is no row:
+                // Save to library in the tool's inspector links it to one first.
+                None => {
+                    let mut same = library.iter().filter(|t| t["id"] == choice);
+                    match (same.next(), same.next()) {
+                        (Some(only), None) => only,
+                        _ => return None,
+                    }
+                }
+            }
+        }
+    };
+    let id = lib["id"].as_str()?;
     let material = job["setups"].get(setup)?["stock"]["material"].clone();
     if material.is_null() {
         return None;
@@ -163,8 +195,13 @@ pub(crate) fn library_feeds(
         .as_f64()
         .or_else(|| entry["tool"]["cutter"]["d"].as_f64())
         .filter(|d| d.is_finite() && *d > 0.0);
-    let lib_preset = preset_for(lib, &material);
+    // The library tool's preset by the closest material (M2h.2), as a new operation takes it.
+    let found = super::preset_for_material(lib, &material);
+    let lib_preset = found.map(|(p, _)| p);
     let preset = lib_preset.map(|p| preset_texts(p, kind, d));
+    let preset_material = found
+        .filter(|(_, how)| *how != super::MaterialMatch::Exact)
+        .map(|(p, _)| p["material"].clone());
     let text = |key: &str| values.get(key).map_or("", |v| v.trim());
     let differing = match &preset {
         None => Vec::new(),
@@ -183,8 +220,10 @@ pub(crate) fn library_feeds(
         preset_for(&entry, &material),
     );
     Some(LibraryFeeds {
+        library: lib["library"].as_str().map(str::to_owned),
         tool: id.to_owned(),
         material,
+        preset_material,
         preset,
         differing,
         save,
@@ -264,6 +303,11 @@ pub(crate) fn feeds_row(
     units: Units,
 ) -> crate::form::Field {
     let what = material_text(&feeds.material);
+    // The preset compared with: the stock material's own, or the closest one (M2h.2).
+    let found = feeds
+        .preset_material
+        .as_ref()
+        .map_or_else(|| what.clone(), material_text);
     let tool = &feeds.tool;
     let save_why = match (&kept, &feeds.save) {
         (Err(why), _) => Some((*why).to_owned()),
@@ -287,7 +331,7 @@ pub(crate) fn feeds_row(
             format!("Your library tool {tool} has no preset for {what}")
         }
         Some(_) if feeds.matches() => {
-            format!("The same as your library tool {tool}'s preset for {what}")
+            format!("The same as your library tool {tool}'s preset for {found}")
         }
         Some(_) => {
             buttons.push(FormButton {
@@ -295,8 +339,8 @@ pub(crate) fn feeds_row(
                 name: LOAD.to_owned(),
                 icon: Icon::Library,
                 tooltip: format!(
-                    "Puts your library tool {tool}'s preset for {what} into these fields; Apply \
-                     sends them, Reset all drops them"
+                    "Puts your library tool {tool}'s preset for {found} into these fields; \
+                     Apply sends them, Reset all drops them"
                 ),
                 why_not: None,
             });
@@ -304,16 +348,24 @@ pub(crate) fn feeds_row(
                 text: "Save to library".to_owned(),
                 name: SAVE.to_owned(),
                 icon: Icon::Save,
-                tooltip: format!(
-                    "Saves these values as your library tool {tool}'s preset for {what}, in \
-                     place of the one it has; asks first, since Undo does not take it back. \
-                     The job does not change."
-                ),
+                tooltip: if feeds.preset_material.is_some() {
+                    format!(
+                        "Saves these values as your library tool {tool}'s preset for {what}, a \
+                         new one beside its preset for {found}; asks first, since Undo does \
+                         not take it back. The job does not change."
+                    )
+                } else {
+                    format!(
+                        "Saves these values as your library tool {tool}'s preset for {what}, \
+                         in place of the one it has; asks first, since Undo does not take it \
+                         back. The job does not change."
+                    )
+                },
                 why_not: save_why,
             });
             let differing: Vec<String> = feeds.differing.iter().map(|l| units.label(l)).collect();
             format!(
-                "Not your library tool {tool}'s preset for {what}: {}",
+                "Not your library tool {tool}'s preset for {found}: {}",
                 differing.join(", ")
             )
         }
@@ -339,7 +391,7 @@ impl Shell {
         fields: &[crate::form::Field],
     ) -> Option<LibraryFeeds> {
         let job = self.ws.job.as_ref()?.job.clone();
-        let library = self.library.tools.clone();
+        let library = self.offered_tools();
         let form = self.form_mut(key, op, fields);
         // In mm, as the library holds them (M2c.5).
         library_feeds(&job, &library, setup, kind, &form.mm_values())
@@ -367,6 +419,7 @@ impl Shell {
             SAVE => {
                 if let Ok(preset) = &feeds.save {
                     self.library.feeds = Some(PendingFeeds {
+                        library: feeds.library.clone(),
                         tool: feeds.tool.clone(),
                         preset: preset.clone(),
                     });
@@ -399,6 +452,11 @@ impl Shell {
             len = u.length(),
         );
         let tool = &pending.tool;
+        // Two libraries may hold a tool of one id: the prompt names the library.
+        let library = match &pending.library {
+            Some(name) => format!(" of the library {name}"),
+            None => String::new(),
+        };
         let mut answer = None;
         let modal = egui::Modal::new(egui::Id::unique("save_feeds_prompt"))
             .frame(crate::tool_library::prompt_frame())
@@ -407,8 +465,9 @@ impl Shell {
                 theme::heading(ui, format!("Save the preset for {what} to {tool}?"));
                 ui.add_space(theme::space::S);
                 ui.label(format!(
-                    "Your library tool {tool}'s preset for {what} becomes: {values}. Its other \
-                     presets stay; the job and its tools do not change."
+                    "The preset for {what} of tool {tool}{library} becomes: {values}. Its \
+                     other presets stay; a job tool from that library tool takes it with the \
+                     refresh that follows."
                 ));
                 theme::hint(
                     ui,

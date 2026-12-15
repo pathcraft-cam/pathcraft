@@ -71,6 +71,34 @@ pub struct Dialect {
     pub supports: Supports,
     /// How the controller runs a laser, if it does: `None` refuses laser work as `unsupported`.
     pub laser: Option<LaserOutput>,
+    /// How the controller takes rotary words, filled only once gcode.md verifies its facts
+    /// (architecture §12.1): `None` refuses a rotary setup and a reorientation as `unsupported`.
+    pub rotary: Option<RotaryOutput>,
+}
+
+/// How a controller moves a rotary axis to a word (architecture §6, §12.1; gcode.md §2 item 15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrap {
+    /// The word is the unwrapped angle and the axis moves linearly to it: A720 is two turns.
+    Continuous,
+    /// The axis takes the shorter way to the angle modulo 360°.
+    Shortest,
+    /// The word's magnitude is the angle modulo 360° and its sign the direction.
+    Signed,
+}
+
+/// A controller's rotary words (architecture §6). The posts write for `Wrap::Continuous` only
+/// (D66); M6 writes rotary motion in rapids only, so no rotary feed mode is used yet (D67).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RotaryOutput {
+    /// The axis letters the controller documents as rotary words.
+    pub letters: &'static [&'static str],
+    pub wrap: Wrap,
+    /// Whether inverse-time feed (`G93`) is verified (gcode.md §2 item 15), for M7's rotary feed.
+    pub inverse_time: bool,
+    /// The controller setting a rotary file's header names, with `{axis}` for the letter: what
+    /// the controller's configuration must hold for `wrap` to be true.
+    pub config_note: &'static str,
 }
 
 /// A controller that cuts an arc as line segments within a tolerance of its configuration

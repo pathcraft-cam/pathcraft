@@ -3,8 +3,8 @@
 //! ribbon, the inspector and the keyboard share ([`crate::shortcuts`]).
 //!
 //! **The prompt.** A new job, a job opened (typed, with the dialog, a recent one, an example,
-//! a dropped one) or closing the window would replace a job with unsaved edits (`job.get`'s
-//! `modified`; the engine refuses the replacing command without `discard: true`). The shell
+//! a dropped one), *Close job* or closing the window would replace a job with unsaved
+//! edits (`job.get`'s `modified`; the engine refuses the replacing command without `discard: true`). The shell
 //! asks first, *Save changes* / *Don't save* / *Cancel*, and does nothing else meanwhile:
 //!
 //! * *Save changes* runs `job.save` (or *Save as…*'s dialog when the job has no file); once
@@ -46,6 +46,8 @@ pub enum Replace {
     Open(String),
     /// Files dropped onto the window, among them a job file: the whole drop waits.
     Drop(Vec<Result<String, String>>),
+    /// *Close job* (the ribbon's button and Ctrl+W).
+    CloseJob,
     /// The window's close button.
     Close,
 }
@@ -57,6 +59,7 @@ impl Replace {
             Replace::NewJob => "Starting a new job closes this one".to_owned(),
             Replace::Open(p) => format!("Opening {} closes this job", crate::files::file_name(p)),
             Replace::Drop(_) => "Opening the dropped job file closes this one".to_owned(),
+            Replace::CloseJob => "Closing the job".to_owned(),
             Replace::Close => "Closing PathCraft closes the job".to_owned(),
         }
     }
@@ -159,11 +162,33 @@ impl Shell {
         if self.ws.new_machine.is_empty() || self.ask_first(Replace::NewJob) {
             return;
         }
-        let p = json!({
+        let mut p = json!({
             "machine": self.ws.new_machine,
             "discard": self.ws.discard,
         });
+        // The Preferences' default tool libraries (M2i.9): names, never tools.
+        let libraries = self.new_job_libraries();
+        if !libraries.is_empty() {
+            p["libraries"] = json!(libraries);
+        }
         self.open_job("job.new", p);
+    }
+
+    /// *Close job* (the ribbon's button and Ctrl+W): `job.close`, after the prompt when the
+    /// job has unsaved edits; afterwards no job is open and the start screen shows. Nothing
+    /// without a job.
+    pub(crate) fn close_job(&mut self) {
+        if self.ws.job.is_none() || self.ask_first(Replace::CloseJob) {
+            return;
+        }
+        self.begin(Scope::Job);
+        if self
+            .act("job.close", json!({ "discard": self.ws.discard }))
+            .is_none()
+        {
+            return;
+        }
+        self.job_replaced(false);
     }
 
     /// *Undo* (the ribbon's button and Ctrl+Z): `job.undo`, and a note naming the step.
@@ -286,6 +311,17 @@ impl Shell {
         self.repaint = true;
     }
 
+    /// A click on move class `c`'s entry in the 3D view's colour key (M2i.2): those moves
+    /// hidden in the view, or shown again. View state as an eye's: no command, no undo step.
+    pub(crate) fn toggle_class(&mut self, c: pathcraft_engine::preview::MoveClass) {
+        let key = class_key(c);
+        if !self.ws.hidden_rows.remove(&key) {
+            self.ws.hidden_rows.insert(key);
+        }
+        self.sync_hidden();
+        self.repaint = true;
+    }
+
     /// *H* (M2g.2): the selected node hidden or shown by its eye ([`Shell::hide_node`]).
     pub(crate) fn hide_selected(&mut self) {
         let node = self.ws.selection.clone();
@@ -388,6 +424,7 @@ impl Shell {
             Replace::NewJob => self.new_job(),
             Replace::Open(path) => self.open_job_file(&path),
             Replace::Drop(paths) => self.open_dropped(paths),
+            Replace::CloseJob => self.close_job(),
             Replace::Close => {
                 self.basics.closing = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -401,8 +438,17 @@ impl Shell {
     /// edits it is cancelled and the prompt asks; *Save changes* or *Don't save* close it.
     pub(crate) fn close_request(&mut self, ctx: &egui::Context) {
         let asked = ctx.input(|i| i.viewport().close_requested());
-        if asked && !self.basics.closing && self.ask_first(Replace::Close) {
+        // Library edits that are not applied come first (M2i.5): their prompt goes on with
+        // the close, which then asks about the job.
+        if asked
+            && !self.basics.closing
+            && (self.library_asks_before_close() || self.ask_first(Replace::Close))
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        if asked {
+            // The library's answer holds for this close only.
+            self.library_close_asked();
         }
     }
 
@@ -573,6 +619,12 @@ impl Shell {
             None => (None, None),
         }
     }
+}
+
+/// The key under which a hidden move class is kept among the workspace's hidden rows
+/// (M2h.10, M2i.2): "Rapid moves".
+pub(crate) fn class_key(c: pathcraft_engine::preview::MoveClass) -> String {
+    format!("{} moves", crate::view3d::class_label(c))
 }
 
 #[cfg(test)]

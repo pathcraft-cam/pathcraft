@@ -50,6 +50,24 @@ fn mill() -> Tool {
     }
 }
 
+/// `mill()` with a crest flat of P/4, the bolt's root flat: the tool for an external M6 × 1.
+fn bolt_mill() -> Tool {
+    mill_with(|k| {
+        if let Cutter::ThreadMill { crest_flat, .. } = k {
+            *crest_flat = Some(0.25);
+        }
+    })
+}
+
+/// `ctx(d)` with the tool that fits `side`: `mill()` in a hole, `bolt_mill()` around a boss.
+fn ctx_for(side: ThreadSide, d: f64) -> Context {
+    let mut c = ctx(d);
+    if side == ThreadSide::External {
+        c.tool = bolt_mill();
+    }
+    c
+}
+
 /// `mill()` with its cutter changed by `change`.
 fn mill_with(change: impl FnOnce(&mut Cutter)) -> Tool {
     let mut t = mill();
@@ -105,6 +123,7 @@ fn ctx(d: f64) -> Context {
         helix_r: None,
         material: None,
         feed_cap: None,
+        faces: None,
         cancel: Default::default(),
         fixtures: Vec::new(),
     }
@@ -200,7 +219,9 @@ fn check_chain(ch: &Chain, bottom: f64) {
     );
     let n = ch.points.len();
     assert!(ch.points[n - 1].z >= ch.material_top);
-    if ch.points[n - 2].z < ch.material_top {
+    // A chain that ends below the stock top leaves it by a feed straight up; one whose last
+    // lead ends above it (in air) has none.
+    if !matches!(ch.bends[n - 2], Bend::Arc { .. }) {
         assert_eq!(ch.bends[n - 2], Bend::Straight);
         assert_eq!(ch.points[n - 1].z, ch.material_top);
         assert_eq!(
@@ -301,11 +322,14 @@ fn every_side_hand_and_direction_turns_and_climbs_as_it_should() {
                     direction,
                     ..m6(side)
                 };
-                let c = ctx(if side == ThreadSide::Internal {
-                    5.0
-                } else {
-                    6.0
-                });
+                let c = ctx_for(
+                    side,
+                    if side == ThreadSide::Internal {
+                        5.0
+                    } else {
+                        6.0
+                    },
+                );
                 let plan = run(&t, &c).unwrap();
                 let ch = &plan.toolpath.chains[0];
                 check_chain(ch, -10.0);
@@ -313,8 +337,9 @@ fn every_side_hand_and_direction_turns_and_climbs_as_it_should() {
                 let full = match side {
                     ThreadSide::Internal => 0.6,
                     ThreadSide::External => {
+                        // The P/4 crest's tip lies H/4 beyond it, on the triangle's tip.
                         let p = IsoProfile::new(6.0, 1.0);
-                        p.minor_d / 2.0 - p.h / 4.0 + p.h / 8.0 + 2.4
+                        p.minor_d / 2.0 + 2.4
                     }
                 };
                 let h = helix(ch, full);
@@ -369,7 +394,7 @@ fn every_side_hand_and_direction_turns_and_climbs_as_it_should() {
 
 #[test]
 fn an_external_thread_leads_in_and_out_beyond_the_boss() {
-    let c = ctx(6.0);
+    let c = ctx_for(ThreadSide::External, 6.0);
     let plan = run(&m6(ThreadSide::External), &c).unwrap();
     let ch = &plan.toolpath.chains[0];
     let n = ch.points.len();
@@ -379,7 +404,7 @@ fn an_external_thread_leads_in_and_out_beyond_the_boss() {
     }
     // At full depth the neck stays outside the major diameter.
     let p = IsoProfile::new(6.0, 1.0);
-    let full = p.minor_d / 2.0 - p.h / 4.0 + p.h / 8.0 + 2.4;
+    let full = p.minor_d / 2.0 + 2.4;
     assert!(full - 1.7 >= 3.0);
     // The edge runs slower than the centre: c / (c − R) above 1.
     assert!((ch.feed_scale[3] - full / (full - 2.4)).abs() < 1e-12);
@@ -467,7 +492,7 @@ fn a_hole_too_small_for_the_tool_or_the_thread_is_an_error_at_the_selection() {
     assert!(e.message.contains("too small for tool T4"), "{e}");
     // A boss wider than the major or not above the minor.
     for (d, words) in [(6.5, "wider than"), (4.9, "not above")] {
-        let e = run(&m6(ThreadSide::External), &ctx(d)).unwrap_err();
+        let e = run(&m6(ThreadSide::External), &ctx_for(ThreadSide::External, d)).unwrap_err();
         assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select");
         assert!(e.message.contains(words), "{e}");
     }
@@ -589,11 +614,14 @@ fn every_pass_cuts_one_thread_on_the_targets_phase() {
                     passes: 3,
                     ..m6(side)
                 };
-                let mut c = ctx(if side == ThreadSide::Internal {
-                    5.0
-                } else {
-                    6.0
-                });
+                let mut c = ctx_for(
+                    side,
+                    if side == ThreadSide::Internal {
+                        5.0
+                    } else {
+                        6.0
+                    },
+                );
                 c.tool.max_ramp_angle = Some(45.0);
                 let plan = run(&t, &c).unwrap();
                 let sense = if hand == ThreadHand::Right { 1.0 } else { -1.0 };
@@ -685,4 +713,69 @@ fn many_holes_times_many_passes_are_too_large_before_planning() {
     let e = run(&t, &c).unwrap_err();
     assert_eq!(e.code, code::TOO_LARGE, "{e:?}");
     assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select");
+}
+
+/// A crest narrower than the mating root's flat (P/8 on a nut, P/4 on a bolt) would reach past
+/// the root into the part: an error at the tool, on each side. A crest exactly as wide plans.
+#[test]
+fn a_crest_narrower_than_the_root_flat_is_an_error_at_the_tool() {
+    let narrow = |flat: f64| {
+        mill_with(|k| {
+            if let Cutter::ThreadMill { crest_flat, .. } = k {
+                *crest_flat = Some(flat);
+            }
+        })
+    };
+    for (side, d, flat, past) in [
+        (
+            ThreadSide::Internal,
+            5.0,
+            0.1,
+            "past the major diameter (the nut's root)",
+        ),
+        (
+            ThreadSide::External,
+            6.0,
+            0.125,
+            "past the minor diameter (the bolt's root)",
+        ),
+    ] {
+        let mut c = ctx(d);
+        c.tool = narrow(flat);
+        let e = run(&m6(side), &c).unwrap_err();
+        assert_eq!(e.code, code::INVALID_VALUE, "{side:?}: {e:?}");
+        assert_eq!(e.pointer, "/setups/0/operations/0/tool", "{side:?}");
+        assert!(e.message.contains("too narrow at the crest"), "{e:?}");
+        assert!(e.message.contains(past), "{e:?}");
+    }
+    // A rounded crest tighter than the nut's root flat reaches past it too.
+    let mut c = ctx(5.0);
+    c.tool = mill_with(|k| {
+        if let Cutter::ThreadMill {
+            crest_flat,
+            crest_r,
+            ..
+        } = k
+        {
+            *crest_flat = None;
+            *crest_r = Some(0.01);
+        }
+    });
+    let e = run(&m6(ThreadSide::Internal), &c).unwrap_err();
+    assert!(e.message.contains("too narrow at the crest"), "{e:?}");
+    // The root's own flat plans on each side.
+    assert!(
+        run(
+            &m6(ThreadSide::Internal),
+            &ctx_for(ThreadSide::Internal, 5.0)
+        )
+        .is_ok()
+    );
+    assert!(
+        run(
+            &m6(ThreadSide::External),
+            &ctx_for(ThreadSide::External, 6.0)
+        )
+        .is_ok()
+    );
 }

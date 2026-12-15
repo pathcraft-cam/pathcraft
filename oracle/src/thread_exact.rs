@@ -824,27 +824,28 @@ struct TriMove<'a> {
     reach: f64,
     /// The thread whose skin the triangle faces, where it has a witness ([`Skin::of`]).
     skin: Option<Skin<'a>>,
-    /// The thread and skin band at whose end face the triangle lies, where it does
-    /// ([`end_face`]).
-    end: Option<(&'a ThreadSpec, f64)>,
+    /// The height and skin band of a horizontal triangle at some thread's end, where it lies
+    /// at one ([`end_face`]).
+    end: Option<(f64, f64)>,
 }
 
-/// The thread at whose end the triangle lies as part of its end face (module docs, "The
-/// surface"), with the skin band `band`: a horizontal triangle (its vertices at one height) at
-/// the thread's `z_lo` or `z_hi`.
-fn end_face<'a>(
-    tri: &[Vec3; 3],
-    threads: &'a [ThreadSpec],
-    band: f64,
-) -> Option<(&'a ThreadSpec, f64)> {
+/// The height `z` and skin band `band` of a horizontal triangle (its vertices at one height)
+/// at the `z_lo` or `z_hi` of some thread, whose end face it may be part of (module docs, "The
+/// surface"); which thread's, if any, depends on the point ([`end_threads`]): two threads may
+/// end at one height (#538).
+fn end_face(tri: &[Vec3; 3], threads: &[ThreadSpec], band: f64) -> Option<(f64, f64)> {
     let [a, b, c] = *tri;
     if a.z != b.z || b.z != c.z {
         return None;
     }
+    end_threads(threads, a.z).next().map(|_| (a.z, band))
+}
+
+/// The threads with an end at height `z`.
+fn end_threads(threads: &[ThreadSpec], z: f64) -> impl Iterator<Item = &ThreadSpec> {
     threads
         .iter()
-        .find(|t| (a.z - t.z_lo).abs() <= RING_SLACK || (a.z - t.z_hi).abs() <= RING_SLACK)
-        .map(|t| (t, band))
+        .filter(move |t| (z - t.z_lo).abs() <= RING_SLACK || (z - t.z_hi).abs() <= RING_SLACK)
 }
 
 /// The radii of a thread's end face: its ring and the skin band on its air side.
@@ -998,12 +999,14 @@ impl Problem for TriMove<'_> {
         if self.threads.iter().any(|t| in_ring(t, p)) {
             return None;
         }
-        if let Some((t, band)) = self.end {
-            let (r, _, _) = t.cylindrical(p);
-            let (lo, hi) = end_radii(t, band);
-            if (lo..=hi).contains(&r) {
-                return None;
-            }
+        if let Some((z, band)) = self.end
+            && end_threads(self.threads, z).any(|t| {
+                let (r, _, _) = t.cylindrical(p);
+                let (lo, hi) = end_radii(t, band);
+                (lo..=hi).contains(&r)
+            })
+        {
+            return None;
         }
         reach_window(&self.tip.path, p, self.reach)
     }
@@ -1029,12 +1032,14 @@ impl Problem for TriMove<'_> {
                 && rmin >= r_in
                 && rmax <= r_out
         });
-        let end = self.end.is_some_and(|(t, band)| {
-            let (ax, ay) = (t.axis_point[0], t.axis_point[1]);
-            let xy = corners.map(|p| (p[0] - ax, p[1] - ay));
-            let rmax = xy.iter().map(|q| hypot(q.0, q.1)).fold(0.0, f64::max);
-            let (lo, hi) = end_radii(t, band);
-            hull_distance(&xy) >= lo && rmax <= hi
+        let end = self.end.is_some_and(|(z, band)| {
+            end_threads(self.threads, z).any(|t| {
+                let (ax, ay) = (t.axis_point[0], t.axis_point[1]);
+                let xy = corners.map(|p| (p[0] - ax, p[1] - ay));
+                let rmax = xy.iter().map(|q| hypot(q.0, q.1)).fold(0.0, f64::max);
+                let (lo, hi) = end_radii(t, band);
+                hull_distance(&xy) >= lo && rmax <= hi
+            })
         });
         if decided || end {
             return None;

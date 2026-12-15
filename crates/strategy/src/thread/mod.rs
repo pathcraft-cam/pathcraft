@@ -18,7 +18,9 @@
 //! c = D/2 + H/8 − e/t − R around the hole's axis (R the tooth's crest radius), or
 //! c = D₁/2 − H/4 + e/t + R around the boss's. A crest whose flat or rounding is too wide for
 //! the pitch would stop short of the nut's root (e/t > H/8) or the bolt's (e/t > H/4) and leave
-//! material the mating part's crest needs: an error. The neck, and a multi-form tool's roots
+//! material the mating part's crest needs: an error. One narrower than the root's flat (P/8 on
+//! a nut, P/4 on a bolt; e/t < H/8 or H/4) would reach past the root into the part: an error
+//! too, so a flat crest matches the root's flat. The neck, and a multi-form tool's roots
 //! between its teeth, must stay clear of the thread's crests on D₁ (nut) or D (bolt); a
 //! multi-form tool's teeth must stand one pitch apart.
 //!
@@ -412,6 +414,38 @@ impl Targets for Thread {
     }
 }
 
+/// A thread's ring seen along the axis: its centre's x and y and its inner and outer radius (mm).
+pub(crate) type Ring = (f64, f64, f64, f64);
+
+/// The ring each thread of `t` occupies seen along the axis (`area::cut_area`, M5.45): its
+/// centre and its inner and outer radius, one per circle it threads, and the plan's
+/// diagnostics (the curves it leaves). An internal thread is cut from the drilled hole's wall
+/// out to the major diameter, an external one from the boss's wall in to the minor diameter.
+/// A circle within the size fit of the other limit (so that ring would be empty) shows the
+/// basic profile's whole ring, minor to major diameter. Every error is [`Strategy::plan`]'s,
+/// so the area is shown only for a thread that plans.
+pub(crate) fn rings(
+    t: &Thread,
+    ctx: &Context,
+) -> Result<(Vec<Ring>, Vec<Diagnostic>), StrategyError> {
+    let plan = t.plan(ctx)?;
+    let profile = IsoProfile::new(t.major_d, t.pitch);
+    let (found, _) = circles(t, ctx)?;
+    let (minor, major) = (profile.minor_d / 2.0, profile.major_d / 2.0);
+    let rings = found
+        .iter()
+        .map(|c| {
+            let (lo, hi) = match t.side {
+                ThreadSide::Internal => (c.d / 2.0, major),
+                ThreadSide::External => (minor, c.d / 2.0),
+            };
+            let (lo, hi) = if hi > lo { (lo, hi) } else { (minor, major) };
+            (c.x, c.y, lo, hi)
+        })
+        .collect();
+    Ok((rings, plan.diagnostics))
+}
+
 /// The angle (radians from +X) where a pass starts whose tip starts `above` mm above the phase
 /// anchor and moves along the axis by `sense` × P per counter-clockwise turn (+1 for a
 /// right-handed helix): the tip passes the anchor's height, modulo P, at angle 0.
@@ -561,6 +595,26 @@ impl Strategy for Thread {
                      flanks on the thread's, the crest stops {:.4} mm short of {root_name}",
                     tool_desc(),
                     mill.tip_beyond - reach
+                ),
+            );
+        }
+        // Nor may it reach past it: with its flanks on the thread's, a crest narrower than the
+        // mating root's flat (P/8 for a nut, P/4 for a bolt) or rounded tighter lies beyond the
+        // root and cuts into the part.
+        if mill.tip_beyond < reach - 1e-9 {
+            let flat = match side {
+                ThreadSide::Internal => p / 8.0,
+                ThreadSide::External => p / 4.0,
+            };
+            return err(
+                code::INVALID_VALUE,
+                "/tool",
+                format!(
+                    "the teeth of {} are too narrow at the crest for a pitch of {p} mm: with \
+                     their flanks on the thread's, the crest reaches {:.4} mm past {root_name}, \
+                     whose flat is {flat} mm wide; the crest must be at least as wide",
+                    tool_desc(),
+                    reach - mill.tip_beyond
                 ),
             );
         }

@@ -75,5 +75,6 @@ pub fn fluidnc() -> Dialect {
             m8: true,
         },
         laser: None,
+        rotary: None,
     }
 }

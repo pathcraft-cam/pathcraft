@@ -659,9 +659,11 @@ fn the_reference_and_the_strategy_agree_on_external_threads() {
     )
     .into_bytes();
     // The example tool's teeth reach only 0.6 mm past its neck, too short for a boss; a
-    // Ø 6.4 head on the same neck reaches 2.2 mm, its teeth 3 mm long.
+    // Ø 6.4 head on the same neck reaches 2.2 mm, its teeth 3 mm long, with a crest flat of
+    // P/4, the bolt's root flat.
     let mut tool = crate::commands::job::thread_tool_example();
     tool["tool"]["cutter"]["d"] = json!(6.4);
+    tool["tool"]["cutter"]["crest_flat"] = json!(0.25);
     tool["tool"]["flute_length"] = json!(3);
     let job = json!({
         "schema": "pathcraft.job/1",

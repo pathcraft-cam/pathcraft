@@ -1,6 +1,6 @@
 # Agent tutorial: from a part to verified G-code over MCP
 
-> **Last reviewed:** 2026-11-17 (written in M5.35)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 This tutorial takes an agent from a part to a verified G-code file through PathCraft's MCP
 server, `pathcraft-cli mcp`. It uses a built-in example (a 60 × 40 mm pocket in an aluminium
@@ -18,9 +18,10 @@ reference of every tool is `command_describe`, or the docs site's command pages.
 ## Starting the server
 
 The server speaks JSON-RPC 2.0 on stdin and stdout, one message per line. An MCP host starts it
-as a subprocess; the `--root` directories are the only places it reads and writes files
-(relative paths resolve against the first), and the built-in examples (`builtin:…`) are
-readable from anywhere, never writable:
+as a subprocess; the `--root` directories are the only places where the files a request
+names are read and written (relative paths resolve against the first); the built-in examples
+(`builtin:…`) are readable from anywhere, never writable, and the machine library and the tool
+libraries come from the configuration directory (`machine_list`, `tools_list`):
 
 ```json
 { "mcpServers": { "pathcraft": { "command": "pathcraft-cli", "args": ["mcp", "--root", "/home/me/cam"] } } }
@@ -121,8 +122,8 @@ write no files, `destructiveHint` those that may.
 
 ## 2. Choose a machine
 
-`machine_list` gives the machine library: the built-in machines, and the user's own, which come
-first when they have the same id. Travel is in mm in machine coordinates. A job names its
+`machine_list` gives the machine library: the built-in machines, and the user's own, which hide a
+built-in machine of the same id (`shadows` names the files hidden). Travel is in mm in machine coordinates. A job names its
 machine by `id`; the example below uses `generic-grbl-300x300`, a GRBL 1.1 router.
 
 ```json mcp-request

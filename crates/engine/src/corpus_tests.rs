@@ -872,6 +872,47 @@ fn laser_tag_curves() -> Vec<Curve> {
     ]
 }
 
+/// The projected laser corpus (M5.15): a block with a domed top (`dome.stl`) and a drawing
+/// burnt on the dome with the focus following its surface.
+const ENTRIES_LASER_PROJECTED: &[Entry] = &[Entry {
+    name: "37-laser-dome",
+    part: Source::Sheet(&[
+        Source::Dxf(|| dxf_curves(4, &dome_curves())),
+        Source::StlNamed("dome.stl", dome),
+    ]),
+}];
+
+/// The dome of `37-laser-dome` (mm): a 60 × 40 block 4 mm high whose top rises within 25 mm of
+/// (30, 20) as a paraboloid to 10 mm at its centre (25.6° steep at its rim), on a 1 mm grid.
+pub(crate) fn dome_z(x: f64, y: f64) -> f64 {
+    let r2 = sq(x - 30.0) + sq(y - 20.0);
+    4.0 + 6.0 * (1.0 - r2 / 625.0).max(0.0)
+}
+
+fn dome() -> Mesh {
+    let grid = |n: u32| (0..=n).map(f64::from).collect::<Vec<f64>>();
+    barrel_mesh_with(&grid(60), &grid(40), &dome_z)
+}
+
+/// The drawing of `37-laser-dome` on its 60 × 40 mm block (mm): an open wave across the dome
+/// from the flat top on one side to the other (curve 0) and a circle of radius 12 about the
+/// dome's centre (curve 1).
+fn dome_curves() -> Vec<Curve> {
+    vec![
+        (
+            false,
+            vec![
+                (4.0, 20.0, 0.5),
+                (18.0, 20.0, -0.5),
+                (30.0, 20.0, 0.5),
+                (42.0, 20.0, -0.5),
+                (56.0, 20.0, 0.0),
+            ],
+        ),
+        (true, vec![(42.0, 20.0, 1.0), (18.0, 20.0, 1.0)]),
+    ]
+}
+
 /// The drawing of `29-engrave-plate` on its 60 × 40 mm plate (mm): an open zigzag, an open
 /// quarter arc of radius 12 running on into a line, a circle of 8 mm and a closed frame of
 /// 30 × 9 mm with 2 mm corners.
@@ -1794,6 +1835,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_ENGRAVE)
         .chain(ENTRIES_LASER)
         .chain(ENTRIES_PROJECTED)
+        .chain(ENTRIES_LASER_PROJECTED)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
 }
@@ -1982,7 +2024,9 @@ fn barrel_mesh_with(xs: &[f64], ys: &[f64], top: &dyn Fn(f64, f64) -> f64) -> Me
         vertices.push(Vec3::new(xs[i], ys[j], 0.0));
     }
     let centre = vertices.len() as u32;
-    vertices.push(Vec3::new(BARREL_W / 2.0, BARREL_D / 2.0, 0.0));
+    let mid =
+        |v: &[f64]| (v.first().copied().unwrap_or(0.0) + v.last().copied().unwrap_or(0.0)) / 2.0;
+    vertices.push(Vec3::new(mid(xs), mid(ys), 0.0));
     let n = ring.len() as u32;
     for k in 0..n {
         let (a, b) = (ring[k as usize], ring[((k + 1) % n) as usize]);
@@ -2868,7 +2912,9 @@ fn last_lowest_feed(text: &str, pos: &[(Vec3, Vec3)]) -> (usize, f64) {
 }
 
 /// M0 exit criteria (a)–(d) on every corpus program: each fault is a `block` finding at the
-/// line it was injected on.
+/// line it was injected on. That the unmodified program passes is [`goldens_match`]'s: it
+/// verifies the same program (with the engagement measurement, which only adds findings) and
+/// asserts the pass.
 fn injected_faults(e: &Entry) {
     let mut checked = 0;
     let c = case(e);
@@ -2887,8 +2933,6 @@ fn injected_faults(e: &Entry) {
                 Vec3::new(0.0, 0.0, c.safe_z)
             };
             let pos = positions(&good, start);
-            let base = verify_with(&c, k, &good);
-            assert!(base.pass, "{} file {k}: {:?}", c.name, blocks(&base));
             let lines: Vec<&str> = good.lines().collect();
             let mut expect = |what: &str, text: String, codes: &[&str], line: usize| {
                 let rep = verify_with(&c, k, &text);
@@ -3000,7 +3044,8 @@ fn last_lowest_g1(text: &str, pos: &[(Vec3, Vec3)], part: &pathcraft_geom::Aabb3
 
 /// M1.14: faults injected into the 2D corpus programs are `block` findings at their line,
 /// judged against the part derived from the drawing: (a) the deepest feed pushed 0.5 mm into
-/// the floor, (b) the same move as a rapid, (c) a missing G21, (d) F above max_cut.
+/// the floor, (b) the same move as a rapid, (c) a missing G21, (d) F above max_cut. The
+/// unmodified program passes in [`goldens_match`].
 fn injected_faults_2d(e: &Entry) {
     let c = case(e);
     let mut checked = 0;
@@ -3012,8 +3057,6 @@ fn injected_faults_2d(e: &Entry) {
             Vec3::new(0.0, 0.0, c.safe_z)
         };
         let pos = positions(&good, start);
-        let base = verify_with(&c, k, &good);
-        assert!(base.pass, "{} file {k}: {:?}", c.name, blocks(&base));
         let lines: Vec<&str> = good.lines().collect();
         let mut expect = |what: &str, text: String, codes: &[&str], line: usize| {
             let rep = verify_with(&c, k, &text);
@@ -3384,7 +3427,9 @@ per_entry_m4! {
 /// On `17-hemisphere-r25` the program is the Z-level roughing of the part
 /// (`corpus_3d_tests::hemisphere_rough_job`), not its corpus job: the oracle takes about 40 s
 /// for each of the six verifications of the finishing program (40 000 moves of a ball against
-/// 36 000 triangles), and about 4 s for each of the roughing program.
+/// 36 000 triangles), and about 4 s for each of the roughing program. That the unmodified
+/// program passes is [`goldens_match`]'s for a corpus job; the roughing program, which no golden
+/// verifies, is verified here.
 fn injected_faults_3d(e: &Entry) {
     let c = if e.name == "17-hemisphere-r25" {
         case_of(
@@ -3413,8 +3458,11 @@ fn injected_faults_3d(e: &Entry) {
             Vec3::new(0.0, 0.0, c.safe_z)
         };
         let pos = positions(&good, start);
-        let base = verify_with(&c, k, &good);
-        assert!(base.pass, "{} file {k}: {:?}", c.name, blocks(&base));
+        // The hemisphere's roughing program is not its corpus job, so no golden verifies it.
+        if e.name == "17-hemisphere-r25" {
+            let base = verify_with(&c, k, &good);
+            assert!(base.pass, "{} file {k}: {:?}", c.name, blocks(&base));
+        }
         let lines: Vec<&str> = good.lines().collect();
         let mut expect = |what: &str, text: String, codes: &[&str], line: usize| {
             let rep = verify_with(&c, k, &text);
@@ -3988,11 +4036,10 @@ fn c34_pcb_model_keeps_the_copper() {
 
 #[test]
 fn c22_engrave_plate_faults_are_gouges() {
+    // The unmodified program passes without a finding: `tests/golden/29-engrave-plate`, which
+    // goldens_match compares.
     let c = case(&ENTRIES_ENGRAVE[0]);
     let text = |k: usize| String::from_utf8(c.files[k].text.clone()).unwrap();
-    let good = pathcraft_oracle::verify_sequence(&c.files, &c.input);
-    assert!(good.pass, "{:?}", blocks(&good));
-    assert_eq!(good.count(oc::GOUGE), 0);
     let gouged = |what: &str, r: &Report| {
         assert!(!r.pass, "{what} passes");
         assert!(r.count(oc::GOUGE) > 0, "{what}: {:?}", blocks(r));
@@ -4042,13 +4089,12 @@ fn c22_engrave_plate_faults_are_gouges() {
 /// blocking gouge: a V-bit line 0.05 mm too deep, and one 0.05 mm across the barrel from its
 /// curve (the long side at y = 3 lies on a 24° slope). Each is one move of 3 mm along that side,
 /// since the oracle's exact check of a gouging cone takes seconds a move; the same move on its
-/// curve at its depth passes, and so does the whole program.
+/// curve at its depth passes (the whole program passes in [`goldens_match`]).
 #[test]
 fn c23_engrave_barrel_faults_are_gouges() {
+    // The unmodified program passes without a finding: `tests/golden/33-engrave-barrel`, which
+    // goldens_match compares.
     let c = case(&ENTRIES_PROJECTED[0]);
-    let good = pathcraft_oracle::verify_sequence(&c.files, &c.input);
-    assert!(good.pass, "{:?}", blocks(&good));
-    assert_eq!(good.count(oc::GOUGE), 0);
     let bit = String::from_utf8(c.files[1].text.clone()).unwrap();
     assert!(
         bit.contains("(Tool T2: 60 degree V-bit, 3.175 mm)"),
@@ -4165,13 +4211,13 @@ fn first_stroke(program: &str) -> String {
 /// layout, not the model's arithmetic) cuts where the model has no groove, a gouge, as does a
 /// line cut too deep; each judged on the start of its program's first stroke, the bar of the
 /// first `T` (so each fault moves that start outward: left, up, or the line longer). The same
-/// cut of the job as it is passes, and so does its whole program.
+/// cut of the job as it is passes (its whole program passes in [`goldens_match`]).
 #[test]
 fn c36_engrave_text_faults_are_gouges() {
     use crate::corpus_3d_tests::job_value;
+    // The unmodified program passes: `tests/golden/36-engrave-text`, which goldens_match
+    // compares.
     let good = case(&ENTRIES_TEXT[0]);
-    let whole = pathcraft_oracle::verify_sequence(&good.files, &good.input);
-    assert!(whole.pass, "{:?}", blocks(&whole));
     let program = |c: &Case| String::from_utf8(c.files[0].text.clone()).unwrap();
     let on_text = verify_with(&good, 0, &first_stroke(&program(&good)));
     assert_eq!(on_text.count(oc::GOUGE), 0, "{:?}", blocks(&on_text));

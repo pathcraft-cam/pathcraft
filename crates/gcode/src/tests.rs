@@ -1050,6 +1050,20 @@ fn axis_set_names_the_first_motion_that_sets_each_axis() {
     assert!(p.axis_set[0].is_some() && p.axis_set[1].is_some() && p.axis_set[2].is_none());
 }
 
+/// `Program::rotary_set`: the first motion that sets each rotary axis to a programmed angle
+/// (M6.6, D66); incremental words set nothing.
+#[test]
+fn rotary_set_names_the_first_motion_that_sets_each_rotary_axis() {
+    let mut m = machine();
+    m.start.a = Some(0.0);
+    let text = "G21 G17 G90\nG0 Z5\nG91\nG0 A10\nG90\nG0 X1\nG0 A0\nM30\n";
+    let p = run_with(text, &Profile::rs274ngc(), &m).unwrap();
+    let k = p.rotary_set[0].unwrap();
+    assert_eq!(p.events[k].line, 7);
+    assert_eq!((p.rotary_set[1], p.rotary_set[2]), (None, None));
+    assert_eq!(ok("G21 G17 G90\nG0 Z5\nM30\n").rotary_set, [None; 3]);
+}
+
 /// Laser mode (M5.11): S is the beam's power, M4 dynamic power, M5 off; the events stay
 /// `Spindle` events with `rpm` holding S. M3 (constant power) warns.
 #[test]
