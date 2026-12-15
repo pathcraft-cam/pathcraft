@@ -244,6 +244,27 @@ fn a_shank_that_touches_the_slot_walls_is_not_contact() {
         .shank
         .expect("shank contact");
     assert!((s[2] - 1.0).abs() < 1e-6, "{s:?}");
+    // Near the touch rule's limit (review of #601, R1): a flute that puts the shank 0.01 mm
+    // below the first pass's floor (y = 4.5; the second pass's tip at 1.0, 3.49 mm of flute)
+    // meets 0.01 mm of material, which is contact.
+    let mut t = model(bar, 3.0);
+    let nearly = flat(3.0, 3.49);
+    t.cut(
+        &nearly,
+        &seg(v(-5.0, 4.5, 0.0), v(45.0, 4.5, 0.0), UnitVec3::Y),
+        0.0,
+    )
+    .expect("a cut");
+    let s = t
+        .cut(
+            &nearly,
+            &seg(v(-5.0, 1.0, 0.0), v(45.0, 1.0, 0.0), UnitVec3::Y),
+            0.0,
+        )
+        .expect("a cut")
+        .shank
+        .expect("shank contact 0.01 mm deep");
+    assert!((s[2] - 0.01).abs() < 1e-5, "{s:?}");
 }
 
 /// The same two passes with the slot slanted, its floor rising from z = −3.7 to 3.7 along the

@@ -91,6 +91,15 @@ fn touch(m0: f32, m1: f32, l: f64, h: f64) -> f64 {
     m * f64::from(f32::EPSILON) + CHORD_END_MM
 }
 
+/// The overlap `(p, q)` of a ray's material `[m0, m1]` with the shank's chord `[l, h]`, or
+/// `None` when they only touch: the material's ends are f32 and the chord's are searched, so
+/// an overlap no longer than [`touch`] is within their rounding and the search's accuracy
+/// (review of #601, N1). Anything longer is contact.
+fn shank_overlap(m0: f32, m1: f32, l: f64, h: f64) -> Option<(f64, f64)> {
+    let (p, q) = (f64::from(m0).max(l), f64::from(m1).min(h));
+    (q - p > touch(m0, m1, l, h)).then_some((p, q))
+}
+
 impl Rays {
     fn new(n: usize) -> Rays {
         Rays {
@@ -775,13 +784,9 @@ impl TriDexel {
             }
             if let Some((l, h)) = tilted::chord(&shank, u, sa, sb, &ray, T_ACCURACY_MM) {
                 for &[m0, m1] in &buf {
-                    let (p, q) = (f64::from(m0).max(l), f64::from(m1).min(h));
-                    // A ray that only touches the shank's chord meets nothing: the material's
-                    // ends are f32 and the chord's are searched, so an overlap within their
-                    // rounding and the search's accuracy is a touch (review of #601, N1).
-                    if q - p <= touch(m0, m1, l, h) {
+                    let Some((p, q)) = shank_overlap(m0, m1, l, h) else {
                         continue;
-                    }
+                    };
                     // The higher end along u of the overlap.
                     let top = ray.at(p).dot(u).max(ray.at(q).dot(u));
                     if top - shank_low > shank_excess {
@@ -1329,6 +1334,23 @@ fn bisect(out: f64, inn: f64, len: f64, inside: &dyn Fn(f64) -> bool) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The touch rule's limit (review of #601, R1): an overlap of the shank's chord with
+    /// material just past `touch` (by 1e-6 mm) is contact; one just inside it is a touch. With
+    /// ends up to 12 mm the limit is 12 · 2⁻²³ + 2e-6 ≈ 3.4e-6 mm.
+    #[test]
+    fn an_overlap_just_past_the_touch_limit_is_contact() {
+        let (m0, m1) = (-10.0f32, 10.0f32);
+        let lim = touch(m0, m1, 9.0, 12.0);
+        assert!(lim > 3.0e-6 && lim < 3.5e-6, "{lim}");
+        let l = 10.0 - lim - 1e-6;
+        let (p, q) = shank_overlap(m0, m1, l, 12.0).expect("contact past the limit");
+        assert!((q - p - (lim + 1e-6)).abs() < 1e-9, "{p} {q}");
+        // Just inside the limit (at it exactly, the subtraction's rounding decides).
+        assert_eq!(shank_overlap(m0, m1, 10.0 - (lim - 1e-7), 12.0), None);
+        assert_eq!(shank_overlap(m0, m1, 10.0 - 0.5 * lim, 12.0), None);
+        assert_eq!(shank_overlap(m0, m1, 10.0, 12.0), None);
+    }
 
     /// `hull_contains` (review of #601, N6): a square across +Z holds its centre and a point
     /// near an edge inside, not points outside or beyond a corner; a hull without area across
