@@ -3510,8 +3510,10 @@ impl<'a> Run<'a> {
         if boxes.is_empty() {
             return;
         }
-        let Some(rot) = &mut self.rotary else { return };
-        let t = match rot.turned.get(u) {
+        let Some(ch) = self.rotary.as_mut().and_then(|r| r.checks.as_mut()) else {
+            return;
+        };
+        let t = match ch.turned.get(u) {
             Ok(t) => t,
             Err(m) => {
                 out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
