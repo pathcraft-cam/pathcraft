@@ -240,3 +240,40 @@ fn unusable_holder_data_is_refused() {
     assert!(r.count(code::INVALID_INPUT) >= 1, "{:?}", blocks(&r));
     assert!(!r.pass);
 }
+
+/// A diagonal rapid beside the plate with a narrowing stack (radius 20 at the stickout, 5 at
+/// 12 mm above it; review of #605, B2): between the rapid's ends the wide section passes the
+/// height of a post beside the path, which no edge of the box carries it to. Reported on the
+/// rapid, at least as deep as the feed along the same line finds it (3.33 mm).
+#[test]
+fn a_diagonal_rapid_meets_a_post_beside_its_path() {
+    let depth = |mv: &str| {
+        let body = vec!["G0 X60 Y-40".to_owned(), "G0 Z30".to_owned(), mv.to_owned()];
+        let mut inp = plate(holder_tool(10.0, 40.0, 10.0));
+        inp.fixtures.push(KeepOut {
+            name: "post".into(),
+            min: v(98.0, -29.5, 50.0),
+            max: v(102.0, -28.0, 53.0),
+            frame: FixtureFrame::Workpiece,
+        });
+        let (l, r) = run(&body, &inp);
+        let line = line_of(&l, mv);
+        let hits: Vec<_> = r
+            .with_code(code::FIXTURE_CONTACT)
+            .filter(|f| f.line == line && f.detail.as_deref() == Some("holder[0]"))
+            .collect();
+        assert!(!hits.is_empty(), "{mv}: {:?}", blocks(&r));
+        // Nothing else meets the post.
+        assert_eq!(
+            r.with_code(code::FIXTURE_CONTACT).count(),
+            hits.len(),
+            "{mv}: {:?}",
+            blocks(&r)
+        );
+        hits.iter().filter_map(|f| f.value).fold(0.0, f64::max)
+    };
+    let feed = depth("G1 X140 Z45 F1000");
+    let rapid = depth("G0 X140 Z45");
+    assert!((feed - 3.33).abs() < 0.01, "{feed}");
+    assert!(rapid >= feed - 1e-6, "{rapid} < {feed}");
+}

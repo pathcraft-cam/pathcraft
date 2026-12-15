@@ -476,11 +476,14 @@ pub trait HeightField: StockModel {
      piece along its move exactly (a piece swept along a line is convex, so the depth along a
      material interval is a concave maximum). A rapid takes each holder piece as the cylinder
      of its larger radius over the box its axes span against the stock (it can only over-report,
-     by the piece's taper) and exactly along the box's twelve edges against the part and the
-     fixtures. The last section is continued upward (`above holder[i]`), so along the box's
-     lowest edges the holder stands at every height above them: a fixture beside the box is met
-     at the edge nearest it, and one inside the box's footprint is met by the cutter's column
-     first. Every contact blocks. Severity and thresholds are the owner's decisions in M6.9
+     by the piece's taper) and exactly over the whole box against the part and the fixtures:
+     the piece swept over the box is the Minkowski sum of two convex sets, whose support is the
+     sum of theirs, so its depth into a triangle is again a bisection on the shrunk piece. The
+     box's edges alone do not suffice: on a stack that narrows upward or has a gap between
+     sections, a tip inside the box brings a wide section to heights no edge carries it to.
+     Against the stock, the pieces see material only at the tri-dexel's rays, so the cell
+     (`resolution.cell`) bounds how far a graze between rays can go unseen, next to
+     `height_noise_mm`, as for the rapid's cutter. Every contact blocks. Severity and thresholds are the owner's decisions in M6.9
      (`height_noise_mm` and `gouge_mm` are existing values in new uses). **Scope of
      the clearance cylinder:** for one part-side rotary joint with the tool along machine Z,
      every point of a holder piece lies further along the tool axis than the tip, so its
@@ -509,7 +512,7 @@ pub trait HeightField: StockModel {
      exactly, is `fixture_contact`. The shank keeps the check above, so no piece is judged
      twice. A rapid takes each holder piece as the cylinder of its larger radius over the
      dog-leg box against the stock (over-reporting only, by the piece's taper) and exactly
-     along the box's edges against the part and the fixtures. The heightmap only goes down,
+     over the whole box against the part and the fixtures, as on a rotary setup. The heightmap only goes down,
      so a move whose lowest holder piece stays `height_noise_mm` above the stock's top reads
      no column.
    * Fixtures (`KeepOut`) are boxes, checked exactly, without the grid (a grid would have the
