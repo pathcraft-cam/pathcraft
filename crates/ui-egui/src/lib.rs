@@ -589,6 +589,9 @@ impl Shell {
         self.reload_libraries();
         // The jobs a PathCraft that did not close left written aside (M2i.10).
         self.load_autosave();
+        // The last job, when the preferences ask for it (M2i.12), once the recovery offers
+        // are answered ([`Shell::open_last_job`]).
+        self.prefs.open_last_pending = self.prefs().open_last;
     }
 
     /// Draws the whole window into `ui` (the root `Ui` of the frame).
@@ -602,6 +605,9 @@ impl Shell {
         self.publish_busy(ui.ctx());
         // The tooltip delay and the hints the preferences ask for (M2c.4).
         self.apply_prefs(ui.ctx());
+        // The last job at start (M2i.12), after any recovery offer and before the files named
+        // on the command line, which go first.
+        self.open_last_job();
         // Files dropped onto the window (M2b.5), before anything shows the job.
         self.drop_files(ui.ctx());
         // The window's close button and the keyboard (M2b.14), before anything is drawn.
