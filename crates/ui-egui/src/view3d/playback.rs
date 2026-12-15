@@ -223,9 +223,11 @@ pub struct StockField {
     pub top: f64,
     /// Row-major (`j * nx + i`), each finite.
     pub heights: Vec<f32>,
-    /// The thread region's stock (D92), drawn in place of the grid over its cells
-    /// ([`tridexel`]); `None` without one.
+    /// The thread region's stock (D92) at `at` ([`tridexel`]); `None` without one.
     pub region: Option<Arc<RegionColumns>>,
+    /// The region whose mesh is drawn: the grid leaves out the squares over its cells, and
+    /// only its (a region without a mesh, being built or past the cap, shows the grid there).
+    pub drawn: Option<Arc<RegionColumns>>,
 }
 
 /// The thread region of a `region` value at `path` (`sim.stock`'s and `sim.advance`'s): its
@@ -417,6 +419,7 @@ impl StockField {
             top,
             heights,
             region,
+            drawn: None,
         })
     }
 
@@ -1287,7 +1290,7 @@ pub fn update_field_mesh(
             let c = a + s.nx as u32;
             let d = c + 1;
             // The thread region's mesh stands in for the grid over its cells.
-            let covered = s.region.as_deref().is_some_and(|r| {
+            let covered = s.drawn.as_deref().is_some_and(|r| {
                 let x = s.origin[0] + (i as f64 + 0.5) * s.cell;
                 let y = s.origin[1] + (j as f64 + 0.5) * s.cell;
                 tridexel::covers(r, x, y)
@@ -1450,11 +1453,15 @@ pub struct Playback {
     pub field_edits: Vec<(u64, Range<usize>)>,
     /// Cells written into `stock` since the mesh was last brought up to date.
     pending: Option<CellBox>,
-    /// The thread region's mesh ([`tridexel`]) and its version; `region_stale` when the
-    /// region shown changed since it was made.
+    /// The thread region's mesh ([`tridexel`]) and its version ([`tridexel::next_version`]);
+    /// `region_stale` when the region shown changed since its mesh was asked for; the mesh
+    /// being built; why there is no mesh (for the bar); the most triangles of a mesh.
     pub region: Option<Arc<RegionDraw>>,
     pub region_version: u64,
     region_stale: bool,
+    region_job: Option<Arc<std::sync::Mutex<tridexel::RegionJob>>>,
+    pub region_note: Option<String>,
+    pub region_cap: usize,
     /// The scene origin the buffers are relative to.
     pub origin: [f64; 3],
     /// The scene's stock box (where a cell without material was cut through).
@@ -1558,14 +1565,8 @@ impl Playback {
             Ok(c) => {
                 let ran = c.at.abs_diff(self.stock.at);
                 let before = self.stock.region.clone();
-                let mut changed = self.stock.apply(&c);
+                let changed = self.stock.apply(&c);
                 if !same_region(&before, &self.stock.region) {
-                    // The squares the old region hid and the new one hides are drawn anew.
-                    for r in [&before, &self.stock.region].into_iter().flatten() {
-                        if let Some(b) = self.stock.cells_around(r) {
-                            changed = Some(changed.map_or(b, |c| c.union(b)));
-                        }
-                    }
                     self.region_stale = true;
                 }
                 if let Some(r) = changed {
@@ -1588,17 +1589,7 @@ impl Playback {
     /// Brings the mesh up to the stock shown: rewrites the rows the cells written since touch,
     /// a new version for the GPU.
     pub fn flush_stock(&mut self) {
-        if std::mem::take(&mut self.region_stale) {
-            self.region = self.stock.region.as_deref().map(|r| {
-                Arc::new(tridexel::region_draw(
-                    r,
-                    self.origin,
-                    self.stock.bottom,
-                    self.stock.top,
-                ))
-            });
-            self.region_version = self.region_version.wrapping_add(1);
-        }
+        self.poll_region(false);
         let Some(r) = self.pending.take() else {
             return;
         };
@@ -1616,6 +1607,91 @@ impl Playback {
                     "the stock at step {} does not draw: {e}",
                     self.stock.at
                 ));
+            }
+        }
+    }
+
+    /// Waits for the thread region's mesh being built, and brings the mesh up to the stock
+    /// shown (tests, and a front end that must have it).
+    pub fn finish_region(&mut self) {
+        self.poll_region(true);
+        if self.region_job.is_some() || self.region_stale {
+            self.poll_region(true);
+        }
+        self.flush_stock();
+    }
+
+    /// Takes a finished mesh, and starts one for the region shown when it changed (module
+    /// docs of [`tridexel`]): the old mesh goes first, the grid shows over the region until
+    /// the new one comes; one is built at a time, the latest region wins.
+    fn poll_region(&mut self, block: bool) {
+        if let Some(job) = self.region_job.clone() {
+            let done = match job.lock() {
+                Ok(mut j) => match j.poll(block) {
+                    Some(r) => Some((Arc::clone(&j.region), r)),
+                    None => return,
+                },
+                Err(_) => None,
+            };
+            self.region_job = None;
+            match done {
+                Some((built, result))
+                    if self
+                        .stock
+                        .region
+                        .as_ref()
+                        .is_some_and(|r| Arc::ptr_eq(r, &built)) =>
+                {
+                    match result {
+                        Ok(d) if d.index_count > 0 => {
+                            self.region = Some(Arc::new(d));
+                            self.set_drawn(Some(built));
+                            self.region_note = None;
+                        }
+                        Ok(d) => {
+                            self.region_note = Some(d.note.unwrap_or_else(|| {
+                                "the thread region has no faces to draw".to_owned()
+                            }));
+                        }
+                        Err(e) => self.region_note = Some(e),
+                    }
+                    self.region_version = tridexel::next_version();
+                }
+                Some(_) => self.region_stale = true,
+                None => {
+                    self.region_note = Some("the thread region's mesh was lost".to_owned());
+                }
+            }
+        }
+        if self.region_job.is_some() || !std::mem::take(&mut self.region_stale) {
+            return;
+        }
+        // The old mesh goes first: the grid shows over its cells until the new one comes.
+        self.region = None;
+        self.set_drawn(None);
+        self.region_version = tridexel::next_version();
+        self.region_note = None;
+        if let Some(r) = self.stock.region.clone() {
+            match tridexel::RegionJob::start(
+                r,
+                self.origin,
+                self.stock.bottom,
+                self.stock.top,
+                self.region_cap,
+            ) {
+                Ok(j) => self.region_job = Some(Arc::new(std::sync::Mutex::new(j))),
+                Err(e) => self.region_note = Some(e),
+            }
+        }
+    }
+
+    /// Makes `d` the region the grid leaves out; the squares the old one and the new one cover
+    /// are drawn anew.
+    fn set_drawn(&mut self, d: Option<Arc<RegionColumns>>) {
+        let old = std::mem::replace(&mut self.stock.drawn, d);
+        for r in [old, self.stock.drawn.clone()].into_iter().flatten() {
+            if let Some(b) = self.stock.cells_around(&r) {
+                self.pending = Some(self.pending.map_or(b, |p| p.union(b)));
             }
         }
     }
@@ -1713,10 +1789,7 @@ impl View3d {
         let mut buffers = PlaybackBuffers::default();
         build_path(&data, origin, &mut buffers)?;
         let field = field_mesh(&stock, origin, stock_box)?;
-        let region = stock
-            .region
-            .as_deref()
-            .map(|r| Arc::new(tridexel::region_draw(r, origin, stock.bottom, stock.top)));
+        let region_stale = stock.region.is_some();
         self.generation = self.generation.wrapping_add(1);
         let player = Player::timed(Arc::clone(&data.step_times), data.total, stock.at);
         let timeline = Timeline::build(&data, self.timeline_source.as_deref());
@@ -1730,9 +1803,12 @@ impl View3d {
             field_version: 0,
             field_edits: Vec::new(),
             pending: None,
-            region,
-            region_version: self.generation,
-            region_stale: false,
+            region: None,
+            region_version: tridexel::next_version(),
+            region_stale,
+            region_job: None,
+            region_note: None,
+            region_cap: pathcraft_engine::sim_region::MAX_REGION_TRIANGLES,
             origin,
             stock_box,
             generation: self.generation,
@@ -2067,6 +2143,13 @@ impl View3d {
         });
         if let Some(e) = &p.error {
             ui.colored_label(ui.visuals().error_fg_color, e.clone());
+        }
+        // A thread region drawn as the grid: why (golden rule 2).
+        if let Some(n) = &p.region_note {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!("The thread region is shown as the grid: {n}"),
+            );
         }
         let used = ui.min_rect().height() + 2.0 * margin.y;
         if (used - p.bar_height).abs() > 0.5 {

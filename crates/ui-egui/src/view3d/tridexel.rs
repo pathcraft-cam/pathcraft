@@ -7,12 +7,23 @@
 //! a face is cut unless it is the stock's own top or bottom.
 //!
 //! The mesh has a quad per face of a column's material (runs of equal faces along a row are one
-//! quad), so a thread's region is large (about 2.7 M triangles for an M6 × 1 hole 10 mm deep);
-//! past `MAX_REGION_TRIANGLES` it is not drawn and [`RegionDraw::note`] says why.
+//! quad), so a thread's region is large (about 2.7 M triangles for an M6 × 1 hole 10 mm deep,
+//! about a second to build); past `MAX_REGION_TRIANGLES` it is not drawn and
+//! [`RegionDraw::note`] says why, in the playback bar. The grid leaves out only the cells of a
+//! region whose mesh is drawn, so a region without one shows the grid there, never a hole.
+//!
+//! A mesh is built on a worker thread ([`RegionJob`]), so playback through a thread does not
+//! stop the frame; while it is built the old one is gone and the grid shows over the region.
+//! Each mesh has its own version from one counter for the whole process ([`next_version`]),
+//! so the GPU never takes one playback's mesh for another's.
 
 use super::playback::STOCK_VERTEX_BYTES;
 use pathcraft_engine::sim_region::MAX_REGION_TRIANGLES;
 use pathcraft_engine::sim_region::RegionColumns;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 
 /// The region's mesh as the GPU draws it: stock vertices ([`STOCK_VERTEX_BYTES`] each:
 /// position relative to the scene origin, normal, cut flag) and `u32` indices.
@@ -92,6 +103,74 @@ pub fn region_draw_capped(
         indices,
         index_count,
         note: m.unsupported,
+    }
+}
+
+/// A new version for a region's mesh, unique in the process (module docs).
+pub fn next_version() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// A region's mesh being built on a worker thread (module docs).
+pub struct RegionJob {
+    /// The region it is built for.
+    pub region: Arc<RegionColumns>,
+    rx: mpsc::Receiver<RegionDraw>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for RegionJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegionJob")
+            .field("columns", &self.region.columns.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl RegionJob {
+    /// Starts building the mesh of `region` ([`region_draw_capped`]).
+    pub fn start(
+        region: Arc<RegionColumns>,
+        origin: [f64; 3],
+        bottom: f64,
+        top: f64,
+        max_triangles: usize,
+    ) -> Result<RegionJob, String> {
+        let (tx, rx) = mpsc::channel();
+        let r = Arc::clone(&region);
+        let handle = std::thread::Builder::new()
+            .name("pathcraft thread region mesh".to_owned())
+            .spawn(move || {
+                // The receiver may be gone (the playback closed): nothing to tell.
+                let _ = tx.send(region_draw_capped(&r, origin, bottom, top, max_triangles));
+            })
+            .map_err(|e| format!("the thread region's mesh could not start: {e}"))?;
+        Ok(RegionJob {
+            region,
+            rx,
+            handle: Some(handle),
+        })
+    }
+
+    /// The mesh once it is built (`block`: waits for it); `None` while it is being built. A
+    /// worker that stopped without one is an error, never a hang.
+    pub fn poll(&mut self, block: bool) -> Option<Result<RegionDraw, String>> {
+        let got = if block {
+            self.rx.recv().ok()
+        } else {
+            match self.rx.try_recv() {
+                Ok(d) => Some(d),
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => None,
+            }
+        };
+        let joined = self.handle.take().map(std::thread::JoinHandle::join);
+        Some(match (got, joined) {
+            (Some(d), _) => Ok(d),
+            (None, Some(Err(_))) => Err("building the thread region's mesh failed".to_owned()),
+            (None, _) => Err("the thread region's mesh did not come".to_owned()),
+        })
     }
 }
 
