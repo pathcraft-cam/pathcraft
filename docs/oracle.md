@@ -385,7 +385,8 @@ pub trait HeightField: StockModel {
      error (no failing line, no `%` still open), and plus nothing otherwise. Entering a file
      reads it once; each call then costs the moves it runs. Memory is one stock model and the
      current file's events, plus, only inside a file whose reading fails after lines that cut,
-     the stock from before that file.
+     the stock from before that file, and, once a thread mill has cut and the region's stock is
+     asked for, the region's kept tiles (below).
    * **The thread region's stock** (M5.48, D92): `region_snapshots` and `StockPlayer::region`
      give the region's tri-dexel columns (§2c item 2) at a point, bit for bit those of a run of
      the sequence cut off there, with the snapshot rules above; outside the region the stock is
@@ -398,10 +399,19 @@ pub trait HeightField: StockModel {
      the region's tiles between points and steps them forward, so a pass costs about one
      replay of the region; a tile the region gains replays the moves before it. The X and Y
      rays are not part of a snapshot: they judge the region, and their span grows with it, so
-     a snapshot is the region's Z columns, not a full 3-D stock. A region the judgement could
-     not follow (its caps, an interval cap) gives a snapshot with no columns and the reason.
-     The columns of all snapshots of one call count against `MAX_SNAPSHOT_CELLS`, an interval
-     for a cell; past it the call is an error.
+     a snapshot is the region's Z columns, not a full 3-D stock. A region the log or the replay
+     cannot follow (its tile and cell caps, an interval cap) gives a snapshot with no columns and
+     the reason. A snapshot does not run the judgement's own bounds (the ray budget, the part's
+     cache, the neck and shank sweep), so a region whose judgement is `unsupported` for one of
+     them still gives its columns. **Memory:** the entries of a region's stock count against
+     `MAX_SNAPSHOT_CELLS`, a column one entry (its map node, about 48 bytes) and each of its
+     intervals one more (16 bytes), over all snapshots of one call; the kept tiles count
+     against it too, each tile's 4096 cells (48 bytes each: its heights, blame, start heights
+     and column slots) and its intervals. Both are checked before anything is allocated past
+     them (a tile at its bound before it is copied), and past either the call is an error,
+     never a shorter result; kept tiles past theirs are dropped. At the cap a call's snapshots
+     hold at most about 3 GB (all columns) and the kept tiles about 3 GB, against 512 MB for the
+     heightmap's snapshots: a separate, smaller cap for the region is the owner's choice.
    * **The rotary stock** (M6.10, D68): on a rotary setup the judged stock is the tri-dexel
      (cylinder stock and any fixed tool axis included), and `tri_dexel_snapshots` and
      `StockPlayer::tri_dexel` give it at a point, bit for bit the `TriDexel` of a run of the
@@ -415,7 +425,7 @@ pub trait HeightField: StockModel {
      tests compare with the last snapshot). `take_changed_tri_dexel` gives a box in the
      workpiece frame that every changed ray passes through: the cutting part of the tool
      over the moves run. Snapshots × (rays + further intervals) count against
-     `MAX_SNAPSHOT_CELLS`.
+     `MAX_SNAPSHOT_CELLS`, each snapshot before it is copied.
    * **Cancellation** (issue #213): `verify_sequence_cancellable`, `stock_snapshots_cancellable`,
      `region_snapshots`, `tri_dexel_snapshots`, `StockPlayer::advance_to_cancellable` and
      `StockPlayer::region` take the command's `geom::Cancel` token. They check it between moves, between the pieces of a long move, every few thousand cells or

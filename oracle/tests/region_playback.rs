@@ -341,17 +341,28 @@ fn the_region_grows_with_a_second_thread_and_a_file_that_stops_reading_puts_it_b
     );
 }
 
+/// Every column that changes between two lines lies in the rectangle the player reports, also
+/// where a file stops reading and the stock goes back (review of #599, B2: the second of two
+/// thread files fails, and its columns go back).
 #[test]
 fn the_changed_rectangle_holds_every_changed_column() {
-    let inp = setup();
-    let files = [
+    changed_rectangles(&[
         file("bore", &bore(&[A]), 1),
         file("thread", &thread(A.0, A.1, false), 2),
-    ];
+    ]);
+    changed_rectangles(&[
+        file("bore", &bore(&[A, B]), 1),
+        file("thread a", &thread(A.0, A.1, false), 2),
+        file("thread b", &thread(B.0, B.1, true), 2),
+    ]);
+}
+
+fn changed_rectangles(files: &[ProgramFile]) {
+    let inp = setup();
     let never = Cancel::never();
-    let mut p = StockPlayer::new(&files, &inp);
+    let mut p = StockPlayer::new(files, &inp);
     let mut prev: Option<RegionStock> = None;
-    for a in every_line(&files) {
+    for a in every_line(files) {
         p.advance_to(a).unwrap();
         let now = p.region(&never).unwrap();
         let rect = p.take_changed_region();
@@ -413,6 +424,45 @@ fn a_cancelled_region_call_is_an_error_and_keeps_the_player_usable() {
     let want = region_snapshots(&files, &inp, &[end], &Cancel::never()).unwrap();
     let got = p.region(&Cancel::never()).unwrap();
     assert!(bits(got.as_ref()) == bits(want.first().and_then(|r| r.as_ref())));
+}
+
+/// A cancelled region call drops the tiles it stepped (review of #599, B1): the call stops
+/// inside the first thread-mill move, here a plunge into solid plate, so the tiles are no
+/// replay prefix. The next uncancelled call gives the region's stock bit for bit, the plunge's
+/// cut included.
+#[test]
+fn a_cancelled_region_call_inside_a_cutting_move_leaves_no_trace() {
+    let inp = setup();
+    let lines = program(&[
+        "G0 X10 Y15".to_string(),
+        "G0 Z1".to_string(),
+        "G1 Z-1 F300".to_string(),
+        "G1 X12 F300".to_string(),
+        "G0 Z5".to_string(),
+    ]);
+    let files = [file("plunge", &lines, 2)];
+    let end = SnapshotAt {
+        file: 0,
+        line: usize::MAX,
+    };
+    let mut p = StockPlayer::new(&files, &inp);
+    p.advance_to(end).unwrap();
+    let set = Cancel::new();
+    set.set();
+    assert_eq!(p.region(&set).unwrap_err().code, code::CANCELLED);
+    let want = region_snapshots(&files, &inp, &[end], &Cancel::never()).unwrap();
+    let want = want.first().and_then(|r| r.as_ref());
+    assert!(
+        want.is_some_and(|r| r.columns().count() > 0),
+        "the plunge cuts"
+    );
+    let got = p.region(&Cancel::never()).unwrap();
+    assert!(bits(got.as_ref()) == bits(want));
+    // Its changed rectangle covers every column it shows.
+    let rect = p.take_changed_region().expect("a rectangle");
+    for (k, _) in got.iter().flat_map(|r| r.columns()) {
+        assert!((rect.i0..rect.i1).contains(&k.0) && (rect.j0..rect.j1).contains(&k.1));
+    }
 }
 
 #[test]

@@ -25,7 +25,8 @@
 //!   the stock, so both hold the same columns.
 //! * **Snapshots** (M5.48, oracle.md §2 step 3): [`RegionLog::stock`] gives the region's
 //!   columns after the moves logged so far, from tiles it keeps and steps forward; it is bit
-//!   for bit [`RegionLog::stock_replayed`], the replay of every tile from the start.
+//!   for bit the replay of every tile from the start, as the judgement replays them. The
+//!   stock and the kept tiles are held to a budget (`RegionBudget`).
 //! * **The judgement, per column.** The part's material along the column comes from
 //!   [`crate::dexel::thread_material`] inside a thread's ring and Z range, and from
 //!   [`crate::solid::Bvh::column_material`] elsewhere.
@@ -151,6 +152,9 @@ pub struct RegionLog {
     drift: f64,
     /// The tiles [`RegionLog::stock`] keeps between calls.
     cache: Option<Box<RegionCache>>,
+    /// The entries the tiles kept between calls of [`RegionLog::stock`] may hold
+    /// ([`RegionBudget`]): [`crate::MAX_SNAPSHOT_CELLS`].
+    keep_cap: u64,
 }
 
 /// What the region's judgement found, keyed by blame tag where a move is to blame.
@@ -205,6 +209,7 @@ impl RegionLog {
             overflow,
             drift: 0.0,
             cache: None,
+            keep_cap: crate::verify::MAX_SNAPSHOT_CELLS,
         }
     }
 
@@ -798,6 +803,15 @@ impl TileStock {
         })
     }
 
+    /// The intervals of the columns reached so far.
+    fn intervals(&self) -> u64 {
+        self.cols
+            .iter()
+            .flatten()
+            .map(|c| c.len() as u64)
+            .fold(0u64, u64::saturating_add)
+    }
+
     /// Applies the log's next entry; `Ok(Ok(true))` when it reached the tile (its heightmap
     /// or a column may have changed). A column first reached by a thread-mill move starts as
     /// the stock from its bottom to its height before any move, as every column of the region
@@ -1027,7 +1041,7 @@ pub struct RegionRect {
 }
 
 impl RegionRect {
-    fn union(self, o: RegionRect) -> RegionRect {
+    pub(crate) fn union(self, o: RegionRect) -> RegionRect {
         RegionRect {
             i0: self.i0.min(o.i0),
             j0: self.j0.min(o.j0),
@@ -1094,29 +1108,86 @@ impl RegionStock {
         }
     }
 
-    /// The final columns of `tiles` (each a clone finished on its own).
+    /// The final columns of `tiles` (each a clone finished on its own), held to `budget`
+    /// entries (a column and each of its intervals one entry, [`RegionBudget`]). A tile is
+    /// counted at its bound before it is cloned and at its columns after, so nothing past the
+    /// budget is allocated.
     fn of_tiles<'t>(
         log: &RegionLog,
         stock_bottom: f64,
         tiles: impl Iterator<Item = &'t TileStock>,
-    ) -> RegionStock {
+        budget: &mut RegionBudget,
+    ) -> Result<RegionStock, String> {
         let mut columns = BTreeMap::new();
         for t in tiles {
+            // Finishing gives every region cell of the tile a column of at most one interval;
+            // a reached column keeps its intervals.
+            budget.check(t.intervals().saturating_add(3 * (TILE * TILE) as u64))?;
             let mut t = t.clone();
             // `Quiet` never fails a column.
             let _ = t.finish(log, stock_bottom, &mut Quiet);
+            let mut used = 0u64;
             for (k, c) in t.cols.into_iter().enumerate() {
                 if let Some(c) = c {
+                    used = used.saturating_add(1 + c.len() as u64);
                     let (i, j) = ((k % TILE) as i64, (k / TILE) as i64);
                     columns.insert((t.grid.i0 + i, t.grid.j0 + j), c);
                 }
             }
+            budget.spend(used);
         }
-        RegionStock {
+        Ok(RegionStock {
             cell: log.cell,
             columns,
             unsupported: None,
+        })
+    }
+}
+
+/// The entries a region's stock may hold (oracle.md §2 step 3, "The thread region's stock"):
+/// [`crate::MAX_SNAPSHOT_CELLS`] for one call, over all its snapshots. A column is one entry
+/// (its map node, about 48 bytes) and each of its intervals one more (16 bytes); the cache a
+/// playback keeps counts each tile's 4096 cells (48 bytes each) and its intervals.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RegionBudget {
+    pub(crate) left: u64,
+}
+
+impl RegionBudget {
+    pub(crate) fn new() -> RegionBudget {
+        RegionBudget {
+            left: crate::verify::MAX_SNAPSHOT_CELLS,
         }
+    }
+
+    /// An error when `n` more entries would pass the budget.
+    fn check(&self, n: u64) -> Result<(), String> {
+        if n > self.left {
+            return Err(format!(
+                "the thread region's stock would hold more than {} entries (columns and \
+                 their intervals)",
+                crate::verify::MAX_SNAPSHOT_CELLS
+            ));
+        }
+        Ok(())
+    }
+
+    fn spend(&mut self, n: u64) {
+        self.left = self.left.saturating_sub(n);
+    }
+}
+
+/// Why [`RegionLog::stock`] stopped without a stock.
+#[derive(Debug)]
+pub(crate) enum RegionStop {
+    Cancelled(pathcraft_geom::Cancelled),
+    /// The stock, or the tiles kept for it, would pass the [`RegionBudget`].
+    TooLarge(String),
+}
+
+impl From<pathcraft_geom::Cancelled> for RegionStop {
+    fn from(c: pathcraft_geom::Cancelled) -> RegionStop {
+        RegionStop::Cancelled(c)
     }
 }
 
@@ -1132,13 +1203,23 @@ struct RegionCache {
 impl RegionCache {
     /// Steps every tile of the region to the log's end; a tile the region gained replays the
     /// log from the start, as does a tile with a skipped column the region now holds.
+    ///
+    /// The kept tiles are held to the [`RegionBudget`]: each tile's cells and every interval
+    /// of its columns count, checked before a tile is made and after it is stepped.
     fn sync(
         &mut self,
         log: &RegionLog,
         stock: &StockShape,
         stock_bottom: f64,
         cancel: &pathcraft_geom::Cancel,
-    ) -> Result<Result<(), String>, pathcraft_geom::Cancelled> {
+    ) -> Result<Result<(), String>, RegionStop> {
+        let slots = (TILE * TILE) as u64;
+        let mut cost: u64 = self
+            .tiles
+            .values()
+            .map(|t| t.intervals().saturating_add(slots))
+            .fold(0u64, u64::saturating_add);
+        let budget = RegionBudget { left: log.keep_cap };
         for &key in &log.region {
             let stale = self.tiles.get(&key).is_none_or(|t| {
                 t.applied > log.entries.len()
@@ -1147,6 +1228,15 @@ impl RegionCache {
                         .any(|&k| log.contains(t.grid.cx(k % TILE), t.grid.cy(k / TILE)))
             });
             if stale {
+                match self.tiles.get(&key) {
+                    Some(old) => cost = cost.saturating_sub(old.intervals()),
+                    None => {
+                        budget
+                            .check(cost.saturating_add(slots))
+                            .map_err(RegionStop::TooLarge)?;
+                        cost = cost.saturating_add(slots);
+                    }
+                }
                 let t = match TileStock::new(log, stock, key) {
                     Ok(t) => t,
                     Err(m) => return Ok(Err(m)),
@@ -1161,12 +1251,15 @@ impl RegionCache {
                 continue;
             };
             let mut touched = false;
+            let before = t.intervals();
             while t.applied < log.entries.len() {
                 match t.step(log, stock_bottom, &mut Quiet, cancel)? {
                     Ok(hit) => touched |= hit,
                     Err(m) => return Ok(Err(m)),
                 }
             }
+            cost = cost.saturating_sub(before).saturating_add(t.intervals());
+            budget.check(cost).map_err(RegionStop::TooLarge)?;
             if touched {
                 let r = RegionRect::of_tile(&t.grid);
                 self.changed = Some(self.changed.map_or(r, |c| c.union(r)));
@@ -1177,38 +1270,18 @@ impl RegionCache {
 }
 
 impl RegionLog {
-    /// The region's stock after the moves logged so far, by a replay of every tile from the
-    /// start (as the judgement replays them). `None` when no thread mill has cut.
-    pub fn stock_replayed(
-        &self,
-        stock: &StockShape,
-        cancel: &pathcraft_geom::Cancel,
-    ) -> Result<Option<RegionStock>, pathcraft_geom::Cancelled> {
-        if !self.active() {
-            return Ok(None);
-        }
-        if let Some(why) = &self.overflow {
-            return Ok(Some(RegionStock::failed(self.cell, why.clone())));
-        }
-        let bottom = stock_bottom(stock);
-        let mut tiles = Vec::new();
-        for &key in &self.region {
-            cancel.check()?;
-            match self.replay_tile(stock, key, bottom, &mut Quiet, cancel)? {
-                Ok(t) => tiles.push(t),
-                Err(m) => return Ok(Some(RegionStock::failed(self.cell, m))),
-            }
-        }
-        Ok(Some(RegionStock::of_tiles(self, bottom, tiles.iter())))
-    }
-
-    /// [`RegionLog::stock_replayed`], bit for bit, from the tiles kept since the last call,
-    /// stepped by the moves logged since (simulation playback and snapshots).
-    pub fn stock(
+    /// The region's stock after the moves logged so far (`None` when no thread mill has cut):
+    /// bit for bit a replay of every tile from the start, as the judgement replays them, from
+    /// the tiles kept since the last call, stepped by the moves logged since (simulation
+    /// playback and snapshots). The stock is held
+    /// to `budget` and the kept tiles to a [`RegionBudget`] of their own; past either it stops
+    /// with [`RegionStop::TooLarge`] and drops the tiles.
+    pub(crate) fn stock(
         &mut self,
         stock: &StockShape,
         cancel: &pathcraft_geom::Cancel,
-    ) -> Result<Option<RegionStock>, pathcraft_geom::Cancelled> {
+        budget: &mut RegionBudget,
+    ) -> Result<Option<RegionStock>, RegionStop> {
         if !self.active() {
             return Ok(None);
         }
@@ -1220,17 +1293,30 @@ impl RegionLog {
         let mut cache = self.cache.take().map(|b| *b).unwrap_or_default();
         let synced = cache.sync(self, stock, bottom, cancel);
         let out = match synced {
+            Err(RegionStop::TooLarge(m)) => {
+                self.cache = None;
+                return Err(RegionStop::TooLarge(m));
+            }
             Err(c) => {
-                // A cancelled sync keeps the tiles it stepped: each is still a replay prefix.
-                self.cache = Some(Box::new(cache));
+                // A cancelled sync may stop inside an entry (a mill move checks the token at
+                // every row) after counting it applied, so its tiles are no replay prefix: drop
+                // them. The next call replays every tile, and its changed rectangle covers them.
+                self.cache = None;
                 return Err(c);
             }
             Ok(Err(m)) => RegionStock::failed(self.cell, m),
-            Ok(Ok(())) => RegionStock::of_tiles(
+            Ok(Ok(())) => match RegionStock::of_tiles(
                 self,
                 bottom,
                 self.region.iter().filter_map(|k| cache.tiles.get(k)),
-            ),
+                budget,
+            ) {
+                Ok(r) => r,
+                Err(m) => {
+                    self.cache = Some(Box::new(cache));
+                    return Err(RegionStop::TooLarge(m));
+                }
+            },
         };
         self.cache = Some(Box::new(cache));
         Ok(Some(out))
@@ -1240,6 +1326,27 @@ impl RegionLog {
     /// may have changed since this was last called; then it forgets them.
     pub fn take_changed(&mut self) -> Option<RegionRect> {
         self.cache.as_mut().and_then(|c| c.changed.take())
+    }
+
+    /// The smallest rectangle holding every tile of the region; `None` when it has none.
+    pub(crate) fn rect(&self) -> Option<RegionRect> {
+        let n = TILE as i64;
+        self.region
+            .iter()
+            .map(|&(tx, ty)| RegionRect {
+                i0: tx.saturating_mul(n),
+                j0: ty.saturating_mul(n),
+                i1: tx.saturating_mul(n).saturating_add(n),
+                j1: ty.saturating_mul(n).saturating_add(n),
+            })
+            .reduce(RegionRect::union)
+    }
+
+    /// Adds `r` to the rectangle [`RegionLog::take_changed`] reports next (a playback that
+    /// puts back an earlier run reports the columns that went back).
+    pub(crate) fn mark_changed(&mut self, r: RegionRect) {
+        let c = self.cache.get_or_insert_with(Box::default);
+        c.changed = Some(c.changed.map_or(r, |c| c.union(r)));
     }
 }
 
@@ -2513,4 +2620,156 @@ mod tests {
         let _ = max_distance(0.0, 1.0, 0.5, 1.0, &budget, &|_| 0.0);
         assert!(budget.get() > 0);
     }
+
+    /// The region's stock and the tiles kept for it are held to their budgets (review of #599,
+    /// B3): a stock that would pass its budget, or tiles that would pass theirs, stop with
+    /// `TooLarge` before they are allocated, and the kept tiles are dropped. Within its budget
+    /// the stock spends one entry for each column and each interval.
+    #[test]
+    fn the_region_stock_and_its_kept_tiles_are_bounded() {
+        let mill = crate::thread::MillData {
+            d: 3.2,
+            form_angle: 60.0,
+            crest_flat: Some(0.125),
+            crest_r: None,
+            teeth: 1,
+            pitch: None,
+            neck_d: 2.0,
+            neck_len: 15.0,
+            shank_d: 4.0,
+        };
+        let shape = mill.shape().expect("a valid mill");
+        let make = || {
+            let mut log = RegionLog::new(0.02, u64::MAX, 256, BTreeMap::from([(2, shape.clone())]));
+            let h = Helix {
+                cx: 10.0,
+                cy: 10.0,
+                e: 1.45,
+                alpha0: -0.3,
+                sweep: 0.6,
+                z0: -2.0,
+                k: 0.0,
+            };
+            log.record_mill(2, MillPath::Helix(h, 0.0), 1, true, 90.0);
+            log
+        };
+        let stock = StockShape::Box {
+            min: Vec3::new(0.0, 0.0, -5.0),
+            max: Vec3::new(20.0, 20.0, 0.0),
+        };
+        let never = pathcraft_geom::Cancel::never();
+        let mut log = make();
+        let mut budget = RegionBudget::new();
+        let r = log.stock(&stock, &never, &mut budget);
+        let Ok(Some(r)) = r else {
+            panic!("a region stock: {r:?}");
+        };
+        let entries: u64 = r.columns().map(|(_, iv)| 1 + iv.len() as u64).sum();
+        assert!(entries > 0);
+        assert_eq!(budget.left, crate::verify::MAX_SNAPSHOT_CELLS - entries);
+        // A budget too small for one tile's bound: no stock, and the call says why.
+        let mut small = RegionBudget { left: 4096 };
+        assert!(matches!(
+            log.stock(&stock, &never, &mut small),
+            Err(RegionStop::TooLarge(_))
+        ));
+        assert_eq!(small.left, 4096);
+        // Kept tiles one cell short of a tile: none is made, and nothing is kept.
+        let mut log = make();
+        log.keep_cap = (TILE * TILE) as u64 - 1;
+        assert!(matches!(
+            log.stock(&stock, &never, &mut RegionBudget::new()),
+            Err(RegionStop::TooLarge(_))
+        ));
+        assert!(log.cache.is_none());
+    }
+
+    /// One small thread's judgement pinned field for field (review of #599, nit): a helix of the
+    /// thread mill reaching 0.05 mm into a slab from x = 13. `f64`'s `Debug` form gives back its
+    /// bits, so the string pins every value bit for bit, as the A/B run of the review showed
+    /// the snapshot work leaves the judgement.
+    #[test]
+    fn a_small_threads_judgement_is_pinned_field_for_field() {
+        let mill = crate::thread::MillData {
+            d: 3.2,
+            form_angle: 60.0,
+            crest_flat: Some(0.125),
+            crest_r: None,
+            teeth: 1,
+            pitch: None,
+            neck_d: 2.0,
+            neck_len: 15.0,
+            shank_d: 4.0,
+        };
+        let mut log = RegionLog::new(
+            0.05,
+            u64::MAX,
+            256,
+            BTreeMap::from([(2, mill.shape().expect("a valid mill"))]),
+        );
+        let h = Helix {
+            cx: 10.0,
+            cy: 10.0,
+            e: 1.45,
+            alpha0: -0.3,
+            sweep: 0.6,
+            z0: -2.0,
+            k: 0.0,
+        };
+        log.record_mill(2, MillPath::Helix(h, 0.0), 1, true, 90.0);
+        let stock = StockShape::Box {
+            min: Vec3::new(0.0, 0.0, -5.0),
+            max: Vec3::new(20.0, 20.0, 0.0),
+        };
+        let v = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        let verts = vec![
+            v(13.0, 0.0, -5.0),
+            v(20.0, 0.0, -5.0),
+            v(20.0, 20.0, -5.0),
+            v(13.0, 20.0, -5.0),
+            v(13.0, 0.0, 0.0),
+            v(20.0, 0.0, 0.0),
+            v(20.0, 20.0, 0.0),
+            v(13.0, 20.0, 0.0),
+        ];
+        let tris = vec![
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ];
+        let bvh = Bvh::new(&pathcraft_mesh::Mesh::new(verts, tris).expect("a valid mesh"));
+        let out = log
+            .judge(
+                &stock,
+                &bvh,
+                &[],
+                0.01,
+                0.01,
+                0.0,
+                0.0005,
+                &pathcraft_geom::Cancel::never(),
+            )
+            .expect("not cancelled");
+        assert_eq!(format!("{out:?}"), PINNED);
+    }
+
+    const PINNED: &str = concat!(
+        "RegionResult { cell: 0.05, columns: 14964, good_columns: 394, ",
+        "gouges: {1: (0.04989754999999896, [13.049897549999999, 9.975000000000001, ",
+        "-1.625])}, contacts: {1: (\"neck\", 2.0, [11.325000000000001, 8.575000000000001, ",
+        "-2.0])}, neck_gouges: {}, shank_gouges: {}, spindle_off: {}, ramps: {}, ",
+        "leftover: Some((6.425, [6.575, 9.625, -5.0])), ",
+        "leftover_area_mm2: 36.37500000000316, removed_mm3: 6.665139352048203, ",
+        "sweep_error_mm: 0.0, unsupported: None, exact_gouges: {}, exact_continued: {}, ",
+        "exact_evals: 0 }",
+    );
 }
