@@ -240,7 +240,7 @@ fn an_adaptive_operations_target_reaches_the_oracle() {
     assert!(planned.max_engagement_deg <= a.target_engagement_deg);
     let params = pathcraft_linking::LinkParams {
         op_pointer: c.op_pointer.clone(),
-        setup_pointer: c.setup_pointer.clone(),
+        clearance_pointer: format!("{}/clearance/plane/safe_z", c.setup_pointer),
         safe_z: c.safe_z,
         feeds: op.feeds,
         linking: op.linking.clone(),
