@@ -1804,6 +1804,8 @@ fn verify_input_part(
             } else {
                 tab_regions(loaded, setup, context, parts)?
             },
+            // M6.14 sets it for a rotary setup's part.
+            faces: None,
             // Set by `verify_input_for` from the job's face selections (M2h.12).
             target_triangles: None,
         },

@@ -106,6 +106,12 @@ fn run(body: &[&str], inp: &pathcraft_oracle::VerifyInput) -> (Report, Vec<Strin
     (verify(&text(&l), inp), l)
 }
 
+/// The report passes (kept as a helper: the tests read it as they did while the leftover and
+/// coverage judging on the rays was still refused).
+fn passes(r: &Report) -> bool {
+    r.pass
+}
+
 /// The one finding of `code` at the line `at` (there may be others elsewhere).
 fn found_at(r: &Report, code: &str, l: &[String], at: &str) -> pathcraft_oracle::Finding {
     let line = line_of(l, at);
@@ -128,7 +134,7 @@ fn one_at(r: &Report, code: &str, l: &[String], at: &str) -> pathcraft_oracle::F
 fn an_index_rotation_below_the_clearance_cylinder_is_blocked_at_its_line() {
     let inp = bar(None);
     let (ok, _) = run(&["G0 X20 Y0", "G0 Z20", "G0 A90", "G0 A0"], &inp);
-    assert!(ok.pass, "{:?}", blocks(&ok));
+    assert!(passes(&ok), "{:?}", blocks(&ok));
     let (low, l) = run(&["G0 X20 Y0", "G0 Z15", "G0 A90", "G0 A45"], &inp);
     assert!(!low.pass);
     // Both rotations are below the cylinder; each is found at its line, at its lower end.
@@ -140,7 +146,7 @@ fn an_index_rotation_below_the_clearance_cylinder_is_blocked_at_its_line() {
     }
     // Two whole turns (D66: A720 is two turns) at the cylinder's height.
     let (turns, _) = run(&["G0 X20 Y0", "G0 Z20", "G0 A720", "G0 A0"], &inp);
-    assert!(turns.pass, "{:?}", blocks(&turns));
+    assert!(passes(&turns), "{:?}", blocks(&turns));
 }
 
 /// A rapid that turns A and drops Z is judged at its lower end, since the axes may move in any
@@ -158,7 +164,7 @@ fn a_rotary_rapid_is_judged_at_its_lower_end() {
         );
     }
     let (ok, _) = run(&["G0 X20 Y0", "G0 Z25", "G0 Z20 A90", "G0 Z30 A0"], &inp);
-    assert!(ok.pass, "{:?}", blocks(&ok));
+    assert!(passes(&ok), "{:?}", blocks(&ok));
 }
 
 /// A rapid across the part inside the cylinder is blocked; one along the tool axis alone (an
@@ -170,9 +176,9 @@ fn a_rapid_across_the_part_inside_the_cylinder_is_blocked() {
     let f = one_at(&r, code::RAPID_CLEARANCE, &l, "G0 Y30");
     assert!(f.message.contains("across the part"), "{}", f.message);
     let (approach, _) = run(&["G0 X20 Y0", "G0 Z15"], &inp);
-    assert!(approach.pass, "{:?}", blocks(&approach));
+    assert!(passes(&approach), "{:?}", blocks(&approach));
     let (beside, _) = run(&["G0 X60 Y-30", "G0 Z15", "G0 Y30"], &inp);
-    assert!(beside.pass, "{:?}", blocks(&beside));
+    assert!(passes(&beside), "{:?}", blocks(&beside));
 }
 
 /// The rotary range in `envelope`: A is a machine value, judged absolutely, whatever the WCS
@@ -190,25 +196,20 @@ fn a_outside_its_range_is_envelope_at_its_line() {
     }
 }
 
-/// What M6.6 does not judge yet is `unsupported_axis_mode` at its line: a feed that turns A
-/// (D67), a feed at a turned tool axis (the tri-dexel stock, M6.7), a rotary rapid under a
-/// plane clearance, and one beside a machine-frame fixture (M6.8).
+/// What stays `unsupported_axis_mode` at its line: a feed that turns A (D67) and a rotary
+/// rapid under a plane clearance. A feed at a turned tool axis is judged on the tri-dexel stock
+/// (M6.8), and so is a rotary rapid beside a machine-frame fixture.
 #[test]
-fn what_m6_6_does_not_judge_is_unsupported_axis_mode_at_its_line() {
+fn what_is_not_judged_is_unsupported_axis_mode_at_its_line() {
     let inp = bar(None);
     let (r, l) = run(&["G0 X20 Y0", "G1 A90 F360"], &inp);
     one_at(&r, code::UNSUPPORTED_AXIS_MODE, &l, "G1 A90 F360");
-    let (r, _) = run(&["G0 X20 Y0", "G0 A90", "G1 Z12 F300"], &inp);
-    assert!(!r.pass);
-    assert!(
-        r.count(code::UNSUPPORTED_AXIS_MODE) >= 1,
-        "{:?}",
-        blocks(&r)
-    );
+    let (r, _) = run(&["G0 X20 Y0", "G0 A90", "G1 Z12 F300", "G0 Z30"], &inp);
+    assert_eq!(r.count(code::UNSUPPORTED_AXIS_MODE), 0, "{:?}", blocks(&r));
+    assert!(passes(&r), "{:?}", blocks(&r));
     let mut plane = bar(None);
     plane.expect.clearance = Clearance::Plane { z: 25.0 };
     let (r, l) = run(&["G0 X20 Y0", "G0 A90"], &plane);
-    // The reader's state has A at 90 afterwards, so later moves are at a turned tool axis too.
     let at = line_of(&l, "G0 A90");
     assert!(
         r.with_code(code::UNSUPPORTED_AXIS_MODE)
@@ -223,14 +224,9 @@ fn what_m6_6_does_not_judge_is_unsupported_axis_mode_at_its_line() {
         max: v(-50.0, -50.0, -50.0),
         frame: FixtureFrame::Machine,
     });
-    let (r, l) = run(&["G0 X20 Y0", "G0 A90"], &fixture);
-    let at = line_of(&l, "G0 A90");
-    assert!(
-        r.with_code(code::UNSUPPORTED_AXIS_MODE)
-            .any(|f| f.line == at && f.message.contains("M6.8")),
-        "{:?}",
-        blocks(&r)
-    );
+    let (r, _) = run(&["G0 X20 Y0", "G0 A90"], &fixture);
+    assert_eq!(r.count(code::UNSUPPORTED_AXIS_MODE), 0, "{:?}", blocks(&r));
+    assert!(passes(&r), "{:?}", blocks(&r));
 }
 
 /// The cylinder is checked against the machine and the stock: on a machine without a
@@ -316,7 +312,7 @@ fn the_subdivision_bound_is_reported_and_capped() {
     let still = verify(&text(&before_a(&["G0 Z30", "G0 X20 Y0"])), &inp);
     assert_eq!(still.metrics.fk_subdivision_mm, 0.0);
     let (many, l) = run(&["G0 X20 Y0", "G0 A144000"], &inp);
-    one_at(&many, code::UNSUPPORTED, &l, "G0 A144000");
+    found_at(&many, code::UNSUPPORTED, &l, "G0 A144000");
 }
 
 /// A move of whole turns has its midpoint pose at its ends; the subdivision still splits it
@@ -414,7 +410,7 @@ fn the_move_that_sets_the_angle_is_a_rotation() {
 /// statement that the fixtures carry it, a rotary setup is `unsupported_axis_mode`. With a
 /// tailstock among the machine-frame fixtures, 35 mm above the axis at x 100 to 110, a rapid at
 /// the cylinder's height through it is `fixture_contact`, though it is beyond the cylinder; above
-/// it, it passes.
+/// it, it passes, and so do rotations away from it.
 #[test]
 fn the_rotary_units_body_reaches_the_oracle() {
     let mut unstated = bar(None);
@@ -434,16 +430,16 @@ fn the_rotary_units_body_reaches_the_oracle() {
         max: v(110.0, 15.0, 35.0),
         frame: FixtureFrame::Machine,
     });
-    // No A word: any rotation beside a machine-frame body is judged from M6.8, the angle-setting
-    // move included.
+    // No A word, as in M6.6, where a rotation beside a machine-frame body was not judged.
     let l = before_a(&["G0 Z30", "G0 X20 Y0", "G0 Z20", "G0 X120"]);
     let r = verify(&text(&l), &tailstock);
     one_at(&r, code::FIXTURE_CONTACT, &l, "G0 X120");
     let l = before_a(&["G0 Z40", "G0 X20 Y0", "G0 X120", "G0 X20"]);
     let r = verify(&text(&l), &tailstock);
     assert!(r.pass, "{:?}", blocks(&r));
-    let (r, l) = run(&["G0 X20 Y0"], &tailstock);
-    one_at(&r, code::UNSUPPORTED_AXIS_MODE, &l, "G0 A0");
+    // M6.8 judges rotations beside it on the joints, the angle-setting move included.
+    let (r, _) = run(&["G0 X20 Y0", "G0 Z20", "G0 A90", "G0 A0"], &tailstock);
+    assert!(passes(&r), "{:?}", blocks(&r));
 }
 
 /// Bodies inside the cylinder stay within `safe_r − height_noise_mm` (review R1), the height
@@ -563,6 +559,36 @@ fn the_cylinder_limit_holds_just_past_its_margin() {
         "{:?}",
         blocks(&low)
     );
+}
+
+/// The rotary unit's body stays put while the part turns (review of #595, M6.8): with the part
+/// at A90, a workpiece-frame clamp on it turns with it, and the tailstock, a machine-frame
+/// fixture 35 mm above the axis at x 100 to 110, does not. A rapid at the cylinder's height
+/// through the tailstock is `fixture_contact` with the tailstock, and only with it; above the
+/// tailstock the same program passes.
+#[test]
+fn the_body_stays_put_while_the_part_turns() {
+    let mut inp = bar(None);
+    inp.fixtures.push(KeepOut {
+        name: "clamp".into(),
+        min: v(36.0, -2.0, 8.0),
+        max: v(39.0, 2.0, 9.9),
+        frame: FixtureFrame::Workpiece,
+    });
+    inp.fixtures.push(KeepOut {
+        name: "tailstock".into(),
+        min: v(100.0, -15.0, -40.0),
+        max: v(110.0, 15.0, 35.0),
+        frame: FixtureFrame::Machine,
+    });
+    let (r, l) = run(&["G0 X20 Y0", "G0 Z20", "G0 A90", "G0 X120"], &inp);
+    let f = one_at(&r, code::FIXTURE_CONTACT, &l, "G0 X120");
+    assert!(f.message.contains("tailstock"), "{}", f.message);
+    let (ok, _) = run(
+        &["G0 X20 Y0", "G0 Z40", "G0 A90", "G0 X120", "G0 X20"],
+        &inp,
+    );
+    assert!(passes(&ok), "{:?}", blocks(&ok));
 }
 
 /// Keep-down rapids (M2h.15) are judged against a plane clearance only. On a rotary setup the

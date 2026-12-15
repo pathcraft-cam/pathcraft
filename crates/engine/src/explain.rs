@@ -1147,6 +1147,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Use a tool with longer flutes, or reduce the depth.",
     ),
     e(
+        "holder_contact",
+        "Tool holder hits the work",
+        "The tool holder, or the stack above it, touches the stock or the part: the tool sticks \
+         out too little for this cut.",
+        "Use a tool with more stickout or a slimmer holder, or cut this region from another \
+         index.",
+    ),
+    e(
         "fixture_contact",
         "Tool hits a clamp",
         "The cutter, or the shank above it, touches a clamp or another fixture.",
