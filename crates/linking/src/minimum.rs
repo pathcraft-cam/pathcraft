@@ -250,6 +250,9 @@ pub struct BodyPart {
     pub above_tip: f64,
 }
 
+/// The most parts a [`Body`] has, the cutter and shank among them: more holder sections merge.
+pub const MAX_PARTS: usize = 8;
+
 /// The tool as the keep-down rapids see it ([`body`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
@@ -280,13 +283,42 @@ pub fn body(tool: &Tool) -> Body {
         .map(|h| h.d0.max(h.d1) / 2.0)
         .filter(|r| r.is_finite())
         .fold(reach, f64::max);
-    for h in &tool.holder {
-        let radius = h.d0.max(h.d1) / 2.0;
-        let ok = radius.is_finite() && h.z0.is_finite();
-        parts.push(BodyPart {
-            radius: if ok { radius } else { widest },
-            above_tip: if ok { h.z0.max(0.0) } else { 0.0 },
-        });
+    let mut sections: Vec<BodyPart> = tool
+        .holder
+        .iter()
+        .map(|h| {
+            let radius = h.d0.max(h.d1) / 2.0;
+            let ok = radius.is_finite() && h.z0.is_finite();
+            BodyPart {
+                radius: if ok { radius } else { widest },
+                above_tip: if ok { h.z0.max(0.0) } else { 0.0 },
+            }
+        })
+        .collect();
+    sections.sort_by(|a, b| a.above_tip.total_cmp(&b.above_tip));
+    // A part no wider than one below it needs no more than that one does (what stands within
+    // its radius stands within the lower one's, and it is higher): only wider ones count.
+    for s in sections {
+        if parts.last().is_none_or(|l| s.radius > l.radius) {
+            parts.push(s);
+        }
+    }
+    // Each part costs a search of the heightfield per rapid: past MAX_PARTS, consecutive parts
+    // merge into one as low as the lowest and as wide as the widest of them, which needs at
+    // least what each of them does.
+    if parts.len() > MAX_PARTS {
+        let per = parts.len().div_ceil(MAX_PARTS);
+        parts = parts
+            .chunks(per)
+            .filter_map(|c| {
+                let low = c.iter().map(|p| p.above_tip).reduce(f64::min)?;
+                let wide = c.iter().map(|p| p.radius).reduce(f64::max)?;
+                Some(BodyPart {
+                    radius: wide,
+                    above_tip: low,
+                })
+            })
+            .collect();
     }
     Body { parts }
 }

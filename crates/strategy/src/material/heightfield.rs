@@ -414,9 +414,9 @@ impl Heightfield {
         // An undo log of the cells the cut lowers, not a copy of the grid: a cut changes only
         // the cells under it.
         let work = self.work;
-        let mut undo = Vec::new();
+        let mut undo = Undo::new(self.tops.len());
         if let Err(e) = self.apply(cut, Some(&mut undo)) {
-            for (k, bound, old) in undo.into_iter().rev() {
+            for (k, bound, old) in undo.log.into_iter().rev() {
                 let cell = if bound {
                     self.bounds.as_mut().and_then(|b| b.get_mut(k))
                 } else {
@@ -433,12 +433,12 @@ impl Heightfield {
     }
 
     /// One cut, then the floor and the bounds' order (a bound is never below its cell's top).
-    /// With `undo`, every cell the cut lowers is logged first as (index, whether it is a bound,
-    /// the value before); an error comes before the floor and the order, which only raise.
-    fn apply(
+    /// With `undo`, every cell the cut lowers is logged once, before its first change; an error
+    /// comes before the floor and the order, which only raise.
+    pub(super) fn apply(
         &mut self,
         cut: &super::Cut,
-        mut undo: Option<&mut Vec<(usize, bool, f64)>>,
+        mut undo: Option<&mut Undo>,
     ) -> Result<(), StrategyError> {
         let (nx, ny, tol, bounded) = (self.nx, self.ny, self.tol, self.bounds.is_some());
         let stock_top = self.stock_top;
@@ -524,7 +524,7 @@ impl Heightfield {
                                     && z < *top
                                 {
                                     if let Some(u) = undo.as_deref_mut() {
-                                        u.push((j * nx + i, true, *top));
+                                        u.note(j * nx + i, true, *top);
                                     }
                                     *top = z;
                                 }
@@ -542,7 +542,7 @@ impl Heightfield {
                             && z < *top
                         {
                             if let Some(u) = undo.as_deref_mut() {
-                                u.push((j * nx + i, false, *top));
+                                u.note(j * nx + i, false, *top);
                             }
                             *top = z;
                         }
@@ -561,6 +561,46 @@ impl Heightfield {
             }
         }
         Ok(())
+    }
+}
+
+/// The cells a cut lowered, each with its value before the cut: at most one entry per top and
+/// one per bound, so the log never outgrows twice the grid, however often the cut's moves pass
+/// over a cell.
+pub(super) struct Undo {
+    /// (cell index, whether it is the bound, the value before the cut).
+    pub(super) log: Vec<(usize, bool, f64)>,
+    /// One bit per cell: its top is in the log.
+    seen_top: Vec<u64>,
+    /// One bit per cell: its bound is in the log.
+    seen_bound: Vec<u64>,
+}
+
+impl Undo {
+    pub(super) fn new(cells: usize) -> Self {
+        let words = cells.div_ceil(64);
+        Undo {
+            log: Vec::new(),
+            seen_top: vec![0; words],
+            seen_bound: vec![0; words],
+        }
+    }
+
+    /// Logs cell `k`'s top (or bound) at `old` unless it is logged already.
+    fn note(&mut self, k: usize, bound: bool, old: f64) {
+        let seen = if bound {
+            &mut self.seen_bound
+        } else {
+            &mut self.seen_top
+        };
+        let Some(word) = seen.get_mut(k / 64) else {
+            return;
+        };
+        let bit = 1u64 << (k % 64);
+        if *word & bit == 0 {
+            *word |= bit;
+            self.log.push((k, bound, old));
+        }
     }
 }
 

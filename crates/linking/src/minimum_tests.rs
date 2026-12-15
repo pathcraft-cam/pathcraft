@@ -760,3 +760,50 @@ fn keep_down_linking_refuses_a_tilted_tool_axis() {
     assert_eq!(e.code, "unsupported_axis_mode");
     assert_eq!(k.material, before);
 }
+
+/// The body keeps only holder sections wider than every part below them, and merges the rest
+/// down to `MAX_PARTS`, each merged part as low as its lowest and as wide as its widest
+/// (review on #611: each part costs a heightfield search per rapid).
+#[test]
+fn the_body_keeps_only_wider_sections_and_caps_them() {
+    let section = |z0: f64, d: f64| pathcraft_tool::HolderSection {
+        z0,
+        z1: z0 + 5.0,
+        d0: d,
+        d1: d,
+    };
+    let mut t = flat(6.0);
+    t.holder = vec![section(30.0, 20.0), section(20.0, 4.0), section(25.0, 30.0)];
+    let b = super::body(&t);
+    // The 4 mm section is no wider than the cutter; the 20 mm one, above the 30 mm one, adds
+    // nothing.
+    assert_eq!(
+        b.parts,
+        vec![
+            BodyPart {
+                radius: 3.0,
+                above_tip: 0.0
+            },
+            BodyPart {
+                radius: 15.0,
+                above_tip: 25.0
+            },
+        ]
+    );
+    // A cone of 100 widening sections: at most MAX_PARTS parts, none less demanding than the
+    // sections it stands for.
+    t.holder = (0..100)
+        .map(|k| section(20.0 + k as f64, 8.0 + k as f64))
+        .collect();
+    let b = super::body(&t);
+    assert!(b.parts.len() <= super::MAX_PARTS, "{}", b.parts.len());
+    for h in &t.holder {
+        assert!(
+            b.parts
+                .iter()
+                .any(|p| p.above_tip <= h.z0 && p.radius >= h.d0 / 2.0),
+            "{h:?} has no part as low and as wide in {:?}",
+            b.parts
+        );
+    }
+}

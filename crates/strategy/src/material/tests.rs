@@ -1399,3 +1399,31 @@ fn the_bound_over_a_box_is_its_cells_highest() {
     let plain = ip.heightfield(UnitVec3::Z, 1.0, TOL).unwrap();
     assert_eq!(plain.bound_in_box(p2(10.0, 10.0), p2(20.0, 20.0)), None);
 }
+
+/// M2h.16 (review on #611): a cut's undo log holds each top and each bound at most once, however
+/// often its moves pass over a cell: a raster of 61 passes 1 mm apart over 1 mm cells, each
+/// cell under about seven of them, logs no more than twice the grid's cells, and no cell twice.
+#[test]
+fn a_cuts_undo_log_holds_each_cell_at_most_once() {
+    let mut hf = material(vec![])
+        .heightfield_bounded(UnitVec3::Z, 1.0, TOL)
+        .unwrap();
+    let (nx, ny) = hf.dims();
+    let cells = nx * ny;
+    let mut pts = Vec::new();
+    for k in 0..=60 {
+        let y = 5.0 + k as f64;
+        let (a, b) = if k % 2 == 0 { (5.0, 85.0) } else { (85.0, 5.0) };
+        pts.push(v(a, y, -2.0));
+        pts.push(v(b, y, -2.0));
+    }
+    let raster = cut(3, flat(6.0), vec![chain(pts, vec![])]);
+    let mut undo = heightfield::Undo::new(cells);
+    hf.apply(&raster, Some(&mut undo)).unwrap();
+    assert!(undo.log.len() > cells / 2, "{} of {cells}", undo.log.len());
+    assert!(undo.log.len() <= 2 * cells, "{} of {cells}", undo.log.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for &(k, bound, _) in &undo.log {
+        assert!(seen.insert((k, bound)), "cell {k} ({bound}) logged twice");
+    }
+}
