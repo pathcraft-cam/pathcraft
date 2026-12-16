@@ -151,6 +151,11 @@ pub const GRBL_ARC_TOLERANCE_MM: f64 = 0.002;
 /// corpus runs a part on every dialect): the [`ArcSegments`] default of a dialect that has them,
 /// [`GRBL_ARC_TOLERANCE_MM`] on GRBL 1.1, `None` for a controller that cuts arcs exactly or an
 /// unknown id.
+///
+/// Only for the corpus's runs of a part on other dialects (engine `corpus_tests::ctx_on`, xtask
+/// `machines_on`). It must never stand in for a user machine's missing
+/// `controller.arc_tolerance_mm`: that machine states the value of its own controller, or its
+/// arcs are blocked (D112 (a); assuming the default, D112 (b), was rejected).
 pub fn default_arc_tolerance_mm(id: &str) -> Option<f64> {
     let d = by_id(id)?;
     match d.arc_segments {
