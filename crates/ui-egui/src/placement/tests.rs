@@ -83,7 +83,8 @@ fn notices_say_where_and_by_how_much() {
         n.text
     );
 
-    // The machine's travel: a rotary axis or a missing travel gives no axes.
+    // The machine's travel: its linear axes (a rotary axis moves none); a missing travel
+    // gives no axes.
     let grbl = serde_json::json!({ "axes": [
         { "name": "X", "kind": "linear", "dir": [2, 0, 0], "min": 0, "max": 300 },
         { "name": "Y", "kind": "linear", "dir": [0, 1, 0], "min": 0, "max": 300 },
@@ -92,8 +93,14 @@ fn notices_say_where_and_by_how_much() {
     let axes = travels(&grbl).unwrap();
     assert_eq!(axes[0].dir, [1.0, 0.0, 0.0]);
     let mut rotary = grbl.clone();
-    rotary["axes"][2] = serde_json::json!({ "name": "A", "kind": "rotary", "dir": [1, 0, 0] });
-    assert_eq!(travels(&rotary), None);
+    rotary["axes"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "name": "A", "kind": "rotary", "dir": [-2, 0, 0] }));
+    assert_eq!(travels(&rotary), Some(axes.clone()));
+    assert_eq!(rotary_dir(&rotary, "A"), Some([-1.0, 0.0, 0.0]));
+    assert_eq!(rotary_dir(&rotary, "B"), None);
+    assert_eq!(rotary_dir(&grbl, "A"), None);
     let mut bare = grbl.clone();
     bare["axes"][0] = serde_json::json!({ "name": "X", "kind": "linear" });
     assert_eq!(travels(&bare), None);
@@ -107,6 +114,56 @@ fn notices_say_where_and_by_how_much() {
          Z, which travels 80 mm"
     );
     assert_eq!(n.pointer, "/setups/1/stock/shape");
+
+    // A setup that turns the part on A (along -X, through the workpiece frame's zero, M6.14):
+    // a 100 × 30 × 30 bar on the axis sweeps 2·sqrt(15² + 15²) = 42.43 mm across it, more than
+    // a Y travel of 40 mm, though its box is 30 mm wide.
+    let bar = b([0.0, -15.0, -15.0], [100.0, 15.0, 15.0]);
+    let small = [
+        Travel {
+            name: "X".into(),
+            dir: [1.0, 0.0, 0.0],
+            min: 0.0,
+            max: 300.0,
+        },
+        Travel {
+            name: "Y".into(),
+            dir: [0.0, 1.0, 0.0],
+            min: 0.0,
+            max: 40.0,
+        },
+        Travel {
+            name: "Z".into(),
+            dir: [0.0, 0.0, 1.0],
+            min: -80.0,
+            max: 0.0,
+        },
+    ];
+    assert_eq!(stock_over_travel(("bar", 0), &bar, "m4", &small), None);
+    let a = Some(("A", [-1.0, 0.0, 0.0]));
+    let n = stock_over_travel_turning_in(("bar", 0), &bar, "m4", &small, a, Units::Mm).unwrap();
+    assert_eq!(
+        n.text,
+        "The stock of setup bar (100 × 30 × 30 mm), turning on A, sweeps more than machine m4 \
+         can travel: 42.43 mm along Y, which travels 40 mm"
+    );
+    assert_eq!(n.code, code::STOCK_OVER_TRAVEL);
+    // Off the axis the sweep is larger still; along the axis it is the bar's length.
+    let off = b([0.0, 0.0, 0.0], [100.0, 30.0, 10.0]);
+    let n = stock_over_travel_turning_in(("bar", 0), &off, "m4", &small, a, Units::Mm).unwrap();
+    assert!(n.text.contains("63.25 mm along Y"), "{}", n.text);
+    let long = [Travel {
+        name: "X".into(),
+        dir: [1.0, 0.0, 0.0],
+        min: 0.0,
+        max: 99.0,
+    }];
+    let n = stock_over_travel_turning_in(("bar", 0), &bar, "m4", &long, a, Units::Mm).unwrap();
+    assert!(
+        n.text.ends_with("100 mm along X, which travels 99 mm"),
+        "{}",
+        n.text
+    );
 
     let setup = serde_json::json!({ "operations": [
         { "geometry": { "part": "plate" } }, { "geometry": { "part": "plate" } }

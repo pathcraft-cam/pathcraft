@@ -623,9 +623,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "playback_by_feed",
         "Playback timed by feed",
-        "The program has no cycle-time estimate (feed per revolution, rotary motion or a reference \
-         return), so the simulation plays each move for its length over its programmed feed and \
-         rapids at the machine's rapid estimate, without acceleration or corners.",
+        "The program has no cycle-time estimate (feed per revolution, a feed move that turns a \
+         rotary axis, or a reference return), so the simulation plays each move for its length \
+         over its programmed feed and rapids at the machine's rapid estimate, without \
+         acceleration or corners.",
         "Nothing to do; the times shown are a rough guide.",
     ),
     e(
@@ -689,10 +690,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
     ),
     e(
         "unsupported_axis_mode",
-        "Needs more than 3 axes",
-        "The job or program tilts the tool, turns a rotary axis, or uses an axis the machine does \
-         not have. This version machines with a vertical tool on 3 axes only.",
-        "Use a vertical tool and table workholding, or a machine with the axes the program uses.",
+        "Needs axis motion this version does not machine",
+        "The job or program asks for motion this version does not machine: a tilted tool on a \
+         table setup, a tool axis that turns while it cuts (wrapped or simultaneous work), a feed \
+         move that turns a rotary axis, a thread on a setup held on a rotary axis, or an axis the \
+         machine does not have. This version machines with a vertical tool on 3 axes, and on a \
+         rotary axis at fixed index angles: each operation of a setup held on the axis at its \
+         own angle, the part turned between operations.",
+        "On a table setup keep the tool vertical; on a rotary setup give each operation an index \
+         angle; or choose a machine with the axes the program uses.",
     ),
     e(
         "unsupported",
@@ -1020,9 +1026,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "envelope",
         "Beyond the machine's travel",
-        "A move reaches past an axis's travel from the setup's work origin: the machine would run \
-         into its limits.",
-        "Move the part or the work origin, use a smaller stock, or check the machine's travel.",
+        "A move reaches past an axis's travel from the setup's work origin, or turns a rotary \
+         axis past its range: the machine would run into its limits.",
+        "Move the part or the work origin, use a smaller stock, check the machine's travel, or \
+         choose index angles within the rotary axis's range.",
     ),
     e(
         "invalid_ir",
@@ -1173,8 +1180,11 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "rapid_clearance",
         "Rapid below the safe height",
         "A rapid move across the part runs below the safe height, or a rapid descent stops less \
-         than 1 mm above the stock.",
-        "Raise Safe Z in the setup's clearance, or check the operation's top height.",
+         than 1 mm above the stock. On a setup held on a rotary axis the safe height is the \
+         clearance cylinder: a rapid that turns the axis, or crosses the part, with the tool \
+         inside it is reported at its line.",
+        "Raise Safe Z in the setup's clearance (the cylinder's safe radius on a rotary setup), \
+         or check the operation's top height.",
     ),
     e(
         "shank_contact",
@@ -1193,7 +1203,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "fixture_contact",
         "Tool hits a clamp",
-        "The cutter, or the shank above it, touches a clamp or another fixture.",
+        "The cutter, or the shank above it, touches a clamp or another fixture, or the body of a \
+         rotary unit mounted on the table.",
         "Keep the toolpath away from the fixture (a smaller region, tabs) or move the fixture, and \
          check where it is placed.",
     ),
