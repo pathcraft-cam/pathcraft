@@ -43,10 +43,10 @@ worktree, the main checkout's `local/` is
 ### Research notes (D34)
 
 The research behind the design (algorithms and their sources, controller dialect facts such as
-`controller-dialects.md`, dependency licences) lives in **`p3rd1x/pathcraft-research`**:
+`controller-dialects.md`, dependency licences) lives in **`pathcraft-cam/pathcraft-research`**:
 
 ```sh
-git clone git@github.com:p3rd1x/pathcraft-research.git local/research
+git clone git@github.com:pathcraft-cam/pathcraft-research.git local/research
 ```
 
 - Cloud agents attach the repository to their session and clone it before work that needs it.
@@ -63,10 +63,10 @@ git clone git@github.com:p3rd1x/pathcraft-research.git local/research
 ### Corpus files (D50)
 
 Real CAD files that cannot be generated in code (the STEP files of M3) live in
-**`p3rd1x/pathcraft-corpus`**, never in this one:
+**`pathcraft-cam/pathcraft-corpus`**, never in this one:
 
 ```sh
-git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
+git clone git@github.com:pathcraft-cam/pathcraft-corpus.git local/corpus
 ```
 
 - It holds the STEP files of NIST's MBE PMI test cases CTC, FTC and STC (33 files, AP203 and

@@ -13,7 +13,7 @@
 # came from that one tested batch (`cargo xtask queue gated`); its decision and reason are in the
 # run summary. Contributors run
 # `cargo xtask ci --quick` and the tests of the crates they changed locally before marking a pull
-# request ready; a red main is fixed before anything else. The corpus (p3rd1x/pathcraft-corpus,
+# request ready; a red main is fixed before anything else. The corpus (pathcraft-cam/pathcraft-corpus,
 # private) is read with the read-only deploy key in the CORPUS_DEPLOY_KEY secret; without it a
 # full run fails rather than skipping the gate.
 # Reduced CI (D46): while the Actions minutes are short, everything runs on Linux x86_64 only.
@@ -196,7 +196,7 @@ jobs:
         if: github.event_name != 'pull_request' && matrix.os == 'ubuntu-24.04'
           && steps.changes.outputs.markdown_only != 'true'
         with:
-          repository: p3rd1x/pathcraft-corpus
+          repository: pathcraft-cam/pathcraft-corpus
           ssh-key: ${{ secrets.CORPUS_DEPLOY_KEY }}
           persist-credentials: false
           fetch-depth: 0

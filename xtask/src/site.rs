@@ -40,8 +40,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 /// Links to repository files that are not pages of the site.
-pub const GITHUB_BLOB: &str = "https://github.com/p3rd1x/pathcraft/blob/main/";
-pub const GITHUB_TREE: &str = "https://github.com/p3rd1x/pathcraft/tree/main/";
+pub const GITHUB_BLOB: &str = "https://github.com/pathcraft-cam/pathcraft/blob/main/";
+pub const GITHUB_TREE: &str = "https://github.com/pathcraft-cam/pathcraft/tree/main/";
 
 /// The repository's Markdown docs outside `docs/` that the site renders.
 const TOP_DOCS: &[&str] = &[

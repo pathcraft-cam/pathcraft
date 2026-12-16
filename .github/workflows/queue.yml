@@ -602,7 +602,7 @@ jobs:
           fi
       - uses: actions/checkout@v7
         with:
-          repository: p3rd1x/pathcraft-corpus
+          repository: pathcraft-cam/pathcraft-corpus
           ssh-key: ${{ secrets.CORPUS_DEPLOY_KEY }}
           persist-credentials: false
           fetch-depth: 0

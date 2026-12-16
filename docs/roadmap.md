@@ -585,7 +585,7 @@ and bull-nose cutters, and measures finishing leftover normal to the surface (D5
 | M3.9 | `zlevel` roughing | 16 | ✓ #76 (1.2 h) |
 | M3.10 | The 3D operation kinds in job, engine, CLI, MCP and UI; slope regions (D53) | 12 | ✓ #93 (1.9 h) |
 | M3.11 | Corpus: hemisphere (R25), stepped bosses, thin wall and a freeform part, generated in code as STL, with goldens, floors and injected faults; the exit-criterion tests on them (after M3.3, M3.7–M3.9, M3.14) | 10 | ✓ #188 (2.5 h) |
-| M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `p3rd1x/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.13, with which 31 of the 33 import) | 8 | ✓ #187 (0.9 h) |
+| M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `pathcraft-cam/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.13, with which 31 of the 33 import) | 8 | ✓ #187 (0.9 h) |
 | M3.13 | PathCraft's own STEP face tessellation (D52) | 24 | ✓ #74 (2 h) |
 | M3.14 | Oracle: finishing leftover measured normal to the surface (D54, D33) | 8 | ✓ #104 (0.4 h) |
 
@@ -923,7 +923,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Going public (after the D1 trademark check) ends the CI split and enforces `CODEOWNERS` review
   and branch protection on `main` (D15); decide before then whether outside contributions need
   a DCO sign-off (none while private, D31).
-- Research repository (D34): `p3rd1x/pathcraft-research` holds its scaffold and the LinuxCNC
+- Research repository (D34): `pathcraft-cam/pathcraft-research` holds its scaffold and the LinuxCNC
   dialect facts; the owner pushes the `local/research/` notes. Until then agents put new facts in
   commit messages.
 - M2 frame rate on the reference GPU:
