@@ -202,8 +202,11 @@ jobs:
           fetch-depth: 0
           path: local/corpus
       # The golden gate only when the pull request changes what shapes output (D111.7).
+      # bash on every runner: Windows' default shell, PowerShell, reads "$BASE" as its own
+      # (empty) variable, not the environment's.
       - name: quick check (pull request)
         if: github.event_name == 'pull_request' && steps.changes.outputs.markdown_only != 'true'
+        shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: cargo xtask ci --no-deny --quick --base "$BASE"
