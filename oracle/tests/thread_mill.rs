@@ -1284,3 +1284,45 @@ fn a_narrow_disc_pushed_into_the_thread_is_a_gouge() {
         blocks(&r)
     );
 }
+
+/// A move past the exact check's budget is named on its finding (#539, rule 2): #508's
+/// widened lead-in, two quarter arcs of radius `e/2` from the axis rising P/4, its tooth
+/// 0.0068 mm too far out at their end, still runs the exact check out of its budget; the
+/// `unsupported` finding carries the line of one of the two arcs. A 1 mm plate, which keeps
+/// the rest of the verifier's work small.
+#[test]
+fn an_exact_check_past_its_budget_names_its_move() {
+    DEPTH.with(|d| d.set(1.0));
+    let (e0, z0, _) = correct_start();
+    let e = e0 + 0.0068;
+    let r = 0.5 * e;
+    let prog = program(&[
+        format!("G0 X{} Y{}", f(CX), f(CY)),
+        format!("G0 Z{}", f(z0 + 1.0)),
+        format!("G1 Z{} F300", f(z0)),
+        format!(
+            "G3 X{} Y{} Z{} I0 J{}",
+            f(CX + r),
+            f(CY + r),
+            f(z0 + 0.125),
+            f(r)
+        ),
+        format!(
+            "G3 X{} Y{} Z{} I{} J0",
+            f(CX),
+            f(CY + e),
+            f(z0 + 0.25),
+            f(-r)
+        ),
+        format!("G1 X{} Y{}", f(CX), f(CY)),
+        "G0 Z5".to_string(),
+    ]);
+    let r = run(&prog, &setup());
+    let arcs = helix_lines(&prog);
+    let at = lines_of(&r, code::UNSUPPORTED);
+    assert!(
+        !at.is_empty() && at.iter().all(|l| arcs.contains(l)),
+        "{at:?} {arcs:?} {:?}",
+        blocks(&r)
+    );
+}

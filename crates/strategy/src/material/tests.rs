@@ -1194,3 +1194,236 @@ fn round_stock_along_the_tool_axis_or_bad_is_refused() {
         .unwrap_err();
     assert_eq!(e.code, code::INVALID_VALUE);
 }
+
+/// M2h.16: a bounded heightfield built from the first cuts and then lowered by the later ones,
+/// one at a time ([`Heightfield::cut`], as linking lowers it by an operation's own chains), is
+/// the heightfield built from all of them at once, cell for cell, tops and bounds alike.
+#[test]
+fn cutting_a_heightfield_one_cut_at_a_time_is_building_it_at_once() {
+    let ramp = cut(
+        1,
+        flat(6.0),
+        vec![chain(vec![v(10.0, 10.0, 0.0), v(90.0, 50.0, -6.0)], vec![])],
+    );
+    let plunge = cut(2, ball(8.0), vec![chain(vec![v(70.0, 15.0, -4.0)], vec![])]);
+    let arc = cut(
+        3,
+        ball(4.0),
+        vec![chain(
+            vec![v(40.0, 30.0, -3.0), v(20.0, 30.0, -2.0)],
+            vec![Bend::Arc {
+                center: v(30.0, 30.0, 0.0),
+                ccw: true,
+            }],
+        )],
+    );
+    let all = vec![slot(ball(6.0), -3.0), ramp, plunge, arc];
+    let whole = material(all.clone())
+        .heightfield_bounded(UnitVec3::Z, 1.0, TOL)
+        .unwrap();
+    let mut step = material(all[..1].to_vec())
+        .heightfield_bounded(UnitVec3::Z, 1.0, TOL)
+        .unwrap();
+    for c in &all[1..] {
+        step.cut(c).unwrap();
+    }
+    assert_eq!(step.dims(), whole.dims());
+    let (nx, ny) = whole.dims();
+    for j in 0..ny {
+        for i in 0..nx {
+            assert_eq!(step.top(i, j), whole.top(i, j), "({i}, {j})");
+            assert_eq!(step.bound(i, j), whole.bound(i, j), "({i}, {j})");
+        }
+    }
+    // Without bounds, the tops alike.
+    let mut plain = material(Vec::new())
+        .heightfield(UnitVec3::Z, 1.0, TOL)
+        .unwrap();
+    for c in &all {
+        plain.cut(c).unwrap();
+    }
+    let at_once = material(all).heightfield(UnitVec3::Z, 1.0, TOL).unwrap();
+    assert_eq!(plain, at_once);
+}
+
+/// M2h.16: after cuts made one at a time, a cell's bound is never below the true material
+/// anywhere in the cell, and its top never below the true top at its centre: the true top,
+/// worked out exactly for a ball slot and a flat slot (the stock's top less the deepest the
+/// cutter's profile reaches over the point), sampled on 11 × 11 points of every cell, corners
+/// and edges included. The bounds are not slack either: a cell the slots cover whole lies well
+/// below the stock's top.
+#[test]
+fn a_cut_cell_is_never_below_the_true_material() {
+    let ball_r = 3.0;
+    let flat_r = 2.5;
+    // A ball slot along y = 30.37 at z = −3 and a flat slot along x = 50.21 at z = −5.
+    let ball_slot = cut(
+        0,
+        ball(2.0 * ball_r),
+        vec![chain(
+            vec![v(10.0, 30.37, -3.0), v(90.0, 30.37, -3.0)],
+            vec![],
+        )],
+    );
+    let flat_slot = cut(
+        1,
+        flat(2.0 * flat_r),
+        vec![chain(
+            vec![v(50.21, 5.0, -5.0), v(50.21, 55.0, -5.0)],
+            vec![],
+        )],
+    );
+    let seg = |p: Vec2, a: Vec2, b: Vec2| {
+        let d = b - a;
+        let t = ((p - a).dot(d) / d.dot(d)).clamp(0.0, 1.0);
+        (p - (a + d * t)).length()
+    };
+    let truth = |p: Vec2| {
+        let mut top: f64 = 0.0;
+        let d = seg(p, p2(10.0, 30.37), p2(90.0, 30.37));
+        if d <= ball_r {
+            top = top.min(-3.0 + ball_r - (ball_r * ball_r - d * d).sqrt());
+        }
+        if seg(p, p2(50.21, 5.0), p2(50.21, 55.0)) <= flat_r {
+            top = top.min(-5.0);
+        }
+        top
+    };
+    let mut hf = material(Vec::new())
+        .heightfield_bounded(UnitVec3::Z, 0.7, TOL)
+        .unwrap();
+    hf.cut(&ball_slot).unwrap();
+    hf.cut(&flat_slot).unwrap();
+    let (nx, ny) = hf.dims();
+    let (o, c) = (hf.origin(), hf.cell_size());
+    let mut covered = 0;
+    for j in 0..ny {
+        for i in 0..nx {
+            let bound = hf.bound(i, j).unwrap();
+            let top = hf.top(i, j).unwrap();
+            assert!(top >= truth(hf.centre(i, j).unwrap()) - 1e-9, "({i}, {j})");
+            for sy in 0..=10 {
+                for sx in 0..=10 {
+                    let p = o + Vec2::new(
+                        (i as f64 + sx as f64 / 10.0) * c.x,
+                        (j as f64 + sy as f64 / 10.0) * c.y,
+                    );
+                    let t = truth(p);
+                    assert!(
+                        bound >= t - 1e-9,
+                        "({i}, {j}) at {p}: bound {bound} below {t}"
+                    );
+                }
+            }
+            if bound < -2.0 {
+                covered += 1;
+            }
+        }
+    }
+    assert!(covered > 300, "{covered}");
+}
+
+/// M2h.16: a cut the heightfield cannot take leaves it as it was: an undercut cutter is
+/// `unsupported` at its tool, a move past the piece cap `too_large` at its operation.
+#[test]
+fn a_refused_cut_leaves_the_heightfield_unchanged() {
+    let mut hf = material(vec![slot(flat(6.0), -1.0)])
+        .heightfield_bounded(UnitVec3::Z, 1.0, TOL)
+        .unwrap();
+    let before = hf.clone();
+    let mill = tool(Cutter::ThreadMill {
+        d: 4.8,
+        form_angle: 60.0,
+        crest_flat: Some(0.125),
+        crest_r: None,
+        teeth: 1,
+        pitch: None,
+        neck_d: 3.4,
+        neck_len: 12.0,
+    });
+    let e = hf
+        .cut(&cut(4, mill, slot(flat(6.0), -5.0).toolpath.chains.clone()))
+        .unwrap_err();
+    assert_err(
+        e,
+        code::UNSUPPORTED,
+        "/setups/0/operations/4/tool",
+        "thread mill",
+    );
+    assert_eq!(hf, before);
+    // A slot first lowers some cells, then a steep move past the cap fails: nothing of either.
+    let steep = cut(
+        5,
+        flat(6.0),
+        vec![
+            chain(vec![v(20.0, 10.0, -8.0), v(80.0, 10.0, -8.0)], vec![]),
+            chain(vec![v(10.0, 50.0, -10.0), v(12.0, 50.0, 1000.0)], vec![]),
+        ],
+    );
+    let e = hf.cut(&steep).unwrap_err();
+    assert_err(
+        e,
+        code::TOO_LARGE,
+        "/setups/0/operations/5",
+        "steps of the tolerance",
+    );
+    assert_eq!(hf, before);
+}
+
+/// M2h.16: the bound over a box is the highest bound of the cells it meets, cells it only
+/// touches at an edge included; the stock's bottom beside the stock; `None` without bounds or
+/// for a box that is not one.
+#[test]
+fn the_bound_over_a_box_is_its_cells_highest() {
+    let ip = material(vec![slot(flat(6.0), -4.0)]);
+    let hf = ip.heightfield_bounded(UnitVec3::Z, 1.0, TOL).unwrap();
+    // Inside the slot (y from 27 to 33, x from 17 to 83, less the cover slack): cut.
+    assert_eq!(hf.bound_in_box(p2(30.2, 29.2), p2(60.8, 30.8)), Some(-4.0));
+    // A box reaching the cell row beside the slot meets stock that is not cut.
+    assert_eq!(hf.bound_in_box(p2(30.2, 29.2), p2(60.8, 33.0)), Some(0.0));
+    // Every cell it meets, against the cells' own bounds.
+    let (lo, hi) = (p2(14.5, 25.5), p2(40.0, 31.0));
+    let mut want = f64::NEG_INFINITY;
+    for j in 25..=31 {
+        for i in 14..=40 {
+            want = want.max(hf.bound(i, j).unwrap());
+        }
+    }
+    assert_eq!(hf.bound_in_box(lo, hi), Some(want));
+    assert_eq!(
+        hf.bound_in_box(p2(-30.0, 10.0), p2(-5.0, 20.0)),
+        Some(-20.0)
+    );
+    assert_eq!(hf.bound_in_box(p2(10.0, 10.0), p2(5.0, 20.0)), None);
+    assert_eq!(hf.bound_in_box(p2(f64::NAN, 10.0), p2(5.0, 20.0)), None);
+    let plain = ip.heightfield(UnitVec3::Z, 1.0, TOL).unwrap();
+    assert_eq!(plain.bound_in_box(p2(10.0, 10.0), p2(20.0, 20.0)), None);
+}
+
+/// M2h.16 (review on #611): a cut's undo log holds each top and each bound at most once, however
+/// often its moves pass over a cell: a raster of 61 passes 1 mm apart over 1 mm cells, each
+/// cell under about seven of them, logs no more than twice the grid's cells, and no cell twice.
+#[test]
+fn a_cuts_undo_log_holds_each_cell_at_most_once() {
+    let mut hf = material(vec![])
+        .heightfield_bounded(UnitVec3::Z, 1.0, TOL)
+        .unwrap();
+    let (nx, ny) = hf.dims();
+    let cells = nx * ny;
+    let mut pts = Vec::new();
+    for k in 0..=60 {
+        let y = 5.0 + k as f64;
+        let (a, b) = if k % 2 == 0 { (5.0, 85.0) } else { (85.0, 5.0) };
+        pts.push(v(a, y, -2.0));
+        pts.push(v(b, y, -2.0));
+    }
+    let raster = cut(3, flat(6.0), vec![chain(pts, vec![])]);
+    let mut undo = heightfield::Undo::new(cells);
+    hf.apply(&raster, Some(&mut undo)).unwrap();
+    assert!(undo.log.len() > cells / 2, "{} of {cells}", undo.log.len());
+    assert!(undo.log.len() <= 2 * cells, "{} of {cells}", undo.log.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for &(k, bound, _) in &undo.log {
+        assert!(seen.insert((k, bound)), "cell {k} ({bound}) logged twice");
+    }
+}

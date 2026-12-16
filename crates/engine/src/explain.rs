@@ -961,6 +961,24 @@ pub const EXPLANATIONS: &[Explanation] = &[
          waterline cuts that lie close together.",
     ),
     e(
+        "keep_down_material",
+        "Keep-down rapids over the stock box",
+        "The setup uses minimum retracts, but its material could not be modelled (the message \
+         says why: usually a stock too large for the grid even at its coarsest cells), so every \
+         low rapid keeps its clearance from the top of the stock instead of from the material \
+         that is left.",
+        "Nothing to do: these rapids are safe, only higher than they could be. Where the grid is \
+         too large, a smaller stock or larger tools make it fit.",
+    ),
+    e(
+        "minimum_retracts",
+        "Minimum retracts",
+        "With minimum retracts, the tool lifts between cuts only as high as the material and \
+         fixtures in between need plus the keep-down clearance; the note counts these low lifts \
+         and any full retracts to the safe height.",
+        "Nothing to do: the oracle checks every low rapid against the material it passes.",
+    ),
+    e(
         "keep_down_withheld",
         "No keep-down link offered",
         "Raster finishing or waterline offers no link between some pairs of cuts: they lie \

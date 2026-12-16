@@ -14,7 +14,9 @@
 //! it is such a rapid, else a rapid to the XY the program believes the tool is at, written
 //! before the move. No descent and no cut comes before it. Every `G0` is then checked as it is
 //! written (`rapid_to`): one that would change XY and Z on one line, or change XY below the
-//! clearance height, is an `invalid_ir` error and writes nothing.
+//! clearance height, is an `invalid_ir` error and writes nothing. A setup under the keep-down
+//! policy (`retract: minimum`, D121) may change XY below the clearance height (`PostInput::
+//! keep_down`); linking keeps those rapids clear, and the oracle judges them.
 //!
 //! **Rotary setups (M6, architecture §12.1).** A setup held by rotary workholding needs a dialect
 //! with a verified `rotary` entry (`unsupported` otherwise) and a machine whose only rotary joint
@@ -133,6 +135,11 @@ pub struct PostInput<'a> {
     pub job_name: &'a str,
     /// Tool names by T number, for the header comment.
     pub tool_names: &'a BTreeMap<u32, String>,
+    /// Whether the setup's rapids are judged under the keep-down policy (it uses `retract:
+    /// minimum`, M2h.16, D121): a `G0` may then move in XY below the clearance height, which
+    /// linking keeps clear of the material and fixtures; it still never moves in XY and along
+    /// Z on one line.
+    pub keep_down: bool,
 }
 
 /// One output file: with split-file tool changes, one per tool change, in the order to run
@@ -671,6 +678,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
         dec,
         feed_dec,
         safe_z: input.safe_z,
+        keep_down: input.keep_down,
         rotary,
     };
     // A rotary setup measures heights in joint values: they start at the start pose's.
@@ -943,8 +951,10 @@ struct MoveCtx<'a> {
     dec: usize,
     feed_dec: usize,
     /// The clearance height (mm; along the tool axis in the operation frame of a rotary setup):
-    /// no rapid changes XY below it.
+    /// no rapid changes XY below it, unless `keep_down`.
     safe_z: f64,
+    /// The keep-down policy: XY rapids below `safe_z` are linking's to keep clear.
+    keep_down: bool,
     /// The rotary joint of a rotary setup.
     rotary: Option<RotarySetup>,
 }
@@ -1463,7 +1473,9 @@ fn rapid_to(
     force_xy: bool,
 ) -> Result<(), PostError> {
     let [x, y, z] = xyz;
-    let moves_xy = force_xy || !out.same_as_written('X', x)? || !out.same_as_written('Y', y)?;
+    let moves_x = !out.same_as_written('X', x)?;
+    let moves_y = !out.same_as_written('Y', y)?;
+    let moves_xy = force_xy || moves_x || moves_y;
     let moves_z = !out.same_as_written('Z', z)?;
     if moves_xy && moves_z {
         return Err(err(
@@ -1472,20 +1484,30 @@ fn rapid_to(
              only in XY at the clearance height",
         ));
     }
-    if moves_xy {
-        let grid = |v: f64| rounded(v * c.k, c.dec);
-        match (grid(low_z), grid(c.safe_z)) {
-            (Some(low), Some(safe)) if low >= safe => {}
-            _ => {
-                return Err(err(
-                    code::INVALID_IR,
-                    format!(
-                        "a rapid would move in XY at Z {low_z}, below the clearance height {}",
-                        c.safe_z
-                    ),
-                ));
-            }
-        }
+    // A file's first XY move stays at the clearance height under any policy: where the
+    // machine stands before it is unknown. Below it, a keep-down rapid moves along one axis
+    // only (docs/gcode.md §1): the oracle sweeps it as its dog-leg box, which linking cleared
+    // one leg at a time.
+    let grid = |v: f64| rounded(v * c.k, c.dec);
+    let at_safe = matches!((grid(low_z), grid(c.safe_z)), (Some(low), Some(safe)) if low >= safe);
+    if moves_xy && !at_safe && (!c.keep_down || force_xy) {
+        return Err(err(
+            code::INVALID_IR,
+            format!(
+                "a rapid would move in XY at Z {low_z}, below the clearance height {}",
+                c.safe_z
+            ),
+        ));
+    }
+    if moves_x && moves_y && !at_safe {
+        return Err(err(
+            code::INVALID_IR,
+            format!(
+                "a rapid would move in X and Y at once at Z {low_z}, below the clearance height \
+                 {}; a keep-down rapid moves along one axis at a time",
+                c.safe_z
+            ),
+        ));
     }
     let mut words = out.axes(&[('X', x), ('Y', y)], force_xy)?;
     words.push_str(&out.axes(&[('Z', z)], false)?);

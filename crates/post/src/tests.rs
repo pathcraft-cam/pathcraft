@@ -83,6 +83,7 @@ fn run(p: &Program, m: &Machine, d: &Dialect) -> Result<Vec<PostedFile>, PostErr
         wcs: WcsRegister::G54,
         job_name: "block",
         tool_names: &names,
+        keep_down: false,
     })
 }
 
@@ -330,6 +331,7 @@ fn a_move_that_turns_a_rotary_joint_is_refused() {
         dec: 3,
         feed_dec: 1,
         safe_z: 5.0,
+        keep_down: false,
         rotary: None,
     };
     let prev = Joints(vec![0.0; 4]);
@@ -1004,6 +1006,7 @@ fn the_line_map_names_the_lines_each_item_wrote() {
         wcs: WcsRegister::G54,
         job_name: "map",
         tool_names: &names,
+        keep_down: false,
     };
     let posted = post_mapped(&input).unwrap();
     assert_eq!(posted.files, post(&input).unwrap());
@@ -1193,6 +1196,7 @@ fn a_rapid_that_breaks_the_rapid_policy_is_an_error_never_output() {
         wcs: WcsRegister::G54,
         job_name: "low",
         tool_names: &names,
+        keep_down: false,
     })
     .unwrap_err();
     assert_eq!(e.code, "invalid_ir", "{e}");
@@ -1201,6 +1205,62 @@ fn a_rapid_that_breaks_the_rapid_policy_is_an_error_never_output() {
     items.extend([rapid(0.0, 0.0, 8.0), rapid(10.0, 0.0, 8.0)]);
     let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
     assert!(text.contains("G0 X0 Y0\nG0 Z8\nG0 X10\n"), "{text}");
+}
+
+/// Under the keep-down policy (a setup that uses `retract: minimum`, M2h.16, D121) an XY rapid
+/// below the clearance height is written; a rapid in XY and along Z on one line is still an
+/// error, and so is a file whose first XY move would be below the clearance height.
+#[test]
+fn keep_down_rapids_move_in_xy_below_the_clearance_height() {
+    let names = BTreeMap::new();
+    let post_kd = |items: Vec<Item>, start: Pose| {
+        let (m, d, p) = (machine(), grbl(), program(items));
+        post(&PostInput {
+            program: &p,
+            start,
+            safe_z: 5.0,
+            machine: &m,
+            workholding: &pathcraft_job::Workholding::Table,
+            dialect: &d,
+            wcs: WcsRegister::G54,
+            job_name: "low",
+            tool_names: &names,
+            keep_down: true,
+        })
+    };
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 10.0, 5.0),
+        rapid(10.0, 10.0, 1.0),
+        rapid(20.0, 10.0, 1.0),
+        rapid(20.0, 30.0, 1.0),
+    ]);
+    let text = &post_kd(items, at(0.0, 0.0, 5.0)).unwrap()[0].text;
+    assert!(text.contains("G0 Z1\nG0 X20\nG0 Y30\n"), "{text}");
+    // Both at once: refused.
+    let mut items = head(1);
+    items.extend([rapid(10.0, 10.0, 5.0), rapid(20.0, 20.0, 1.0)]);
+    let e = post_kd(items, at(0.0, 0.0, 5.0)).unwrap_err();
+    assert!(e.message.contains("XY and along Z"), "{e}");
+    // X and Y at once below the clearance height: refused (docs/gcode.md §1).
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 10.0, 5.0),
+        rapid(10.0, 10.0, 1.0),
+        rapid(20.0, 30.0, 1.0),
+    ]);
+    let e = post_kd(items, at(0.0, 0.0, 5.0)).unwrap_err();
+    assert!(e.message.contains("X and Y at once"), "{e}");
+    // At the clearance height a rapid may still move in X and Y at once.
+    let mut items = head(1);
+    items.extend([rapid(10.0, 10.0, 5.0), rapid(20.0, 30.0, 5.0)]);
+    let text = &post_kd(items, at(0.0, 0.0, 5.0)).unwrap()[0].text;
+    assert!(text.contains("G0 X20 Y30\n"), "{text}");
+    // A file starting below the clearance height cannot place its XY there.
+    let mut items = head(1);
+    items.push(rapid(0.0, 0.0, 1.0));
+    let e = post_kd(items, at(0.0, 0.0, 4.0)).unwrap_err();
+    assert!(e.message.contains("below the clearance height"), "{e}");
 }
 
 /// GRBL acts on its real-time characters `!` (feed hold), `~` (cycle start) and `?` (status)
@@ -1224,6 +1284,7 @@ fn comments_carry_no_real_time_characters() {
             wcs: WcsRegister::G54,
             job_name: "hold! ~ what?",
             tool_names: &names,
+            keep_down: false,
         })
         .unwrap();
         let text = &files[0].text;
@@ -1600,6 +1661,7 @@ fn milling_and_laser_work_go_to_separate_files() {
         wcs: WcsRegister::G54,
         job_name: "block",
         tool_names: &input_names,
+        keep_down: false,
     })
     .unwrap();
     let files = &posted.files;
@@ -1728,6 +1790,7 @@ fn run_rotary(
         wcs: WcsRegister::G54,
         job_name: "bar",
         tool_names: &BTreeMap::new(),
+        keep_down: false,
     })
 }
 

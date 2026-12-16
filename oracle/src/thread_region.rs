@@ -182,6 +182,9 @@ pub struct RegionResult {
     pub sweep_error_mm: f64,
     /// Set when the region could not be judged, with the reason.
     pub unsupported: Option<String>,
+    /// The move the region could not judge, where one is to blame (the exact check's move past
+    /// its budget), for the finding's location.
+    pub unsupported_tag: Option<u32>,
     /// The exact check's gouges by tag (oracle.md §2c item 4, [`crate::thread_exact`]):
     /// (depth of the part's surface in the tool, point).
     pub exact_gouges: BTreeMap<u32, (f64, [f64; 3])>,
@@ -419,6 +422,7 @@ impl RegionLog {
         out.exact_evals = exact.evals;
         if let Some(why) = exact.unsupported {
             out.unsupported = Some(why);
+            out.unsupported_tag = exact.unsupported_tag;
         }
         Ok(out)
     }
@@ -2769,7 +2773,7 @@ mod tests {
         "-2.0])}, neck_gouges: {}, shank_gouges: {}, spindle_off: {}, ramps: {}, ",
         "leftover: Some((6.425, [6.575, 9.625, -5.0])), ",
         "leftover_area_mm2: 36.37500000000316, removed_mm3: 6.665139352048203, ",
-        "sweep_error_mm: 0.0, unsupported: None, exact_gouges: {}, exact_continued: {}, ",
-        "exact_evals: 0 }",
+        "sweep_error_mm: 0.0, unsupported: None, unsupported_tag: None, exact_gouges: {}, ",
+        "exact_continued: {}, exact_evals: 0 }",
     );
 }

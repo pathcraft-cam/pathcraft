@@ -219,14 +219,12 @@ fn unsupported_linking_is_an_error() {
         link(&tp, &params, start).unwrap_err().pointer,
         "/setups/0/operations/0/linking/entry/helix/r"
     );
+    // `minimum` links (M2h.16): without the setup's keep-down rapids it retracts fully.
     params.linking = Linking {
         retract: Retract::Minimum,
         ..Linking::default()
     };
-    assert_eq!(
-        link(&tp, &params, start).unwrap_err().pointer,
-        "/setups/0/operations/0/linking/retract"
-    );
+    assert!(link(&tp, &params, start).is_ok());
     params.linking = Linking::default();
     let tilted = Toolpath {
         axis: UnitVec3::X,
