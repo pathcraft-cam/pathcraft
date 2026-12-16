@@ -163,8 +163,9 @@ fn recent_files_persist_in_the_config_directory() {
         "/../../corpus/07-pocket-rect"
     ))
     .unwrap();
+    // `canonicalize` gives a verbatim `\\?\` path on Windows, which takes no `/`: join it.
+    let job = job_dir.join("job.json").to_str().unwrap().to_owned();
     let job_dir = job_dir.to_str().unwrap().to_owned();
-    let job = format!("{job_dir}/job.json");
     let machines = pathcraft_ui_egui::harness::library();
     let config = dir.join("pathcraft");
     let app = |dialog: &FakeDialog| {

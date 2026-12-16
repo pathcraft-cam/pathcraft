@@ -14,7 +14,13 @@ use crate::harness::shell_with;
 use crate::job_tree;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+/// The part's path from the fake file dialog: absolute where the test runs, as the shell
+/// refuses a relative path from a dialog (a Unix `/w/…` is not absolute on Windows).
+const PART_PATH: &str = if cfg!(windows) {
+    r"C:\w\plate.dxf"
+} else {
+    "/w/plate.dxf"
+};
 
 /// The corpus 07 pocket job built through the UI, not calculated.
 fn pocket() -> Harness<'static, Shell> {

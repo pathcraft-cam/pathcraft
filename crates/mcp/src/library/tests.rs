@@ -54,6 +54,29 @@ fn the_built_in_library_is_the_repository_machines_directory() {
     }
 }
 
+/// The guide's `--machines machines` names its file `machines/my-router.json` on Windows too,
+/// where joining the path would give `machines\my-router.json`.
+#[test]
+fn a_machine_file_is_named_with_a_forward_slash() {
+    let file = |dir: &str| shown_in(Path::new(dir), &Path::new(dir).join("my-router.json"));
+    assert_eq!(file("machines"), "machines/my-router.json");
+    assert_eq!(file("machines/"), "machines/my-router.json");
+    assert_eq!(file("/"), "/my-router.json");
+    if cfg!(windows) {
+        assert_eq!(
+            shown_in(Path::new(r"C:\m\"), Path::new(r"C:\m\a.json")),
+            r"C:\m/a.json"
+        );
+    }
+    let dir = tempdir("slash");
+    write(&dir.join("machines"), "my-router.json", &renamed("Mine"));
+    let rel = dir.join("machines");
+    let (found, problems) = machine_files(&rel);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(found[0].0, format!("{}/my-router.json", path(&rel)));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn without_any_directory_the_built_ins_are_the_library() {
     // No --machines, no PATHCRAFT_MACHINES, no configuration directory: whatever the current
@@ -86,7 +109,8 @@ fn a_user_machine_shadows_the_built_in_and_an_explicit_one_shadows_both() {
     write(&cfg.join("machines"), "mine.json", &renamed("My router"));
     let given = tempdir("shadow-given");
     write(&given, "dev.json", &renamed("Development router"));
-    let user_file = path(&cfg.join("machines").join("mine.json"));
+    // A source is the directory as given, `/` and the file name, on every platform.
+    let user_file = format!("{}/mine.json", path(&cfg.join("machines")));
     let builtin = format!("builtin:machines/{GRBL}.json");
 
     let vars = env(&[("PATHCRAFT_CONFIG_DIR", path(&cfg))]);
@@ -99,7 +123,7 @@ fn a_user_machine_shadows_the_built_in_and_an_explicit_one_shadows_both() {
     // --machines wins over the configuration directory and the built-ins.
     let lib = load_library(Some(path(&given)), &vars);
     assert_eq!(lib.machines[GRBL].name, "Development router");
-    assert_eq!(lib.sources[GRBL].from, path(&given.join("dev.json")));
+    assert_eq!(lib.sources[GRBL].from, format!("{}/dev.json", path(&given)));
     assert_eq!(lib.sources[GRBL].shadows, vec![user_file.clone(), builtin]);
 
     // And so does $PATHCRAFT_MACHINES, when --machines is not given.

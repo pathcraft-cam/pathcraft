@@ -37,7 +37,13 @@ use egui::accesskit::Role;
 use egui::pos2;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+/// The part's path from the fake file dialog: absolute where the test runs, as the shell
+/// refuses a relative path from a dialog (a Unix `/w/…` is not absolute on Windows).
+const PART_PATH: &str = if cfg!(windows) {
+    r"C:\w\plate.dxf"
+} else {
+    "/w/plate.dxf"
+};
 
 /// The pocket job of corpus 07 built through the UI and calculated, in a window of the usual
 /// size.
