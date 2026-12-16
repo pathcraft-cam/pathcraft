@@ -120,7 +120,7 @@ Exit criteria (met 2026-10-27: the full CI run on `main` is green on every platf
 
 ## M1 — 2.5D core (≈ 176 h)
 
-Blocked by: D128
+Blocked by: —
 
 Goal: 2.5D machining from drawings: profile (inside/outside, climb/conventional, tabs), offset
 pocketing with islands and zigzag clearing, drilling, ramp/helix/plunge entries and lead arcs,
@@ -150,7 +150,7 @@ else against a part derived from the drawing and the operations (D30), built by
 | M1.14 | Corpus to 15 parts, goldens, injected faults | 8 | ✓ #14 |
 | M1.16 | Derived verification part (D30) | 12 | ✓ #14 |
 | M1.17 | `pathcraft-reference` crate (D36) | 8 | ✓ #20 (0.4 h) |
-| M1.18 | Smoothieware post: the stock `smoothieware` dialect from documentation, arcs off, not accepted on hardware (D100); no end word (D101), no G40 or G80 in the preamble (D102); goldens for the five corpus parts that cover the dialect, the others `golden: false` and checked by `verify-corpus` **(proposed, open: D128)** | 2 | |
+| M1.18 | Smoothieware post: the stock `smoothieware` dialect from documentation, arcs off, not accepted on hardware (D100); no end word (D101), no G40 or G80 in the preamble (D102); goldens for the five corpus parts that cover the dialect, the others `golden: false` and checked by `verify-corpus` (D128) | 2 | |
 | M1.19 | Oracle: the reader profiles of `smoothieware` and `makera` (owner paths, D33: the oracle-only session the owner assigns; lands before M1.18 and M1.20) | 4 | |
 | M1.20 | Makera dialect on the shared Smoothieware table, machine definitions `makera-z1` and `makera-z1-pro`, goldens; after the owner's kit results (architecture §6) | 4 | |
 | M1.15 | M1 oracle (owner, D28, D33): arcs and helices, `KeepOut`, achievable surface, G61 | 16 | ✓ #20 (0.7 h) |
