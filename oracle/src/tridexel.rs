@@ -439,6 +439,15 @@ impl TriDexel {
         self.z.head.len() + self.x.head.len() + self.y.head.len()
     }
 
+    /// Rays in all three directions plus their further intervals: the model's size for the
+    /// snapshot cap (M6.10).
+    pub fn intervals(&self) -> u64 {
+        [&self.z, &self.x, &self.y]
+            .iter()
+            .map(|r| r.head.len() as u64 + r.pool.iter().map(|v| v.len() as u64).sum::<u64>())
+            .sum()
+    }
+
     /// The top of the material on the Z ray of cell `(i, j)`, if any.
     pub fn z_top(&self, i: usize, j: usize) -> Option<f32> {
         let k = j.checked_mul(self.grid.nx)?.checked_add(i)?;
@@ -601,6 +610,20 @@ impl TriDexel {
             }
         }
         Ok(out)
+    }
+
+    /// The box of the stock whose rays [`TriDexel::cut`] may change along `seg`: the cutter's
+    /// reach, unbounded along the tool axis and clipped to the stock's box, as both cut paths
+    /// walk it (review of #609, B1). `None` when it misses the stock.
+    pub(crate) fn cut_reach(
+        &self,
+        cutter: &CutterShape,
+        seg: &PoseSegment,
+        grow: f64,
+    ) -> Option<(Vec3, Vec3)> {
+        let u = seg.from.axis.get();
+        let (lo, hi) = self.reach(&[seg.from.p, seg.to.p], u, cut_radius(cutter, grow));
+        (lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z).then_some((lo, hi))
     }
 
     /// The box of the stock that a cutter of radius `r` with the axis `u` can reach while its
@@ -771,7 +794,7 @@ impl TriDexel {
         let start = a.dot(u);
         let g = self.grid;
         let area = g.cell * g.cell;
-        let (bl, bh) = self.reach(&[a, b], u, cutter.radius().max(rs));
+        let (bl, bh) = self.reach(&[a, b], u, cut_radius(cutter, grow));
         let mut out = FeedContact::default();
         let mut deepest = 0.0f64;
         let mut shank_excess = 0.0f64;
@@ -1517,6 +1540,14 @@ fn bisect(out: f64, inn: f64, len: f64, inside: &dyn Fn(f64) -> bool) -> f64 {
     }
     // The outer end, so the chord is never short by the bracket.
     o
+}
+
+/// The radius across the tool axis within which a cut may change a ray: the cutter's, or the
+/// shank's grown by `grow` where that is wider (the shank is measured, not cut, but the
+/// Z rays are walked to its reach). `grow` cleaned as [`TriDexel::cut`] cleans it.
+fn cut_radius(cutter: &CutterShape, grow: f64) -> f64 {
+    let grow = if grow.is_finite() { grow.max(0.0) } else { 0.0 };
+    cutter.radius().max(cutter.shank_radius() + grow)
 }
 
 #[cfg(test)]

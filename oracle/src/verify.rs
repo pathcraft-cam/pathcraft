@@ -232,13 +232,45 @@ fn verify_run(
     profile_work: u64,
     threads: &[ThreadSpec],
 ) -> Result<(Report, Option<Heightmap>), Cancelled> {
+    verify_run_full(files, input, operations, cancel, profile_work, threads)
+        .map(|(r, hm, _)| (r, hm))
+}
+
+/// [`verify_sequence_with_stock`] on a rotary setup: the report and the tri-dexel stock it
+/// judged (M6.8, M6.10); `None` on a table setup. The last of [`tri_dexel_snapshots`] is this
+/// stock, bit for bit.
+pub fn verify_sequence_with_tri_dexel(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    cancel: &Cancel,
+) -> Result<(Report, Option<TriDexel>), Cancelled> {
+    verify_run_full(
+        files,
+        input,
+        None,
+        cancel,
+        achievable::PROFILE_WORK_CAP,
+        &[],
+    )
+    .map(|(r, _, t)| (r, t))
+}
+
+/// [`verify_run`], also returning the tri-dexel stock of a rotary setup.
+fn verify_run_full(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    operations: Option<&[OpSpan]>,
+    cancel: &Cancel,
+    profile_work: u64,
+    threads: &[ThreadSpec],
+) -> Result<(Report, Option<Heightmap>, Option<TriDexel>), Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
     let tol = match Tolerances::owner() {
         Ok(t) => t,
         Err(e) => {
             col.push(Finding::new(code::INVALID_INPUT, Severity::Block, e));
-            return Ok((finish(col, Vec::new(), empty_metrics(0.0)), None));
+            return Ok((finish(col, Vec::new(), empty_metrics(0.0)), None, None));
         }
     };
     // The controller's arc tolerance (D94): it cuts an arc as line segments up to this far
@@ -300,7 +332,8 @@ fn verify_run(
     });
     let mut report = finish(col, file_reports, metrics);
     report.engagement = engagement;
-    Ok((report, run.hm))
+    let tdx = run.rotary.map(|r| r.tdx);
+    Ok((report, run.hm, tdx))
 }
 
 /// How the tri-dexel stock agreed with the heightmap over one run (oracle.md §3, M5.47).
@@ -714,12 +747,17 @@ pub fn stock_snapshots_cancellable(
     at: &[SnapshotAt],
     cancel: &Cancel,
 ) -> Result<Vec<Option<Heightmap>>, Unsupported> {
-    Ok(
-        snapshot_pass(files, input, at, cancel, false, &mut RegionBudget::new())?
-            .into_iter()
-            .map(|s| s.0)
-            .collect(),
-    )
+    Ok(snapshot_pass(
+        files,
+        input,
+        at,
+        cancel,
+        SnapMode::Heightmap,
+        &mut RegionBudget::new(),
+    )?
+    .into_iter()
+    .map(|s| s.hm.map(|b| *b))
+    .collect())
 }
 
 /// The thread region's stock after each point of `at` (simulation playback, M5.48): each
@@ -740,16 +778,68 @@ pub fn region_snapshots(
     at: &[SnapshotAt],
     cancel: &Cancel,
 ) -> Result<Vec<Option<RegionStock>>, Unsupported> {
-    Ok(
-        snapshot_pass(files, input, at, cancel, true, &mut RegionBudget::new())?
-            .into_iter()
-            .map(|s| s.1)
-            .collect(),
-    )
+    Ok(snapshot_pass(
+        files,
+        input,
+        at,
+        cancel,
+        SnapMode::Region,
+        &mut RegionBudget::new(),
+    )?
+    .into_iter()
+    .map(|s| s.region.map(|b| *b))
+    .collect())
 }
 
-/// One snapshot of [`snapshot_pass`]: the heightmap and, when asked, the region's stock.
-type Snap = (Option<Heightmap>, Option<RegionStock>);
+/// The tri-dexel stock of a rotary setup after each point of `at` (simulation playback,
+/// M6.10): each exactly the [`TriDexel`] of a full run of [`prefix_files`]`(files, at[i])`,
+/// every ray's intervals bit for bit, from the same pass as [`stock_snapshots`] and with its
+/// rules for a point whose cut-off text reads differently. A rotary setup (a cylinder
+/// clearance, D68) is judged on this stock, cylinder stock and any fixed tool axis included,
+/// so a snapshot is the full 3-D stock: Z, X and Y rays.
+///
+/// `None` on a table setup, where the tri-dexel is not the judged stock (the heightmap is,
+/// with M5.48's thread region): a caller draws [`stock_snapshots`] and [`region_snapshots`]
+/// there. On a rotary setup those two give `None`.
+///
+/// Errors: a point names no file, or the snapshots hold more than [`MAX_SNAPSHOT_CELLS`]
+/// rays and further intervals together.
+pub fn tri_dexel_snapshots(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    at: &[SnapshotAt],
+    cancel: &Cancel,
+) -> Result<Vec<Option<TriDexel>>, Unsupported> {
+    Ok(snapshot_pass(
+        files,
+        input,
+        at,
+        cancel,
+        SnapMode::TriDexel,
+        &mut RegionBudget::new(),
+    )?
+    .into_iter()
+    .map(|s| s.tdx.map(|b| *b))
+    .collect())
+}
+
+/// Which stock a [`snapshot_pass`] keeps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SnapMode {
+    Heightmap,
+    Region,
+    TriDexel,
+}
+
+/// One snapshot of [`snapshot_pass`]: the stock its mode keeps.
+#[derive(Debug, Clone, Default)]
+struct Snap {
+    // Boxed: the pass sizes one per point before any cap is checked, so an empty one stays
+    // three pointers (review of #609's fixes, O1).
+    hm: Option<Box<Heightmap>>,
+    region: Option<Box<RegionStock>>,
+    tdx: Option<Box<TriDexel>>,
+}
 
 /// The pass of [`stock_snapshots`] and [`region_snapshots`]; the region's snapshots of the
 /// whole call, its fallback points included, share `budget`.
@@ -758,7 +848,7 @@ fn snapshot_pass(
     input: &VerifyInput,
     at: &[SnapshotAt],
     cancel: &Cancel,
-    region: bool,
+    mode: SnapMode,
     budget: &mut RegionBudget,
 ) -> Result<Vec<Snap>, Unsupported> {
     cancel.check().map_err(cancelled)?;
@@ -773,24 +863,48 @@ fn snapshot_pass(
             files.len()
         )));
     }
-    let mut out: Vec<Snap> = vec![(None, None); at.len()];
+    let mut out: Vec<Snap> = vec![Snap::default(); at.len()];
     let Ok(tol) = Tolerances::owner() else {
         return Ok(out); // as verify_sequence_with_stock: no stock model
     };
     let mut col = Collector::default();
     let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, false, cancel);
-    let Some(cells) = run.hm.as_ref().map(|h| h.grid.cells() as u64) else {
-        return Ok(out);
-    };
-    if !region && cells.saturating_mul(at.len() as u64) > MAX_SNAPSHOT_CELLS {
-        return Err(bad(format!(
-            "{} snapshots of {cells} cells each are more than {MAX_SNAPSHOT_CELLS} cells",
-            at.len()
-        )));
+    // The judged stock: the tri-dexel on a rotary setup, the heightmap (and its thread
+    // region) elsewhere. A mode whose stock is not the judged one has nothing to return.
+    let rotary = run.rotary.is_some();
+    match mode {
+        SnapMode::TriDexel if !rotary => return Ok(out),
+        SnapMode::Heightmap | SnapMode::Region if rotary || run.hm.is_none() => return Ok(out),
+        _ => {}
+    }
+    if mode == SnapMode::Heightmap {
+        let cells = run.hm.as_ref().map_or(0, |h| h.grid.cells() as u64);
+        if cells.saturating_mul(at.len() as u64) > MAX_SNAPSHOT_CELLS {
+            return Err(bad(format!(
+                "{} snapshots of {cells} cells each are more than {MAX_SNAPSHOT_CELLS} cells",
+                at.len()
+            )));
+        }
+    }
+    if mode == SnapMode::TriDexel {
+        // Every snapshot holds at least the stock's rays, and they never change: refuse before
+        // the pass what cannot fit (review of #609, B3). Growth during the pass is counted per
+        // snapshot (`grab`).
+        let rays = run.tri_dexel().map_or(0, |t| t.rays() as u64);
+        if rays.saturating_mul(at.len() as u64) > MAX_SNAPSHOT_CELLS {
+            return Err(bad(format!(
+                "{} snapshots of {rays} rays each are more than {MAX_SNAPSHOT_CELLS} rays and \
+                 intervals",
+                at.len()
+            )));
+        }
     }
     let mut order: Vec<(SnapshotAt, usize)> = at.iter().copied().zip(0..).collect();
     order.sort();
     let mut fallback: Vec<usize> = Vec::new();
+    // Tri-dexel rays and intervals over all snapshots of the call (a region's count against
+    // `budget`).
+    let mut intervals = 0u64;
     let mut next = 0usize;
     for (fi, file) in files.iter().enumerate() {
         if next >= order.len() {
@@ -825,10 +939,19 @@ fn snapshot_pass(
         };
         let last = next >= order.len();
         let mut st = run.begin_file(fi, file, &mut col);
+        // As the checking run, so a move that first sets an angle is a rotation here too
+        // (review of #609, B2).
+        st.rotary_set = full.as_ref().map_or([None; 3], |p| p.rotary_set);
         let mut d = 0usize;
         for (k, ev) in events.iter().enumerate() {
             while let Some(&(_, i)) = direct.get(d).filter(|(dk, _)| *dk == k) {
-                grab(&mut run, &mut out, i, (region, cancel), budget)?;
+                grab(
+                    &mut run,
+                    &mut out,
+                    i,
+                    (mode, cancel),
+                    (&mut intervals, budget),
+                )?;
                 d += 1;
             }
             if last && d >= direct.len() {
@@ -838,7 +961,13 @@ fn snapshot_pass(
             run.go().map_err(cancelled)?;
         }
         for &(_, i) in direct.get(d..).unwrap_or(&[]) {
-            grab(&mut run, &mut out, i, (region, cancel), budget)?;
+            grab(
+                &mut run,
+                &mut out,
+                i,
+                (mode, cancel),
+                (&mut intervals, budget),
+            )?;
         }
     }
     // Points whose cut-off text reads differently: the cut-off sequence itself, read whole
@@ -849,15 +978,9 @@ fn snapshot_pass(
             file: a.file,
             line: usize::MAX,
         };
-        let stock = snapshot_pass(
-            &prefix_files(files, a),
-            input,
-            &[end],
-            cancel,
-            region,
-            budget,
-        )?;
-        let snap = stock.into_iter().next().unwrap_or((None, None));
+        let stock = snapshot_pass(&prefix_files(files, a), input, &[end], cancel, mode, budget)?;
+        let snap = stock.into_iter().next().unwrap_or_default();
+        add_intervals(&mut intervals, tdx_size(snap.tdx.as_deref()))?;
         if let Some(o) = out.get_mut(i) {
             *o = snap;
         }
@@ -865,25 +988,58 @@ fn snapshot_pass(
     Ok(out)
 }
 
+/// The size of a tri-dexel snapshot: its rays and their further intervals.
+fn tdx_size(t: Option<&TriDexel>) -> u64 {
+    t.map_or(0, TriDexel::intervals)
+}
+
+/// Counts `n` more tri-dexel rays and intervals against [`MAX_SNAPSHOT_CELLS`] (a region
+/// snapshot counts against its [`RegionBudget`] instead).
+fn add_intervals(total: &mut u64, n: u64) -> Result<(), Unsupported> {
+    *total = total.saturating_add(n);
+    if *total > MAX_SNAPSHOT_CELLS {
+        return Err(Unsupported {
+            code: code::INVALID_INPUT,
+            message: format!(
+                "the snapshots hold more than {MAX_SNAPSHOT_CELLS} rays and intervals"
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// Takes the snapshot `i` of the pass from the run as it stands.
 fn grab(
     run: &mut Run<'_>,
     out: &mut [Snap],
     i: usize,
-    (region, cancel): (bool, &Cancel),
-    budget: &mut RegionBudget,
+    (mode, cancel): (SnapMode, &Cancel),
+    (intervals, budget): (&mut u64, &mut RegionBudget),
 ) -> Result<(), Unsupported> {
-    let r = if region {
-        run.region_stock(cancel, budget).map_err(region_stop)?
-    } else {
-        None
+    // Each pass keeps only its mode's stock. A tri-dexel snapshot is counted before it is
+    // cloned, a region snapshot by its budget as it is built.
+    let snap = match mode {
+        SnapMode::Heightmap => Snap {
+            hm: run.hm.clone().map(Box::new),
+            ..Snap::default()
+        },
+        SnapMode::Region => Snap {
+            region: run
+                .region_stock(cancel, budget)
+                .map_err(region_stop)?
+                .map(Box::new),
+            ..Snap::default()
+        },
+        SnapMode::TriDexel => {
+            add_intervals(intervals, tdx_size(run.tri_dexel()))?;
+            Snap {
+                tdx: run.tri_dexel().cloned().map(Box::new),
+                ..Snap::default()
+            }
+        }
     };
     if let Some(o) = out.get_mut(i) {
-        // A region pass returns no heightmaps, so it keeps none.
-        if !region {
-            o.0.clone_from(&run.hm);
-        }
-        o.1 = r;
+        *o = snap;
     }
     Ok(())
 }
@@ -1068,9 +1224,10 @@ pub(crate) struct LaserRun {
 impl<'a> Run<'a> {
     /// `checks: false` builds a run for stock snapshots only ([`stock_snapshots`],
     /// [`crate::StockPlayer`]): it skips the closed-mesh check, the exact part, the rapid checks
-    /// and the per-feed fixture and exact checks, none of which changes the stock. Under the
-    /// clearance cylinder such a run has no stock model at all (a rotary setup is judged on the
-    /// tri-dexel, which a snapshot run does not build here), so its snapshots are `None`.
+    /// and the per-feed fixture and exact checks, none of which changes the stock. On a rotary
+    /// setup it builds the tri-dexel stock without the checks' data ([`RotaryRun::checks`]
+    /// `None`), and decides which moves turn a joint as the checking run does, so both cut the
+    /// same moves (M6.10).
     pub(crate) fn new(
         input: InputRef<'a>,
         tol: &Tolerances,
@@ -1473,7 +1630,8 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        let rotary = if checks && laser.is_none() && cylinder.is_some() {
+        // A snapshot run builds the rotary stock too, without the checks' data (M6.10).
+        let rotary = if laser.is_none() && cylinder.is_some() {
             // What the tri-dexel path does not judge yet is refused by name (rule 2).
             let mut refuse = |what: &str| {
                 col.push(Finding::new(
@@ -1514,47 +1672,54 @@ impl<'a> Run<'a> {
                             .limit(res.cell),
                         );
                     }
-                    // The machine-frame fixtures as solids for the holder stacks (M6.9).
-                    let pieces = holder_pieces.clone();
-                    let mut machine_solids = Vec::new();
-                    for o in obstacles.iter().filter(|o| {
-                        input
-                            .fixtures
-                            .get(o.index)
-                            .is_some_and(|f| f.frame == FixtureFrame::Machine)
-                    }) {
-                        // A fixture the holder cannot be judged against is reported, never
-                        // dropped (review of #605, N1).
-                        match crate::turned::box_mesh(o.min, o.max) {
-                            Some(m) => machine_solids.push((o.index, ExactPart::new(&m))),
-                            None => col.push(Finding::new(
-                                code::INVALID_INPUT,
-                                Severity::Block,
-                                format!(
-                                    "fixture {}: its box cannot be built for the holder check",
-                                    o.index
-                                ),
-                            )),
+                    // The holder stacks (M6.9; read once, above) and the machine-frame fixtures as
+                    // solids for them.
+                    let checks_data = checks.then(|| {
+                        let pieces = holder_pieces.clone();
+                        let mut machine_solids = Vec::new();
+                        for o in obstacles.iter().filter(|o| {
+                            input
+                                .fixtures
+                                .get(o.index)
+                                .is_some_and(|f| f.frame == FixtureFrame::Machine)
+                        }) {
+                            // A fixture the holder cannot be judged against is reported, never
+                            // dropped (review of #605, N1).
+                            match crate::turned::box_mesh(o.min, o.max) {
+                                Some(m) => machine_solids.push((o.index, ExactPart::new(&m))),
+                                None => col.push(Finding::new(
+                                    code::INVALID_INPUT,
+                                    Severity::Block,
+                                    format!(
+                                        "fixture {}: its box cannot be built for the holder check",
+                                        o.index
+                                    ),
+                                )),
+                            }
                         }
-                    }
+                        RotaryChecks {
+                            turned: TurnedCache::new(
+                                part_closed.then(|| input.part.clone()),
+                                obstacles
+                                    .iter()
+                                    .filter(|o| {
+                                        input
+                                            .fixtures
+                                            .get(o.index)
+                                            .is_some_and(|f| f.frame == FixtureFrame::Workpiece)
+                                    })
+                                    .map(|o| (o.index, o.min, o.max))
+                                    .collect(),
+                            ),
+                            pieces,
+                            machine_solids,
+                        }
+                    });
                     Some(RotaryRun {
                         tdx,
-                        turned: TurnedCache::new(
-                            part_closed.then(|| input.part.clone()),
-                            obstacles
-                                .iter()
-                                .filter(|o| {
-                                    input
-                                        .fixtures
-                                        .get(o.index)
-                                        .is_some_and(|f| f.frame == FixtureFrame::Workpiece)
-                                })
-                                .map(|o| (o.index, o.min, o.max))
-                                .collect(),
-                        ),
                         removed: 0.0,
-                        pieces,
-                        machine_solids,
+                        changed: None,
+                        checks: checks_data,
                     })
                 }
                 Err(u) => {
@@ -1738,11 +1903,25 @@ impl<'a> Run<'a> {
         cancel: &Cancel,
         budget: &mut RegionBudget,
     ) -> Result<Option<RegionStock>, RegionStop> {
+        if self.rotary.is_some() {
+            return Ok(None); // the region is judged on table setups only
+        }
         let input = self.input.clone();
         match &mut self.region {
             Some(r) => r.stock(&input.stock, cancel, budget),
             None => Ok(None),
         }
+    }
+
+    /// The tri-dexel stock of a rotary setup (M6.8, M6.10).
+    pub(crate) fn tri_dexel(&self) -> Option<&TriDexel> {
+        self.rotary.as_ref().map(|r| &r.tdx)
+    }
+
+    /// The box every tri-dexel ray whose intervals changed passes through, since this was last
+    /// called ([`RotaryRun::cut`]); then it forgets it.
+    pub(crate) fn take_tri_changed(&mut self) -> Option<(Vec3, Vec3)> {
+        self.rotary.as_mut().and_then(|r| r.changed.take())
     }
 
     /// [`RegionLog::take_changed`] of the run's region.
@@ -2333,9 +2512,11 @@ impl<'a> Run<'a> {
                 }
             }
         }
-        let sets_angle = match (self.checks, self.cylinder) {
-            (true, Some(cyl)) => self.rotary_known(st, ev, &cyl, from, to, col),
-            _ => false,
+        // Every run decides "rotating" alike, so a snapshot run cuts what the checking run cuts
+        // (review of #609, B2); a snapshot run's findings are discarded.
+        let sets_angle = match self.cylinder {
+            Some(cyl) => self.rotary_known(st, ev, &cyl, from, to, col),
+            None => false,
         };
         // Rotary motion (M6.6): a rapid that turns a rotary joint under the clearance cylinder
         // is judged (`rapid`); anything else that turns one is not verified yet. The move that
@@ -3033,10 +3214,14 @@ impl<'a> Run<'a> {
         out: &mut Vec<Finding>,
     ) {
         let Some(rot) = &self.rotary else { return };
-        let Some(pieces) = rot.pieces.get(&tool.number) else {
+        let Some(pieces) = rot.checks.as_ref().and_then(|c| c.pieces.get(&tool.number)) else {
             return;
         };
-        if rot.machine_solids.is_empty() {
+        if rot
+            .checks
+            .as_ref()
+            .is_none_or(|c| c.machine_solids.is_empty())
+        {
             return;
         }
         let sections = self
@@ -3065,7 +3250,7 @@ impl<'a> Run<'a> {
         {
             let p = p.grown(grow);
             let name = p.kind.name(sections);
-            for (i, solid) in &rot.machine_solids {
+            for (i, solid) in rot.checks.iter().flat_map(|c| &c.machine_solids) {
                 let worst = match &seg {
                     Some(seg) => match solid.piece_contact(&p, seg, 0.0) {
                         Ok(g) => g,
@@ -3118,8 +3303,10 @@ impl<'a> Run<'a> {
         if boxes.is_empty() {
             return;
         }
-        let Some(rot) = &mut self.rotary else { return };
-        let t = match rot.turned.get(u) {
+        let Some(ch) = self.rotary.as_mut().and_then(|r| r.checks.as_mut()) else {
+            return;
+        };
+        let t = match ch.turned.get(u) {
             Ok(t) => t,
             Err(m) => {
                 out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
@@ -3329,7 +3516,7 @@ impl<'a> Run<'a> {
         out: &mut Vec<Finding>,
     ) {
         let Some(rot) = &self.rotary else { return };
-        let Some(pieces) = rot.pieces.get(&tool.number) else {
+        let Some(pieces) = rot.checks.as_ref().and_then(|c| c.pieces.get(&tool.number)) else {
             return;
         };
         let sections = self
@@ -3384,7 +3571,7 @@ impl<'a> Run<'a> {
             HolderSweep::Box(_) => 0.0,
         };
         let Some(rot) = &self.rotary else { return };
-        let Some(pieces) = rot.pieces.get(&tool.number) else {
+        let Some(pieces) = rot.checks.as_ref().and_then(|c| c.pieces.get(&tool.number)) else {
             return;
         };
         let pieces: Vec<crate::holder::Frustum> = pieces.iter().map(|p| p.grown(grow)).collect();
@@ -3395,8 +3582,10 @@ impl<'a> Run<'a> {
             .iter()
             .map(|f| f.name.as_str())
             .collect();
-        let Some(rot) = &mut self.rotary else { return };
-        let t = match rot.turned.get(u) {
+        let Some(ch) = self.rotary.as_mut().and_then(|r| r.checks.as_mut()) else {
+            return;
+        };
+        let t = match ch.turned.get(u) {
             Ok(t) => t,
             Err(m) => {
                 out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
@@ -3438,7 +3627,7 @@ impl<'a> Run<'a> {
         out: &mut Vec<Finding>,
     ) {
         let Some(rot) = &self.rotary else { return };
-        let Some(pieces) = rot.pieces.get(&tool.number) else {
+        let Some(pieces) = rot.checks.as_ref().and_then(|c| c.pieces.get(&tool.number)) else {
             return;
         };
         let sections = self
@@ -3488,8 +3677,10 @@ impl<'a> Run<'a> {
         if boxes.is_empty() {
             return;
         }
-        let Some(rot) = &mut self.rotary else { return };
-        let t = match rot.turned.get(u) {
+        let Some(ch) = self.rotary.as_mut().and_then(|r| r.checks.as_mut()) else {
+            return;
+        };
+        let t = match ch.turned.get(u) {
             Ok(t) => t,
             Err(m) => {
                 out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
@@ -3680,14 +3871,14 @@ impl<'a> Run<'a> {
         if tool.thread {
             return false;
         }
-        // The exact part check, turned. It never decides whether the move cuts: what it
-        // cannot judge is its own block finding, and the cut below runs.
+        // The exact part check, turned. A check never decides whether the move cuts: what it
+        // cannot judge is its own finding, and the cut below runs as in a snapshot run.
         if self.exact.is_some()
-            && let Some(rot) = &mut self.rotary
+            && let Some(ch) = self.rotary.as_mut().and_then(|r| r.checks.as_mut())
         {
             let shape = tool.shape.grown(grow);
             let gouge_tol = self.tol.gouge_mm;
-            match rot.turned.get(u) {
+            match ch.turned.get(u) {
                 Err(m) => out.push(Finding::new(code::UNSUPPORTED, Severity::Block, m)),
                 Ok(t) => {
                     // `exact` is set exactly when the part is closed, and the cache was built with the
@@ -3733,14 +3924,13 @@ impl<'a> Run<'a> {
         let Some(rot) = &mut self.rotary else {
             return false;
         };
-        let c = match rot.tdx.cut(&tool.shape, s, grow) {
+        let c = match rot.cut(&tool.shape, s, grow) {
             Ok(c) => c,
             Err(e) => {
                 out.push(Finding::new(e.code, Severity::Block, e.message));
                 return true;
             }
         };
-        rot.removed += c.contact.removed_volume;
         st.removed += c.contact.removed_volume;
         self.changed = union_rect(self.changed, c.changed);
         if c.contact.cells > 0 && !st.spindle_on {
@@ -3848,6 +4038,11 @@ impl<'a> Run<'a> {
                 CylinderRapid::PlusZ => {}
             }
             if self.rotary.is_some() {
+                if !self.checks {
+                    // Rapids never change the stock: a snapshot run sweeps none (review of
+                    // #609, N2).
+                    return false;
+                }
                 return self.rapid_rotary(tool, s, out);
             }
         }
@@ -5090,8 +5285,9 @@ pub(crate) struct FileState {
     index: usize,
     /// The reader's `Program::axis_set` (all `None` for a run without checks).
     axis_set: [Option<usize>; 3],
-    /// The reader's `Program::rotary_set` (M6.6; all `None` for a run without checks).
-    rotary_set: [Option<usize>; 3],
+    /// The reader's `Program::rotary_set` (M6.6), in every run that reads the file: it decides
+    /// which moves turn a joint, and so which moves cut.
+    pub(crate) rotary_set: [Option<usize>; 3],
     /// An M2/M30 was read.
     ended: bool,
     /// The file's arcs were reported as cut to an unstated accuracy (D94): once per file.
@@ -5232,15 +5428,69 @@ enum HolderSweep {
     Box([Vec3; 8]),
 }
 
-/// A rotary setup's judging state (M6.8, D68): the tri-dexel stock, the part and the
-/// workpiece-frame fixtures turned per tool axis, and the volume the feed moves removed.
+/// A rotary setup's state (M6.8, D68): the tri-dexel stock and the volume the feed moves
+/// removed, which [`RotaryRun::cut`] alone changes, and the checks' data. A checking run and a
+/// snapshot run (M6.10, no checks) step the stock with the same code: the checks read the
+/// stock (`&TriDexel`) and never decide whether a move cuts.
 #[derive(Debug, Clone)]
 struct RotaryRun {
     tdx: TriDexel,
-    turned: TurnedCache,
     removed: f64,
+    /// A box every ray the cuts changed passes through, since it was last taken.
+    changed: Option<(Vec3, Vec3)>,
+    /// `None` in a snapshot run.
+    checks: Option<RotaryChecks>,
+}
+
+/// What the rotary checks keep: the part and the workpiece-frame fixtures turned per tool
+/// axis, the holder pieces and the machine-frame fixtures.
+#[derive(Debug, Clone)]
+struct RotaryChecks {
+    turned: TurnedCache,
     /// The holder and shank pieces of each tool with holder data (M6.9).
     pieces: BTreeMap<u32, Vec<crate::holder::Frustum>>,
     /// `(fixture index, solid)` per machine-frame fixture, in machine coordinates (M6.9).
     machine_solids: Vec<(usize, ExactPart)>,
+}
+
+impl RotaryRun {
+    /// The cut of a feed move's piece on the tri-dexel stock: the one place the stock changes.
+    fn cut(
+        &mut self,
+        shape: &CutterShape,
+        s: &PoseSegment,
+        grow: f64,
+    ) -> Result<FeedContact, Unsupported> {
+        // The rays the cut may change, as it walks them: the cutter's reach, unbounded along
+        // the tool axis (review of #609, B1). Added before the cut, which may change rays and
+        // then fail (too many intervals) while the file goes on (review of #609's fixes, S1).
+        if let Some(bx) = self.tdx.cut_reach(shape, s, grow) {
+            self.changed = Some(match self.changed {
+                Some((l, h)) => (l.min(bx.0), h.max(bx.1)),
+                None => bx,
+            });
+        }
+        let c = self.tdx.cut(shape, s, grow)?;
+        self.removed += c.contact.removed_volume;
+        Ok(c)
+    }
+}
+
+#[cfg(test)]
+mod snapshot_cap_tests {
+    use super::*;
+
+    /// Review of #609, B3: the count crosses the cap as intervals grow during a pass.
+    #[test]
+    fn intervals_past_the_cap_are_refused() {
+        let mut total = 0u64;
+        assert!(add_intervals(&mut total, MAX_SNAPSHOT_CELLS - 1).is_ok());
+        assert!(add_intervals(&mut total, 1).is_ok(), "the cap itself fits");
+        let e = add_intervals(&mut total, 1).unwrap_err();
+        assert_eq!(e.code, code::INVALID_INPUT);
+        // Saturating: a huge count cannot wrap back under the cap.
+        let mut big = MAX_SNAPSHOT_CELLS;
+        assert!(add_intervals(&mut big, u64::MAX).is_err());
+        assert_eq!(big, u64::MAX);
+    }
 }
