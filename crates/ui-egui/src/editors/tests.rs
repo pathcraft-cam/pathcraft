@@ -27,7 +27,7 @@ mod slopes;
 mod stock;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 const KINDS: [&str; 14] = [
     "facing",
     "profile",
@@ -607,7 +607,7 @@ fn each_operation_shows_the_shared_fields_its_strategy_reads() {
                 "number": 1, "name": "ball", "cutter": { "kind": "ball", "d": 6 },
                 "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
                 "flutes": 2, "center_cutting": true } }],
-            "parts": [{ "id": "block", "source": { "path": "/w/part.stl",
+            "parts": [{ "id": "block", "source": { "path": crate::abs!("/w/part.stl"),
                 "sha256": "0".repeat(64), "format": "stl" } }],
             "setups": [{
                 "id": "top",
@@ -1417,7 +1417,7 @@ const BLOCK_STL: &[u8] = include_bytes!("../../../../corpus/01-block/part.stl");
 fn solid_job() -> Harness<'static, Shell> {
     let mut host = MemHost::default();
     host.files
-        .insert("/w/part.stl".to_owned(), BLOCK_STL.to_vec());
+        .insert(crate::abs!("/w/part.stl").to_owned(), BLOCK_STL.to_vec());
     let mut h = harness_sized(shell_with(host), TALL);
     let op = |id: &str, kind: Value, heights: Value| {
         json!({ "id": id, "tool": "ball6", "kind": kind,
@@ -1438,7 +1438,7 @@ fn solid_job() -> Harness<'static, Shell> {
         "parts": [{
             "id": "block",
             "source": {
-                "path": "/w/part.stl",
+                "path": crate::abs!("/w/part.stl"),
                 "sha256": pathcraft_engine::sha256::hex(BLOCK_STL),
                 "format": "stl"
             }

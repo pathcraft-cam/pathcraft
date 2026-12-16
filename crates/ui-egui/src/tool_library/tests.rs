@@ -18,7 +18,7 @@ use crate::harness::library;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const POCKET_JOB: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/job.json");
-const JOB: &str = "/w/07/job.json";
+const JOB: &str = crate::abs!("/w/07/job.json");
 /// The demo flat end mill's row in the tool library window (M2d.8).
 const FLAT: &str = "Library tool flat6.35";
 
@@ -31,7 +31,10 @@ impl Fixture {
     /// The shell over the corpus 07 files and a settings store holding `stored` as the tool
     /// library (or nothing); `None` for `settings` runs it without a store.
     fn new(stored: Option<&[u8]>) -> Fixture {
-        let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+        let files = SharedHost::with(&[
+            (JOB, POCKET_JOB),
+            (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
+        ]);
         let settings = MemSettings::over(&files);
         if let Some(b) = stored {
             settings

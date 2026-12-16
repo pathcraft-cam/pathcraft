@@ -16,7 +16,7 @@ use egui::Modifiers;
 use serde_json::json;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 /// A facing pass named `id` added to the active setup.
 fn add_facing(s: &mut Script<'_, '_>, id: &str) {

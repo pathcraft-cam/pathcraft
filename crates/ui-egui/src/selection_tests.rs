@@ -27,11 +27,13 @@ const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dx
 /// The corpus pocket job (07) open in a shell, laid out tall.
 fn pocket<'a>() -> Harness<'a, Shell> {
     let mut host = MemHost::default();
-    host.files.insert("/w/job.json".into(), POCKET_JOB.to_vec());
-    host.files.insert("/w/part.dxf".into(), POCKET_DXF.to_vec());
+    host.files
+        .insert(crate::abs!("/w/job.json").into(), POCKET_JOB.to_vec());
+    host.files
+        .insert(crate::abs!("/w/part.dxf").into(), POCKET_DXF.to_vec());
     let mut h = harness_sized(shell_with(host), TALL);
     h.state_mut()
-        .call("job.open", json!({ "path": "/w/job.json" }))
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
         .unwrap();
     h.state_mut().refresh();
     h.run();

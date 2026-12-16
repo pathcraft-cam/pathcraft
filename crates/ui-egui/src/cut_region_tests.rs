@@ -27,12 +27,15 @@ const NESTED_DXF: &[u8] = include_bytes!("../../../corpus/12-nested-pockets/part
 
 fn nested_with(job: &Value) -> Harness<'static, Shell> {
     let mut host = MemHost::default();
+    host.files.insert(
+        crate::abs!("/w/job.json").into(),
+        serde_json::to_vec(job).unwrap(),
+    );
     host.files
-        .insert("/w/job.json".into(), serde_json::to_vec(job).unwrap());
-    host.files.insert("/w/part.dxf".into(), NESTED_DXF.to_vec());
+        .insert(crate::abs!("/w/part.dxf").into(), NESTED_DXF.to_vec());
     let mut h = harness_sized(shell_with(host), TALL);
     h.state_mut()
-        .call("job.open", json!({ "path": "/w/job.json" }))
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
         .unwrap();
     h.state_mut().refresh();
     h.run();

@@ -23,7 +23,7 @@ use serde_json::json;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const POCKET_JOB: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/job.json");
-const JOB: &str = "/w/07/job.json";
+const JOB: &str = crate::abs!("/w/07/job.json");
 const SHOP: &str = "tool-libraries/shop.json";
 
 /// The corpus pocket job's `flat6` (T1) as the library "Shop" holds it, with flutes of
@@ -61,7 +61,7 @@ impl Fixture {
     /// A shell over the job file `job` and a settings store holding `library` as the
     /// library "Shop"; no job is open yet.
     fn new(job: &[u8], library: Option<Vec<u8>>) -> Fixture {
-        let files = SharedHost::with(&[(JOB, job), ("/w/07/part.dxf", POCKET_DXF)]);
+        let files = SharedHost::with(&[(JOB, job), (crate::abs!("/w/07/part.dxf"), POCKET_DXF)]);
         let settings = MemSettings::over(&files);
         if let Some(b) = library {
             settings.store.borrow_mut().insert(SHOP.into(), b);

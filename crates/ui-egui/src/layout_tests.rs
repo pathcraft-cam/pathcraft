@@ -22,9 +22,9 @@ use crate::panels::Pane;
 use crate::panels::STRIP;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
-const STEP_PATH: &str = "/w/bracket.step";
-const OUTPUT: &str = "/w/out/07-pocket-rect-with-a-long-name.nc";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
+const STEP_PATH: &str = crate::abs!("/w/bracket.step");
+const OUTPUT: &str = crate::abs!("/w/out/07-pocket-rect-with-a-long-name.nc");
 
 /// The window sizes the guard rails hold at, in points.
 const SIZES: [[f32; 2]; 3] = [[800.0, 600.0], [1280.0, 800.0], [1920.0, 1080.0]];

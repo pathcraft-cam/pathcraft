@@ -1344,6 +1344,8 @@ const GOLDEN_TESTS: &[&str] = &[
 
 /// The `cargo test` arguments of the `test` gate: the whole workspace with the gated features but
 /// the golden tests, which the `golden` gate of the same run runs with 1 and with 8 threads.
+/// `--no-fail-fast` runs every test binary even when one fails, so that one run reports every
+/// failing binary (a platform's CI otherwise shows only the first).
 fn full_test_args() -> Vec<String> {
     let mut args: Vec<String> = [
         "test",
@@ -1351,6 +1353,7 @@ fn full_test_args() -> Vec<String> {
         "--locked",
         "--features",
         GATED_FEATURES,
+        "--no-fail-fast",
         "--",
     ]
     .iter()
@@ -2121,17 +2124,18 @@ mod tests {
     fn the_full_test_skips_exactly_the_golden_tests() {
         let args = full_test_args();
         assert_eq!(
-            args[..6],
+            args[..7],
             [
                 "test",
                 "--workspace",
                 "--locked",
                 "--features",
                 GATED_FEATURES,
+                "--no-fail-fast",
                 "--"
             ]
         );
-        let skipped: Vec<&str> = args[6..]
+        let skipped: Vec<&str> = args[7..]
             .chunks(2)
             .map(|c| {
                 assert_eq!(c[0], "--skip");
@@ -2409,7 +2413,7 @@ mod tests {
         let own = args.iter().position(|a| a == "--").unwrap();
         let mut tests = Vec::new();
         let mut flags = Vec::new();
-        let mut it = args[5..own].iter();
+        let mut it = args[6..own].iter();
         while let Some(a) = it.next() {
             if a == "--test" {
                 tests.push(it.next().unwrap().as_str());
@@ -2468,8 +2472,8 @@ mod tests {
             for c in cmds.iter().filter(|c| c[0] == "test") {
                 // The same run as the whole gate, but for the targets.
                 let own = c.iter().position(|a| a == "--").unwrap();
-                assert_eq!(c[..5], full[..5], "{part}");
-                assert_eq!(c[own..], full[5..], "{part}");
+                assert_eq!(c[..6], full[..6], "{part}");
+                assert_eq!(c[own..], full[6..], "{part}");
                 let (t, f) = targets(c);
                 seen.extend(t);
                 if *part == TEST_REST {
@@ -2554,7 +2558,7 @@ mod tests {
             let c = &cmds[0];
             assert_eq!(c[..4], ["test", "--locked", "-p", "oracle"], "{part}");
             assert!(!c.contains(&"--workspace".to_owned()));
-            assert_eq!(own(c), full[5..], "{part}");
+            assert_eq!(own(c), full[6..], "{part}");
             // The oracle does not depend on the gated crate: no feature named.
             assert!(!c.contains(&GATED_FEATURES.to_owned()), "{part}");
         }
@@ -2578,7 +2582,7 @@ mod tests {
         assert!(
             joined[0].starts_with("test --locked -p cli -p ui --lib --bins --test user_guide --")
         );
-        assert_eq!(own(&cmds[0]), full[5..]);
+        assert_eq!(own(&cmds[0]), full[6..]);
         assert!(joined[1].starts_with("test --locked -p ui --doc --"));
         assert_eq!(joined[2], "build --locked -p ui --examples");
         // With the engine, which depends on the gated crate, the commands that name the engine
@@ -2607,7 +2611,7 @@ mod tests {
             cmds[0].join(" "),
             format!(
                 "test --locked -p geom --lib --test geom_props -- {}",
-                full[6..].join(" ")
+                full[7..].join(" ")
             )
         );
         // Unknown names and parts are errors.
