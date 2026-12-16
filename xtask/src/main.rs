@@ -434,8 +434,8 @@ fn read(root: &Path, path: &str) -> Result<(String, String), String> {
 /// a GitHub `pull_request` run the package its title names (`Mn.k: …`, a shared change's too).
 /// `None` for a `chore:` or `Dn:` title, on `main` and in the nightly run (`push`, `schedule`),
 /// and in the merge queue: queue.yml runs on `pull_request_target`, `workflow_run` and
-/// `workflow_dispatch`, and its batch already holds the pull requests' merges, which
-/// `merged_packages` counts.
+/// `workflow_dispatch`, ci.yml on `merge_group` (D129), and the batch or merge group already
+/// holds the pull requests' merges, which `merged_packages` counts.
 fn own_package(args: &[String]) -> Result<Option<String>, String> {
     if let Some(id) = flag_value(args, "--as-merged")? {
         return match roadmap::package_id(id) {
@@ -2592,5 +2592,66 @@ mod tests {
         assert!(job("corpus").contains("--part corpus"));
         assert!(job("golden").contains("--part golden"));
         assert!(!job("golden").contains("CORPUS_DEPLOY_KEY"));
+    }
+
+    /// GitHub's merge queue (D129): ci.yml's `merge_group` run runs the same parts as the label
+    /// queue, each once, selects every part but `checks` by name, gives the corpus deploy key
+    /// only to the corpus part's steps, and its check `gate` waits for every job it judges.
+    #[test]
+    fn the_merge_group_runs_every_part_and_gate_needs_them_all() {
+        let root = workspace_root().unwrap();
+        let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
+        assert!(ci.contains("\n  merge_group:\n    types: [checks_requested]\n"));
+        let job = |name: &str| -> String {
+            ci.lines()
+                .skip_while(|l| *l != format!("  {name}:"))
+                .enumerate()
+                .take_while(|(i, l)| {
+                    *i == 0 || !l.starts_with("  ") || l.starts_with("   ") || l.starts_with("  #")
+                })
+                .map(|(_, l)| l)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let group = job("group");
+        let select = job("group-select");
+        let parts: Vec<&str> = CI_PARTS
+            .iter()
+            .map(|(p, _)| *p)
+            .filter(|p| *p != "test")
+            .chain(TEST_PARTS.iter().map(|(p, _)| *p))
+            .collect();
+        for part in &parts {
+            assert!(
+                group.contains(&format!("cargo xtask ci --no-deny --part {part}\n"))
+                    || group.contains(&format!("cargo xtask ci --no-deny --part {part} ")),
+                "the merge group runs no --part {part}"
+            );
+            if *part != "checks" {
+                assert!(select.contains(&format!("\"{part}\"")), "{part} is never selected");
+            }
+        }
+        assert_eq!(
+            group.matches("cargo xtask ci --no-deny --part ").count(),
+            parts.len()
+        );
+        // A step of `group`: from its `      - ` line to the next one.
+        let steps: Vec<&str> = group.split("\n      - ").skip(1).collect();
+        assert!(steps.iter().any(|s| s.contains("CORPUS_DEPLOY_KEY")));
+        for step in steps.iter().filter(|s| s.contains("CORPUS_DEPLOY_KEY")) {
+            assert!(step.contains("if: matrix.part == 'corpus'"), "{step}");
+        }
+        assert!(group.contains("fail-fast: true"));
+        assert!(job("group-deny").contains("cargo-deny-action"));
+        let gate = job("gate");
+        assert!(gate.contains("    needs: [gates, group-select, group, group-deny]\n"));
+        assert!(gate.contains("always()"));
+        // No other job of ci.yml runs on a merge group.
+        for name in ["gates", "tier2", "wasm", "golden-wasip1", "deny"] {
+            assert!(
+                job(name).contains("github.event_name != 'merge_group'"),
+                "{name} runs on a merge group"
+            );
+        }
     }
 }
