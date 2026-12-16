@@ -116,6 +116,13 @@ pub struct Timeline {
     pub waits: Vec<(usize, f64)>,
     /// With [`timed_timeline`]: where the times come from.
     pub timing: Option<Timing>,
+    /// The chord tolerance the arcs were cut at, mm: a chord lies within it of its arc.
+    pub tol: f64,
+    /// `(segments, chords)` per arc, in program order: the arc ends after that many segments,
+    /// and the oracle's simulation cuts it into that many chords (at `arc_chord_cell_fraction`
+    /// of the input's cell); 0 for an arc the oracle refuses. Playback counts the oracle's move
+    /// log by them ([`crate::play`]).
+    pub arc_chords: Vec<(usize, usize)>,
 }
 
 /// Where playback's times come from.
@@ -195,6 +202,8 @@ struct Builder<'a> {
     max: usize,
     t: Timeline,
     clock: Option<Clock>,
+    /// The oracle's chord tolerance for arcs, mm ([`Timeline::arc_chords`]).
+    fine_eps: f64,
 }
 
 impl Builder<'_> {
@@ -277,6 +286,7 @@ impl Builder<'_> {
                 if k > self.max.saturating_sub(self.t.classes.len()) {
                     return Err(too_many(self.max));
                 }
+                let fine = path.chord_count(self.fine_eps).unwrap_or(0);
                 self.start_at(self.pose(from, file, line)?)?;
                 for theta in path.chord_angles(k).into_iter().skip(1) {
                     let j = gcode::Joints {
@@ -286,6 +296,7 @@ impl Builder<'_> {
                     let p = self.pose(&j, file, line)?;
                     self.push(p, seg::FEED | ARC_FLAG)?;
                 }
+                self.t.arc_chords.push((self.t.classes.len(), fine));
             }
             EventKind::ToolChange { t } => {
                 let at = self.t.steps.len();
@@ -457,8 +468,13 @@ fn build(
     let mut b = Builder {
         input,
         max: max_segments,
-        t: Timeline::default(),
+        t: Timeline {
+            tol,
+            ..Timeline::default()
+        },
         clock: None,
+        fine_eps: pathcraft_oracle::Tolerances::owner().map_or(0.05, |t| t.arc_chord_cell_fraction)
+            * input.resolution.cell,
     };
     let mut programs = Vec::with_capacity(sim.files.len());
     for file in sim.files.iter() {

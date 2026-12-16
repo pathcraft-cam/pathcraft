@@ -1485,14 +1485,35 @@ fn a_region_without_a_mesh_keeps_the_grid_and_says_why() {
     let mut c = change_value(3, [0, 0, 0, 0], &[]);
     c["region"] = region_value(&[[2, 2, 1]], &[-10.0, -1.0], 0.5);
     p.take_stock(Ok(json!({ "value": c }))).unwrap();
+    // The frame starts the build and goes on (the job is only taken on a later frame).
     p.flush_stock();
+    assert!(p.region_building());
     assert!(
         p.region.is_some(),
         "the mesh shown went while the next was built"
     );
-    assert!(p.region_building() || p.stock.drawn.as_ref().unwrap().columns.len() == 1);
+    assert_eq!(p.stock.drawn.as_ref().unwrap().columns.len(), 4);
+    assert_eq!(triangles(&p.field), plain - 2);
     p.finish_region();
     assert!(!p.region_building());
     assert_eq!(p.stock.drawn.as_ref().unwrap().columns.len(), 1);
-    assert_ne!(p.field_frame().region.unwrap().1, version);
+    let (_, newer) = p.field_frame().region.unwrap();
+    assert_ne!(newer, version);
+    // A seek to before the thread (a whole grid without a region) while a mesh is being
+    // built: the mesh goes in that frame, and the one being built is never shown.
+    let mut c = change_value(3, [0, 0, 0, 0], &[]);
+    c["region"] = region_value(&[[3, 3, 1]], &[-10.0, -2.0], 0.5);
+    p.take_stock(Ok(json!({ "value": c }))).unwrap();
+    p.flush_stock();
+    assert!(p.region_building());
+    p.take_stock(Ok(
+        json!({ "value": change_value(3, [0, 0, 4, 3], &heights()) }),
+    ))
+    .unwrap();
+    p.flush_stock();
+    assert!(p.region.is_none() && p.stock.drawn.is_none());
+    assert_eq!(triangles(&p.field), plain);
+    p.finish_region();
+    assert!(p.region.is_none() && p.stock.drawn.is_none() && p.region_note.is_none());
+    assert!(p.field_frame().region.is_none());
 }

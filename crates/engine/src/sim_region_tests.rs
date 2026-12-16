@@ -371,6 +371,24 @@ fn another_tool_after_the_thread_changes_the_region_too() {
         at = to;
     }
     assert!(after >= 1, "the facing's change to the region never came");
+    // A fresh player answers as the warmed one (review B1(a)): the region's reach is known
+    // from the timeline, not from an earlier result.
+    let keep = ctx
+        .session
+        .simulations
+        .values_mut()
+        .next()
+        .unwrap()
+        .play
+        .take();
+    let v = advance(&mut ctx, Some(thread_end), steps);
+    let o = oracle_region(&ctx, steps).unwrap();
+    assert_ne!(Some(&o), oracle_region(&ctx, thread_end).as_ref());
+    let region = v
+        .get("region")
+        .expect("a fresh player's run over the facing has the region");
+    assert_drawn_is(&decode(region), &o);
+    ctx.session.simulations.values_mut().next().unwrap().play = keep;
     let play = ctx
         .session
         .simulations
@@ -384,5 +402,106 @@ fn another_tool_after_the_thread_changes_the_region_too() {
         "{} bytes in {:?}",
         play.keyframe_bytes(),
         play.keyframe_steps()
+    );
+}
+
+/// The M6 session with one more file for T1 (the drill), its preamble and spindle start taken
+/// from the program's T1 file, then `body`.
+fn with_t1_file(ctx: &mut Ctx, body: &str) {
+    let sim = ctx.session.simulations.values_mut().next().unwrap();
+    let t1 = sim.files.iter().find(|f| f.tool == Some(1)).unwrap();
+    let text = String::from_utf8(t1.text.clone()).unwrap();
+    let mut out = String::new();
+    for line in text.lines() {
+        let moves = line.starts_with("G0") || line.starts_with("G1");
+        if moves && (line.contains('X') || line.contains('Y')) {
+            break;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str(body);
+    out.push_str("G0 Z5\nM5\nM30\n");
+    let mut files: Vec<ProgramFile> = sim.files.to_vec();
+    files.push(ProgramFile {
+        name: "T1-extra.nc".to_owned(),
+        text: out.into_bytes(),
+        tool: Some(1),
+    });
+    sim.files = files.into();
+    sim.play = None;
+}
+
+/// Review B1(b): an arc is judged where it runs, not where its timeline chords (10 mm) do. A
+/// T1 arc of radius 32 whose top passes over the hole, while its one chord lies 9.4 mm below,
+/// caps the thread's columns; one-step `sim.advance` calls bring that change.
+#[test]
+fn an_arc_over_the_region_changes_it_where_it_runs() {
+    let mut ctx = session();
+    let r = Registry::new();
+    let advance = |ctx: &mut Ctx, from: Option<usize>, to: usize| {
+        let mut p = json!({ "path": "j/job.json", "to": to });
+        if let Some(f) = from {
+            p["from"] = json!(f);
+        }
+        r.invoke(ctx, "sim.advance", p)
+            .unwrap_or_else(|e| panic!("{e}"))["value"]
+            .clone()
+    };
+    let before = advance(&mut ctx, None, 0)["steps"].as_u64().unwrap() as usize;
+    with_t1_file(
+        &mut ctx,
+        "G0 Z5\nG0 X32.627 Y-1.873\nG1 Z-0.5 F300\nG3 X-12.627 Y-1.873 I-22.627 J-22.627 F1000\n",
+    );
+    let steps = advance(&mut ctx, None, 0)["steps"].as_u64().unwrap() as usize;
+    assert!(steps > before, "{before} → {steps}");
+    let v = advance(&mut ctx, None, before);
+    let mut held = v.get("region").map(decode);
+    for k in before..steps {
+        let v = advance(&mut ctx, Some(k), k + 1);
+        if let Some(region) = v.get("region") {
+            held = Some(decode(region));
+        }
+    }
+
+    let o = oracle_region(&ctx, steps).unwrap();
+    assert_ne!(
+        Some(&o),
+        oracle_region(&ctx, before).as_ref(),
+        "the arc changes nothing"
+    );
+    assert_drawn_is(held.as_ref().unwrap(), &o);
+}
+
+/// Review S1: a keyframe's player carries the region's move log, which holds an arc as the
+/// oracle's fine chords (about 56 for each of these semicircles, 168 k entries in all). A seek
+/// that never asks for the region keeps keyframes within the budget all the same: there are
+/// far fewer than the grid alone would allow (about 48 here).
+#[test]
+fn the_region_s_move_log_thins_the_keyframes_of_a_seek() {
+    let mut ctx = session();
+    let mut body = String::from("G0 Z5\nG0 X5 Y10\nG1 Z4 F1000\n");
+    for _ in 0..1500 {
+        body.push_str("G2 X15 Y10 I5 J0\nG2 X5 Y10 I-5 J0\n");
+    }
+    with_t1_file(&mut ctx, &body);
+    let sim = ctx.session.simulations.values().next().unwrap();
+    let t = sim::timeline(sim, 10.0, crate::preview::MAX_SEGMENTS).unwrap();
+    let mut play = crate::play::Play::new(sim, &t);
+    let steps = play.steps();
+    assert!(steps > 3000, "{steps} steps");
+    play.seek(steps, &Cancel::never()).unwrap();
+    let kept = play.keyframe_steps();
+    assert!(!kept.is_empty());
+    assert!(
+        play.keyframe_bytes() <= crate::play::KEYFRAME_BUDGET,
+        "{} bytes in {kept:?}",
+        play.keyframe_bytes()
+    );
+    let by_grid = (steps / crate::play::FIRST_INTERVAL).min(play.cap());
+    assert!(
+        kept.len() * 4 <= by_grid,
+        "{} keyframes, the grid alone allows {by_grid}",
+        kept.len()
     );
 }

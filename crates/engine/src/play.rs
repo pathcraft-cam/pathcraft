@@ -27,12 +27,14 @@
 //!   calls alone and get the same result (architecture §9.1, the Commands tab).
 //! * A run that can have a thread region (M5.49, D92): a keyframe's player also carries the
 //!   region's tiles and its move log. The oracle does not size them (issue #618 asks for
-//!   `StockPlayer::memory_bytes`), so they are estimated generously ([`Play::region_cost`])
-//!   and counted in the budget; the keyframes are thinned
-//!   again after each region result. The oracle is asked for the region only where it can
-//!   change: a whole result, a run of steps with a thread mill loaded, or, once there is a
-//!   region, a run whose moves come within reach of it (any tool's moves are replayed into its
-//!   tiles; the reach is the widest of every tool's cutter, shank and holder, plus 1 mm).
+//!   `StockPlayer::memory_bytes`), so they are estimated from the timeline before any region
+//!   result ([`Play::region_cost`]: the tiles the thread mills' moves can add, the log's entries
+//!   with an arc as the oracle's fine chords) and counted in the budget whenever a keyframe is
+//!   kept. The oracle is asked for the region only where it can change: a whole result, a run
+//!   of steps with a thread mill loaded, or a run whose tool can touch where the thread mills
+//!   before it can have made the region (any tool's moves are replayed into its tiles; the
+//!   reach is the widest of every tool's cutter, shank and holder, plus 1 mm, and an arc
+//!   counts where it runs, not where its chords do). Both depend only on the timeline.
 //! * A cancel (the command's token, which the oracle's player checks between the lines it
 //!   runs) returns `cancelled`. The player may then have stopped between two steps, so it goes
 //!   back to a fresh one at step 0; the keyframes, each taken at its step, stay. The next call
@@ -91,28 +93,32 @@ pub struct Play {
     /// Whether a run can have a thread region (`sim_region::may_have_region`): only then is
     /// the region followed.
     regions: bool,
-    /// Per step (index `k` for step `k + 1`): whether a thread mill is loaded, whose moves may
-    /// make or grow the region.
-    mills: Vec<bool>,
-    /// Per step: the extent `[x0, y0, x1, y1]` of its moves' tips in the workpiece frame. Once
-    /// there is a region, every tool's moves are replayed into its tiles and may change its
-    /// columns (a facing over a thread caps them), so a run of steps whose moves reach the
-    /// region, grown by [`Play::reach`], is asked about whatever the tool.
+    /// Per step (index `k` for step `k + 1`): the reach of the thread mill loaded
+    /// ([`mill_reach`]), `None` without one. Only a thread mill's moves make or grow the region.
+    mills: Vec<Option<f64>>,
+    /// Per step: the rectangle `[x0, y0, x1, y1]` of the workpiece frame its tool can touch:
+    /// its moves' tips, an arc's chord grown by how far the arc can stray from it, all grown by
+    /// the widest reach of any tool of the input ([`tool_reach`]). Once there is a region, every
+    /// tool's moves are replayed into its tiles and may change its columns (a facing over a
+    /// thread caps them).
     extents: Vec<[f64; 4]>,
-    /// How far any tool of the input reaches from its axis, mm ([`tool_reach`]).
-    reach: f64,
-    /// The rectangle `[x0, y0, x1, y1]` the region's columns have covered (it only grows); `None`
-    /// before there is one.
-    region_box: Option<[f64; 4]>,
-    /// Per step: the feed segments run once it has (the region's move log holds every feed
-    /// move, M5.48), for a keyframe's cost.
+    /// Per step: the rectangle the region's columns can cover once it has run (`None` before
+    /// the first thread-mill step): the thread-mill steps' feed moves up to it, each grown by its
+    /// mill's reach, as the oracle adds the tiles a mill's move can reach. It depends only on
+    /// the timeline, so a fresh player answers as a warmed one.
+    mill_box: Vec<Option<[f64; 4]>>,
+    /// Per step: the region tiles the thread mills can have added once it has run, counted over
+    /// each move's reach on the oracle's tile lattice ([`region_tile_mm`]); `usize::MAX` once
+    /// the count passes [`MAX_TILES_COUNTED`].
+    tiles: Vec<usize>,
+    /// Per step: the entries of the region's move log once it has run (every feed move, an
+    /// arc as the oracle's fine chords, M5.48), for a keyframe's cost.
     feeds: Vec<usize>,
     /// The step of the player's last region result, while the player is the one that made it
     /// (a keyframe or a restart forgets it): a call from there needs no new baseline.
     region_at: Option<usize>,
-    /// The region's entries in the last result, as the oracle counts its snapshot memory
-    /// (48 bytes a column, 16 an interval): the region tiles a keyframe's player carries.
-    region_bytes: usize,
+    /// The most intervals of a region result so far (16 bytes each in a keyframe's player).
+    intervals: usize,
     /// The steps the last [`Play::serve`] ran from and to (`None` after a whole grid).
     span: Option<(usize, usize)>,
     /// Why the region could not be followed at the last baseline (its budget, a tile cap).
@@ -172,6 +178,9 @@ impl Play {
         });
         let player = StockPlayer::shared(Arc::clone(&files), Arc::clone(&input));
         let cells = player.stock().map_or(0, |s| s.grid.cells());
+        let mills = mill_steps(sim, t);
+        let reach = sim.input.tools.values().map(tool_reach).fold(0.0, f64::max);
+        let g = step_geometry(t, &mills, reach, region_tile_mm());
         Play {
             cap: keyframe_cap(cells),
             files,
@@ -183,57 +192,56 @@ impl Play {
             keyframes: Vec::new(),
             interval: FIRST_INTERVAL,
             regions: crate::sim_region::may_have_region(&sim.input),
-            mills: mill_steps(sim, t),
-            extents: step_extents(t),
-            reach: sim.input.tools.values().map(tool_reach).fold(0.0, f64::max),
-            region_box: None,
+            mills,
+            extents: g.extents,
+            mill_box: g.mill_box,
+            tiles: g.tiles,
             feeds: step_feeds(t),
             region_at: None,
-            region_bytes: 0,
+            intervals: 0,
             span: None,
             region_failed: None,
         }
     }
 
     /// Whether the steps after the first `from` up to `to` may change the region: a thread
-    /// mill is loaded at one of them, or, once there is a region, the moves of one reach it
-    /// (grown by the largest tool radius).
+    /// mill is loaded at one of them, or the tool of one can touch where the thread mills
+    /// before it can have made the region ([`Play::mill_box`]). It depends only on the steps.
     fn may_change_region(&self, from: usize, to: usize) -> bool {
-        let span = from.min(to)..to.min(self.mills.len());
-        if self
-            .mills
-            .get(span.clone())
-            .is_some_and(|m| m.iter().any(|&b| b))
-        {
-            return true;
-        }
-        let Some(b) = self.region_box else {
-            return false;
-        };
-        let r = self.reach;
-        self.extents.get(span).is_some_and(|e| {
-            e.iter().any(|x| {
-                x[0] <= b[2] + r && x[2] >= b[0] - r && x[1] <= b[3] + r && x[3] >= b[1] - r
-            })
+        (from.min(to)..to.min(self.mills.len())).any(|k| {
+            if self.mills.get(k).is_some_and(Option::is_some) {
+                return true;
+            }
+            let (Some(Some(b)), Some(x)) = (self.mill_box.get(k), self.extents.get(k)) else {
+                return false;
+            };
+            // Written so that a NaN says "may change".
+            !(x[0] > b[2] || x[2] < b[0] || x[1] > b[3] || x[3] < b[1])
         })
     }
 
     /// What a keyframe's player carries beside the grid, bytes, at step `k`: the region's
     /// tiles and its move log (module docs). The oracle states neither (an accessor is asked
-    /// for in issue #618, `StockPlayer::memory_bytes`), so this is an estimate on the generous
-    /// side: every 64 × 64 block of the region's cells a whole tile of 48-byte
-    /// cells, 16 bytes an interval, 128 bytes a feed move logged.
+    /// for in issue #618, `StockPlayer::memory_bytes`), so this is an estimate from the
+    /// timeline, known before any region result: [`TILE_BYTES`] for every tile the thread
+    /// mills can have added, 16 bytes for each interval of the largest region seen, and
+    /// [`LOG_ENTRY_BYTES`] for every entry of the move log.
     fn region_cost(&self, k: usize) -> usize {
         if !self.regions {
             return 0;
         }
-        let log = self
-            .feeds
-            .get(k.min(self.feeds.len()).saturating_sub(1))
-            .copied()
-            .unwrap_or(0)
-            .saturating_mul(128);
-        self.region_bytes.saturating_add(log)
+        let Some(i) = k.checked_sub(1) else {
+            return 0;
+        };
+        let at = |v: &[usize]| {
+            v.get(i.min(v.len().saturating_sub(1)))
+                .copied()
+                .unwrap_or(0)
+        };
+        at(&self.tiles)
+            .saturating_mul(TILE_BYTES)
+            .saturating_add(self.intervals.saturating_mul(16))
+            .saturating_add(at(&self.feeds).saturating_mul(LOG_ENTRY_BYTES))
     }
 
     /// The player's region now, its changes since its last result taken; the memory a keyframe
@@ -248,24 +256,8 @@ impl Play {
                 let changed = self.player.take_changed_region().is_some();
                 self.region_at = Some(self.at);
                 if let Some(r) = &r {
-                    let c = r.cell();
-                    let mut tiles = std::collections::BTreeSet::new();
-                    let mut b = self.region_box;
-                    for ((i, j), _) in r.columns() {
-                        tiles.insert((i.div_euclid(64), j.div_euclid(64)));
-                        let (x0, y0) = (i as f64 * c, j as f64 * c);
-                        let (x1, y1) = (x0 + c, y0 + c);
-                        b = Some(b.map_or([x0, y0, x1, y1], |b| {
-                            [b[0].min(x0), b[1].min(y0), b[2].max(x1), b[3].max(y1)]
-                        }));
-                    }
-                    self.region_box = b;
                     let ivs = usize::try_from(r.intervals()).unwrap_or(usize::MAX);
-                    self.region_bytes = tiles
-                        .len()
-                        .saturating_mul(64 * 64 * 48)
-                        .saturating_add(ivs.saturating_mul(16))
-                        .max(self.region_bytes);
+                    self.intervals = self.intervals.max(ivs);
                 }
                 // The keyframes kept so far carry what this player does: the budget again.
                 self.thin();
@@ -532,39 +524,179 @@ fn tool_reach(t: &pathcraft_tool::Tool) -> f64 {
     }
 }
 
-/// Per step of `t`: the extent `[x0, y0, x1, y1]` of the tips of its segments (their start and
-/// end points).
-fn step_extents(t: &crate::sim::Timeline) -> Vec<[f64; 4]> {
-    let mut out = Vec::with_capacity(t.steps.len());
+/// How far a thread mill's moves add region tiles from its axis, mm, on the generous side: the
+/// larger of its crest and shank radius (the oracle's rule, thread_region module docs) plus
+/// 1 mm. A number that is not finite reaches everywhere.
+fn mill_reach(t: &pathcraft_tool::Tool) -> f64 {
+    let widest = t.effective_diameter().max(t.shank_d);
+    if widest.is_finite() {
+        widest / 2.0 + 1.0
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// The edge of the oracle's region tiles, mm: 64 cells of `cell_thread_mm` (0.02 mm when the
+/// tolerances cannot be read, the shipped value).
+fn region_tile_mm() -> f64 {
+    let cell = pathcraft_oracle::Tolerances::owner().map_or(0.02, |t| t.cell_thread_mm);
+    64.0 * cell
+}
+
+/// What [`step_geometry`] gives, per step of the timeline.
+struct StepGeometry {
+    extents: Vec<[f64; 4]>,
+    mill_box: Vec<Option<[f64; 4]>>,
+    tiles: Vec<usize>,
+}
+
+/// An empty rectangle, which any union replaces.
+const EMPTY: [f64; 4] = [
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+];
+
+fn union(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
+fn grown(a: [f64; 4], r: f64) -> [f64; 4] {
+    [a[0] - r, a[1] - r, a[2] + r, a[3] + r]
+}
+
+/// Per step of `t` ([`Play::extents`], [`Play::mill_box`], [`Play::tiles`]): `mills` the
+/// reach of the thread mill at each step, `reach` the widest of any tool, `tile` the region's
+/// tile edge. A chord of an arc lies within `t.tol` of its arc and, cut at most a quarter turn
+/// (the oracle's `ArcPath::chord_count`), within `tan(π/8)/2 < 0.21` of its length; it is
+/// grown by the smaller of the two (0.25 of its length, for a margin over helix drift).
+fn step_geometry(
+    t: &crate::sim::Timeline,
+    mills: &[Option<f64>],
+    reach: f64,
+    tile: f64,
+) -> StepGeometry {
+    let n = t.steps.len();
+    let mut out = StepGeometry {
+        extents: Vec::with_capacity(n),
+        mill_box: Vec::with_capacity(n),
+        tiles: Vec::with_capacity(n),
+    };
+    let mut set = std::collections::BTreeSet::new();
+    let mut full = !(tile.is_finite() && tile > 0.0);
+    let mut mill_box: Option<[f64; 4]> = None;
     let mut first = 0usize;
-    for s in &t.steps {
-        let pts = t
-            .points
-            .get(first..=s.end.min(t.points.len().saturating_sub(1)));
-        let mut b = [
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::NEG_INFINITY,
-        ];
-        for p in pts.into_iter().flatten() {
-            b = [
-                b[0].min(p.p.x),
-                b[1].min(p.p.y),
-                b[2].max(p.p.x),
-                b[3].max(p.p.y),
-            ];
+    for (k, s) in t.steps.iter().enumerate() {
+        let mill = mills.get(k).copied().flatten();
+        let end = s.end.min(t.classes.len());
+        let mut ext = EMPTY;
+        if let Some(p) = t.points.get(first) {
+            ext = union(ext, [p.p.x, p.p.y, p.p.x, p.p.y]);
         }
-        out.push(b);
+        for i in first..end {
+            let (Some(a), Some(b), Some(&c)) =
+                (t.points.get(i), t.points.get(i + 1), t.classes.get(i))
+            else {
+                continue;
+            };
+            let (a, b) = (a.p, b.p);
+            // At least the chord's length (no `hypot`: architecture §10).
+            let len = (b.x - a.x)
+                .abs()
+                .max((b.y - a.y).abs())
+                .max((b.z - a.z).abs())
+                * 1.75;
+            let stray = if c & crate::sim::ARC_FLAG != 0 {
+                (0.25 * len).min(t.tol)
+            } else {
+                0.0
+            };
+            let seg = grown(
+                [a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y)],
+                stray,
+            );
+            ext = union(ext, seg);
+            // The oracle adds a thread mill's feed moves to the region, not its rapids.
+            let Some(r) = mill.filter(|_| c & 0x0f == crate::sim::seg::FEED) else {
+                continue;
+            };
+            let g = grown(seg, r);
+            mill_box = Some(mill_box.map_or(g, |m| union(m, g)));
+            if !full {
+                full = !add_tiles(&mut set, a, b, stray + r, tile);
+            }
+        }
+        out.extents.push(grown(ext, reach));
+        out.mill_box.push(mill_box);
+        out.tiles.push(if full { usize::MAX } else { set.len() });
         first = s.end;
     }
     out
 }
 
-/// Per step of `t`: the feed segments run once it has.
+/// The most region tiles [`step_geometry`] counts one by one (about 200 GB of estimate, far
+/// past any budget); past it a keyframe's region is taken to cost everything.
+pub const MAX_TILES_COUNTED: usize = 1 << 20;
+/// The estimate of one region tile in a keyframe's player, bytes: 64 × 64 columns of 48 bytes
+/// (a height before the first mill move and a column with its interval list).
+const TILE_BYTES: usize = 64 * 64 * 48;
+/// The estimate of one entry of the region's move log, bytes (the entry and its tile
+/// references).
+const LOG_ENTRY_BYTES: usize = 128;
+
+/// Adds to `set` the tiles of edge `tile` within `r` of the segment `a`–`b` (pieces no longer
+/// than a tile, each its rectangle grown by `r`); false when they pass [`MAX_TILES_COUNTED`]
+/// or a number is not finite.
+fn add_tiles(
+    set: &mut std::collections::BTreeSet<(i64, i64)>,
+    a: pathcraft_geom::Vec3,
+    b: pathcraft_geom::Vec3,
+    r: f64,
+    tile: f64,
+) -> bool {
+    let span = (b.x - a.x).abs().max((b.y - a.y).abs());
+    let pieces = (span / tile).ceil().max(1.0);
+    if !(pieces.is_finite() && r.is_finite()) || pieces > MAX_TILES_COUNTED as f64 {
+        return false;
+    }
+    let pieces = pieces as usize;
+    for p in 0..pieces {
+        let (u0, u1) = (p as f64 / pieces as f64, (p + 1) as f64 / pieces as f64);
+        let (x0, y0) = (a.x + (b.x - a.x) * u0, a.y + (b.y - a.y) * u0);
+        let (x1, y1) = (a.x + (b.x - a.x) * u1, a.y + (b.y - a.y) * u1);
+        let i0 = ((x0.min(x1) - r) / tile).floor();
+        let i1 = ((x0.max(x1) + r) / tile).floor();
+        let j0 = ((y0.min(y1) - r) / tile).floor();
+        let j1 = ((y0.max(y1) + r) / tile).floor();
+        let count = (i1 - i0 + 1.0) * (j1 - j0 + 1.0);
+        if !(count.is_finite() && count <= MAX_TILES_COUNTED as f64) {
+            return false;
+        }
+        for i in i0 as i64..=i1 as i64 {
+            for j in j0 as i64..=j1 as i64 {
+                set.insert((i, j));
+            }
+        }
+        if set.len() > MAX_TILES_COUNTED {
+            return false;
+        }
+    }
+    true
+}
+
+/// Per step of `t`: the entries of the oracle's region move log once it has run: a straight
+/// feed move one, an arc the chords the oracle cuts it into ([`crate::sim::Timeline::arc_chords`])
+/// with a quarter more and one for a margin.
 fn step_feeds(t: &crate::sim::Timeline) -> Vec<usize> {
     let mut n = 0usize;
     let mut first = 0usize;
+    let mut arcs = t.arc_chords.iter().peekable();
     t.steps
         .iter()
         .map(|s| {
@@ -572,29 +704,36 @@ fn step_feeds(t: &crate::sim::Timeline) -> Vec<usize> {
                 .classes
                 .get(first..s.end.min(t.classes.len()))
                 .unwrap_or(&[]);
-            n = n.saturating_add(
-                class
-                    .iter()
-                    .filter(|&&c| c & 0x0f == crate::sim::seg::FEED)
-                    .count(),
-            );
+            let straight = class
+                .iter()
+                .filter(|&&c| c & 0x0f == crate::sim::seg::FEED && c & crate::sim::ARC_FLAG == 0)
+                .count();
+            n = n.saturating_add(straight);
+            while let Some(&&(end, k)) = arcs.peek() {
+                if end > s.end {
+                    break;
+                }
+                n = n.saturating_add(k.saturating_add(k / 4).saturating_add(1));
+                arcs.next();
+            }
             first = s.end;
             n
         })
         .collect()
 }
 
-/// Per step of `t`: whether the tool loaded is one the oracle judges as a thread mill
-/// (`sim_region::is_mill`).
-fn mill_steps(sim: &Simulation, t: &crate::sim::Timeline) -> Vec<bool> {
-    let mut out = vec![false; t.steps.len()];
+/// Per step of `t`: the reach ([`mill_reach`]) of the tool loaded when the oracle judges it as
+/// a thread mill (`sim_region::is_mill`).
+fn mill_steps(sim: &Simulation, t: &crate::sim::Timeline) -> Vec<Option<f64>> {
+    let mut out = vec![None; t.steps.len()];
     for (i, &(first, tool)) in t.tools.iter().enumerate() {
         let end = t.tools.get(i + 1).map_or(out.len(), |n| n.0).min(out.len());
         let mill = sim
             .input
             .tools
             .get(&tool)
-            .is_some_and(crate::sim_region::is_mill);
+            .filter(|t| crate::sim_region::is_mill(t))
+            .map(mill_reach);
         if let Some(slots) = out.get_mut(first.min(end)..end) {
             slots.fill(mill);
         }

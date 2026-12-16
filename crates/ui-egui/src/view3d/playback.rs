@@ -1622,9 +1622,17 @@ impl Playback {
     }
 
     /// Takes a finished mesh, and starts one for the region shown when it changed (module
-    /// docs of [`tridexel`]): the old mesh goes first, the grid shows over the region until
-    /// the new one comes; one is built at a time, the latest region wins.
+    /// docs of [`tridexel`]): the mesh shown stays, with the grid left out over its own cells,
+    /// until the new one comes; one is built at a time, the latest region wins. A stock without
+    /// a region (a seek to before the thread) takes the mesh away at once, and a mesh still
+    /// being built for it is not shown.
     fn poll_region(&mut self, block: bool) {
+        if self.stock.region.is_none() && (self.region.is_some() || self.stock.drawn.is_some()) {
+            self.region = None;
+            self.set_drawn(None);
+            self.region_version = tridexel::next_version();
+            self.region_note = None;
+        }
         if let Some(job) = self.region_job.clone() {
             let done = match job.lock() {
                 Ok(mut j) => match j.poll(block) {
@@ -1645,6 +1653,12 @@ impl Playback {
                         .as_ref()
                         .is_some_and(|r| Arc::ptr_eq(r, &built));
                     match result {
+                        // The stock has no region any more: nothing to show.
+                        _ if self.stock.region.is_none() => {
+                            self.region = None;
+                            self.set_drawn(None);
+                            self.region_note = None;
+                        }
                         Ok(d) if d.index_count > 0 => {
                             self.region = Some(Arc::new(d));
                             self.set_drawn(Some(built));
