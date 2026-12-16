@@ -80,10 +80,26 @@ pub fn write_corpus_font(root: &std::path::Path) -> std::io::Result<std::path::P
     }
     let tmp = dir.join(format!(
         "{CORPUS_FONT_STEM}.svg.{}.{:?}.tmp",
-        std::process::id(),
+        writer_tag(),
         std::thread::current().id()
     ));
     std::fs::write(&tmp, font)?;
     std::fs::rename(&tmp, &path)?;
     Ok(dir)
+}
+
+/// What tells this process's temporary file from another's. `std::process::id` panics on WASI
+/// (the golden run under wasmtime, `cargo xtask golden --wasi`), so there the time stands in.
+#[cfg(not(target_family = "wasm"))]
+fn writer_tag() -> u128 {
+    u128::from(std::process::id())
+}
+
+/// What tells this process's temporary file from another's. `std::process::id` panics on WASI
+/// (the golden run under wasmtime, `cargo xtask golden --wasi`), so there the time stands in.
+#[cfg(target_family = "wasm")]
+fn writer_tag() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
 }
