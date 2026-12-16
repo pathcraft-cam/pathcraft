@@ -788,6 +788,10 @@ fn the_body_keeps_only_wider_sections_and_caps_them() {
                 radius: 15.0,
                 above_tip: 25.0
             },
+            BodyPart {
+                radius: f64::INFINITY,
+                above_tip: 35.0
+            },
         ]
     );
     // A cone of 100 widening sections: at most MAX_PARTS parts, none less demanding than the
@@ -797,6 +801,23 @@ fn the_body_keeps_only_wider_sections_and_caps_them() {
         .collect();
     let b = super::body(&t);
     assert!(b.parts.len() <= super::MAX_PARTS, "{}", b.parts.len());
+    // The part of unknown width above the last section (D124) stays apart and last.
+    assert_eq!(
+        b.parts.last(),
+        Some(&BodyPart {
+            radius: f64::INFINITY,
+            above_tip: 124.0
+        })
+    );
+    assert!(
+        b.parts
+            .iter()
+            .rev()
+            .skip(1)
+            .all(|p| p.radius.is_finite() && p.above_tip < 124.0),
+        "{:?}",
+        b.parts
+    );
     for h in &t.holder {
         assert!(
             b.parts
@@ -866,5 +887,120 @@ fn a_tool_without_holder_data_keeps_its_holder_face_above_the_highest_fixture() 
     assert!(
         (low - (-10.0 + C + MARGIN + TOL)).abs() < 1e-9,
         "a known narrow holder keeps the floor's lift: {low}"
+    );
+}
+
+/// D124: the parts of the holder that the holder data does not describe are of unknown width.
+fn holder(stickout: f64, sections: &[(f64, f64, f64)]) -> Vec<BodyPart> {
+    let mut t = flat(6.0);
+    t.stickout = stickout;
+    t.holder = sections
+        .iter()
+        .map(|&(z0, z1, d)| pathcraft_tool::HolderSection {
+            z0,
+            z1,
+            d0: d,
+            d1: d,
+        })
+        .collect();
+    super::body(&t).parts
+}
+
+fn part(radius: f64, above_tip: f64) -> BodyPart {
+    BodyPart { radius, above_tip }
+}
+
+/// D124: a first section starting above the stickout leaves the holder from the stickout up
+/// undescribed: an infinite part at the stickout, the section above it redundant.
+#[test]
+fn a_holder_starting_above_the_stickout_is_of_unknown_width_from_the_stickout() {
+    assert_eq!(
+        holder(20.0, &[(30.0, 50.0, 34.0)]),
+        vec![part(3.0, 0.0), part(f64::INFINITY, 20.0)]
+    );
+}
+
+/// D124: a gap between two sections is of unknown width from the lower section's top.
+#[test]
+fn a_gap_between_holder_sections_is_of_unknown_width_from_its_bottom() {
+    assert_eq!(
+        holder(20.0, &[(20.0, 30.0, 20.0), (35.0, 60.0, 40.0)]),
+        vec![part(3.0, 0.0), part(10.0, 20.0), part(f64::INFINITY, 30.0)]
+    );
+}
+
+/// D124: complete, contiguous holder data from the stickout keeps every described radius up to
+/// its top; above the last section (no mark of a spindle nose) the holder is of unknown width.
+#[test]
+fn complete_holder_data_keeps_its_radii_up_to_the_last_sections_top() {
+    assert_eq!(
+        holder(
+            20.0,
+            &[(20.0, 30.0, 20.0), (30.0, 45.0, 32.0), (45.0, 60.0, 50.0)]
+        ),
+        vec![
+            part(3.0, 0.0),
+            part(10.0, 20.0),
+            part(16.0, 30.0),
+            part(25.0, 45.0),
+            part(f64::INFINITY, 60.0)
+        ]
+    );
+}
+
+/// D124 in a lift: a holder described only from 30 mm on a tool of stickout 20 keeps its face
+/// at 20 mm the clearance and margin above the highest point of the setup (a fixture 25 mm tall
+/// far from the path), as a tool without holder data does (D123); with its data complete from
+/// the stickout, the narrow holder keeps the channel floor's lift.
+#[test]
+fn an_undescribed_holder_part_lifts_like_a_tool_without_holder_data() {
+    let channel = earlier(
+        flat(30.0),
+        vec![chain(vec![v(5.0, 50.0, -10.0), v(95.0, 50.0, -10.0)], 0.0)],
+    );
+    let tower = KeepDownFixture {
+        name: "the fixture `tower`".into(),
+        bbox: Aabb3 {
+            min: v(0.0, 90.0, -20.0),
+            max: v(5.0, 100.0, 25.0),
+        },
+    };
+    let mine = vec![
+        chain(vec![v(20.0, 50.0, -10.0), v(40.0, 50.0, -10.0)], -10.0),
+        chain(vec![v(60.0, 50.0, -10.0), v(80.0, 50.0, -10.0)], -10.0),
+    ];
+    let lift = |z0: f64| {
+        let mut t = flat(6.0);
+        t.stickout = 20.0;
+        t.holder = vec![pathcraft_tool::HolderSection {
+            z0,
+            z1: 80.0,
+            d0: 10.0,
+            d1: 10.0,
+        }];
+        let mut k = rapids(vec![Arc::clone(&channel)], vec![tower.clone()]);
+        let linked = link_keep_down(
+            &toolpath(mine.clone()),
+            &params(Retract::Minimum, 30.0),
+            start(30.0),
+            &mut k,
+            &t,
+        )
+        .unwrap();
+        let r = rapid_moves(&linked.items, v(0.0, 0.0, 30.0));
+        r.iter()
+            .find(|(a, b)| a.y == 50.0 && b.y == 50.0 && a.x == 40.0 && b.x == 60.0)
+            .map(|(a, _)| a.z)
+            .unwrap_or_else(|| panic!("no crossing in {r:?}"))
+    };
+    let sparse = lift(30.0);
+    assert!(
+        (sparse - (25.0 + C + MARGIN + TOL - 20.0)).abs() < 1e-9,
+        "the undescribed holder from 20 to 30 keeps the clearance over the tower: {sparse}"
+    );
+    let complete = lift(20.0);
+    assert!(
+        (complete - (-10.0 + C + MARGIN + TOL)).abs() < 1e-9,
+        "complete narrow holder data keeps the floor's lift: {complete}"
     );
 }
