@@ -118,6 +118,12 @@ pub(crate) const DIRECTION: Table = Table {
     rows: &[("climb", "Climb"), ("conventional", "Conventional")],
 };
 
+/// The order of a waterline's loops (M2h.14).
+pub(crate) const WATERLINE_ORDER: Table = Table {
+    def: "WaterlineOrder",
+    rows: &[("level", "Level by level"), ("region", "Region by region")],
+};
+
 /// The side a profile cuts on.
 pub(crate) const PROFILE_SIDE: Table = Table {
     def: "ProfileSide",
@@ -132,6 +138,21 @@ pub(crate) const PROFILE_SIDE: Table = Table {
 pub(crate) const CHAMFER_SIDE: Table = Table {
     def: "ChamferSide",
     rows: &[("outside", "Outside"), ("inside", "Inside")],
+};
+
+/// Where a thread is cut (M5.44): in a hole or on a boss.
+pub(crate) const THREAD_SIDE: Table = Table {
+    def: "ThreadSide",
+    rows: &[
+        ("internal", "Internal (a tapped hole)"),
+        ("external", "External (a boss)"),
+    ],
+};
+
+/// Which way a thread turns.
+pub(crate) const THREAD_HAND: Table = Table {
+    def: "ThreadHand",
+    rows: &[("right", "Right-hand"), ("left", "Left-hand")],
 };
 
 /// The drill cycles, with the G-code cycle each one's moves follow.
@@ -271,8 +292,11 @@ pub(crate) const ALL: &[&Table] = &[
     &PASS_PATTERN,
     &AREA_PATTERN,
     &DIRECTION,
+    &WATERLINE_ORDER,
     &PROFILE_SIDE,
     &CHAMFER_SIDE,
+    &THREAD_SIDE,
+    &THREAD_HAND,
     &CYCLE,
     &ENTRY,
     &LEAD,

@@ -351,7 +351,7 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
     // The harness installs no GPU renderer, and the view says so instead of a blank canvas.
     h.get_by_label("The 3D view needs the GPU renderer");
 
-    // Generate, reload: the legend lists the classes with their segment counts.
+    // Generate, reload: the view counts the segments.
     h.state_mut()
         .call("toolpath.generate", json!({ "session": true }))
         .unwrap();
@@ -369,9 +369,14 @@ fn the_3d_view_shows_the_job_and_hides_without_one() {
         .unwrap()
         .segments;
     h.get_by_label(&format!("{} segments", l.segments));
-    h.get_by_label(&format!("Cut ({cuts})")).click();
-    h.run();
-    assert!(h.state().view().is_hidden(MoveClass::Cut));
+    // The colour key names each class with its count and is its switch (M2i.2,
+    // `rapids_are_dashed_and_their_key_entry_hides_and_shows_them`).
+    let hide_cuts = format!("{}Cut", crate::view3d::KEY_HIDE);
+    let entry = h.get_by_label(&hide_cuts);
+    assert_eq!(
+        entry.accesskit_node().value().as_deref(),
+        Some(format!("Cut ({cuts})").as_str())
+    );
     for v in ["Top", "Front", "Right", "Iso"] {
         h.get_by_label(v).click();
         h.run();

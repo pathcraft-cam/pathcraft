@@ -366,8 +366,8 @@ fn the_key_covers_every_input_of_a_strategy() {
         part,
         placements: Vec::new(),
     };
-    let base = key(&facing(), &c, Some(&source), None, None);
-    let k = |c: &Context| key(&facing(), c, Some(&source), None, None);
+    let base = key(&facing(), &c, Some(&source), None, None, None);
+    let k = |c: &Context| key(&facing(), c, Some(&source), None, None, None);
     assert_eq!(k(&c), base, "deterministic");
     let changed = |f: &dyn Fn(&mut Context)| {
         let mut d = c.clone();
@@ -387,6 +387,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         safe_z: _,
         planar: _,
         solid: _,
+        faces: _,
         select: _,
         wants_leads: _,
         helix_r: _,
@@ -434,7 +435,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         ],
         vec![[0, 1, 2]],
     );
-    let derived: [(&str, &Edit<'_>); 4] = [
+    let derived: [(&str, &Edit<'_>); 5] = [
         ("planar", &|c| c.planar = Some(Vec::new())),
         ("solid", &|c| {
             c.solid = mesh.as_ref().ok().map(|m| std::sync::Arc::new(m.clone()));
@@ -445,6 +446,10 @@ fn the_key_covers_every_input_of_a_strategy() {
             ));
         }),
         ("cancel", &|c| c.cancel = crate::Cancel::new()),
+        // From the part's file and the selection, both in the key (M2h.12).
+        ("faces", &|c| {
+            c.faces = Some(std::sync::Arc::from(vec![Some(0u32)]))
+        }),
     ];
     for (name, f) in derived {
         assert_eq!(changed(f), base, "{name}");
@@ -452,10 +457,33 @@ fn the_key_covers_every_input_of_a_strategy() {
 
     // The kind, the part (each of its fields and its path) and the earlier operations.
     let turned: OpKind = serde_json::from_value(json!({ "facing": { "angle": 90 } })).unwrap();
-    assert_ne!(key(&turned, &c, Some(&source), None, None), base);
-    assert_ne!(key(&facing(), &c, None, None, None), base);
+    assert_ne!(key(&turned, &c, Some(&source), None, None, None), base);
+    assert_ne!(key(&facing(), &c, None, None, None, None), base);
     // The part an engraving is projected onto (M5.14) is in the key as the operation's is.
-    assert_ne!(key(&facing(), &c, Some(&source), Some(&source), None), base);
+    assert_ne!(
+        key(&facing(), &c, Some(&source), Some(&source), None, None),
+        base
+    );
+    // Engraved text (D78): the text and its font file's bytes (by their SHA-256).
+    let text = pathcraft_job::Text {
+        content: "A".to_owned(),
+        font: "f".to_owned(),
+        size: 5.0,
+        spacing: 0.0,
+        align: pathcraft_job::TextAlign::Left,
+        at: [0.0, 0.0],
+    };
+    let t = |text: &pathcraft_job::Text, font: Option<&str>| {
+        key(&facing(), &c, Some(&source), None, None, Some((text, font)))
+    };
+    let with_text = t(&text, Some("aa"));
+    assert_ne!(with_text, base);
+    assert_eq!(t(&text, Some("aa")), with_text);
+    assert_ne!(t(&text, Some("bb")), with_text);
+    assert_ne!(t(&text, None), with_text);
+    let mut other = text.clone();
+    other.content = "B".to_owned();
+    assert_ne!(t(&other, Some("aa")), with_text);
     let other = |f: &dyn Fn(&mut pathcraft_job::Part)| {
         let mut p = part.clone();
         f(&mut p);
@@ -467,6 +495,7 @@ fn the_key_covers_every_input_of_a_strategy() {
                 part: &p,
                 placements: Vec::new(),
             }),
+            None,
             None,
             None,
         )
@@ -486,7 +515,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         part,
         placements: Vec::new(),
     };
-    assert_ne!(key(&facing(), &c, Some(&moved), None, None), base);
+    assert_ne!(key(&facing(), &c, Some(&moved), None, None, None), base);
     // The placements of the part's instances in the setup, each field and their order.
     let placed = |placements: Vec<pathcraft_job::Placement>| {
         let s = PartSource {
@@ -494,7 +523,7 @@ fn the_key_covers_every_input_of_a_strategy() {
             part,
             placements,
         };
-        key(&facing(), &c, Some(&s), None, None)
+        key(&facing(), &c, Some(&s), None, None, None)
     };
     let here = pathcraft_job::Placement::default();
     let there = pathcraft_job::Placement {
@@ -509,7 +538,7 @@ fn the_key_covers_every_input_of_a_strategy() {
     assert_ne!(placed(vec![there]), placed(vec![here]));
     assert_ne!(placed(vec![turned]), placed(vec![here]));
     assert_ne!(placed(vec![here, there]), placed(vec![there, here]));
-    let with = |earlier: &[Key]| key(&facing(), &c, Some(&source), None, Some(earlier));
+    let with = |earlier: &[Key]| key(&facing(), &c, Some(&source), None, Some(earlier), None);
     assert_ne!(with(&[]), base, "reading the material is in the key");
     assert_ne!(with(&[[1; 32]]), with(&[]));
     assert_ne!(with(&[[1; 32], [2; 32]]), with(&[[2; 32], [1; 32]]));

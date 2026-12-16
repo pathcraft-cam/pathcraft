@@ -33,6 +33,9 @@ pub mod code {
     pub const RAPID_CONTACT: &str = "rapid_contact";
     pub const RAPID_CLEARANCE: &str = "rapid_clearance";
     pub const SHANK_CONTACT: &str = "shank_contact";
+    /// A holder section, or the stack continued above it, touches stock or the part (M6.9;
+    /// `detail` names the piece).
+    pub const HOLDER_CONTACT: &str = "holder_contact";
     /// The tool (cutter, shank or the column above it) touches a fixture.
     pub const FIXTURE_CONTACT: &str = "fixture_contact";
     pub const SPINDLE_OFF_CUT: &str = "spindle_off_cut";
@@ -167,8 +170,17 @@ pub struct FileReport {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Metrics {
     /// Share of the initial stock cells whose final height is within tolerance of the target
-    /// (no gouge, no unexpected leftover), in %.
+    /// (no gouge, no unexpected leftover), in %. On the tri-dexel rays of a rotary setup
+    /// (M6.8): the share of the stretches of the start outside the part that are covered.
     pub coverage_pct: f64,
+    /// A rotary setup's coverage per face of its part (M6.8; `Expectations::faces`); omitted
+    /// when the part has no faces or the setup is judged on the heightmap.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub coverage_by_face: Vec<FaceCoverage>,
+    /// Judged on the tri-dexel rays (a rotary setup, M6.8, D68) rather than the heightmap;
+    /// omitted when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tri_dexel: bool,
     pub removed_volume_mm3: f64,
     /// Deepest gouge of either finder (mm), 0 when none.
     pub max_gouge_mm: f64,
@@ -192,6 +204,14 @@ pub struct Metrics {
     pub tessellation_tol_mm: Option<f64>,
     /// Area of leftover inside declared ignore regions (mm²).
     pub ignored_leftover_area_mm2: f64,
+    /// Leftover on the faces the job does not ask the program to finish (M2h.13,
+    /// [`crate::VerifyInput`]'s `expect.target_triangles`): its area (mm²), left out of the
+    /// coverage share; omitted when 0.
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub unselected_leftover_area_mm2: f64,
+    /// Its highest stock above the target, normal to the part's surface (mm); omitted when 0.
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub unselected_leftover_max_mm: f64,
     /// Whether leftover was judged against the achievable surface of the program's tools
     /// (false when the program loads no tool: then against part + allowance alone).
     pub achievable_surface: bool,
@@ -226,8 +246,27 @@ pub struct Metrics {
     pub runtime_ms: Option<f64>,
 }
 
+/// One face's coverage on the tri-dexel rays (M6.8).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FaceCoverage {
+    pub face: u32,
+    /// `None` for a face no ray sampled (review of #604): it is listed, but its coverage is
+    /// not known, and a per-face floor must not read it as covered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage_pct: Option<f64>,
+    /// The stretches of the start outside the part that belong to the face.
+    pub samples: u64,
+}
+
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+/// The tri-dexel's blind spot, stated in the report of a rotary setup (M6.8).
+pub const BLIND_SPOT_TRI_DEXEL: &str = "Tri-dexel blind spot: a defect that no ray of the three \
+    directions crosses is not seen; the rays stand one cell apart in each direction.";
+fn is_zero_f64(n: &f64) -> bool {
+    *n == 0.0
 }
 
 /// The heightmap's blind spot, stated in every report (oracle.md §2, step 3).

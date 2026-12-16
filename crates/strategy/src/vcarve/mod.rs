@@ -548,6 +548,17 @@ impl Left {
 impl Strategy for Vcarve {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
         let op = ctx.op_pointer.as_str();
+        // An inlay's plug (D79) carves regions, a bit and depths it takes from its pocket: the
+        // engine resolves the link into a plain carving before planning. One that reaches the
+        // strategy unresolved is refused, never carved from its own (unset) values.
+        if self.inlay.is_some() {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{op}/kind/vcarve/inlay"),
+                "an inlay's plug is planned through its link to the pocket (job.run); the \
+                 strategy alone cannot resolve it",
+            ));
+        }
         let axis = fixed_axis(&ctx.tool_axis, op)?;
         let bit = Bit::of(ctx)?;
         let err = |code, field: &str, msg: String| {

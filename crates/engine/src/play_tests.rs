@@ -228,7 +228,7 @@ fn the_keyframes_stay_within_their_cap() {
     );
     let sim = ctx.session.simulations.values().next().cloned().unwrap();
     let t = crate::sim::timeline(&sim, 0.01, 1_000_000).unwrap();
-    let mut play = Play::new(&sim, &t.steps);
+    let mut play = Play::new(&sim, &t, &Cancel::never()).unwrap();
     let cells = play.stock().unwrap().grid.cells();
     assert_eq!(play.cap(), keyframe_cap(cells));
     play.cap = 3;
@@ -307,4 +307,61 @@ fn a_call_gives_the_same_result_alone() {
             })
         );
     }
+}
+
+/// Review 4, S1 to S3: a thread mill's moves add region tiles as the oracle adds them
+/// (`RegionLog::record_mill`): a line's rectangle and an arc's whole circle, each grown by the
+/// mill's pad, every tile of the rectangle a reference; a move of more than 10⁶ tiles gives
+/// the count up. The rectangle the region can be in grows by 1 mm more.
+#[test]
+fn region_tiles_are_counted_as_the_oracle_adds_them() {
+    use crate::sim::{ARC_FLAG, Step, Timeline, TimelineArc, seg};
+    use pathcraft_geom::{Pose, UnitVec3, Vec3};
+    let at = |x: f64, y: f64| Pose {
+        p: Vec3::new(x, y, 1.0),
+        axis: UnitVec3::Z,
+    };
+    let t = Timeline {
+        // A line (0, 0)–(10, 0), the one chord of an arc round (20, 0) of radius 10, then a
+        // line across 2 000 mm in both axes.
+        points: vec![
+            at(0.0, 0.0),
+            at(10.0, 0.0),
+            at(20.0, 10.0),
+            at(2020.0, 2010.0),
+        ],
+        classes: vec![seg::FEED, seg::FEED | ARC_FLAG, seg::FEED],
+        steps: vec![
+            Step {
+                file: 0,
+                line: 1,
+                end: 1,
+            },
+            Step {
+                file: 0,
+                line: 2,
+                end: 2,
+            },
+            Step {
+                file: 0,
+                line: 3,
+                end: 3,
+            },
+        ],
+        arcs: vec![TimelineArc {
+            end: 2,
+            chords: 40,
+            circle: Some([20.0, 0.0, 10.0]),
+        }],
+        tol: 10.0,
+        ..Timeline::default()
+    };
+    let g = step_geometry(&t, &[Some(3.0); 3], 4.0, 1.28, &Cancel::never()).unwrap();
+    // The line: tiles −3..=10 by −3..=2. The circle [10, 30] × [−10, 10]: 5..=25 by −11..=10,
+    // 36 of them shared with the line.
+    assert_eq!(g.refs[..2], [84, 84 + 462]);
+    assert_eq!(g.tiles[..2], [84, 84 + 462 - 36]);
+    assert_eq!(g.mill_box[1], Some([-4.0, -14.0, 34.0, 14.0]));
+    // The long line: about 2.4 million tiles, past what the oracle takes in one move.
+    assert_eq!((g.tiles[2], g.refs[2]), (usize::MAX, usize::MAX));
 }

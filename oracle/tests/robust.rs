@@ -110,9 +110,10 @@ fn degenerate_inputs_give_block_findings_not_panics() {
     };
     assert!(verify(&t, &i).count(code::UNSUPPORTED_AXIS_MODE) > 0);
 
+    // Keep-down rapids are judged (M2h.15, `keep_down.rs`), no longer `unsupported`.
     let mut i = base.clone();
     i.expect.rapid_policy = pathcraft_oracle::RapidPolicy::KeepDown { clearance: 2.0 };
-    assert!(verify(&t, &i).count(code::UNSUPPORTED) > 0);
+    assert_eq!(verify(&t, &i).count(code::UNSUPPORTED), 0);
 }
 
 #[test]

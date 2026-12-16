@@ -13,9 +13,9 @@
 # came from that one tested batch (`cargo xtask queue gated`); its decision and reason are in the
 # run summary. Contributors run
 # `cargo xtask ci --quick` and the tests of the crates they changed locally before marking a pull
-# request ready; a red main is fixed before anything else. The corpus (p3rd1x/pathcraft-corpus,
-# private) is read with the read-only deploy key in the CORPUS_DEPLOY_KEY secret; without it a
-# full run fails rather than skipping the gate.
+# request ready; a red main is fixed before anything else. The corpus
+# (pathcraft-cam/pathcraft-corpus, private) is read with the read-only deploy key in the
+# CORPUS_DEPLOY_KEY secret; without it a full run fails rather than skipping the gate.
 # Reduced CI (D46): while the Actions minutes are short, everything runs on Linux x86_64 only.
 # The other jobs and the other platforms come back when the repository variable FULL_CI is set to
 # "true"; reinstating the full CI is open in docs/roadmap.md.
@@ -23,9 +23,8 @@
 # push cancels the run it replaces (on a pull request, and on main, where the newest run covers
 # the commits before it), and a pull request or push to main that changes only Markdown runs
 # just the `assets`, `attribution`, `docs` and `site --check` gates.
-# Runners (docs/roadmap.md, "CI"): the Linux jobs run on Ubicloud (4 vCPU; 2 vCPU for cargo
-# deny), Windows and macOS on GitHub. The matrix keeps GitHub's image names, so the job and
-# check names do not depend on the provider; `runs-on` maps the Linux names to Ubicloud labels.
+# Runners (docs/roadmap.md, "CI"): every job runs on GitHub's standard hosted runners, which a
+# public repository uses without a minute limit; `runs-on` is the matrix's image name.
 # The docs site (`cargo xtask site`) is built on Linux x86_64 and kept as the `docs-site`
 # artifact of the run; it is not published anywhere (publishing is open in docs/roadmap.md).
 name: ci
@@ -62,7 +61,7 @@ jobs:
   # step fails, `full` is empty and everything runs.
   gated:
     if: github.event_name == 'push' || github.event_name == 'schedule'
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
@@ -124,9 +123,7 @@ jobs:
           || github.event_name == 'pull_request'
           && fromJSON('["ubuntu-24.04", "windows-2025"]')
           || fromJSON('["ubuntu-24.04", "windows-2025", "ubuntu-24.04-arm", "macos-15"]') }}
-    runs-on: ${{ matrix.os == 'ubuntu-24.04' && 'ubicloud-standard-4-ubuntu-2404'
-      || matrix.os == 'ubuntu-24.04-arm' && 'ubicloud-standard-4-arm-ubuntu-2404'
-      || matrix.os }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -199,7 +196,7 @@ jobs:
         if: github.event_name != 'pull_request' && matrix.os == 'ubuntu-24.04'
           && steps.changes.outputs.markdown_only != 'true'
         with:
-          repository: p3rd1x/pathcraft-corpus
+          repository: pathcraft-cam/pathcraft-corpus
           ssh-key: ${{ secrets.CORPUS_DEPLOY_KEY }}
           persist-credentials: false
           fetch-depth: 0
@@ -256,7 +253,7 @@ jobs:
   wasm:
     name: wasm
     if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain
@@ -269,7 +266,7 @@ jobs:
   golden-wasip1:
     name: goldens (wasm32-wasip1)
     if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain
@@ -283,7 +280,7 @@ jobs:
     needs: gated
     if: ${{ !cancelled() && needs.gated.outputs.full != 'false'
       && github.event_name != 'pull_request' }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
@@ -298,7 +295,7 @@ jobs:
     needs: [gated, gates, deny]
     if: ${{ always() && github.event_name == 'schedule'
       && (needs.gates.result == 'failure' || needs.deny.result == 'failure') }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       issues: write
     steps:

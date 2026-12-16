@@ -80,8 +80,9 @@ pub(crate) fn table() -> Dialect {
         },
         laser: None,
         not_accepted: None,
-        // `G4 P` is seconds only in grbl mode, milliseconds outside it (SMO): the spin-up dwell
-        // would wait a thousandth of its time (B1 of #523's review).
+        rotary: None,
+        // `G4 P` is seconds only in grbl mode, milliseconds outside it (SMO): without it the
+        // spin-up dwell would wait a thousandth of its time.
         config_note: Some("Controller config: grbl_mode true"),
     }
 }

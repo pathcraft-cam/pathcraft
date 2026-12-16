@@ -1,0 +1,107 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "36-engrave-text",
+    "notes": "A line of text, TEXT, engraved 0.2 mm deep with a sharp 90 degree V-bit into a 40 x 20 x 5 mm plate: capitals 6 mm tall, 0.6 mm apart, centred on (20, 7). The font is the corpus font pathcraft-corpus-lines, generated in code and read from PATHCRAFT_FONTS_DIR (fonts are never committed). Verified against a 3D model of the engraved plate generated in code (verify_part)."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "vbit90",
+      "tool": {
+        "number": 1,
+        "name": "90 degree V-bit, 6.35 mm",
+        "cutter": {
+          "kind": "vbit",
+          "d": 6.35,
+          "angle": 90,
+          "tip_d": 0
+        },
+        "flute_length": 3,
+        "shank_d": 6.35,
+        "stickout": 20,
+        "gauge_length": 60,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "engraved",
+      "source": {
+        "path": "part.stl",
+        "sha256": "efe6fc7cb83e133c3e44d96219983f7a363feb920a5bff589f1397ca6fe0e4e0",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              40,
+              20,
+              5
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "engraved",
+      "operations": [
+        {
+          "id": "text",
+          "tool": "vbit90",
+          "kind": {
+            "engrave": {}
+          },
+          "geometry": {
+            "text": {
+              "content": "TEXT",
+              "font": "pathcraft-corpus-lines",
+              "size": 6,
+              "spacing": 0.6,
+              "align": "center",
+              "at": [
+                20,
+                7
+              ]
+            }
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 600,
+            "plunge": 150
+          },
+          "heights": {
+            "bottom": -0.2
+          }
+        }
+      ]
+    }
+  ]
+}

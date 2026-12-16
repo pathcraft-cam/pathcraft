@@ -127,6 +127,25 @@ pub struct PartView {
     /// while an operation that can use them chooses its geometry (M2c.12).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curve_circles: Option<Vec<usize>>,
+    /// The triangles of each face of a STEP part (its B-rep faces), in face order (the indices
+    /// of `geometry.select.faces`): face 0 is the first `face_triangles[0]` triangles of
+    /// `triangles_u32`, and so on; a face may have none. Absent for a mesh part (see
+    /// `planar_faces`), a part without faces and a part shown as several instances, whose faces
+    /// no index selects.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_triangles: Option<Vec<usize>>,
+    /// The planar faces of a mesh part (STL, 3MF; `pathcraft_mesh::planar`, without the facets
+    /// of curved surfaces): each the indices of its triangles in `triangles_u32`, ascending, the
+    /// faces in the order of their first triangles. A selection names a face by any one of its
+    /// triangles (`geometry.select.faces` holds triangle indices for a mesh part); a front end
+    /// records the first. Absent for a STEP part, a mesh without planar faces and a part shown
+    /// as several instances.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub planar_faces: Option<Vec<Vec<usize>>>,
+    /// With `face_triangles` or `planar_faces`: the SHA-256 of the part file the faces count
+    /// in, which a selection of them records (`geometry.faces_sha256`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub faces_sha256: Option<String>,
     /// The part's instances in the setup (`setups[].nesting.instances`, M5.20), in the order
     /// their triangles or curves follow each other in this part: instance `k` is the run of
     /// `triangles` (a solid) or `curves` (a drawing, counted as `curve_lines` counts them)
@@ -294,6 +313,9 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 lines: None,
                 curve_lines: None,
                 curve_circles: None,
+                face_triangles: None,
+                planar_faces: None,
+                faces_sha256: None,
                 instances: None,
             })
         }
@@ -327,6 +349,9 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 lines: Some(lines),
                 curve_lines: Some(curve_lines),
                 curve_circles: Some(circles_of(curves)),
+                face_triangles: None,
+                planar_faces: None,
+                faces_sha256: None,
                 instances: None,
             })
         }
@@ -490,7 +515,7 @@ impl Command for Scene {
                 .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
             Some((index, setup))
         };
-        let parts = pipeline::load_parts(ctx, &loaded, &mut diagnostics)?;
+        let (parts, faces) = pipeline::load_parts_with_faces(ctx, &loaded, &mut diagnostics)?;
         // A setup shows its instances where they are placed, on the stock or not, and says
         // which triangles or curves are which instance's.
         let (parts, spans) = match setup {
@@ -514,7 +539,12 @@ impl Command for Scene {
                 (Frame::Job, Vec3::new(0.0, 0.0, 0.0), None, None)
             }
             Some((index, s)) if !s.operations.is_empty() => {
-                let c = pipeline::setup_context(&loaded, index, &parts)?;
+                let c = pipeline::setup_context(
+                    &loaded,
+                    loaded.job.resolve_machine(&ctx.machines),
+                    index,
+                    &parts,
+                )?;
                 (
                     Frame::Workpiece,
                     c.wcs_origin,
@@ -540,6 +570,19 @@ impl Command for Scene {
                 let mut view = part_view(id, part, origin, tol).map_err(|e| {
                     CommandError::new(code::IMPORT_FAILED, format!("part `{id}`: {e}"))
                 })?;
+                // The faces are runs or sets of the part's own triangles: they hold while the
+                // part is shown once (no instance, or one, which keeps the triangles' order).
+                if let Some((f, sha256)) = faces.get(id)
+                    && !f.is_empty()
+                    && view.triangles == f.mesh_triangles()
+                {
+                    if f.is_by_triangle() {
+                        view.planar_faces = Some(f.sets().to_vec());
+                    } else {
+                        view.face_triangles = Some(f.runs());
+                    }
+                    view.faces_sha256 = Some(sha256.clone());
+                }
                 if let Some(list) = spans.get(id) {
                     let solid = view.kind == PartKind::Solid;
                     view.instances = Some(

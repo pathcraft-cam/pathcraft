@@ -94,17 +94,26 @@ impl Welder {
         for kx in (k0.0 - 1)..=(k1.0 + 1) {
             let x0 = kx as f64 * GRID;
             let x1 = x0 + GRID;
-            // The segment's y range over this column.
-            let ys = |x: f64| {
-                if d.x.abs() < 1e-15 {
-                    None
-                } else {
-                    Some(pa.y + (x - pa.x) / d.x * d.y)
-                }
+            // The y range of the segment's points that a corner in this column can lie within
+            // ON_EDGE of: those whose x is within the column widened by ON_EDGE on each side
+            // (twice, for the rounding of `key` and of `x0`). Found as the segment's parameters
+            // there, clamped to the segment: a nearly vertical segment (issue #529) gets its
+            // whole y range instead of the y of one end extrapolated from x.
+            let margin = 2.0 * ON_EDGE;
+            let (sa, sb) = if d.x == 0.0 {
+                (0.0, 1.0)
+            } else {
+                let s0 = (x0 - margin - pa.x) / d.x;
+                let s1 = (x1 + margin - pa.x) / d.x;
+                (s0.min(s1).max(0.0), s0.max(s1).min(1.0))
             };
-            let (ya, yb) = match (ys(x0.max(lo.x)), ys(x1.min(hi.x))) {
-                (Some(a), Some(b)) => (a.min(b), a.max(b)),
-                _ => (lo.y, hi.y),
+            // An empty or NaN range: no part of the segment is near this column.
+            if sa.partial_cmp(&sb).is_none_or(|o| o.is_gt()) {
+                continue;
+            }
+            let (ya, yb) = {
+                let (y0, y1) = (pa.y + d.y * sa, pa.y + d.y * sb);
+                (y0.min(y1) - margin, y0.max(y1) + margin)
             };
             let (r0, r1) = (
                 (ya.max(lo.y) / GRID).floor() as i64 - 1,

@@ -21,7 +21,11 @@ pub mod commands;
 pub mod cycle_time;
 pub mod edit;
 pub mod explain;
+pub mod faces;
+pub mod keep_down;
+mod keep_outs;
 mod laser;
+pub mod libraries;
 mod load;
 pub mod nesting;
 pub use load::PartGeom;
@@ -34,6 +38,8 @@ pub mod preview;
 pub mod reuse;
 pub mod sha256;
 pub mod sim;
+pub mod sim_region;
+mod text;
 pub mod transform;
 mod verified;
 
@@ -58,6 +64,15 @@ pub mod code {
     pub const INVALID_TOOL_LIBRARY: &str = "invalid_tool_library";
     /// No tool library was given: the demo tools of a fresh installation (an info).
     pub const DEMO_TOOLS: &str = "demo_tools";
+    /// `tools.sync` gave a job tool a value of its library tool (an info per value).
+    pub const TOOL_SYNCED: &str = "tool_synced";
+    /// A job tool's library is not at hand; the job keeps its copy (an info).
+    pub const LIBRARY_MISSING: &str = "library_missing";
+    /// A job tool's library has no tool of its id; the job keeps its copy (an info).
+    pub const LIBRARY_TOOL_MISSING: &str = "library_tool_missing";
+    /// The job would not be valid with a library tool, so `tools.sync` left the job's copy (a
+    /// warning).
+    pub const TOOL_NOT_SYNCED: &str = "tool_not_synced";
     pub const IMPORT_FAILED: &str = "import_failed";
     pub const IO: &str = "io";
     pub const PART_CHANGED: &str = "part_changed";
@@ -92,6 +107,17 @@ pub mod code {
     pub const NEST_LAYOUT: &str = "nest_layout";
     /// `job.nest` found no place on the stock for some instances.
     pub const DOES_NOT_FIT: &str = "does_not_fit";
+    /// Engraved text names a font that is not there: `PATHCRAFT_FONTS_DIR` unset, or no
+    /// `<stem>.svg` or `<stem>.jhf` in it (D78).
+    pub const FONT_MISSING: &str = "font_missing";
+    /// A font file that does not read as a single-line font, or a stem with a file of each
+    /// format (D78).
+    pub const FONT_INVALID: &str = "font_invalid";
+    /// Engraved text holds characters its font has no glyph for, or whose glyph draws no
+    /// stroke (D78).
+    pub const GLYPH_MISSING: &str = "glyph_missing";
+    /// Engraved text reaches beyond the stock's outline (a warning, D78).
+    pub const TEXT_OFF_STOCK: &str = "text_off_stock";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -230,6 +256,13 @@ impl std::error::Error for CommandError {}
 /// (and, for MCP, confines them to the workspace roots, §9).
 pub trait Host {
     fn read(&self, path: &str) -> Result<Vec<u8>, String>;
+    /// Whether `path` names no file, as far as the host knows: `true` only when it is sure.
+    /// A file it may not read (outside a workspace root, no permission, too large) is not
+    /// absent; a read of it fails with its own reason. Engraved text tells a font that is not
+    /// there from one that cannot be read by it (`text::load`).
+    fn absent(&self, _path: &str) -> bool {
+        false
+    }
     /// Writes atomically (temporary file, then rename), so a failed command leaves no partial
     /// output (§13).
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
@@ -296,11 +329,18 @@ pub struct Ctx {
     pub machines: BTreeMap<String, Machine>,
     /// Where each machine of `machines` came from, by id, when the front end says (M5.28).
     pub machine_sources: BTreeMap<String, MachineSource>,
+    /// The user's tool libraries in use (loaded by the front end from the configuration
+    /// directory's `tool-libraries/`, D119): `tools.list` shows them, `tools.sync` refreshes
+    /// a job's linked tools from them. Default: none.
+    pub tool_libraries: Vec<libraries::LoadedLibrary>,
     /// The running command's cancellation token (M2e.9, `geom::cancel`): a front end that can
     /// cancel sets a fresh one before each command and may set it from another thread while the
     /// command runs. Never set by default. A command stopped by it returns `cancelled` and has
     /// changed nothing and written nothing ([`Ctx::checkpoint`]).
     pub cancel: Cancel,
+    /// The directory of single-line fonts engraved text names by stem (`PATHCRAFT_FONTS_DIR`,
+    /// set by the front end; D78). Read through `host`; unset, text cannot be engraved.
+    pub fonts_dir: Option<String>,
 }
 
 impl Ctx {
@@ -310,7 +350,9 @@ impl Ctx {
             host,
             machines,
             machine_sources: BTreeMap::new(),
+            tool_libraries: Vec::new(),
             cancel: Cancel::never(),
+            fonts_dir: None,
         }
     }
 
@@ -505,6 +547,10 @@ mod crossing_tests;
 
 #[cfg(test)]
 mod explain_tests;
+#[cfg(test)]
+pub(crate) mod test_font;
+#[cfg(test)]
+mod text_tests;
 
 #[cfg(test)]
 mod laser_post_tests;
@@ -513,12 +559,18 @@ mod laser_post_tests;
 mod laser_ops_tests;
 
 #[cfg(test)]
+mod laser_projected_tests;
+
+#[cfg(test)]
 mod part_transform_tests;
 #[cfg(test)]
 mod pose_tests;
 
 #[cfg(test)]
 mod step_tests;
+
+#[cfg(test)]
+mod faces_tests;
 
 #[cfg(test)]
 mod threemf_tests;
@@ -548,7 +600,13 @@ mod chamfer_tests;
 #[cfg(test)]
 mod cleared_tests;
 #[cfg(test)]
+mod minimum_tests;
+#[cfg(test)]
 mod rest_tests;
+#[cfg(test)]
+mod sim_region_tests;
+#[cfg(test)]
+mod thread_tests;
 
 #[cfg(test)]
 mod adaptive_level_tests;
@@ -562,6 +620,8 @@ mod engagement_tests;
 mod engrave_tests;
 #[cfg(test)]
 mod hemisphere_offset_tests;
+#[cfg(test)]
+mod indexed_tests;
 #[cfg(test)]
 mod isolation_tests;
 #[cfg(test)]

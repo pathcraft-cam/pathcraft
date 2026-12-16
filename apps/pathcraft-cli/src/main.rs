@@ -62,10 +62,13 @@ commands (each is one registry command):
 A machine id is looked up in --machines <dir>, else $PATHCRAFT_MACHINES; then in machines/ of the
 configuration directory ($PATHCRAFT_CONFIG_DIR, else pathcraft under $XDG_CONFIG_HOME or
 ~/.config, ~/Library/Application Support or %APPDATA%); then in the built-in library, so the CLI
-runs from any directory. `call machine.list` names each machine's source. The built-in examples
+runs from any directory. `call machine.list` names each machine's source. The tool libraries are
+the files of tool-libraries/ in the configuration directory (`call tools.list`); `call tools.sync`
+refreshes a job's linked tools from them. The built-in examples
 are read-only jobs at builtin:examples/<name>/job.json (listed below).
 mcp reads and writes files only inside the --root directories; without one, file commands are
-refused. An internal error is reported as internal_panic and writes a crash report (no part
+refused. Engraved text reads its single-line font (<stem>.svg or <stem>.jhf) from
+$PATHCRAFT_FONTS_DIR; under mcp that directory must lie inside a --root. An internal error is reported as internal_panic and writes a crash report (no part
 data, paths reduced to file names) to $PATHCRAFT_CRASH_DIR, else pathcraft-crash in the
 temporary directory. Output is JSON on stdout. Exit codes: 0 success, 1 the command failed or a verification did not
 pass, 2 bad usage.";
@@ -361,7 +364,18 @@ fn context<H: pathcraft_engine::Host + 'static>(given: Option<String>, host: H) 
     }
     let mut ctx = Ctx::new(Box::new(WithBuiltins(host)), lib.machines);
     ctx.machine_sources = lib.sources;
+    let tools = pathcraft_mcp::library::load_tool_libraries(&pathcraft_mcp::library::process_env);
+    for n in &tools.notices {
+        eprintln!("pathcraft-cli: warning: {n}");
+    }
+    ctx.tool_libraries = tools.libraries;
+    ctx.fonts_dir = fonts_dir();
     ctx
+}
+
+/// The directory of single-line fonts engraved text names (`PATHCRAFT_FONTS_DIR`, D78).
+fn fonts_dir() -> Option<String> {
+    std::env::var_os("PATHCRAFT_FONTS_DIR").map(|d| d.to_string_lossy().into_owned())
 }
 
 /// The usage text with the built-in examples.

@@ -74,7 +74,7 @@ const PRESET_NOTES: &str = "Demo tool (D58). Presets worked out from TC 9-524 Fu
 /// The aluminium preset of a 6.35 mm two-flute carbide end mill (module note).
 fn aluminium() -> FeedPreset {
     FeedPreset {
-        material: Material::Aluminium,
+        material: Some(Material::Aluminium),
         // 800 sfpm (TC 9-524 Table 8-1, carbide: 2 × 400) = 243.84 m/min; 243840 / (π · 6.35).
         rpm: 12223.0,
         // 12223 × 2 × 0.0762 mm (0.003 in, TC 9-524 Table 8-3, carbide end mills in aluminum).
@@ -90,9 +90,9 @@ fn aluminium() -> FeedPreset {
 /// The acrylic preset of a 6.35 mm two-flute carbide end mill (module note).
 fn acrylic() -> FeedPreset {
     FeedPreset {
-        material: Material::Plastic {
-            kind: "acrylic".to_owned(),
-        },
+        material: Some(Material::Plastic {
+            kind: Some("acrylic".to_owned()),
+        }),
         // 500 fpm (NAVEDTRA 12204-A, plastics, carbide) gives 7639 rpm, raised to 8000 rpm:
         // 159.6 m/min = 523.6 fpm, inside 500 to 1,500.
         rpm: 8000.0,
@@ -146,6 +146,7 @@ pub fn demo_library() -> ToolLibrary {
         presets: vec![aluminium(), acrylic()],
         demo: true,
         notes: PRESET_NOTES.to_owned(),
+        group: None,
     };
     let cone = |id: &str, t: Tool| LibraryTool {
         id: id.to_owned(),
@@ -158,10 +159,12 @@ pub fn demo_library() -> ToolLibrary {
         }
         .to_owned(),
         tool: LibraryToolData::from_tool(t),
+        group: None,
     };
     ToolLibrary {
         json_schema: None,
         schema: TOOLS_SCHEMA.to_owned(),
+        name: None,
         tools: vec![
             LibraryTool {
                 id: "flat3".to_owned(),
@@ -179,6 +182,7 @@ pub fn demo_library() -> ToolLibrary {
                         end mills need lighter feeds. Take this tool's feeds from its maker. \
                         Measure the tool's lengths."
                     .to_owned(),
+                group: None,
             },
             with_presets(
                 "flat6.35",

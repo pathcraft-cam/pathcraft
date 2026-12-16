@@ -62,5 +62,6 @@ pub fn grbl_1_1() -> Dialect {
         }),
         not_accepted: None,
         config_note: None,
+        rotary: None,
     }
 }

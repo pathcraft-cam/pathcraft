@@ -10,16 +10,17 @@ use crate::Severity;
 use crate::code;
 use crate::load::Loaded;
 use crate::load::PartGeom;
-use crate::load::load_part;
 use crate::load::sibling;
 use crate::plan_cache;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Iso3;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
 use pathcraft_ir::AxisMode;
 use pathcraft_ir::Block;
 use pathcraft_ir::Item;
+use pathcraft_ir::JointHint;
 use pathcraft_ir::MoveKind;
 use pathcraft_ir::OpRef;
 use pathcraft_ir::Program;
@@ -211,14 +212,31 @@ pub(crate) fn load_parts(
     loaded: &Loaded,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<BTreeMap<String, PartGeom>, CommandError> {
+    load_parts_with_faces(ctx, loaded, diagnostics).map(|(parts, _)| parts)
+}
+
+/// The faces of a part and the SHA-256 of the file they count in (`crate::faces`).
+pub(crate) type PartFaces = (Arc<crate::faces::Faces>, String);
+
+/// A job's parts in the job frame, and each part's faces, by part id.
+pub(crate) type PartsWithFaces = (BTreeMap<String, PartGeom>, BTreeMap<String, PartFaces>);
+
+/// [`load_parts`], with each part's faces by its id.
+pub(crate) fn load_parts_with_faces(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<PartsWithFaces, CommandError> {
     let mut parts = BTreeMap::new();
+    let mut faces = BTreeMap::new();
     for (i, part) in loaded.job.parts.iter().enumerate() {
         ctx.checkpoint()?;
-        let (mesh, d) = load_part(ctx, loaded, i, part, true)?;
-        diagnostics.extend(d);
-        parts.insert(part.id.clone(), mesh);
+        let read = crate::load::load_part_with_faces(ctx, loaded, i, part, true)?;
+        diagnostics.extend(read.diagnostics);
+        parts.insert(part.id.clone(), read.geom);
+        faces.insert(part.id.clone(), (read.faces, read.sha256));
     }
-    Ok(parts)
+    Ok((parts, faces))
 }
 
 /// The parts of setup `setup` as it machines them, in the job frame: every part of the job,
@@ -241,6 +259,7 @@ pub(crate) fn setup_parts(
 /// they work with; a setup without operations is an error.
 pub(crate) fn setup_context(
     loaded: &Loaded,
+    machine: Option<&pathcraft_job::Machine>,
     setup: usize,
     parts: &BTreeMap<String, PartGeom>,
 ) -> Result<SetupContext, CommandError> {
@@ -256,7 +275,7 @@ pub(crate) fn setup_context(
                 .at(loaded.locate(&format!("/setups/{setup}/operations"))),
         );
     }
-    pathcraft_strategy::setup_context(&loaded.job, setup, &bbox)
+    pathcraft_strategy::setup_context_on(&loaded.job, machine, setup, &bbox)
         .map_err(|e| strategy_error(loaded, e))
 }
 
@@ -289,14 +308,47 @@ pub(crate) fn generate(
         .get(setup_index)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
     let parts = setup_parts(ctx, loaded, setup_index, &mut diagnostics)?;
-    let first = setup_context(loaded, setup_index, &parts)?;
+    let machine = job.resolve_machine(&ctx.machines);
+    let first = setup_context(loaded, machine, setup_index, &parts)?;
     let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
+    // A rotary setup's operations are planned and linked in their operation frames, under the
+    // clearance cylinder's tangent height there, and written in the workpiece frame as Indexed
+    // blocks with a reorientation between index positions (architecture §12.1). Rotary
+    // workholding goes with a cylinder, table workholding with a plane; any other pairing is
+    // refused, never linked as if its axis were +Z (rule 7).
+    let (rotary_joint, clearance_pointer) = match (&setup.workholding, &setup.clearance) {
+        (pathcraft_job::Workholding::Table, pathcraft_job::Clearance::Plane { .. }) => (
+            None,
+            format!("/setups/{setup_index}/clearance/plane/safe_z"),
+        ),
+        (
+            pathcraft_job::Workholding::Rotary { joint, .. },
+            pathcraft_job::Clearance::Cylinder { .. },
+        ) => (
+            Some(joint.as_str()),
+            format!("/setups/{setup_index}/clearance/cylinder/safe_r"),
+        ),
+        (pathcraft_job::Workholding::Table, pathcraft_job::Clearance::Cylinder { .. })
+        | (pathcraft_job::Workholding::Rotary { .. }, pathcraft_job::Clearance::Plane { .. }) => {
+            return Err(CommandError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                format!(
+                    "setup `{}` pairs its workholding with the other kind of clearance surface: \
+                     rotary workholding links on a cylinder, table workholding on a plane",
+                    setup.id
+                ),
+            )
+            .at(loaded.locate(&format!("/setups/{setup_index}/clearance"))));
+        }
+    };
+    let rotary = rotary_joint.is_some();
     let spinup = job
         .resolve_machine(&ctx.machines)
         .map_or(0.0, |m| m.spindle.spinup_s);
 
     let feed_limits = job.resolve_machine(&ctx.machines).map(feed_limits);
-    // The 3D parts in the workpiece frame, moved once for every operation that machines them.
+    // The 3D parts in the workpiece frame, or an indexed operation's frame (by part and angle,
+    // `frame_key`), moved once for every operation that machines them there.
     let mut solids: BTreeMap<String, Arc<Mesh>> = BTreeMap::new();
 
     let start = start_pose(&first);
@@ -312,7 +364,9 @@ pub(crate) fn generate(
     // material each strategy that reads it gets (architecture §3), shared by them; kept only
     // when an operation of the setup reads it (a cut copies its plan's chains, which the plan
     // cache holds too).
-    let mut cuts: Vec<Arc<Cut>> = Vec::new();
+    // Each cut with the frame it was planned in: the material starts again from the stock's box
+    // at each index position (architecture §12.1), so an operation reads only its frame's.
+    let mut cuts: Vec<(String, Arc<Cut>)> = Vec::new();
     let any_reads = setup
         .operations
         .iter()
@@ -321,6 +375,40 @@ pub(crate) fn generate(
     let mut keys: Vec<plan_cache::Key> = Vec::new();
     // A laser setup's operations are planned, linked and armed by `laser` (one head per setup).
     let laser = crate::laser::is_laser_setup(setup);
+    // The keep-outs that stay put while the part turns, the same in every operation frame.
+    let fixed_keep_outs = if laser {
+        Vec::new()
+    } else {
+        crate::keep_outs::machine_keep_outs(loaded, machine, setup_index)?
+    };
+    // A setup that uses `retract: minimum` is linked with its keep-down rapids (M2h.16, D121),
+    // which keep their clearance from every fixture, machine-frame ones and mounted units'
+    // bodies included.
+    let mut keep_down = if crate::keep_down::is_keep_down(setup) {
+        Some(crate::keep_down::rapids(
+            loaded,
+            setup_index,
+            &first,
+            &fixed_keep_outs,
+            &ctx.cancel,
+            &mut diagnostics,
+        )?)
+    } else {
+        if rotary && !laser && crate::keep_down::uses_minimum(setup) {
+            diagnostics.push(Diagnostic::new(
+                Severity::Info,
+                pathcraft_linking::MINIMUM_RETRACTS,
+                "minimum: this setup turns the part on a rotary axis, and keep-down rapids model \
+                 the material and fixtures of a table setup only, so its operations retract \
+                 fully between cuts as under `full`",
+                Some(loaded.locate(&format!("/setups/{setup_index}/workholding"))),
+            ));
+        }
+        None
+    };
+    // The index position the tool is at: the joint's angle and the motion from the workpiece
+    // frame into its operation frame. The program starts at the angle 0.
+    let mut index = (0.0, Iso3::IDENTITY);
     if laser {
         let l = crate::laser::blocks(
             ctx,
@@ -350,31 +438,60 @@ pub(crate) fn generate(
             continue;
         }
         ctx.checkpoint()?;
-        // Engraved text (D78) is in the job format before its layout is planned (M5.4): it is
-        // refused, never engraved as the job's part instead (golden rule 2).
-        if op.geometry.text.is_some() {
-            return Err(CommandError::new(
-                code::UNSUPPORTED,
-                "engraved text (`geometry.text`) is not planned yet; this build reads it but \
-                 cannot engrave it",
-            )
-            .at(loaded.locate(&format!(
-                "/setups/{setup_index}/operations/{j}/geometry/text"
-            ))));
-        }
+        // Engraved text (D78): its font, read through the host, before the plan's key, which
+        // names the font's bytes.
+        let text_field = |field: &str| {
+            loaded.locate(&format!(
+                "/setups/{setup_index}/operations/{j}/geometry/text/{field}"
+            ))
+        };
+        let text_at = text_field("font");
+        let text = match &op.geometry.text {
+            Some(t) => Some((t, crate::text::load(ctx, t, &text_at)?)),
+            None => None,
+        };
         let fail = |e: StrategyError| strategy_error(loaded, e);
-        let mut c = Context::from_job(job, setup_index, j, &bbox).map_err(fail)?;
+        let mut c = Context::from_job_on(job, machine, setup_index, j, &bbox).map_err(fail)?;
+        let motion =
+            pathcraft_strategy::operation_motion(job, machine, setup_index, j).map_err(fail)?;
+        let frame = frame_key(&op.tool_axis);
         c.cancel = ctx.cancel.clone();
         c.feed_cap = feed_cap(job.resolve_machine(&ctx.machines), op);
+        // A face selection names faces the part has (M2h.11), before anything is planned.
+        // The strategy cuts by the faces' triangles (M2h.12), in the mesh's order, which the
+        // workpiece frame keeps (`faces` module).
+        c.faces = crate::faces::check_selection(ctx, loaded, setup_index, j, op)?.map(Arc::from);
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
-        let key = op_key(loaded, setup, op, &c, &parts, &keys);
+        let key = op_key(
+            loaded,
+            setup,
+            op,
+            &c,
+            &parts,
+            &keys,
+            text.as_ref().map(|(_, f)| f.sha256.as_str()),
+        );
         // The 3D part an engraving is projected onto (M5.14): its surface is the strategy's
         // `solid` (its file is in the key, `op_key`).
         let onto = onto_part(op);
+        // The text's layout runs whether or not its plan is kept, so its warnings are reported
+        // on every run (the plan keeps only the strategy's). In the workpiece frame already:
+        // `at` is a point of it.
+        let text_curves = match &text {
+            Some((t, f)) => {
+                let (curves, notes) = crate::text::curves(f, t, &c.stock, &text_field)?;
+                diagnostics.extend(notes);
+                Some(curves)
+            }
+            None => None,
+        };
         let plan = match ctx.session.plan_cache.get(&key) {
             Some(plan) => plan,
             None => {
+                if let Some(curves) = text_curves {
+                    c.planar = Some(curves);
+                }
                 if let Some((id, p)) = part {
                     c.planar = planar_in_workpiece(p, c.wcs_origin).map_err(|e| {
                         CommandError::new(
@@ -386,15 +503,17 @@ pub(crate) fn generate(
                     if let PartGeom::Solid(m) = p
                         && op.kind.needs_solid()
                     {
-                        let solid = match solids.get(id) {
+                        let at_frame = format!("{id}{frame}");
+                        let solid = match solids.get(&at_frame) {
                             Some(s) => Arc::clone(s),
                             None => {
-                                let s =
-                                    Arc::new(solid_in_workpiece(m, c.wcs_origin).map_err(|e| {
+                                let s = Arc::new(
+                                    solid_in_frame(m, c.wcs_origin, &motion).map_err(|e| {
                                         e.at(loaded
                                             .locate(&format!("{}/geometry/part", c.op_pointer)))
-                                    })?);
-                                solids.insert(id.to_owned(), Arc::clone(&s));
+                                    })?,
+                                );
+                                solids.insert(at_frame, Arc::clone(&s));
                                 s
                             }
                         };
@@ -410,13 +529,14 @@ pub(crate) fn generate(
                         )
                         .at(at()));
                     };
-                    let solid = match solids.get(id) {
+                    let at_frame = format!("{id}{frame}");
+                    let solid = match solids.get(&at_frame) {
                         Some(s) => Arc::clone(s),
                         None => {
                             let s = Arc::new(
-                                solid_in_workpiece(m, c.wcs_origin).map_err(|e| e.at(at()))?,
+                                solid_in_frame(m, c.wcs_origin, &motion).map_err(|e| e.at(at()))?,
                             );
-                            solids.insert(id.to_owned(), Arc::clone(&s));
+                            solids.insert(at_frame, Arc::clone(&s));
                             s
                         }
                     };
@@ -425,11 +545,26 @@ pub(crate) fn generate(
                 // Only an operation that reads the material gets it, so a plan of any other
                 // is the same whatever came before it (its key leaves the material out).
                 if reads {
-                    c.material = Some(Arc::new(InProcess::new(
+                    let material = InProcess::new(
                         c.op_pointer.clone(),
                         c.stock,
-                        cuts.clone(),
-                    )));
+                        cuts.iter()
+                            .filter(|(f, _)| *f == frame)
+                            .map(|(_, cut)| Arc::clone(cut))
+                            .collect(),
+                    );
+                    // Round stock (D117): its round section where the material is read.
+                    c.material = Some(Arc::new(
+                        match pathcraft_strategy::round_stock(
+                            job,
+                            setup_index,
+                            c.wcs_origin,
+                            &motion,
+                        ) {
+                            Some(r) => material.with_round(r),
+                            None => material,
+                        },
+                    ));
                 }
                 #[cfg(test)]
                 tests_hook::record(&op.id, &c);
@@ -455,16 +590,60 @@ pub(crate) fn generate(
                 Some(loaded.locate(&d.pointer)),
             ));
         }
+        let mut items = Vec::new();
+        // Another index position: the joint turns alone on the clearance surface, so the tip
+        // keeps its operation-frame place (the linear joint values) and lands at `to` in the
+        // workpiece frame (D64).
+        if let Some(joint) = rotary_joint {
+            let deg = index_angle(loaded, setup_index, j, op, joint)?;
+            if deg != index.0 {
+                let q = index.1.point(at.p);
+                let back = motion.inverse();
+                let axis = UnitVec3::new(back.vector(UnitVec3::Z.get())).ok_or_else(|| {
+                    link_bug(&op.id, "the operation frame turns +Z to nothing".to_owned())
+                })?;
+                let to = back.point(q);
+                items.push(Item::Reorient {
+                    axis,
+                    hint: vec![JointHint {
+                        joint: joint.to_owned(),
+                        deg,
+                    }],
+                    to,
+                });
+                at = Pose::new(to, axis);
+                index = (deg, motion);
+            }
+        }
+        // Linking works in the operation frame, where the tool axis is +Z.
+        let along = UnitVec3::new(motion.vector(at.axis.get()));
+        if !along.is_some_and(|a| a.approx_eq(UnitVec3::Z, 1e-9)) {
+            return Err(link_bug(
+                &op.id,
+                format!(
+                    "the tool axis {} is not +Z in the operation frame",
+                    at.axis.get()
+                ),
+            ));
+        }
+        let from = Pose::new(motion.point(at.p), UnitVec3::Z);
         let params = LinkParams {
             op_pointer: c.op_pointer.clone(),
-            setup_pointer: c.setup_pointer.clone(),
+            clearance_pointer: clearance_pointer.clone(),
             safe_z: c.safe_z,
             feeds: op.feeds,
             linking: op.linking.clone(),
             ramp_limit: c.tool.ramp_limit(),
             tool_radius: c.tool.effective_diameter() / 2.0,
         };
-        let mut linked = pathcraft_linking::link(&plan.toolpath, &params, at).map_err(fail)?;
+        let mut linked = match keep_down.as_mut() {
+            Some(k) => {
+                k.hold_end = crate::keep_down::holds_end(setup, j);
+                pathcraft_linking::link_keep_down(&plan.toolpath, &params, from, k, &c.tool)
+            }
+            None => pathcraft_linking::link(&plan.toolpath, &params, from),
+        }
+        .map_err(fail)?;
         ctx.checkpoint()?;
         for d in &linked.diagnostics {
             let severity = match d.severity {
@@ -478,13 +657,24 @@ pub(crate) fn generate(
                 Some(loaded.locate(&d.pointer)),
             ));
         }
+        // The operation frame's axes are the machine's linear axes, so the feed limits apply as
+        // they are.
         if let Some(limits) = &feed_limits {
-            let lowered = pathcraft_linking::limit_feeds(&mut linked.items, at.p, limits);
+            let lowered = pathcraft_linking::limit_feeds(&mut linked.items, from.p, limits);
             if let Some(d) = feed_limited_note(loaded, &c.op_pointer, &op.id, &lowered) {
                 diagnostics.push(d);
             }
         }
-        let mut items = Vec::new();
+        // No rapid enters a machine-frame fixture or a mounted rotary unit's body (D44); the
+        // workpiece-frame fixtures are the oracle's.
+        pathcraft_linking::keep_out::check_keep_outs(
+            &linked.items,
+            from.p,
+            &fixed_keep_outs,
+            params.tool_radius,
+            &clearance_pointer,
+        )
+        .map_err(fail)?;
         if current_tool.as_deref() != Some(op.tool.as_str()) {
             items.push(Item::ToolChange {
                 tool: op.tool.clone(),
@@ -493,7 +683,7 @@ pub(crate) fn generate(
             current_tool = Some(op.tool.clone());
             spindle = None;
         }
-        let want = (op.feeds.rpm, SpindleDir::Cw);
+        let want = crate::keep_down::spindle(op);
         if spindle != Some(want) {
             items.push(Item::Spindle {
                 rpm: want.0,
@@ -507,24 +697,52 @@ pub(crate) fn generate(
         summaries.push(summarize(
             &op.id,
             plan.toolpath.chains.len(),
-            at,
+            from,
             &linked.items,
         ));
-        items.extend(linked.items);
-        at = linked.end;
+        // Back into the workpiece frame, which the IR is written in.
+        if motion == Iso3::IDENTITY {
+            items.extend(linked.items);
+            at = linked.end;
+        } else {
+            let back = motion.inverse();
+            let in_frame = Program {
+                setup: setup.id.clone(),
+                blocks: vec![Block {
+                    source: OpRef {
+                        op_id: op.id.clone(),
+                        region: None,
+                    },
+                    axis_mode: AxisMode::Indexed,
+                    items: linked.items,
+                }],
+            };
+            let moved = in_frame
+                .moved(&back, UnitVec3::Z)
+                .map_err(|e| link_bug(&op.id, e.to_string()))?;
+            items.extend(moved.blocks.into_iter().flat_map(|b| b.items));
+            at = Pose::new(back.point(linked.end.p), index_axis(&back, &op.id)?);
+        }
         if any_reads {
-            cuts.push(Arc::new(Cut {
-                op_pointer: c.op_pointer.clone(),
-                tool: c.tool.clone(),
-                toolpath: plan.toolpath.clone(),
-            }));
+            cuts.push((
+                frame,
+                Arc::new(Cut {
+                    op_pointer: c.op_pointer.clone(),
+                    tool: c.tool.clone(),
+                    toolpath: plan.toolpath.clone(),
+                }),
+            ));
         }
         blocks.push(Block {
             source: OpRef {
                 op_id: op.id.clone(),
                 region: None,
             },
-            axis_mode: AxisMode::Fixed,
+            axis_mode: if rotary {
+                AxisMode::Indexed
+            } else {
+                AxisMode::Fixed
+            },
             items,
         });
     }
@@ -541,7 +759,19 @@ pub(crate) fn generate(
         setup: setup.id.clone(),
         blocks,
     };
-    pathcraft_ir::validate(&program, start).map_err(|errs| {
+    // Hints name the machine's rotary joints.
+    let joints: Vec<&str> = machine
+        .map(|m| {
+            m.axes
+                .iter()
+                .filter_map(|a| match a {
+                    Axis::Rotary { name, .. } => Some(name.as_str()),
+                    Axis::Linear { .. } => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    pathcraft_ir::validate_with_joints(&program, start, &joints).map_err(|errs| {
         let mut e = CommandError::new(
             code::INVALID_TOOLPATH,
             "the generated toolpath breaks an IR invariant (a PathCraft bug)",
@@ -570,6 +800,55 @@ pub(crate) fn generate(
         parts,
         summaries,
         diagnostics,
+    })
+}
+
+/// The angle (degrees) operation `j` of setup `setup` sets the rotary workholding's `joint` to:
+/// 0 for the fixed +Z axis, the indexed angle otherwise (`operation_motion` resolved its frame
+/// from the same value). A wrapped or simultaneous axis is `unsupported_axis_mode` (rule 7).
+fn index_angle(
+    loaded: &Loaded,
+    setup: usize,
+    j: usize,
+    op: &pathcraft_job::Operation,
+    joint: &str,
+) -> Result<f64, CommandError> {
+    let at = || loaded.locate(&format!("/setups/{setup}/operations/{j}/tool_axis"));
+    match &op.tool_axis {
+        pathcraft_job::ToolAxis::Fixed(_) => Ok(0.0),
+        pathcraft_job::ToolAxis::Indexed { joints } => {
+            joints.get(joint).copied().ok_or_else(|| {
+                CommandError::new(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    format!("an indexed operation gives the angle of `{joint}`, and only it"),
+                )
+                .at(at())
+            })
+        }
+        pathcraft_job::ToolAxis::Wrapped { .. } | pathcraft_job::ToolAxis::Simultaneous { .. } => {
+            Err(CommandError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                "only fixed and indexed tool axes are linked on a rotary setup",
+            )
+            .at(at()))
+        }
+    }
+}
+
+/// The tool axis +Z of an operation frame in the workpiece frame (`back` the motion out of it).
+fn index_axis(back: &Iso3, op_id: &str) -> Result<UnitVec3, CommandError> {
+    UnitVec3::new(back.vector(UnitVec3::Z.get()))
+        .ok_or_else(|| link_bug(op_id, "the operation frame turns +Z to nothing".to_owned()))
+}
+
+/// A frame change during linking that cannot happen with a valid motion: a PathCraft bug.
+fn link_bug(op_id: &str, message: String) -> CommandError {
+    CommandError::new(
+        code::INVALID_TOOLPATH,
+        format!("linking in the operation frame: {message} (a PathCraft bug)"),
+    )
+    .at(Location::Op {
+        op_id: op_id.to_owned(),
     })
 }
 
@@ -657,6 +936,42 @@ fn feed_limited_note(
 /// `x` rounded to 0.001 (for messages).
 fn r3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
+}
+
+/// Which frame an operation is planned in, for the solids it shares and the material it reads:
+/// empty for the workpiece frame, `@A=90` for an indexed operation at A = 90°.
+fn frame_key(axis: &pathcraft_job::ToolAxis) -> String {
+    match axis {
+        pathcraft_job::ToolAxis::Indexed { joints } => {
+            joints.iter().map(|(j, d)| format!("@{j}={d}")).collect()
+        }
+        _ => String::new(),
+    }
+}
+
+/// A 3D part (in the job frame) moved into the frame `motion` turns the workpiece frame into
+/// (an indexed operation's operation frame, M6.11; the identity for the workpiece frame).
+pub(crate) fn solid_in_frame(
+    m: &Mesh,
+    origin: Vec3,
+    motion: &pathcraft_geom::Iso3,
+) -> Result<Mesh, CommandError> {
+    if *motion == pathcraft_geom::Iso3::IDENTITY {
+        return solid_in_workpiece(m, origin);
+    }
+    Mesh::new(
+        m.vertices()
+            .iter()
+            .map(|&v| motion.point(v - origin))
+            .collect(),
+        m.triangles().to_vec(),
+    )
+    .map_err(|e| {
+        CommandError::new(
+            code::IMPORT_FAILED,
+            format!("part in the operation frame: {e}"),
+        )
+    })
 }
 
 /// A 3D part (in the job frame) moved into the workpiece frame: minus the WCS origin (v1 has no
@@ -823,6 +1138,25 @@ pub(crate) fn post_mapped(
         .setups
         .get(g.setup_index)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
+    // A rotary setup's program is linked (M6.12) and the LinuxCNC post writes its rotary words
+    // (M6.13), but `job.run` hands it to the post with the chain, the oracle's kinematics and
+    // the clearance cylinder only in M6.14: until then no G-code is written for it, not even
+    // when every operation runs at the angle 0.
+    match setup.workholding {
+        pathcraft_job::Workholding::Table => {}
+        pathcraft_job::Workholding::Rotary { .. } => {
+            return Err(CommandError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                format!(
+                    "setup `{}` turns the part on a rotary axis: its toolpath is linked, and \
+                     writing and verifying its rotary G-code from a job is not implemented yet \
+                     (roadmap M6.14); no G-code is written",
+                    setup.id
+                ),
+            )
+            .at(loaded.locate(&format!("/setups/{}/workholding/rotary", g.setup_index))));
+        }
+    }
     let tool_names: BTreeMap<u32, String> = loaded
         .job
         .tools
@@ -834,10 +1168,12 @@ pub(crate) fn post_mapped(
         start: g.start,
         safe_z: g.context.safe_z,
         machine,
+        workholding: &setup.workholding,
         dialect: &dialect,
         wcs: setup.wcs.register,
         job_name: &loaded.job.meta.name,
         tool_names: &tool_names,
+        keep_down: crate::keep_down::is_keep_down(setup),
     })
     .map_err(|e| {
         let mut err = CommandError::new(e.code, e.to_string());
@@ -860,6 +1196,7 @@ fn op_key(
     c: &Context,
     parts: &BTreeMap<String, PartGeom>,
     earlier: &[plan_cache::Key],
+    font: Option<&str>,
 ) -> plan_cache::Key {
     let job = &loaded.job;
     let reads = pathcraft_strategy::reads_material(&op.kind);
@@ -883,15 +1220,13 @@ fn op_key(
             .map(|(path, part)| part_source(setup, path, part))
             .as_ref(),
         reads.then_some(earlier),
+        op.geometry.text.as_ref().map(|t| (t, font)),
     )
 }
 
 /// The part an engraving is projected onto (`kind.engrave.onto`, M5.14), if any.
 fn onto_part(op: &pathcraft_job::Operation) -> Option<&str> {
-    match &op.kind {
-        pathcraft_job::OpKind::Engrave(g) => g.onto.as_ref().map(|o| o.part.as_str()),
-        _ => None,
-    }
+    op.kind.onto().map(|(part, _)| part)
 }
 
 /// Part `part` at `path` as a plan's key names it, with its instances' placements in `setup`.
@@ -928,7 +1263,8 @@ pub(crate) fn plan_states(
         .get(setup_index)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
     let parts = setup_parts(ctx, loaded, setup_index, &mut diagnostics)?;
-    setup_context(loaded, setup_index, &parts)?;
+    let machine = job.resolve_machine(&ctx.machines);
+    setup_context(loaded, machine, setup_index, &parts)?;
     let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
     let mut keys = Vec::new();
     let mut out = Vec::with_capacity(setup.operations.len());
@@ -943,10 +1279,23 @@ pub(crate) fn plan_states(
             out.push((op.id.clone(), PlanState::ToPlan));
             continue;
         }
-        let mut c =
-            Context::from_job(job, setup_index, j, &bbox).map_err(|e| strategy_error(loaded, e))?;
-        c.feed_cap = feed_cap(job.resolve_machine(&ctx.machines), op);
-        let key = op_key(loaded, setup, op, &c, &parts, &keys);
+        let mut c = Context::from_job_on(job, machine, setup_index, j, &bbox)
+            .map_err(|e| strategy_error(loaded, e))?;
+        c.feed_cap = feed_cap(machine, op);
+        // Engraved text's font as `generate` keys it; one that does not read keys as none, so
+        // the operation shows to plan and the calculation reports why.
+        let font = op.geometry.text.as_ref().and_then(|t| {
+            crate::text::load(
+                ctx,
+                t,
+                &Location::Job {
+                    pointer: String::new(),
+                },
+            )
+            .ok()
+            .map(|f| f.sha256)
+        });
+        let key = op_key(loaded, setup, op, &c, &parts, &keys, font.as_deref());
         let state = if ctx.session.plan_cache.holds(&key) {
             PlanState::Held
         } else {
@@ -975,11 +1324,7 @@ pub(crate) fn op_part<'a>(
     job: &'a pathcraft_job::Job,
     op: &'a pathcraft_job::Operation,
 ) -> Option<&'a str> {
-    match (&op.geometry.part, job.parts.as_slice()) {
-        (Some(id), _) => Some(id.as_str()),
-        (None, [only]) => Some(only.id.as_str()),
-        _ => None,
-    }
+    job.operation_part(op)
 }
 
 /// A drawing's curves moved into the workpiece frame (XY by minus the WCS origin); `None` for a
@@ -1047,6 +1392,26 @@ fn verification_part(
         .collect();
     ids.sort_unstable();
     ids.dedup();
+    // Engraved text has no part (`Job::operation_part`), and the reference derives none for an
+    // engraving (D75): a setup whose operations name no part but engrave text says so.
+    if ids.is_empty()
+        && let Some((j, op)) = s
+            .operations
+            .iter()
+            .enumerate()
+            .find(|(_, o)| o.enabled && o.geometry.text.is_some())
+    {
+        return Err(CommandError::new(
+            code::UNSUPPORTED,
+            format!(
+                "operation `{}` engraves text, and no part to verify engraved text against can \
+                 be derived; set the setup's `verify_part` to an STL, STEP or 3MF model of the \
+                 engraved shape. Without a part to verify against no G-code is written",
+                op.id
+            ),
+        )
+        .at(at(&format!("/operations/{j}/geometry/text"))));
+    }
     let drawing = |id: &&str| matches!(parts.get(*id), Some(PartGeom::Drawing { .. }));
     match ids.as_slice() {
         [one] if !drawing(one) => Ok((
@@ -1069,6 +1434,26 @@ fn verification_part(
                          drawing has none (vertical walls and flat floors only); set the setup's \
                          `verify_part` to an STL, STEP or 3MF model of the finished, chamfered \
                          shape",
+                        o.id
+                    ),
+                )
+                .at(at("/verify_part")));
+            }
+            // Nor has it a thread (the reference derives none): the oracle judges a thread
+            // against the analytic thread it is given (`thread_specs`) inside its ring, and
+            // against the part's model everywhere else.
+            if let Some(o) = s
+                .operations
+                .iter()
+                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Thread(_)))
+            {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "operation `{}` (thread) cuts a thread, and the part derived from a \
+                         drawing has none (vertical walls and flat floors only); set the setup's \
+                         `verify_part` to an STL, STEP or 3MF model of the finished, threaded \
+                         part",
                         o.id
                     ),
                 )
@@ -1228,7 +1613,10 @@ pub(crate) fn final_allowance(
         .unwrap_or(0.0)
 }
 
-/// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job).
+/// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job),
+/// without target faces: the tests' entry, which reads no file ([`verify_input_for`] is the
+/// pipeline's).
+#[cfg(test)]
 pub(crate) fn verify_input(
     loaded: &Loaded,
     machine: &Machine,
@@ -1237,6 +1625,85 @@ pub(crate) fn verify_input(
     parts: &BTreeMap<String, PartGeom>,
     start: Pose,
 ) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
+    verify_input_part(loaded, machine, setup, context, parts, start).map(|(i, n, _)| (i, n))
+}
+
+/// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job), with
+/// the faces the program is to finish (M2h.12, oracle.md §2 step 4
+/// "Target faces"): the verification reference's reading of the job (D36,
+/// `pathcraft_reference::faces::target_triangles`) over the verified part's faces, read from
+/// its file here; `None` (the whole part) when no operation selects faces of it.
+pub(crate) fn verify_input_for(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    machine: &Machine,
+    setup: usize,
+    context: &SetupContext,
+    parts: &BTreeMap<String, PartGeom>,
+    start: Pose,
+) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
+    let (mut input, note, part_id) =
+        verify_input_part(loaded, machine, setup, context, parts, start)?;
+    if let Some(id) = part_id {
+        input.expect.target_triangles = target_triangles(ctx, loaded, setup, &id)?;
+    }
+    Ok((input, note))
+}
+
+/// The target of part `id` in setup `setup` ([`verify_input_for`]).
+fn target_triangles(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    setup: usize,
+    id: &str,
+) -> Result<Option<Vec<bool>>, CommandError> {
+    let job = &loaded.job;
+    // No operation of the setup selects faces: the whole part, without reading its faces.
+    let selects_faces = job.setups.get(setup).is_some_and(|s| {
+        s.operations
+            .iter()
+            .any(|o| matches!(o.geometry.select, pathcraft_job::Selection::Faces(_)))
+    });
+    let Some((index, part)) = job.parts.iter().enumerate().find(|(_, p)| p.id == id) else {
+        return Ok(None);
+    };
+    if !selects_faces {
+        return Ok(None);
+    }
+    let read = crate::load::load_part_with_faces(ctx, loaded, index, part, true)?;
+    let PartGeom::Solid(mesh) = &read.geom else {
+        return Ok(None);
+    };
+    let runs = read.faces.runs();
+    let faces = match part.source.format {
+        pathcraft_job::PartFormat::Step => pathcraft_reference::faces::PartFaces::Step {
+            face_runs: &runs,
+            triangles: mesh.triangle_count(),
+        },
+        pathcraft_job::PartFormat::Stl | pathcraft_job::PartFormat::ThreeMf => {
+            pathcraft_reference::faces::PartFaces::Mesh(mesh)
+        }
+        pathcraft_job::PartFormat::Dxf | pathcraft_job::PartFormat::Svg => return Ok(None),
+    };
+    pathcraft_reference::faces::target_triangles(job, setup, id, faces).map_err(|e| {
+        CommandError::new(
+            e.code,
+            format!("the faces to verify the program against: {}", e.message),
+        )
+        .at(loaded.locate(&e.pointer))
+    })
+}
+
+/// The oracle's plain inputs for one setup and the id of the part it verifies against (`None`
+/// for a laser setup).
+fn verify_input_part(
+    loaded: &Loaded,
+    machine: &Machine,
+    setup: usize,
+    context: &SetupContext,
+    parts: &BTreeMap<String, PartGeom>,
+    start: Pose,
+) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic, Option<String>), CommandError> {
     let job = &loaded.job;
     let s = job
         .setups
@@ -1253,6 +1720,7 @@ pub(crate) fn verify_input(
     };
     // A STEP part is a tessellation; the oracle's report states its tolerance (oracle.md §1).
     let tessellation_tol = part_id
+        .as_deref()
         .and_then(|id| job.parts.iter().find(|p| p.id == id))
         .and_then(|p| crate::load::tessellation_tolerance(p.source.format));
 
@@ -1332,6 +1800,7 @@ pub(crate) fn verify_input(
     let tolerances = pathcraft_oracle::Tolerances::owner().map_err(|e| {
         CommandError::new(code::INVALID_TOOLPATH, format!("oracle tolerances: {e}"))
     })?;
+    let (fixtures, clearance) = oracle_fixtures_and_clearance(loaded, machine, setup, s, context)?;
     let input = pathcraft_oracle::VerifyInput {
         part,
         stock: pathcraft_oracle::StockShape::Box {
@@ -1367,45 +1836,143 @@ pub(crate) fn verify_input(
                 .filter(|o| o.enabled)
                 .filter_map(|o| job.tool(&o.tool).map(|t| declared_scallop(o, &t.tool)))
                 .fold(tolerances.scallop_max_default_mm, f64::max),
-            clearance: pathcraft_oracle::Clearance::Plane { z: context.safe_z },
-            rapid_policy: pathcraft_oracle::RapidPolicy::Retract,
+            clearance,
+            // A setup that uses `retract: minimum` is judged under the keep-down policy with the
+            // owner's clearance (M2h.16, D121); every other under the strict one.
+            rapid_policy: if crate::keep_down::is_keep_down(s) {
+                pathcraft_oracle::RapidPolicy::KeepDown {
+                    clearance: tolerances.rapid_keep_down_min_mm,
+                }
+            } else {
+                pathcraft_oracle::RapidPolicy::Retract
+            },
             ignore_regions: if laser {
                 Vec::new()
             } else {
                 tab_regions(loaded, setup, context, parts)?
             },
+            // M6.14 sets it for a rotary setup's part.
+            faces: None,
+            // Set by `verify_input_for` from the job's face selections (M2h.12).
+            target_triangles: None,
         },
         resolution: pathcraft_oracle::Resolution::owner(&tolerances),
         start: start.p,
         tessellation_tol,
-        // Fixtures in the WCS (the job gives them in the job frame, architecture §3).
-        fixtures: s
-            .fixtures
-            .iter()
-            .map(|f| {
-                let pathcraft_job::FixtureShape::Box { min, max } = f.shape;
-                let (min, max) = (
-                    Vec3::new(min[0], min[1], min[2]),
-                    Vec3::new(max[0], max[1], max[2]),
-                );
-                match f.frame {
-                    pathcraft_job::FixtureFrame::Workpiece => pathcraft_oracle::KeepOut {
-                        name: f.name.clone(),
-                        min: min - context.wcs_origin,
-                        max: max - context.wcs_origin,
-                        frame: pathcraft_oracle::FixtureFrame::Workpiece,
-                    },
-                    pathcraft_job::FixtureFrame::Machine => pathcraft_oracle::KeepOut {
-                        name: f.name.clone(),
-                        min,
-                        max,
-                        frame: pathcraft_oracle::FixtureFrame::Machine,
-                    },
-                }
-            })
-            .collect(),
+        fixtures,
     };
-    Ok((input, note))
+    Ok((input, note, part_id))
+}
+
+/// The oracle's fixtures of setup `s` (in the WCS where they turn with the part, machine
+/// coordinates where they do not) and its clearance surface. The mounted rotary units' bodies
+/// (D44) are among the machine-frame fixtures, which is what a cylinder's
+/// `unit_body_in_fixtures` states: it is set here, beside the code that adds them, and nowhere
+/// else. A workholding with the other kind of clearance surface is `unsupported_axis_mode`
+/// (rule 7).
+fn oracle_fixtures_and_clearance(
+    loaded: &Loaded,
+    machine: &Machine,
+    setup: usize,
+    s: &pathcraft_job::Setup,
+    context: &SetupContext,
+) -> Result<(Vec<pathcraft_oracle::KeepOut>, pathcraft_oracle::Clearance), CommandError> {
+    // Fixtures in the WCS (the job gives them in the job frame, architecture §3).
+    let mut fixtures: Vec<pathcraft_oracle::KeepOut> = s
+        .fixtures
+        .iter()
+        .map(|f| {
+            let pathcraft_job::FixtureShape::Box { min, max } = f.shape;
+            let (min, max) = (
+                Vec3::new(min[0], min[1], min[2]),
+                Vec3::new(max[0], max[1], max[2]),
+            );
+            match f.frame {
+                pathcraft_job::FixtureFrame::Workpiece => pathcraft_oracle::KeepOut {
+                    name: f.name.clone(),
+                    min: min - context.wcs_origin,
+                    max: max - context.wcs_origin,
+                    frame: pathcraft_oracle::FixtureFrame::Workpiece,
+                },
+                pathcraft_job::FixtureFrame::Machine => pathcraft_oracle::KeepOut {
+                    name: f.name.clone(),
+                    min,
+                    max,
+                    frame: pathcraft_oracle::FixtureFrame::Machine,
+                },
+            }
+        })
+        .collect();
+    // The mounted rotary units' bodies, in machine coordinates (D44).
+    let bodies = crate::keep_outs::mounted_bodies(machine, s);
+    fixtures.extend(bodies.into_iter().map(|(name, a, b)| {
+        let (a, b) = (Vec3::new(a[0], a[1], a[2]), Vec3::new(b[0], b[1], b[2]));
+        pathcraft_oracle::KeepOut {
+            name,
+            min: a.min(b),
+            max: a.max(b),
+            frame: pathcraft_oracle::FixtureFrame::Machine,
+        }
+    }));
+    let clearance = match (&s.workholding, &s.clearance) {
+        (pathcraft_job::Workholding::Table, pathcraft_job::Clearance::Plane { .. }) => {
+            pathcraft_oracle::Clearance::Plane { z: context.safe_z }
+        }
+        (pathcraft_job::Workholding::Rotary { .. }, pathcraft_job::Clearance::Cylinder { .. }) => {
+            // The axis runs through the WCS origin (D63) along the joint's direction; the
+            // radius is the job's `safe_r` (D64, its default filled in), the stock as far as the
+            // setup's context gives it.
+            let stock =
+                pathcraft_job::rotary::StockSolid::of(&s.stock.shape).unwrap_or_else(|| {
+                    let (lo, hi) = (
+                        context.stock.min + context.wcs_origin,
+                        context.stock.max + context.wcs_origin,
+                    );
+                    pathcraft_job::rotary::StockSolid::Box {
+                        min: [lo.x, lo.y, lo.z],
+                        max: [hi.x, hi.y, hi.z],
+                    }
+                });
+            let cylinder = || loaded.locate(&format!("/setups/{setup}/clearance/cylinder"));
+            let radii = loaded
+                .job
+                .cylinder_radii(setup, machine, &stock)
+                .ok_or_else(|| {
+                    CommandError::new(
+                        code::UNSUPPORTED_AXIS_MODE,
+                        "a clearance cylinder needs rotary workholding on a rotary axis of the \
+                         machine",
+                    )
+                    .at(cylinder())
+                })?
+                .map_err(|e| CommandError::new(code::INVALID_JOB, e.message).at(cylinder()))?;
+            let axis = pathcraft_job::rotary::setup_axis(s, machine)
+                .and_then(|(d, _)| UnitVec3::new(Vec3::new(d[0], d[1], d[2])))
+                .ok_or_else(|| {
+                    CommandError::new(
+                        code::UNSUPPORTED_AXIS_MODE,
+                        "the setup's rotary joint is no rotary axis of the machine",
+                    )
+                    .at(loaded.locate(&format!("/setups/{setup}/workholding/rotary/joint")))
+                })?;
+            pathcraft_oracle::Clearance::Cylinder {
+                point: Vec3::ZERO,
+                axis,
+                radius: radii.safe_r,
+                // Every mounted unit's body was added to `fixtures` above.
+                unit_body_in_fixtures: true,
+            }
+        }
+        (pathcraft_job::Workholding::Table, pathcraft_job::Clearance::Cylinder { .. })
+        | (pathcraft_job::Workholding::Rotary { .. }, pathcraft_job::Clearance::Plane { .. }) => {
+            return Err(CommandError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                "rotary workholding is verified on a cylinder, table workholding on a plane",
+            )
+            .at(loaded.locate(&format!("/setups/{setup}/clearance"))));
+        }
+    };
+    Ok((fixtures, clearance))
 }
 
 /// The report as diagnostics: `block` findings are errors, `warn` warnings, metrics info.
@@ -1572,6 +2139,52 @@ pub(crate) fn cycle_time(
     }
 }
 
+/// The threads setup `setup`'s enabled `thread` operations cut, as the oracle judges them
+/// (oracle.md §2c item 4): derived by `pathcraft-reference` from the job alone, by the contract
+/// of architecture §3 `thread` (D33), never from the strategy or the toolpaths. Empty for a
+/// setup without threads.
+pub(crate) fn thread_specs(
+    loaded: &Loaded,
+    setup: usize,
+    context: &SetupContext,
+    parts: &BTreeMap<String, PartGeom>,
+) -> Result<Vec<pathcraft_oracle::thread::ThreadSpec>, CommandError> {
+    use pathcraft_oracle::thread::Hand;
+    use pathcraft_oracle::thread::ThreadKind;
+    let origin = context.wcs_origin;
+    let drawings = drawings(parts, origin)?;
+    let view = |id: &str| -> Option<pathcraft_reference::PartView> {
+        let p = parts.get(id)?;
+        Some(pathcraft_reference::PartView {
+            curves: drawings.get(id).map(Vec::as_slice),
+            top: p.bbox().max.z - origin.z,
+        })
+    };
+    let threads =
+        pathcraft_reference::thread::setup_threads(&loaded.job, setup, &view, context.stock.max.z)
+            .map_err(|e| CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer)))?;
+    Ok(threads
+        .into_iter()
+        .map(|t| pathcraft_oracle::thread::ThreadSpec {
+            axis_point: t.axis_point,
+            axis_dir: t.axis_dir,
+            major_d: t.major_d,
+            pitch: t.pitch,
+            hand: match t.hand {
+                pathcraft_job::ThreadHand::Right => Hand::Right,
+                pathcraft_job::ThreadHand::Left => Hand::Left,
+            },
+            kind: match t.side {
+                pathcraft_job::ThreadSide::Internal => ThreadKind::Internal,
+                pathcraft_job::ThreadSide::External => ThreadKind::External,
+            },
+            z_lo: t.z_lo,
+            z_hi: t.z_hi,
+            phase_z: t.phase_z,
+        })
+        .collect())
+}
+
 /// Generate, post and verify one setup (`job.run`, `sim.render_png`).
 pub(crate) fn check_setup(
     ctx: &Ctx,
@@ -1588,7 +2201,8 @@ pub(crate) fn check_setup(
         dialect,
     ) = post_mapped(loaded, machine, &g)?;
     ctx.checkpoint()?;
-    let (input, note) = verify_input(
+    let (input, note) = verify_input_for(
+        ctx,
         loaded,
         machine,
         g.setup_index,
@@ -1607,7 +2221,10 @@ pub(crate) fn check_setup(
     let files: Vec<(u32, String)> = posted.into_iter().map(|f| (f.tool, f.text)).collect();
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
         Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
-        None => crate::verified::judge(files, &input, &spans, &ctx.cancel)?,
+        None => {
+            let threads = thread_specs(loaded, g.setup_index, &g.context, &g.parts)?;
+            crate::verified::judge_threads(files, &input, &spans, &threads, &ctx.cancel)?
+        }
     };
     ctx.checkpoint()?;
     g.diagnostics.push(note);
@@ -1715,10 +2332,10 @@ pub(crate) fn check_files(
     let setup_id = setup;
     let setup = setup_index(loaded, setup_id)?;
     let parts = setup_parts(ctx, loaded, setup, &mut diagnostics)?;
-    let context = setup_context(loaded, setup, &parts)?;
     let machine = machine(ctx, loaded)?;
+    let context = setup_context(loaded, Some(machine), setup, &parts)?;
     let start = Pose::new(Vec3::new(0.0, 0.0, context.safe_z), UnitVec3::Z);
-    let (input, note) = verify_input(loaded, machine, setup, &context, &parts, start)?;
+    let (input, note) = verify_input_for(ctx, loaded, machine, setup, &context, &parts, start)?;
     ctx.checkpoint()?;
     diagnostics.push(note);
     let mut files = Vec::new();
@@ -1779,10 +2396,34 @@ pub(crate) mod tests_hook {
 
     thread_local! {
         static SEEN: RefCell<Vec<(String, Option<Arc<InProcess>>)>> = const { RefCell::new(Vec::new()) };
+        static FRAMES: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// The frame an operation was planned in: its stock, `safe_z` and its 3D part's bounding box
+    /// there.
+    #[derive(Debug, Clone)]
+    pub(crate) struct Frame {
+        pub(crate) op_id: String,
+        pub(crate) stock: pathcraft_geom::Aabb3,
+        pub(crate) safe_z: f64,
+        pub(crate) solid: Option<pathcraft_geom::Aabb3>,
     }
 
     pub(crate) fn record(op_id: &str, c: &Context) {
         SEEN.with(|s| s.borrow_mut().push((op_id.to_owned(), c.material.clone())));
+        FRAMES.with(|s| {
+            s.borrow_mut().push(Frame {
+                op_id: op_id.to_owned(),
+                stock: c.stock,
+                safe_z: c.safe_z,
+                solid: c.solid.as_ref().map(|m| m.bbox()),
+            })
+        });
+    }
+
+    /// The frames recorded on this thread since the last call.
+    pub(crate) fn take_frames() -> Vec<Frame> {
+        FRAMES.with(|s| std::mem::take(&mut *s.borrow_mut()))
     }
 
     /// What was recorded on this thread since the last call.

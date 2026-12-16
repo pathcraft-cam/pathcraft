@@ -374,3 +374,84 @@ fn the_session_job_with_a_library_tool_and_other_errors() {
         .unwrap_err();
     assert_eq!(e.code, code::INVALID_PARAMS);
 }
+
+/// Thread milling (M5.45): an M7 × 1 thread at each of corpus 09's 6.5 mm circles, internal or
+/// external, either hand: one ring per circle, from the hole's wall out to the major diameter
+/// or from the boss's wall in to the minor diameter; the outline that is not a circle is the
+/// strategy's `not_threaded`, and a thread the tool cannot cut is the calculation's error.
+#[test]
+fn thread_milling_shows_a_ring_at_each_circle() {
+    let holes = region(
+        "09-drill-grid",
+        json!({ "op": op_of("09-drill-grid", 0, |_| {}) }),
+    )
+    .unwrap()["value"]["holes"]
+        .clone();
+    let centres: Vec<(f64, f64)> = holes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| (h["at"][0].as_f64().unwrap(), h["at"][1].as_f64().unwrap()))
+        .collect();
+    // The crest's flat is the mating root's: P/8 for a nut, P/4 for a bolt.
+    let tools_for = |side: &str| {
+        let crest = if side == "external" { 0.25 } else { 0.125 };
+        json!([{ "id": "tm", "tool": {
+            "number": 2, "name": "thread mill",
+            "cutter": { "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": crest,
+                        "teeth": 1, "neck_d": 3.4, "neck_len": 14 },
+            "flute_length": 1.5, "shank_d": 6, "stickout": 30, "gauge_length": 70, "flutes": 3,
+            "center_cutting": false, "max_ramp_angle": 30 } }])
+    };
+    let tools = tools_for("internal");
+    let thread = |side: &str, hand: &str, major: f64| {
+        op_of("09-drill-grid", 0, |op| {
+            op["tool"] = json!("tm");
+            op["kind"] =
+                json!({ "thread": { "major_d": major, "pitch": 1, "side": side, "hand": hand } });
+            op["heights"] = json!({ "bottom": -10 });
+        })
+    };
+    let minor_r = (7.0 - 1.25 * 3f64.sqrt() / 2.0) / 2.0;
+    for hand in ["right", "left"] {
+        for (side, lo, hi) in [("internal", 3.25, 3.5), ("external", minor_r, 3.25)] {
+            let r = region(
+                "09-drill-grid",
+                json!({ "op": thread(side, hand, 7.0), "tools": tools_for(side) }),
+            )
+            .unwrap_or_else(|e| panic!("{side} {hand}: {e}"));
+            let v = &r["value"];
+            assert_eq!(v["kind"], json!("thread"));
+            assert_eq!(v["tool_diameter"], json!(4.8));
+            assert!(v["holes"].as_array().unwrap().is_empty());
+            assert_eq!(v["areas"].as_array().unwrap().len(), 12, "{side} {hand}");
+            for &(x, y) in &centres {
+                let mid = (lo + hi) / 2.0;
+                assert!(covers(v, x + mid, y), "{side} {hand} at ({x}, {y})");
+                assert!(!covers(v, x + lo - 0.05, y) && !covers(v, x + hi + 0.05, y));
+            }
+            let want = 12.0 * std::f64::consts::PI * (hi * hi - lo * lo);
+            assert!(
+                (total_area(v) - want).abs() < 0.02 * want,
+                "{}",
+                total_area(v)
+            );
+            let codes: Vec<&str> = r["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d["code"].as_str().unwrap())
+                .collect();
+            assert!(codes.contains(&"not_threaded"), "{codes:?}");
+        }
+    }
+    // An M8 × 1 hole needs at least its 6.9 mm minor diameter: the circles are too small, the
+    // error Calculate gives.
+    let e = region(
+        "09-drill-grid",
+        json!({ "op": thread("internal", "right", 8.0), "tools": tools }),
+    )
+    .unwrap_err();
+    assert_ne!(e.code, code::UNSUPPORTED, "{e:?}");
+    assert!(e.message.contains("minor diameter"), "{}", e.message);
+}

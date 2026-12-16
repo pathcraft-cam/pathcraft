@@ -85,6 +85,8 @@ pub(crate) fn key(
     part: Option<&PartSource<'_>>,
     onto: Option<&PartSource<'_>>,
     earlier: Option<&[Key]>,
+    // Engraved text (D78) and the SHA-256 of its font file, if it read.
+    text: Option<(&pathcraft_job::Text, Option<&str>)>,
 ) -> Key {
     // Every field by name: a field added to `Context` does not compile until it is covered.
     let Context {
@@ -100,6 +102,8 @@ pub(crate) fn key(
         // From the part: in `part`, with `wcs_origin`.
         planar: _,
         solid: _,
+        // From the part's file (in `part`) and the selection (`select`).
+        faces: _,
         // From the earlier operations: in `earlier`.
         material: _,
         // Changes no result; a cancelled plan is never kept.
@@ -130,6 +134,11 @@ pub(crate) fn key(
     field(&mut s, format!("{keep_down:?}").as_bytes());
     field(&mut s, format!("{fixtures:?}").as_bytes());
     field(&mut s, format!("{feed_cap:?}").as_bytes());
+    if let Some((t, font)) = text {
+        field(&mut s, b"text");
+        field(&mut s, format!("{t:?}").as_bytes());
+        field(&mut s, font.unwrap_or("no font").as_bytes());
+    }
     match part {
         Some(p) => {
             field(&mut s, b"part");

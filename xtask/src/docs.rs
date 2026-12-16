@@ -7,7 +7,12 @@
 //!   every `## Mn` milestone of `docs/roadmap.md` and no other. A State starts with `complete`,
 //!   `packages done`, `under way` or `not started`; a milestone that is `complete` or has its
 //!   `packages done` has every package done (a ✓ in its Done column or a merged pull request,
-//!   as `cargo xtask roadmap` counts them).
+//!   as `cargo xtask roadmap` counts them), and one that is `not started` has none done.
+//!   On a pull request the check counts the pull request's own package as done for that second
+//!   rule ([`Inputs::own`]), so the first package of a milestone sets it `under way` itself and
+//!   its merge cannot turn `main` red. Two first packages in one merge-queue batch make the same
+//!   one-word change, which git merges without a conflict. The first rule counts only what is
+//!   merged or ticked.
 //! - Open owner questions: the `Dn` in **(proposed, open: Dn)** markers, in the "Blocked by" lines
 //!   of `docs/roadmap.md`, in the "Blocked by" column of `ROADMAP.md` and in its "Owner questions
 //!   open" row are the same set, and that row's count matches it.
@@ -39,6 +44,10 @@ pub struct Inputs<'a> {
     pub answered: &'a BTreeSet<u32>,
     /// Package ID → merged pull requests ([`roadmap::merged`]).
     pub merged: &'a BTreeMap<String, Vec<u32>>,
+    /// The package of the pull request under check (its title's `Mn.k`, a shared change's too),
+    /// counted as done for a milestone `not started`; `None` on `main`, in the nightly run and in
+    /// the merge queue.
+    pub own: Option<&'a str>,
 }
 
 /// A row of the milestone table in `ROADMAP.md`.
@@ -80,7 +89,7 @@ pub fn check(inp: &Inputs) -> Vec<String> {
     match roadmap::parse(inp.detail) {
         Err(e) => errs.push(e),
         Ok(milestones) if !table.is_empty() => {
-            errs.extend(states(&milestones, &table, inp.merged));
+            errs.extend(states(&milestones, &table, inp.merged, inp.own));
         }
         Ok(_) => {}
     }
@@ -161,6 +170,7 @@ fn states(
     milestones: &[roadmap::Milestone],
     table: &BTreeMap<String, Row>,
     merged: &BTreeMap<String, Vec<u32>>,
+    own: Option<&str>,
 ) -> Vec<String> {
     let mut errs = Vec::new();
     for m in milestones {
@@ -187,6 +197,26 @@ fn states(
                 "ROADMAP.md: M{} is `{known}` but {} not done (cargo xtask roadmap)",
                 m.key,
                 open.join(", ")
+            ));
+        }
+        let done: Vec<&str> = m
+            .packages
+            .iter()
+            .map(|p| p.id.as_str())
+            .filter(|id| !open.contains(id) || own == Some(*id))
+            .collect();
+        if *known == "not started" && !done.is_empty() {
+            let hint = match own {
+                Some(id) if done.contains(&id) => format!(
+                    "; this pull request's own package {id} counts as merged, so it sets M{} `under way`",
+                    m.key
+                ),
+                _ => String::new(),
+            };
+            errs.push(format!(
+                "ROADMAP.md: M{} is `not started` but {} done (cargo xtask roadmap){hint}",
+                m.key,
+                done.join(", ")
             ));
         }
     }
@@ -385,6 +415,7 @@ Per-package progress: `cargo xtask roadmap`.
             detail,
             answered: &answered.iter().copied().collect(),
             merged,
+            own: None,
         })
     }
 
@@ -467,6 +498,98 @@ Per-package progress: `cargo xtask roadmap`.
         let errs = run(&summary, DETAIL, &[]);
         assert!(
             errs.iter().any(|e| e.contains("`packages done` but M1.2")),
+            "{errs:?}"
+        );
+    }
+
+    /// The other direction: a milestone `not started` has no package done, ticked or merged.
+    #[test]
+    fn a_milestone_not_started_with_a_package_done_fails() {
+        // M2.1 is ticked (✓ #7).
+        let summary = SUMMARY.replace("| M2 | UI | under way |", "| M2 | UI | not started |");
+        let errs = run(&summary, DETAIL, &[]);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("M2 is `not started` but M2.1 done"),
+            "{errs:?}"
+        );
+        // A merged pull request counts as done too: M1.1 is ticked, M1.2 merged.
+        let summary = SUMMARY.replace("| M1 | core | under way |", "| M1 | core | not started |");
+        let errs = run(&summary, DETAIL, &[]);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("M1 is `not started` but M1.1 done")),
+            "{errs:?}"
+        );
+        let merged = BTreeMap::from([("M1.2".to_owned(), vec![9])]);
+        let errs = run_with(&summary, DETAIL, &[], &merged);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("M1 is `not started` but M1.1, M1.2 done")),
+            "{errs:?}"
+        );
+        // A milestone without a package table (M4) stays `not started`.
+        assert!(!errs.iter().any(|e| e.contains("M4")), "{errs:?}");
+    }
+
+    /// A pull request's own package counts as done for a milestone `not started`, so the first
+    /// package of a milestone fails its own check until it sets the milestone `under way`.
+    #[test]
+    fn a_pull_request_s_own_package_starts_its_milestone() {
+        let detail = format!(
+            "{DETAIL}\n## M3 — Next (≈ 2 h)\n\nBlocked by: —\n\n| ID | Work package | h | Done |\n\
+             |---|---|---|---|\n| M3.1 | e | 2 | |\n"
+        );
+        let summary = SUMMARY.replace(
+            "| M4 | adaptive |",
+            "| M3 | next | not started | — |\n| M4 | adaptive |",
+        );
+        let docs = |summary: &str| {
+            vec![
+                ("ROADMAP.md".to_owned(), summary.to_owned()),
+                ("docs/roadmap.md".to_owned(), detail.clone()),
+            ]
+        };
+        let none = BTreeMap::new();
+        let with = |summary: &str, own: Option<&str>| {
+            let docs = docs(summary);
+            check(&Inputs {
+                status_docs: &docs,
+                marked_docs: &docs,
+                summary,
+                detail: &detail,
+                answered: &BTreeSet::new(),
+                merged: &none,
+                own,
+            })
+        };
+        // No pull request (main, the nightly run): as before.
+        assert_eq!(with(&summary, None), Vec::<String>::new());
+        // A package of another milestone changes nothing.
+        assert_eq!(with(&summary, Some("M1.2")), Vec::<String>::new());
+        // M3.1's own pull request with M3 still `not started` is reported, with the remedy.
+        let errs = with(&summary, Some("M3.1"));
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("M3 is `not started` but M3.1 done")
+                && errs[0].contains("own package M3.1 counts as merged"),
+            "{errs:?}"
+        );
+        // The same pull request with M3 `under way` passes, and so does `under way` with nothing
+        // done yet (a shared change's pull request may set it a little early).
+        let started = summary.replace("| M3 | next | not started |", "| M3 | next | under way |");
+        assert_eq!(with(&started, Some("M3.1")), Vec::<String>::new());
+        assert_eq!(with(&started, None), Vec::<String>::new());
+        // The done direction counts only what is merged: M3.1's own pull request cannot set M3
+        // `packages done`.
+        let done = summary.replace(
+            "| M3 | next | not started |",
+            "| M3 | next | packages done |",
+        );
+        let errs = with(&done, Some("M3.1"));
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("M3 is `packages done` but M3.1 not done")),
             "{errs:?}"
         );
     }

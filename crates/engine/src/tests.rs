@@ -21,6 +21,9 @@ impl Host for MemHost {
             .cloned()
             .ok_or_else(|| "no such file".to_owned())
     }
+    fn absent(&self, path: &str) -> bool {
+        !self.0.borrow().contains_key(path)
+    }
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.0.borrow_mut().insert(path.to_owned(), bytes.to_vec());
         Ok(())
@@ -263,6 +266,7 @@ fn command_list_and_describe() {
             "command.describe",
             "command.list",
             "gcode.verify",
+            "job.close",
             "job.edit",
             "job.get",
             "job.nest",
@@ -290,8 +294,10 @@ fn command_list_and_describe() {
             "toolpath.generate",
             "toolpath.plans",
             "tools.check",
+            "tools.list",
             "tools.load",
             "tools.save",
+            "tools.sync",
             "view.scene"
         ]
     );
@@ -324,12 +330,17 @@ fn job_validate_locates_problems_in_the_file() {
         .invoke(&mut ctx, "job.validate", json!({ "path": "bad.json" }))
         .unwrap_err();
     assert_eq!(e.code, "invalid_job");
-    assert_eq!(e.diagnostics[0].code, "unsupported_axis_mode");
+    // The 3-axis machine has no axis A.
+    let d = e
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "unknown_reference")
+        .expect("the missing joint");
     assert_eq!(
-        e.diagnostics[0].location,
+        d.location,
         Some(Location::File {
             path: "bad.json".into(),
-            pointer: Some("/setups/0/workholding/rotary".into()),
+            pointer: Some("/setups/0/workholding/rotary/joint".into()),
             line: None,
             column: None
         })
@@ -1230,7 +1241,7 @@ fn nothing_is_written_when_verification_fails() {
     .unwrap();
     let mut d = Vec::new();
     let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
-    let c = pipeline::setup_context(&loaded, 0, &parts).unwrap();
+    let c = pipeline::setup_context(&loaded, None, 0, &parts).unwrap();
     let m = ctx.machines.get("generic-grbl-300x300").unwrap().clone();
     let start = pathcraft_geom::Pose::new(Vec3::new(0.0, 0.0, 5.0), pathcraft_geom::UnitVec3::Z);
     let (input, _) = pipeline::verify_input(&loaded, &m, 0, &c, &parts, start).unwrap();
