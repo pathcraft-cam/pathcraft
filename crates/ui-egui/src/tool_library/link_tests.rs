@@ -19,7 +19,7 @@ use crate::workspace::Selection;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const POCKET_JOB: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/job.json");
-const JOB: &str = "/w/07/job.json";
+const JOB: &str = crate::abs!("/w/07/job.json");
 
 /// A library tool as `tools.load` hands it out.
 fn lib_tool(id: &str, number: Option<u64>, d: f64) -> Value {
@@ -42,7 +42,10 @@ impl Fixture {
     /// The corpus pocket job (aluminium stock, tool flat6 T1) open over a settings store
     /// holding `tools` as the library, or nothing (the demo tools).
     fn new(tools: Option<&[Value]>) -> Fixture {
-        let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+        let files = SharedHost::with(&[
+            (JOB, POCKET_JOB),
+            (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
+        ]);
         let settings = MemSettings::over(&files);
         if let Some(t) = tools {
             let text = json!({ "schema": TOOLS_SCHEMA, "tools": t }).to_string();

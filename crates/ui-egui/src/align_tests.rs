@@ -24,8 +24,8 @@ use serde_json::Value;
 const PLATE_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
 const POCKET_JOB: &str = include_str!("../../../corpus/07-pocket-rect/job.json");
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
-const PLATE: &str = "/w/plate.dxf";
-const BLOCK: &str = "/w/block.stl";
+const PLATE: &str = crate::abs!("/w/plate.dxf");
+const BLOCK: &str = crate::abs!("/w/block.stl");
 
 fn host() -> MemHost {
     let mut host = MemHost::default();
