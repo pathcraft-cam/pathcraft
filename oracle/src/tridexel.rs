@@ -40,6 +40,7 @@ use crate::heightmap::Contact;
 use crate::heightmap::FeedContact;
 use crate::heightmap::Grid;
 use crate::heightmap::RapidContact;
+use crate::heightmap::Skips;
 use crate::heightmap::StockModel;
 use crate::heightmap::Unsupported;
 use crate::heightmap::box_dist;
@@ -50,6 +51,7 @@ use crate::heightmap::rows;
 use crate::heightmap::union_rect;
 use crate::input::Resolution;
 use crate::input::StockShape;
+use crate::par;
 use crate::profile::CutterShape;
 use crate::tilted;
 use crate::tilted::Ray;
@@ -62,7 +64,7 @@ const STEPS: usize = 120;
 const T_ACCURACY_MM: f64 = 1e-7;
 
 /// One direction's rays: each ray's first interval inline, the rest in a pool.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Rays {
     /// `[lo, hi]` of the lowest interval; `lo > hi` for a ray without material.
     head: Vec<[f32; 2]>,
@@ -185,6 +187,40 @@ impl Rays {
                 return Ok(removed);
             }
         }
+        // A ray whose intervals all miss `[lo, hi]` keeps them: nothing to copy.
+        let hit = |iv: &[f32; 2]| !(iv[1] <= lo || iv[0] >= hi);
+        let rest = match self.more.get(k) {
+            Some(&m) if m > 0 => self.pool.get(m as usize - 1).map_or(&[][..], Vec::as_slice),
+            _ => &[][..],
+        };
+        // Sorted and disjoint: the first interval ending above `lo` is the only candidate.
+        let next = rest.get(rest.partition_point(|iv| iv[1] <= lo));
+        if !hit(&h) && !next.is_some_and(hit) {
+            return Ok(0.0);
+        }
+        // The head stays: only the further intervals change, in their pool slot, as `write`
+        // would leave them.
+        if !hit(&h)
+            && let Some(&m) = self.more.get(k)
+            && m > 0
+            && let Some(v) = self.pool.get_mut(m as usize - 1)
+        {
+            let p = Cut::plan(v, lo, hi);
+            if p.removed > 0.0 {
+                let after = v.len() + 1 - (p.last - p.first) + p.keep.iter().flatten().count();
+                if after > max {
+                    return Err(());
+                }
+                p.apply(v);
+                if v.is_empty() {
+                    self.free.push(m);
+                    if let Some(slot) = self.more.get_mut(k) {
+                        *slot = 0;
+                    }
+                }
+            }
+            return Ok(p.removed);
+        }
         self.read(k, buf);
         let removed = subtract(buf, lo, hi);
         if removed > 0.0 {
@@ -232,25 +268,66 @@ impl Rays {
     }
 }
 
-/// Removes `[lo, hi]` from sorted disjoint intervals; returns the removed length.
-fn subtract(iv: &mut Vec<[f32; 2]>, lo: f32, hi: f32) -> f64 {
-    let mut removed = 0.0;
-    let mut out: Vec<[f32; 2]> = Vec::with_capacity(iv.len() + 1);
-    for &[a, b] in iv.iter() {
-        if b <= lo || a >= hi {
-            out.push([a, b]);
-            continue;
+/// Rows of Z rays one thread takes at least in one piece (`par::map`): a row is a few hundred
+/// cells at most, so fewer would cost more in hand-over than they save.
+const ROWS_PER_ITEM: usize = 4;
+
+/// What a feed move does to one Z ray, measured on the stock before the move: the shank's
+/// excess over it, and the lower top the cutter leaves.
+struct ZCell {
+    i: usize,
+    shank: Option<f64>,
+    new: Option<f32>,
+}
+
+/// What removing `[lo, hi]` does to sorted disjoint intervals: the intervals it meets are
+/// `first..last` (consecutive: those ending above `lo` and starting below `hi`), replaced by
+/// the pieces `keep` that stick out of it; `removed` is the length removed, summed over them
+/// in order.
+struct Cut {
+    first: usize,
+    last: usize,
+    keep: [Option<[f32; 2]>; 2],
+    removed: f64,
+}
+
+impl Cut {
+    fn plan(iv: &[[f32; 2]], lo: f32, hi: f32) -> Cut {
+        let first = iv.partition_point(|x| x[1] <= lo);
+        let last = first
+            + iv.get(first..)
+                .map_or(0, |r| r.partition_point(|x| x[0] < hi));
+        let met = iv.get(first..last).unwrap_or(&[]);
+        let mut removed = 0.0;
+        for &[a, b] in met {
+            removed += f64::from(b.min(hi)) - f64::from(a.max(lo));
         }
-        removed += f64::from(b.min(hi)) - f64::from(a.max(lo));
-        if a < lo {
-            out.push([a, lo]);
-        }
-        if b > hi {
-            out.push([hi, b]);
+        let keep = match (met.first(), met.last()) {
+            (Some(&[a, _]), Some(&[_, b])) => {
+                [(a < lo).then_some([a, lo]), (b > hi).then_some([hi, b])]
+            }
+            _ => [None, None],
+        };
+        Cut {
+            first,
+            last,
+            keep,
+            removed,
         }
     }
-    *iv = out;
-    removed
+
+    fn apply(&self, iv: &mut Vec<[f32; 2]>) {
+        if self.first < self.last && self.last <= iv.len() {
+            iv.splice(self.first..self.last, self.keep.into_iter().flatten());
+        }
+    }
+}
+
+/// Removes `[lo, hi]` from sorted disjoint intervals in place; returns the removed length.
+fn subtract(iv: &mut Vec<[f32; 2]>, lo: f32, hi: f32) -> f64 {
+    let p = Cut::plan(iv, lo, hi);
+    p.apply(iv);
+    p.removed
 }
 
 /// The z lattice: ray `k` at `z = (k0 + k + ½)·cell`.
@@ -268,7 +345,7 @@ pub struct SideRemoval {
 }
 
 /// The tri-dexel stock (module docs).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TriDexel {
     /// The XY lattice of the Z rays, the heightmap's own (with the tool margin around the box).
     pub grid: Grid,
@@ -493,7 +570,174 @@ impl TriDexel {
 
     /// Sweeps the cutter along a feed move: the heightmap's [`crate::heightmap::Heightmap::cut`]
     /// observations on the Z rays (module docs), and the X and Y rays cut by the move's chords.
+    ///
+    /// It gives exactly what [`TriDexel::cut_reference`] gives, on any number of threads, and
+    /// skips only work whose result is known beforehand (M6.20, D93): on the Z rays the
+    /// heightmap's skips (cells out of the tool's reach, the shank and the cutter where the
+    /// stock stands too low for them), on the X and Y rays those without material within the
+    /// cutter's reach along them. The tests of the rays (heights, chords) read only the stock
+    /// before the move, each ray's own, so they run on several cores (`par`); the rays are cut
+    /// afterwards on the calling thread in the reference's order.
     pub fn cut(
+        &mut self,
+        cutter: &CutterShape,
+        seg: &PoseSegment,
+        grow: f64,
+    ) -> Result<FeedContact, Unsupported> {
+        if require_z(seg).is_err() {
+            return self.cut_tilted(cutter, seg, grow);
+        }
+        let (a, b) = (seg.from.p, seg.to.p);
+        let (r, fl, rs) = (
+            cutter.radius(),
+            cutter.flute_length(),
+            cutter.shank_radius(),
+        );
+        let grow = if grow.is_finite() { grow.max(0.0) } else { 0.0 };
+        let rs_check = rs + grow;
+        let down = Vec3::new(0.0, 0.0, grow);
+        let (sa, sb) = (a - down, b - down);
+        let reach = r.max(rs_check);
+        let g = self.grid;
+        let (i_lo, i_hi) = g.i_range(a.x.min(b.x) - reach, a.x.max(b.x) + reach);
+        let (j_lo, j_hi) = g.j_range(a.y.min(b.y) - reach, a.y.max(b.y) + reach);
+        let area = g.cell * g.cell;
+        let mut out = FeedContact::default();
+        let mut deepest = 0.0f64;
+        let mut shank_excess = 0.0f64;
+        let mut buf: Vec<[f32; 2]> = Vec::new();
+        // Z rays, by the heightmap's rules and with its skips. Each row's tests read only the
+        // stock before the move (a Z ray loses material only at its own cell), so the rows are
+        // measured on several cores and applied here in the heightmap's order (oracle.md §3,
+        // "Several cores").
+        let skips = Skips::new(cutter, seg, grow, reach, g.cell);
+        let z = &self.z;
+        let bottom = self.bottom;
+        let rows = par::map(j_hi.saturating_sub(j_lo), ROWS_PER_ITEM, |n| {
+            let j = j_lo + n;
+            let y = g.cy(j);
+            let (i0, i1) = skips.columns(&g, y, i_lo, i_hi);
+            let mut cells: Vec<ZCell> = Vec::new();
+            for i in i0..i1 {
+                let x = g.cx(i);
+                let k = j * g.nx + i;
+                let Some(old32) = z.top(k) else { continue };
+                let old = f64::from(old32);
+                if old <= bottom {
+                    continue;
+                }
+                let shank = if skips.shank_may(old) {
+                    flat_min_z(x, y, sa, sb, rs_check)
+                        .filter(|&zs| old > zs + fl)
+                        .map(|zs| old - (zs + fl))
+                } else {
+                    None
+                };
+                let new = if skips.cutter_may(cutter, x, y, old32) {
+                    cutter_min_z(cutter, x, y, a, b)
+                        .map(|z| z as f32)
+                        .filter(|&n| n < old32)
+                } else {
+                    None
+                };
+                if shank.is_some() || new.is_some() {
+                    cells.push(ZCell { i, shank, new });
+                }
+            }
+            cells
+        });
+        for (n, cells) in rows.into_iter().enumerate() {
+            let j = j_lo + n;
+            let y = g.cy(j);
+            for ZCell { i, shank, new } in cells {
+                let x = g.cx(i);
+                if let Some(e) = shank
+                    && e > shank_excess
+                {
+                    shank_excess = e;
+                    out.shank = Some([x, y, shank_excess]);
+                }
+                let Some(new32) = new else { continue };
+                let k = j * g.nx + i;
+                let old = self.z.top(k).map_or(f64::NEG_INFINITY, f64::from);
+                let new = f64::from(new32);
+                // A box's Z ray that is still one interval from its bottom loses `old − new`,
+                // as before (bit for bit). A cylinder's Z rays end at their chord, and a ray
+                // that a cut at another axis split (a tunnel) loses what the cut removes.
+                let whole = !self.round && self.z.single_from(k, self.bottom as f32);
+                // Never more intervals than before: cutting off the top.
+                let cut = self.z.cut(k, new32, f32::INFINITY, usize::MAX, &mut buf);
+                let removed = if whole {
+                    old - new.max(self.bottom)
+                } else {
+                    cut.unwrap_or(0.0)
+                };
+                out.contact.cells += 1;
+                out.contact.removed_volume += removed * area;
+                if removed > deepest {
+                    deepest = removed;
+                    out.deepest = Some([x, y, new]);
+                }
+                if new32 < a.z as f32 && out.below_start.is_none() {
+                    out.below_start = Some([x, y, new]);
+                }
+                out.changed = union_rect(out.changed, Some(CellRect::cell(i, j)));
+            }
+        }
+        out.contact.max_depth = deepest;
+        // X and Y rays: every ray at or above the move's lowest tip whose row or column the
+        // cutter's reach covers and that holds material there. A ray's chord does not depend on
+        // the other rays, so the layers' chords are found on several cores and cut here in
+        // layer order, the X rays of a layer before its Y rays.
+        let z_lo = a.z.min(b.z);
+        let ks = self.k_from(z_lo);
+        let (x0, x1) = (a.x.min(b.x) - r, a.x.max(b.x) + r);
+        let (y0, y1) = (a.y.min(b.y) - r, a.y.max(b.y) + r);
+        let (ji, jh) = g.j_range(y0, y1);
+        let (ii, ih) = g.i_range(x0, x1);
+        let swap = |p: Vec3| Vec3::new(p.y, p.x, p.z);
+        let (xr, yr) = (&self.x, &self.y);
+        let layers = par::map(self.zl.nz.saturating_sub(ks), 1, |n| {
+            let k = ks + n;
+            let zk = self.cz(k);
+            let xs: Vec<(usize, f32, f32)> = (ji..jh)
+                .filter(|&j| material_near(xr, k * g.ny + j, x0, x1))
+                .filter_map(|j| {
+                    line_chord(cutter, a, b, g.cy(j), zk)
+                        .map(|(lo, hi)| (k * g.ny + j, lo as f32, hi as f32))
+                })
+                .collect();
+            let ys: Vec<(usize, f32, f32)> = (ii..ih)
+                .filter(|&i| material_near(yr, k * g.nx + i, y0, y1))
+                .filter_map(|i| {
+                    line_chord(cutter, swap(a), swap(b), g.cx(i), zk)
+                        .map(|(lo, hi)| (k * g.nx + i, lo as f32, hi as f32))
+                })
+                .collect();
+            (xs, ys)
+        });
+        let max = self.max_intervals;
+        for (xs, ys) in layers {
+            for (n, lo, hi) in xs {
+                match self.x.cut(n, lo, hi, max, &mut buf) {
+                    Ok(d) => self.side.x_mm3 += d * area,
+                    Err(()) => return Err(self.too_many()),
+                }
+            }
+            for (n, lo, hi) in ys {
+                match self.y.cut(n, lo, hi, max, &mut buf) {
+                    Ok(d) => self.side.y_mm3 += d * area,
+                    Err(()) => return Err(self.too_many()),
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// [`TriDexel::cut`] as the plain loops over every Z ray of the move's box and every X and Y
+    /// ray of its rows, columns and layers, on one thread (oracle.md §3, "slow and simple"): the
+    /// reference the tests hold `cut` to, bit for bit.
+    pub fn cut_reference(
         &mut self,
         cutter: &CutterShape,
         seg: &PoseSegment,
@@ -1343,6 +1587,33 @@ fn overlaps(rays: &Rays, n: usize, lo: f64, hi: f64) -> bool {
     f64::from(h[0]) <= hi && top >= lo
 }
 
+/// Whether ray `n` may lose material to a chord within the cutter's reach `[lo, hi]` along it:
+/// [`overlaps`], and one of its intervals meets `[lo, hi]` widened on each side by twice the
+/// f32 spacing there plus ten times [`CHORD_END_MM`]. A chord lies within the reach (the
+/// section radius never passes the cutter's radius) up to its search's accuracy
+/// ([`CHORD_END_MM`]) and its rounding to f32 (half the spacing), so a ray this rejects loses
+/// nothing to it: a gap in the material (a slot already cut) costs no chord.
+fn material_near(rays: &Rays, n: usize, lo: f64, hi: f64) -> bool {
+    if !overlaps(rays, n, lo, hi) {
+        return false;
+    }
+    let slack = 2.0 * lo.abs().max(hi.abs()) * f64::from(f32::EPSILON) + 10.0 * CHORD_END_MM;
+    let (lo, hi) = (lo - slack, hi + slack);
+    let meets = |iv: &[f32; 2]| f64::from(iv[1]) > lo && f64::from(iv[0]) < hi;
+    let Some(h) = rays.head.get(n) else {
+        return false;
+    };
+    if meets(h) {
+        return true;
+    }
+    let rest = match rays.more.get(n) {
+        Some(&m) if m > 0 => rays.pool.get(m as usize - 1).map_or(&[][..], Vec::as_slice),
+        _ => &[][..],
+    };
+    rest.get(rest.partition_point(|iv| f64::from(iv[1]) <= lo))
+        .is_some_and(meets)
+}
+
 impl StockModel for TriDexel {
     fn from_stock(
         shape: &StockShape,
@@ -1589,5 +1860,91 @@ mod tests {
         assert!(!hull_contains(&line, u)(v(2.0, 2.0)));
         let one = [v(1.0, 1.0)];
         assert!(!hull_contains(&one, u)(v(1.0, 1.0)));
+    }
+
+    /// The plain subtraction a ray's cut replaced (M6.20): every interval visited, a new list.
+    fn subtract_plain(iv: &[[f32; 2]], lo: f32, hi: f32) -> (Vec<[f32; 2]>, f64) {
+        let mut removed = 0.0;
+        let mut out = Vec::new();
+        for &[a, b] in iv {
+            if b <= lo || a >= hi {
+                out.push([a, b]);
+                continue;
+            }
+            removed += f64::from(b.min(hi)) - f64::from(a.max(lo));
+            if a < lo {
+                out.push([a, lo]);
+            }
+            if b > hi {
+                out.push([hi, b]);
+            }
+        }
+        (out, removed)
+    }
+
+    /// A ray's cut, through its single-interval, in-pool and copying paths, leaves the
+    /// intervals, the removed length and the error past `max` of the plain subtraction, bit for
+    /// bit, over thousands of generated cuts on rays that split, empty and refill the pool.
+    #[test]
+    fn a_ray_cut_is_the_plain_subtraction() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let n = 16;
+        let mut rays = Rays::new(n);
+        let mut plain: Vec<Vec<[f32; 2]>> = vec![Vec::new(); n];
+        let mut buf = Vec::new();
+        let (mut errors, mut splits) = (0, 0);
+        for step in 0..20_000 {
+            let k = (next() * n as f64) as usize % n;
+            if step % 97 == 0 {
+                let iv = vec![[0.0f32, 100.0]];
+                rays.write(k, &iv);
+                plain[k] = iv;
+                continue;
+            }
+            // Ends on a coarse lattice now and then, so cuts meet ends exactly.
+            let mut end = || {
+                let x = next() * 110.0 - 5.0;
+                if next() < 0.3 {
+                    x.round() as f32
+                } else {
+                    x as f32
+                }
+            };
+            let (p, q) = (end(), end());
+            let (lo, hi) = if next() < 0.95 {
+                (p.min(q), p.max(q))
+            } else {
+                (p, q)
+            };
+            let max = 1 + (next() * 6.0) as usize;
+            let got = rays.cut(k, lo, hi, max, &mut buf);
+            let (after, removed) = subtract_plain(&plain[k], lo, hi);
+            let want = if removed > 0.0 && after.len() > max {
+                Err(())
+            } else {
+                Ok(removed)
+            };
+            assert_eq!(got.map(f64::to_bits), want.map(f64::to_bits), "step {step}");
+            match want {
+                Err(()) => errors += 1,
+                Ok(r) if r > 0.0 => {
+                    splits += usize::from(after.len() > plain[k].len());
+                    plain[k] = after;
+                }
+                Ok(_) => {}
+            }
+            rays.read(k, &mut buf);
+            assert_eq!(buf, plain[k], "step {step}, ray {k}");
+        }
+        assert!(
+            errors > 100 && splits > 100,
+            "{errors} errors, {splits} splits"
+        );
     }
 }

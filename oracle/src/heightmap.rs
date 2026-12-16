@@ -280,6 +280,86 @@ impl Strip {
     }
 }
 
+/// The work [`Heightmap::cut`] skips on one feed move because its result is known beforehand
+/// (its docs), shared with the tri-dexel stock's Z rays, which carry the same heights.
+pub(crate) struct Skips {
+    a: Vec3,
+    b: Vec3,
+    shank_low: f64,
+    tip_low: f64,
+    tip_low32: f32,
+    rounded: bool,
+    strip: Strip,
+}
+
+/// A guard below a height `z`: far more than the rounding of a height interpolated along a move.
+fn guard(z: f64) -> f64 {
+    1e-9 * (1.0 + z.abs())
+}
+
+impl Skips {
+    /// The skips of a move of `cutter` along `seg` (+Z tool axis), its shank checked `grow`
+    /// wider and lower, whose cutter or shank reaches `reach` across the move on a grid of
+    /// `cell`.
+    pub(crate) fn new(
+        cutter: &CutterShape,
+        seg: &PoseSegment,
+        grow: f64,
+        reach: f64,
+        cell: f64,
+    ) -> Skips {
+        let (a, b) = (seg.from.p, seg.to.p);
+        let fl = cutter.flute_length();
+        // No point of the shank is below `shank_low`, and no point of the cutter below
+        // `tip_low32`. Each stands a guard below the lowest end of the move, so a skipped test
+        // could not have fired.
+        let shank_tip = a.z.min(b.z) - grow;
+        let shank_low = shank_tip + fl - guard(shank_tip + fl);
+        let tip_low = a.z.min(b.z);
+        Skips {
+            a,
+            b,
+            shank_low,
+            tip_low,
+            tip_low32: (tip_low - guard(tip_low)) as f32,
+            rounded: !matches!(cutter, CutterShape::Flat { .. }),
+            strip: Strip::new(a, b, reach, cell),
+        }
+    }
+
+    /// The columns of `i_lo..i_hi` in the row at `y` that the cutter or the shank may be over.
+    pub(crate) fn columns(&self, g: &Grid, y: f64, i_lo: usize, i_hi: usize) -> (usize, usize) {
+        self.strip.columns(g, y, i_lo, i_hi)
+    }
+
+    /// Whether the shank test can fire over stock of height `old`.
+    pub(crate) fn shank_may(&self, old: f64) -> bool {
+        old > self.shank_low
+    }
+
+    /// Whether the cutter can lower stock of height `old32` at `(x, y)`.
+    pub(crate) fn cutter_may(&self, cutter: &CutterShape, x: f64, y: f64, old32: f32) -> bool {
+        // The cutter's lowest point is at or above the tip's, and rounding to f32 keeps the
+        // order: stock at or below it cannot be lowered.
+        if old32 <= self.tip_low32 {
+            return false;
+        }
+        // A rounded cutter is higher away from its axis: over this cell it never comes lower
+        // than the lowest tip plus its profile at the cell's distance from the move (the
+        // profile does not decrease with the distance; the distance is taken a little short,
+        // so rounding cannot overstate the height).
+        if self.rounded {
+            let d = (xy_distance(x, y, self.a, self.b) - 1e-9).max(0.0);
+            if let Some(up) = crate::profile::height(cutter, d)
+                && old32 <= (self.tip_low + up - guard(self.tip_low + up)) as f32
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 /// A rectangle of grid cells: columns `i0..i1` and rows `j0..j1` (ends excluded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellRect {
@@ -590,18 +670,10 @@ impl Heightmap {
         let mut out = FeedContact::default();
         let mut deepest = 0.0f64;
         let mut shank_excess = 0.0f64;
-        // No point of the shank is below `shank_low`, and no point of the cutter below
-        // `tip_low32`. Each stands a guard below the lowest end of the move, far more than the
-        // rounding of a height interpolated along it, so a skipped test could not have fired.
-        let guard = |z: f64| 1e-9 * (1.0 + z.abs());
-        let shank_low = sa.z.min(sb.z) + fl - guard(sa.z.min(sb.z) + fl);
-        let tip_low = a.z.min(b.z);
-        let tip_low32 = (tip_low - guard(tip_low)) as f32;
-        let rounded = !matches!(cutter, CutterShape::Flat { .. });
-        let strip = Strip::new(a, b, reach, g.cell);
+        let skips = Skips::new(cutter, seg, grow, reach, g.cell);
         for j in j_lo..j_hi {
             let y = g.cy(j);
-            let (i_lo, i_hi) = strip.columns(&g, y, i_lo, i_hi);
+            let (i_lo, i_hi) = skips.columns(&g, y, i_lo, i_hi);
             for i in i_lo..i_hi {
                 let x = g.cx(i);
                 let k = j * g.nx + i;
@@ -613,7 +685,7 @@ impl Heightmap {
                     continue; // no material in this column
                 }
                 // Shank: a flat cutter of the shank radius at tip + flute length.
-                if old > shank_low
+                if skips.shank_may(old)
                     && let Some(zs) = flat_min_z(x, y, sa, sb, rs_check)
                     && old > zs + fl
                     && old - (zs + fl) > shank_excess
@@ -621,22 +693,8 @@ impl Heightmap {
                     shank_excess = old - (zs + fl);
                     out.shank = Some([x, y, shank_excess]);
                 }
-                // The cutter's lowest point is at or above the tip's, and rounding to f32 keeps
-                // the order: stock at or below it cannot be lowered.
-                if old32 <= tip_low32 {
+                if !skips.cutter_may(cutter, x, y, old32) {
                     continue;
-                }
-                // A rounded cutter is higher away from its axis: over this cell it never comes
-                // lower than the lowest tip plus its profile at the cell's distance from the
-                // move (the profile does not decrease with the distance; the distance is taken
-                // a little short, so rounding cannot overstate the height).
-                if rounded {
-                    let d = (xy_distance(x, y, a, b) - 1e-9).max(0.0);
-                    if let Some(up) = crate::profile::height(cutter, d)
-                        && old32 <= (tip_low + up - guard(tip_low + up)) as f32
-                    {
-                        continue;
-                    }
                 }
                 let Some(z) = cutter_min_z(cutter, x, y, a, b) else {
                     continue;

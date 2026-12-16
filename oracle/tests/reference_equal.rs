@@ -1,6 +1,7 @@
 //! The faster paths against their plain references (oracle.md §3: "a faster path … must agree
 //! with the simple one"): `Heightmap::cut` against `cut_reference`, the loop over every cell of
-//! the move's box, and `ExactPart::gouge` against `gouge_reference`, which computes the depth
+//! the move's box, `TriDexel::cut` against its `cut_reference`, the plain loops over its rays
+//! on one thread, on one and on four threads (M6.20), and `ExactPart::gouge` against `gouge_reference`, which computes the depth
 //! of every triangle in the swept cutter's box. Equal means equal: every field of every result
 //! and every bit of the stock, over hundreds to thousands of generated moves with flat, ball and bull-nose
 //! cutters, among them the cases the shortcuts hinge on (stock exactly at the tip's or the
@@ -20,7 +21,9 @@ use pathcraft_oracle::exact::out_of_reach;
 use pathcraft_oracle::fk::PoseSegment;
 use pathcraft_oracle::heightmap::Heightmap;
 use pathcraft_oracle::heightmap::StockModel;
+use pathcraft_oracle::par;
 use pathcraft_oracle::profile::CutterShape;
+use pathcraft_oracle::tridexel::TriDexel;
 
 /// A small deterministic generator (xorshift64*): the same moves on every run.
 struct Rng(u64);
@@ -168,6 +171,75 @@ fn the_sweep_is_its_reference_bit_for_bit() {
         // The moves did cut: the comparison is not of two untouched stocks.
         let cut = bits(&fast).iter().filter(|c| c.1 != 0).count();
         assert!(cut > 10_000, "cutter {n}: {cut} cells cut");
+    }
+}
+
+/// The tri-dexel stock of the sweep test's box at 0.1 mm, or a cylinder along X in it, whose Z
+/// rays end at their chord.
+fn tri_stock(round: bool) -> TriDexel {
+    let shape = if round {
+        StockShape::Cylinder {
+            base: v(0.0, 8.0, -5.0),
+            axis: pathcraft_geom::UnitVec3::X,
+            radius: 5.0,
+            length: 20.0,
+        }
+    } else {
+        StockShape::Box {
+            min: v(0.0, 0.0, -10.0),
+            max: v(20.0, 16.0, 0.0),
+        }
+    };
+    TriDexel::from_stock_capped(&shape, &Resolution { cell: 0.1 }, 3.0, 64_000_000, &[], 64)
+        .unwrap()
+}
+
+#[test]
+fn the_tri_dexel_sweep_is_its_reference_bit_for_bit_on_one_and_four_threads() {
+    for round in [false, true] {
+        for (n, cutter) in cutters().iter().enumerate() {
+            let mut rng = Rng(0xD1B5_4A32_D192_ED03 ^ n as u64);
+            let moves: Vec<(PoseSegment, f64)> = (0..600u32)
+                .map(|k| {
+                    let (a, b) = sweep_move(&mut rng);
+                    (seg(a, b), if k % 7 == 0 { 0.005 } else { 0.0 })
+                })
+                .collect();
+            let mut plain = tri_stock(round);
+            let want: Vec<_> = moves
+                .iter()
+                .map(|(s, grow)| plain.cut_reference(cutter, s, *grow).unwrap())
+                .collect();
+            for threads in [1, 4] {
+                let (fast, got) = par::with_threads(threads, || {
+                    let mut fast = tri_stock(round);
+                    let got: Vec<_> = moves
+                        .iter()
+                        .map(|(s, grow)| fast.cut(cutter, s, *grow).unwrap())
+                        .collect();
+                    (fast, got)
+                })
+                .unwrap();
+                for (k, (g, w)) in got.iter().zip(&want).enumerate() {
+                    assert_eq!(
+                        g, w,
+                        "round {round}, cutter {n}, {threads} threads, move {k}"
+                    );
+                }
+                assert!(
+                    fast == plain,
+                    "round {round}, cutter {n}, {threads} threads: stock"
+                );
+            }
+            // The moves did cut, along all three directions.
+            let cut = want.iter().filter(|c| c.contact.cells > 0).count();
+            assert!(cut > 30, "round {round}, cutter {n}: {cut} moves cut");
+            assert!(
+                plain.side.x_mm3 > 100.0 && plain.side.y_mm3 > 100.0,
+                "{:?}",
+                plain.side
+            );
+        }
     }
 }
 

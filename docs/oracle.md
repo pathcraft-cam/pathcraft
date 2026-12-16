@@ -1331,7 +1331,7 @@ stays bit-identical:
 * Different checks and different corpus cases are independent anyway.
 
 A faster path must agree with the simple one, which stays as the reference its tests compare
-it with (`oracle/tests/reference_equal.rs`). Two are in use, and both skip only work whose
+it with (`oracle/tests/reference_equal.rs`). Three are in use, and each skips only work whose
 result is known beforehand:
 * The sweep (`Heightmap::cut`, reference `cut_reference`: every cell of the move's box) leaves
   out cells farther from the move's line than the tool reaches, the shank test where the stock
@@ -1339,6 +1339,13 @@ result is known beforehand:
   no higher than the tip's lowest point (for a ball or bull-nose cutter: plus its profile at
   the cell's distance from the move). Stock heights, blame and every observation of the move
   are bit for bit the reference's.
+* The tri-dexel sweep (`TriDexel::cut`, reference `cut_reference`: every Z ray of the move's
+  box, every X and Y ray of its rows, columns and layers whose material spans the reach, on one
+  thread; M6.20, D93) takes the heightmap's skips on its Z rays, which carry the same heights,
+  and leaves out an X or Y ray none of whose intervals meets the cutter's reach along it
+  (widened by twice the f32 spacing and ten times the chord search's accuracy): a gap already
+  cut costs no chord. Its observations, its rays and its pool are bit for bit the reference's,
+  on one thread and on four.
 * The exact part check (`ExactPart::gouge`, reference `gouge_reference`: the depth of every
   triangle in the swept cutter's box) leaves out a triangle the cutter cannot enter by more
   than `tol.gouge` anywhere along the move: one whose distance in XY from the move is at least
@@ -1382,14 +1389,17 @@ across items (a maximum with its tie-break, a float sum, a count, the order of f
 budget) is evaluated afterwards on the calling thread, in the order a single loop has. No item
 passes a checkpoint: the calling thread passes them between the maps, a few rows or a few hundred
 cells apart. The parallel parts are the positions of an engagement measurement (step 3c), the
+tests of a tri-dexel feed move's rays (each Z ray's new height and shank excess, each X and Y
+ray's chord, all read from the stock before the move; the rays are then cut on the calling
+thread in the reference's order), the
 per-cell values of the comparison with the part (step 4), the dilation of the part's envelope by
 `allowance_xy` (the same disc filter; a part with a height of −0.0 keeps the per-cell loop, where
 the order of the operands decides the sign of a zero), the disc filter of the flat closing
 (one column band per thread, each cell with the same operands in the same order) and the cells of
 the profile closing (walked together on a shared table of `drop` values; the work is counted in
 cell order as one thread counts it, so the same cells go without a height past the cap). The
-sweep and the exact part check run on one core: a move's cut depends on the stock the moves
-before it left.
+heightmap's sweep and the exact part check run on one core, and so do the moves of a sweep: a
+move's cut depends on the stock the moves before it left.
 
 ## 4. Analytic tests (known answers)
 
