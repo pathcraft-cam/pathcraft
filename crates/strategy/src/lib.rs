@@ -32,6 +32,7 @@ pub mod laser;
 pub mod material;
 pub mod outline;
 pub mod par;
+pub mod picked;
 pub mod planar;
 pub mod pocket;
 pub mod profile;
