@@ -29,13 +29,12 @@ the full gate again as the fail-safe, unless every merge since a batch's base ca
 tested batch. Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the
 tests of the crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the
 same as locally; running it once per batch instead of per pull request and again on `main` keeps
-runs from repeating, and a merge queue of GitHub's own is not available for a user account's
-repository. The owner accepts that a partly merged batch leaves intermediate states of `main`
-untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
-mixes the oracle's paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64 and
-wasm, and `main` plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on
-GitHub's standard hosted runners, which the public repository uses without a minute limit (4 vCPU
-on Linux); the merge queue's jobs run side by side on one merged tree (D96).
+runs from repeating. The owner accepts that a partly merged batch leaves intermediate states of
+`main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request
+that mixes the oracle's paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64
+and wasm, and `main` plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on
+GitHub's standard hosted runners, which the public repository uses without a minute limit (4 vCPU on
+Linux); the merge queue's jobs run side by side on one merged tree (D96).
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the `gates`
 job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true` brings the
@@ -988,6 +987,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`); the
   engine reads LinuxCNC output with the stricter RS274NGC profile (0.002 mm). Deferred: only
   hand-written LinuxCNC files need it.
+- Move from the label-driven queue to GitHub's own merge queue (`merge_group` event, one required
+  aggregate check, the owner enqueues), which the organisation's repository offers; an owner
+  question with its D number.
 
 **Dependencies and releases**
 

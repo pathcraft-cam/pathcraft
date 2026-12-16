@@ -156,9 +156,9 @@ Pushing the tag and publishing the release are the owner's steps.
 
 The full gate runs once per batch of pull requests in `.github/workflows/queue.yml` (D80), not
 on each pull request; a ready pull request's own CI is the quick check. The owner's
-`merge-queue` label is the approval, and the queue merges a green batch itself (D83): GitHub's
-own merge queue is offered only to repositories of an organisation, and approving reviews do not
-work when every pull request comes from the owner's account. Its labels:
+`merge-queue` label is the approval, and the queue merges a green batch itself (D83): approving
+reviews do not work when every pull request comes from the owner's account, and GitHub's own
+merge queue is not set up for this repository yet (`docs/roadmap.md`, Open). Its labels:
 
 | Label | Set by | Meaning |
 |---|---|---|
