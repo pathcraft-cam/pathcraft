@@ -647,6 +647,7 @@ rule 8). A path ending in `/` covers a directory.
 | `machines/generic-grbl-trim-600x600.json` | The PathCraft contributors | original, generic values (machine library: router, trim router) | MIT OR Apache-2.0 |
 | `machines/generic-grbl-vfd-laser-800x800.json` | The PathCraft contributors | original, generic values (machine library: large router, 0.8 kW VFD spindle and laser module) | MIT OR Apache-2.0 |
 | `machines/generic-grbl-vfd-1000x1000.json` | The PathCraft contributors | original, generic values (machine library: large router, 2.2 kW VFD spindle) | MIT OR Apache-2.0 |
+| `machines/generic-linuxcnc-4axis-400x300.json` | The PathCraft contributors | original, generic values (machine library: mill with a rotary A axis, the 4-axis test machine) | MIT OR Apache-2.0 |
 | `machines/generic-linuxcnc-mill-250x150.json` | The PathCraft contributors | original, generic values (machine library: small bench mill) | MIT OR Apache-2.0 |
 | `machines/generic-linuxcnc-mill-400x200.json` | The PathCraft contributors | original, generic values (machine library: larger bench mill) | MIT OR Apache-2.0 |
 | `machines/generic-linuxcnc-vfd-600x900.json` | The PathCraft contributors | original, generic values (machine library: router, 1.5 kW VFD spindle) | MIT OR Apache-2.0 |
