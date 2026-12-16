@@ -158,7 +158,10 @@ The full gate runs once per batch of pull requests in `.github/workflows/queue.y
 on each pull request; a ready pull request's own CI is the quick check. The owner's
 `merge-queue` label is the approval, and the queue merges a green batch itself (D83): approving
 reviews do not work when every pull request comes from the owner's account, and GitHub's own
-merge queue is not set up for this repository yet (`docs/roadmap.md`, Open). Its labels:
+merge queue is not set up for this repository yet (`docs/roadmap.md`, Open). A ruleset on `main`
+blocks force pushes and restricts deletion, with repository admins on its bypass list (D126); it
+requires no review, and `CODEOWNERS` stays advisory while `owner-paths` enforces the oracle split.
+Its labels:
 
 | Label | Set by | Meaning |
 |---|---|---|

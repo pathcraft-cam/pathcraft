@@ -920,8 +920,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
 - The first full run shows whether the Arm runner `windows-11-arm` is available to the public
   repository; if it is not, adjust the matrix or the Tier 1/Tier 2 promise.
-- The public repository: branch protection on `main` with `CODEOWNERS` review (D15), and whether
-  outside contributions need a DCO sign-off (D31); owner questions.
+- Stage 2 of the protection of `main` (D126): "pull requests only" and the required status checks
+  as ruleset rules. They come with the move to GitHub's own merge queue (below), whose "require
+  merge queue" rule fits rulesets; until then the label-driven queue pushes to `main` itself.
+- The public repository: whether outside contributions need a DCO sign-off (D31); an owner
+  question.
 - Research repository (D34): `pathcraft-cam/pathcraft-research` holds its scaffold and the LinuxCNC
   dialect facts; the owner pushes the `local/research/` notes. Until then agents put new facts in
   commit messages.
@@ -988,7 +991,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   hand-written LinuxCNC files need it.
 - Move from the label-driven queue to GitHub's own merge queue (`merge_group` event, one required
   aggregate check, the owner enqueues), which the organisation's repository offers; an owner
-  question with its D number.
+  question with its D number. It brings stage 2 of the protection of `main` (D126, above).
 
 **Dependencies and releases**
 
