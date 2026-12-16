@@ -140,3 +140,22 @@ pub fn all() -> Vec<Dialect> {
 pub fn by_id(id: &str) -> Option<Dialect> {
     all().into_iter().find(|d| d.id == id)
 }
+
+/// GRBL 1.1's arc tolerance `$12` when its configuration does not set it (mm, GRBL's
+/// documented default; the owner's value in D112 (a)). GRBL cuts an arc as line segments within
+/// it, and the verifier blocks GRBL arcs on a machine that does not state it.
+pub const GRBL_ARC_TOLERANCE_MM: f64 = 0.002;
+
+/// The arc tolerance the controller of dialect `id` cuts arcs with when its configuration does
+/// not set it (mm), for a machine that is moved onto that controller without stating one (the
+/// corpus runs a part on every dialect): the [`ArcSegments`] default of a dialect that has them,
+/// [`GRBL_ARC_TOLERANCE_MM`] on GRBL 1.1, `None` for a controller that cuts arcs exactly or an
+/// unknown id.
+pub fn default_arc_tolerance_mm(id: &str) -> Option<f64> {
+    let d = by_id(id)?;
+    match d.arc_segments {
+        Some(a) => Some(a.default_mm),
+        None if d.id == "grbl-1.1" => Some(GRBL_ARC_TOLERANCE_MM),
+        None => None,
+    }
+}
