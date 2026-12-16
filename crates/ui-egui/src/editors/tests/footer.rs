@@ -141,7 +141,7 @@ fn the_footer_shows_short_texts_under_specific_names() {
 }
 
 const BLOCK_STL: &[u8] = include_bytes!("../../../../../corpus/01-block/part.stl");
-const BLOCK_PATH: &str = "/w/block.stl";
+const BLOCK_PATH: &str = crate::abs!("/w/block.stl");
 
 /// The pocket job with a part and a tool nothing names, which can be removed: the block
 /// imported, and a spare 3 mm tool.

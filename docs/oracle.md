@@ -59,6 +59,18 @@ against the derived part exactly as against their `carved_plate` models, which t
 must match within 0.002 mm, the owner's bound (issue #397, 2026-12-06: twice the facet
 tolerance; measured at most 0.000975 mm); a wall cut past the outline and a floor too deep caught at their lines).
 
+**Inlays (M5.39, D113).** An inlay plug's `inlay` link and a clearing pocket's `clears` link
+never reach the reference. Before it plans and before it calls the reference, the engine
+resolves them into a plain flat-bottom `vcarve` (the pocket's bit, `start_depth` S = Df −
+glue_gap, `heights.bottom`, on the mirrored design curves plus the margin outline) and plain
+`pocket` operations with the same selection and their allowance. The reference judges those as
+above. An engine test holds the resolution equal to a hand-computed pair. This independence is
+weaker than D33's: a mistake in the resolution (a wrong S, a wrong margin region) reaches the
+generator and the oracle alike, so the oracle would judge the plug against a wrong target. Two
+things limit that: the mirroring comes from the job's own part transform, which the reference
+applies itself; and the planner's fit check compares the plug, depth by depth within
+`tol.gouge`, with the pocket the oracle judged independently.
+
 The oracle uses `pathcraft-mesh` for the mesh type only. That crate also holds
 generator code: its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in_xy`,
 `ray_hit`, `drop_at`, `drop_many`), which the oracle may never call: they are on its
@@ -1465,10 +1477,18 @@ The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tool
 (Z-level roughing; all four on meshes generated in code). Planned: a chamfered block, engraved text
 (single-line font) and a PCB isolation board (M5).
 
-`cargo xtask verify-corpus` runs every part's whole job through engine → post → oracle
-(`pathcraft-cli run`), once per dialect it applies to, and writes `target/corpus/report.json`. It fails if: a run fails; the
-oracle report does not pass (any `block` finding); any diagnostic is an error; any metric is
-worse than its floor; or any floor of a part in the tree is weaker than on `main` or `HEAD`, or
+`cargo xtask verify-corpus` takes every part's metrics from its committed verify reports
+(`tests/golden/<part>/[<dialect>/]expected.verify.json`), one per dialect it applies to, and
+writes `target/corpus/report.json` (D115). It does not run the jobs a second time: the `golden`
+gate's `goldens_match` has just run each part's whole job through engine → post → oracle on
+each dialect, asserted that the report passes and that no engine diagnostic is an error, and
+proved the committed report equal to that fresh run byte for byte. The committed report holds no
+engine diagnostics, so the error check lives in `goldens_match` alone. The merge queue and the full
+`cargo xtask ci` always select `golden` and `corpus` together; run on its own, verify-corpus
+checks the committed reports, which is meaningful only after `golden`. The path through
+`pathcraft-cli run` is held by `apps/pathcraft-cli/tests/cli.rs` (a corpus job gives the golden
+bytes). verify-corpus fails if: a report is missing; it does not pass (any `block` finding);
+any metric is worse than its floor; or any floor of a part in the tree is weaker than on `main` or `HEAD`, or
 removed (floors only rise; checked against `git show
 main:corpus/...` and `git show HEAD:corpus/...`), unless the part's `lowered` list records that
 lowering with the decision that approved it (D86; corpus/README.md). `cargo xtask floors --check`

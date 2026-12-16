@@ -17,7 +17,7 @@ use crate::harness::shell_with;
 use pathcraft_engine::explain::explain;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 fn push(m: &mut Messages, severity: Severity, code: &str) -> u64 {
     m.push(severity, code, "text", None, Some("job.edit"))
@@ -386,7 +386,7 @@ fn current(h: &Harness<'_, Shell>, code: &str) -> Message {
 fn an_error_is_explained_counted_and_announced() {
     let mut h = ui();
     assert!(h.query_by_label("Show messages").is_none());
-    crate::harness::pick_file(&mut h, "Open…", "/w/missing.pcjob.json");
+    crate::harness::pick_file(&mut h, "Open…", crate::abs!("/w/missing.pcjob.json"));
     let m = current(&h, "io");
     assert_eq!(m.scope, Scope::Job);
     assert_eq!(h.state().messages().counts().errors, 1);
@@ -417,11 +417,17 @@ fn an_error_is_explained_counted_and_announced() {
     let x = explain("io").unwrap();
     h.get_by_label(&format!("What to do: {}", x.action));
     assert!(
-        h.query_by_label_contains("io: cannot read /w/missing.pcjob.json")
-            .is_none()
+        h.query_by_label_contains(&format!(
+            "io: cannot read {}/w/missing.pcjob.json",
+            crate::harness::DRIVE
+        ))
+        .is_none()
     );
     crate::harness::open_message_details(&mut h);
-    h.get_by_label_contains("io: cannot read /w/missing.pcjob.json");
+    h.get_by_label_contains(&format!(
+        "io: cannot read {}/w/missing.pcjob.json",
+        crate::harness::DRIVE
+    ));
     h.get_by_label("code io · command job.open · job file");
     // It points at nothing the app can show: its button copies the details.
     assert!(h.query_by_label(SHOW_FIELD).is_none());
@@ -545,12 +551,12 @@ fn a_failed_import_leaves_no_new_job() {
     let mut host = MemHost::default();
     host.files.insert(PART_PATH.to_owned(), POCKET_DXF.to_vec());
     host.files.insert(
-        "/w/broken.stl".to_owned(),
+        crate::abs!("/w/broken.stl").to_owned(),
         b"this is not an STL file\n".to_vec(),
     );
     let mut h = harness_sized(shell_with(host), TALL);
     let from = h.state().log().len();
-    Script::new(&mut h).drop_files("Drop a part file", &["/w/broken.stl"]);
+    Script::new(&mut h).drop_files("Drop a part file", &[crate::abs!("/w/broken.stl")]);
     assert!(h.state().job().is_none(), "a job was left behind");
     let ran: Vec<&str> = h.state().log()[from..]
         .iter()
@@ -564,7 +570,7 @@ fn a_failed_import_leaves_no_new_job() {
     h.get_by_label("Start a new job");
     h.get_by_label(&format!("Error: {}", m.headline()));
     // A missing file is the same.
-    Script::new(&mut h).drop_files("Drop a part file", &["/w/missing.stl"]);
+    Script::new(&mut h).drop_files("Drop a part file", &[crate::abs!("/w/missing.stl")]);
     assert!(h.state().job().is_none());
     current(&h, "io");
     // A part that reads starts its job.
@@ -695,7 +701,7 @@ fn the_most_frequent_codes_are_written_for_people() {
 #[test]
 fn the_toast_goes_after_a_few_seconds() {
     let mut h = ui();
-    crate::harness::pick_file(&mut h, "Open…", "/w/missing.pcjob.json");
+    crate::harness::pick_file(&mut h, "Open…", crate::abs!("/w/missing.pcjob.json"));
     h.get_by_label("Show messages");
     // kittest's clock moves a quarter second per frame.
     h.run_steps(30);

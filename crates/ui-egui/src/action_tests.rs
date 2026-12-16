@@ -44,11 +44,11 @@ use std::rc::Rc;
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
 const POCKET_JOB: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/job.json");
-const PART_PATH: &str = "/w/plate.dxf";
-const BLOCK_PATH: &str = "/w/block.stl";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
+const BLOCK_PATH: &str = crate::abs!("/w/block.stl");
 /// An example of the start screen (M2b.5): the corpus job with its drawing beside it.
-const EXAMPLE_JOB: &str = "/w/examples/07-pocket-rect/job.json";
-const EXAMPLE_PART: &str = "/w/examples/07-pocket-rect/part.dxf";
+const EXAMPLE_JOB: &str = crate::abs!("/w/examples/07-pocket-rect/job.json");
+const EXAMPLE_PART: &str = crate::abs!("/w/examples/07-pocket-rect/part.dxf");
 
 /// One command as the engine saw it: id, params and result.
 type Call = (String, Value, Result<Value, CommandError>);
@@ -256,17 +256,17 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         // it has fields of the same names.
         crate::harness::click_tree_space(s);
         s.click(OPEN);
-        dialog.pick("/w/tools.json");
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(EXPORT);
         s.click("Library tool ball6.35");
         s.click(edit::DELETE);
         s.click(edit::CONFIRM_DELETE);
-        dialog.pick("/w/tools.json");
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(IMPORT);
         s.click("Library tool flat3");
         s.type_into("Tool number (T)", "");
         s.click(edit::APPLY);
-        dialog.pick("/w/tools.json");
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(IMPORT);
         s.click(TAKE_THEIRS);
         s.click("Library tool flat3");
@@ -289,13 +289,13 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click("Library tool ball6.35");
         s.click(edit::DELETE);
         s.click(edit::CONFIRM_DELETE);
-        dialog.pick("/w/tools.json");
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(IMPORT);
         s.click(KEEP_MINE);
-        dialog.pick("/w/tools.json");
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(IMPORT);
         s.click(KEEP_BOTH);
-        dialog.pick("/w/tools.json");
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(IMPORT);
         s.click(crate::basics::CANCEL);
         s.click(CLOSE);
@@ -589,12 +589,12 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Simulated stock");
     s.click("Close playback");
 
-    dialog.pick("/w/out.nc");
+    dialog.pick(crate::abs!("/w/out.nc"));
     s.click("Export G-code…");
     // The toast names the file written; *Show folder* asks the file manager (M2b.23).
     s.click(crate::export::SHOW_FOLDER);
     // A name without an extension gets .nc.
-    dialog.pick("/w/out2");
+    dialog.pick(crate::abs!("/w/out2"));
     s.click("Export G-code…");
     s.click(crate::export::DISMISS);
     // D61: an edit leaves the program out of date and Export asks first: *Cancel* exports
@@ -603,25 +603,28 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     edit_feed(s, "1100");
     s.click("Export G-code…");
     s.click(crate::export::CANCEL);
-    dialog.pick("/w/out4.nc");
+    dialog.pick(crate::abs!("/w/out4.nc"));
     s.click("Export G-code…");
     s.click(crate::export::RECALCULATE);
 
     // Save as, Save, Open: the native dialogs pick the paths (M2b.5).
     s.click("Job");
-    dialog.pick("/w/job.json");
+    dialog.pick(crate::abs!("/w/job.json"));
     s.click("Save as…");
     s.click("Save");
-    dialog.pick("/w/job.json");
+    dialog.pick(crate::abs!("/w/job.json"));
     s.click("Open…");
-    dialog.pick("/w/job2");
+    dialog.pick(crate::abs!("/w/job2"));
     s.click("Save as…");
-    dialog.pick("/w/job.json");
+    dialog.pick(crate::abs!("/w/job.json"));
     s.click("Open…");
     // The recent files, from the Job tab's menu: the job opens at once while nothing is
     // unsaved.
     s.click("Open recent");
-    s.click("Recent job: job.json in /w");
+    s.click(&format!(
+        "Recent job: job.json in {}/w",
+        crate::harness::DRIVE
+    ));
     s.click("Geometry");
     dialog.pick(PART_PATH);
     s.click("Import part…");
@@ -629,15 +632,21 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // discards the import; then the drawing is imported into the job again.
     s.click("Job");
     s.click("Open recent");
-    s.click("Recent job: job.json in /w");
+    s.click(&format!(
+        "Recent job: job.json in {}/w",
+        crate::harness::DRIVE
+    ));
     s.click(crate::basics::DONT_SAVE);
     // Dropped onto the window: a job file opens at once while nothing is unsaved.
-    s.drop_files("Drop a job file", &["/w/job.json"]);
+    s.drop_files("Drop a job file", &[crate::abs!("/w/job.json")]);
     s.click("Open recent");
-    s.click("Recent part: plate.dxf in /w");
+    s.click(&format!(
+        "Recent part: plate.dxf in {}/w",
+        crate::harness::DRIVE
+    ));
     // Over unsaved edits a dropped job file waits on the prompt with the parts dropped with
     // it; Don't save opens the job and imports the part into it.
-    s.drop_files("Drop a job file", &["/w/job.json", BLOCK_PATH]);
+    s.drop_files("Drop a job file", &[crate::abs!("/w/job.json"), BLOCK_PATH]);
     s.click(crate::basics::DONT_SAVE);
     // Save changes saves the job to its file, then starts the new job.
     s.click("New job");
@@ -650,8 +659,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // Save changes for a job without a file asks where (Save as…), then opens the dropped
     // job and imports the dropped part into it.
     s.drop_files("Drop a part file", &[PART_PATH]);
-    dialog.pick("/w/job3.json");
-    s.drop_files("Drop a job file", &["/w/job.json", PART_PATH]);
+    dialog.pick(crate::abs!("/w/job3.json"));
+    s.drop_files("Drop a job file", &[crate::abs!("/w/job.json"), PART_PATH]);
     s.click(crate::basics::SAVE_CHANGES);
 
     // The bottom panel's other tabs, for their buttons; they run nothing.
@@ -666,17 +675,17 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Job");
     s.click(crate::ribbon::CLOSE_JOB);
     s.click(crate::basics::SAVE_CHANGES);
-    dialog.pick("/w/job.json");
+    dialog.pick(crate::abs!("/w/job.json"));
     s.click("Open…");
     s.click(crate::ribbon::CLOSE_JOB);
-    dialog.pick("/w/job.json");
+    dialog.pick(crate::abs!("/w/job.json"));
     s.click("Open…");
     s.drop_files("Drop a part file", &[BLOCK_PATH]);
     s.click("Job");
     s.click(crate::ribbon::CLOSE_JOB);
     s.click(crate::basics::DONT_SAVE);
     // A job open again, which the replay below compares with the shell's.
-    dialog.pick("/w/job.json");
+    dialog.pick(crate::abs!("/w/job.json"));
     s.click("Open…");
 }
 
@@ -791,7 +800,12 @@ const START_SCREEN: [StartScript; 10] = [
     },
     |s, _| s.click("Example: 07-pocket-rect"),
     |s, _| s.drop_files("Drop a part file", &[PART_PATH]),
-    |s, _| s.click("Recent part: plate.dxf in /w"),
+    |s, _| {
+        s.click(&format!(
+            "Recent part: plate.dxf in {}/w",
+            crate::harness::DRIVE
+        ))
+    },
     // The 3D view's empty states of a new job (M2b.10): the part from the dialog, a setup,
     // the way to the operations.
     |s, d| {
@@ -854,10 +868,10 @@ const START_SCREEN: [StartScript; 10] = [
         s.click(&crate::prefs::groups::group_label(
             crate::prefs::groups::Group::Files,
         ));
-        d.pick("/w");
+        d.pick(crate::abs!("/w"));
         s.click(crate::prefs::CHOOSE_JOBS);
         s.click(crate::prefs::CLEAR_JOBS);
-        d.pick("/w");
+        d.pick(crate::abs!("/w"));
         s.click(crate::prefs::CHOOSE_PARTS);
         s.click(crate::prefs::CLEAR_PARTS);
         s.click(crate::prefs::APPLY);
@@ -985,16 +999,16 @@ fn every_ui_action_maps_to_a_registry_id() {
     assert_eq!(codes, BTreeSet::from(["verification_failed"]), "{errors:?}");
     // A recalculation that failed verification wrote nothing (D61); *Show folder* showed the
     // folder of the files written, and ran no command (M2b.23).
-    assert!(!main.files.contains_key("/w/failed.nc"));
-    assert_eq!(main.folders, ["/w"]);
+    assert!(!main.files.contains_key(crate::abs!("/w/failed.nc")));
+    assert_eq!(main.folders, [crate::abs!("/w")]);
     for f in [
-        "/w/out.nc",
-        "/w/out2.nc",
-        "/w/out4.nc",
-        "/w/job.json",
-        "/w/job2.pcjob.json",
-        "/w/job3.json",
-        "/w/tools.json",
+        crate::abs!("/w/out.nc"),
+        crate::abs!("/w/out2.nc"),
+        crate::abs!("/w/out4.nc"),
+        crate::abs!("/w/job.json"),
+        crate::abs!("/w/job2.pcjob.json"),
+        crate::abs!("/w/job3.json"),
+        crate::abs!("/w/tools.json"),
     ] {
         assert!(main.files.contains_key(f), "{f}");
     }
