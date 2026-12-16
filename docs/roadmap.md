@@ -1274,6 +1274,26 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Desktop UI, engine and front ends**
 
+- Playing back a thread's region (M5.49, D92) is slow. Sending and meshing only the changed
+  tiles (`take_changed_region`) and a size accessor on the oracle's player would address it;
+  so would a mesh per tile. Measured on the M6 × 1 tapped block in the review of #613:
+  - about 0.35 s a step while the thread is cut: `sim.advance` takes 252–324 ms on 45 of its
+    63 steps, sending the whole region (6.4 MB of base64) each time, plus about 64 ms in the
+    view;
+  - a mesh takes about 1 s to build (off the frame);
+  - a seek back with a whole result takes 3.3 s (step 63 to 40), and 19.4 s on a program of
+    150 000 steps (to 100 000), inside the frame, because a keyframe's player replays the
+    region's move log.
+- A keyframe's player carries the region's tiles and move log, which the oracle does not
+  size: `engine::play` estimates them from the timeline (the tiles and tile references the
+  thread mills' moves add, as the oracle adds them; 128 bytes a logged move, an arc as the
+  oracle's fine chords). The estimate is not a proven bound: measured against single clones it
+  was 32 % (M6 block) to 68 % (200 000 thread-mill moves) above. An accessor on `StockPlayer` would make the budget exact (an oracle path, the
+  owner's): issue #618, `StockPlayer::memory_bytes`.
+- `sim.stock` with `at_many` gives every stock its whole region. Only the oracle's snapshot
+  budget bounds the response (about 0.8 GB of base64 on the M6 block), not `max_stocks`.
+- Where the thread region meets the grid, the grid's squares are left out by their centres
+  while the region keeps its own lattice, so slivers or slits may show along that border.
 - The preferences M2i leaves for later (the owner, 2026-12-13, in this order): export naming
   (the file extension per machine, the export folder, a file name pattern, opening the folder
   afterwards); the 3D view's navigation (the mouse mapping of orbit, pan and zoom, inverted zoom,

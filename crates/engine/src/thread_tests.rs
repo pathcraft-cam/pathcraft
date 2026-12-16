@@ -441,7 +441,7 @@ fn bored_block(r: f64) -> pathcraft_mesh::Mesh {
 
 /// The M6 × 1 tapped block's files: its drawing, its model and the job (see
 /// [`an_m6_internal_thread_generates_posts_and_verifies`]).
-fn m6_block_files() -> Vec<(&'static str, Vec<u8>)> {
+pub(crate) fn m6_block_files() -> Vec<(&'static str, Vec<u8>)> {
     let dxf = crate::corpus_tests::dxf(
         4,
         &[vec![

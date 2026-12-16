@@ -1622,8 +1622,13 @@ belong to the session: the reset after an `internal_panic` (`session_reset`, §1
   (`engine::sim`). `sim.advance` gives the same stocks step by step: the session keeps the
   oracle's resumable stock (`StockPlayer`, oracle.md §2 step 3, "Playback") per playback with
   keyframes within a memory budget to go back from, and returns only the cells changed from the
-  stock the caller has; its result depends only on its params (`engine::play`). The engine
-  simulates nothing itself.
+  stock the caller has; its result depends only on its params (`engine::play`). Where the
+  oracle judged a thread mill on the thread region's tri-dexel columns (D92), both also return
+  those columns (`region`: each column's material intervals over its cell, from
+  `region_snapshots` and `StockPlayer::region`), and a front end draws them in place of the grid
+  over their cells as `engine::sim_region`'s mesh, the one its test compares with the oracle's
+  stock. The commands return columns, not the mesh: a thread's mesh is millions of triangles,
+  its columns a few megabytes. The engine simulates nothing itself.
 
 **Editing** (`engine::edit`, `commands/edit.rs`). The session holds at most one job open for
 editing, with its undo and redo stacks (`job.new`, `job.open`, `job.close`, `job.get`,

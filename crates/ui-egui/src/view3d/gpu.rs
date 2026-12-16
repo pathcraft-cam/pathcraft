@@ -192,6 +192,15 @@ struct UploadedField {
     stock_z: [f32; 2],
 }
 
+/// The thread region's mesh on the GPU (M5.49): its vertex and index buffers, index count,
+/// and the version of [`FieldFrame::region`] they hold.
+struct UploadedRegion {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+    version: u64,
+}
+
 /// A scene's buffers on the GPU.
 struct Uploaded {
     generation: u64,
@@ -222,6 +231,7 @@ pub struct ViewRenderer {
     scene: Option<Uploaded>,
     playback: Option<UploadedPlayback>,
     field: Option<UploadedField>,
+    region: Option<UploadedRegion>,
     /// The tool's outline, rewritten each frame.
     tool: wgpu::Buffer,
     target: Option<Target>,
@@ -478,6 +488,7 @@ impl ViewRenderer {
             scene: None,
             playback: None,
             field: None,
+            region: None,
             tool,
             target: None,
             max_buffer: limits.max_buffer_size,
@@ -572,12 +583,60 @@ impl ViewRenderer {
     ) -> Result<(), String> {
         self.upload_path(device, frame.generation, &frame.buffers)?;
         match &frame.field {
-            Some(f) => self.upload_field(device, queue, f),
+            Some(f) => {
+                self.upload_field(device, queue, f)?;
+                self.upload_region(device, f)
+            }
             None => {
                 self.field = None;
+                self.region = None;
                 Ok(())
             }
         }
+    }
+
+    /// Uploads the thread region's mesh of `f` whole unless its version is on the GPU.
+    fn upload_region(&mut self, device: &wgpu::Device, f: &FieldFrame) -> Result<(), String> {
+        let Some((r, version)) = &f.region else {
+            self.region = None;
+            return Ok(());
+        };
+        if self.region.as_ref().is_some_and(|u| u.version == *version) {
+            return Ok(());
+        }
+        self.region = None;
+        for (what, len) in [
+            ("thread region", r.vertices.len()),
+            ("thread region index", r.indices.len()),
+        ] {
+            if len as u64 > self.max_buffer {
+                return Err(format!(
+                    "the {what} buffer needs {len} bytes; this GPU allows {}",
+                    self.max_buffer
+                ));
+            }
+        }
+        if r.index_count == 0 {
+            return Ok(());
+        }
+        let created = guarded(device, || UploadedRegion {
+            vertices: init(
+                device,
+                "pathcraft playback thread region",
+                &r.vertices,
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: init(
+                device,
+                "pathcraft playback thread region indices",
+                &r.indices,
+                wgpu::BufferUsages::INDEX,
+            ),
+            count: r.index_count,
+            version: *version,
+        });
+        self.region = Some(created.map_err(|e| format!("uploading the thread region: {e}"))?);
+        Ok(())
     }
 
     fn upload_path(
@@ -822,6 +881,12 @@ impl ViewRenderer {
             pass.set_vertex_buffer(0, f.vertices.slice(..));
             pass.set_index_buffer(f.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..f.count, 0, 0..1);
+            // The thread region's columns, where the field leaves its cells out.
+            if let Some(r) = &self.region {
+                pass.set_vertex_buffer(0, r.vertices.slice(..));
+                pass.set_index_buffer(r.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..r.count, 0, 0..1);
+            }
         }
         pass.set_pipeline(if frame.on_top {
             &self.line_on_top

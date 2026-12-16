@@ -603,6 +603,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Nothing to do. To see it per operation, verify the program the job writes now.",
     ),
     e(
+        "region_unsupported",
+        "Thread region not drawn",
+        "The oracle judged a thread mill's moves on the thread region's finer stock, but could \
+         not give that stock for the picture (it would need more memory than its limit, or a cap \
+         stopped it), so the region is drawn from the coarser stock around it and the thread does \
+         not show.",
+        "Nothing is wrong with the program; simulate fewer threads at once to see them.",
+    ),
+    e(
         "playback_by_feed",
         "Playback timed by feed",
         "The program has no cycle-time estimate (feed per revolution, rotary motion or a reference \
