@@ -1477,10 +1477,17 @@ The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tool
 (Z-level roughing; all four on meshes generated in code). Planned: a chamfered block, engraved text
 (single-line font) and a PCB isolation board (M5).
 
-`cargo xtask verify-corpus` runs every part's whole job through engine → post → oracle
-(`pathcraft-cli run`), once per dialect it applies to, and writes `target/corpus/report.json`. It fails if: a run fails; the
-oracle report does not pass (any `block` finding); any diagnostic is an error; any metric is
-worse than its floor; or any floor of a part in the tree is weaker than on `main` or `HEAD`, or
+`cargo xtask verify-corpus` takes every part's metrics from its committed verify reports
+(`tests/golden/<part>/[<dialect>/]expected.verify.json`), one per dialect it applies to, and
+writes `target/corpus/report.json` (D115). It does not run the jobs a second time: the `golden`
+gate's `goldens_match` has just run each part's whole job through engine → post → oracle on
+each dialect, asserted that the report passes and that no diagnostic is an error, and proved the
+committed report equal to that fresh run byte for byte. The merge queue and the full
+`cargo xtask ci` always select `golden` and `corpus` together; run on its own, verify-corpus
+checks the committed reports, which is meaningful only after `golden`. The path through
+`pathcraft-cli run` is held by `apps/pathcraft-cli/tests/cli.rs` (a corpus job gives the golden
+bytes). verify-corpus fails if: a report is missing; it does not pass (any `block` finding);
+any diagnostic is an error; any metric is worse than its floor; or any floor of a part in the tree is weaker than on `main` or `HEAD`, or
 removed (floors only rise; checked against `git show
 main:corpus/...` and `git show HEAD:corpus/...`), unless the part's `lowered` list records that
 lowering with the decision that approved it (D86; corpus/README.md). `cargo xtask floors --check`
