@@ -214,11 +214,13 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    Makera's says nothing), `grbl_mode` is on, and on a Makera machine no height map (G32) is
    active, which would make the cut Z follow a probed surface.
 
-   **Arcs cut as line segments** (`Profile::arc_chords`, D94): FluidNC, Smoothieware and Makera
-   cut G2/G3 as line segments within an accuracy the program does not show. On these profiles
-   the first arc of each file is `arc_tolerance`, a block at its line, unless the machine
-   states that accuracy (`controller.arc_tolerance_mm`, at most `tol.gouge`). RS274NGC and
-   GRBL 1.1 do not set the flag; for GRBL's `$12` it is owner question D112.
+   **Arcs cut as line segments** (`Profile::arc_chords`, D94, D112): FluidNC, Smoothieware,
+   Makera and GRBL 1.1 cut G2/G3 as line segments within an accuracy the program does not show.
+   On these profiles the first arc of each file is `arc_tolerance`, a block at its line, unless
+   the machine states that accuracy (`controller.arc_tolerance_mm`, at most `tol.gouge`); on
+   GRBL the block names `$12`. RS274NGC does not set the flag. An unstated GRBL `$12` is not
+   assumed to be its documented default of 0.002 mm (D112): a user who raised it could pass
+   unseen. The bundled GRBL machines state 0.002 mm.
 1b. **Forward kinematics** (`oracle::fk`, the oracle's own implementation). Every joint-space
    event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). A move in which a
    rotary joint changes (M6.6: a rapid; a feed that turns one is `unsupported_axis_mode`, D67)

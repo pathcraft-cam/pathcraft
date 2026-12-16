@@ -130,10 +130,14 @@ pub struct Profile {
     pub end_required: bool,
     /// The controller cuts G2/G3 as line segments within an accuracy it is set up with, which
     /// the program text does not show (D94): FluidNC (`arc_tolerance_mm`, FNC-CFG),
-    /// Smoothieware (SMO-G2) and Makera's branch of it. Such a profile needs
-    /// [`Profile::arc_tolerance_mm`] stated before the oracle accepts an arc. Off on
-    /// RS274NGC and on GRBL 1.1 (owner question D112).
+    /// Smoothieware (SMO-G2), Makera's branch of it, and GRBL 1.1 (`$12`, owner decision
+    /// D112). Such a profile needs [`Profile::arc_tolerance_mm`] stated before the oracle
+    /// accepts an arc. Off on RS274NGC.
     pub arc_chords: bool,
+    /// The controller's own name for the setting behind [`Profile::arc_tolerance_mm`], named
+    /// in the `arc_tolerance` block so the user knows which value to state: GRBL's `$12`
+    /// (D112). `None` where the profile records no name.
+    pub arc_tolerance_setting: Option<&'static str>,
     /// How closely the controller, as the machine is set up, follows an arc with the line
     /// segments it cuts it into (mm; FluidNC's `arc_tolerance_mm`, D94): the cut arc may lie
     /// inside the programmed one by up to this value, which the text does not show. `None`:
@@ -239,6 +243,7 @@ impl Profile {
             m_refused: &[],
             end_required: false,
             arc_chords: false,
+            arc_tolerance_setting: None,
             arc_tolerance_mm: None,
         }
     }
@@ -264,6 +269,10 @@ impl Profile {
             g98_g99: false,
             m6: false,
             m60: false,
+            // GRBL cuts G2/G3 as segments within `$12` (default 0.002 mm), a setting the file
+            // does not show: the machine states it, or the first arc is a block (D112, as D94).
+            arc_chords: true,
+            arc_tolerance_setting: Some("$12"),
             ..Profile::rs274ngc()
         }
     }
