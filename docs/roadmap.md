@@ -11,7 +11,7 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions; the repository is private for now) has three parts (owner, 2026-12-06, D80). A
+CI (GitHub Actions) has three parts (owner, 2026-12-06, D80). A
 pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick` (every gate
 but the full `cargo test`, `verify-corpus` and the STEP corpus; the golden gate runs every corpus
 job with 8 threads only and not at all when nothing the pull request changes shapes output, D111;
@@ -29,14 +29,12 @@ the full gate again as the fail-safe, unless every merge since a batch's base ca
 tested batch. Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the
 tests of the crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the
 same as locally; running it once per batch instead of per pull request and again on `main` keeps
-runs from repeating, and a merge queue of GitHub's own is not available for a user account's private
-repository. The owner accepts that a partly merged batch leaves intermediate states of `main`
-untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request that
-mixes the oracle's paths with other files (D35). While the repository is private, pull requests run
-Linux x86_64, Windows x86_64 and wasm, and `main` plus a nightly run cover the full Tier 1 and Tier
-2 matrix. The Linux jobs run on Ubicloud's runners (4 vCPU; 8 for two of the merge queue's test
-jobs, D96; through the Ubicloud GitHub app), the Windows and macOS jobs on GitHub's; the check names
-stay those of GitHub's images.
+runs from repeating. The owner accepts that a partly merged batch leaves intermediate states of
+`main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request
+that mixes the oracle's paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64
+and wasm, and `main` plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on
+GitHub's standard hosted runners, which the public repository uses without a minute limit (4 vCPU on
+Linux); the merge queue's jobs run side by side on one merged tree (D96).
 
 **Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the `gates`
 job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true` brings the
@@ -587,7 +585,7 @@ and bull-nose cutters, and measures finishing leftover normal to the surface (D5
 | M3.9 | `zlevel` roughing | 16 | ✓ #76 (1.2 h) |
 | M3.10 | The 3D operation kinds in job, engine, CLI, MCP and UI; slope regions (D53) | 12 | ✓ #93 (1.9 h) |
 | M3.11 | Corpus: hemisphere (R25), stepped bosses, thin wall and a freeform part, generated in code as STL, with goldens, floors and injected faults; the exit-criterion tests on them (after M3.3, M3.7–M3.9, M3.14) | 10 | ✓ #188 (2.5 h) |
-| M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `p3rd1x/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.13, with which 31 of the 33 import) | 8 | ✓ #187 (0.9 h) |
+| M3.12 | STEP corpus: the 33 NIST CTC, FTC and STC files (AP203 and AP242) in `pathcraft-cam/pathcraft-corpus` (D50), fetched at a pinned commit and checked against its `SHA256SUMS` by `xtask`, never committed here; the import test (≥ 30/33, every failure an error) (after M3.13, with which 31 of the 33 import) | 8 | ✓ #187 (0.9 h) |
 | M3.13 | PathCraft's own STEP face tessellation (D52) | 24 | ✓ #74 (2 h) |
 | M3.14 | Oracle: finishing leftover measured normal to the surface (D54, D33) | 8 | ✓ #104 (0.4 h) |
 
@@ -914,18 +912,17 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
   straight rapid up along the axis may be swept as the cone is the owner's (the oracle's
   paths).
-- Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the
-  `docs-site` artifact only. Where it goes (GitHub Pages needs a public repository or a paid
-  plan for a private one; another host), under which address, and from which branch or tag is
-  the owner's decision; publishing adds a deploy job with its own permissions.
+- Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the `docs-site`
+  artifact only. Where it goes (GitHub Pages, which the public repository can use, or another host),
+  under which address, and from which branch or tag is the owner's decision; publishing adds a
+  deploy job with its own permissions.
 - Reinstate the full CI (D46): set `FULL_CI` to `true`, check the first full run on `main`, then
   remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
-- The Arm runner `windows-11-arm` may be unavailable to a private repository
-  on the free plan; check the first full run and adjust the matrix or the Tier 1/Tier 2 promise.
-- Going public (after the D1 trademark check) ends the CI split and enforces `CODEOWNERS` review
-  and branch protection on `main` (D15); decide before then whether outside contributions need
-  a DCO sign-off (none while private, D31).
-- Research repository (D34): `p3rd1x/pathcraft-research` holds its scaffold and the LinuxCNC
+- The first full run shows whether the Arm runner `windows-11-arm` is available to the public
+  repository; if it is not, adjust the matrix or the Tier 1/Tier 2 promise.
+- The public repository: branch protection on `main` with `CODEOWNERS` review (D15), and whether
+  outside contributions need a DCO sign-off (D31); owner questions.
+- Research repository (D34): `pathcraft-cam/pathcraft-research` holds its scaffold and the LinuxCNC
   dialect facts; the owner pushes the `local/research/` notes. Until then agents put new facts in
   commit messages.
 - M2 frame rate on the reference GPU:
@@ -989,6 +986,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`); the
   engine reads LinuxCNC output with the stricter RS274NGC profile (0.002 mm). Deferred: only
   hand-written LinuxCNC files need it.
+- Move from the label-driven queue to GitHub's own merge queue (`merge_group` event, one required
+  aggregate check, the owner enqueues), which the organisation's repository offers; an owner
+  question with its D number.
 
 **Dependencies and releases**
 

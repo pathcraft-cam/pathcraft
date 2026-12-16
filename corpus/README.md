@@ -6,7 +6,7 @@ and oracle, and must meet its floors. The rules are in
 
 ## What lives here, and what does not
 
-| Here, in `corpus/` | In [`p3rd1x/pathcraft-corpus`](https://github.com/p3rd1x/pathcraft-corpus) |
+| Here, in `corpus/` | In [`pathcraft-cam/pathcraft-corpus`](https://github.com/pathcraft-cam/pathcraft-corpus) |
 |---|---|
 | Small parts **generated in code** and the jobs that machine them | Real CAD files that cannot be generated (the 33 NIST STEP files and the owner's Advent wreath body) |
 | Changes with the code, in the same commit | Files only added, never changed; used at a pinned commit, checked against its `SHA256SUMS` |

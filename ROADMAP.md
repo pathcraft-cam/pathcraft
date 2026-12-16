@@ -54,10 +54,10 @@ Agent time is not what limits progress; these items are (D39). In order:
 
 1. The hardware check on your Makera Z1 Pro (I/J mode, preamble words, firmware build, arc-radius
    check, and the arc chord error from the machine's own configuration; architecture §6),
-   before the Makera dialect (M1.20). The kit is in `p3rd1x/pathcraft-research`,
+   before the Makera dialect (M1.20). The kit is in `pathcraft-cam/pathcraft-research`,
    `hardware-checks/makera-z1/`. The stock Smoothieware post (M1.18) does not wait for it
    (D100).
-2. Add your research notes to `p3rd1x/pathcraft-research` (D34), into the scaffold its README
+2. Add your research notes to `pathcraft-cam/pathcraft-research` (D34), into the scaffold its README
    describes.
 3. At the end of M1: cut at least 3 corpus 2.5D parts on the Makera Z1 Pro for alpha
    ([stages](docs/roadmap.md#stages)).
@@ -103,7 +103,7 @@ Agent time is not what limits progress; these items are (D39). In order:
     - which further machines you want in the machine library (M5.27); it may name real
       products, as the Makera Z1 and Z1 Pro (D100);
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and
-      where the docs site is hosted while the repository is private (M5.33).
+      where the docs site is hosted (M5.33).
 10. Open pull requests waiting for review or merge.
 
 ## Code structure

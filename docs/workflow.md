@@ -28,8 +28,8 @@ config: questions outside the repo, decisions in the docs.
   reasoning next to the rule in the doc, so nobody undoes it without seeing why.
 - **Oracle issues** (suspected oracle bugs, tolerances that look wrong) are issues labelled
   `oracle`, each with a reproducer (G-code, part, job, command). Only the owner acts on them.
-- The repository is private for now, so its issues are too. Before it goes public, the owner
-  reviews the open `owner-question` and `oracle` issues, because they become public with it.
+- The repository is public, and so are its issues, `owner-question` and `oracle` ones included;
+  an issue names no person and holds nothing from the private companion repositories.
 
 ## Companion repositories
 
@@ -43,10 +43,10 @@ worktree, the main checkout's `local/` is
 ### Research notes (D34)
 
 The research behind the design (algorithms and their sources, controller dialect facts such as
-`controller-dialects.md`, dependency licences) lives in **`p3rd1x/pathcraft-research`**:
+`controller-dialects.md`, dependency licences) lives in **`pathcraft-cam/pathcraft-research`**:
 
 ```sh
-git clone git@github.com:p3rd1x/pathcraft-research.git local/research
+git clone git@github.com:pathcraft-cam/pathcraft-research.git local/research
 ```
 
 - Cloud agents attach the repository to their session and clone it before work that needs it.
@@ -63,10 +63,10 @@ git clone git@github.com:p3rd1x/pathcraft-research.git local/research
 ### Corpus files (D50)
 
 Real CAD files that cannot be generated in code (the STEP files of M3) live in
-**`p3rd1x/pathcraft-corpus`**, never in this one:
+**`pathcraft-cam/pathcraft-corpus`**, never in this one:
 
 ```sh
-git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
+git clone git@github.com:pathcraft-cam/pathcraft-corpus.git local/corpus
 ```
 
 - It holds the STEP files of NIST's MBE PMI test cases CTC, FTC and STC (33 files, AP203 and
@@ -156,10 +156,9 @@ Pushing the tag and publishing the release are the owner's steps.
 
 The full gate runs once per batch of pull requests in `.github/workflows/queue.yml` (D80), not
 on each pull request; a ready pull request's own CI is the quick check. The owner's
-`merge-queue` label is the approval, and the queue merges a green batch itself (D83): GitHub's
-own merge queue and auto-merge need branch protection, which a private repository of a free
-personal account lacks, and approving reviews do not work when every pull request comes from
-the owner's account. Its labels:
+`merge-queue` label is the approval, and the queue merges a green batch itself (D83): approving
+reviews do not work when every pull request comes from the owner's account, and GitHub's own
+merge queue is not set up for this repository yet (`docs/roadmap.md`, Open). Its labels:
 
 | Label | Set by | Meaning |
 |---|---|---|

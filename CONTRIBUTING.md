@@ -16,10 +16,9 @@ make sure your employer agrees to its release under these terms before you submi
 
 ## No sign-off (D31)
 
-Commits need no `Signed-off-by:` line; there is no Developer Certificate of Origin check. While
-the repository is private, every change comes from the owner or from agents working for the
-owner, and the licence grant above already applies without a sign-off. Whether outside
-contributions need the DCO is decided before the repository goes public (docs/roadmap.md, "Open").
+Commits need no `Signed-off-by:` line; there is no Developer Certificate of Origin check. The
+licence grant above already applies without a sign-off. Whether outside contributions need the
+DCO is an open owner question (docs/roadmap.md, "Open").
 
 Commits written with an AI agent carry a `Co-Authored-By:` trailer for the agent. The human who
 submits the change is responsible for it, as for any other code they submit.
