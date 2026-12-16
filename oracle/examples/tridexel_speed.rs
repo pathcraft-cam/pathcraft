@@ -3,6 +3,8 @@
 //! heightmap at the owner's cell ([`sweep_log`]), and its feed moves and rapids are then
 //! replayed on each model alone, so the times are the sweeps' and nothing else's. The tri-dexel
 //! replays on one thread and on the default pool; both end in the same stock, which it checks.
+//! Each replay runs `REPEAT` times (default 3) and the shortest counts, against the noise of a
+//! shared machine.
 //!
 //! Run: `cargo run -p pathcraft-oracle --release --example tridexel_speed [jobs...]`, with
 //! `RAYON_NUM_THREADS` for the pool. It writes nothing.
@@ -29,6 +31,8 @@ fn m0_to_m3(name: &str) -> bool {
         .is_some_and(|n| (1..=20).contains(&n))
 }
 
+// A measurement printed for people, never an output path (architecture §10).
+#[allow(clippy::disallowed_methods)]
 fn heightmap(log: &SweepLog) -> Duration {
     let mut hm = log.heightmap.clone();
     let t = Instant::now();
@@ -45,6 +49,7 @@ fn heightmap(log: &SweepLog) -> Duration {
     t.elapsed()
 }
 
+#[allow(clippy::disallowed_methods)]
 fn tri_dexel(log: &SweepLog) -> (Duration, TriDexel) {
     let mut td = log.tri_dexel.clone();
     let t = Instant::now();
@@ -85,9 +90,30 @@ fn main() {
             println!("{}: no tri-dexel stock", job.name);
             continue;
         };
-        let h = heightmap(&log);
-        let (one, a) = par::with_threads(1, || tri_dexel(&log)).unwrap();
-        let (pool, b) = tri_dexel(&log);
+        let repeat: usize = std::env::var("REPEAT")
+            .ok()
+            .and_then(|r| r.parse().ok())
+            .unwrap_or(3)
+            .max(1);
+        let best = |f: &dyn Fn() -> (Duration, Option<TriDexel>)| {
+            let mut out = f();
+            for _ in 1..repeat {
+                let next = f();
+                if next.0 < out.0 {
+                    out = next;
+                }
+            }
+            out
+        };
+        let (h, _) = best(&|| (heightmap(&log), None));
+        let (one, a) = best(&|| {
+            let (t, m) = par::with_threads(1, || tri_dexel(&log)).unwrap();
+            (t, Some(m))
+        });
+        let (pool, b) = best(&|| {
+            let (t, m) = tri_dexel(&log);
+            (t, Some(m))
+        });
         assert!(
             a == b,
             "{}: the pool's stock differs from one thread's",

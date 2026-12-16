@@ -1296,7 +1296,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
 | Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes; the `e` term is proposed to the owner) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
 | Laser track (`laser_track_mm`) | **0.05 mm** (proposed in M5.11, open for the owner): how far the centre of a burning move may stray from the drawing (§2b) | About a quarter of a diode laser's spot (0.1–0.3 mm) and within desktop-machine repeatability; the sampling adds at most 0.0025 mm. |
-| Tri-dexel cell and ray cap (`tridexel_rays_max`) | the heightmap's cell (**0.05 mm**), at most **16 M rays** in all three directions; above it the cell becomes 0.1 then 0.2 mm (D91) | The Z rays then sit on the heightmap's cell centres, so the two models can agree exactly. 12 B a ray plus the pool of further intervals: a 100 × 100 × 50 mm stock is 8.7 M rays (≈ 104 MB) at 0.05 mm; 300 × 300 × 50 mm needs 0.1 mm (12.4 M rays, ≈ 149 MB). |
+| Tri-dexel cell and ray cap (`tridexel_rays_max`) | the heightmap's cell (**0.05 mm**), at most **16 M rays** in all three directions; above it the cell becomes 0.1 then 0.2 mm (D91) | The Z rays then sit on the heightmap's cell centres, so the two models can agree exactly. 16 B a ray plus its further intervals, which each ray owns so that the rays of a layer are cut on several cores (M6.20): a 100 × 100 × 50 mm stock is 8.7 M rays (≈ 139 MB) at 0.05 mm; 300 × 300 × 50 mm needs 0.1 mm (12.4 M rays, ≈ 198 MB). |
 | Intervals per dexel (`dexel_intervals_max`) | **256** (D91) | Far above what a 3-axis program leaves on one ray; past it the run is `unsupported`, never truncated. |
 | Tri-dexel against the heightmap | on every M0–M3 corpus program: the same observations on every feed move and rapid, the same final heights (bit for bit), the three directions agreeing at every lattice point except within **1e-4 mm** of a ray's end, and each direction's removed volume within **2 %** of the heightmap's (D91) | Both models are exact at their sample points, so any difference beyond f32 ends and the 1e-7 mm searches is a defect. The X and Y volumes sample the same solid on other rays, so they differ from the Z volume by their own boundary cells. |
 | Cell size in the thread region (`cell_thread_mm`) | **0.02 mm** (D89, D91): the tri-dexel tiles where a thread mill's tooth reaches (§2c) | A defect between column centres on a flank 30° from the horizontal stands at most `c/√2 · tan 30° · cos 30° ≈ 0.35 c` proud: 0.007 mm at 0.02, below `tol.leftover`, against 0.018 mm at 0.05. Memory for an M10×1.5 thread 20 mm deep: about 64 k columns of about 15 intervals (16 B each), 15 MB; at 0.01 mm it would be 4 × that. Gouges do not depend on it (§2c item 4). |
@@ -1343,9 +1343,10 @@ result is known beforehand:
   box, every X and Y ray of its rows, columns and layers whose material spans the reach, on one
   thread; M6.20, D93) takes the heightmap's skips on its Z rays, which carry the same heights,
   and leaves out an X or Y ray none of whose intervals meets the cutter's reach along it
-  (widened by twice the f32 spacing and ten times the chord search's accuracy): a gap already
-  cut costs no chord. Its observations, its rays and its pool are bit for bit the reference's,
-  on one thread and on four.
+  (widened by twice the f32 spacing and ten times the chord search's accuracy), testing first a
+  span that holds the material of 16 neighbouring rays of a layer: a gap already cut costs no
+  chord. Its observations and its rays are bit for bit the reference's, on one thread and on
+  four.
 * The exact part check (`ExactPart::gouge`, reference `gouge_reference`: the depth of every
   triangle in the swept cutter's box) leaves out a triangle the cutter cannot enter by more
   than `tol.gouge` anywhere along the move: one whose distance in XY from the move is at least
@@ -1390,8 +1391,10 @@ budget) is evaluated afterwards on the calling thread, in the order a single loo
 passes a checkpoint: the calling thread passes them between the maps, a few rows or a few hundred
 cells apart. The parallel parts are the positions of an engagement measurement (step 3c), the
 tests of a tri-dexel feed move's rays (each Z ray's new height and shank excess, each X and Y
-ray's chord, all read from the stock before the move; the rays are then cut on the calling
-thread in the reference's order), the
+ray's chord, all read from the stock before the move) and the cuts of its X and Y rays, one
+layer an item (a layer's rays are its own; the removed lengths are summed afterwards in the
+reference's order, and a move one of whose rays could pass `dexel_intervals_max` is cut on the
+calling thread in that order, where the reference stops), the
 per-cell values of the comparison with the part (step 4), the dilation of the part's envelope by
 `allowance_xy` (the same disc filter; a part with a height of −0.0 keeps the per-cell loop, where
 the order of the operands decides the sign of a zero), the disc filter of the flat closing
