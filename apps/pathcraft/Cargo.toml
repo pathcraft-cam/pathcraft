@@ -61,7 +61,7 @@ minimumSystemVersion = "13.0"
 # `system_fonts`); no `links` (opening URLs), no web screen reader; accesskit for screen readers is
 # off for now (roadmap, "Open"). `clipboard` (copy and paste in text fields) is a feature of its
 # own since eframe 0.37.
-eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "wayland", "x11", "clipboard"] }
+eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "wayland", "x11", "clipboard"] }
 pathcraft-engine = { path = "../../crates/engine", features = ["step"] }
 pathcraft-job = { path = "../../crates/job" }
 pathcraft-mcp = { path = "../../crates/mcp" }
@@ -82,7 +82,7 @@ winit = { version = "0.30.13", default-features = false, features = ["wayland-dl
 # and pollster to wait for the adapter; both are in the graph through eframe already. A feature
 # of its own, because egui_kittest with `wgpu` also captures screenshots in every harness test
 # (and panics there without an adapter), which `cargo test` must not depend on.
-egui_kittest = { version = "0.37.0", features = ["wgpu"], optional = true }
+egui_kittest = { version = "0.38.0", features = ["wgpu"], optional = true }
 pollster = { version = "1.0.1", optional = true }
 
 [features]
