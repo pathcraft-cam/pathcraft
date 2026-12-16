@@ -4,7 +4,7 @@
 //! A plug (`vcarve.inlay`) and a clearing pocket (`pocket.clears`) store only their own values;
 //! what they take from the operation they link to is derived here, before anything plans or
 //! verifies a setup ([`resolve`]), so the strategies, the plan cache and the reference
-//! (`pathcraft-reference`) see plain operations:
+//! (`pathcraft-reference`) see plain operations, which the reference judges as any other (D113):
 //!
 //! * the plug becomes a flat-bottom `vcarve` with the pocket's V-bit, the start depth
 //!   `S = Df − glue_gap` (`Df` the pocket's floor depth below its stock top) and its floor
