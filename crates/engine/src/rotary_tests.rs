@@ -1,0 +1,359 @@
+//! `job.run` and `gcode.verify` on rotary setups (M6.14, architecture §12.1): the program of an
+//! indexed job is posted with its rotary words and judged by the oracle with the machine's
+//! chain, its own forward kinematics, the clearance cylinder and the fixtures of both frames, on
+//! the tri-dexel stock, with the coverage per face of the verified part; the cycle time counts
+//! the index rotations as rotary rapids. The round trip IR pose → post → reader → `oracle::fk`
+//! holds on every move. The machine is the library's 4-axis LinuxCNC mill.
+
+use super::*;
+use crate::load;
+use crate::pipeline;
+use crate::tests::MemHost;
+use crate::tests::box_stl;
+use pathcraft_gcode::EventKind;
+use pathcraft_geom::Pose;
+use pathcraft_geom::Vec3;
+use pathcraft_ir::Item;
+use serde_json::json;
+
+const MACHINE: &str = include_str!("../../../machines/generic-linuxcnc-4axis-400x300.json");
+
+/// A context with the 4-axis LinuxCNC mill of the library.
+fn ctx(files: &[(&str, Vec<u8>)]) -> (Ctx, MemHost) {
+    let host = MemHost::default();
+    for (p, b) in files {
+        host.0.borrow_mut().insert((*p).to_owned(), b.clone());
+    }
+    let m = Machine::from_json(MACHINE).unwrap();
+    (
+        Ctx::new(Box::new(host.clone()), BTreeMap::from([(m.id.clone(), m)])),
+        host,
+    )
+}
+
+/// A 30 × 30 bar 20 mm long on the A axis (the WCS origin on the axis at its left end), faced
+/// to a 24 × 24 square bar from four sides: A = 0, 90, 180 and 270. `edit` changes the job.
+fn square_bar(edit: impl Fn(&mut Value)) -> Vec<(&'static str, Vec<u8>)> {
+    let stl = box_stl(Vec3::new(0.0, -12.0, -12.0), Vec3::new(20.0, 12.0, 12.0));
+    let feeds = json!({ "rpm": 18000, "cut": 1000, "plunge": 300 });
+    let face = |id: &str, a: f64| {
+        json!({ "id": id, "tool": "t", "kind": { "facing": {} }, "feeds": feeds,
+                "tool_axis": { "indexed": { "joints": { "A": a } } },
+                "heights": { "bottom": 12 } })
+    };
+    let mut job = json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "square bar" },
+        "machine": { "ref": { "id": "generic-linuxcnc-4axis-400x300" } },
+        "tools": [{ "id": "t", "tool": {
+            "number": 1, "name": "flat", "cutter": { "kind": "flat", "d": 6 }, "flute_length": 20,
+            "shank_d": 6, "stickout": 30, "gauge_length": 60, "flutes": 2, "center_cutting": true } }],
+        "parts": [{ "id": "p", "source": { "path": "bar.stl", "sha256": sha256::hex(&stl), "format": "stl" } }],
+        "setups": [{
+            "id": "bar",
+            "stock": { "shape": { "box": { "min": [0, -15, -15], "max": [20, 15, 15] } }, "material": "aluminium" },
+            "wcs": { "register": "G54", "origin": { "explicit": [0, 0, 0] } },
+            "workholding": { "rotary": { "joint": "A" } },
+            "clearance": { "cylinder": {} },
+            "verify_part": "p",
+            "operations": [face("a0", 0.0), face("a90", 90.0), face("a180", 180.0), face("a270", 270.0)]
+        }]
+    });
+    edit(&mut job);
+    vec![
+        ("w/bar.stl", stl),
+        ("w/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ]
+}
+
+fn run(files: &[(&'static str, Vec<u8>)]) -> (Result<Value, CommandError>, MemHost) {
+    let (mut c, host) = ctx(files);
+    let r = Registry::new().invoke(
+        &mut c,
+        "job.run",
+        json!({ "path": "w/job.json", "output": "w/bar.ngc" }),
+    );
+    (r, host)
+}
+
+#[test]
+fn a_square_bar_faced_from_four_sides_is_posted_and_verified() {
+    let (out, host) = run(&square_bar(|_| {}));
+    let out = out.unwrap();
+    let v = &out["value"];
+    let report = &v["report"];
+    assert_eq!(report["pass"], true, "{report:#}");
+    // Judged on the tri-dexel stock, by the oracle's kinematics, with the coverage of every
+    // planar face of the part: the four long sides are faced.
+    assert_eq!(report["metrics"]["tri_dexel"], true);
+    assert!(report["metrics"]["fk_subdivision_mm"].as_f64().is_some());
+    let faces = report["metrics"]["coverage_by_face"].as_array().unwrap();
+    assert_eq!(faces.len(), 6, "{faces:#?}");
+    let full = faces
+        .iter()
+        .filter(|f| f["coverage_pct"].as_f64() == Some(100.0))
+        .count();
+    assert!(full >= 4, "{faces:#?}");
+    assert!(report.get("engagement").is_none());
+    let codes: Vec<&str> = out["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&code::ENGAGEMENT_NOT_MEASURED), "{codes:?}");
+
+    // The program turns A alone on G0 lines, once per index position, to exact angles.
+    let text = String::from_utf8(host.0.borrow()["w/bar.ngc"].clone()).unwrap();
+    let turns: Vec<&str> = text.lines().filter(|l| l.contains('A')).collect();
+    assert_eq!(
+        turns,
+        [
+            "(Origin on the A axis: zero Y and Z on its centreline)",
+            "(Controller config: [AXIS_A] WRAPPED_ROTARY = 0)",
+            "G0 A0",
+            "G0 A90",
+            "G0 A180",
+            "G0 A270"
+        ]
+    );
+
+    // The cycle time counts the three index rotations of 90° as rapids of A (120 deg/s,
+    // 1440 deg/s²) and the first G0 A0 as none.
+    let t = &v["cycle_time"];
+    let rapid = t["rapid_s"].as_f64().unwrap();
+    let turn = 90.0 / 120.0 + 120.0 / 1440.0;
+    assert!(rapid > 3.0 * turn, "{t:#}");
+    let ops: Vec<&str> = t["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["op"].as_str().unwrap())
+        .collect();
+    assert_eq!(ops, ["a0", "a90", "a180", "a270"]);
+}
+
+/// Loads the job of `files` from `w/job.json`.
+fn loaded(c: &Ctx) -> load::Loaded {
+    load::load_job(
+        c,
+        &load::JobSource {
+            path: Some("w/job.json".to_owned()),
+            job: None,
+            session: false,
+        },
+    )
+    .unwrap()
+}
+
+/// The round trip of architecture §12.1: every pose of the IR is posted (the post's `ik`), read
+/// back by the oracle's reader and turned into a pose by the oracle's own forward kinematics.
+/// `kin::fk` of the joint values as written and `oracle::fk` of those the reader returns agree
+/// within 1e-6 mm, and the IR's pose differs from them by the rounding of the written words
+/// only (0.001 mm per linear word; index angles are exact).
+fn round_trip(files: &[(&'static str, Vec<u8>)]) -> usize {
+    let (c, _) = ctx(files);
+    let loaded = loaded(&c);
+    let g = pipeline::generate(&c, &loaded, None).unwrap();
+    let machine = pipeline::machine(&c, &loaded).unwrap();
+    let (posted, _) = pipeline::post_mapped(&loaded, machine, &g).unwrap();
+    let (input, _) = pipeline::verify_input(
+        &loaded,
+        machine,
+        g.setup_index,
+        &g.context,
+        &g.parts,
+        g.start,
+    )
+    .unwrap();
+    let chain = &input.kinematics;
+    let reader = crate::sim::reader_machine(&input);
+    // The pose each line's move ends at, by file and line.
+    let mut at: BTreeMap<(usize, usize), Pose> = BTreeMap::new();
+    for (fi, f) in posted.files.iter().enumerate() {
+        let program = pathcraft_gcode::read(
+            f.text.as_bytes(),
+            &input.dialect,
+            &reader,
+            &pathcraft_gcode::Limits::default(),
+        )
+        .unwrap();
+        for ev in &program.events {
+            let to = match &ev.kind {
+                EventKind::Rapid { to, .. }
+                | EventKind::Linear { to, .. }
+                | EventKind::Arc { to, .. } => to,
+                _ => continue,
+            };
+            // `kin` takes rotary values in radians, the G-code words are degrees.
+            let values = pathcraft_oracle::fk::values(chain, to)
+                .unwrap()
+                .into_iter()
+                .zip(chain.joints())
+                .map(|(v, j)| match j.kind {
+                    pathcraft_kin::JointKind::Rotary { .. } => v.to_radians(),
+                    pathcraft_kin::JointKind::Linear { .. } => v,
+                })
+                .collect();
+            let oracle = pathcraft_oracle::fk::pose_of(chain, to).unwrap();
+            let kin = pathcraft_kin::fk(chain, &pathcraft_kin::Joints(values)).unwrap();
+            assert!(
+                (oracle.p - kin.p).length() <= 1e-6,
+                "line {}: oracle {oracle:?}, kin {kin:?}",
+                ev.line
+            );
+            assert!((oracle.axis.get() - kin.axis.get()).length() <= 1e-9);
+            at.insert((fi, ev.line), kin);
+        }
+    }
+    // Each IR move and reorientation against the pose of the last line it wrote.
+    let rounding = 0.0005 * 3.0_f64.sqrt() + 1e-9;
+    let mut checked = 0;
+    for l in &posted.lines {
+        let Some(item) = g
+            .program
+            .blocks
+            .get(l.block)
+            .and_then(|b| b.items.get(l.item))
+        else {
+            continue;
+        };
+        let want = match item {
+            Item::Move(m) => m.to,
+            Item::Reorient { axis, to, .. } => Pose::new(*to, *axis),
+            _ => continue,
+        };
+        let Some(got) = (l.first..l.first + l.count)
+            .rev()
+            .find_map(|line| at.get(&(l.file, line)))
+        else {
+            continue;
+        };
+        assert!(
+            (got.p - want.p).length() <= rounding,
+            "block {} item {}: IR {want:?}, read back {got:?}",
+            l.block,
+            l.item
+        );
+        assert!(
+            (got.axis.get() - want.axis.get()).length() <= 1e-9,
+            "block {} item {}: IR {want:?}, read back {got:?}",
+            l.block,
+            l.item
+        );
+        checked += 1;
+    }
+    checked
+}
+
+#[test]
+fn every_pose_survives_the_round_trip_through_post_reader_and_oracle_fk() {
+    // The square bar: four index positions.
+    let n = round_trip(&square_bar(|_| {}));
+    assert!(n > 100, "{n} moves checked");
+    // Angles that turn the tool axis off the coordinate axes, past a full turn and backwards.
+    let n = round_trip(&square_bar(|job| {
+        let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+        for (op, a) in ops.iter_mut().zip([30.0, 135.0, 400.0, -60.0]) {
+            op["tool_axis"]["indexed"]["joints"]["A"] = json!(a);
+            op["heights"]["bottom"] = json!(17.5);
+        }
+    }));
+    assert!(n > 50, "{n} moves checked");
+}
+
+#[test]
+fn a_rotary_setup_of_drawings_alone_has_no_part_to_verify_against() {
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="14mm" viewBox="0 0 20 14"><rect x="2" y="2" width="16" height="10"/></svg>"#.to_vec();
+    let mut f = square_bar(|job| {
+        job["parts"] = json!([{ "id": "d", "source": { "path": "d.svg",
+            "sha256": sha256::hex(br#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="14mm" viewBox="0 0 20 14"><rect x="2" y="2" width="16" height="10"/></svg>"#),
+            "format": "svg" } }]);
+        let s = &mut job["setups"][0];
+        s.as_object_mut().unwrap().remove("verify_part");
+        s["operations"] = json!([{ "id": "pocket", "tool": "t", "kind": { "pocket": { "stepover": 0.4 } },
+            "geometry": { "part": "d" }, "feeds": { "rpm": 18000, "cut": 1000, "plunge": 300 },
+            "tool_axis": { "indexed": { "joints": { "A": 90 } } },
+            "heights": { "top": 15, "bottom": 13 } }]);
+    });
+    f.push(("w/d.svg", svg));
+    let (r, host) = run(&f);
+    let e = r.unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
+    assert!(e.message.contains("D65"), "{}", e.message);
+    assert!(
+        matches!(&e.location, Some(Location::File { pointer: Some(p), .. }) if p == "/setups/0/verify_part"),
+        "{:?}",
+        e.location
+    );
+    assert!(!host.0.borrow().contains_key("w/bar.ngc"));
+}
+
+#[test]
+fn gcode_verify_judges_a_rotary_program_and_estimates_it() {
+    let (out, host) = run(&square_bar(|_| {}));
+    out.unwrap();
+    let text = host.0.borrow()["w/bar.ngc"].clone();
+    let mut f = square_bar(|_| {});
+    f.push(("w/bar.ngc", text.clone()));
+    // A turn while the tool is still in the material: the rapid rule on the cylinder blocks it
+    // at its line.
+    let bad = String::from_utf8(text)
+        .unwrap()
+        .replacen("G1 X-4\nG0 Z", "G1 X-4\nG0 A45\nG0 Z", 1);
+    f.push(("w/bad.ngc", bad.clone().into_bytes()));
+    let (mut c, _) = ctx(&f);
+    let r = Registry::new();
+    let good = r
+        .invoke(
+            &mut c,
+            "gcode.verify",
+            json!({ "path": "w/job.json", "gcode": ["w/bar.ngc"] }),
+        )
+        .unwrap();
+    assert_eq!(good["value"]["pass"], true, "{:#}", good["value"]);
+    assert!(good["value"]["cycle_time"]["total_s"].as_f64().unwrap() > 0.0);
+    // The files are the job's program: their lines name its operations.
+    assert_eq!(
+        good["value"]["cycle_time"]["ops"].as_array().unwrap().len(),
+        4
+    );
+
+    let worse = r
+        .invoke(
+            &mut c,
+            "gcode.verify",
+            json!({ "path": "w/job.json", "gcode": ["w/bad.ngc"] }),
+        )
+        .unwrap();
+    assert_eq!(worse["value"]["pass"], false);
+    let line = bad.lines().position(|l| l == "G0 A45").unwrap() + 1;
+    let diags = worse["diagnostics"].as_array().unwrap();
+    assert!(
+        diags
+            .iter()
+            .any(|d| d["severity"] == "error" && d["location"]["line"] == json!(line)),
+        "line {line}: {diags:#?}"
+    );
+}
+
+/// A program whose first operation is at an index other than 0 changes the tool first and then
+/// turns the part (`ir::validate` refused a turn before the first tool change).
+#[test]
+fn the_first_turn_follows_the_tool_change() {
+    let f = square_bar(|job| {
+        let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+        ops.remove(0);
+    });
+    let (c, _) = ctx(&f);
+    let g = pipeline::generate(&c, &loaded(&c), None).unwrap();
+    let first: Vec<&Item> = g.program.blocks[0].items.iter().take(3).collect();
+    assert!(
+        matches!(
+            first.as_slice(),
+            [Item::ToolChange { .. }, Item::Reorient { hint, .. }, Item::Spindle { .. }]
+                if hint.first().is_some_and(|h| h.joint == "A" && h.deg == 90.0)
+        ),
+        "{first:?}"
+    );
+}

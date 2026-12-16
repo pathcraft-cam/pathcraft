@@ -3,9 +3,9 @@
 //! operation's angle, the in-process material starting again at each index position; linking
 //! runs in each operation frame under the clearance cylinder's tangent height, keeps the job's
 //! order and turns the part between index positions with a reorientation, and the IR is written
-//! in the workpiece frame as `Indexed` blocks. `job.run` then stops before the post with
-//! `unsupported_axis_mode` (the post writes rotary words since M6.13; `job.run` posts and
-//! verifies a rotary setup in M6.14), writing nothing.
+//! in the workpiece frame as `Indexed` blocks. The machine here runs GRBL, whose post has no
+//! verified rotary words, so `job.run` stops at the post, writing nothing; `rotary_tests.rs`
+//! posts and verifies rotary setups on a LinuxCNC machine (M6.14).
 //! The keep-outs (D44) are checked on table setups too: a mounted unit's body.
 
 use super::*;
@@ -95,7 +95,7 @@ fn same_box(a: Aabb3, b: Aabb3) -> bool {
 }
 
 #[test]
-fn a_rotary_setups_operations_plan_in_their_frames_and_stop_before_the_post() {
+fn a_rotary_setups_operations_plan_in_their_frames_and_stop_at_a_post_without_rotary_words() {
     let r = Registry::new();
     let mut ctx = ctx_with(&files());
     let before = ctx.session.plan_cache.len();
@@ -108,8 +108,12 @@ fn a_rotary_setups_operations_plan_in_their_frames_and_stop_before_the_post() {
             json!({ "path": "w/job.json", "output": "w/out.nc" }),
         )
         .unwrap_err();
-    assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE, "{e:?}");
-    assert!(e.message.contains("M6.14"), "{}", e.message);
+    assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
+    assert!(
+        e.message.contains("grbl-1.1 has no verified rotary output"),
+        "{}",
+        e.message
+    );
     assert!(
         matches!(&e.location, Some(Location::File { pointer: Some(p), .. })
             if p == "/setups/0/workholding/rotary"),
@@ -327,10 +331,11 @@ fn operations_run_in_the_jobs_order_with_a_turn_at_every_change_of_angle() {
         .map(|(b, _, h, _)| (b, h[0].deg))
         .collect();
     assert_eq!(turns, [(0, 90.0), (1, 0.0), (2, 90.0)]);
-    // The first turn comes before any motion of the program.
+    // The first turn comes after the tool change, which the post needs first, and before any
+    // motion of the program.
     assert!(matches!(
-        g.program.blocks[0].items.first(),
-        Some(Item::Reorient { .. })
+        g.program.blocks[0].items.get(..2),
+        Some([Item::ToolChange { .. }, Item::Reorient { .. }])
     ));
     assert_eq!(
         pathcraft_ir::validate_with_joints(&g.program, g.start, &["A"]),

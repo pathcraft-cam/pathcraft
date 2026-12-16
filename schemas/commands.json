@@ -7211,7 +7211,7 @@
   },
   {
     "docs": {
-      "body": "The pipeline: strategy and linking (as `toolpath.generate`), the post for the machine's controller, then the oracle on the posted text, all files of a split job as one sequence on one stock. A `block` finding fails the command with `verification_failed` and every finding as a diagnostic, and nothing is written; there is no way to skip verification. `warn` findings come back as warnings with the written program. The report's `engagement` gives each operation's largest radial engagement and where it is, on the lines `ops` names; an operation whose kind declares an engagement target gets the warning `engagement_over_target` above it. `cycle_time` is the program's estimated run time on the machine (per-axis feed and acceleration limits, trapezoidal profiles, corner speeds), in total, per kind of motion and per operation; it is beside the oracle's report, not part of it. The session keeps the last judged run per job source and setup: a run whose job, machine and part files are the same as that one's is not run again, and returns and writes the same bytes (`engine::reuse`).\n\nCall it once the job validates. Give the job as `path`, `session: true` (the open job with its unsaved edits) or inline `job`; with `output` the program is written there (a file per tool when the machine has no tool changer), without it nothing is written and each file's `text` comes back. Returns the files, the oracle's report (`report.pass` is true; `report.counts` counts the findings by code), the lines of each operation (`ops`) and the cycle time.\n\nErrors: `verification_failed`: the oracle blocked the program and no file was written; each diagnostic is a finding with its code, message and file and line (`sim.render_png` gives the failing run's `ops`, which name the operation of a line). Change the job where the finding points (the operation's heights, feeds or geometry, the stock, the fixtures) and run again; never edit the G-code instead. `invalid_job`: fix the fields the diagnostics point at; an instance of the setup's `nesting` that reaches beyond the stock is one, located at its `placement`. `io`: a part file cannot be read, or the output cannot be written (missing, or outside the MCP server's workspace roots). `part_changed`: a part file is not the one the job was made with (its SHA-256 differs from `/parts/<i>/source/sha256`); if the new file is meant, set that field to the hash the message gives with `job.edit`.",
+      "body": "The pipeline: strategy and linking (as `toolpath.generate`), the post for the machine's controller, then the oracle on the posted text, all files of a split job as one sequence on one stock. A `block` finding fails the command with `verification_failed` and every finding as a diagnostic, and nothing is written; there is no way to skip verification. `warn` findings come back as warnings with the written program. The report's `engagement` gives each operation's largest radial engagement and where it is, on the lines `ops` names; an operation whose kind declares an engagement target gets the warning `engagement_over_target` above it. `cycle_time` is the program's estimated run time on the machine (per-axis feed and acceleration limits, trapezoidal profiles, corner speeds), in total, per kind of motion and per operation; it is beside the oracle's report, not part of it. A setup that turns the part on a rotary axis (`workholding: rotary`) is posted with its rotary words for a controller whose post writes them (LinuxCNC), the index rotations as `G0` with the rotary word alone, and judged on the oracle's tri-dexel stock with its own kinematics, the clearance cylinder and the fixtures of both frames; its report gives the coverage per face of the part and no `engagement` (the info `engagement_not_measured`), and its cycle time counts the index rotations as rapids of the rotary axis. The session keeps the last judged run per job source and setup: a run whose job, machine and part files are the same as that one's is not run again, and returns and writes the same bytes (`engine::reuse`).\n\nCall it once the job validates. Give the job as `path`, `session: true` (the open job with its unsaved edits) or inline `job`; with `output` the program is written there (a file per tool when the machine has no tool changer), without it nothing is written and each file's `text` comes back. Returns the files, the oracle's report (`report.pass` is true; `report.counts` counts the findings by code), the lines of each operation (`ops`) and the cycle time.\n\nErrors: `verification_failed`: the oracle blocked the program and no file was written; each diagnostic is a finding with its code, message and file and line (`sim.render_png` gives the failing run's `ops`, which name the operation of a line). Change the job where the finding points (the operation's heights, feeds or geometry, the stock, the fixtures) and run again; never edit the G-code instead. `invalid_job`: fix the fields the diagnostics point at; an instance of the setup's `nesting` that reaches beyond the stock is one, located at its `placement`. `io`: a part file cannot be read, or the output cannot be written (missing, or outside the MCP server's workspace roots). `part_changed`: a part file is not the one the job was made with (its SHA-256 differs from `/parts/<i>/source/sha256`); if the new file is meant, set that field to the hash the message gives with `job.edit`. `unsupported`: the job asks for something this build does not do; a rotary setup needs its `verify_part` or a 3D part to be verified against, and a controller whose post writes rotary words.",
       "examples": [
         {
           "expect": {
@@ -7307,6 +7307,225 @@
             "output": "out.nc"
           },
           "title": "A job whose part file is missing"
+        },
+        {
+          "expect": {
+            "error": "unsupported"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "inline": {
+                  "axes": [
+                    {
+                      "dir": [
+                        1,
+                        0,
+                        0
+                      ],
+                      "kind": "linear",
+                      "max": 400,
+                      "max_accel": 800,
+                      "max_feed": 6000,
+                      "min": 0,
+                      "name": "X"
+                    },
+                    {
+                      "dir": [
+                        0,
+                        1,
+                        0
+                      ],
+                      "kind": "linear",
+                      "max": 300,
+                      "max_accel": 800,
+                      "max_feed": 6000,
+                      "min": 0,
+                      "name": "Y"
+                    },
+                    {
+                      "dir": [
+                        0,
+                        0,
+                        1
+                      ],
+                      "kind": "linear",
+                      "max": 0,
+                      "max_accel": 400,
+                      "max_feed": 2000,
+                      "min": -120,
+                      "name": "Z"
+                    },
+                    {
+                      "body": {
+                        "box": {
+                          "max": [
+                            70,
+                            210,
+                            -70
+                          ],
+                          "min": [
+                            0,
+                            90,
+                            -160
+                          ]
+                        }
+                      },
+                      "dir": [
+                        -1,
+                        0,
+                        0
+                      ],
+                      "kind": "rotary",
+                      "max_accel": 1440,
+                      "max_feed": 7200,
+                      "name": "A",
+                      "pivot": [
+                        0,
+                        150,
+                        -90
+                      ],
+                      "range": "continuous"
+                    }
+                  ],
+                  "controller": {
+                    "dialect": "linuxcnc",
+                    "overrides": {}
+                  },
+                  "feeds": {
+                    "max_cut": 5000,
+                    "max_plunge": 1000,
+                    "rapid_estimate": 6000
+                  },
+                  "id": "generic-linuxcnc-4axis-400x300",
+                  "kinematics": {
+                    "part_side": [
+                      "A"
+                    ],
+                    "tool_side": [
+                      "X",
+                      "Y",
+                      "Z"
+                    ]
+                  },
+                  "name": "Generic LinuxCNC 4-axis mill 400x300",
+                  "notes": "A generic mill run by LinuxCNC with a rotary A axis bolted to the table along X (a motor head at the left, the axis 90 mm below the spindle's home, a tailstock moved by hand), for tests and examples; not a product. A turns the part the RS274 way (counterclockwise seen from +X from the workpiece's point of view), so its direction in the chain is -X; LinuxCNC's default wrapped linear axis, WRAPPED_ROTARY off. G54 is on the axis: zero Y and Z on the centreline. Limits are typical values, check your machine.",
+                  "schema": "pathcraft.machine/1",
+                  "spindle": {
+                    "control": "pwm",
+                    "directions": [
+                      "cw",
+                      "ccw"
+                    ],
+                    "max_rpm": 24000,
+                    "min_rpm": 1000,
+                    "spinup_s": 3.0
+                  },
+                  "tool_change": {
+                    "procedure": "split_files",
+                    "type": "manual"
+                  },
+                  "wcs_hint": {
+                    "G54": [
+                      150,
+                      150,
+                      -90
+                    ]
+                  }
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "clearance": {
+                    "cylinder": {}
+                  },
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "heights": {
+                        "bottom": 13
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6",
+                      "tool_axis": {
+                        "indexed": {
+                          "joints": {
+                            "A": 90
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          40,
+                          15,
+                          15
+                        ],
+                        "min": [
+                          0,
+                          -15,
+                          -15
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "explicit": [
+                        0,
+                        0,
+                        0
+                      ]
+                    },
+                    "register": "G54"
+                  },
+                  "workholding": {
+                    "rotary": {
+                      "joint": "A"
+                    }
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "output": "bar.ngc"
+          },
+          "title": "A rotary setup on the 4-axis LinuxCNC mill is planned and posted, and needs a 3D part to be verified against"
         }
       ],
       "read_only": false,
