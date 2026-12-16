@@ -19,9 +19,9 @@ use serde_json::Value;
 use serde_json::json;
 
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
-const BLOCK_PATH: &str = "/w/block.stl";
+const BLOCK_PATH: &str = crate::abs!("/w/block.stl");
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 type Affine = [[f64; 4]; 3];
 
@@ -432,10 +432,11 @@ fn l_stl() -> Vec<u8> {
 fn lay_flat_offers_every_face_of_an_l_with_its_fit() {
     use pathcraft_mesh::lay::Fit;
     let mut host = MemHost::default();
-    host.files.insert("/w/l.stl".to_owned(), l_stl());
+    host.files
+        .insert(crate::abs!("/w/l.stl").to_owned(), l_stl());
     let mut h = harness_sized(shell_with(host), TALL);
     let mut s = Script::new(&mut h);
-    crate::harness::build_part_setup(&mut s, "/w/l.stl").unwrap();
+    crate::harness::build_part_setup(&mut s, crate::abs!("/w/l.stl")).unwrap();
     s.click("Part l");
     s.click("Geometry");
     s.click("Front");
@@ -566,10 +567,10 @@ fn lay_flat_never_offers_a_curved_face() {
     }
     let stl = pathcraft_mesh::stl::write_binary(&pathcraft_mesh::Mesh::new(vs, ts).unwrap());
     let mut host = MemHost::default();
-    host.files.insert("/w/rod.stl".to_owned(), stl);
+    host.files.insert(crate::abs!("/w/rod.stl").to_owned(), stl);
     let mut h = harness_sized(shell_with(host), TALL);
     let mut s = Script::new(&mut h);
-    crate::harness::build_part_setup(&mut s, "/w/rod.stl").unwrap();
+    crate::harness::build_part_setup(&mut s, crate::abs!("/w/rod.stl")).unwrap();
     s.click("Part rod");
     s.click("Geometry");
     s.click("Front");
@@ -624,10 +625,11 @@ fn lay_flat_says_when_the_centre_is_estimated() {
     ];
     let stl = pathcraft_mesh::stl::write_binary(&pathcraft_mesh::Mesh::new(vs, ts).unwrap());
     let mut host = MemHost::default();
-    host.files.insert("/w/tray.stl".to_owned(), stl);
+    host.files
+        .insert(crate::abs!("/w/tray.stl").to_owned(), stl);
     let mut h = harness_sized(shell_with(host), TALL);
     let mut s = Script::new(&mut h);
-    crate::harness::build_part_setup(&mut s, "/w/tray.stl").unwrap();
+    crate::harness::build_part_setup(&mut s, crate::abs!("/w/tray.stl")).unwrap();
     s.click("Part tray");
     s.click("Geometry");
     Script::new(&mut h).click(LAY_FLAT);

@@ -161,17 +161,25 @@ pub(crate) fn is_absolute(path: &str) -> bool {
     path.starts_with('/') || path.starts_with('\\') || path.get(1..2) == Some(":")
 }
 
-/// `rel` resolved against the directory of `base` (a file path); absolute paths stay.
+/// `rel` resolved against the directory of `base` (a file path); absolute paths stay. Under a
+/// Windows verbatim directory (`\\?\…`, what `canonicalize` returns there) the separators of
+/// `rel` become `\`, because Windows takes a verbatim path literally and refuses a `/` in it.
 pub(crate) fn sibling(base: Option<&str>, rel: &str) -> String {
     let absolute = is_absolute(rel);
     match base.and_then(|b| {
         b.rfind(['/', '\\'])
             .map(|i| b.get(..=i).unwrap_or_default())
     }) {
+        Some(dir) if !absolute && dir.starts_with(VERBATIM) => {
+            format!("{dir}{}", rel.replace('/', "\\"))
+        }
         Some(dir) if !absolute => format!("{dir}{rel}"),
         _ => rel.to_owned(),
     }
 }
+
+/// The prefix of a Windows verbatim path.
+const VERBATIM: &str = r"\\?\";
 
 /// Imports a part of a loaded job and moves it into the job frame. `strict` makes a changed file
 /// an error (running a job) instead of a warning (reading one), as architecture §3 requires.
@@ -867,5 +875,24 @@ mod tests {
         assert_eq!(sibling(Some("a/job.json"), "/abs/p.stl"), "/abs/p.stl");
         assert_eq!(sibling(Some("a/job.json"), "C:\\p.stl"), "C:\\p.stl");
         assert_eq!(sibling(None, "p.stl"), "p.stl");
+    }
+
+    /// A job under a Windows verbatim path (`\\?\D:\…`, from `canonicalize`) with a part in a
+    /// subdirectory: a `/` in a verbatim path is an invalid file name there (os error 123).
+    #[test]
+    fn a_sibling_of_a_verbatim_path_has_no_forward_slash() {
+        assert_eq!(
+            sibling(Some(r"\\?\D:\w\job.json"), "parts/p.dxf"),
+            r"\\?\D:\w\parts\p.dxf"
+        );
+        assert_eq!(
+            sibling(Some(r"\\?\D:\w\job.json"), "p.dxf"),
+            r"\\?\D:\w\p.dxf"
+        );
+        // Elsewhere the part's path is kept as written.
+        assert_eq!(
+            sibling(Some(r"D:\w\job.json"), "parts/p.dxf"),
+            r"D:\w\parts/p.dxf"
+        );
     }
 }

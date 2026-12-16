@@ -31,9 +31,9 @@ use serde_json::Value;
 use serde_json::json;
 
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
-const BLOCK_PATH: &str = "/w/block.stl";
+const BLOCK_PATH: &str = crate::abs!("/w/block.stl");
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 type Affine = [[f64; 4]; 3];
 

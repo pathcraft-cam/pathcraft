@@ -19,7 +19,7 @@ use egui::Key;
 use egui::Modifiers;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 fn host() -> MemHost {
     let mut host = MemHost::default();
