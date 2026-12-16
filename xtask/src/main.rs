@@ -2628,7 +2628,10 @@ mod tests {
                 "the merge group runs no --part {part}"
             );
             if *part != "checks" {
-                assert!(select.contains(&format!("\"{part}\"")), "{part} is never selected");
+                assert!(
+                    select.contains(&format!("\"{part}\"")),
+                    "{part} is never selected"
+                );
             }
         }
         assert_eq!(
