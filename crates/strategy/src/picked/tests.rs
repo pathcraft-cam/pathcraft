@@ -446,3 +446,38 @@ fn the_tool_side_of_a_wall_loop_holds_no_material_above_the_walls_bottom() {
             .is_some()
     );
 }
+
+/// The survey of every face: kinds as picked faces have them, and the neighbours that let a
+/// front end pick a whole loop of walls.
+#[test]
+fn the_survey_gives_every_face_its_kind_and_neighbours() {
+    let l = plate();
+    // The lathe's face ids are sparse (a cap is one id); number them 0.. in id order.
+    let mut ids: Vec<u32> = l.face_of.clone();
+    ids.sort_unstable();
+    ids.dedup();
+    let of: Vec<Option<usize>> = l
+        .face_of
+        .iter()
+        .map(|f| ids.iter().position(|g| g == f))
+        .collect();
+    let s = survey(&l.mesh, &of, ids.len(), UnitVec3::Z);
+    assert_eq!(s.len(), 18);
+    let by_id = |id: u32| &s[ids.iter().position(|&g| g == id).unwrap()];
+    assert_eq!(by_id(0).kind, Some(FaceKind::TurnedAway));
+    assert_eq!(by_id(4).kind, Some(FaceKind::Wall));
+    assert_eq!(by_id(20).kind, Some(FaceKind::Floor { height: 4.0 }));
+    assert_eq!((by_id(4).low, by_id(4).high), (Some(0.0), Some(8.0)));
+    // An outer wall meets the bottom, its two neighbouring walls and the chamfer strip above.
+    let names = |f: &Survey| -> Vec<u32> { f.neighbours.iter().map(|&i| ids[i]).collect() };
+    assert_eq!(names(by_id(4)), vec![0, 5, 7, 8]);
+    // The floor meets the four pocket walls.
+    assert_eq!(names(by_id(20)), vec![16, 17, 18, 19]);
+    // A face with no triangles has no kind; an entry past the faces is left out.
+    let mut of2 = of.clone();
+    of2[0] = Some(99);
+    let s = survey(&l.mesh, &of2, ids.len() + 1, UnitVec3::Z);
+    assert_eq!(s.len(), 19);
+    assert_eq!(s[18].kind, None);
+    assert!(s[18].neighbours.is_empty());
+}

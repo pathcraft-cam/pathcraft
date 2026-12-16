@@ -467,7 +467,9 @@ part does not have, or any face of a part without faces, is `invalid_job` at the
 selection over a part with several instances in the setup is `unsupported`, as every index
 selection is. `view.scene` gives a STEP solid's `face_triangles`, a mesh solid's `planar_faces`
 (each face's triangles) and `faces_sha256`, from which a front end picks faces and records their
-file. The waterline cuts only where its cutter comes within a band of the selected faces, and
+file, and `face_kinds`: each face read against +Z as `strategy::picked` reads a picked one (floor,
+wall, slope, turned away, curved) with the faces it shares an edge with, so that a front end
+picks a whole loop of walls or band of slopes and never guesses a kind of its own. The waterline cuts only where its cutter comes within a band of the selected faces, and
 warns at each selected face no loop reaches (M2h.12; the rule and the band in
 `strategy::waterline::faces`).
 

@@ -366,6 +366,75 @@ fn classify(mesh: &Mesh, entry: u32, index: usize, triangles: Vec<usize>, a: Vec
     })
 }
 
+/// One face of a part as a front end picks it (M2j.8): its kind against the axis, its extent
+/// along it, and the faces it shares an edge with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Survey {
+    /// `None` for a face without a triangle of area.
+    pub kind: Option<FaceKind>,
+    /// The lowest and highest of its vertices along the axis (`None` without triangles).
+    pub low: Option<f64>,
+    pub high: Option<f64>,
+    /// The faces that share an edge with it, ascending, itself left out.
+    pub neighbours: Vec<usize>,
+}
+
+/// Every face of `mesh` (`of` gives each triangle its face, from 0 to `faces` − 1) read
+/// against `axis` as [`read_mesh`] reads a picked one, with its neighbours: the faces across
+/// its boundary edges, by vertices joined by position. A front end picks a whole loop of walls
+/// or band of slopes from it, never guessing a kind of its own. Triangles of no face and
+/// entries of `of` past `faces` are left out.
+pub fn survey(mesh: &Mesh, of: &[Option<usize>], faces: usize, axis: UnitVec3) -> Vec<Survey> {
+    let a = axis.get();
+    let mut triangles: Vec<Vec<usize>> = vec![Vec::new(); faces];
+    for (t, f) in of.iter().enumerate() {
+        if let Some(list) = f.and_then(|f| triangles.get_mut(f)) {
+            list.push(t);
+        }
+    }
+    let weld = weld(mesh);
+    let w = |v: u32| {
+        weld.get(usize::try_from(v).unwrap_or(usize::MAX))
+            .copied()
+            .unwrap_or(v)
+    };
+    // The face of each directed edge, by welded vertices.
+    let mut edge_face: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+    for (t, tri) in mesh.triangles().iter().enumerate() {
+        let Some(f) = of.get(t).copied().flatten().filter(|&f| f < faces) else {
+            continue;
+        };
+        let [p, q, r] = tri.map(w);
+        for e in [(p, q), (q, r), (r, p)] {
+            edge_face.entry(e).or_insert(f);
+        }
+    }
+    let mut neighbours: Vec<Vec<usize>> = vec![Vec::new(); faces];
+    for (&(p, q), &f) in &edge_face {
+        if let Some(&g) = edge_face.get(&(q, p))
+            && g != f
+            && let Some(list) = neighbours.get_mut(f)
+        {
+            list.push(g);
+        }
+    }
+    triangles
+        .into_iter()
+        .zip(neighbours)
+        .map(|(list, mut near)| {
+            near.sort_unstable();
+            near.dedup();
+            let face = classify(mesh, 0, 0, list, a);
+            Survey {
+                kind: face.as_ref().map(|f| f.kind),
+                low: face.as_ref().map(|f| f.low),
+                high: face.as_ref().map(|f| f.high),
+                neighbours: near,
+            }
+        })
+        .collect()
+}
+
 /// A triangle's unit normal and area, `None` without area.
 fn normal(p: [Vec3; 3]) -> Option<(Vec3, f64)> {
     let [a, b, c] = p;

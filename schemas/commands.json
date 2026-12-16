@@ -24568,6 +24568,94 @@
           ],
           "type": "object"
         },
+        "FaceKindName": {
+          "description": "What a face is against +Z (`pathcraft_strategy::picked::FaceKind`).",
+          "oneOf": [
+            {
+              "const": "floor",
+              "description": "Flat across +Z, facing up (`height`).",
+              "type": "string"
+            },
+            {
+              "const": "wall",
+              "description": "Parallel to +Z.",
+              "type": "string"
+            },
+            {
+              "const": "slope",
+              "description": "Facing up at one angle to +Z (`angle_deg`): a chamfer.",
+              "type": "string"
+            },
+            {
+              "const": "turned_away",
+              "description": "With a triangle facing down: a tool along +Z cannot reach it.",
+              "type": "string"
+            },
+            {
+              "const": "curved",
+              "description": "None of these (a fillet, a freeform surface).",
+              "type": "string"
+            },
+            {
+              "const": "empty",
+              "description": "No triangle with an area.",
+              "type": "string"
+            }
+          ]
+        },
+        "FaceKindView": {
+          "description": "One face of a part as `view.scene` reads it (`PartView::face_kinds`).",
+          "properties": {
+            "angle_deg": {
+              "description": "A slope's angle to +Z (degrees; 45 for a 45° chamfer).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "height": {
+              "description": "A floor's height in the view frame (mm).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "kind": {
+              "$ref": "#/$defs/FaceKindName"
+            },
+            "low": {
+              "description": "The face's lowest and highest point along +Z in the view frame (mm).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "neighbours": {
+              "description": "The faces (indices in this list) that share an edge with it, ascending.",
+              "items": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "neighbours"
+          ],
+          "type": "object"
+        },
         "FileRun": {
           "properties": {
             "file": {
@@ -24907,6 +24995,16 @@
                 "format": "uint",
                 "minimum": 0,
                 "type": "integer"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "face_kinds": {
+              "description": "With `face_triangles` or `planar_faces`: each face, in the same order, read against the\nview frame's +Z, the tool axis of a fixed +Z operation (`pathcraft_strategy::picked`,\nM2j.8): its kind, its extent along +Z and the faces it shares an edge with. A front end\npicks a pocket's floor, a whole loop of walls or a chamfer's band from it, and says why a\nface is not offered, never guessing a kind of its own.",
+              "items": {
+                "$ref": "#/$defs/FaceKindView"
               },
               "type": [
                 "array",
