@@ -422,6 +422,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
          part' in the setup.",
     ),
     e(
+        "engagement_not_measured",
+        "Engagement target not checked on a rotary setup",
+        "The operation promises a radial engagement (how far round the cutter is in the \
+         material), and the verifier measures the engagement on table setups only. On a setup \
+         that turns the part on a rotary axis the program is checked for gouges, collisions, \
+         rapids and leftover as usual, but nothing checks that it keeps the target.",
+        "Check the operation's stepover and feed yourself, or machine it in a table setup.",
+    ),
+    e(
         "feed_limited",
         "Feed lowered to the machine's limits",
         "Some moves of the operation run slower than its programmed feed, because at that feed \
