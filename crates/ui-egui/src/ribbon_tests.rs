@@ -37,13 +37,7 @@ use egui::accesskit::Role;
 use egui::pos2;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
-/// The part's path from the fake file dialog: absolute where the test runs, as the shell
-/// refuses a relative path from a dialog (a Unix `/w/…` is not absolute on Windows).
-const PART_PATH: &str = if cfg!(windows) {
-    r"C:\w\plate.dxf"
-} else {
-    "/w/plate.dxf"
-};
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 /// The pocket job of corpus 07 built through the UI and calculated, in a window of the usual
 /// size.
@@ -687,14 +681,15 @@ fn a_part_comes_in_its_files_units_and_its_inspector_changes_them() {
     let inch_dxf = String::from_utf8_lossy(POCKET_DXF).replacen("\n70\n4\n", "\n70\n1\n", 1);
     assert_ne!(inch_dxf.as_bytes(), POCKET_DXF, "the corpus DXF states mm");
     let mut host = MemHost::default();
-    host.files.insert("/w/block.stl".into(), BLOCK_STL.to_vec());
     host.files
-        .insert("/w/inch.dxf".into(), inch_dxf.into_bytes());
+        .insert(crate::abs!("/w/block.stl").into(), BLOCK_STL.to_vec());
+    host.files
+        .insert(crate::abs!("/w/inch.dxf").into(), inch_dxf.into_bytes());
     let mut h = harness_sized(shell_with(host), TALL);
     let mut s = Script::new(&mut h);
     s.click("New job");
     s.click("Geometry");
-    s.pick_file("Import part…", "/w/block.stl");
+    s.pick_file("Import part…", crate::abs!("/w/block.stl"));
     let units = |s: &Script<'_, '_>, i: usize| {
         s.shell()
             .job()
@@ -708,7 +703,7 @@ fn a_part_comes_in_its_files_units_and_its_inspector_changes_them() {
             .iter()
             .find(|r| r.id == "part.import")
             .map(|r| r.params.clone()),
-        Some(serde_json::json!({ "path": "/w/block.stl" })),
+        Some(serde_json::json!({ "path": crate::abs!("/w/block.stl") })),
         "the file's own units"
     );
     s.h.get_by_label_contains("Part: 100 × 60 × 20 mm");
@@ -735,7 +730,7 @@ fn a_part_comes_in_its_files_units_and_its_inspector_changes_them() {
     );
 
     // A DXF in inches: inches, from the file.
-    s.pick_file("Import part…", "/w/inch.dxf");
+    s.pick_file("Import part…", crate::abs!("/w/inch.dxf"));
     assert!(
         s.shell().problem_lines().is_empty(),
         "{:?}",

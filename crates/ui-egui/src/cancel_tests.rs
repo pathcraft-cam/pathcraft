@@ -219,7 +219,7 @@ fn cancelled_export_and_playback_leave_nothing() {
     open(&mut h, block_job(100.0, false));
     press(&mut h, "Calculate all");
     finish(&mut h, &gate);
-    h.state_mut().panel.export_path = "/out/block.nc".into();
+    h.state_mut().panel.export_path = crate::abs!("/out/block.nc").into();
     h.state_mut().export();
     h.step();
     h.get_by_label("Exporting the program…");
@@ -272,7 +272,7 @@ fn import_runs_off_the_ui_thread_from_every_entry_point() {
     let files = block_files();
     // The start screen: a new job named after the part, once the part was read.
     let (mut h, gate, dialog) = with_dialog(&files);
-    dialog.pick("/w/part.stl");
+    dialog.pick(crate::abs!("/w/part.stl"));
     press(&mut h, "Import a part…");
     assert!(h.state().busy());
     assert!(h.state().job().is_none(), "no job before the part is read");
@@ -295,7 +295,7 @@ fn import_runs_off_the_ui_thread_from_every_entry_point() {
 
     // The ribbon's Import part… into the open job.
     press(&mut h, "Geometry");
-    dialog.pick("/w/part.stl");
+    dialog.pick(crate::abs!("/w/part.stl"));
     press(&mut h, "Import part…");
     assert!(h.state().busy());
     assert_eq!(finish(&mut h, &gate), ["part.import", "part.import"]);
@@ -304,7 +304,7 @@ fn import_runs_off_the_ui_thread_from_every_entry_point() {
     // The 3D view's empty state, in a new job with no part.
     let (mut h, gate, dialog) = with_dialog(&files);
     press(&mut h, "Start a new job");
-    dialog.pick("/w/part.stl");
+    dialog.pick(crate::abs!("/w/part.stl"));
     press(&mut h, crate::empty_state::IMPORT);
     assert!(h.state().busy());
     assert_eq!(finish(&mut h, &gate), ["part.import"]);
@@ -312,7 +312,11 @@ fn import_runs_off_the_ui_thread_from_every_entry_point() {
 
     // Two parts dropped: one after the other, then the files the drop does not use.
     let (mut h, gate, _) = with_dialog(&files);
-    for p in ["/w/part.stl", "/w/part.stl", "/w/notes.txt"] {
+    for p in [
+        crate::abs!("/w/part.stl"),
+        crate::abs!("/w/part.stl"),
+        crate::abs!("/w/notes.txt"),
+    ] {
         h.input_mut()
             .dropped_files
             .push(std::sync::Arc::new(crate::harness::Dropped(
@@ -337,7 +341,7 @@ fn import_runs_off_the_ui_thread_from_every_entry_point() {
 fn a_cancelled_import_changes_nothing() {
     let files = block_files();
     let (mut h, gate, _) = with_dialog(&files);
-    for p in ["/w/part.stl", "/w/part.stl"] {
+    for p in [crate::abs!("/w/part.stl"), crate::abs!("/w/part.stl")] {
         h.input_mut()
             .dropped_files
             .push(std::sync::Arc::new(crate::harness::Dropped(
@@ -358,7 +362,7 @@ fn a_cancelled_import_changes_nothing() {
     h.input_mut()
         .dropped_files
         .push(std::sync::Arc::new(crate::harness::Dropped(
-            std::path::PathBuf::from("/w/part.stl"),
+            std::path::PathBuf::from(crate::abs!("/w/part.stl")),
         )));
     h.step();
     press(&mut h, CANCEL);

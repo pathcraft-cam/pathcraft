@@ -465,10 +465,10 @@ fn a_tool_changed_under_an_edited_form_drops_the_edits_with_a_notice() {
     theirs["tool"]["flute_length"] = json!(9.0);
     let file = library_text(&[theirs]);
     let start = library_text(&[lib_tool("flat3", Some(1), 3.0)]);
-    let mut f = Fixture::new(Some(&start), &[("/w/theirs.json", &file)]);
+    let mut f = Fixture::new(Some(&start), &[(crate::abs!("/w/theirs.json"), &file)]);
     f.click(&row("flat3"));
     type_into(&mut f, "Stickout (mm)", "25");
-    f.import("/w/theirs.json");
+    f.import(crate::abs!("/w/theirs.json"));
     f.click(TAKE_THEIRS);
     assert_eq!(value(&f, "Flute length (mm)").as_deref(), Some("9"));
     assert_eq!(value(&f, "Stickout (mm)").as_deref(), Some("20"));
@@ -523,12 +523,12 @@ fn stale_edits_are_not_applied_at_close_and_pathcraft_stays_open() {
         lib_tool("flat3", Some(1), 3.0),
         lib_tool("flat6", Some(2), 6.0),
     ]);
-    let mut f = Fixture::new(Some(&start), &[("/w/theirs.json", &file)]);
+    let mut f = Fixture::new(Some(&start), &[(crate::abs!("/w/theirs.json"), &file)]);
     f.click(&row("flat3"));
     type_into(&mut f, "Stickout (mm)", "25");
     // Another tool shown, then the file's flat3 taken over mine.
     f.click(&row("flat6"));
-    f.import("/w/theirs.json");
+    f.import(crate::abs!("/w/theirs.json"));
     f.click(TAKE_THEIRS);
     assert_eq!(tool(&f.tools(), "flat3")["tool"]["flute_length"], 9.0);
     assert_eq!(

@@ -17,7 +17,7 @@ use crate::harness::library;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const POCKET_JOB: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/job.json");
-const JOB: &str = "/w/07/job.json";
+const JOB: &str = crate::abs!("/w/07/job.json");
 
 /// A library tool as `tools.load` hands it out.
 /// The library tool's T number field in the window.
@@ -145,7 +145,10 @@ impl Fixture {
     /// The shell over the corpus 07 files, `extra` files and a store holding `stored` as the
     /// library (nothing: the demo tools), with the library's node selected.
     pub(super) fn new(stored: Option<&[u8]>, extra: &[(&str, &[u8])]) -> Fixture {
-        let mut all = vec![(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)];
+        let mut all = vec![
+            (JOB, POCKET_JOB),
+            (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
+        ];
         all.extend_from_slice(extra);
         let files = SharedHost::with(&all);
         let settings = MemSettings::over(&files);
@@ -230,7 +233,7 @@ impl Fixture {
 #[test]
 fn an_exported_library_imports_as_it_was() {
     let mut f = Fixture::new(None, &[]);
-    f.dialog.pick("/w/out/my-tools");
+    f.dialog.pick(crate::abs!("/w/out/my-tools"));
     f.click(EXPORT);
     assert_eq!(f.ran().last().map(String::as_str), Some("tools.save"));
     let (save, request) = f.dialog.asked.borrow().last().cloned().unwrap();
@@ -239,7 +242,7 @@ fn an_exported_library_imports_as_it_was() {
     let written = f
         .files
         .files()
-        .get("/w/out/my-tools.json")
+        .get(crate::abs!("/w/out/my-tools.json"))
         .cloned()
         .unwrap();
     let tools = f.tools();
@@ -258,7 +261,7 @@ fn an_exported_library_imports_as_it_was() {
 
     let before = f.tools();
     let n = f.ran().len();
-    f.import("/w/out/my-tools.json");
+    f.import(crate::abs!("/w/out/my-tools.json"));
     assert_eq!(f.ran()[n..], ["tools.load"]);
     assert!(!f.prompt_open());
     assert_eq!(f.tools(), before);
@@ -286,14 +289,17 @@ fn clashing_tools_ask_once_per_import() {
     let fresh = || {
         Fixture::new(
             Some(&start),
-            &[("/w/theirs.json", &file), ("/w/new.json", &new_file)],
+            &[
+                (crate::abs!("/w/theirs.json"), &file),
+                (crate::abs!("/w/new.json"), &new_file),
+            ],
         )
     };
 
     // Only new tools: stored at once, no prompt.
     let mut f = fresh();
     let n = f.ran().len();
-    f.import("/w/new.json");
+    f.import(crate::abs!("/w/new.json"));
     assert_eq!(f.ran()[n..], ["tools.load", "tools.check"]);
     assert!(!f.prompt_open());
     assert_eq!(ids(&f.tools()), ["flat3", "flat6", "ball4"]);
@@ -313,7 +319,7 @@ fn clashing_tools_ask_once_per_import() {
     ] {
         let mut f = fresh();
         let n = f.ran().len();
-        f.import("/w/theirs.json");
+        f.import(crate::abs!("/w/theirs.json"));
         assert_eq!(f.ran()[n..], ["tools.load"], "{answer}");
         assert!(f.prompt_open());
         f.h.get_by_label("Tools of theirs.json differ from yours");
@@ -345,7 +351,7 @@ fn clashing_tools_ask_once_per_import() {
 
     // Cancel: nothing runs, nothing changes.
     let mut f = fresh();
-    f.import("/w/theirs.json");
+    f.import(crate::abs!("/w/theirs.json"));
     let n = f.ran().len();
     f.click(crate::basics::CANCEL);
     assert!(!f.prompt_open());
@@ -369,20 +375,20 @@ fn a_malformed_import_changes_nothing() {
     let mut f = Fixture::new(
         Some(&start),
         &[
-            ("/w/garbage.json", b"{ not json"),
-            ("/w/job.json", job),
-            ("/w/bad.json", &bad),
-            ("/w/big.json", &big),
-            ("/w/bin.json", &[0xff, 0xfe]),
+            (crate::abs!("/w/garbage.json"), b"{ not json"),
+            (crate::abs!("/w/job.json"), job),
+            (crate::abs!("/w/bad.json"), &bad),
+            (crate::abs!("/w/big.json"), &big),
+            (crate::abs!("/w/bin.json"), &[0xff, 0xfe]),
         ],
     );
     for path in [
-        "/w/garbage.json",
-        "/w/job.json",
-        "/w/bad.json",
-        "/w/big.json",
-        "/w/bin.json",
-        "/w/gone.json",
+        crate::abs!("/w/garbage.json"),
+        crate::abs!("/w/job.json"),
+        crate::abs!("/w/bad.json"),
+        crate::abs!("/w/big.json"),
+        crate::abs!("/w/bin.json"),
+        crate::abs!("/w/gone.json"),
     ] {
         f.import(path);
         assert!(!f.prompt_open(), "{path}");
@@ -469,7 +475,7 @@ fn a_librarys_lasers_are_kept_through_every_change() {
         &[lib_tool("ball4", None, 4.0)],
         &[laser("co2"), laser("fibre")],
     );
-    let mut f = Fixture::new(Some(&start), &[("/w/theirs.json", &theirs)]);
+    let mut f = Fixture::new(Some(&start), &[(crate::abs!("/w/theirs.json"), &theirs)]);
     assert_eq!(f.h.state().tool_library().origin, Origin::Stored);
     assert_eq!(f.h.state().tool_library().lasers, [laser("diode")]);
     f.h.get_by_label("1 laser head kept in the library");
@@ -483,14 +489,20 @@ fn a_librarys_lasers_are_kept_through_every_change() {
     assert_eq!(stored["lasers"], json!([laser("diode")]));
 
     // An export writes them.
-    f.dialog.pick("/w/out/mine.json");
+    f.dialog.pick(crate::abs!("/w/out/mine.json"));
     f.click(EXPORT);
-    let written: Value =
-        serde_json::from_slice(&f.files.files().get("/w/out/mine.json").cloned().unwrap()).unwrap();
+    let written: Value = serde_json::from_slice(
+        &f.files
+            .files()
+            .get(crate::abs!("/w/out/mine.json"))
+            .cloned()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(written["lasers"], json!([laser("diode")]));
 
     // An import takes the file's tools, leaves its lasers out and says so; mine stay.
-    f.import("/w/theirs.json");
+    f.import(crate::abs!("/w/theirs.json"));
     assert_eq!(ids(&f.tools()), ["flat3", "ball4"]);
     assert!(
         f.codes().contains(&code::LASERS_NOT_IMPORTED.to_owned()),
