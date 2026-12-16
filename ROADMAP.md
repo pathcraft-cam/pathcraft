@@ -21,7 +21,7 @@ agent-hours and so far run 5–8× high (D39). What each package changed is in i
 |---|---|
 | Corpus | **37 parts pass** the oracle on their machine's dialect, and their 70 runs on the other dialects of the build (4 laser runs skipped: those dialects write no laser work): 0 gouges, 0 rapid or limit errors. Coverage is 100 % on 32 parts (the tabs of 15-plate-two-tools excused, D47) and the laser coverage 100 % on 35-laser-tag and 37-laser-dome; 25-adaptive-sharp covers 99.87 %, 20-freeform (Z-level roughing at an allowance) 55.9 % and 21-nest-sheet 17.3 %, each at or above its floor. Measured by `cargo xtask verify-corpus`, never estimated |
 | STEP corpus | **33 of 34** files import (the 33 NIST files and the owner's Advent wreath body; floor 33); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
-| Owner questions open | **0** |
+| Owner questions open | **1** (D128: the Smoothieware goldens, five covering parts or all 34) |
 
 ## Milestones
 
@@ -32,7 +32,7 @@ has every package done.
 | Milestone | Scope | State | Blocked by |
 |---|---|---|---|
 | M0 | Walking skeleton: facing, GRBL post, G-code reader, heightmap oracle, CLI, MCP | complete | — |
-| M1 | 2.5D core: profile, pocket, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | under way | — |
+| M1 | 2.5D core: profile, pocket, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | under way | D128 |
 | M2 | Desktop UI v1 | packages done; the exit criteria wait for the full CI (D46) and the reference-GPU frame rate | — |
 | M2b | UI usability, taken before the open M3 packages | packages done; closes with the owner's walkthrough sign-off | — |
 | M2c | UI review 2: names, stock by size, job tree structure and dragging, preferences, inch display, selection filter | packages done; closes with the owner's walkthrough sign-off | — |
