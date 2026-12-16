@@ -1,5 +1,6 @@
 //! The tri-dexel stock model (docs/oracle.md §2 step 3): material as sorted intervals along
-//! rays in three directions, for box stock and the +Z tool axis (M5.47, D90).
+//! rays in three directions, for box stock and the +Z tool axis (M5.47, D90), and for cylinder
+//! stock and any fixed tool axis through [`crate::tilted`] (M6.7).
 //!
 //! Source: M. O. Benouamer and D. Michelucci, "Bridging the gap between CSG and Brep via a
 //! triple ray representation", Proc. 4th ACM Symposium on Solid Modeling and Applications,
@@ -50,6 +51,8 @@ use crate::heightmap::union_rect;
 use crate::input::Resolution;
 use crate::input::StockShape;
 use crate::profile::CutterShape;
+use crate::tilted;
+use crate::tilted::Ray;
 use pathcraft_geom::Vec3;
 
 /// Golden-section and bisection steps: as the heightmap's, far more than 1e-7 mm of tip travel
@@ -70,6 +73,32 @@ struct Rays {
 }
 
 const EMPTY: [f32; 2] = [f32::INFINITY, f32::NEG_INFINITY];
+
+/// How far the machine's axes at a rapid may be from orthonormal (dot products from 0 or 1):
+/// the forward kinematics' rounding, not a tolerance on motion.
+const FRAME_ROUNDING: f64 = 1e-9;
+
+/// How far a chord's end, searched to `T_ACCURACY_MM` of travel along the move, may lie from
+/// the same surface's end on a ray (mm): the measured agreement of the general sweep with the
+/// +Z path, where a chord's end moves faster than the tip near tangency (`tilted`'s tests).
+/// Not a tolerance on motion: it only tells a touch from an overlap.
+const CHORD_END_MM: f64 = 2e-6;
+
+/// The longest overlap of a ray's material `[m0, m1]` (f32) with a searched chord `[l, h]` that
+/// is a touch: the f32 spacing at the largest of the four ends plus [`CHORD_END_MM`].
+fn touch(m0: f32, m1: f32, l: f64, h: f64) -> f64 {
+    let m = f64::from(m0.abs().max(m1.abs())).max(l.abs()).max(h.abs());
+    m * f64::from(f32::EPSILON) + CHORD_END_MM
+}
+
+/// The overlap `(p, q)` of a ray's material `[m0, m1]` with the shank's chord `[l, h]`, or
+/// `None` when they only touch: the material's ends are f32 and the chord's are searched, so
+/// an overlap no longer than [`touch`] is within their rounding and the search's accuracy
+/// (review of #601, N1). Anything longer is contact.
+fn shank_overlap(m0: f32, m1: f32, l: f64, h: f64) -> Option<(f64, f64)> {
+    let (p, q) = (f64::from(m0).max(l), f64::from(m1).min(h));
+    (q - p > touch(m0, m1, l, h)).then_some((p, q))
+}
 
 impl Rays {
     fn new(n: usize) -> Rays {
@@ -95,6 +124,15 @@ impl Rays {
         {
             out.extend_from_slice(rest);
         }
+    }
+
+    /// Whether ray `k` is one interval starting at or below `bottom`.
+    fn single_from(&self, k: usize, bottom: f32) -> bool {
+        let one = self.more.get(k).copied().unwrap_or(0) == 0;
+        one && self
+            .head
+            .get(k)
+            .is_some_and(|h| h[0] <= h[1] && h[0] <= bottom)
     }
 
     fn top(&self, k: usize) -> Option<f32> {
@@ -242,6 +280,11 @@ pub struct TriDexel {
     y: Rays,
     bottom: f64,
     top: f64,
+    /// The stock's bounding box: every ray's material lies within it.
+    lo: Vec3,
+    hi: Vec3,
+    /// Cylinder stock (M6.7).
+    round: bool,
     max_intervals: usize,
     pub coarsened: bool,
     /// Removal along the X and Y rays so far.
@@ -259,7 +302,7 @@ impl TriDexel {
         coarser: &[f64],
         max_intervals: u32,
     ) -> Result<TriDexel, Unsupported> {
-        let (min, max) = rows(shape)?;
+        let (min, max) = stock_box(shape)?;
         let bad = |m: String| Unsupported {
             code: crate::code::INVALID_INPUT,
             message: m,
@@ -314,41 +357,26 @@ impl TriDexel {
                 y: Rays::new(grid.nx * zl.nz),
                 bottom: min.z,
                 top: max.z,
+                lo: min,
+                hi: max,
+                round: matches!(shape, StockShape::Cylinder { .. }),
                 max_intervals: max_intervals.max(1) as usize,
                 coarsened,
                 side: SideRemoval::default(),
             };
-            let inx = |x: f64| (min.x..=max.x).contains(&x);
-            let iny = |y: f64| (min.y..=max.y).contains(&y);
-            let inz = |z: f64| (min.z..=max.z).contains(&z);
-            let zr = [min.z as f32, max.z as f32];
-            for j in 0..grid.ny {
-                for i in 0..grid.nx {
-                    if inx(grid.cx(i))
-                        && iny(grid.cy(j))
-                        && let Some(h) = t.z.head.get_mut(j * grid.nx + i)
-                    {
-                        *h = zr;
-                    }
-                }
-            }
-            for k in 0..zl.nz {
-                if !inz(t.cz(k)) {
-                    continue;
-                }
-                for j in 0..grid.ny {
-                    if iny(grid.cy(j))
-                        && let Some(h) = t.x.head.get_mut(k * grid.ny + j)
-                    {
-                        *h = [min.x as f32, max.x as f32];
-                    }
-                }
-                for i in 0..grid.nx {
-                    if inx(grid.cx(i))
-                        && let Some(h) = t.y.head.get_mut(k * grid.nx + i)
-                    {
-                        *h = [min.y as f32, max.y as f32];
-                    }
+            t.fill(shape);
+            // A cylinder thinner than the lattice's spacing can miss every ray of a family: the
+            // model would hold no material in it and judge nothing there (review of #601, N7).
+            if t.round {
+                let some = |r: &Rays| r.head.iter().any(|h| h[0] <= h[1]);
+                if !(some(&t.z) && some(&t.x) && some(&t.y)) {
+                    return Err(Unsupported {
+                        code: crate::code::UNSUPPORTED,
+                        message: format!(
+                            "the cylinder stock is too thin for the tri-dexel lattice at {cell} mm: \
+                             a family of rays holds no material"
+                        ),
+                    });
                 }
             }
             return Ok(t);
@@ -359,6 +387,42 @@ impl TriDexel {
                 "the stock needs more than {cap} tri-dexel rays even at the coarsest cell size"
             ),
         })
+    }
+
+    /// Every ray's material at the start: the box's extent along it, or its chord through the
+    /// cylinder (`tilted::line_cylinder`).
+    fn fill(&mut self, shape: &StockShape) {
+        let (min, max) = (self.lo, self.hi);
+        let g = self.grid;
+        let span = |d: Vec3, o: Vec3| start_span(shape, min, max, d, o);
+        let (ex, ey, ez) = (
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
+        for j in 0..g.ny {
+            for i in 0..g.nx {
+                let o = Vec3::new(g.cx(i), g.cy(j), 0.0);
+                if let Some(h) = self.z.head.get_mut(j * g.nx + i) {
+                    *h = span(ez, o);
+                }
+            }
+        }
+        for k in 0..self.zl.nz {
+            let z = self.cz(k);
+            for j in 0..g.ny {
+                let o = Vec3::new(0.0, g.cy(j), z);
+                if let Some(h) = self.x.head.get_mut(k * g.ny + j) {
+                    *h = span(ex, o);
+                }
+            }
+            for i in 0..g.nx {
+                let o = Vec3::new(g.cx(i), 0.0, z);
+                if let Some(h) = self.y.head.get_mut(k * g.nx + i) {
+                    *h = span(ey, o);
+                }
+            }
+        }
     }
 
     /// The height of the X and Y rays of index `k`.
@@ -373,6 +437,15 @@ impl TriDexel {
     /// Rays in all three directions.
     pub fn rays(&self) -> usize {
         self.z.head.len() + self.x.head.len() + self.y.head.len()
+    }
+
+    /// Rays in all three directions plus their further intervals: the model's size for the
+    /// snapshot cap (M6.10).
+    pub fn intervals(&self) -> u64 {
+        [&self.z, &self.x, &self.y]
+            .iter()
+            .map(|r| r.head.len() as u64 + r.pool.iter().map(|v| v.len() as u64).sum::<u64>())
+            .sum()
     }
 
     /// The top of the material on the Z ray of cell `(i, j)`, if any.
@@ -426,7 +499,9 @@ impl TriDexel {
         seg: &PoseSegment,
         grow: f64,
     ) -> Result<FeedContact, Unsupported> {
-        require_z(seg)?;
+        if require_z(seg).is_err() {
+            return self.cut_tilted(cutter, seg, grow);
+        }
         let (a, b) = (seg.from.p, seg.to.p);
         let (r, fl, rs) = (
             cutter.radius(),
@@ -472,7 +547,17 @@ impl TriDexel {
                     continue;
                 }
                 let new = f64::from(new32);
-                let removed = old - new.max(self.bottom);
+                // A box's Z ray that is still one interval from its bottom loses `old − new`,
+                // as before (bit for bit). A cylinder's Z rays end at their chord, and a ray
+                // that a cut at another axis split (a tunnel) loses what the cut removes.
+                let whole = !self.round && self.z.single_from(k, self.bottom as f32);
+                // Never more intervals than before: cutting off the top.
+                let cut = self.z.cut(k, new32, f32::INFINITY, usize::MAX, &mut buf);
+                let removed = if whole {
+                    old - new.max(self.bottom)
+                } else {
+                    cut.unwrap_or(0.0)
+                };
                 out.contact.cells += 1;
                 out.contact.removed_volume += removed * area;
                 if removed > deepest {
@@ -482,8 +567,6 @@ impl TriDexel {
                 if new32 < a.z as f32 && out.below_start.is_none() {
                     out.below_start = Some([x, y, new]);
                 }
-                // Never more intervals than before: cutting off the top.
-                let _ = self.z.cut(k, new32, f32::INFINITY, usize::MAX, &mut buf);
                 out.changed = union_rect(out.changed, Some(CellRect::cell(i, j)));
             }
         }
@@ -523,6 +606,563 @@ impl TriDexel {
                         Ok(d) => self.side.y_mm3 += d * area,
                         Err(()) => return Err(self.too_many()),
                     }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The box of the stock whose rays [`TriDexel::cut`] may change along `seg`: the cutter's
+    /// reach, unbounded along the tool axis and clipped to the stock's box, as both cut paths
+    /// walk it (review of #609, B1). `None` when it misses the stock.
+    pub(crate) fn cut_reach(
+        &self,
+        cutter: &CutterShape,
+        seg: &PoseSegment,
+        grow: f64,
+    ) -> Option<(Vec3, Vec3)> {
+        let u = seg.from.axis.get();
+        let (lo, hi) = self.reach(&[seg.from.p, seg.to.p], u, cut_radius(cutter, grow));
+        (lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z).then_some((lo, hi))
+    }
+
+    /// The box of the stock that a cutter of radius `r` with the axis `u` can reach while its
+    /// tip moves through the points `pts`: every point within `r` across `u` of a tip, from the
+    /// tip along `+u` without end, clipped to the stock's box.
+    fn reach(&self, pts: &[Vec3], u: Vec3, r: f64) -> (Vec3, Vec3) {
+        let comp = |v: Vec3, i: usize| match i {
+            0 => v.x,
+            1 => v.y,
+            _ => v.z,
+        };
+        let mut lo = [0.0f64; 3];
+        let mut hi = [0.0f64; 3];
+        for (i, (l, h)) in lo.iter_mut().zip(hi.iter_mut()).enumerate() {
+            let ui = comp(u, i);
+            // A disc of radius r across u reaches r·√(1 − uᵢ²) along axis i.
+            let across = r * (1.0 - ui * ui).max(0.0).sqrt();
+            let tmin = pts
+                .iter()
+                .map(|&p| comp(p, i))
+                .fold(f64::INFINITY, f64::min);
+            let tmax = pts
+                .iter()
+                .map(|&p| comp(p, i))
+                .fold(f64::NEG_INFINITY, f64::max);
+            *l = if ui < 0.0 {
+                f64::NEG_INFINITY
+            } else {
+                tmin - across
+            };
+            *h = if ui > 0.0 {
+                f64::INFINITY
+            } else {
+                tmax + across
+            };
+            *l = l.max(comp(self.lo, i));
+            *h = h.min(comp(self.hi, i));
+        }
+        (
+            Vec3::new(lo[0], lo[1], lo[2]),
+            Vec3::new(hi[0], hi[1], hi[2]),
+        )
+    }
+
+    /// The rays within the box `[bl, bh]` as (family, index): the Z rays, then per layer the X
+    /// and Y rays. The iterator holds copies of the ranges, not the model, so a caller may cut
+    /// while it walks them; nothing is collected (review of #601, N5).
+    fn ray_indices(&self, bl: Vec3, bh: Vec3) -> impl Iterator<Item = (usize, usize)> + use<> {
+        let g = self.grid;
+        let ok = bl.x <= bh.x && bl.y <= bh.y && bl.z <= bh.z;
+        let (i0, i1) = if ok { g.i_range(bl.x, bh.x) } else { (0, 0) };
+        let (j0, j1) = if ok { g.j_range(bl.y, bh.y) } else { (0, 0) };
+        let (k0, k1) = if ok {
+            (
+                self.k_from(bl.z),
+                self.k_from(bh.z).saturating_add(1).min(self.zl.nz),
+            )
+        } else {
+            (0, 0)
+        };
+        let (nx, ny) = (g.nx, g.ny);
+        let z = (j0..j1).flat_map(move |j| (i0..i1).map(move |i| (0usize, j * nx + i)));
+        let xy = (k0..k1).flat_map(move |k| {
+            (j0..j1)
+                .map(move |j| (1usize, k * ny + j))
+                .chain((i0..i1).map(move |i| (2usize, k * nx + i)))
+        });
+        z.chain(xy)
+    }
+
+    /// Ray `n` of family `fam` (0: Z, 1: X, 2: Y) over the stock's extent.
+    fn ray_of(&self, fam: usize, n: usize) -> Ray {
+        let g = self.grid;
+        let (lo, hi) = (self.lo, self.hi);
+        let (nx, ny) = (g.nx.max(1), g.ny.max(1));
+        match fam {
+            0 => Ray {
+                o: Vec3::new(g.cx(n % nx), g.cy(n / nx), 0.0),
+                d: Vec3::new(0.0, 0.0, 1.0),
+                lo: lo.z,
+                hi: hi.z,
+            },
+            1 => Ray {
+                o: Vec3::new(0.0, g.cy(n % ny), self.cz(n / ny)),
+                d: Vec3::new(1.0, 0.0, 0.0),
+                lo: lo.x,
+                hi: hi.x,
+            },
+            _ => Ray {
+                o: Vec3::new(g.cx(n % nx), 0.0, self.cz(n / nx)),
+                d: Vec3::new(0.0, 1.0, 0.0),
+                lo: lo.y,
+                hi: hi.y,
+            },
+        }
+    }
+
+    /// Every ray with material at the start (M6.8): its family (0 Z, 1 X, 2 Y), the ray, the
+    /// material it held at the start of `shape` (the stock this model was built for) and the
+    /// material it holds now, both sorted along it.
+    pub(crate) fn each_material(
+        &self,
+        shape: &StockShape,
+        mut f: impl FnMut(usize, &Ray, [f32; 2], &[[f32; 2]]),
+    ) {
+        let (lo, hi) = (self.lo, self.hi);
+        let mut now: Vec<[f32; 2]> = Vec::new();
+        // No list of the rays (review of #601, N5): each is rebuilt from its index.
+        for (fam, n) in self.ray_indices(lo, hi) {
+            let ray = self.ray_of(fam, n);
+            let start = start_span(shape, lo, hi, ray.d, ray.o);
+            if start[0] > start[1] {
+                continue;
+            }
+            let rays = match fam {
+                0 => &self.z,
+                1 => &self.x,
+                _ => &self.y,
+            };
+            rays.read(n, &mut now);
+            f(fam, &ray, start, &now);
+        }
+    }
+
+    fn family(&mut self, fam: usize) -> &mut Rays {
+        match fam {
+            0 => &mut self.z,
+            1 => &mut self.x,
+            _ => &mut self.y,
+        }
+    }
+
+    /// A feed move at a fixed tool axis other than +Z (M6.7, module docs and
+    /// `crate::tilted`): every ray in the three directions loses the cutter's chord, and the
+    /// order-dependent observations are those of the +Z path measured along the tool axis `u`
+    /// instead of Z (at `u = +Z` they are the +Z path's):
+    /// - removed volume, cells and changed cells on the Z rays, as the +Z path counts them;
+    /// - deepest: the longest removed piece of a ray, times the cosine of its direction to `u`
+    ///   (at +Z a Z ray's lowering), at the piece's end lowest along `u`;
+    /// - below start: removed material lower along `u` than the tip at the move's start;
+    /// - shank: the shank (radius `shank + grow` from `tip + (flute − grow)·u`) swept the same
+    ///   way, against the material before the move; the excess is the material's height along
+    ///   `u` above the shank's lowest start.
+    fn cut_tilted(
+        &mut self,
+        cutter: &CutterShape,
+        seg: &PoseSegment,
+        grow: f64,
+    ) -> Result<FeedContact, Unsupported> {
+        if seg.from.axis != seg.to.axis {
+            return Err(Unsupported {
+                code: crate::code::UNSUPPORTED_AXIS_MODE,
+                message: "a tool axis that turns during a move (roadmap M7.6)".to_owned(),
+            });
+        }
+        let u = seg.from.axis.get();
+        let (a, b) = (seg.from.p, seg.to.p);
+        let grow = if grow.is_finite() { grow.max(0.0) } else { 0.0 };
+        let rs = cutter.shank_radius() + grow;
+        let shank = CutterShape::Flat {
+            radius: rs,
+            flute_length: f64::INFINITY,
+            shank_radius: rs,
+        };
+        let lift = u * (cutter.flute_length() - grow);
+        let (sa, sb) = (a + lift, b + lift);
+        let shank_low = sa.dot(u).min(sb.dot(u));
+        let start = a.dot(u);
+        let g = self.grid;
+        let area = g.cell * g.cell;
+        let (bl, bh) = self.reach(&[a, b], u, cut_radius(cutter, grow));
+        let mut out = FeedContact::default();
+        let mut deepest = 0.0f64;
+        let mut shank_excess = 0.0f64;
+        let mut buf: Vec<[f32; 2]> = Vec::new();
+        let max = self.max_intervals;
+        for (fam, n) in self.ray_indices(bl, bh) {
+            let ray = self.ray_of(fam, n);
+            let rays = self.family(fam);
+            rays.read(n, &mut buf);
+            if buf.is_empty() {
+                continue;
+            }
+            if let Some((l, h)) = tilted::chord(&shank, u, sa, sb, &ray, T_ACCURACY_MM) {
+                for &[m0, m1] in &buf {
+                    let Some((p, q)) = shank_overlap(m0, m1, l, h) else {
+                        continue;
+                    };
+                    // The higher end along u of the overlap.
+                    let top = ray.at(p).dot(u).max(ray.at(q).dot(u));
+                    if top - shank_low > shank_excess {
+                        shank_excess = top - shank_low;
+                        let w = if ray.at(p).dot(u) >= ray.at(q).dot(u) {
+                            p
+                        } else {
+                            q
+                        };
+                        let pt = ray.at(w);
+                        out.shank = Some([pt.x, pt.y, shank_excess]);
+                    }
+                }
+            }
+            let Some((l, h)) = tilted::chord(cutter, u, a, b, &ray, T_ACCURACY_MM) else {
+                continue;
+            };
+            let du = ray.d.dot(u).abs();
+            for &[m0, m1] in &buf {
+                let (p, q) = (f64::from(m0).max(l), f64::from(m1).min(h));
+                if p >= q {
+                    continue;
+                }
+                let low = if ray.at(p).dot(u) <= ray.at(q).dot(u) {
+                    p
+                } else {
+                    q
+                };
+                let lp = ray.at(low);
+                if (q - p) * du > deepest {
+                    deepest = (q - p) * du;
+                    out.deepest = Some([lp.x, lp.y, lp.z]);
+                }
+                if lp.dot(u) < start && out.below_start.is_none() {
+                    out.below_start = Some([lp.x, lp.y, lp.z]);
+                }
+            }
+            let rays = self.family(fam);
+            match rays.cut(n, l as f32, h as f32, max, &mut buf) {
+                Ok(d) if d > 0.0 => match fam {
+                    0 => {
+                        out.contact.cells += 1;
+                        out.contact.removed_volume += d * area;
+                        let (i, j) = (n % g.nx, n / g.nx);
+                        out.changed = union_rect(out.changed, Some(CellRect::cell(i, j)));
+                    }
+                    1 => self.side.x_mm3 += d * area,
+                    _ => self.side.y_mm3 += d * area,
+                },
+                Ok(_) => {}
+                Err(()) => return Err(self.too_many()),
+            }
+        }
+        out.contact.max_depth = deepest;
+        Ok(out)
+    }
+
+    /// The holder and shank pieces (M6.9, [`crate::holder`]) against the stock as it stands,
+    /// while the tip moves from `a` to `b` at the fixed axis `u` (a unit vector): the deepest
+    /// point of any material interval inside a swept piece by more than `noise`, as
+    /// `(depth, point, piece index)`. The pieces do not cut, so nothing changes. An interval is
+    /// skipped when its heights along `u` miss the piece's range over the move or its distance
+    /// across `u` from the tip's path exceeds the piece's larger radius; the rest are measured
+    /// exactly ([`crate::holder::Frustum::segment_depth`]).
+    pub(crate) fn probe_pieces(
+        &self,
+        pieces: &[crate::holder::Frustum],
+        u: Vec3,
+        a: Vec3,
+        b: Vec3,
+        noise: f64,
+    ) -> Option<(f64, Vec3, usize)> {
+        let flat = |p: Vec3| p - u * p.dot(u);
+        let (ta, tb) = (a.dot(u), b.dot(u));
+        let mut best: Option<(f64, Vec3, usize)> = None;
+        let mut buf: Vec<[f32; 2]> = Vec::new();
+        for (i, f) in pieces.iter().enumerate() {
+            let r = f.rmax();
+            let pts = [a + u * f.z0, b + u * f.z0, a + u * f.z1, b + u * f.z1];
+            let (bl, bh) = self.reach_bounded(&pts, u, r);
+            // No list of the rays (M6.7's review, N5): each is rebuilt from its index.
+            for (fam, n) in self.ray_indices(bl, bh) {
+                let ray = self.ray_of(fam, n);
+                let fam_rays = match fam {
+                    0 => &self.z,
+                    1 => &self.x,
+                    _ => &self.y,
+                };
+                fam_rays.read(n, &mut buf);
+                for &[m0, m1] in &buf {
+                    let (p, q) = (ray.at(f64::from(m0)), ray.at(f64::from(m1)));
+                    let (hp, hq) = (p.dot(u), q.dot(u));
+                    if hp.max(hq) - ta.min(tb) < f.z0 || hp.min(hq) - ta.max(tb) > f.z1 {
+                        continue;
+                    }
+                    if tilted::segment_distance(flat(a), flat(b), flat(p), flat(q)) > r {
+                        continue;
+                    }
+                    let (d, at) = f.segment_depth(u, a, b, p, q);
+                    if d > noise && best.is_none_or(|w| d > w.0) {
+                        best = Some((d, at, i));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// [`TriDexel::probe_pieces`] for a rapid whose tip may be anywhere in the box with the
+    /// corners `corners` (the box its machine axes span, M6.8): each piece taken as the cylinder
+    /// of its larger radius, from its bottom over the box's lowest point along `u` to its top
+    /// over the highest, around the box's outline across `u`. That holds the piece at every tip
+    /// in the box, so it can only over-report, by at most the piece's taper. The depth of a point
+    /// is its distance to the nearest face of that solid: concave along a material interval.
+    pub(crate) fn probe_pieces_box(
+        &self,
+        pieces: &[crate::holder::Frustum],
+        u: Vec3,
+        corners: &[Vec3],
+        noise: f64,
+    ) -> Option<(f64, Vec3, usize)> {
+        let flat = |p: Vec3| p - u * p.dot(u);
+        let fc: Vec<Vec3> = corners.iter().map(|&p| flat(p)).collect();
+        let inside = hull_contains(&fc, u);
+        let across = |q: Vec3| -> f64 {
+            let fq = flat(q);
+            if inside(fq) {
+                return 0.0;
+            }
+            let mut d = f64::INFINITY;
+            for (i, &p) in fc.iter().enumerate() {
+                for &s in fc.iter().skip(i + 1) {
+                    d = d.min(tilted::segment_distance(p, s, fq, fq));
+                }
+            }
+            d
+        };
+        let lo = corners
+            .iter()
+            .map(|p| p.dot(u))
+            .fold(f64::INFINITY, f64::min);
+        let hi = corners
+            .iter()
+            .map(|p| p.dot(u))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let mut best: Option<(f64, Vec3, usize)> = None;
+        let mut buf: Vec<[f32; 2]> = Vec::new();
+        for (i, f) in pieces.iter().enumerate() {
+            let r = f.rmax();
+            let (h0, h1) = (lo + f.z0, hi + f.z1);
+            let pts: Vec<Vec3> = corners
+                .iter()
+                .flat_map(|&c| [c + u * f.z0, c + u * f.z1])
+                .collect();
+            let (bl, bh) = self.reach_bounded(&pts, u, r);
+            // No list of the rays (M6.7's review, N5): each is rebuilt from its index.
+            for (fam, n) in self.ray_indices(bl, bh) {
+                let ray = self.ray_of(fam, n);
+                let fam_rays = match fam {
+                    0 => &self.z,
+                    1 => &self.x,
+                    _ => &self.y,
+                };
+                fam_rays.read(n, &mut buf);
+                for &[m0, m1] in &buf {
+                    let (p, q) = (ray.at(f64::from(m0)), ray.at(f64::from(m1)));
+                    let depth = |s: f64| {
+                        let x = p + (q - p) * s;
+                        let h = x.dot(u);
+                        (h - h0).min(h1 - h).min(r - across(x))
+                    };
+                    let (s, d) = crate::holder::max_concave(&depth, (q - p).length());
+                    if d > noise && best.is_none_or(|w| d > w.0) {
+                        best = Some((d, p + (q - p) * s, i));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// [`TriDexel::reach`] for a bounded solid: every point within `r` across `u` of the points
+    /// `pts`, clipped to the stock's box.
+    fn reach_bounded(&self, pts: &[Vec3], u: Vec3, r: f64) -> (Vec3, Vec3) {
+        let mut lo = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut hi = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let across = |ui: f64| r * (1.0 - ui * ui).max(0.0).sqrt();
+        let e = Vec3::new(across(u.x), across(u.y), across(u.z));
+        for &p in pts {
+            lo = Vec3::new(
+                lo.x.min(p.x - e.x),
+                lo.y.min(p.y - e.y),
+                lo.z.min(p.z - e.z),
+            );
+            hi = Vec3::new(
+                hi.x.max(p.x + e.x),
+                hi.y.max(p.y + e.y),
+                hi.z.max(p.z + e.z),
+            );
+        }
+        (
+            Vec3::new(
+                lo.x.max(self.lo.x),
+                lo.y.max(self.lo.y),
+                lo.z.max(self.lo.z),
+            ),
+            Vec3::new(
+                hi.x.min(self.hi.x),
+                hi.y.min(self.hi.y),
+                hi.z.min(self.hi.z),
+            ),
+        )
+    }
+
+    /// Rapid contact at any fixed tool axis (M6.7): the controller moves its linear axes
+    /// independently, so the tip may be anywhere in the box the move spans in machine
+    /// coordinates, whose axes in the workpiece frame are `frame` (unit vectors; at a fixed
+    /// rotary angle a turned box). As the +Z path, conservatively: the tool's cylinder of
+    /// `radius` (and the shank's of `shank_radius` from `flute_length` up) over that box's
+    /// outline across `u`, from the box's lowest point along `u` up. Stock reaching more than
+    /// `noise` into it is contact; the penetration is its height along `u` above the tool's
+    /// bottom there (the shank's above the flutes).
+    pub fn rapid_contact_frame(
+        &self,
+        cutter: &CutterShape,
+        seg: &PoseSegment,
+        frame: [Vec3; 3],
+        noise: f64,
+    ) -> Result<RapidContact, Unsupported> {
+        if seg.from.axis != seg.to.axis {
+            return Err(Unsupported {
+                code: crate::code::UNSUPPORTED_AXIS_MODE,
+                message: "a tool axis that turns during a rapid (roadmap M7.6)".to_owned(),
+            });
+        }
+        // The machine's axes in the workpiece frame, from the forward kinematics: finite and
+        // orthonormal within its rounding (review of #601, N4). Any other frame would turn the
+        // box into one that misses the stock: an error, never a silent pass.
+        let ortho = (0..3).all(|i| {
+            (0..3).all(|j| {
+                let (Some(fi), Some(fj)) = (frame.get(i), frame.get(j)) else {
+                    return false;
+                };
+                let want = if i == j { 1.0 } else { 0.0 };
+                fi.is_finite() && (fi.dot(*fj) - want).abs() <= FRAME_ROUNDING
+            })
+        });
+        if !ortho {
+            return Err(Unsupported {
+                code: crate::code::INVALID_INPUT,
+                message: "the machine's axes at a rapid are not a finite orthonormal frame"
+                    .to_owned(),
+            });
+        }
+        let u = seg.from.axis.get();
+        let (a, b) = (seg.from.p, seg.to.p);
+        let c = [
+            (b - a).dot(frame[0]),
+            (b - a).dot(frame[1]),
+            (b - a).dot(frame[2]),
+        ];
+        let corners: Vec<Vec3> = (0..8)
+            .map(|m| {
+                let pick = |bit: usize, k: usize| {
+                    if m & bit == 0 {
+                        0.0
+                    } else {
+                        c.get(k).copied().unwrap_or(0.0)
+                    }
+                };
+                a + frame[0] * pick(1, 0) + frame[1] * pick(2, 1) + frame[2] * pick(4, 2)
+            })
+            .collect();
+        let zl = corners
+            .iter()
+            .map(|p| p.dot(u))
+            .fold(f64::INFINITY, f64::min);
+        let (r, fl, rs) = (
+            cutter.radius(),
+            cutter.flute_length(),
+            cutter.shank_radius(),
+        );
+        // The box's outline across u, as segments: every pair of corners (the outline's edges
+        // are among them, and the distance to the outline is the least over them, or 0 inside).
+        let flat = |p: Vec3| p - u * p.dot(u);
+        let fc: Vec<Vec3> = corners.iter().map(|&p| flat(p)).collect();
+        let inside = hull_contains(&fc, u);
+        let dist = |q: Vec3| -> f64 {
+            let fq = flat(q);
+            if inside(fq) {
+                return 0.0;
+            }
+            let mut d = f64::INFINITY;
+            for (i, &p) in fc.iter().enumerate() {
+                for &s in fc.iter().skip(i + 1) {
+                    d = d.min(tilted::segment_distance(p, s, fq, fq));
+                }
+            }
+            d
+        };
+        let mut out = RapidContact::default();
+        let mut worst = 0.0f64;
+        let mut buf: Vec<[f32; 2]> = Vec::new();
+        let (bl, bh) = self.reach(&corners, u, r.max(rs));
+        for (fam, n) in self.ray_indices(bl, bh) {
+            let ray = self.ray_of(fam, n);
+            let fam_rays = match fam {
+                0 => &self.z,
+                1 => &self.x,
+                _ => &self.y,
+            };
+            fam_rays.read(n, &mut buf);
+            let mut pen_ray = f64::NEG_INFINITY;
+            let mut at = None;
+            for &[m0, m1] in &buf {
+                let (p, q) = (f64::from(m0), f64::from(m1));
+                // Along the material: the distance across u is convex, the height affine.
+                for (reach, floor) in [(r, zl), (rs, zl + fl)] {
+                    let dfun = |s: f64| dist(ray.at(s)) - reach;
+                    let sm = tilted::golden(p, q, 1.0, T_ACCURACY_MM, &dfun);
+                    let best = [p, q, sm]
+                        .into_iter()
+                        .min_by(|x, y| dfun(*x).total_cmp(&dfun(*y)))
+                        .unwrap_or(sm);
+                    if dfun(best) > 0.0 {
+                        continue;
+                    }
+                    let l = if dfun(p) <= 0.0 {
+                        p
+                    } else {
+                        tilted::bisect(p, best, 1.0, T_ACCURACY_MM, &|s| dfun(s) <= 0.0)
+                    };
+                    let h = if dfun(q) <= 0.0 {
+                        q
+                    } else {
+                        tilted::bisect(q, best, 1.0, T_ACCURACY_MM, &|s| dfun(s) <= 0.0)
+                    };
+                    for s in [l, h] {
+                        let pen = ray.at(s).dot(u) - floor;
+                        if pen > noise && pen > pen_ray {
+                            pen_ray = pen;
+                            at = Some(ray.at(s));
+                        }
+                    }
+                }
+            }
+            if let Some(p) = at {
+                out.cells += 1;
+                if pen_ray > worst {
+                    worst = pen_ray;
+                    out.worst = Some([p.x, p.y, pen_ray]);
                 }
             }
         }
@@ -589,6 +1229,105 @@ impl TriDexel {
     /// The stock's top `z` (the box's).
     pub fn stock_top(&self) -> f64 {
         self.top
+    }
+}
+
+/// The material a ray `o + s·d` (`d` a lattice direction) holds at the start: the stock box
+/// `[min, max]`'s extent along it, or its chord through the cylinder.
+fn start_span(shape: &StockShape, min: Vec3, max: Vec3, d: Vec3, o: Vec3) -> [f32; 2] {
+    match *shape {
+        StockShape::Box { .. } => {
+            let inside = |v: f64, a: f64, b: f64| (a..=b).contains(&v);
+            if d.z != 0.0 {
+                if inside(o.x, min.x, max.x) && inside(o.y, min.y, max.y) {
+                    return [min.z as f32, max.z as f32];
+                }
+            } else if d.x != 0.0 {
+                if inside(o.y, min.y, max.y) && inside(o.z, min.z, max.z) {
+                    return [min.x as f32, max.x as f32];
+                }
+            } else if inside(o.x, min.x, max.x) && inside(o.z, min.z, max.z) {
+                return [min.y as f32, max.y as f32];
+            }
+            EMPTY
+        }
+        StockShape::Cylinder {
+            base,
+            axis,
+            radius,
+            length,
+        } => tilted::line_cylinder(o, d, base, axis.get(), radius, length)
+            .map_or(EMPTY, |(a, b)| [a as f32, b as f32]),
+    }
+}
+
+/// The bounding box of the stock: the heightmap's checks for a box; for a cylinder (M6.7) a
+/// finite base and axis, a radius and length above 0, and the box of its two end discs.
+fn stock_box(shape: &StockShape) -> Result<(Vec3, Vec3), Unsupported> {
+    match *shape {
+        StockShape::Box { .. } => rows(shape),
+        StockShape::Cylinder {
+            base,
+            axis,
+            radius,
+            length,
+        } => {
+            if !(base.is_finite()
+                && radius.is_finite()
+                && radius > 0.0
+                && length.is_finite()
+                && length > 0.0)
+            {
+                return Err(Unsupported {
+                    code: crate::code::INVALID_INPUT,
+                    message: format!(
+                        "cylinder stock needs a finite base, radius and length above 0, not radius {radius}, length {length}"
+                    ),
+                });
+            }
+            let a = axis.get();
+            let end = base + a * length;
+            // A disc of radius r across the axis a reaches r·√(1 − aᵢ²) along axis i.
+            let ext = |c: f64| radius * (1.0 - c * c).max(0.0).sqrt();
+            let e = Vec3::new(ext(a.x), ext(a.y), ext(a.z));
+            Ok((base.min(end) - e, base.max(end) + e))
+        }
+    }
+}
+
+/// Whether a point across `u` lies in the convex hull of `pts` (all across `u`): on the inner
+/// side of every edge of the hull, tested as the points' extreme sides.
+fn hull_contains(pts: &[Vec3], u: Vec3) -> impl Fn(Vec3) -> bool + '_ {
+    // A hull without area across u (a rapid along u, or none) holds no point: the distance to
+    // its edges decides alone.
+    let has_area = pts.iter().enumerate().any(|(i, &p)| {
+        pts.iter().skip(i + 1).any(|&s| {
+            let nrm = u.cross(s - p);
+            pts.iter().any(|&x| (x - p).dot(nrm).abs() > 1e-9)
+        })
+    });
+    move |q: Vec3| {
+        if !has_area {
+            return false;
+        }
+        // q is inside the hull iff no plane through q along u has all the points strictly on
+        // one side; tested against every edge direction of the point set.
+        for (i, &p) in pts.iter().enumerate() {
+            for &s in pts.iter().skip(i + 1) {
+                let e = s - p;
+                let nrm = u.cross(e);
+                if nrm.length() == 0.0 {
+                    continue;
+                }
+                let side = |x: Vec3| (x - p).dot(nrm);
+                let all_pos = pts.iter().all(|&x| side(x) >= -1e-12);
+                let all_neg = pts.iter().all(|&x| side(x) <= 1e-12);
+                if (all_pos && side(q) < -1e-12) || (all_neg && side(q) > 1e-12) {
+                    return false;
+                }
+            }
+        }
+        true
     }
 }
 
@@ -801,4 +1540,54 @@ fn bisect(out: f64, inn: f64, len: f64, inside: &dyn Fn(f64) -> bool) -> f64 {
     }
     // The outer end, so the chord is never short by the bracket.
     o
+}
+
+/// The radius across the tool axis within which a cut may change a ray: the cutter's, or the
+/// shank's grown by `grow` where that is wider (the shank is measured, not cut, but the
+/// Z rays are walked to its reach). `grow` cleaned as [`TriDexel::cut`] cleans it.
+fn cut_radius(cutter: &CutterShape, grow: f64) -> f64 {
+    let grow = if grow.is_finite() { grow.max(0.0) } else { 0.0 };
+    cutter.radius().max(cutter.shank_radius() + grow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The touch rule's limit (review of #601, R1): an overlap of the shank's chord with
+    /// material just past `touch` (by 1e-6 mm) is contact; one just inside it is a touch. With
+    /// ends up to 12 mm the limit is 12 · 2⁻²³ + 2e-6 ≈ 3.4e-6 mm.
+    #[test]
+    fn an_overlap_just_past_the_touch_limit_is_contact() {
+        let (m0, m1) = (-10.0f32, 10.0f32);
+        let lim = touch(m0, m1, 9.0, 12.0);
+        assert!(lim > 3.0e-6 && lim < 3.5e-6, "{lim}");
+        let l = 10.0 - lim - 1e-6;
+        let (p, q) = shank_overlap(m0, m1, l, 12.0).expect("contact past the limit");
+        assert!((q - p - (lim + 1e-6)).abs() < 1e-9, "{p} {q}");
+        // Just inside the limit (at it exactly, the subtraction's rounding decides).
+        assert_eq!(shank_overlap(m0, m1, 10.0 - (lim - 1e-7), 12.0), None);
+        assert_eq!(shank_overlap(m0, m1, 10.0 - 0.5 * lim, 12.0), None);
+        assert_eq!(shank_overlap(m0, m1, 10.0, 12.0), None);
+    }
+
+    /// `hull_contains` (review of #601, N6): a square across +Z holds its centre and a point
+    /// near an edge inside, not points outside or beyond a corner; a hull without area across
+    /// u (collinear points, a single point) holds nothing.
+    #[test]
+    fn a_hull_holds_the_points_inside_it() {
+        let v = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+        let u = Vec3::new(0.0, 0.0, 1.0);
+        let square = [v(0.0, 0.0), v(4.0, 0.0), v(4.0, 4.0), v(0.0, 4.0)];
+        let inside = hull_contains(&square, u);
+        assert!(inside(v(2.0, 2.0)));
+        assert!(inside(v(3.9, 0.1)));
+        assert!(!inside(v(5.0, 2.0)));
+        assert!(!inside(v(-0.1, 2.0)));
+        assert!(!inside(v(4.5, 4.5)));
+        let line = [v(0.0, 0.0), v(2.0, 2.0), v(4.0, 4.0)];
+        assert!(!hull_contains(&line, u)(v(2.0, 2.0)));
+        let one = [v(1.0, 1.0)];
+        assert!(!hull_contains(&one, u)(v(1.0, 1.0)));
+    }
 }

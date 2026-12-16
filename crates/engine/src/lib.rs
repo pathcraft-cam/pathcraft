@@ -22,6 +22,8 @@ pub mod cycle_time;
 pub mod edit;
 pub mod explain;
 pub mod faces;
+pub mod keep_down;
+mod keep_outs;
 mod laser;
 pub mod libraries;
 mod load;
@@ -36,6 +38,7 @@ pub mod preview;
 pub mod reuse;
 pub mod sha256;
 pub mod sim;
+pub mod sim_region;
 mod text;
 pub mod transform;
 mod verified;
@@ -597,7 +600,11 @@ mod chamfer_tests;
 #[cfg(test)]
 mod cleared_tests;
 #[cfg(test)]
+mod minimum_tests;
+#[cfg(test)]
 mod rest_tests;
+#[cfg(test)]
+mod sim_region_tests;
 #[cfg(test)]
 mod thread_tests;
 

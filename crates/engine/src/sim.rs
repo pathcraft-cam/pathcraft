@@ -116,6 +116,25 @@ pub struct Timeline {
     pub waits: Vec<(usize, f64)>,
     /// With [`timed_timeline`]: where the times come from.
     pub timing: Option<Timing>,
+    /// The chord tolerance the arcs were cut at, mm: a chord lies within it of its arc.
+    pub tol: f64,
+    /// Every arc, in program order, as playback sizes the oracle's region by it
+    /// ([`crate::play`]).
+    pub arcs: Vec<TimelineArc>,
+}
+
+/// An arc of the [`Timeline`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TimelineArc {
+    /// The segments once the arc has run.
+    pub end: usize,
+    /// The chords the oracle's simulation cuts it into (at `arc_chord_cell_fraction` of the
+    /// input's cell); 0 for an arc the oracle refuses.
+    pub chords: usize,
+    /// For a G17 arc: the centre `x`, `y` and the largest radius of its circle, which the
+    /// oracle's thread region takes whole for a thread mill's arc (`MillPath::Helix`); `None`
+    /// in another plane.
+    pub circle: Option<[f64; 3]>,
 }
 
 /// Where playback's times come from.
@@ -195,6 +214,8 @@ struct Builder<'a> {
     max: usize,
     t: Timeline,
     clock: Option<Clock>,
+    /// The oracle's chord tolerance for arcs, mm ([`TimelineArc::chords`]).
+    fine_eps: f64,
 }
 
 impl Builder<'_> {
@@ -277,6 +298,7 @@ impl Builder<'_> {
                 if k > self.max.saturating_sub(self.t.classes.len()) {
                     return Err(too_many(self.max));
                 }
+                let fine = path.chord_count(self.fine_eps).unwrap_or(0);
                 self.start_at(self.pose(from, file, line)?)?;
                 for theta in path.chord_angles(k).into_iter().skip(1) {
                     let j = gcode::Joints {
@@ -286,6 +308,14 @@ impl Builder<'_> {
                     let p = self.pose(&j, file, line)?;
                     self.push(p, seg::FEED | ARC_FLAG)?;
                 }
+                let circle = path
+                    .z_helix()
+                    .map(|(h, drift)| [h.cx, h.cy, h.e + 0.5 * drift]);
+                self.t.arcs.push(TimelineArc {
+                    end: self.t.classes.len(),
+                    chords: fine,
+                    circle,
+                });
             }
             EventKind::ToolChange { t } => {
                 let at = self.t.steps.len();
@@ -457,8 +487,13 @@ fn build(
     let mut b = Builder {
         input,
         max: max_segments,
-        t: Timeline::default(),
+        t: Timeline {
+            tol,
+            ..Timeline::default()
+        },
         clock: None,
+        fine_eps: pathcraft_oracle::Tolerances::owner().map_or(0.05, |t| t.arc_chord_cell_fraction)
+            * input.resolution.cell,
     };
     let mut programs = Vec::with_capacity(sim.files.len());
     for file in sim.files.iter() {
@@ -615,6 +650,49 @@ pub fn stocks_after(
             } else {
                 slot.clone()
             }
+        })
+        .collect())
+}
+
+/// The thread region's stock (M5.48, D92) after the first `k` steps, for each `k` of `at`, as
+/// [`stocks_after`] gives the heightmap: the oracle's `region_snapshots` at the same points,
+/// in one pass; after the last step, at the last step's line (the lines after it move
+/// nothing). `Ok(None)` where the run has no region. Where none can have one
+/// ([`crate::sim_region::may_have_region`]) no pass is made. A failure of the region alone
+/// (the oracle's snapshot budget, a cap) is each entry's `Err` with the reason: the stocks
+/// still come. Only a cancel fails the call.
+pub fn regions_after(
+    sim: &Simulation,
+    steps: &[Step],
+    at: &[usize],
+    cancel: &Cancel,
+) -> Result<Vec<Result<Option<pathcraft_oracle::RegionStock>, String>>, CommandError> {
+    if !crate::sim_region::may_have_region(&sim.input) || steps.is_empty() {
+        return Ok(vec![Ok(None); at.len()]);
+    }
+    let point = |k: usize| snapshot_at(steps, k.min(steps.len()));
+    let mut points: Vec<SnapshotAt> = at.iter().map(|&k| point(k)).collect();
+    points.sort_unstable();
+    points.dedup();
+    let regions = match pathcraft_oracle::region_snapshots(&sim.files, &sim.input, &points, cancel)
+    {
+        Ok(r) => r,
+        Err(e) if e.code == code::CANCELLED => return Err(crate::cancelled()),
+        Err(e) => {
+            let why = format!(
+                "the oracle's thread-region snapshots: {} ({})",
+                e.message, e.code
+            );
+            return Ok(vec![Err(why); at.len()]);
+        }
+    };
+    Ok(at
+        .iter()
+        .map(|&k| {
+            Ok(points
+                .binary_search(&point(k))
+                .ok()
+                .and_then(|i| regions.get(i).cloned().flatten()))
         })
         .collect())
 }

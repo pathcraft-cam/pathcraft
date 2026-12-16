@@ -603,6 +603,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Nothing to do. To see it per operation, verify the program the job writes now.",
     ),
     e(
+        "region_unsupported",
+        "Thread region not drawn",
+        "The oracle judged a thread mill's moves on the thread region's finer stock, but could \
+         not give that stock for the picture (it would need more memory than its limit, or a cap \
+         stopped it), so the region is drawn from the coarser stock around it and the thread does \
+         not show.",
+        "Nothing is wrong with the program; simulate fewer threads at once to see them.",
+    ),
+    e(
         "playback_by_feed",
         "Playback timed by feed",
         "The program has no cycle-time estimate (feed per revolution, rotary motion or a reference \
@@ -952,6 +961,24 @@ pub const EXPLANATIONS: &[Explanation] = &[
          waterline cuts that lie close together.",
     ),
     e(
+        "keep_down_material",
+        "Keep-down rapids over the stock box",
+        "The setup uses minimum retracts, but its material could not be modelled (the message \
+         says why: usually a stock too large for the grid even at its coarsest cells), so every \
+         low rapid keeps its clearance from the top of the stock instead of from the material \
+         that is left.",
+        "Nothing to do: these rapids are safe, only higher than they could be. Where the grid is \
+         too large, a smaller stock or larger tools make it fit.",
+    ),
+    e(
+        "minimum_retracts",
+        "Minimum retracts",
+        "With minimum retracts, the tool lifts between cuts only as high as the material and \
+         fixtures in between need plus the keep-down clearance; the note counts these low lifts \
+         and any full retracts to the safe height.",
+        "Nothing to do: the oracle checks every low rapid against the material it passes.",
+    ),
+    e(
         "keep_down_withheld",
         "No keep-down link offered",
         "Raster finishing or waterline offers no link between some pairs of cuts: they lie \
@@ -1145,6 +1172,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Shank in the material",
         "The tool cuts deeper than its flute length, so its shank would rub the material.",
         "Use a tool with longer flutes, or reduce the depth.",
+    ),
+    e(
+        "holder_contact",
+        "Tool holder hits the work",
+        "The tool holder, or the stack above it, touches the stock or the part: the tool sticks \
+         out too little for this cut.",
+        "Use a tool with more stickout or a slimmer holder, or cut this region from another \
+         index.",
     ),
     e(
         "fixture_contact",

@@ -180,6 +180,9 @@ impl crate::files::FileManager for FakeFolders {
     }
 }
 
+/// The folder [`MemSettings`] says it keeps its files in.
+pub const MEM_SETTINGS_FOLDER: &str = "/home/u/.config/pathcraft";
+
 /// A settings store in memory for tests (M2b.5); a file "exists" when `files` has it, so the
 /// recent files see what the engine's host sees. `fail` makes every store fail.
 #[derive(Debug, Default, Clone)]
@@ -223,6 +226,26 @@ impl crate::files::Settings for MemSettings {
 
     fn exists(&self, path: &str) -> bool {
         self.files.0.borrow().contains_key(path)
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        if let Some(e) = self.fail.borrow().clone() {
+            return Err(e);
+        }
+        let mut store = self.store.borrow_mut();
+        if store.contains_key(to) {
+            return Err(format!("{to}: there is a file of that name already"));
+        }
+        let bytes = store
+            .remove(from)
+            .ok_or_else(|| format!("{from}: the file is not there"))?;
+        store.insert(to.to_owned(), bytes);
+        Ok(())
+    }
+
+    /// The store's folder in tests.
+    fn folder(&self) -> Option<String> {
+        Some(MEM_SETTINGS_FOLDER.to_owned())
     }
 
     /// A folder is there once a file is stored in it, or it is among `folders`.

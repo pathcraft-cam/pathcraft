@@ -224,10 +224,12 @@ fn grbl_laser_goldens_match() {
             start: at(0.0, 0.0, SAFE_Z),
             safe_z: SAFE_Z,
             machine: &m,
+            workholding: &pathcraft_job::Workholding::Table,
             dialect: &d,
             wcs: WcsRegister::G54,
             job_name: name,
             tool_names: &BTreeMap::new(),
+            keep_down: false,
         })
         .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(files.len(), 1, "{name}");

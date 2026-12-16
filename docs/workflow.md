@@ -1,6 +1,6 @@
 # Workflow procedures
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 The procedures that [AGENTS.md](../AGENTS.md) names but does not spell out. AGENTS.md holds the
 rules; this file says how to carry out the ones that need steps.
@@ -90,7 +90,8 @@ git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
 ## Fuzzing
 
 `fuzz/` holds the `cargo fuzz` (libFuzzer) targets for everything that reads untrusted bytes
-(golden rule 3): the G-code reader, the STL, DXF, SVG, 3MF and STEP imports, and the job, machine
+(golden rule 3): the G-code reader, the STL, DXF, SVG, 3MF and STEP imports, the
+single-line font readers (SVG fonts and Hershey fonts, with the text layout), and the job, machine
 and tool library loaders. Each target calls the entry point the engine calls, with the default
 limits. The crate is not a workspace member: it needs a nightly toolchain and compiles libFuzzer
 (C++), so no build, test or release touches it and `cargo xtask ci` does not run it.
@@ -100,7 +101,7 @@ rustup toolchain install nightly --profile minimal
 cargo +nightly install cargo-fuzz --locked
 cargo xtask fuzz                      # every target, 15 minutes each, one per core
 cargo xtask fuzz --minutes 5 step     # one target
-cargo xtask fuzz --hours 24 --jobs 9  # the release run (M5 exit criterion): 24 h on every target
+cargo xtask fuzz --hours 24 --jobs 10 # the release run (M5 exit criterion): 24 h on every target
 ```
 
 - **Seeds** are checked in under `fuzz/seeds/<target>/`: copies of corpus parts, corpus jobs,

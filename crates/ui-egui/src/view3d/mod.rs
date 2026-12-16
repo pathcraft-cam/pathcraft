@@ -39,6 +39,7 @@ pub mod region;
 pub mod scene;
 pub mod shown;
 pub mod timeline;
+pub mod tridexel;
 pub mod view_cube;
 
 use filter::PickKind;

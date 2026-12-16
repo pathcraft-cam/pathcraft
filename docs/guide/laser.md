@@ -1,6 +1,6 @@
 # Laser engraving and cutting
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 A laser module on a router burns a drawing into a sheet: its curves as lines, its closed regions
 filled, or its outline cut through in several passes. The part is a **DXF or SVG drawing**, as

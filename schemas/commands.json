@@ -4426,7 +4426,7 @@
   },
   {
     "docs": {
-      "body": "Call it to start a job from nothing; to start from an existing job or a built-in example, use `job.open`. The job has no tools, parts or setups yet; add them with `job.edit` and `op.add`. Returns the job as `job.get` does. It replaces the open job and its history.\n\nErrors: `invalid_job` when `machine` is not an id of the machine library (`machine.list` lists them); `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them.",
+      "body": "Call it to start a job from nothing; to start from an existing job or a built-in example, use `job.open`. The job has no tools, parts or setups yet; add them with `job.edit` and `op.add`. Returns the job as `job.get` does. It replaces the open job and its history.\n\n`libraries` names the tool libraries the job uses (D119; `tools.list` lists them): the job's `libraries`, names only, so the job still has no tools.\n\nA front end that hands its libraries to the engine (the CLI and the MCP server) has each name checked against them; the desktop app's engine has no list to check against, so the app says at start when a default library of its preferences is gone, and never sends it.\n\nErrors: `invalid_job` when `machine` is not an id of the machine library (`machine.list` lists them); `invalid_value` when a library name is empty, too long or listed twice, there are too many, or a name is not one of the libraries loaded here; `unsaved_changes` when the open job has unsaved edits: save them with `job.save`, or pass `discard: true` to drop them.",
       "examples": [
         {
           "expect": {
@@ -4437,6 +4437,32 @@
             "name": "bracket"
           },
           "title": "A new job"
+        },
+        {
+          "expect": {
+            "ok": null
+          },
+          "params": {
+            "libraries": [
+              "Shop",
+              "Router bits"
+            ],
+            "machine": "generic-grbl-300x300"
+          },
+          "title": "A new job that uses two tool libraries"
+        },
+        {
+          "expect": {
+            "error": "invalid_value"
+          },
+          "params": {
+            "libraries": [
+              "Shop",
+              "Shop"
+            ],
+            "machine": "generic-grbl-300x300"
+          },
+          "title": "A library name listed twice"
         },
         {
           "expect": {
@@ -4756,6 +4782,14 @@
           "default": false,
           "description": "True: replace an open job even if it has unsaved edits. Default: false.",
           "type": "boolean"
+        },
+        "libraries": {
+          "default": [],
+          "description": "The tool libraries the job uses (D119), in the user's order: names, no tools (a tool\ncomes into the job as its own copy). Each must be a library the front end loaded, when\nit loaded any. Default: none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "machine": {
           "description": "A machine id from the machine library.",
@@ -17285,6 +17319,17 @@
               "$ref": "#/$defs/SimRect",
               "description": "The cells that changed from the stock after `from` steps (every cell outside it is\nunchanged; cells inside may be too); 0 × 0 when none did."
             },
+            "region": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SimRegion"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The thread region's stock at `at` (D92), as `sim.stock` gives it. With `full` it is the\nregion, and absent when there is none. Otherwise it comes only when a column of the\nregion changed from the stock after `from`; absent, the caller's region still holds."
+            },
             "setup": {
               "type": "string"
             },
@@ -17396,6 +17441,49 @@
             "j",
             "nx",
             "ny"
+          ],
+          "type": "object"
+        },
+        "SimRegion": {
+          "description": "The thread region's stock (D92, M5.48): its tri-dexel columns, each the material along Z\nover one cell of the region's lattice, in the workpiece frame. Outside the region the stock\nis the grid's; over the region's cells it is these columns. Draw them as the boundary of\ntheir boxes (each interval of a column a box over its cell): `engine::sim_region`'s\n`RegionColumns::from_flat` and `mesh` build that mesh, which a vertical line through a cell\nmeets exactly at the column's interval ends.",
+          "properties": {
+            "cell_mm": {
+              "description": "The region's cell, mm: column `(i, j)` stands over `[i·cell_mm, (i+1)·cell_mm] ×\n[j·cell_mm, (j+1)·cell_mm]` of the workpiece frame.",
+              "format": "double",
+              "type": "number"
+            },
+            "columns": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "columns_i32": {
+              "description": "Base64 of little-endian `i32`, three per column, rows (`j` rising) then `i` rising:\n`i`, `j` and the column's number of intervals.",
+              "type": "string"
+            },
+            "intervals": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "intervals_f32": {
+              "description": "Base64 of little-endian `f32`, two per interval in the columns' order: its bottom and\ntop, mm, rising within a column.",
+              "type": "string"
+            },
+            "unsupported": {
+              "description": "Why the oracle could not follow the region, or could not give it (its snapshot\nbudget, a cap). It then has no columns: `cell_mm` 0, `columns` and `intervals` 0, and\nboth data strings empty; the stock is the grid's there.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cell_mm",
+            "columns",
+            "intervals",
+            "columns_i32",
+            "intervals_f32"
           ],
           "type": "object"
         }
@@ -18796,6 +18884,17 @@
               "minItems": 2,
               "type": "array"
             },
+            "region": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SimRegion"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The thread region's stock (D92), where the oracle judged a thread mill's moves on its\ntri-dexel columns: draw it instead of the grid over its cells. Absent without one."
+            },
             "stride": {
               "description": "Oracle cells per reported cell along each side.",
               "format": "uint32",
@@ -18887,6 +18986,49 @@
             "seconds_f32",
             "waits",
             "timing"
+          ],
+          "type": "object"
+        },
+        "SimRegion": {
+          "description": "The thread region's stock (D92, M5.48): its tri-dexel columns, each the material along Z\nover one cell of the region's lattice, in the workpiece frame. Outside the region the stock\nis the grid's; over the region's cells it is these columns. Draw them as the boundary of\ntheir boxes (each interval of a column a box over its cell): `engine::sim_region`'s\n`RegionColumns::from_flat` and `mesh` build that mesh, which a vertical line through a cell\nmeets exactly at the column's interval ends.",
+          "properties": {
+            "cell_mm": {
+              "description": "The region's cell, mm: column `(i, j)` stands over `[i·cell_mm, (i+1)·cell_mm] ×\n[j·cell_mm, (j+1)·cell_mm]` of the workpiece frame.",
+              "format": "double",
+              "type": "number"
+            },
+            "columns": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "columns_i32": {
+              "description": "Base64 of little-endian `i32`, three per column, rows (`j` rising) then `i` rising:\n`i`, `j` and the column's number of intervals.",
+              "type": "string"
+            },
+            "intervals": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "intervals_f32": {
+              "description": "Base64 of little-endian `f32`, two per interval in the columns' order: its bottom and\ntop, mm, rising within a column.",
+              "type": "string"
+            },
+            "unsupported": {
+              "description": "Why the oracle could not follow the region, or could not give it (its snapshot\nbudget, a cap). It then has no columns: `cell_mm` 0, `columns` and `intervals` 0, and\nboth data strings empty; the stock is the grid's there.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cell_mm",
+            "columns",
+            "intervals",
+            "columns_i32",
+            "intervals_f32"
           ],
           "type": "object"
         },
