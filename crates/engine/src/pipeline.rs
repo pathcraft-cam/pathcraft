@@ -501,7 +501,7 @@ pub(crate) fn generate(
                         .at(loaded.locate(&format!("{}/geometry/part", c.op_pointer)))
                     })?;
                     if let PartGeom::Solid(m) = p
-                        && op.kind.needs_solid()
+                        && (op.kind.needs_solid() || c.faces.is_some())
                     {
                         let at_frame = format!("{id}{frame}");
                         let solid = match solids.get(&at_frame) {

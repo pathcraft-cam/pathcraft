@@ -460,8 +460,10 @@ before any face is looked up. Reading the same file again gives the same faces, 
 part's transform. The check is on the file, not on a face's shape: a changed file invalidates
 every face selection on it, and a change of the tessellation invalidates none.
 
-Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline);
-every other operation returns `unsupported` at `geometry/select`, naming itself. Before
+Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline,
+and on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j; a strategy that does not cut
+faces, `strategy::cuts_faces`, refuses them with `unsupported` at `geometry/select`, naming
+itself); every other operation returns `unsupported` at `geometry/select`, naming itself. Before
 planning, the engine checks every index against the part's faces (`engine::faces`): a face the
 part does not have, or any face of a part without faces, is `invalid_job` at the index. A
 selection over a part with several instances in the setup is `unsupported`, as every index
