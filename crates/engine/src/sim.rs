@@ -118,11 +118,23 @@ pub struct Timeline {
     pub timing: Option<Timing>,
     /// The chord tolerance the arcs were cut at, mm: a chord lies within it of its arc.
     pub tol: f64,
-    /// `(segments, chords)` per arc, in program order: the arc ends after that many segments,
-    /// and the oracle's simulation cuts it into that many chords (at `arc_chord_cell_fraction`
-    /// of the input's cell); 0 for an arc the oracle refuses. Playback counts the oracle's move
-    /// log by them ([`crate::play`]).
-    pub arc_chords: Vec<(usize, usize)>,
+    /// Every arc, in program order, as playback sizes the oracle's region by it
+    /// ([`crate::play`]).
+    pub arcs: Vec<TimelineArc>,
+}
+
+/// An arc of the [`Timeline`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TimelineArc {
+    /// The segments once the arc has run.
+    pub end: usize,
+    /// The chords the oracle's simulation cuts it into (at `arc_chord_cell_fraction` of the
+    /// input's cell); 0 for an arc the oracle refuses.
+    pub chords: usize,
+    /// For a G17 arc: the centre `x`, `y` and the largest radius of its circle, which the
+    /// oracle's thread region takes whole for a thread mill's arc (`MillPath::Helix`); `None`
+    /// in another plane.
+    pub circle: Option<[f64; 3]>,
 }
 
 /// Where playback's times come from.
@@ -202,7 +214,7 @@ struct Builder<'a> {
     max: usize,
     t: Timeline,
     clock: Option<Clock>,
-    /// The oracle's chord tolerance for arcs, mm ([`Timeline::arc_chords`]).
+    /// The oracle's chord tolerance for arcs, mm ([`TimelineArc::chords`]).
     fine_eps: f64,
 }
 
@@ -296,7 +308,14 @@ impl Builder<'_> {
                     let p = self.pose(&j, file, line)?;
                     self.push(p, seg::FEED | ARC_FLAG)?;
                 }
-                self.t.arc_chords.push((self.t.classes.len(), fine));
+                let circle = path
+                    .z_helix()
+                    .map(|(h, drift)| [h.cx, h.cy, h.e + 0.5 * drift]);
+                self.t.arcs.push(TimelineArc {
+                    end: self.t.classes.len(),
+                    chords: fine,
+                    circle,
+                });
             }
             EventKind::ToolChange { t } => {
                 let at = self.t.steps.len();

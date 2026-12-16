@@ -1285,10 +1285,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
     150 000 steps (to 100 000), inside the frame, because a keyframe's player replays the
     region's move log.
 - A keyframe's player carries the region's tiles and move log, which the oracle does not
-  size: `engine::play` estimates them from the timeline (every tile within a thread mill's
-  reach, 128 bytes a logged move, an arc as the oracle's fine chords). The estimate is not a
-  proven bound: measured against single clones it was 5 % (M6 block) to 27 % (3 000 arcs)
-  above. An accessor on `StockPlayer` would make the budget exact (an oracle path, the
+  size: `engine::play` estimates them from the timeline (the tiles and tile references the
+  thread mills' moves add, as the oracle adds them; 128 bytes a logged move, an arc as the
+  oracle's fine chords). The estimate is not a proven bound: measured against single clones it
+  was 32 % (M6 block) to 68 % (200 000 thread-mill moves) above. An accessor on `StockPlayer` would make the budget exact (an oracle path, the
   owner's): issue #618, `StockPlayer::memory_bytes`.
 - `sim.stock` with `at_many` gives every stock its whole region. Only the oracle's snapshot
   budget bounds the response (about 0.8 GB of base64 on the M6 block), not `max_stocks`.

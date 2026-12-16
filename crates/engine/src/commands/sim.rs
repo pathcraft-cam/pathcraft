@@ -915,7 +915,7 @@ impl Command for Advance {
             // The steps do not depend on the chord tolerance (a step is a line with a move), so
             // the coarsest makes the fewest segments.
             let t = sim::timeline(sim, 10.0, crate::preview::MAX_SEGMENTS)?;
-            sim.play = Some(Box::new(crate::play::Play::new(sim, &t)));
+            sim.play = Some(Box::new(crate::play::Play::new(sim, &t, &cancel)?));
         }
         let setup = sim.setup.clone();
         let shape = sim.input.stock;
