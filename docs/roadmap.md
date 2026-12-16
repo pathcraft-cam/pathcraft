@@ -923,8 +923,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Stage 2 of the protection of `main` (D126): "pull requests only" and the required status checks
   as ruleset rules. They come with the move to GitHub's own merge queue (below), whose "require
   merge queue" rule fits rulesets; until then the label-driven queue pushes to `main` itself.
-- The public repository: whether outside contributions need a DCO sign-off (D31); an owner
-  question.
 - Research repository (D34): `pathcraft-cam/pathcraft-research` holds its scaffold and the LinuxCNC
   dialect facts; the owner pushes the `local/research/` notes. Until then agents put new facts in
   commit messages.
