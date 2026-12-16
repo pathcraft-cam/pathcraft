@@ -111,9 +111,8 @@ const ENGRAVING_NOTES: &str = "Demo tool (D58) without feed presets, for engravi
      it cuts is as wide as the cone is at the depth of the cut. Measure the tool's angle, tip \
      and lengths.";
 /// The notes of the demo chamfer mill (module note).
-const CHAMFER_NOTES: &str = "Demo tool (D58) without feed presets, for the chamfering \
-     operation of roadmap M5: until it comes, every operation refuses it. Measure the tool's \
-     angle, tip and lengths.";
+const CHAMFER_NOTES: &str = "Demo tool (D58) without feed presets, for the `chamfer` \
+     operation. Measure the tool's angle, tip and lengths.";
 
 fn tool(number: u32, name: &str, cutter: Cutter, shank: f64, lengths: [f64; 3]) -> Tool {
     let [flute_length, stickout, gauge_length] = lengths;
