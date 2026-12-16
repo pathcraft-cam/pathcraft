@@ -47,6 +47,7 @@ has every package done.
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
 | M6 | Indexed 4th axis (3+1) | under way | — |
 | M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | — |
+| M8 | Machine sender after 1.0 (D105): streaming over serial/USB, setup motion, storage and network upload and run | not started | — |
 
 ## Waiting on the owner
 
