@@ -22,7 +22,7 @@ use crate::tool_library::TOOLS_SCHEMA;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../../corpus/07-pocket-rect/part.dxf");
 const POCKET_JOB: &[u8] = include_bytes!("../../../../../corpus/07-pocket-rect/job.json");
-const JOB: &str = "/w/07/job.json";
+const JOB: &str = crate::abs!("/w/07/job.json");
 const FORM: &str = "op:pocket";
 
 /// A feed preset for `material`.
@@ -63,7 +63,10 @@ impl Fixture {
     /// The corpus pocket job (aluminium stock, the pocket with tool flat6) open over a
     /// settings store holding `tools` as the library, its pocket's editor shown.
     fn new(tools: &[Value]) -> Fixture {
-        let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+        let files = SharedHost::with(&[
+            (JOB, POCKET_JOB),
+            (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
+        ]);
         let settings = MemSettings::over(&files);
         let text = json!({ "schema": TOOLS_SCHEMA, "tools": tools }).to_string();
         settings

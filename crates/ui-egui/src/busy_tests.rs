@@ -383,7 +383,7 @@ fn playback_waits_while_a_command_runs() {
         h.step();
     }
     // Export the program: a long command while playback plays.
-    h.state_mut().panel.export_path = "/out/block.nc".into();
+    h.state_mut().panel.export_path = crate::abs!("/out/block.nc").into();
     h.state_mut().export();
     assert!(h.state().busy());
     let at = h.state().view().playback().unwrap().player.position();
@@ -405,7 +405,7 @@ fn playback_waits_while_a_command_runs() {
     gate.release();
     h.step();
     assert!(!h.state().busy());
-    assert_eq!(files.written(), ["/out/block.nc"]);
+    assert_eq!(files.written(), [crate::abs!("/out/block.nc")]);
     for _ in 0..5 {
         h.step();
     }
@@ -486,7 +486,7 @@ fn files_dropped_while_busy_wait() {
     h.input_mut()
         .dropped_files
         .push(std::sync::Arc::new(crate::harness::Dropped(
-            std::path::PathBuf::from("/w/part.stl"),
+            std::path::PathBuf::from(crate::abs!("/w/part.stl")),
         )));
     h.step();
     h.step();

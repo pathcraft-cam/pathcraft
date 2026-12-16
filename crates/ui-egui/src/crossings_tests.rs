@@ -32,8 +32,8 @@ pub(crate) const SIGN_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" wi
   <path d="M 40 20 H 70 V 30 H 40 Z" fill="#000"/>
 </svg>
 "##;
-pub(crate) const SIGN_PATH: &str = "/w/sign.svg";
-pub(crate) const SIGN_JOB_PATH: &str = "/w/sign.json";
+pub(crate) const SIGN_PATH: &str = crate::abs!("/w/sign.svg");
+pub(crate) const SIGN_JOB_PATH: &str = crate::abs!("/w/sign.json");
 
 /// A profile of the plate's region (region 0 of the drawing) on a stock 5 mm larger all round.
 pub(crate) fn sign_job() -> Vec<u8> {

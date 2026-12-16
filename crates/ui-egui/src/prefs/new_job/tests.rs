@@ -23,7 +23,7 @@ use crate::prefs::PREFS_SCHEMA;
 use crate::prefs::Prefs;
 use crate::prefs::new_op::SOURCE;
 
-const JOB: &str = "/w/job.json";
+const JOB: &str = crate::abs!("/w/job.json");
 const POCKET_JOB: &[u8] = include_bytes!("../../../../../corpus/07-pocket-rect/job.json");
 const POCKET_DXF: &[u8] = include_bytes!("../../../../../corpus/07-pocket-rect/part.dxf");
 
@@ -78,7 +78,7 @@ fn shell_built(
     args: Vec<Result<String, String>>,
     store: Option<crate::harness::MemAutosave>,
 ) -> Harness<'static, Shell> {
-    let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/part.dxf", POCKET_DXF)]);
+    let files = SharedHost::with(&[(JOB, POCKET_JOB), (crate::abs!("/w/part.dxf"), POCKET_DXF)]);
     let settings = MemSettings::over(&files);
     if let Some(p) = prefs {
         settings
@@ -319,13 +319,17 @@ fn the_last_job_opens_at_start() {
     assert_eq!(opens(&h), 0);
     assert!(h.state().job().is_none());
 
-    let h = shell(Some(&on), Some("/w/gone.json"));
+    let h = shell(Some(&on), Some(crate::abs!("/w/gone.json")));
     assert_eq!(opens(&h), 1);
     assert!(h.state().job().is_none());
     assert!(!h.state().problem_lines().is_empty());
 
     // A job named on the command line goes first: only it opens.
-    let h = shell_args(Some(&on), Some("/w/gone.json"), vec![Ok(JOB.to_owned())]);
+    let h = shell_args(
+        Some(&on),
+        Some(crate::abs!("/w/gone.json")),
+        vec![Ok(JOB.to_owned())],
+    );
     let paths: Vec<Value> = h
         .state()
         .log()
@@ -416,7 +420,7 @@ fn the_recovery_offer_comes_before_the_last_job() {
     // A file on the command line waits for the offer too, then goes before the last job.
     let mut h = shell_left(
         Some(&on),
-        Some("/w/gone.json"),
+        Some(crate::abs!("/w/gone.json")),
         vec![Ok(JOB.to_owned())],
         &left,
     );

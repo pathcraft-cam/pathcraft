@@ -45,11 +45,14 @@ fn job(file: &str, format: &str, bytes: &[u8]) -> Value {
 fn open(file: &str, format: &str, bytes: &[u8]) -> Harness<'static, Shell> {
     let mut host = MemHost::default();
     let job = serde_json::to_vec(&job(file, format, bytes)).unwrap();
-    host.files.insert("/w/job.json".into(), job);
-    host.files.insert(format!("/w/{file}"), bytes.to_vec());
+    host.files.insert(crate::abs!("/w/job.json").into(), job);
+    host.files.insert(
+        format!("{}/w/{file}", crate::harness::DRIVE),
+        bytes.to_vec(),
+    );
     let mut h = harness_sized(shell_with(host), TALL);
     h.state_mut()
-        .call("job.open", json!({ "path": "/w/job.json" }))
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
         .unwrap();
     h.state_mut().refresh();
     h.run();
@@ -334,12 +337,15 @@ fn a_mesh_parts_planar_face_is_recorded_by_its_first_triangle() {
     v["setups"][0]["operations"][0]["geometry"] =
         json!({ "select": { "faces": [other] }, "faces_sha256": hash });
     let mut host = MemHost::default();
+    host.files.insert(
+        crate::abs!("/w/job.json").into(),
+        serde_json::to_vec(&v).unwrap(),
+    );
     host.files
-        .insert("/w/job.json".into(), serde_json::to_vec(&v).unwrap());
-    host.files.insert("/w/part.stl".into(), stl.to_vec());
+        .insert(crate::abs!("/w/part.stl").into(), stl.to_vec());
     let mut h = harness_sized(shell_with(host), TALL);
     h.state_mut()
-        .call("job.open", json!({ "path": "/w/job.json" }))
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
         .unwrap();
     h.state_mut().refresh();
     h.run();
@@ -391,12 +397,15 @@ fn only_a_waterline_chooses_faces() {
     v["setups"][0]["operations"][0]["kind"] = json!({ "dropcutter": { "stepover": 1 } });
     v["setups"][0]["operations"][0]["heights"] = json!({});
     let mut host = MemHost::default();
+    host.files.insert(
+        crate::abs!("/w/job.json").into(),
+        serde_json::to_vec(&v).unwrap(),
+    );
     host.files
-        .insert("/w/job.json".into(), serde_json::to_vec(&v).unwrap());
-    host.files.insert("/w/block.step".into(), step_box());
+        .insert(crate::abs!("/w/block.step").into(), step_box());
     let mut h = harness_sized(shell_with(host), TALL);
     h.state_mut()
-        .call("job.open", json!({ "path": "/w/job.json" }))
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
         .unwrap();
     h.state_mut().refresh();
     h.run();
@@ -413,13 +422,16 @@ fn a_job_with_a_stale_selection_is_refused() {
     v["setups"][0]["operations"][0]["geometry"] =
         json!({ "select": { "faces": [0, 3] }, "faces_sha256": "0".repeat(64) });
     let mut host = MemHost::default();
+    host.files.insert(
+        crate::abs!("/w/job.json").into(),
+        serde_json::to_vec(&v).unwrap(),
+    );
     host.files
-        .insert("/w/job.json".into(), serde_json::to_vec(&v).unwrap());
-    host.files.insert("/w/block.step".into(), bytes);
+        .insert(crate::abs!("/w/block.step").into(), bytes);
     let mut h = harness_sized(shell_with(host), TALL);
     let e = h
         .state_mut()
-        .call("job.open", json!({ "path": "/w/job.json" }))
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
         .unwrap_err();
     assert_eq!(e.diagnostics.len(), 1, "{e:?}");
     assert_eq!(e.diagnostics[0].code, "selection_stale");
@@ -444,13 +456,17 @@ fn faces_are_chosen_again_for_another_part() {
         "part": "block", "select": { "faces": [1] }, "faces_sha256": sha256::hex(&first)
     });
     let mut host = MemHost::default();
+    host.files.insert(
+        crate::abs!("/w/job.json").into(),
+        serde_json::to_vec(&v).unwrap(),
+    );
     host.files
-        .insert("/w/job.json".into(), serde_json::to_vec(&v).unwrap());
-    host.files.insert("/w/block.step".into(), first);
-    host.files.insert("/w/other.step".into(), second.clone());
+        .insert(crate::abs!("/w/block.step").into(), first);
+    host.files
+        .insert(crate::abs!("/w/other.step").into(), second.clone());
     let mut h = harness_sized(shell_with(host), TALL);
     h.state_mut()
-        .call("job.open", json!({ "path": "/w/job.json" }))
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
         .unwrap();
     h.state_mut().refresh();
     h.run();

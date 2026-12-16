@@ -128,14 +128,14 @@ pub(crate) fn block_job(stock_x: f64, clamp: bool) -> Value {
         }],
         "parts": [{
             "id": "block",
-            "source": { "path": "/w/part.stl", "sha256": pathcraft_engine::sha256::hex(BLOCK_STL), "format": "stl" }
+            "source": { "path": crate::abs!("/w/part.stl"), "sha256": pathcraft_engine::sha256::hex(BLOCK_STL), "format": "stl" }
         }],
         "setups": [setup]
     })
 }
 
 pub(crate) fn block_files() -> Files {
-    Files::with(&[("/w/part.stl", BLOCK_STL)])
+    Files::with(&[(crate::abs!("/w/part.stl"), BLOCK_STL)])
 }
 
 /// Opens `job` in the shell's session the way the Job tab does, then reads it back.
@@ -161,7 +161,7 @@ fn export_is_disabled_while_verification_fails() {
     let mut h = ui(&files);
     open(&mut h, block_job(100.0, true));
     // The path the save dialog picked last (the export below runs without the dialog).
-    h.state_mut().panel.export_path = "/out/block.nc".into();
+    h.state_mut().panel.export_path = crate::abs!("/out/block.nc").into();
     let export = |h: &mut Harness<'_, Shell>| {
         h.get_by_label("Export G-code…")
             .accesskit_node()
@@ -436,22 +436,22 @@ fn export_writes_exactly_the_verified_program() {
             .accesskit_node()
             .is_disabled()
     );
-    crate::harness::pick_file(&mut h, "Export G-code…", "/out/block.nc");
+    crate::harness::pick_file(&mut h, "Export G-code…", crate::abs!("/out/block.nc"));
     let last = h.state().log().last().unwrap();
     assert_eq!(last.id, "job.run");
     assert_eq!(
         last.params,
-        json!({ "session": true, "setup": "top", "output": "/out/block.nc" })
+        json!({ "session": true, "setup": "top", "output": crate::abs!("/out/block.nc") })
     );
     assert!(
-        matches!(&h.state().panel.last_export, Some(Ok(s)) if s.starts_with("Wrote the program: /out/block.nc (T1, ")),
+        matches!(&h.state().panel.last_export, Some(Ok(s)) if s.starts_with(&format!("Wrote the program: {}/out/block.nc (T1, ", crate::harness::DRIVE))),
         "{:?}",
         h.state().panel.last_export
     );
     // What it wrote: the export's toast (D62).
     assert!(h.state().export_toast().is_some());
     h.get_by_label_contains("block.nc: T1, ");
-    let written = files.get("/out/block.nc").unwrap();
+    let written = files.get(crate::abs!("/out/block.nc")).unwrap();
 
     // The program the G-code tab shows, and job.run's text on a fresh session.
     let shown = h.state().program_files("top");
@@ -465,7 +465,7 @@ fn export_writes_exactly_the_verified_program() {
         v["value"]["files"][0]["text"].as_str().unwrap().as_bytes(),
         written.as_slice()
     );
-    assert_eq!(files.written(), ["/out/block.nc"]);
+    assert_eq!(files.written(), [crate::abs!("/out/block.nc")]);
 }
 
 /// Click-to-locate: a warning on an operation selects its node in the job tree; a finding on a
@@ -473,12 +473,12 @@ fn export_writes_exactly_the_verified_program() {
 #[test]
 fn click_to_locate_selects_the_operation_and_shows_the_line() {
     let mut job: Value = serde_json::from_str(STAR_JOB).unwrap();
-    job["parts"][0]["source"]["path"] = json!("/w/star.dxf");
+    job["parts"][0]["source"]["path"] = json!(crate::abs!("/w/star.dxf"));
     let op = job["setups"][0]["operations"][0]["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let files = Files::with(&[("/w/star.dxf", STAR_DXF)]);
+    let files = Files::with(&[(crate::abs!("/w/star.dxf"), STAR_DXF)]);
     let mut h = ui(&files);
     open(&mut h, job);
     click(&mut h, "Calculate all");

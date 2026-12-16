@@ -16,7 +16,7 @@ use crate::prefs::PREFS_NAME;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const POCKET_JOB: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/job.json");
-const JOB: &str = "/w/07/job.json";
+const JOB: &str = crate::abs!("/w/07/job.json");
 
 struct Fixture {
     h: Harness<'static, Shell>,
@@ -46,7 +46,10 @@ impl Fixture {
     }
 
     fn new(prefs: Option<&str>) -> Self {
-        let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+        let files = SharedHost::with(&[
+            (JOB, POCKET_JOB),
+            (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
+        ]);
         Fixture::start(MemAutosave::new(), files, prefs, &[JOB])
     }
 
@@ -290,7 +293,10 @@ fn several_files_are_offered_one_at_a_time_oldest_first() {
             .borrow_mut()
             .insert(id.into(), snap.to_bytes(at).unwrap());
     }
-    let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+    let files = SharedHost::with(&[
+        (JOB, POCKET_JOB),
+        (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
+    ]);
     let mut f = Fixture::start(store.next_session(), files, None, &[]);
     assert_eq!(f.h.state().recovery_offer().unwrap().name(), "older");
     f.h.get_by_label("Not saved to a file yet");
@@ -323,7 +329,10 @@ fn after_one_recovery_the_others_wait_for_the_next_start() {
             .borrow_mut()
             .insert(id.into(), snap.to_bytes(at).unwrap());
     }
-    let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+    let files = SharedHost::with(&[
+        (JOB, POCKET_JOB),
+        (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
+    ]);
     let mut f = Fixture::start(store.next_session(), files, None, &[]);
     Script::new(&mut f.h).click(RECOVER);
     assert_eq!(f.job_name().as_deref(), Some("first"));
@@ -354,7 +363,10 @@ fn what_the_store_could_not_do_at_start_is_a_notice() {
         .failures
         .borrow_mut()
         .push("1-1.lock: permission denied".into());
-    let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+    let files = SharedHost::with(&[
+        (JOB, POCKET_JOB),
+        (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
+    ]);
     let f = Fixture::start(store, files, None, &[]);
     let notices = f.h.state().notices().join("\n");
     assert!(
@@ -395,7 +407,10 @@ fn a_file_that_cannot_be_recovered_is_a_notice_and_is_kept_aside() {
         .unreadable
         .borrow_mut()
         .insert("huge.json".into(), "larger than 16785408 bytes".into());
-    let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+    let files = SharedHost::with(&[
+        (JOB, POCKET_JOB),
+        (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
+    ]);
     let mut f = Fixture::start(store.next_session(), files, None, &[]);
     let notices = f.h.state().notices().join("\n");
     for (id, why) in [
