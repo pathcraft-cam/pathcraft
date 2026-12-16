@@ -59,6 +59,18 @@ against the derived part exactly as against their `carved_plate` models, which t
 must match within 0.002 mm, the owner's bound (issue #397, 2026-12-06: twice the facet
 tolerance; measured at most 0.000975 mm); a wall cut past the outline and a floor too deep caught at their lines).
 
+**Inlays (M5.39, D113).** An inlay plug's `inlay` link and a clearing pocket's `clears` link
+never reach the reference. Before it plans and before it calls the reference, the engine
+resolves them into a plain flat-bottom `vcarve` (the pocket's bit, `start_depth` S = Df −
+glue_gap, `heights.bottom`, on the mirrored design curves plus the margin outline) and plain
+`pocket` operations with the same selection and their allowance. The reference judges those as
+above. An engine test holds the resolution equal to a hand-computed pair. This independence is
+weaker than D33's: a mistake in the resolution (a wrong S, a wrong margin region) reaches the
+generator and the oracle alike, so the oracle would judge the plug against a wrong target. Two
+things limit that: the mirroring comes from the job's own part transform, which the reference
+applies itself; and the planner's fit check compares the plug, depth by depth within
+`tol.gouge`, with the pocket the oracle judged independently.
+
 The oracle uses `pathcraft-mesh` for the mesh type only. That crate also holds
 generator code: its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in_xy`,
 `ray_hit`, `drop_at`, `drop_many`), which the oracle may never call: they are on its
