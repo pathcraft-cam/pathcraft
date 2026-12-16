@@ -124,7 +124,7 @@ commands:
                    checks that no floor is weaker than on main or HEAD; --raise writes the
                    measured values that are stricter, and missing ones (a floor is never
                    lowered)
-  step-corpus      the STEP corpus (p3rd1x/pathcraft-corpus in local/corpus, cloned when
+  step-corpus      the STEP corpus (pathcraft-cam/pathcraft-corpus in local/corpus, cloned when
                    missing) at its pinned commit: every file checked against its SHA256SUMS,
                    then every STEP file imported with pathcraft-cli: at least the floor
                    imported, every failure an import error (docs/workflow.md, \"Corpus files\");

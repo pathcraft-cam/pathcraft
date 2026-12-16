@@ -1,6 +1,6 @@
 # Workflow procedures
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 The procedures that [AGENTS.md](../AGENTS.md) names but does not spell out. AGENTS.md holds the
 rules; this file says how to carry out the ones that need steps.
@@ -28,8 +28,8 @@ config: questions outside the repo, decisions in the docs.
   reasoning next to the rule in the doc, so nobody undoes it without seeing why.
 - **Oracle issues** (suspected oracle bugs, tolerances that look wrong) are issues labelled
   `oracle`, each with a reproducer (G-code, part, job, command). Only the owner acts on them.
-- The repository is private for now, so its issues are too. Before it goes public, the owner
-  reviews the open `owner-question` and `oracle` issues, because they become public with it.
+- The repository is public, and so are its issues, `owner-question` and `oracle` ones included;
+  an issue names no person and holds nothing from the private companion repositories.
 
 ## Companion repositories
 
@@ -43,10 +43,10 @@ worktree, the main checkout's `local/` is
 ### Research notes (D34)
 
 The research behind the design (algorithms and their sources, controller dialect facts such as
-`controller-dialects.md`, dependency licences) lives in **`p3rd1x/pathcraft-research`**:
+`controller-dialects.md`, dependency licences) lives in **`pathcraft-cam/pathcraft-research`**:
 
 ```sh
-git clone git@github.com:p3rd1x/pathcraft-research.git local/research
+git clone git@github.com:pathcraft-cam/pathcraft-research.git local/research
 ```
 
 - Cloud agents attach the repository to their session and clone it before work that needs it.
@@ -63,10 +63,10 @@ git clone git@github.com:p3rd1x/pathcraft-research.git local/research
 ### Corpus files (D50)
 
 Real CAD files that cannot be generated in code (the STEP files of M3) live in
-**`p3rd1x/pathcraft-corpus`**, never in this one:
+**`pathcraft-cam/pathcraft-corpus`**, never in this one:
 
 ```sh
-git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
+git clone git@github.com:pathcraft-cam/pathcraft-corpus.git local/corpus
 ```
 
 - It holds the STEP files of NIST's MBE PMI test cases CTC, FTC and STC (33 files, AP203 and
@@ -90,7 +90,8 @@ git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
 ## Fuzzing
 
 `fuzz/` holds the `cargo fuzz` (libFuzzer) targets for everything that reads untrusted bytes
-(golden rule 3): the G-code reader, the STL, DXF, SVG, 3MF and STEP imports, and the job, machine
+(golden rule 3): the G-code reader, the STL, DXF, SVG, 3MF and STEP imports, the
+single-line font readers (SVG fonts and Hershey fonts, with the text layout), and the job, machine
 and tool library loaders. Each target calls the entry point the engine calls, with the default
 limits. The crate is not a workspace member: it needs a nightly toolchain and compiles libFuzzer
 (C++), so no build, test or release touches it and `cargo xtask ci` does not run it.
@@ -100,7 +101,7 @@ rustup toolchain install nightly --profile minimal
 cargo +nightly install cargo-fuzz --locked
 cargo xtask fuzz                      # every target, 15 minutes each, one per core
 cargo xtask fuzz --minutes 5 step     # one target
-cargo xtask fuzz --hours 24 --jobs 9  # the release run (M5 exit criterion): 24 h on every target
+cargo xtask fuzz --hours 24 --jobs 10 # the release run (M5 exit criterion): 24 h on every target
 ```
 
 - **Seeds** are checked in under `fuzz/seeds/<target>/`: copies of corpus parts, corpus jobs,
@@ -155,10 +156,12 @@ Pushing the tag and publishing the release are the owner's steps.
 
 The full gate runs once per batch of pull requests in `.github/workflows/queue.yml` (D80), not
 on each pull request; a ready pull request's own CI is the quick check. The owner's
-`merge-queue` label is the approval, and the queue merges a green batch itself (D83): GitHub's
-own merge queue and auto-merge need branch protection, which a private repository of a free
-personal account lacks, and approving reviews do not work when every pull request comes from
-the owner's account. Its labels:
+`merge-queue` label is the approval, and the queue merges a green batch itself (D83): approving
+reviews do not work when every pull request comes from the owner's account, and GitHub's own
+merge queue is not set up for this repository yet (`docs/roadmap.md`, Open). A ruleset on `main`
+blocks force pushes and restricts deletion, with repository admins on its bypass list (D126); it
+requires no review, and `CODEOWNERS` stays advisory while `owner-paths` enforces the oracle split.
+Its labels:
 
 | Label | Set by | Meaning |
 |---|---|---|

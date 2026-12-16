@@ -90,6 +90,8 @@ pub mod code {
     pub const LIBRARY_NOT_SAVED: &str = "library_not_saved";
     /// A tool or preset was saved to the tool library, or removed from it (M2b.25).
     pub const LIBRARY_SAVED: &str = "library_saved";
+    /// The open job's linked tools were refreshed from their tool libraries (M2i.7).
+    pub const TOOLS_REFRESHED: &str = "tools_refreshed";
     /// An imported tool library holds laser heads, which an import leaves out (M5.10).
     pub const LASERS_NOT_IMPORTED: &str = "lasers_not_imported";
     /// A required editor field is empty; nothing was sent (headline "Required: <field>").
@@ -118,8 +120,12 @@ pub mod code {
     /// `editors::floor_clearing`): none leaves every region of the drawing cut, or none is
     /// smaller than the clearing pocket's for the corners.
     pub const NO_FLOOR_TOOL: &str = "no_floor_tool";
+    /// The open job could not be autosaved (M2i.10).
+    pub const AUTOSAVE_FAILED: &str = "autosave_failed";
+    /// An autosave file offered for recovery did not open (M2i.10).
+    pub const RECOVERY_FAILED: &str = "recovery_failed";
 
-    pub const ALL: [&str; 31] = [
+    pub const ALL: [&str; 34] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -140,6 +146,7 @@ pub mod code {
         DROPPED_PATH_UNUSABLE,
         LIBRARY_NOT_SAVED,
         LIBRARY_SAVED,
+        TOOLS_REFRESHED,
         LASERS_NOT_IMPORTED,
         REQUIRED_FIELD,
         FIELDS_TO_FIX,
@@ -151,6 +158,8 @@ pub mod code {
         COMMAND_RUNNING,
         NESTED,
         NO_FLOOR_TOOL,
+        AUTOSAVE_FAILED,
+        RECOVERY_FAILED,
     ];
 }
 
@@ -315,6 +324,16 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "Nothing to do.",
     ),
     ui(
+        code::TOOLS_REFRESHED,
+        "Tools refreshed from their libraries",
+        "Tools of the job that come from a tool library took the values their library tools \
+         have now; the messages before this one name each tool and value. The job plans \
+         from its own copies, so nothing changes without this refresh, and the job's file \
+         is not written until you save.",
+        "Check the changes and calculate the job again. Undo takes the whole refresh back; \
+         Detach from library in a tool's inspector keeps a tool as the job's alone.",
+    ),
+    ui(
         code::LASERS_NOT_IMPORTED,
         "Laser heads not imported",
         "The imported tool library holds laser heads. An import takes a file's cutting tools \
@@ -401,6 +420,22 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          mill (for Add corner pocket, none smaller than the clearing pocket's).",
         "Add a smaller flat end mill to the job (Add tool, or from your tool library), or add \
          the pocket yourself with Add pocket.",
+    ),
+    ui(
+        code::AUTOSAVE_FAILED,
+        "Not autosaved",
+        "The open job's unsaved edits could not be written aside for recovery after a crash \
+         (the message says why). The job itself is as it was.",
+        "Save the job to keep its edits, and check that PathCraft's settings directory can be \
+         written.",
+    ),
+    ui(
+        code::RECOVERY_FAILED,
+        "Not recovered",
+        "An autosave file a PathCraft that did not close left behind holds a job that does not \
+         open (the message before it says why). The file is kept aside under the name the \
+         message gives and is not offered again.",
+        "Open the kept file in a text editor to copy what you need, or delete it.",
     ),
 ];
 

@@ -257,7 +257,7 @@ fn too_many_intervals_on_a_ray_is_unsupported() {
     assert!(e.message.contains("more than 4"), "{}", e.message);
 }
 
-/// Hostile input never panics: a non-finite move cuts nothing or errors; a tilted axis is
+/// Hostile input never panics: a non-finite move cuts nothing or errors; a turning axis is
 /// `unsupported_axis_mode`; an empty or non-finite stock is refused.
 #[test]
 fn hostile_input_is_an_error_not_a_panic() {
@@ -271,12 +271,19 @@ fn hostile_input_is_an_error_not_a_panic() {
         let _ = td.cut(&c, &seg(a, b), 0.0);
         let _ = line_chord(&c, a, b, 1.0, -1.0);
     }
+    // A fixed axis other than +Z is swept (M6.7, `tridexel_tilted.rs`); one that turns during
+    // the move is `unsupported_axis_mode` (M7.6).
     let tilted = PoseSegment {
         from: Pose::new(v(1.0, 1.0, 0.0), UnitVec3::X),
         to: Pose::new(v(2.0, 1.0, 0.0), UnitVec3::X),
     };
+    assert!(td.cut(&c, &tilted, 0.0).is_ok());
+    let turning = PoseSegment {
+        from: Pose::new(v(1.0, 1.0, 0.0), UnitVec3::X),
+        to: Pose::new(v(2.0, 1.0, 0.0), UnitVec3::Z),
+    };
     assert_eq!(
-        td.cut(&c, &tilted, 0.0).unwrap_err().code,
+        td.cut(&c, &turning, 0.0).unwrap_err().code,
         "unsupported_axis_mode"
     );
     for bad in [

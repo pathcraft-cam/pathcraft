@@ -196,7 +196,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click(OPEN);
         s.click("Library tool flat6.35");
         s.click("Add to job");
-        s.click("Remove from library");
+        s.click(edit::DELETE);
+        s.click(edit::CONFIRM_DELETE);
         s.click(CLOSE);
         s.click("Tool flat6.35");
         s.click("Save to library");
@@ -224,17 +225,25 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
             s.click("Undo");
             s.click("Tool flat6.35");
         }
-        assert_eq!(s.shell().tool_link("flat6.35"), Some(Link::Changed));
-        s.click(RESET);
-        s.click("Undo");
-        s.click(UPDATE);
-        s.click(CANCEL_UPDATE);
-        s.click(UPDATE);
-        s.click(CONFIRM_UPDATE);
-        assert_eq!(s.shell().tool_link("flat6.35"), Some(Link::Linked));
+        let mine = || Link::From {
+            library: "My tools".to_owned(),
+        };
+        // The feeds saved to the library came into the job with the refresh that follows a
+        // library's change; that refresh was undone with the applies, so the copy differs
+        // from its library tool until the next refresh (M2i.7).
+        assert_eq!(
+            s.shell().tool_link("flat6.35"),
+            Some(Link::NotRefreshed {
+                library: "My tools".to_owned()
+            })
+        );
+        // A tool of the job's own saved to the library is from it afterwards; *Detach from
+        // library* makes it the job's alone again (M2i.7).
         s.click("Tool flat6");
         s.click("Save to library");
-        assert_eq!(s.shell().tool_link("flat6"), Some(Link::Linked));
+        assert_eq!(s.shell().tool_link("flat6"), Some(mine()));
+        s.click(DETACH);
+        assert_eq!(s.shell().tool_link("flat6"), Some(Link::NotInLibrary));
     }
     // Library files (M2d.7), in the window opened from the Job tab: the library exported;
     // imported with a tool removed (merged at once); with a tool's T number cleared or
@@ -243,24 +252,43 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     {
         use crate::tool_library::*;
         s.click("Job");
+        // Nothing selected: the window is not modal (M2i.5), and a job tool's editor beside
+        // it has fields of the same names.
+        crate::harness::click_tree_space(s);
         s.click(OPEN);
         dialog.pick("/w/tools.json");
         s.click(EXPORT);
         s.click("Library tool ball6.35");
-        s.click("Remove from library");
+        s.click(edit::DELETE);
+        s.click(edit::CONFIRM_DELETE);
         dialog.pick("/w/tools.json");
         s.click(IMPORT);
         s.click("Library tool flat3");
-        s.type_into(NUMBER_FIELD, "");
-        s.click(APPLY_NUMBER);
+        s.type_into("Tool number (T)", "");
+        s.click(edit::APPLY);
         dialog.pick("/w/tools.json");
         s.click(IMPORT);
         s.click(TAKE_THEIRS);
         s.click("Library tool flat3");
-        s.type_into(NUMBER_FIELD, "9");
-        s.click(APPLY_NUMBER);
+        s.type_into("Tool number (T)", "9");
+        s.click(edit::APPLY);
+        // The window's own actions (M2i.5): the tool duplicated; an edit of the copy left
+        // unapplied, which closing PathCraft asks about: kept open once, then applied.
+        s.click(edit::DUPLICATE);
+        s.type_into("Tool description", "a spare");
+        let close = |s: &mut Script<'_, '_>| {
+            if let Some(v) = s.h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT) {
+                v.events.push(egui::ViewportEvent::Close);
+            }
+            s.wait(2);
+        };
+        close(s);
+        s.click(edit::STAY_OPEN);
+        close(s);
+        s.click(edit::APPLY_EDITS);
         s.click("Library tool ball6.35");
-        s.click("Remove from library");
+        s.click(edit::DELETE);
+        s.click(edit::CONFIRM_DELETE);
         dialog.pick("/w/tools.json");
         s.click(IMPORT);
         s.click(KEEP_MINE);
@@ -683,6 +711,15 @@ struct Session {
 /// Runs `script` on a fresh shell over the recording engine, the input files, a fake dialog
 /// and a settings store holding `recent`.
 fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeDialog)) -> Session {
+    session_with(recent, None, script)
+}
+
+/// [`session`] with an autosave store (M2i.10).
+fn session_with(
+    recent: &RecentFiles,
+    autosave: Option<crate::harness::MemAutosave>,
+    script: impl FnOnce(&mut Script<'_, '_>, &FakeDialog),
+) -> Session {
     let files = input_files();
     let seen = Rc::new(RefCell::new(Vec::new()));
     let recorder = Recorder {
@@ -708,6 +745,10 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
         .with_settings(Box::new(settings))
         .with_file_manager(Box::new(folders.clone()))
         .with_examples(vec![example], None);
+    let shell = match autosave {
+        Some(a) => shell.with_autosave(Box::new(a)),
+        None => shell,
+    };
     let mut h: Harness<'_, Shell> = harness_sized(shell, TALL);
     let start = h.state().log().len();
     let mut s = Script::new(&mut h);
@@ -800,7 +841,19 @@ const START_SCREEN: [StartScript; 10] = [
         s.click(crate::prefs::PREFERENCES);
         s.click(crate::prefs::CANCEL);
         s.click(crate::prefs::PREFERENCES);
+        // The Tool libraries group's *Add library* runs tools.check on the new library's file.
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::ToolLibraries,
+        ));
+        s.type_into(crate::prefs::groups::NEW_LIBRARY, "Bench");
+        s.click(crate::prefs::groups::ADD_LIBRARY);
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::Machines,
+        ));
         s.choose(crate::prefs::MACHINE, PREFS_MACHINE);
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::Files,
+        ));
         d.pick("/w");
         s.click(crate::prefs::CHOOSE_JOBS);
         s.click(crate::prefs::CLEAR_JOBS);
@@ -811,6 +864,24 @@ const START_SCREEN: [StartScript; 10] = [
         s.click("Start a new job");
     },
 ];
+
+/// Three autosave files of the example job left by PathCraft sessions that crashed (M2i.10),
+/// for the recovery prompt's buttons.
+fn left_after_crash() -> crate::harness::MemAutosave {
+    let store = crate::harness::MemAutosave::new();
+    let job: Value = serde_json::from_slice(POCKET_JOB).unwrap();
+    for (i, id) in ["a.json", "b.json", "c.json"].into_iter().enumerate() {
+        let snap = crate::autosave::Snapshot {
+            job: job.clone(),
+            path: Some(EXAMPLE_JOB.into()),
+        };
+        store
+            .files
+            .borrow_mut()
+            .insert(id.into(), snap.to_bytes(i as u64).unwrap());
+    }
+    store.next_session()
+}
 
 /// The default machine the Preferences session chooses ([`START_SCREEN`]).
 const PREFS_MACHINE: &str = "generic-linuxcnc-400x300";
@@ -831,6 +902,16 @@ fn every_ui_action_maps_to_a_registry_id() {
     for script in START_SCREEN {
         sessions.push(session(&recent, script));
     }
+    // The recovery prompt (M2i.10), second, so the start screen's last sessions stay last.
+    sessions.insert(
+        1,
+        session_with(&RecentFiles::default(), Some(left_after_crash()), |s, _| {
+            s.wait(1);
+            s.click(crate::autosave::DISCARD);
+            s.click(crate::autosave::LATER);
+            s.click(crate::autosave::RECOVER);
+        }),
+    );
     let mut ran: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut buttons: BTreeSet<String> = BTreeSet::new();
     for (i, run) in sessions.iter().enumerate() {
@@ -1042,9 +1123,12 @@ fn check_session<'a>(
             let cut_region = id == crate::actions::CUT_REGION;
             // A part's editor reads where its anchor is (M2g.15), changing nothing.
             let pose = id == crate::anchor::POSE;
+            // A job opened or a library changed refreshes the job's linked tools (M2i.7).
+            let refresh = id == crate::actions::REFRESH;
             assert!(
                 READS.contains(&id)
                     || named
+                    || refresh
                     || follow
                     || on_leave
                     || references

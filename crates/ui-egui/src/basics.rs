@@ -162,10 +162,15 @@ impl Shell {
         if self.ws.new_machine.is_empty() || self.ask_first(Replace::NewJob) {
             return;
         }
-        let p = json!({
+        let mut p = json!({
             "machine": self.ws.new_machine,
             "discard": self.ws.discard,
         });
+        // The Preferences' default tool libraries (M2i.9): names, never tools.
+        let libraries = self.new_job_libraries();
+        if !libraries.is_empty() {
+            p["libraries"] = json!(libraries);
+        }
         self.open_job("job.new", p);
     }
 
@@ -433,8 +438,17 @@ impl Shell {
     /// edits it is cancelled and the prompt asks; *Save changes* or *Don't save* close it.
     pub(crate) fn close_request(&mut self, ctx: &egui::Context) {
         let asked = ctx.input(|i| i.viewport().close_requested());
-        if asked && !self.basics.closing && self.ask_first(Replace::Close) {
+        // Library edits that are not applied come first (M2i.5): their prompt goes on with
+        // the close, which then asks about the job.
+        if asked
+            && !self.basics.closing
+            && (self.library_asks_before_close() || self.ask_first(Replace::Close))
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        if asked {
+            // The library's answer holds for this close only.
+            self.library_close_asked();
         }
     }
 

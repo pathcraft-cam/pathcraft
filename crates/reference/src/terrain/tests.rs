@@ -69,3 +69,46 @@ fn hostile_heights_are_errors_not_panics() {
     )];
     assert!(terrain(stock(), &cells).is_err());
 }
+
+/// Issue #529: a nearly vertical edge whose top end lies on a grid column's boundary. Its ends
+/// are 2e-15 mm apart in x, in columns 299 and 300, and the edge enters column 300 only at its
+/// top end. The right cells' shared corner (15, 10) lies within `ON_EDGE` of the edge but in
+/// column 300, where the edge's own y range is the single point y = 30: it must still be found
+/// and inserted, or the two sides of the edge do not match and the mesh reads as a gap.
+#[test]
+fn a_corner_on_a_nearly_vertical_edge_at_a_column_boundary_is_found() {
+    let stock = Aabb3 {
+        min: Vec3::new(0.0, 0.0, -5.0),
+        max: Vec3::new(30.0, 30.0, 0.0),
+    };
+    let x_lo = 14.999_999_999_999_998;
+    assert!(15.0 - x_lo > 0.0 && 15.0 - x_lo < 1e-14);
+    assert_eq!(Welder::key(v(15.0, 0.0)).0, 300);
+    assert_eq!(Welder::key(v(x_lo, 0.0)).0, 299);
+    let cells = [
+        cell(
+            vec![v(0.0, 0.0), v(x_lo, 0.0), v(15.0, 30.0), v(0.0, 30.0)],
+            Affine::constant(-1.0),
+        ),
+        cell(
+            vec![v(x_lo, 0.0), v(30.0, 0.0), v(30.0, 10.0), v(15.0, 10.0)],
+            Affine::constant(-2.0),
+        ),
+        cell(
+            vec![v(15.0, 10.0), v(30.0, 10.0), v(30.0, 30.0), v(15.0, 30.0)],
+            Affine::constant(-3.0),
+        ),
+    ];
+    let mesh = terrain(stock, &cells).unwrap();
+    // 450 mm² 4 above the bottom, 150 mm² at 3 and 300 mm² at 2.
+    let want = 450.0 * 4.0 + 150.0 * 3.0 + 300.0 * 2.0;
+    assert!((volume(&mesh) - want).abs() < 1e-6, "{}", volume(&mesh));
+    // The same with the edge running down instead of up, and mirrored about x = 15.
+    let m = |p: Vec2| v(30.0 - p.x, p.y);
+    let mirrored: Vec<Cell> = cells
+        .iter()
+        .map(|c| cell(c.poly.iter().rev().map(|&p| m(p)).collect(), c.z))
+        .collect();
+    let mesh = terrain(stock, &mirrored).unwrap();
+    assert!((volume(&mesh) - want).abs() < 1e-6, "{}", volume(&mesh));
+}

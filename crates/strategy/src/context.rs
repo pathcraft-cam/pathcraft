@@ -93,6 +93,13 @@ pub struct Context {
     /// and for an operation that does not read it (`reads_feed_cap`); set by the caller after
     /// `from_job`, like `planar`.
     pub feed_cap: Option<f64>,
+    /// For a `faces` selection (M2h.12): the selection entry each triangle of `solid` belongs
+    /// to, one per triangle in the mesh's order (`None`: not of a selected face); an entry is a
+    /// STEP part's face index, or for a mesh the triangle that names its planar face. The
+    /// engine reads the faces from the part's file; `None` where no faces are selected or the
+    /// caller has none (a strategy that cuts by faces then refuses, never cutting the whole
+    /// part). Set by the caller after `from_job`, like `planar`.
+    pub faces: Option<Arc<[Option<u32>]>>,
 }
 
 impl Context {
@@ -228,6 +235,7 @@ impl Context {
             keep_down: o.linking.retract == pathcraft_job::Retract::KeepDown,
             material: None,
             feed_cap: None,
+            faces: None,
             cancel: Cancel::never(),
             fixtures,
         })
@@ -241,8 +249,8 @@ impl Context {
     }
 }
 
-/// A setup's fixtures as boxes in the workpiece frame and its clearance height `safe_z`
-/// (architecture §3), checked to lie at least 1 mm above the stock and the fixtures. `stock` is
+/// A setup's workpiece-frame fixtures as boxes in the workpiece frame and its clearance height
+/// `safe_z` (architecture §3), checked to lie at least 1 mm above the stock and those fixtures. `stock` is
 /// in the workpiece frame and `origin` is the WCS origin in the job frame ([`setup_frame`]).
 pub fn setup_clearance(
     s: &pathcraft_job::Setup,
@@ -252,14 +260,12 @@ pub fn setup_clearance(
 ) -> Result<(Vec<Aabb3>, f64), StrategyError> {
     let mut top = stock.max.z;
     let mut fixtures = Vec::with_capacity(s.fixtures.len());
-    for (i, f) in s.fixtures.iter().enumerate() {
-        let at = format!("{setup_pointer}/fixtures/{i}");
+    for f in &s.fixtures {
+        // A machine-frame fixture is placed through the WCS origin in machine coordinates, which
+        // only the machine gives: linking keeps the rapids out of it (`pathcraft_linking`'s
+        // keep-outs, placed by the engine) and the oracle judges every move against it.
         if f.frame == FixtureFrame::Machine {
-            return Err(StrategyError::new(
-                code::UNSUPPORTED,
-                format!("{at}/frame"),
-                "fixtures in the machine frame are not implemented yet",
-            ));
+            continue;
         }
         match f.shape {
             FixtureShape::Box { min, max } => {
@@ -719,13 +725,11 @@ fn clearance_in_frame(
         ))
     })?;
     let mut fixtures = Vec::with_capacity(s.fixtures.len());
-    for (i, f) in s.fixtures.iter().enumerate() {
+    for f in &s.fixtures {
+        // A machine-frame fixture does not turn with the part; linking keeps the rapids out of it
+        // in each operation frame (as in `setup_clearance`).
         if f.frame == FixtureFrame::Machine {
-            return Err(StrategyError::new(
-                code::UNSUPPORTED,
-                format!("{setup_pointer}/fixtures/{i}/frame"),
-                "fixtures in the machine frame are not implemented yet",
-            ));
+            continue;
         }
         let FixtureShape::Box { min, max } = f.shape;
         let (a, b) = (v(min), v(max));

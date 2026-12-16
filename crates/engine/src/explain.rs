@@ -316,6 +316,38 @@ pub const EXPLANATIONS: &[Explanation] = &[
          own tools to the library from a job.",
     ),
     e(
+        "tool_synced",
+        "Tool refreshed from its library",
+        "A tool of the job is linked to a tool of a tool library, and the library tool had \
+         another value than the job's copy. The job's copy took the library's value; the \
+         message names the tool, the value and both numbers.",
+        "Check the change, then calculate the job again: a changed tool changes the program. \
+         Undo takes the refresh back.",
+    ),
+    e(
+        "library_missing",
+        "Tool library not on this computer",
+        "Tools of the job name a tool library that is not among this computer's libraries. \
+         The job keeps its own copies of those tools and plans from them as before.",
+        "Nothing to do to run the job. To refresh the tools from their library, put the \
+         library file into the configuration directory's tool-libraries folder.",
+    ),
+    e(
+        "library_tool_missing",
+        "Tool not in its library any more",
+        "A tool of the job is linked to a library tool that the library does not hold (it \
+         was removed or renamed there). The job keeps its own copy.",
+        "Nothing to do to run the job. Save the job's tool to the library again to link it.",
+    ),
+    e(
+        "tool_not_synced",
+        "Tool not refreshed from its library",
+        "The library's tool differs from the job's copy, but the job would not be valid \
+         with it (for example, an operation cannot cut with its new cutter), so the job \
+         kept its copy. The message gives the reason.",
+        "Change the operation or the library tool so that they fit, then refresh again.",
+    ),
+    e(
         "import_failed",
         "Part file not readable",
         "The file is not a valid STL, STEP, 3MF, DXF or SVG file, or uses something PathCraft \
@@ -569,6 +601,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
          operation wrote which line. They are verified all the same; the tool's engagement is \
          given for the whole program instead of per operation.",
         "Nothing to do. To see it per operation, verify the program the job writes now.",
+    ),
+    e(
+        "region_unsupported",
+        "Thread region not drawn",
+        "The oracle judged a thread mill's moves on the thread region's finer stock, but could \
+         not give that stock for the picture (it would need more memory than its limit, or a cap \
+         stopped it), so the region is drawn from the coarser stock around it and the thread does \
+         not show.",
+        "Nothing is wrong with the program; simulate fewer threads at once to see them.",
     ),
     e(
         "playback_by_feed",
@@ -936,6 +977,24 @@ pub const EXPLANATIONS: &[Explanation] = &[
          waterline cuts that lie close together.",
     ),
     e(
+        "keep_down_material",
+        "Keep-down rapids over the stock box",
+        "The setup uses minimum retracts, but its material could not be modelled (the message \
+         says why: usually a stock too large for the grid even at its coarsest cells), so every \
+         low rapid keeps its clearance from the top of the stock instead of from the material \
+         that is left.",
+        "Nothing to do: these rapids are safe, only higher than they could be. Where the grid is \
+         too large, a smaller stock or larger tools make it fit.",
+    ),
+    e(
+        "minimum_retracts",
+        "Minimum retracts",
+        "With minimum retracts, the tool lifts between cuts only as high as the material and \
+         fixtures in between need plus the keep-down clearance; the note counts these low lifts \
+         and any full retracts to the safe height.",
+        "Nothing to do: the oracle checks every low rapid against the material it passes.",
+    ),
+    e(
         "keep_down_withheld",
         "No keep-down link offered",
         "Raster finishing or waterline offers no link between some pairs of cuts: they lie \
@@ -1129,6 +1188,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Shank in the material",
         "The tool cuts deeper than its flute length, so its shank would rub the material.",
         "Use a tool with longer flutes, or reduce the depth.",
+    ),
+    e(
+        "holder_contact",
+        "Tool holder hits the work",
+        "The tool holder, or the stack above it, touches the stock or the part: the tool sticks \
+         out too little for this cut.",
+        "Use a tool with more stickout or a slimmer holder, or cut this region from another \
+         index.",
     ),
     e(
         "fixture_contact",

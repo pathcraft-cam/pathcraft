@@ -24,7 +24,7 @@ description = "CAM for CNC mills and routers: parts to verified G-code"
 longDescription = """PathCraft turns parts (STL, 3MF, STEP, DXF, SVG) into G-code for CNC mills \
 and routers, and verifies every program before it is written. It runs as a desktop app, a \
 command-line tool and an MCP server (pathcraft-cli)."""
-homepage = "https://github.com/p3rd1x/pathcraft"
+homepage = "https://github.com/pathcraft-cam/pathcraft"
 category = "Graphics and Design"
 icons = ["icons/*.png"]
 resources = ["licences"]

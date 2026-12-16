@@ -326,6 +326,56 @@ fn inlay_plug() -> Value {
 
 pub struct New;
 
+/// `job.new`'s `libraries` (M2i.9): each a name a job can hold (not empty, at most
+/// `MAX_NAME_CHARS` characters, none twice, at most `MAX_JOB_LIBRARIES`), and, when the front
+/// end handed its libraries over (CLI, MCP), one of them. A name is never dropped: each problem
+/// is an `invalid_value` at the param.
+fn check_library_names(ctx: &Ctx, names: &[String]) -> Result<(), CommandError> {
+    let bad = |pointer: String, message: String| {
+        Err(CommandError::new(code::INVALID_VALUE, message).at(param(&pointer)))
+    };
+    if names.len() > pathcraft_job::MAX_JOB_LIBRARIES {
+        return bad(
+            "/libraries".to_owned(),
+            format!(
+                "{} libraries; a job uses at most {}",
+                names.len(),
+                pathcraft_job::MAX_JOB_LIBRARIES
+            ),
+        );
+    }
+    for (i, name) in names.iter().enumerate() {
+        let at = format!("/libraries/{i}");
+        if name.trim().is_empty() {
+            return bad(at, "a library name is empty".to_owned());
+        }
+        if name.chars().count() > pathcraft_job::MAX_NAME_CHARS {
+            return bad(
+                at,
+                format!(
+                    "the library name is longer than {} characters",
+                    pathcraft_job::MAX_NAME_CHARS
+                ),
+            );
+        }
+        if names.get(..i).is_some_and(|before| before.contains(name)) {
+            return bad(at, format!("the library `{name}` is listed twice"));
+        }
+        // A library the front end did not load is no library here.
+        if !ctx.tool_libraries.is_empty() && !ctx.tool_libraries.iter().any(|l| &l.name == name) {
+            let known: Vec<&str> = ctx.tool_libraries.iter().map(|l| l.name.as_str()).collect();
+            return bad(
+                at,
+                format!(
+                    "`{name}` is not one of the tool libraries here ({}); tools.list lists them",
+                    known.join(", ")
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewParams {
@@ -337,6 +387,11 @@ pub struct NewParams {
     /// True: replace an open job even if it has unsaved edits. Default: false.
     #[serde(default)]
     pub discard: bool,
+    /// The tool libraries the job uses (D119), in the user's order: names, no tools (a tool
+    /// comes into the job as its own copy). Each must be a library the front end loaded, when
+    /// it loaded any. Default: none.
+    #[serde(default)]
+    pub libraries: Vec<String>,
 }
 
 impl Command for New {
@@ -351,8 +406,16 @@ impl Command for New {
                    built-in example, use `job.open`. The job has no tools, parts or setups yet; \
                    add them with `job.edit` and `op.add`. Returns the job as `job.get` does. It \
                    replaces the open job and its history.\n\n\
+                   `libraries` names the tool libraries the job uses (D119; `tools.list` lists \
+                   them): the job's `libraries`, names only, so the job still has no tools.\n\n\
+                   A front end that hands its libraries to the engine (the CLI and the MCP \
+                   server) has each name checked against them; the desktop app's engine has no \
+                   list to check against, so the app says at start when a default library of \
+                   its preferences is gone, and never sends it.\n\n\
                    Errors: `invalid_job` when `machine` is not an id of the machine library \
-                   (`machine.list` lists them); `unsaved_changes` when the open job has unsaved \
+                   (`machine.list` lists them); `invalid_value` when a library name is empty, \
+                   too long or listed twice, there are too many, or a name is not one of the \
+                   libraries loaded here; `unsaved_changes` when the open job has unsaved \
                    edits: save them with `job.save`, or pass `discard: true` to drop them."
                 .into(),
             read_only: true,
@@ -362,6 +425,24 @@ impl Command for New {
                     before: vec![],
                     params: json!({ "machine": "generic-grbl-300x300", "name": "bracket" }),
                     expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "A new job that uses two tool libraries".into(),
+                    before: vec![],
+                    params: json!({
+                        "machine": "generic-grbl-300x300",
+                        "libraries": ["Shop", "Router bits"]
+                    }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "A library name listed twice".into(),
+                    before: vec![],
+                    params: json!({
+                        "machine": "generic-grbl-300x300",
+                        "libraries": ["Shop", "Shop"]
+                    }),
+                    expect: Expect::Error(code::INVALID_VALUE.into()),
                 },
                 Example {
                     title: "A machine that is not in the library".into(),
@@ -375,20 +456,27 @@ impl Command for New {
 
     fn run(ctx: &mut Ctx, p: NewParams) -> Result<Output<JobView>, CommandError> {
         guard_unsaved(ctx, p.discard)?;
-        let v = json!({
+        check_library_names(ctx, &p.libraries)?;
+        let mut v = json!({
             "schema": JOB_SCHEMA,
             "meta": { "name": p.name },
             "machine": { "ref": { "id": p.machine } },
             "tools": [], "parts": [], "setups": [],
         });
+        if !p.libraries.is_empty() {
+            v["libraries"] = json!(p.libraries);
+        }
         let job = validate(ctx, &v, "").map_err(|mut e| {
             for d in &mut e.diagnostics {
-                if d.location
-                    == Some(Location::Job {
-                        pointer: "/machine/ref/id".into(),
-                    })
-                {
-                    d.location = Some(param("/machine"));
+                match &d.location {
+                    Some(Location::Job { pointer }) if pointer == "/machine/ref/id" => {
+                        d.location = Some(param("/machine"));
+                    }
+                    // A library name's problem is the param's.
+                    Some(Location::Job { pointer }) if pointer.starts_with("/libraries") => {
+                        d.location = Some(param(pointer));
+                    }
+                    _ => {}
                 }
             }
             e.location = e.diagnostics.first().and_then(|d| d.location.clone());
@@ -403,10 +491,11 @@ pub struct Open;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OpenParams {
-    /// Path of a `*.pcjob.json` file. Give this or `job`.
+    /// Path of a `*.pcjob.json` file. Give this or `job`; with `job`, the file the job is
+    /// saved to, which is not read.
     #[serde(default)]
     pub path: Option<String>,
-    /// The job itself. Give this or `path`.
+    /// The job itself. Give this or `path`, or both to open it unsaved for that file.
     #[serde(default)]
     pub job: Option<Value>,
     /// True: replace an open job even if it has unsaved edits. Default: false.
@@ -425,7 +514,9 @@ impl Command for Open {
             body: "Call it before editing a job (`job.edit`, `op.add`, `op.update`, …) or \
                    running it with `session: true`. Give a `path` (a built-in example is \
                    `builtin:examples/<name>/job.json`, readable but never writable) or an \
-                   inline `job`. The job is validated as `job.validate` does; an invalid job is \
+                   inline `job`. Both open the inline job as the unsaved state of that file, \
+                   which is not read: its parts are found beside it and `job.save` writes it \
+                   (the desktop app recovers an autosaved job so). The job is validated as `job.validate` does; an invalid job is \
                    not opened. It replaces the open job and its history. The result is the job \
                    in its canonical form, as `job.save` writes it, with every default written \
                    out.\n\n\
@@ -440,6 +531,12 @@ impl Command for Open {
                     title: "Open an inline job".into(),
                     before: vec![],
                     params: json!({ "job": example_job() }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "An inline job for a file, opened unsaved".into(),
+                    before: vec![],
+                    params: json!({ "job": example_job(), "path": "recovered.pcjob.json" }),
                     expect: Expect::Ok(None),
                 },
                 Example {
@@ -466,16 +563,27 @@ impl Command for Open {
 
     fn run(ctx: &mut Ctx, p: OpenParams) -> Result<Output<JobView>, CommandError> {
         guard_unsaved(ctx, p.discard)?;
+        // Both: the inline job, unsaved, for the file at `path` (which is not read).
+        let (path, unsaved_for) = match (p.path, &p.job) {
+            (Some(path), Some(_)) => (None, Some(path)),
+            (path, _) => (path, None),
+        };
         let loaded = load_job(
             ctx,
             &JobSource {
-                path: p.path,
+                path,
                 job: p.job,
                 session: false,
             },
         )?;
-        let saved = loaded.path.is_some();
-        Ok(open(ctx, JobDoc::new(loaded.job, loaded.path, saved)))
+        let doc = match unsaved_for {
+            Some(path) => JobDoc::new(loaded.job, Some(path), false),
+            None => {
+                let saved = loaded.path.is_some();
+                JobDoc::new(loaded.job, loaded.path, saved)
+            }
+        };
+        Ok(open(ctx, doc))
     }
 }
 

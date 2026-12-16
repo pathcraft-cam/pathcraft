@@ -544,6 +544,16 @@ pub(crate) struct Form {
     pub focus: Option<String>,
     /// The field focused last (for tests and `ui.state`).
     pub focused: Option<String>,
+    /// The key of the value field (a number, a text, a switch, a choice) whose row is under
+    /// the pointer, else of the one that holds the keyboard focus, as of the last
+    /// [`Form::ui`]: what a picture beside the form highlights (the tool drawing's dimension,
+    /// M2i.4).
+    pub hover: Option<String>,
+    /// The key of the value field whose row [`Form::ui`] highlights: the one a picture beside
+    /// the form points at.
+    pub lit: Option<String>,
+    /// The field that holds the keyboard focus, while [`Form::ui`] draws.
+    held: Option<String>,
     /// The values as loaded (and as a new operation's preset filled them): a form whose values
     /// differ has unsaved changes ([`Form::changed`], M2b.20).
     pub loaded: BTreeMap<String, String>,
@@ -1121,12 +1131,12 @@ impl Form {
     }
 
     /// The number of items of list `key`.
-    fn count(&self, key: &str) -> usize {
+    pub(crate) fn count(&self, key: &str) -> usize {
         self.text(&format!("{key}#")).parse().unwrap_or(0)
     }
 
     /// Appends an item with empty fields to list `key`.
-    fn add_item(&mut self, key: &str, fields: &[Field]) {
+    pub(crate) fn add_item(&mut self, key: &str, fields: &[Field]) {
         let n = self.count(key);
         let item = format!("{key}/{n}");
         self.values.insert(format!("{item}#"), String::new());
@@ -1744,6 +1754,9 @@ impl Form {
 
     /// Focuses `response` and scrolls to it when it is the field to focus.
     fn take_focus(&mut self, key: &str, response: &egui::Response) {
+        if response.has_focus() {
+            self.held = Some(key.to_owned());
+        }
         if self.focus.as_deref() == Some(key) {
             if self.reveal {
                 response.scroll_to_me(Some(egui::Align::TOP));
@@ -1771,11 +1784,35 @@ impl Form {
             quiet = without_hints(fields);
             &quiet
         };
+        self.hover = None;
+        self.held = None;
         for field in fields {
             self.field_ui(ui, salt, field, "");
         }
+        if self.hover.is_none() {
+            self.hover = self.held.take();
+        }
         theme::clear_reset(ui);
         self.focus = None;
+    }
+
+    /// Notes whether the row `rect` of the value field `key` is under the pointer
+    /// ([`Form::hover`]; without one it is the field with the keyboard focus), and highlights
+    /// it in `slot`, a shape reserved behind it, while it is the row to highlight
+    /// ([`Form::lit`]).
+    fn link_row(&mut self, ui: &Ui, key: &str, rect: egui::Rect, slot: egui::layers::ShapeIdx) {
+        if ui.rect_contains_pointer(rect) {
+            self.hover = Some(key.to_owned());
+        }
+        if self.lit.as_deref() == Some(key) {
+            let rect = rect.expand2(egui::vec2(2.0, 1.0));
+            let bar = egui::Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height()));
+            let shapes = vec![
+                egui::Shape::rect_filled(rect, 3.0, theme::color::SELECTION),
+                egui::Shape::rect_filled(bar, 1.0, theme::color::ACCENT_STROKE),
+            ];
+            ui.painter().set(slot, egui::Shape::Vec(shapes));
+        }
     }
 
     /// Puts field `field` at `key` back to its saved value (M2g.5, its reset arrow): every
@@ -1854,10 +1891,21 @@ impl Form {
     /// The line under field `key`: its note, and where its value came from while it is the
     /// value that came from there. Its hint is in its label's tooltip (M2d.3).
     fn hint_text(&self, field: &Field, key: &str) -> Option<String> {
+        // A variant's value is its choice and its fields: its source holds while none of them
+        // changed since it was loaded (a new setup's origin from the preferences, M2i.12).
+        let kept = |v: &str| match &field.kind {
+            Kind::Variant { absent, variants } => {
+                self.text(&format!("{key}#")) == v.trim()
+                    && self
+                        .variant_note(field, key, absent, variants, "none")
+                        .is_none()
+            }
+            _ => self.text(key) == v.trim(),
+        };
         let source = self
             .sources
             .get(key)
-            .filter(|(v, _)| self.text(key) == v.trim())
+            .filter(|(v, _)| kept(v))
             .map(|(_, s)| s.as_str());
         // The note, where its value came from and its second unit always.
         let own = field.note.as_deref();
@@ -1992,10 +2040,29 @@ impl Form {
         row
     }
 
+    /// Draws `field` at `base` on its own, for a caller that lays a form's fields out itself
+    /// (the library window's table of feeds, M2i.5); `field` is in the form's units
+    /// ([`units::localise`]).
+    pub(crate) fn field_at(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
+        self.field_ui(ui, salt, field, base);
+    }
+
     /// Draws `field` at `base`; a click on its reset arrow (M2g.5) puts its saved value back
     /// once it is drawn.
     fn field_ui(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
+        let value = matches!(
+            field.kind,
+            Kind::Num { .. } | Kind::Int { .. } | Kind::Text { .. } | Kind::Bool | Kind::Choice(_)
+        );
+        // A value field's row, with a shape behind it for its highlight ([`Form::link_row`]).
+        let row = value.then(|| (ui.painter().add(egui::Shape::Noop), ui.cursor().min.y));
         self.field_ui_once(ui, salt, field, base);
+        if let Some((slot, top)) = row {
+            let bottom = ui.cursor().min.y - ui.spacing().item_spacing.y;
+            let (left, right) = (ui.max_rect().left(), ui.max_rect().right());
+            let rect = egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
+            self.link_row(ui, &format!("{base}{}", field.ptr), rect, slot);
+        }
         let (name, _) = theme::split_unit(&field.label);
         if !name.is_empty() && theme::take_reset(ui, name) {
             self.reset_field(field, &format!("{base}{}", field.ptr));
@@ -2573,9 +2640,11 @@ impl Form {
         let unit = theme::split_unit(&field.label).1.unwrap_or("mm");
         let label = format!("{FIT_MARGIN} ({unit})");
         let mkey = format!("{key}/margin");
-        // The margin is the form's own: loaded as 0, so it changes nothing until it is used.
+        // The margin is the form's own: loaded as the preferences' (M2i.12), else 0, so it
+        // changes nothing until it is used.
         if !self.values.contains_key(&mkey) {
-            self.set_loaded(&mkey, "0".to_owned());
+            let mm = crate::prefs::new_job::margin(ui.ctx());
+            self.set_loaded(&mkey, self.units.num(mm));
         }
         let mut text = self.values.get(&mkey).cloned().unwrap_or_default();
         let error = self.error_text(&mkey);

@@ -30,6 +30,7 @@ pub(crate) use fields::ENGRAVE_WIDTH_NOTE;
 pub(crate) use fields::OpContext;
 #[cfg(test)]
 pub(crate) use fields::is_planar;
+pub(crate) use fields::library_tool_fields_in;
 pub(crate) use fields::op_fields;
 pub(crate) use fields::part_fields;
 #[cfg(test)]
@@ -40,6 +41,9 @@ pub(crate) use fields::tool_fields;
 pub(crate) use fields::tool_fields_in;
 #[cfg(test)]
 pub(crate) use fields::{OVERRUN_PAST_RADIUS, STEP_DOWN_OF_D};
+pub(crate) use library_ui::MATERIAL_OF_PRESET;
+#[cfg(test)]
+pub(crate) use library_ui::cell_label as preset_cell_label;
 
 use crate::Shell;
 use crate::form::Field;
@@ -754,7 +758,7 @@ impl Shell {
         // edit will add it.
         let resolved = match place {
             Place::NewOp(_) | Place::At(_) => {
-                tool_choice::with_library_tool(&job, &self.library.tools, value)
+                tool_choice::with_library_tool(&job, &self.offered_tools(), value)
                     .ok()
                     .flatten()
             }
@@ -964,7 +968,7 @@ impl Shell {
                     // The Job: the job's own editor (M2c.9, M2f.3).
                     Selection::None => self.job_inspector(ui),
                     Selection::Machine => self.machine_editor(ui),
-                    Selection::Tools => self.tools_overview(ui),
+                    Selection::Tools | Selection::ToolGroup(_) => self.tools_overview(ui),
                     Selection::Tool(id) => self.tool_editor(ui, &id),
                     Selection::NewTool => self.new_tool_editor(ui),
                     Selection::Parts => self.parts_overview(ui),
@@ -994,7 +998,7 @@ impl Shell {
         let Some(j) = &self.ws.job else {
             return OpContext::default();
         };
-        let library = &self.library.tools;
+        let library = &self.offered_tools();
         let entry = tool_choice::chosen_tool(&j.job, library, tool);
         let tool_d = entry.as_ref().and_then(|t| {
             t["tool"]["measured_d"]
@@ -1051,7 +1055,7 @@ impl Shell {
         let mut probe = form.clone();
         let op = probe.build_all(&fields);
         Some(
-            match tool_choice::with_library_tool(&j.job, &self.library.tools, &op) {
+            match tool_choice::with_library_tool(&j.job, &self.offered_tools(), &op) {
                 Ok(Some((op, entry))) => (op, setup, vec![entry]),
                 // A library tool gone from the library: the engine names the missing tool.
                 _ => (op, setup, Vec::new()),
@@ -1150,7 +1154,9 @@ impl Shell {
                 return;
             };
             let ptr = format!("/setups/{s}/operations/{o}");
+            let named = self.names_library_of(&entry);
             let mut patch = vec![json!({ "op": "add", "path": "/tools/-", "value": entry })];
+            patch.extend(named);
             patch.extend(json_patch(&ptr, &op, &changed));
             let summary = format!("change {id}, with {copied}");
             let rename = self.rename_of(&place, &changed);
@@ -1290,7 +1296,7 @@ impl Shell {
         let no_tools = if laser {
             j.ids("lasers").is_empty()
         } else {
-            j.ids("tools").is_empty() && self.library.tools.is_empty()
+            j.ids("tools").is_empty() && self.offered_tools().is_empty()
         };
         // A preset's operation (M5.8, `floor_clearing`) starts from its own value and goes
         // before the operation it was made for.
@@ -1420,7 +1426,7 @@ impl Shell {
         let mut fields = op_fields(kind, &ctx);
         // A new operation's name may be left empty: the engine gives it the first free one.
         fields::new_op_name(&mut fields);
-        let library = self.library.tools.clone();
+        let library = self.offered_tools();
         let op_defaults = match &preset {
             Some(_) => crate::prefs::new_op::OpDefaults::default(),
             None => self.prefs().new_op,
@@ -1484,10 +1490,12 @@ impl Shell {
             };
             op["id"] = json!(id);
             let place = at.map_or("-".to_owned(), |o| o.to_string());
-            let patch = json!([
-                { "op": "add", "path": "/tools/-", "value": entry },
-                { "op": "add", "path": format!("/setups/{s}/operations/{place}"), "value": op },
-            ]);
+            let named = self.names_library_of(&entry);
+            let mut patch = vec![json!({ "op": "add", "path": "/tools/-", "value": entry })];
+            patch.extend(named);
+            patch.push(json!({
+                "op": "add", "path": format!("/setups/{s}/operations/{place}"), "value": op
+            }));
             let summary = format!("add {id}, with {copied}");
             if self
                 .edit("job.edit", json!({ "patch": patch, "summary": summary }))
@@ -1538,7 +1546,7 @@ impl Shell {
     fn library_tool_of(&mut self, op: &Value) -> Option<(Value, Value, String)> {
         let job = self.ws.job.as_ref().map(|j| j.job.clone())?;
         let choice = op["tool"].as_str().unwrap_or_default().to_owned();
-        match tool_choice::with_library_tool(&job, &self.library.tools, op) {
+        match tool_choice::with_library_tool(&job, &self.offered_tools(), op) {
             Ok(Some((op, entry))) => {
                 let copied = tool_choice::copied_text(&choice, &entry);
                 Some((op, entry, copied))
@@ -1627,6 +1635,25 @@ impl Shell {
         new: &Value,
         summary: &str,
     ) {
+        self.patch_checked_after(key, fields, place, old, new, summary, |_| Some(Vec::new()));
+    }
+
+    /// [`Shell::patch_checked`] with a step between the validation and the edit: `between`
+    /// runs once the job the edit would leave has passed the validator, and the edit is sent
+    /// only when it returns `Some`, with the patch operations it returns after the edit's own
+    /// (a linked tool's library store and the other copies of its library tool,
+    /// `library_link.rs`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn patch_checked_after(
+        &mut self,
+        key: &str,
+        fields: &[Field],
+        place: &Place,
+        old: &Value,
+        new: &Value,
+        summary: &str,
+        between: impl FnOnce(&mut Shell) -> Option<Vec<Value>>,
+    ) {
         let base = match place {
             Place::At(p) => p.clone(),
             Place::Append(p) => p.clone(),
@@ -1642,6 +1669,9 @@ impl Shell {
         if !self.validated(key, fields, place, new) {
             return;
         }
+        let Some(more) = between(self) else {
+            return;
+        };
         // A new Name renames the item wherever the job names it, in the same edit (M2c.1).
         let rename = self.rename_of(place, new);
         let mut summary = summary.to_owned();
@@ -1651,6 +1681,7 @@ impl Shell {
             }
             summary = format!("{summary}, renamed {}", r.to);
         }
+        ops.extend(more);
         self.edit_renaming(
             "job.edit",
             json!({ "patch": ops, "summary": summary }),
@@ -1762,10 +1793,17 @@ impl Shell {
         editor_heading(ui, Icon::Tool, &format!("Tool {id}"));
         demo_presets_note(ui, &old);
         self.library_link_ui(ui, id, &old);
+        self.tool_drawing_ui(ui, &key, &old, &fields);
         let place = Place::At(format!("/tools/{i}"));
         if let Some(new) = self.form_ui(ui, &key, &old, &fields, &place, "Apply tool") {
             // A demo preset whose numbers the user changed is no longer demo data.
             let new = crate::tool_library::presets_changed_lose_demo(&old, &new);
+            // A tool from a library that is at hand: the values go to the library tool too
+            // (M2i.7, `library_link.rs`).
+            if crate::tool_library::link_status(&self.libraries, &old).at_hand() {
+                self.apply_linked_tool(&key, &fields, &place, &old, &new);
+                return;
+            }
             // A renamed tool stays selected under its new Name (M2c.1).
             self.patch_checked(&key, &fields, &place, &old, &new, &format!("tool {id}"));
         }
@@ -1819,6 +1857,7 @@ impl Shell {
         {
             self.open_library_window();
         }
+        self.tool_drawing_ui(ui, "new-tool", &template, &fields);
         let place = Place::Append("/tools".to_owned());
         let (built, cancel) = self.form_ui_with(
             ui,

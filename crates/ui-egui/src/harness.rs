@@ -164,6 +164,10 @@ impl crate::files::FileDialog for FakeDialog {
 pub struct FakeFolders {
     pub shown: Rc<RefCell<Vec<String>>>,
     pub fail: Rc<RefCell<Option<String>>>,
+    /// Names whose load fails for now.
+    pub unreadable: Rc<RefCell<Vec<String>>>,
+    /// Folders of the store that are there without a file in them.
+    pub folders: Rc<RefCell<Vec<String>>>,
 }
 
 impl crate::files::FileManager for FakeFolders {
@@ -176,6 +180,9 @@ impl crate::files::FileManager for FakeFolders {
     }
 }
 
+/// The folder [`MemSettings`] says it keeps its files in.
+pub const MEM_SETTINGS_FOLDER: &str = "/home/u/.config/pathcraft";
+
 /// A settings store in memory for tests (M2b.5); a file "exists" when `files` has it, so the
 /// recent files see what the engine's host sees. `fail` makes every store fail.
 #[derive(Debug, Default, Clone)]
@@ -183,6 +190,10 @@ pub struct MemSettings {
     pub store: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
     pub files: SharedHost,
     pub fail: Rc<RefCell<Option<String>>>,
+    /// Names whose load fails for now.
+    pub unreadable: Rc<RefCell<Vec<String>>>,
+    /// Folders of the store that are there without a file in them.
+    pub folders: Rc<RefCell<Vec<String>>>,
 }
 
 impl MemSettings {
@@ -197,6 +208,9 @@ impl MemSettings {
 
 impl crate::files::Settings for MemSettings {
     fn load(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        if self.unreadable.borrow().iter().any(|n| n == name) {
+            return Err(format!("{name}: permission denied"));
+        }
         Ok(self.store.borrow().get(name).cloned())
     }
 
@@ -212,6 +226,146 @@ impl crate::files::Settings for MemSettings {
 
     fn exists(&self, path: &str) -> bool {
         self.files.0.borrow().contains_key(path)
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        if let Some(e) = self.fail.borrow().clone() {
+            return Err(e);
+        }
+        let mut store = self.store.borrow_mut();
+        if store.contains_key(to) {
+            return Err(format!("{to}: there is a file of that name already"));
+        }
+        let bytes = store
+            .remove(from)
+            .ok_or_else(|| format!("{from}: the file is not there"))?;
+        store.insert(to.to_owned(), bytes);
+        Ok(())
+    }
+
+    /// The store's folder in tests.
+    fn folder(&self) -> Option<String> {
+        Some(MEM_SETTINGS_FOLDER.to_owned())
+    }
+
+    /// A folder is there once a file is stored in it, or it is among `folders`.
+    fn names(&self, dir: &str) -> Result<Option<Vec<String>>, String> {
+        let prefix = format!("{dir}/");
+        let names: Vec<String> = self
+            .store
+            .borrow()
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix).map(str::to_owned))
+            .collect();
+        if names.is_empty() && !self.folders.borrow().iter().any(|f| f == dir) {
+            return Ok(None);
+        }
+        Ok(Some(names))
+    }
+}
+
+/// The autosave files in memory (M2i.10), shared by its clones: one PathCraft session's store
+/// writes its slot; [`MemAutosave::next_session`] is the store of the next start over the same
+/// files, as after a crash. `fail` makes every write fail.
+#[derive(Debug, Default, Clone)]
+pub struct MemAutosave {
+    pub files: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
+    /// Every snapshot written, oldest first.
+    pub writes: Rc<RefCell<Vec<crate::autosave::Snapshot>>>,
+    pub fail: Rc<RefCell<Option<String>>>,
+    /// The clock, seconds since 1970.
+    pub now: Rc<RefCell<u64>>,
+    /// This session's file.
+    pub slot: String,
+    /// Files [`AutosaveStore::left`](crate::autosave::AutosaveStore::left) cannot read, with why.
+    pub unreadable: Rc<RefCell<BTreeMap<String, String>>>,
+    /// What failed, until the shell asks.
+    pub failures: Rc<RefCell<Vec<String>>>,
+}
+
+impl MemAutosave {
+    pub fn new() -> Self {
+        MemAutosave {
+            slot: "session-1.json".to_owned(),
+            now: Rc::new(RefCell::new(1_800_000_000)),
+            ..Default::default()
+        }
+    }
+
+    /// The store of the next session over the same files (a slot of its own).
+    pub fn next_session(&self) -> Self {
+        let n = self
+            .slot
+            .trim_start_matches("session-")
+            .trim_end_matches(".json");
+        let n: u32 = n.parse().unwrap_or(0) + 1;
+        MemAutosave {
+            files: Rc::clone(&self.files),
+            writes: Rc::new(RefCell::new(Vec::new())),
+            fail: Rc::new(RefCell::new(None)),
+            now: Rc::clone(&self.now),
+            slot: format!("session-{n}.json"),
+            unreadable: Rc::clone(&self.unreadable),
+            failures: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
+
+    /// This session's file, if it is there.
+    pub fn own(&self) -> Option<Vec<u8>> {
+        self.files.borrow().get(&self.slot).cloned()
+    }
+}
+
+impl crate::autosave::AutosaveStore for MemAutosave {
+    fn left(&mut self) -> Vec<crate::autosave::Left> {
+        let unreadable = self.unreadable.borrow();
+        self.files
+            .borrow()
+            .iter()
+            .filter(|(id, _)| **id != self.slot && id.ends_with(".json"))
+            .map(|(id, b)| crate::autosave::Left {
+                id: id.clone(),
+                bytes: match unreadable.get(id) {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(b.clone()),
+                },
+            })
+            .collect()
+    }
+
+    fn write(&mut self, snapshot: crate::autosave::Snapshot) {
+        if let Some(e) = self.fail.borrow().clone() {
+            self.failures.borrow_mut().push(e);
+            return;
+        }
+        let bytes = snapshot.to_bytes(*self.now.borrow()).unwrap_or_default();
+        self.files.borrow_mut().insert(self.slot.clone(), bytes);
+        self.writes.borrow_mut().push(snapshot);
+    }
+
+    fn remove(&mut self) {
+        self.files.borrow_mut().remove(&self.slot);
+    }
+
+    fn discard(&mut self, id: &str) {
+        self.files.borrow_mut().remove(id);
+    }
+
+    fn set_aside(&mut self, id: &str) -> String {
+        let kept = format!("{id}.bad");
+        let mut files = self.files.borrow_mut();
+        if let Some(b) = files.remove(id) {
+            files.insert(kept.clone(), b);
+        }
+        kept
+    }
+
+    fn failures(&mut self) -> Vec<String> {
+        std::mem::take(&mut *self.failures.borrow_mut())
+    }
+
+    fn now_unix(&self) -> Option<u64> {
+        Some(*self.now.borrow())
     }
 }
 

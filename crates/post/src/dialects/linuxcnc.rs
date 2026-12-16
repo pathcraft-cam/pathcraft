@@ -11,13 +11,21 @@
 //! Tool changes are split files, the safe-subset default (gcode.md §1): emitting `T… M6`, which
 //! LinuxCNC supports, is not implemented yet. Lines stay within the safe subset's 70 characters
 //! (LinuxCNC itself reads up to 256, gcode.md §3).
+//!
+//! Rotary words (M6.13), from gcode.md §2 item 15: A, B and C are angles in degrees whatever
+//! G20/G21 say (LC-MC, LC-INI); a rotary axis is by default a "wrapped linear axis" whose
+//! position grows without limit, so the word is the unwrapped angle (`Wrap::Continuous`, D66),
+//! which holds only while the axis's `WRAPPED_ROTARY` is off, as each rotary file's header says;
+//! G0 is coordinated motion at the rapid rate (LC-G); `G93` is documented (LC-G).
 
 use super::Comments;
 use super::Decimals;
 use super::Dialect;
+use super::RotaryOutput;
 use super::Supports;
 use super::ToolChange;
 use super::Units;
+use super::Wrap;
 
 pub fn linuxcnc() -> Dialect {
     Dialect {
@@ -46,5 +54,11 @@ pub fn linuxcnc() -> Dialect {
             m8: true,
         },
         laser: None,
+        rotary: Some(RotaryOutput {
+            letters: &["A", "B", "C"],
+            wrap: Wrap::Continuous,
+            inverse_time: true,
+            config_note: "[AXIS_{axis}] WRAPPED_ROTARY = 0",
+        }),
     }
 }

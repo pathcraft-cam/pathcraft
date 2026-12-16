@@ -1,6 +1,6 @@
 # Control channel protocol
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 The desktop app's control channel lets an agent drive and look at the running app: run a
 registry command as if the user had clicked it, read what the UI shows, and take a screenshot.

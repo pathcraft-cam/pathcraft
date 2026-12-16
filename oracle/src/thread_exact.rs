@@ -396,6 +396,8 @@ pub struct ExactResult {
     pub continued: BTreeSet<u32>,
     /// Set when a move passed its budget.
     pub unsupported: Option<String>,
+    /// The tag of the move that passed its budget, for the finding's location.
+    pub unsupported_tag: Option<u32>,
     /// Depth evaluations spent.
     pub evals: u64,
 }
@@ -822,27 +824,28 @@ struct TriMove<'a> {
     reach: f64,
     /// The thread whose skin the triangle faces, where it has a witness ([`Skin::of`]).
     skin: Option<Skin<'a>>,
-    /// The thread and skin band at whose end face the triangle lies, where it does
-    /// ([`end_face`]).
-    end: Option<(&'a ThreadSpec, f64)>,
+    /// The height and skin band of a horizontal triangle at some thread's end, where it lies
+    /// at one ([`end_face`]).
+    end: Option<(f64, f64)>,
 }
 
-/// The thread at whose end the triangle lies as part of its end face (module docs, "The
-/// surface"), with the skin band `band`: a horizontal triangle (its vertices at one height) at
-/// the thread's `z_lo` or `z_hi`.
-fn end_face<'a>(
-    tri: &[Vec3; 3],
-    threads: &'a [ThreadSpec],
-    band: f64,
-) -> Option<(&'a ThreadSpec, f64)> {
+/// The height `z` and skin band `band` of a horizontal triangle (its vertices at one height)
+/// at the `z_lo` or `z_hi` of some thread, whose end face it may be part of (module docs, "The
+/// surface"); which thread's, if any, depends on the point ([`end_threads`]): two threads may
+/// end at one height (#538).
+fn end_face(tri: &[Vec3; 3], threads: &[ThreadSpec], band: f64) -> Option<(f64, f64)> {
     let [a, b, c] = *tri;
     if a.z != b.z || b.z != c.z {
         return None;
     }
+    end_threads(threads, a.z).next().map(|_| (a.z, band))
+}
+
+/// The threads with an end at height `z`.
+fn end_threads(threads: &[ThreadSpec], z: f64) -> impl Iterator<Item = &ThreadSpec> {
     threads
         .iter()
-        .find(|t| (a.z - t.z_lo).abs() <= RING_SLACK || (a.z - t.z_hi).abs() <= RING_SLACK)
-        .map(|t| (t, band))
+        .filter(move |t| (z - t.z_lo).abs() <= RING_SLACK || (z - t.z_hi).abs() <= RING_SLACK)
 }
 
 /// The radii of a thread's end face: its ring and the skin band on its air side.
@@ -996,12 +999,14 @@ impl Problem for TriMove<'_> {
         if self.threads.iter().any(|t| in_ring(t, p)) {
             return None;
         }
-        if let Some((t, band)) = self.end {
-            let (r, _, _) = t.cylindrical(p);
-            let (lo, hi) = end_radii(t, band);
-            if (lo..=hi).contains(&r) {
-                return None;
-            }
+        if let Some((z, band)) = self.end
+            && end_threads(self.threads, z).any(|t| {
+                let (r, _, _) = t.cylindrical(p);
+                let (lo, hi) = end_radii(t, band);
+                (lo..=hi).contains(&r)
+            })
+        {
+            return None;
         }
         reach_window(&self.tip.path, p, self.reach)
     }
@@ -1027,12 +1032,14 @@ impl Problem for TriMove<'_> {
                 && rmin >= r_in
                 && rmax <= r_out
         });
-        let end = self.end.is_some_and(|(t, band)| {
-            let (ax, ay) = (t.axis_point[0], t.axis_point[1]);
-            let xy = corners.map(|p| (p[0] - ax, p[1] - ay));
-            let rmax = xy.iter().map(|q| hypot(q.0, q.1)).fold(0.0, f64::max);
-            let (lo, hi) = end_radii(t, band);
-            hull_distance(&xy) >= lo && rmax <= hi
+        let end = self.end.is_some_and(|(z, band)| {
+            end_threads(self.threads, z).any(|t| {
+                let (ax, ay) = (t.axis_point[0], t.axis_point[1]);
+                let xy = corners.map(|p| (p[0] - ax, p[1] - ay));
+                let rmax = xy.iter().map(|q| hypot(q.0, q.1)).fold(0.0, f64::max);
+                let (lo, hi) = end_radii(t, band);
+                hull_distance(&xy) >= lo && rmax <= hi
+            })
         });
         if decided || end {
             return None;
@@ -1102,8 +1109,8 @@ fn witness(sk: &Skin, tm: &TriMove, p: [f64; 3], d: f64, q: [f64; 3], budget: &m
 
 /// The prune of a skin cell `c ± h` whose move holds the certificate (module docs, "The
 /// witness"): every value in it is at most `max(s, band)`, `s` the skin's thickness over
-/// `cos β` there, when every point of the cell lies in the skin and has a witness
-/// ([`Skin::holds`]); else `None`, and the cell keeps its depth's bound. The cell's image lies
+/// `cos β` there, when every point of the cell lies in the thread's ring (not kept) or in the
+/// skin with a witness ([`Skin::holds`]); else `None`, and the cell keeps its depth's bound. The cell's image lies
 /// in the convex hull of its corners: its radii between the hull's distance from the axis and
 /// the farthest corner, its heights between theirs.
 fn skin_cap(sk: &Skin, tm: &TriMove, c: [f64; 2], h: [f64; 2]) -> Option<f64> {
@@ -1119,7 +1126,10 @@ fn skin_cap(sk: &Skin, tm: &TriMove, c: [f64; 2], h: [f64; 2]) -> Option<f64> {
         .iter()
         .map(|p| p[2])
         .fold(f64::NEG_INFINITY, f64::max);
-    let (lo, hi) = sk.radii();
+    // The cell may run into the thread's ring, whose points in the Z range are not kept
+    // (#539: a boss at the major diameter, its facets touching the ring along their middles):
+    // the cap need hold only for its points in the skin.
+    let (lo, hi) = end_radii(t, sk.band);
     if !(rmin >= lo && rmax <= hi && zlo >= t.z_lo && zhi <= t.z_hi && rmin > 0.0) {
         return None;
     }
@@ -1651,11 +1661,12 @@ pub fn exact_gouges(
             (n, (Section::new(s), reach))
         })
         .collect();
-    let over = |out: &mut ExactResult| {
+    let over = |out: &mut ExactResult, tag: u32| {
         out.unsupported = Some(format!(
             "the exact thread check passed its budget on one move ({MOVE_EVALS} evaluations, \
              {MAX_OPEN} open cells)"
         ));
+        out.unsupported_tag = Some(tag);
     };
     for (i, mv) in moves.iter().enumerate() {
         cancel.check()?;
@@ -1671,7 +1682,7 @@ pub fn exact_gouges(
         let found = deepest(&prs, grow, tol, &mut budget);
         out.evals = out.evals.saturating_add(MOVE_EVALS - budget);
         let Ok(found) = found else {
-            over(&mut out);
+            over(&mut out, mv.tag);
             return Ok(out);
         };
         let Some((d, p)) = found else {

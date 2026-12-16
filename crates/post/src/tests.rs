@@ -78,10 +78,12 @@ fn run(p: &Program, m: &Machine, d: &Dialect) -> Result<Vec<PostedFile>, PostErr
         start: at(0.0, 0.0, 5.0),
         safe_z: 5.0,
         machine: m,
+        workholding: &pathcraft_job::Workholding::Table,
         dialect: d,
         wcs: WcsRegister::G54,
         job_name: "block",
         tool_names: &names,
+        keep_down: false,
     })
 }
 
@@ -329,6 +331,8 @@ fn a_move_that_turns_a_rotary_joint_is_refused() {
         dec: 3,
         feed_dec: 1,
         safe_z: 5.0,
+        keep_down: false,
+        rotary: None,
     };
     let prev = Joints(vec![0.0; 4]);
     // The same angle: written as before.
@@ -539,6 +543,7 @@ fn facing_end_to_end() {
         cancel: Default::default(),
         fixtures: Vec::new(),
         feed_cap: None,
+        faces: None,
     };
     let f = Facing {
         stepover: 0.6,
@@ -556,7 +561,7 @@ fn facing_end_to_end() {
     };
     let params = pathcraft_linking::LinkParams {
         op_pointer: ctx.op_pointer.clone(),
-        setup_pointer: ctx.setup_pointer.clone(),
+        clearance_pointer: format!("{}/clearance/plane/safe_z", ctx.setup_pointer),
         safe_z: 5.0,
         feeds,
         linking: Linking::default(),
@@ -996,10 +1001,12 @@ fn the_line_map_names_the_lines_each_item_wrote() {
         start: at(0.0, 0.0, 5.0),
         safe_z: 5.0,
         machine: &m,
+        workholding: &pathcraft_job::Workholding::Table,
         dialect: &d,
         wcs: WcsRegister::G54,
         job_name: "map",
         tool_names: &names,
+        keep_down: false,
     };
     let posted = post_mapped(&input).unwrap();
     assert_eq!(posted.files, post(&input).unwrap());
@@ -1184,10 +1191,12 @@ fn a_rapid_that_breaks_the_rapid_policy_is_an_error_never_output() {
         start: at(0.0, 0.0, 4.0),
         safe_z: 5.0,
         machine: &m,
+        workholding: &pathcraft_job::Workholding::Table,
         dialect: &d,
         wcs: WcsRegister::G54,
         job_name: "low",
         tool_names: &names,
+        keep_down: false,
     })
     .unwrap_err();
     assert_eq!(e.code, "invalid_ir", "{e}");
@@ -1196,6 +1205,62 @@ fn a_rapid_that_breaks_the_rapid_policy_is_an_error_never_output() {
     items.extend([rapid(0.0, 0.0, 8.0), rapid(10.0, 0.0, 8.0)]);
     let text = &run(&program(items), &machine(), &grbl()).unwrap()[0].text;
     assert!(text.contains("G0 X0 Y0\nG0 Z8\nG0 X10\n"), "{text}");
+}
+
+/// Under the keep-down policy (a setup that uses `retract: minimum`, M2h.16, D121) an XY rapid
+/// below the clearance height is written; a rapid in XY and along Z on one line is still an
+/// error, and so is a file whose first XY move would be below the clearance height.
+#[test]
+fn keep_down_rapids_move_in_xy_below_the_clearance_height() {
+    let names = BTreeMap::new();
+    let post_kd = |items: Vec<Item>, start: Pose| {
+        let (m, d, p) = (machine(), grbl(), program(items));
+        post(&PostInput {
+            program: &p,
+            start,
+            safe_z: 5.0,
+            machine: &m,
+            workholding: &pathcraft_job::Workholding::Table,
+            dialect: &d,
+            wcs: WcsRegister::G54,
+            job_name: "low",
+            tool_names: &names,
+            keep_down: true,
+        })
+    };
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 10.0, 5.0),
+        rapid(10.0, 10.0, 1.0),
+        rapid(20.0, 10.0, 1.0),
+        rapid(20.0, 30.0, 1.0),
+    ]);
+    let text = &post_kd(items, at(0.0, 0.0, 5.0)).unwrap()[0].text;
+    assert!(text.contains("G0 Z1\nG0 X20\nG0 Y30\n"), "{text}");
+    // Both at once: refused.
+    let mut items = head(1);
+    items.extend([rapid(10.0, 10.0, 5.0), rapid(20.0, 20.0, 1.0)]);
+    let e = post_kd(items, at(0.0, 0.0, 5.0)).unwrap_err();
+    assert!(e.message.contains("XY and along Z"), "{e}");
+    // X and Y at once below the clearance height: refused (docs/gcode.md §1).
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 10.0, 5.0),
+        rapid(10.0, 10.0, 1.0),
+        rapid(20.0, 30.0, 1.0),
+    ]);
+    let e = post_kd(items, at(0.0, 0.0, 5.0)).unwrap_err();
+    assert!(e.message.contains("X and Y at once"), "{e}");
+    // At the clearance height a rapid may still move in X and Y at once.
+    let mut items = head(1);
+    items.extend([rapid(10.0, 10.0, 5.0), rapid(20.0, 30.0, 5.0)]);
+    let text = &post_kd(items, at(0.0, 0.0, 5.0)).unwrap()[0].text;
+    assert!(text.contains("G0 X20 Y30\n"), "{text}");
+    // A file starting below the clearance height cannot place its XY there.
+    let mut items = head(1);
+    items.push(rapid(0.0, 0.0, 1.0));
+    let e = post_kd(items, at(0.0, 0.0, 4.0)).unwrap_err();
+    assert!(e.message.contains("below the clearance height"), "{e}");
 }
 
 /// GRBL acts on its real-time characters `!` (feed hold), `~` (cycle start) and `?` (status)
@@ -1214,10 +1279,12 @@ fn comments_carry_no_real_time_characters() {
             start: at(0.0, 0.0, 5.0),
             safe_z: 5.0,
             machine: &m,
+            workholding: &pathcraft_job::Workholding::Table,
             dialect: &d,
             wcs: WcsRegister::G54,
             job_name: "hold! ~ what?",
             tool_names: &names,
+            keep_down: false,
         })
         .unwrap();
         let text = &files[0].text;
@@ -1589,10 +1656,12 @@ fn milling_and_laser_work_go_to_separate_files() {
         start: at(0.0, 0.0, 5.0),
         safe_z: 5.0,
         machine: &m,
+        workholding: &pathcraft_job::Workholding::Table,
         dialect: &d,
         wcs: WcsRegister::G54,
         job_name: "block",
         tool_names: &input_names,
+        keep_down: false,
     })
     .unwrap();
     let files = &posted.files;
@@ -1666,4 +1735,350 @@ fn a_burning_arc_carries_its_power() {
         text.contains("G0 Z0\nG3 X0 Y10 I-10 J0 F1200 S500\nS0\nG0 Z5\n"),
         "{text}"
     );
+}
+
+// Rotary output (M6.13, architecture §12.1).
+
+const LINUXCNC: &str = include_str!("../../../machines/generic-linuxcnc-400x300.json");
+
+/// The library's LinuxCNC router with an A axis along X added, turning about -X (RS274's
+/// positive turn, gcode.md §2 item 15), its pivot on the G54 hint's Y and Z (D63).
+fn rotary_machine(range: pathcraft_job::RotaryRange) -> Machine {
+    let mut m = Machine::from_json(LINUXCNC).unwrap();
+    m.axes.push(pathcraft_job::Axis::Rotary {
+        name: "A".into(),
+        dir: [-1.0, 0.0, 0.0],
+        pivot: [0.0, 150.0, -60.0],
+        range,
+        max_feed: 3600.0,
+        max_accel: 600.0,
+        removable: false,
+        body: None,
+    });
+    m.kinematics.part_side = vec!["A".into()];
+    m
+}
+
+fn continuous() -> pathcraft_job::RotaryRange {
+    pathcraft_job::RotaryRange::Continuous(pathcraft_job::Continuous::Continuous)
+}
+
+fn on_a() -> pathcraft_job::Workholding {
+    pathcraft_job::Workholding::Rotary {
+        joint: "A".into(),
+        pivot: None,
+    }
+}
+
+const SAFE_R: f64 = 30.0;
+
+fn run_rotary(
+    items: Vec<Item>,
+    m: &Machine,
+    d: &Dialect,
+    workholding: &pathcraft_job::Workholding,
+) -> Result<Vec<PostedFile>, PostError> {
+    let mut p = program(items);
+    p.blocks[0].axis_mode = AxisMode::Indexed;
+    post(&PostInput {
+        program: &p,
+        start: at(0.0, 0.0, SAFE_R),
+        safe_z: SAFE_R,
+        machine: m,
+        workholding,
+        dialect: d,
+        wcs: WcsRegister::G54,
+        job_name: "bar",
+        tool_names: &BTreeMap::new(),
+        keep_down: false,
+    })
+}
+
+fn reorient_to(axis: UnitVec3, deg: f64, to: (f64, f64, f64)) -> Item {
+    Item::Reorient {
+        axis,
+        hint: vec![pathcraft_ir::JointHint {
+            joint: "A".into(),
+            deg,
+        }],
+        to: Vec3::new(to.0, to.1, to.2),
+    }
+}
+
+/// The top face, then a quarter turn to the front (-Y) at the clearance height.
+fn top_then_front() -> Vec<Item> {
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        feed(500.0, 10.0, 0.0, 10.0),
+        rapid(10.0, 0.0, SAFE_R),
+        reorient_to(-UnitVec3::Y, 90.0, (10.0, -SAFE_R, 0.0)),
+        mv(
+            MoveKind::Rapid,
+            Pose::new(Vec3::new(20.0, -SAFE_R, 0.0), -UnitVec3::Y),
+        ),
+    ]);
+    items
+}
+
+#[test]
+fn a_reorientation_is_a_rapid_of_the_rotary_word_alone_on_the_clearance_surface() {
+    let m = rotary_machine(continuous());
+    let files = run_rotary(top_then_front(), &m, &dialects::linuxcnc(), &on_a()).unwrap();
+    let text = &files[0].text;
+    let motion: Vec<&str> = text.lines().filter(|l| !l.starts_with('(')).collect();
+    // After the preamble: the retract, the file's own rotation, then the cut.
+    let from = motion.iter().position(|l| *l == "G54").unwrap();
+    assert_eq!(
+        &motion[from + 1..],
+        [
+            "G0 Z30",
+            "G0 A0",
+            "M3 S18000",
+            "G4 P3",
+            "G0 X10 Y0",
+            "G1 Z10 F500",
+            "G0 Z30",
+            "G0 A90",
+            "G0 X20",
+            "M5",
+            "M9",
+            "M30"
+        ]
+    );
+    assert!(text.contains("(Origin on the A axis: zero Y and Z on its centreline)"));
+    assert!(text.contains("(Controller config: [AXIS_A] WRAPPED_ROTARY = 0)"));
+}
+
+#[test]
+fn every_file_commands_the_rotary_joint_after_its_retract() {
+    let m = rotary_machine(continuous());
+    let mut items = top_then_front();
+    items.extend(head(2));
+    items.push(mv(
+        MoveKind::Rapid,
+        Pose::new(Vec3::new(30.0, -SAFE_R, 0.0), -UnitVec3::Y),
+    ));
+    let files = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap();
+    assert_eq!(files.len(), 2);
+    let second: Vec<&str> = files[1]
+        .text
+        .lines()
+        .filter(|l| !l.starts_with('('))
+        .collect();
+    let from = second.iter().position(|l| *l == "G54").unwrap();
+    // The joint may stand anywhere when a file starts: its angle comes before any motion.
+    assert_eq!(&second[from + 1..from + 3], ["G0 Z30", "G0 A90"]);
+}
+
+#[test]
+fn a_rotation_below_the_clearance_surface_is_refused() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        feed(500.0, 10.0, 0.0, 10.0),
+        reorient_to(-UnitVec3::Y, 90.0, (10.0, -SAFE_R, 0.0)),
+    ]);
+    let e = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert!(e.message.contains("below the clearance height"), "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(5)));
+}
+
+#[test]
+fn an_index_angle_off_the_controllers_grid_is_an_error_naming_the_nearest() {
+    let m = rotary_machine(continuous());
+    let (s, c) = pathcraft_geom::m::sin_cos_deg(90.0004);
+    let axis = UnitVec3::new(Vec3::new(0.0, -s, c)).unwrap();
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        reorient_to(axis, 90.0004, (10.0, -SAFE_R, 0.0)),
+    ]);
+    let e = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    assert!(e.message.contains("90° and 90.001°"), "{e}");
+}
+
+#[test]
+fn the_rotary_range_is_the_envelope() {
+    let m = rotary_machine(pathcraft_job::RotaryRange::Limited {
+        min: -10.0,
+        max: 100.0,
+    });
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        reorient_to(-UnitVec3::Z, 180.0, (10.0, 0.0, -SAFE_R)),
+    ]);
+    let e = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap_err();
+    assert_eq!(e.code, "envelope");
+}
+
+#[test]
+fn a_rotary_setup_needs_a_dialect_and_machine_that_write_it() {
+    let m = rotary_machine(continuous());
+    // GRBL has no verified rotary entry.
+    let e = run_rotary(top_then_front(), &m, &grbl(), &on_a()).unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    assert!(e.message.contains("no verified rotary output"), "{e}");
+    // The workholding names a joint the machine lacks.
+    let on_b = pathcraft_job::Workholding::Rotary {
+        joint: "B".into(),
+        pivot: None,
+    };
+    assert_eq!(
+        run_rotary(top_then_front(), &m, &dialects::linuxcnc(), &on_b)
+            .unwrap_err()
+            .code,
+        "unsupported_axis_mode"
+    );
+    // A table setup on the same machine does not turn the joint.
+    let e = run_rotary(
+        top_then_front(),
+        &m,
+        &dialects::linuxcnc(),
+        &pathcraft_job::Workholding::Table,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "unsupported_axis_mode");
+    // Laser work in a rotary setup.
+    let mut items = vec![Item::Laser {
+        tool: "diode".into(),
+        mode: pathcraft_ir::LaserMode::Dynamic,
+    }];
+    items.push(Item::Laser {
+        tool: "diode".into(),
+        mode: pathcraft_ir::LaserMode::Off,
+    });
+    assert_eq!(
+        run_rotary(items, &m, &dialects::linuxcnc(), &on_a())
+            .unwrap_err()
+            .code,
+        "unsupported"
+    );
+}
+
+#[test]
+fn a_table_setup_writes_no_rotary_word() {
+    // The same machine, a 3-axis program: byte for byte what the post wrote before M6.13.
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([rapid(10.0, 0.0, 5.0), feed(500.0, 10.0, 0.0, 1.0)]);
+    let mut p = program(items);
+    p.blocks[0].axis_mode = AxisMode::Fixed;
+    let text = &run(&p, &m, &dialects::linuxcnc()).unwrap()[0].text;
+    assert!(
+        !text.contains(" A") && !text.contains("WRAPPED_ROTARY"),
+        "{text}"
+    );
+}
+
+/// The IR gives the tip after a reorientation (`to`); a rotary-only move must leave it there
+/// through the machine's kinematics, or the post refuses before writing the rotation: it never
+/// moves X, Y or Z to make up the difference.
+#[test]
+fn a_reorientation_whose_tip_the_machine_does_not_reach_is_refused() {
+    let m = rotary_machine(continuous());
+    let with_to = |to: (f64, f64, f64)| {
+        let mut items = head(1);
+        items.extend([
+            rapid(10.0, 0.0, SAFE_R),
+            reorient_to(-UnitVec3::Y, 90.0, to),
+        ]);
+        run_rotary(items, &m, &dialects::linuxcnc(), &on_a())
+    };
+    // Within the tolerance: written.
+    let ok = with_to((10.0, -SAFE_R + 0.5e-6, 0.0)).unwrap();
+    assert!(ok[0].text.contains("\nG0 A90\n"));
+    // Off by more, or turned the other way (A = +90 about -X takes +Z to -Y, not +Y).
+    for to in [(10.0, -SAFE_R + 2e-6, 0.0), (10.0, SAFE_R, 0.0)] {
+        let e = with_to(to).unwrap_err();
+        assert_eq!(e.code, "invalid_ir", "{to:?}");
+        assert!(
+            e.message.contains("the program and the machine disagree"),
+            "{e}"
+        );
+        assert_eq!((e.block, e.item), (Some(0), Some(4)));
+    }
+}
+
+/// #570's review, S1: a reorientation that keeps the angle writes nothing, and its `to` is
+/// still checked: a different tip at the same angle is refused, not posted silently.
+#[test]
+fn a_reorientation_that_keeps_the_angle_still_checks_its_tip() {
+    let m = rotary_machine(continuous());
+    let twice = |second: (f64, f64, f64)| {
+        let mut items = head(1);
+        items.extend([
+            rapid(10.0, 0.0, SAFE_R),
+            reorient_to(-UnitVec3::Y, 90.0, (10.0, -SAFE_R, 0.0)),
+            reorient_to(-UnitVec3::Y, 90.0, second),
+        ]);
+        run_rotary(items, &m, &dialects::linuxcnc(), &on_a())
+    };
+    let files = twice((10.0, -SAFE_R, 0.0)).unwrap();
+    assert_eq!(files[0].text.matches("G0 A90").count(), 1);
+    let e = twice((55.0, -SAFE_R, 7.0)).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert!(
+        e.message.contains("the program and the machine disagree"),
+        "{e}"
+    );
+    assert_eq!((e.block, e.item), (Some(0), Some(5)));
+}
+
+/// #570's review, S2: the angle is solved at the tip after the turn, not at the old tip in the
+/// new frame, so a Z travel that stops short of the old tip's mirror image refuses nothing.
+#[test]
+fn a_reorientation_is_solved_at_its_own_tip() {
+    let mut m = rotary_machine(continuous());
+    // Z from -120 to 0 at the hint's Z of -100: -20 to 100 in WCS terms.
+    m.wcs_hint.insert(WcsRegister::G54, [200.0, 150.0, -100.0]);
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        reorient_to(-UnitVec3::Z, 180.0, (10.0, 0.0, -SAFE_R)),
+    ]);
+    let files = run_rotary(items, &m, &dialects::linuxcnc(), &on_a()).unwrap();
+    assert!(files[0].text.contains("\nG0 A180\n"), "{}", files[0].text);
+}
+
+/// #570's review, S3: the clearance cylinder's argument needs the joint across the tool axis,
+/// and RS274 gives each letter its axis.
+#[test]
+fn a_rotary_joint_along_the_tool_axis_or_off_its_letter_is_refused() {
+    let with = |name: &str, dir: [f64; 3]| {
+        let mut m = Machine::from_json(LINUXCNC).unwrap();
+        m.axes.push(pathcraft_job::Axis::Rotary {
+            name: name.into(),
+            dir,
+            pivot: [200.0, 150.0, -60.0],
+            range: continuous(),
+            max_feed: 3600.0,
+            max_accel: 600.0,
+            removable: false,
+            body: None,
+        });
+        m.kinematics.part_side = vec![name.into()];
+        let on = pathcraft_job::Workholding::Rotary {
+            joint: name.into(),
+            pivot: None,
+        };
+        let mut items = head(1);
+        items.push(rapid(10.0, 0.0, SAFE_R));
+        run_rotary(items, &m, &dialects::linuxcnc(), &on)
+    };
+    for (name, dir) in [
+        ("C", [0.0, 0.0, -1.0]),
+        ("A", [0.0, 1.0, 0.0]),
+        ("B", [1.0, 0.0, 0.0]),
+    ] {
+        let e = with(name, dir).unwrap_err();
+        assert_eq!(e.code, "unsupported_axis_mode", "{name}: {e}");
+    }
+    // A about either sign of X, and B about Y, are written.
+    assert!(with("A", [1.0, 0.0, 0.0]).is_ok());
+    assert!(with("B", [0.0, -1.0, 0.0]).is_ok());
 }

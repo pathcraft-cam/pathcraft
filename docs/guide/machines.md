@@ -1,6 +1,6 @@
 # Choosing a machine and controller
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 Every job names a machine. The machine definition tells PathCraft three things it cannot
 guess: how far each axis travels and how fast it may go, what the spindle can do, and which
@@ -93,7 +93,7 @@ pathcraft-cli run builtin:examples/16-linuxcnc-plate/job.json -o plate.ngc
 | FluidNC | `fluidnc` | ESP32-based control. The machine file states the controller's arc tolerance (`controller.arc_tolerance_mm`), without which nothing is written; no laser programs. |
 
 The dialect pages of this site list what each one writes: units, decimals, arcs, comments and
-the longest line. A controller that is not in the list has no dialect yet; do not run a
+the longest line. A controller that is not in the list has no dialect; do not run a
 program written for another controller on it, because the verifier has checked the program as
 the named controller reads it.
 

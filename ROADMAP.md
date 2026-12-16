@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-12-10 (M2g close)
+> **Last reviewed:** 2026-12-15 (M2i close)
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI.
 Next: **alpha** at the end of M1 ([stages](docs/roadmap.md#stages)).
@@ -19,8 +19,8 @@ agent-hours and so far run 5–8× high (D39). What each package changed is in i
 
 | Number | Value |
 |---|---|
-| Corpus | **36 parts pass** the oracle on their machine's dialect, and their 70 runs on the other dialects of the build (2 laser runs skipped: those dialects write no laser work): 0 gouges, 0 rapid or limit errors. Coverage is 100 % on 32 parts (the tabs of 15-plate-two-tools excused, D47) and the laser coverage 100 % on 35-laser-tag; 25-adaptive-sharp covers 99.87 %, 20-freeform (Z-level roughing at an allowance) 55.9 % and 21-nest-sheet 17.3 %, each at or above its floor. Measured by `cargo xtask verify-corpus`, never estimated |
-| STEP corpus | **32 of 33** NIST files import (floor 32); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
+| Corpus | **37 parts pass** the oracle on their machine's dialect, and their 70 runs on the other dialects of the build (4 laser runs skipped: those dialects write no laser work): 0 gouges, 0 rapid or limit errors. Coverage is 100 % on 32 parts (the tabs of 15-plate-two-tools excused, D47) and the laser coverage 100 % on 35-laser-tag and 37-laser-dome; 25-adaptive-sharp covers 99.87 %, 20-freeform (Z-level roughing at an allowance) 55.9 % and 21-nest-sheet 17.3 %, each at or above its floor. Measured by `cargo xtask verify-corpus`, never estimated |
+| STEP corpus | **33 of 34** files import (the 33 NIST files and the owner's Advent wreath body; floor 33); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
 | Owner questions open | **0** |
 
 ## Milestones
@@ -41,8 +41,8 @@ has every package done.
 | M2f | One role per UI area (D62): a ribbon of tools without the job's state, deletion and a Job node in the job tree, an inspector of the selected element, context menus | packages done; closes with the owner's walkthrough sign-off | — |
 | M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar, the view cube, a part's pose with an anchor (D87) | packages done; closes with the owner's walkthrough sign-off | — |
 | M2h | UI review 5: material kind optional, feeds from the tool, the cylinder in the setup form and *Fit to part*, lay flat on every planar face, *Align with stock*, toolpath display in the job tree, waterline on faces and by region, `retract: minimum` | under way | — |
-| M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | under way | — |
-| M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) and a corpus credential for CI | — |
+| M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | packages done; closes with the owner's walkthrough sign-off | — |
+| M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
 | M6 | Indexed 4th axis (3+1) | under way | — |
@@ -54,18 +54,18 @@ Agent time is not what limits progress; these items are (D39). In order:
 
 1. The hardware check on your Makera Z1 Pro (I/J mode, preamble words, firmware build, arc-radius
    check, and the arc chord error from the machine's own configuration; architecture §6),
-   before the Makera dialect (M1.20). The kit is in `p3rd1x/pathcraft-research`,
+   before the Makera dialect (M1.20). The kit is in `pathcraft-cam/pathcraft-research`,
    `hardware-checks/makera-z1/`. The stock Smoothieware post (M1.18) does not wait for it
    (D100).
-2. Add your research notes to `p3rd1x/pathcraft-research` (D34), into the scaffold its README
+2. Add your research notes to `pathcraft-cam/pathcraft-research` (D34), into the scaffold its README
    describes.
 3. At the end of M1: cut at least 3 corpus 2.5D parts on the Makera Z1 Pro for alpha
    ([stages](docs/roadmap.md#stages)).
 4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
    docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion
    of M1 or M2 is ticked.
-5. The walkthrough sign-offs that close M2b, M2c, M2d, M2e, M2f and M2g; all their packages are in. M2e's
-   is on `17-hemisphere-r25`: the stock follows the tool, speeds 1× to 100× in machine time (the
+5. The walkthrough sign-offs that close M2b, M2c, M2d, M2e, M2f, M2g and M2i; all their packages
+   are in. M2e's is on `17-hemisphere-r25`: the stock follows the tool, speeds 1× to 100× in machine time (the
    bar shows the speed reached where the stock cannot keep up), the bar's text still; Calculate
    and imports off the UI thread under the job tree's overlay, *Cancel* stopping them, and an
    edit planning only the operations it reaches; the *Arrange* group, *Lay flat* and *Move /
@@ -75,7 +75,11 @@ Agent time is not what limits progress; these items are (D39). In order:
    (D77) on `17-hemisphere-r25`: the eye only hides and *In program* switches, out of date only
    where a plan changes, the bins, the inspector's *Reset all* and *Close*, the selection on the
    body, lay flat on hull facets, the keep-down links, the program bar, the view cube, and the
-   part inspector's pose with its anchor. To judge in
+   part inspector's pose with its anchor. M2i's is of the review's points of 2026-12-13: *Close
+   job*, the colour key as the toolpath switch, the library window with the tool drawing, a
+   linked tool refreshed from its library with a notice and *Detach from library*, the job
+   tree's *Tools* by library, the preferences' groups and search, autosave and recovery, and
+   the defaults of new operations and jobs. To judge in
    M2c's and M2d's: an editor field has no hint line under it, so an error that appears or
    disappears as the field is left moves the rows below it.
 6. D54 (#104): the four points the oracle session put to you on #102: whether the normal measure
@@ -90,26 +94,17 @@ Agent time is not what limits progress; these items are (D39). In order:
      is an item's one name), are removed (a format change);
    - the T number a library tool gets in a job where its own is taken: the next after the job's
      highest (as built) or the lowest free one.
-8. M3's exit criteria; all its packages are in: a read-only credential for
-   `p3rd1x/pathcraft-corpus` as a repository secret, so CI runs `step-corpus` (it reads "not
-   run" without one).
-9. M4: review its work packages (docs/roadmap.md), and the logs of two machines' measured run
+8. M4: review its work packages (docs/roadmap.md), and the logs of two machines' measured run
    times for the cycle-time criterion (M4.13).
-10. M5: review its work packages (docs/roadmap.md), then:
-    - the values of M5.48 (the tri-dexel stock's playback, D92, assigned to the oracle-only
-      session), decided in its pull request, and whether the oracle gains the `drill` cutter
-      kind's sweep (docs/roadmap.md, "Open");
+9. M5: review its work packages (docs/roadmap.md), then:
+    - whether the oracle gains the `drill` cutter kind's sweep (docs/roadmap.md, "Open");
     - how GRBL 1.1 is signed off without hardware (docs/roadmap.md, "Open"); FluidNC, v1.0's
       conditional controller (D88), is accepted on your ESP32 without a machine (M5.25, M5.26);
     - which further machines you want in the machine library (M5.27); it may name real
       products, as the Makera Z1 and Z1 Pro (D100);
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and
-      where the docs site is hosted while the repository is private (M5.33).
-11. M2h: review its work packages (docs/roadmap.md), and assign the oracle-only session (D33)
-    for M2h.13 (the reference for a waterline on selected faces) and M2h.15 (the keep-down rapid
-    policy), whose tolerance values are yours.
-12. M2i: review its work packages (docs/roadmap.md).
-13. Open pull requests waiting for review or merge.
+      where the docs site is hosted (M5.33).
+10. Open pull requests waiting for review or merge.
 
 ## Code structure
 

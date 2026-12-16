@@ -109,11 +109,25 @@ impl CutterShape {
     }
 
     /// The shape grown by `e` (mm) in every direction about the same axis, its tip `e` lower:
-    /// radius, corner and shank radius `+ e`, flute length `+ 2e`. It holds the original shape
-    /// moved by any vector of length at most `e` (the Minkowski sum with a ball of radius `e`),
-    /// so a chord swept with it stands for every point of its arc within `e` (oracle.md §2 step
-    /// 3). The caller lowers the tip by `e`.
+    /// radius, corner and shank radius `+ e`. It holds the original shape moved by any vector
+    /// of length at most `e` (the Minkowski sum with a ball of radius `e`), so a chord swept
+    /// with it stands for every point of its arc within `e` (oracle.md §2 step 3). The caller
+    /// lowers the tip by `e`.
+    ///
+    /// The flute length, counted from the lowered tip, follows the wider of flutes and shank.
+    /// The grown shank starts `e` below the original one, at the original flute length from the
+    /// lowered tip; the grown flutes end `e` above theirs, at `+ 2e`. A shank wider than the
+    /// flutes takes over where its own growth starts (flute length unchanged), and the flutes
+    /// keep the band below at their grown radius, which holds theirs. A shank no wider takes over
+    /// where the grown flutes end (`+ 2e`), and the flutes hold the shank's growth below.
     pub fn grown(&self, e: f64) -> CutterShape {
+        let fl = |radius: f64, flute_length: f64, shank_radius: f64| {
+            if shank_radius > radius {
+                flute_length
+            } else {
+                flute_length + 2.0 * e
+            }
+        };
         match *self {
             CutterShape::Flat {
                 radius,
@@ -121,7 +135,7 @@ impl CutterShape {
                 shank_radius,
             } => CutterShape::Flat {
                 radius: radius + e,
-                flute_length: flute_length + 2.0 * e,
+                flute_length: fl(radius, flute_length, shank_radius),
                 shank_radius: shank_radius + e,
             },
             CutterShape::Ball {
@@ -130,7 +144,7 @@ impl CutterShape {
                 shank_radius,
             } => CutterShape::Ball {
                 radius: radius + e,
-                flute_length: flute_length + 2.0 * e,
+                flute_length: fl(radius, flute_length, shank_radius),
                 shank_radius: shank_radius + e,
             },
             CutterShape::Bull {
@@ -141,7 +155,7 @@ impl CutterShape {
             } => CutterShape::Bull {
                 radius: radius + e,
                 corner: corner + e,
-                flute_length: flute_length + 2.0 * e,
+                flute_length: fl(radius, flute_length, shank_radius),
                 shank_radius: shank_radius + e,
             },
             // A cone grown by a ball is the cone with rounded edges; the cone of the same angle
@@ -161,7 +175,7 @@ impl CutterShape {
                     radius: radius + e,
                     tip: tip + e * (1.0 - sin) / cos,
                     tan,
-                    flute_length: flute_length + 2.0 * e,
+                    flute_length: fl(radius, flute_length, shank_radius),
                     shank_radius: shank_radius + e,
                 }
             }

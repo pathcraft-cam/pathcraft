@@ -148,7 +148,7 @@ jobs:
             && github.event.workflow_run.event == 'pull_request'
             && (github.event.workflow_run.conclusion == 'success'
               || github.event.workflow_run.conclusion == 'failure')) }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
@@ -231,7 +231,7 @@ jobs:
   merge:
     needs: select
     if: ${{ needs.select.outputs.count != '' && needs.select.outputs.count != '0' }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
       contents: read
@@ -315,15 +315,13 @@ jobs:
   # tree from the batch's base and stops unless it is the recorded one; the script is a copy
   # taken before the merge, and the token is not left in the checkout.
   #
-  # Runners (Ubicloud bills per core-minute): `test-b` and `test-c` get 8 vCPU, because their
-  # time is test binaries whose tests fill every core. `test-a` keeps 4: most of its time is one
-  # test on one core. `checks` and `corpus` are shorter, and `golden` does not spread (the
-  # goldens are one test at a time, half of it on one thread); they keep 4 vCPU. `merge` and
-  # `deny` take 2.
+  # Runners: every job runs on GitHub's standard hosted Linux runner (4 vCPU for a public
+  # repository, without a minute limit). The jobs run side by side, so a batch takes as long as
+  # its longest job, `test-c`.
   checks:
     needs: [select, merge]
     if: ${{ needs.merge.outputs.any == 'true' }}
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
@@ -353,7 +351,7 @@ jobs:
     if: >-
       ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
         || fromJSON(needs.merge.outputs.affected).jobs['test-a']) }}
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     permissions:
       contents: read
@@ -410,7 +408,7 @@ jobs:
     if: >-
       ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
         || fromJSON(needs.merge.outputs.affected).jobs['test-b']) }}
-    runs-on: ubicloud-standard-8-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     permissions:
       contents: read
@@ -467,7 +465,7 @@ jobs:
     if: >-
       ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
         || fromJSON(needs.merge.outputs.affected).jobs['test-c']) }}
-    runs-on: ubicloud-standard-8-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     permissions:
       contents: read
@@ -526,7 +524,7 @@ jobs:
     if: >-
       ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
         || fromJSON(needs.merge.outputs.affected).jobs['golden']) }}
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
@@ -565,7 +563,7 @@ jobs:
     if: >-
       ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
         || fromJSON(needs.merge.outputs.affected).jobs['corpus']) }}
-    runs-on: ubicloud-standard-4-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
@@ -604,7 +602,7 @@ jobs:
           fi
       - uses: actions/checkout@v7
         with:
-          repository: p3rd1x/pathcraft-corpus
+          repository: pathcraft-cam/pathcraft-corpus
           ssh-key: ${{ secrets.CORPUS_DEPLOY_KEY }}
           persist-credentials: false
           fetch-depth: 0
@@ -626,7 +624,7 @@ jobs:
     if: >-
       ${{ needs.merge.outputs.any == 'true' && (needs.merge.outputs.affected == ''
         || fromJSON(needs.merge.outputs.affected).jobs['deny']) }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -664,7 +662,7 @@ jobs:
   stop-after-checks:
     needs: checks
     if: ${{ failure() && needs.checks.result == 'failure' }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
@@ -680,7 +678,7 @@ jobs:
   stop-after-test-a:
     needs: test-a
     if: ${{ failure() && needs.test-a.result == 'failure' }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
@@ -696,7 +694,7 @@ jobs:
   stop-after-test-b:
     needs: test-b
     if: ${{ failure() && needs.test-b.result == 'failure' }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
@@ -712,7 +710,7 @@ jobs:
   stop-after-test-c:
     needs: test-c
     if: ${{ failure() && needs.test-c.result == 'failure' }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
@@ -728,7 +726,7 @@ jobs:
   stop-after-golden:
     needs: golden
     if: ${{ failure() && needs.golden.result == 'failure' }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
@@ -744,7 +742,7 @@ jobs:
   stop-after-corpus:
     needs: corpus
     if: ${{ failure() && needs.corpus.result == 'failure' }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
@@ -760,7 +758,7 @@ jobs:
   stop-after-deny:
     needs: deny
     if: ${{ failure() && needs.deny.result == 'failure' }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
@@ -799,7 +797,7 @@ jobs:
       - stop-after-corpus
       - stop-after-deny
     if: ${{ always() && needs.select.result == 'success' && needs.select.outputs.count != '' && needs.select.outputs.count != '0' }}
-    runs-on: ubicloud-standard-2-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       statuses: write
