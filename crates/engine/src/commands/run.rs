@@ -272,8 +272,9 @@ impl Command for Run {
                    controller whose post writes them (LinuxCNC), the index rotations as `G0` \
                    with the rotary word alone, and judged on the oracle's tri-dexel stock with \
                    its own kinematics, the clearance cylinder and the fixtures of both frames; \
-                   its report gives the coverage per face of the part and no `engagement` (the \
-                   info `engagement_not_measured`), and its cycle time counts the index \
+                   its report gives the coverage per face of the part and no `engagement` (an \
+                   operation that declares a target gets the warning \
+                   `engagement_not_measured`), and its cycle time counts the index \
                    rotations as rapids of the rotary axis. The session keeps the last \
                    judged run per job source and setup: a run whose job, machine and part files \
                    are the same as that one's is not run again, and returns and writes the same \

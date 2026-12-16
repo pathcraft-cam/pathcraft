@@ -101,7 +101,8 @@ fn a_square_bar_faced_from_four_sides_is_posted_and_verified() {
         .iter()
         .map(|d| d["code"].as_str().unwrap())
         .collect();
-    assert!(codes.contains(&code::ENGAGEMENT_NOT_MEASURED), "{codes:?}");
+    // No operation here declares an engagement target, so nothing is said about it.
+    assert!(!codes.contains(&code::ENGAGEMENT_NOT_MEASURED), "{codes:?}");
 
     // The program turns A alone on G0 lines, once per index position, to exact angles.
     let text = String::from_utf8(host.0.borrow()["w/bar.ngc"].clone()).unwrap();
@@ -355,5 +356,107 @@ fn the_first_turn_follows_the_tool_change() {
                 if hint.first().is_some_and(|h| h.joint == "A" && h.deg == 90.0)
         ),
         "{first:?}"
+    );
+}
+
+/// The oracle measures no engagement on a rotary setup: the spans are withheld, and each
+/// operation that declares an engagement target gets the warning, naming it; one without a
+/// target gets nothing. A table setup keeps its spans.
+#[test]
+fn an_engagement_target_on_a_rotary_setup_is_a_warning_at_its_operation() {
+    let f = square_bar(|job| {
+        let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+        ops[1]["id"] = json!("rough");
+        ops[1]["kind"] = json!({ "zlevel": { "adaptive": {} } });
+        ops[1]["geometry"] = json!({ "part": "p" });
+        ops[1]["heights"] = json!({ "step_down": 2 });
+    });
+    let (c, _) = ctx(&f);
+    let job = loaded(&c);
+    let spans = [pathcraft_oracle::OpSpan {
+        name: "rough".into(),
+        file: 0,
+        first_line: 1,
+        last_line: 2,
+        target_deg: Some(90.0),
+    }];
+    let mut d = Vec::new();
+    let got = pipeline::engagement_spans(&job, 0, &spans, &[], &mut d).unwrap();
+    assert!(got.is_none());
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].severity, Severity::Warning);
+    assert_eq!(d[0].code, code::ENGAGEMENT_NOT_MEASURED);
+    assert!(d[0].message.contains("`rough`"), "{}", d[0].message);
+    assert!(
+        matches!(&d[0].location, Some(Location::File { pointer: Some(p), .. }) if p == "/setups/0/operations/1"),
+        "{:?}",
+        d[0].location
+    );
+    // Without a target: no spans, no word.
+    let (c, _) = ctx(&square_bar(|_| {}));
+    let mut d = Vec::new();
+    assert!(
+        pipeline::engagement_spans(&loaded(&c), 0, &spans, &[], &mut d)
+            .unwrap()
+            .is_none()
+    );
+    assert!(d.is_empty(), "{d:?}");
+    // A table setup measures them.
+    let (c, _) = ctx(&square_bar(|job| {
+        let s = &mut job["setups"][0];
+        s["workholding"] = json!("table");
+        s["clearance"] = json!({ "plane": {} });
+        for op in s["operations"].as_array_mut().unwrap() {
+            op.as_object_mut().unwrap().remove("tool_axis");
+        }
+    }));
+    let mut d = Vec::new();
+    let got = pipeline::engagement_spans(&loaded(&c), 0, &spans, &[], &mut d).unwrap();
+    assert_eq!(got.map(<[_]>::len), Some(1));
+    assert!(d.is_empty(), "{d:?}");
+}
+
+/// A thread on a rotary setup is `unsupported_axis_mode` at the operation: the analytic thread
+/// the oracle judges against runs along +Z of the workpiece frame.
+#[test]
+fn a_thread_on_a_rotary_setup_is_unsupported_axis_mode() {
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.5"/></svg>"#;
+    let mut f = square_bar(|job| {
+        job["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": "holes",
+            "source": { "path": "holes.svg", "sha256": sha256::hex(svg), "format": "svg" } }));
+        job["tools"]
+            .as_array_mut()
+            .unwrap()
+            .push(crate::commands::job::thread_tool_example());
+        let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+        ops.push(json!({ "id": "thread", "tool": "thread-m6",
+            "kind": { "thread": { "major_d": 6, "pitch": 1 } },
+            "geometry": { "part": "holes" },
+            "feeds": { "rpm": 12000, "cut": 600, "plunge": 300 },
+            "heights": { "bottom": 2 } }));
+    });
+    f.push(("w/holes.svg", svg.to_vec()));
+    let (c, _) = ctx(&f);
+    let thread = pathcraft_oracle::thread::ThreadSpec {
+        axis_point: [10.0, 0.0, 0.0],
+        axis_dir: [0.0, 0.0, 1.0],
+        major_d: 6.0,
+        pitch: 1.0,
+        hand: pathcraft_oracle::thread::Hand::Right,
+        kind: pathcraft_oracle::thread::ThreadKind::Internal,
+        z_lo: 2.0,
+        z_hi: 12.0,
+        phase_z: 2.0,
+    };
+    let e =
+        pipeline::engagement_spans(&loaded(&c), 0, &[], &[thread], &mut Vec::new()).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE, "{e:?}");
+    assert!(
+        matches!(&e.location, Some(Location::File { pointer: Some(p), .. }) if p == "/setups/0/operations/4/kind"),
+        "{:?}",
+        e.location
     );
 }

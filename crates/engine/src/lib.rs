@@ -85,8 +85,8 @@ pub mod code {
     pub const VERIFY_PART: &str = "verify_part";
     /// Linking lowered the feed of moves to the machine's axis limits or `max_plunge` (an info).
     pub const FEED_LIMITED: &str = "feed_limited";
-    /// The radial engagement of a rotary setup's moves is not measured (an info; a warning when
-    /// an operation declares an engagement target).
+    /// An operation of a rotary setup declares a radial engagement target, which the oracle does
+    /// not measure there (a warning).
     pub const ENGAGEMENT_NOT_MEASURED: &str = "engagement_not_measured";
     /// A session command needs an open job (`job.new` or `job.open` first).
     pub const NO_OPEN_JOB: &str = "no_open_job";

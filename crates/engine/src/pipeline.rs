@@ -2284,10 +2284,11 @@ pub(crate) fn thread_specs(
 /// The operations' spans the oracle measures the radial engagement over (oracle.md §2 step 3c):
 /// `spans` on a table setup; none on a rotary setup, where the oracle measures no engagement
 /// (it is measured on the heightmap, and a rotary setup is judged on the tri-dexel stock, D68),
-/// with a note that says so, a warning when an operation declares an engagement target. A
+/// with the warning `engagement_not_measured` for each operation that declares an engagement
+/// target. A
 /// rotary setup that cuts a thread is `unsupported`: the reference derives its threads in the
 /// workpiece frame along +Z, not in an operation frame.
-fn engagement_spans<'a>(
+pub(crate) fn engagement_spans<'a>(
     loaded: &Loaded,
     setup: usize,
     spans: &'a [pathcraft_oracle::OpSpan],
@@ -2297,7 +2298,6 @@ fn engagement_spans<'a>(
     if !is_rotary(loaded, setup) {
         return Ok(Some(spans));
     }
-    let at = |pointer: String| Some(loaded.locate(&pointer));
     let ops = setup_operations(loaded, setup);
     if !threads.is_empty()
         && let Some(j) = ops
@@ -2312,28 +2312,21 @@ fn engagement_spans<'a>(
         )
         .at(loaded.locate(&format!("/setups/{setup}/operations/{j}/kind"))));
     }
-    match ops
-        .iter()
-        .enumerate()
-        .find(|(_, o)| o.enabled && engagement_target(&o.kind).is_some())
-    {
-        Some((j, o)) => diagnostics.push(Diagnostic::new(
-            Severity::Warning,
-            code::ENGAGEMENT_NOT_MEASURED,
-            format!(
-                "operation `{}` declares a radial engagement target, and the engagement of a \
-                 rotary setup's moves is not measured: nothing checks that the program keeps it",
-                o.id
-            ),
-            at(format!("/setups/{setup}/operations/{j}")),
-        )),
-        None => diagnostics.push(Diagnostic::new(
-            Severity::Info,
-            code::ENGAGEMENT_NOT_MEASURED,
-            "the radial engagement of a rotary setup's moves is not measured: the report has no \
-             `engagement` section",
-            at(format!("/setups/{setup}/workholding/rotary")),
-        )),
+    // Nothing checks a declared target there: a warning per operation that declares one.
+    for (j, o) in ops.iter().enumerate() {
+        if o.enabled && engagement_target(&o.kind).is_some() {
+            diagnostics.push(Diagnostic::new(
+                Severity::Warning,
+                code::ENGAGEMENT_NOT_MEASURED,
+                format!(
+                    "operation `{}` declares a radial engagement target, and the oracle does not \
+                     yet measure the engagement on a setup that turns the part on a rotary axis: \
+                     nothing checks that the program keeps the target",
+                    o.id
+                ),
+                Some(loaded.locate(&format!("/setups/{setup}/operations/{j}"))),
+            ));
+        }
     }
     Ok(None)
 }
