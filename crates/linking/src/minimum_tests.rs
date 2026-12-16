@@ -1004,3 +1004,33 @@ fn an_undescribed_holder_part_lifts_like_a_tool_without_holder_data() {
         "complete narrow holder data keeps the floor's lift: {complete}"
     );
 }
+
+/// D124 with the cap: twelve contiguous widening sections from the stickout and one more above
+/// a gap give at most MAX_PARTS parts: the cutter and the sections merged pairwise, each merged
+/// part as low as the lower and as wide as the wider of its pair, all below the gap, and last
+/// the part of unknown width at the gap's bottom; the section above the gap adds nothing.
+#[test]
+fn the_capped_body_keeps_the_unknown_width_part_last_at_the_gaps_bottom() {
+    let mut sections: Vec<(f64, f64, f64)> = (0..12)
+        .map(|k| {
+            let z0 = 20.0 + 2.0 * f64::from(k);
+            (z0, z0 + 2.0, 8.0 + 2.0 * f64::from(k))
+        })
+        .collect();
+    sections.push((50.0, 60.0, 40.0));
+    let parts = holder(20.0, &sections);
+    assert!(parts.len() <= super::MAX_PARTS, "{}", parts.len());
+    assert_eq!(
+        parts,
+        vec![
+            part(4.0, 0.0),
+            part(6.0, 22.0),
+            part(8.0, 26.0),
+            part(10.0, 30.0),
+            part(12.0, 34.0),
+            part(14.0, 38.0),
+            part(15.0, 42.0),
+            part(f64::INFINITY, 44.0)
+        ]
+    );
+}
