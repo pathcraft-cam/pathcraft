@@ -11,7 +11,7 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions; the repository is private for now) has three parts (owner, 2026-12-06, D80). A
+CI (GitHub Actions) has three parts (owner, 2026-12-06, D80). A
 pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick` (every gate
 but the full `cargo test`, `verify-corpus` and the STEP corpus; the golden gate runs every corpus
 job with 8 threads only and not at all when nothing the pull request changes shapes output, D111;
@@ -912,17 +912,16 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
   straight rapid up along the axis may be swept as the cone is the owner's (the oracle's
   paths).
-- Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the
-  `docs-site` artifact only. Where it goes (GitHub Pages needs a public repository or a paid
-  plan for a private one; another host), under which address, and from which branch or tag is
-  the owner's decision; publishing adds a deploy job with its own permissions.
+- Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the `docs-site`
+  artifact only. Where it goes (GitHub Pages, which the public repository can use, or another host),
+  under which address, and from which branch or tag is the owner's decision; publishing adds a
+  deploy job with its own permissions.
 - Reinstate the full CI (D46): set `FULL_CI` to `true`, check the first full run on `main`, then
   remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
-- The Arm runner `windows-11-arm` may be unavailable to a private repository
-  on the free plan; check the first full run and adjust the matrix or the Tier 1/Tier 2 promise.
-- Going public (after the D1 trademark check) ends the CI split and enforces `CODEOWNERS` review
-  and branch protection on `main` (D15); decide before then whether outside contributions need
-  a DCO sign-off (none while private, D31).
+- The first full run shows whether the Arm runner `windows-11-arm` is available to the public
+  repository; if it is not, adjust the matrix or the Tier 1/Tier 2 promise.
+- The public repository: branch protection on `main` with `CODEOWNERS` review (D15), and whether
+  outside contributions need a DCO sign-off (D31); owner questions.
 - Research repository (D34): `pathcraft-cam/pathcraft-research` holds its scaffold and the LinuxCNC
   dialect facts; the owner pushes the `local/research/` notes. Until then agents put new facts in
   commit messages.

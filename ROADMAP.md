@@ -103,7 +103,7 @@ Agent time is not what limits progress; these items are (D39). In order:
     - which further machines you want in the machine library (M5.27); it may name real
       products, as the Makera Z1 and Z1 Pro (D100);
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and
-      where the docs site is hosted while the repository is private (M5.33).
+      where the docs site is hosted (M5.33).
 10. Open pull requests waiting for review or merge.
 
 ## Code structure
