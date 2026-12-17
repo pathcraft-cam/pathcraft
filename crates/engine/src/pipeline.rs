@@ -461,6 +461,13 @@ pub(crate) fn generate(
         // The strategy cuts by the faces' triangles (M2h.12), in the mesh's order, which the
         // workpiece frame keeps (`faces` module).
         c.faces = crate::faces::check_selection(ctx, loaded, setup_index, j, op)?.map(Arc::from);
+        // A face selection the strategy does not cut is refused before the solid is prepared,
+        // so no error of the part's frame comes ahead of it.
+        if let Some(e) =
+            pathcraft_strategy::faces_refused(&op.kind, &op.geometry.select, &c.op_pointer)
+        {
+            return Err(fail(e));
+        }
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
         let key = op_key(

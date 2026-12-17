@@ -2,7 +2,8 @@
 //! selections"): a face is its index in the part's file, and `geometry.faces_sha256` names that
 //! file. The job takes the selection only for an operation that reads faces
 //! (`OpKind::reads_faces`: the waterline, and profile, pocket and chamfer on a 3D part, M2j);
-//! every other kind refuses it as `unsupported`, naming itself. A selection that counts in another file than the part's is `selection_stale`, never
+//! every other kind refuses it as `unsupported`, naming itself. A selection that counts in
+//! another file than the part's is `selection_stale`, never
 //! counted in the new file.
 
 use pathcraft_job::*;
