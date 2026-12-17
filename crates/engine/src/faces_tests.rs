@@ -502,3 +502,55 @@ fn job_run_judges_a_face_limited_waterline_against_its_faces() {
     );
     assert_eq!(unselected(&whole), 0.0);
 }
+
+/// `view.scene` reads each face against +Z for picking (M2j.8): a box's top is a floor at its
+/// height in the view frame, its bottom turned away, its sides walls; each side meets the top,
+/// the bottom and two sides. A mesh part's planar faces get the same, in `planar_faces` order.
+#[test]
+fn view_scene_gives_each_face_its_kind_and_neighbours() {
+    let r = Registry::new();
+    let scene = |ctx: &mut crate::Ctx, job: &Value| {
+        r.invoke(ctx, "view.scene", json!({ "job": job })).unwrap()["value"]["parts"][0].clone()
+    };
+    let check = |part: &Value| {
+        let kinds = part["face_kinds"].as_array().unwrap();
+        assert_eq!(part["face_axis"], json!([0.0, 0.0, 1.0]), "{part}");
+        assert_eq!(kinds.len(), 6, "{part}");
+        let top = part["bbox"]["max"][2].as_f64().unwrap();
+        let bottom = part["bbox"]["min"][2].as_f64().unwrap();
+        let of = |k: &str| kinds.iter().filter(|f| f["kind"] == k).count();
+        assert_eq!(
+            (of("floor"), of("wall"), of("turned_away")),
+            (1, 4, 1),
+            "{part}"
+        );
+        for (i, f) in kinds.iter().enumerate() {
+            let near = f["neighbours"].as_array().unwrap();
+            assert_eq!(near.len(), 4, "face {i}: {f}");
+            assert!(!near.contains(&json!(i)), "face {i}: {f}");
+            match f["kind"].as_str().unwrap() {
+                "floor" => {
+                    assert_eq!(f["normal"], json!([0.0, 0.0, 1.0]), "{f}");
+                    assert!((f["height"].as_f64().unwrap() - top).abs() < 1e-9, "{f}");
+                }
+                "wall" => {
+                    assert!(f["normal"][2].as_f64().unwrap().abs() < 1e-12, "{f}");
+                    assert!((f["low"].as_f64().unwrap() - bottom).abs() < 1e-9, "{f}");
+                    assert!((f["high"].as_f64().unwrap() - top).abs() < 1e-9, "{f}");
+                }
+                _ => assert!(f.get("height").is_none(), "{f}"),
+            }
+        }
+    };
+    let stl = box_stl();
+    let job = waterline_job("box.stl", "stl", &stl, json!({}));
+    let mut ctx = ctx_with(&[("box.stl", stl)]);
+    check(&scene(&mut ctx, &job));
+    #[cfg(feature = "step")]
+    {
+        let step = step_box();
+        let job = waterline_job("box.step", "step", &step, json!({}));
+        let mut ctx = ctx_with(&[("box.step", step)]);
+        check(&scene(&mut ctx, &job));
+    }
+}
