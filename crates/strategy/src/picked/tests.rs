@@ -2,6 +2,7 @@
 //! (its sides planar faces, as a STEP part's), with a chamfer on its outline and a pocket.
 
 use super::*;
+use pathcraft_geom::Cancel;
 use pathcraft_geom::m;
 
 /// A closed solid swept round +Z from a profile of (apothem, height) points over a regular
@@ -114,7 +115,14 @@ fn pick<'a>(l: &'a Lathe, entries: &[u32], axis: UnitVec3) -> Result<Picked<'a>,
         .iter()
         .map(|f| entries.contains(f).then_some(*f))
         .collect();
-    read_mesh(&l.mesh, &of, entries, axis, "/setups/0/operations/0")
+    read_mesh(
+        &l.mesh,
+        &of,
+        entries,
+        axis,
+        "/setups/0/operations/0",
+        &Cancel::never(),
+    )
 }
 
 fn picked<'a>(l: &'a Lathe, entries: &[u32]) -> Picked<'a> {
@@ -321,7 +329,7 @@ fn a_drafted_wall_is_a_slope_and_a_mixed_face_curved() {
         .iter()
         .map(|&f| (f == 4 || f == 8).then_some(4))
         .collect();
-    let p = read_mesh(&l.mesh, &of, &[4], UnitVec3::Z, "/op").unwrap();
+    let p = read_mesh(&l.mesh, &of, &[4], UnitVec3::Z, "/op", &Cancel::never()).unwrap();
     assert_eq!(p.faces[0].kind, FaceKind::Curved);
 }
 
@@ -366,9 +374,17 @@ fn faces_are_read_against_the_axis() {
 fn a_face_without_triangles_is_an_error() {
     let l = plate();
     let of: Vec<Option<u32>> = vec![None; l.mesh.triangle_count()];
-    let e = read_mesh(&l.mesh, &of, &[3], UnitVec3::Z, "/op").unwrap_err();
+    let e = read_mesh(&l.mesh, &of, &[3], UnitVec3::Z, "/op", &Cancel::never()).unwrap_err();
     assert_eq!(e.pointer, "/op/geometry/select/faces/0");
-    let e = read_mesh(&l.mesh, &of[1..], &[3], UnitVec3::Z, "/op").unwrap_err();
+    let e = read_mesh(
+        &l.mesh,
+        &of[1..],
+        &[3],
+        UnitVec3::Z,
+        "/op",
+        &Cancel::never(),
+    )
+    .unwrap_err();
     assert_eq!(e.pointer, "/op/geometry/select/faces");
 }
 
@@ -378,13 +394,9 @@ fn a_face_without_triangles_is_an_error() {
 fn material_over_an_area_finds_what_stands_there() {
     let l = plate();
     let bvh = Bvh::new(&l.mesh).unwrap();
-    let floor = picked(&l, &[20])
-        .floors()
-        .unwrap()
-        .remove(0)
-        .regions
-        .remove(0);
-    assert_eq!(material_over(&l.mesh, &bvh, &floor, 4.0).unwrap(), None);
+    let p = picked(&l, &[20]);
+    let floor = p.floors().unwrap().remove(0).regions.remove(0);
+    assert_eq!(p.material_over(&bvh, &floor, 4.0).unwrap(), None);
     let square = |h: f64| {
         let pts = [(-h, -h), (h, -h), (h, h), (-h, h)];
         let ring = Polyline::new(
@@ -396,24 +408,15 @@ fn material_over_an_area_finds_what_stands_there() {
         .unwrap();
         Region::new(ring, vec![]).unwrap()
     };
-    let found = material_over(&l.mesh, &bvh, &square(10.0), 4.0)
-        .unwrap()
-        .unwrap();
+    let found = p.material_over(&bvh, &square(10.0), 4.0).unwrap().unwrap();
     assert!(
         found.x.abs() > 8.0 - 1e-6 || found.y.abs() > 8.0 - 1e-6,
         "{found}"
     );
     // Above the top nothing stands anywhere.
-    assert_eq!(
-        material_over(&l.mesh, &bvh, &square(30.0), 10.0).unwrap(),
-        None
-    );
+    assert_eq!(p.material_over(&bvh, &square(30.0), 10.0).unwrap(), None);
     // Just under it, the top stands over the whole plate.
-    assert!(
-        material_over(&l.mesh, &bvh, &square(30.0), 9.9)
-            .unwrap()
-            .is_some()
-    );
+    assert!(p.material_over(&bvh, &square(30.0), 9.9).unwrap().is_some());
 }
 
 /// The tool's side of a wall loop: outside the outline nothing of the plate stands, inside the
@@ -422,28 +425,283 @@ fn material_over_an_area_finds_what_stands_there() {
 fn the_tool_side_of_a_wall_loop_holds_no_material_above_the_walls_bottom() {
     let l = plate();
     let bvh = Bvh::new(&l.mesh).unwrap();
-    let outline = picked(&l, &segment(1)).wall_loops().unwrap().remove(0);
-    let around = tool_side(&outline, 10.0).unwrap();
+    let p = picked(&l, &segment(1));
+    let outline = p.wall_loops().unwrap().remove(0);
+    let around = p.tool_side(&outline, 10.0).unwrap();
     assert!(
         (around.area() - (60.0 * 60.0 - 1600.0)).abs() < 1e-9,
         "{}",
         around.area()
     );
-    assert_eq!(
-        material_over(&l.mesh, &bvh, &around, outline.low).unwrap(),
-        None
-    );
+    assert_eq!(p.material_over(&bvh, &around, outline.low).unwrap(), None);
     let pocket = picked(&l, &segment(4)).wall_loops().unwrap().remove(0);
-    let inside = tool_side(&pocket, 10.0).unwrap();
+    let inside = p.tool_side(&pocket, 10.0).unwrap();
     assert!((inside.area() - 256.0).abs() < 1e-9);
-    assert_eq!(
-        material_over(&l.mesh, &bvh, &inside, pocket.low).unwrap(),
-        None
-    );
+    assert_eq!(p.material_over(&bvh, &inside, pocket.low).unwrap(), None);
     assert!(
-        material_over(&l.mesh, &bvh, &inside, pocket.low - 1.0)
+        p.material_over(&bvh, &inside, pocket.low - 1.0)
             .unwrap()
             .is_some()
+    );
+}
+
+/// A plate turned from `profile`, its triangles turned inward: refused at the part, since every
+/// side would read the other way round.
+#[test]
+fn a_solid_wound_inward_is_refused() {
+    let l = plate();
+    let tris: Vec<[u32; 3]> = l
+        .mesh
+        .triangles()
+        .iter()
+        .map(|&[a, b, c]| [a, c, b])
+        .collect();
+    let inward = Lathe {
+        mesh: Mesh::new(l.mesh.vertices().to_vec(), tris).unwrap(),
+        face_of: l.face_of.clone(),
+    };
+    let e = pick(&inward, &segment(1), UnitVec3::Z).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE);
+    assert_eq!(e.pointer, "/setups/0/operations/0/geometry/part");
+    assert!(e.message.contains("face inward"), "{e}");
+}
+
+/// Three picked triangles on one edge (a mesh that is not a manifold there) leave the boundary
+/// of the picked faces open: an error with the place, never a cycle cut short. A triangle
+/// wound against its neighbours bounds a hole of its own, which is refused too.
+#[test]
+fn a_boundary_that_does_not_close_is_an_error() {
+    let l = plate();
+    let mut vertices = l.mesh.vertices().to_vec();
+    let mut tris = l.mesh.triangles().to_vec();
+    let mut face_of = l.face_of.clone();
+    let n = vertices.len() as u32;
+    // In the plane x = 50, the axial edge a-b shared by three triangles, two of them in the
+    // same direction.
+    vertices.extend([
+        Vec3::new(50.0, 0.0, 0.0),
+        Vec3::new(50.0, 0.0, 10.0),
+        Vec3::new(50.0, 5.0, 0.0),
+        Vec3::new(50.0, -5.0, 0.0),
+        Vec3::new(50.0, 3.0, 12.0),
+    ]);
+    let (a, b, c, d, e) = (n, n + 1, n + 2, n + 3, n + 4);
+    tris.extend([[a, b, c], [a, b, d], [b, a, e]]);
+    face_of.extend([99, 99, 99]);
+    let odd = Lathe {
+        mesh: Mesh::new(vertices, tris).unwrap(),
+        face_of,
+    };
+    let p = picked(&odd, &[99]);
+    let e = p.wall_loops().unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.message.contains("does not close at (50, "), "{e}");
+
+    let mut tris: Vec<[u32; 3]> = l.mesh.triangles().to_vec();
+    let t = l.face_of.iter().position(|&f| f == 4).unwrap();
+    let [a, b, c] = tris[t];
+    tris[t] = [a, c, b];
+    let flipped = Lathe {
+        mesh: Mesh::new(l.mesh.vertices().to_vec(), tris).unwrap(),
+        face_of: l.face_of.clone(),
+    };
+    assert!(picked(&flipped, &segment(1)).wall_loops().is_err());
+}
+
+/// Slopes that meet above (a pyramid's sides) have no upper edge; slopes that meet below (the
+/// two flanks of a V-groove) have no lower edge: each an error naming the faces, never an empty
+/// list.
+#[test]
+fn slopes_without_both_edges_are_errors() {
+    let pyramid = lathe(4, &[(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)], true);
+    // Its sides are one face (the profile's second segment ends on the axis).
+    let e = picked(&pyramid, &[4]).bands().unwrap_err();
+    assert!(e.message.contains("no upper edge"), "{e}");
+    assert!(e.message.contains("(face 4)"), "{e}");
+
+    // A plate 40 x 40 x 10 with a V-groove round it: flanks from (12, 10) down to (8, 6) and up
+    // to (4, 10).
+    let groove = lathe(
+        4,
+        &[
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (20.0, 10.0),
+            (12.0, 10.0),
+            (8.0, 6.0),
+            (4.0, 10.0),
+            (0.0, 10.0),
+        ],
+        true,
+    );
+    let flanks: Vec<u32> = segment(3).into_iter().chain(segment(4)).collect();
+    let e = picked(&groove, &flanks).bands().unwrap_err();
+    assert!(e.message.contains("no lower edge"), "{e}");
+    // Each flank alone is a band: the outer one round the cavity, the inner one round material.
+    let outer = picked(&groove, &segment(3)).bands().unwrap();
+    assert_eq!(outer.len(), 1);
+    assert_eq!(outer[0].side, ToolSide::Inside);
+    let inner = picked(&groove, &segment(4)).bands().unwrap();
+    assert_eq!(inner[0].side, ToolSide::Outside);
+}
+
+/// Two chamfers picked together are two bands, each with its own loops: the outline's 2 mm one
+/// and the pocket rim's 1 mm one, never one's lower loop with the other's upper.
+#[test]
+fn several_bands_are_paired_by_their_faces() {
+    let l = lathe(
+        4,
+        &[
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (20.0, 8.0),
+            (18.0, 10.0),
+            (9.0, 10.0),
+            (8.0, 9.0),
+            (8.0, 4.0),
+            (0.0, 4.0),
+        ],
+        true,
+    );
+    let picked_faces: Vec<u32> = segment(2).into_iter().chain(segment(4)).collect();
+    let mut bands = picked(&l, &picked_faces).bands().unwrap();
+    bands.sort_by(|a, b| a.width_min.total_cmp(&b.width_min));
+    assert_eq!(bands.len(), 2);
+    assert_eq!(bands[0].side, ToolSide::Inside);
+    assert!(
+        (bands[0].width_min - 1.0).abs() < 1e-9,
+        "{}",
+        bands[0].width_min
+    );
+    assert_eq!((bands[0].low, bands[0].high), (9.0, 10.0));
+    assert_eq!(bands[1].side, ToolSide::Outside);
+    assert!(
+        (bands[1].width_min - 2.0).abs() < 1e-9,
+        "{}",
+        bands[1].width_min
+    );
+    assert_eq!((bands[1].low, bands[1].high), (8.0, 10.0));
+    assert_eq!(bands[0].faces.len() + bands[1].faces.len(), 8);
+}
+
+/// A wall loop with one face left out in its middle has an opening through it: an error that
+/// says so, not one about walls that do not close.
+#[test]
+fn an_opening_through_the_walls_is_named() {
+    // Walls in three courses: 0 to 3, 3 to 5, 5 to 8.
+    let l = lathe(
+        4,
+        &[
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (20.0, 3.0),
+            (20.0, 5.0),
+            (20.0, 8.0),
+            (0.0, 8.0),
+        ],
+        true,
+    );
+    let all: Vec<u32> = (1..4).flat_map(segment).collect();
+    assert_eq!(picked(&l, &all).wall_loops().unwrap().len(), 1);
+    let window: Vec<u32> = all.iter().copied().filter(|&f| f != 8).collect();
+    let e = picked(&l, &window).wall_loops().unwrap_err();
+    assert!(e.message.contains("an opening through them"), "{e}");
+    assert_eq!(e.details.len(), 2, "{e:?}");
+    // Without the middle course on one side the walls do not close.
+    let open: Vec<u32> = all
+        .iter()
+        .copied()
+        .filter(|&f| f != 4 && f != 8 && f != 12)
+        .collect();
+    let e = picked(&l, &open).wall_loops().unwrap_err();
+    assert!(e.message.contains("do not close"), "{e}");
+}
+
+/// Two floors that meet at a corner do not bound regions: an error at a floor.
+#[test]
+fn floors_meeting_at_a_point_are_an_error() {
+    // Two 10 x 10 x 5 blocks, the second moved by (10, 10): their tops meet at (5, 5).
+    let a = lathe(4, &[(0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 5.0)], true);
+    let mut vertices: Vec<Vec3> = a.mesh.vertices().to_vec();
+    let n = vertices.len() as u32;
+    vertices.extend(
+        a.mesh
+            .vertices()
+            .iter()
+            .map(|v| *v + Vec3::new(10.0, 10.0, 0.0)),
+    );
+    let mut tris = a.mesh.triangles().to_vec();
+    tris.extend(a.mesh.triangles().iter().map(|t| t.map(|v| v + n)));
+    let mut face_of = a.face_of.clone();
+    face_of.extend(a.face_of.iter().map(|f| f + 100));
+    let two = Lathe {
+        mesh: Mesh::new(vertices, tris).unwrap(),
+        face_of,
+    };
+    // The tops: segment 2's cap, ids 8 and 108.
+    let e = picked(&two, &[8, 108]).floors().unwrap_err();
+    assert!(e.message.contains("do not bound regions"), "{e}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select/faces/0");
+}
+
+/// A set cancellation token stops the reading with `cancelled`.
+#[test]
+fn a_cancelled_reading_stops() {
+    let l = plate();
+    let of: Vec<Option<u32>> = l.face_of.iter().map(|&f| (f == 20).then_some(20)).collect();
+    let cancel = Cancel::new();
+    cancel.set();
+    let e = read_mesh(&l.mesh, &of, &[20], UnitVec3::Z, "/op", &cancel).unwrap_err();
+    assert_eq!(e.code, code::CANCELLED);
+}
+
+/// The places beside the axis: along X, material and the tool's side are refused, never read
+/// as if the axis were +Z.
+#[test]
+fn the_area_tests_refuse_another_axis() {
+    let l = plate();
+    let bvh = Bvh::new(&l.mesh).unwrap();
+    let w = picked(&l, &segment(1)).wall_loops().unwrap().remove(0);
+    let x = UnitVec3::new(Vec3::new(1.0, 0.0, 0.0)).unwrap();
+    let p = pick(&l, &[5, 7], x).unwrap();
+    let region = Region::new(w.path.clone(), vec![]).unwrap();
+    assert_eq!(
+        p.material_over(&bvh, &region, 0.0).unwrap_err().code,
+        code::UNSUPPORTED_AXIS_MODE
+    );
+    assert_eq!(
+        p.tool_side(&w, 1.0).unwrap_err().code,
+        code::UNSUPPORTED_AXIS_MODE
+    );
+}
+
+/// Faces carry their mean normal: a wall's across the axis, a floor's along it.
+#[test]
+fn faces_carry_their_normal() {
+    let l = plate();
+    let p = picked(&l, &[4, 20]);
+    assert!(p.faces[0].normal.z.abs() < 1e-12);
+    assert!((p.faces[0].normal.length() - 1.0).abs() < 1e-12);
+    assert!((p.faces[1].normal.z - 1.0).abs() < 1e-12);
+}
+
+/// Thousands of picked faces are read in work that grows with them, not with their square: a
+/// plate over a polygon of 3000 sides, its 3000 outer walls and its 3000 chamfer strips.
+#[test]
+fn thousands_of_faces_are_read_without_quadratic_work() {
+    let n = 3000;
+    let l = lathe(n, PLATE, false);
+    let walls: Vec<u32> = (0..n as u32).map(|k| n as u32 + k).collect();
+    let loops = picked(&l, &walls).wall_loops().unwrap();
+    assert_eq!(loops.len(), 1);
+    assert_eq!(loops[0].faces.len(), n);
+    let strips: Vec<u32> = (0..n as u32).map(|k| 2 * n as u32 + k).collect();
+    let bands = picked(&l, &strips).bands().unwrap();
+    assert_eq!(bands.len(), 1);
+    assert!(
+        (bands[0].width_min - 2.0).abs() < 1e-6,
+        "{}",
+        bands[0].width_min
     );
 }
 
@@ -468,6 +726,7 @@ fn the_survey_gives_every_face_its_kind_and_neighbours() {
     assert_eq!(by_id(4).kind, Some(FaceKind::Wall));
     assert_eq!(by_id(20).kind, Some(FaceKind::Floor { height: 4.0 }));
     assert_eq!((by_id(4).low, by_id(4).high), (Some(0.0), Some(8.0)));
+    assert_eq!(by_id(20).normal, Some(Vec3::new(0.0, 0.0, 1.0)));
     // An outer wall meets the bottom, its two neighbouring walls and the chamfer strip above.
     let names = |f: &Survey| -> Vec<u32> { f.neighbours.iter().map(|&i| ids[i]).collect() };
     assert_eq!(names(by_id(4)), vec![0, 5, 7, 8]);

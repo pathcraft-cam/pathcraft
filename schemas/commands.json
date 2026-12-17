@@ -24569,7 +24569,7 @@
           "type": "object"
         },
         "FaceKindName": {
-          "description": "What a face is against +Z (`pathcraft_strategy::picked::FaceKind`).",
+          "description": "What a face is against the tool axis `face_axis`, here +Z\n(`pathcraft_strategy::picked::FaceKind`).",
           "oneOf": [
             {
               "const": "floor",
@@ -24623,6 +24623,7 @@
               ]
             },
             "high": {
+              "description": "The face's highest point along +Z in the view frame (mm).",
               "format": "double",
               "type": [
                 "number",
@@ -24633,7 +24634,7 @@
               "$ref": "#/$defs/FaceKindName"
             },
             "low": {
-              "description": "The face's lowest and highest point along +Z in the view frame (mm).",
+              "description": "The face's lowest point along +Z in the view frame (mm).",
               "format": "double",
               "type": [
                 "number",
@@ -24648,6 +24649,19 @@
                 "type": "integer"
               },
               "type": "array"
+            },
+            "normal": {
+              "description": "The face's area-weighted mean unit normal in the view frame, pointing out of the part.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           "required": [
@@ -25001,8 +25015,21 @@
                 "null"
               ]
             },
+            "face_axis": {
+              "description": "With `face_kinds`: the tool axis they are read against, in the view frame.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "face_kinds": {
-              "description": "With `face_triangles` or `planar_faces`: each face, in the same order, read against the\nview frame's +Z, the tool axis of a fixed +Z operation (`pathcraft_strategy::picked`,\nM2j.8): its kind, its extent along +Z and the faces it shares an edge with. A front end\npicks a pocket's floor, a whole loop of walls or a chamfer's band from it, and says why a\nface is not offered, never guessing a kind of its own.",
+              "description": "With `face_triangles` or `planar_faces`: each face, in the same order, read against the\ntool axis `face_axis` (`pathcraft_strategy::picked`, M2j.8): its kind, normal, extent\nalong the axis and the faces it shares an edge with. A front end picks a pocket's floor,\na whole loop of walls or a chamfer's band from it, and says why a face is not offered,\nnever guessing a kind of its own. Given for a setup on the table, whose operations\nmachine along the workpiece frame's +Z; absent without a setup and for a rotary setup,\nwhose operations each have their own axis (a `face_kinds` info says so).",
               "items": {
                 "$ref": "#/$defs/FaceKindView"
               },

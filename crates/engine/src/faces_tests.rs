@@ -514,6 +514,7 @@ fn view_scene_gives_each_face_its_kind_and_neighbours() {
     };
     let check = |part: &Value| {
         let kinds = part["face_kinds"].as_array().unwrap();
+        assert_eq!(part["face_axis"], json!([0.0, 0.0, 1.0]), "{part}");
         assert_eq!(kinds.len(), 6, "{part}");
         let top = part["bbox"]["max"][2].as_f64().unwrap();
         let bottom = part["bbox"]["min"][2].as_f64().unwrap();
@@ -529,9 +530,11 @@ fn view_scene_gives_each_face_its_kind_and_neighbours() {
             assert!(!near.contains(&json!(i)), "face {i}: {f}");
             match f["kind"].as_str().unwrap() {
                 "floor" => {
+                    assert_eq!(f["normal"], json!([0.0, 0.0, 1.0]), "{f}");
                     assert!((f["height"].as_f64().unwrap() - top).abs() < 1e-9, "{f}");
                 }
                 "wall" => {
+                    assert!(f["normal"][2].as_f64().unwrap().abs() < 1e-12, "{f}");
                     assert!((f["low"].as_f64().unwrap() - bottom).abs() < 1e-9, "{f}");
                     assert!((f["high"].as_f64().unwrap() - top).abs() < 1e-9, "{f}");
                 }
