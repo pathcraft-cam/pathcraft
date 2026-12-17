@@ -33,7 +33,7 @@ has every package done.
 |---|---|---|---|
 | M0 | Walking skeleton: facing, GRBL post, G-code reader, heightmap oracle, CLI, MCP | complete | — |
 | M1 | 2.5D core: profile, pocket, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | under way | — |
-| M2 | Desktop UI v1 | packages done; the exit criteria wait for the full CI (D46) and the reference-GPU frame rate | — |
+| M2 | Desktop UI v1 | packages done; the exit criteria wait for the reference-GPU frame rate | — |
 | M2b | UI usability, taken before the open M3 packages | packages done; closes with the owner's walkthrough sign-off | — |
 | M2c | UI review 2: names, stock by size, job tree structure and dragging, preferences, inch display, selection filter | packages done; closes with the owner's walkthrough sign-off | — |
 | M2d | UI review 3: geometry selection mode, quieter ribbon and inspector, operations switched on in the tree, tool library files | packages done; closes with the owner's walkthrough sign-off | — |
@@ -42,7 +42,7 @@ has every package done.
 | M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar, the view cube, a part's pose with an anchor (D87) | packages done; closes with the owner's walkthrough sign-off | — |
 | M2h | UI review 5: material kind optional, feeds from the tool, the cylinder in the setup form and *Fit to part*, lay flat on every planar face, *Align with stock*, toolpath display in the job tree, waterline on faces and by region, `retract: minimum` | under way | — |
 | M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | packages done; closes with the owner's walkthrough sign-off | — |
-| M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) | — |
+| M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for a full CI run on `main` that passes them | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
 | M6 | Indexed 4th axis (3+1) | under way | — |
@@ -62,8 +62,7 @@ Agent time is not what limits progress; these items are (D39). In order:
 3. At the end of M1: cut at least 3 corpus 2.5D parts on the Makera Z1 Pro for alpha
    ([stages](docs/roadmap.md#stages)).
 4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
-   docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion
-   of M1 or M2 is ticked.
+   docs/roadmap.md, "Open").
 5. The walkthrough sign-offs that close M2b, M2c, M2d, M2e, M2f, M2g and M2i; all their packages
    are in. M2e's is on `17-hemisphere-r25`: the stock follows the tool, speeds 1× to 100× in machine time (the
    bar shows the speed reached where the stock cannot keep up), the bar's text still; Calculate

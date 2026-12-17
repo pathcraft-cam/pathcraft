@@ -36,11 +36,9 @@ and wasm, and `main` plus a nightly run cover the full Tier 1 and Tier 2 matrix.
 GitHub's standard hosted runners, which the public repository uses without a minute limit (4 vCPU on
 Linux); the merge queue's jobs run side by side on one merged tree (D96).
 
-**Reduced CI (D46, temporary).** Until Actions minutes are available again, CI runs only the `gates`
-job on Linux x86_64 plus `owner-paths`; the repository variable `FULL_CI` set to `true` brings the
-other jobs back. Cargo deny is part of the full gate (D80): it runs in the merge queue when a batch
-selects everything, on pushes to `main` the queue did not gate, and in the nightly full run, which
-runs when `main` moved since the last green one (D111). No exit criterion is ticked meanwhile.
+Cargo deny is part of the full gate (D80): it runs in the merge queue when a batch selects
+everything, on pushes to `main` the queue did not gate, and in the nightly full run, which runs
+when `main` moved since the last green one (D111).
 
 Estimates are **agent-hours** (one coding agent with tool access, tests and review fixes
 included). So far they run 5–8× high: read them as relative sizes until they are recalibrated at
@@ -921,10 +919,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   artifact only. Where it goes (GitHub Pages, which the public repository can use, or another host),
   under which address, and from which branch or tag is the owner's decision; publishing adds a
   deploy job with its own permissions.
-- Reinstate the full CI (D46): set `FULL_CI` to `true`, check the first full run on `main`, then
-  remove the D46 switch from `.github/workflows/ci.yml` and the "Reduced CI" paragraph above.
-- The first full run shows whether the Arm runner `windows-11-arm` is available to the public
-  repository; if it is not, adjust the matrix or the Tier 1/Tier 2 promise.
 - Stage 2 of the protection of `main` (D126): "pull requests only" and the required status checks
   as ruleset rules. They come with the move to GitHub's own merge queue (below), whose "require
   merge queue" rule fits rulesets; until then the label-driven queue pushes to `main` itself.
@@ -1020,8 +1014,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   Both builders are the same runner image with the same paths, so the comparison does not show
   that a build in another directory or with another linker gives the same bytes. The upgrade
   from an older version runs for the first time with the second release. The workflow uses
-  GitHub's own Linux and Windows runners (four builds of 20 to 40 minutes each, estimated); if
-  the Actions minutes (D46) do not cover a release, where it runs is the owner's decision.
+  GitHub's own Linux and Windows runners (four builds of 20 to 40 minutes each, estimated).
 
 **Import and G-code reading**
 
@@ -1315,9 +1308,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - *Save as…* of a built-in example (M5.28) keeps its relative part paths and warns
   (`part_paths_relative`), but copies no part file beside the new job, so the saved job finds no
   part until the user imports one; copying them needs a decision on where `job.save` may write.
-- The UI tests hand the fake file dialog and the in-memory host Unix paths (`/w/plate.dxf`);
-  on Windows they are not absolute, so the dialog path refuses them. Only the Linux gates run
-  while D46 holds; before the full CI returns, the harness needs paths absolute on every platform.
 - Files: winit 0.30's Wayland backend passes no dropped files; the file dialogs have no parent
   window and block the UI thread; an example opened from a `$PATHCRAFT_EXAMPLES` directory saves into it.
 - Screen-reader support (eframe's `accesskit`, which pulls zbus and an async runtime on Linux) is
