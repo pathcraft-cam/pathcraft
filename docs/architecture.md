@@ -164,8 +164,6 @@ local/                  # gitignored: research notes, STEP corpus (docs/workflow
 | 1 | Linux x86_64 and arm64, Windows x86_64, macOS arm64; `wasm32` for L0–L5 and the oracle | Goldens run in CI on every one of them, release binaries, byte-identical output (§10) |
 | 2 | macOS x86_64, Windows arm64 | Built and released, smoke-tested in CI; goldens best effort |
 
-* While CI is reduced (D46, temporary; docs/roadmap.md), only Linux x86_64 runs in CI; the
-  other platforms come back with the full matrix.
 * Minimum OS versions are the oldest that CI can test: Windows 10/11, macOS 13, Linux with glibc
   2.35 (Ubuntu 22.04 era). The desktop app supports X11 and Wayland. A platform CI does not test
   is not claimed as supported.
@@ -2272,8 +2270,7 @@ other controller has them in `tests/golden/<case>/<dialect>/`, unless the case's
 names that dialect as a skip with its reason. Adding a dialect to `post::dialects::all()` adds it
 to the corpus: every case then needs its goldens and floors, or a skip, for it.
 `cargo xtask golden --bless` rewrites them, and the diff is reviewed in the PR. CI runs goldens on
-every Tier 1 platform plus `wasm32-wasip1` (via wasmtime); while CI is reduced (D46), only the
-Linux x86_64 run is on.
+every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
 
 ---
 
