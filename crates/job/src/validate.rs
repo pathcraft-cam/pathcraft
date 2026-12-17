@@ -1719,29 +1719,48 @@ impl Job {
         };
         if planar {
             // Profile, pocket, drill, adaptive, engrave, vcarve and chamfer read the curves of a
-            // 2D drawing.
-            if let Some(p) = part
-                && !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg)
-            {
-                e.push(
+            // 2D drawing; profile, pocket and chamfer also the picked faces of a 3D part (M2j,
+            // `OpKind::reads_faces`), which give them their contours and depth.
+            let solid_part =
+                part.filter(|p| !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg));
+            let faces = match &op.geometry.select {
+                Selection::Faces(f) if op.kind.reads_faces() => Some(f),
+                _ => None,
+            };
+            match (solid_part, faces) {
+                (Some(p), Some(f)) => {
+                    check_faces(e, &geo, f, op.geometry.faces_sha256.as_deref(), Some(p));
+                }
+                (Some(p), None) => e.push(
                     code::UNSUPPORTED,
                     ptr(&geo, "part"),
-                    format!(
-                        "part `{}` is not a 2D drawing; {} reads DXF or SVG curves",
-                        p.id,
-                        op.kind.name()
-                    ),
-                );
-            }
-            if matches!(
-                op.geometry.select,
-                Selection::Faces(_) | Selection::Edges(_)
-            ) {
-                e.push(
-                    code::UNSUPPORTED,
-                    ptr(&geo, "select"),
-                    "faces and edges select 3D parts; a 2D drawing has curves and regions",
-                );
+                    if op.kind.reads_faces() {
+                        format!(
+                            "part `{}` is not a 2D drawing; {} reads DXF or SVG curves, or \
+                             faces of a 3D part (`faces`)",
+                            p.id,
+                            op.kind.name()
+                        )
+                    } else {
+                        format!(
+                            "part `{}` is not a 2D drawing; {} reads DXF or SVG curves",
+                            p.id,
+                            op.kind.name()
+                        )
+                    },
+                ),
+                (None, _) => {
+                    if matches!(
+                        op.geometry.select,
+                        Selection::Faces(_) | Selection::Edges(_)
+                    ) {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&geo, "select"),
+                            "faces and edges select 3D parts; a 2D drawing has curves and regions",
+                        );
+                    }
+                }
             }
             // V-carving's depth comes from the bit and the region's width, a chamfer's from its
             // width and the tool's angle; their bottom is a limit.
@@ -1749,10 +1768,12 @@ impl Job {
             let projected = matches!(&op.kind, OpKind::Engrave(g) if g.onto.is_some());
             // A laser burns at its focus height (`heights.top` or the stock top).
             let laser = op.kind.head() == crate::Head::Laser;
+            // Picked faces give the depth (M2j).
             if op.heights.bottom.is_none()
                 && !projected
                 && !laser
                 && !clears
+                && faces.is_none()
                 && !matches!(op.kind, OpKind::Vcarve(_) | OpKind::Chamfer(_))
             {
                 e.invalid(
