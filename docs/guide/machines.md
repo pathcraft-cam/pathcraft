@@ -1,6 +1,6 @@
 # Choosing a machine and controller
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 Every job names a machine. The machine definition tells PathCraft three things it cannot
 guess: how far each axis travels and how fast it may go, what the spindle can do, and which

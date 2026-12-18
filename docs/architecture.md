@@ -1,6 +1,6 @@
 # PathCraft architecture
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 Status: the design as built on `main`; where something is planned, the text names the milestone
 that adds it. Text marked **(proposed, open: Dn)** is a recommendation waiting for an owner
@@ -75,7 +75,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L4½ | `pathcraft-oracle` (in `oracle/`) | Simulator, verifier, analytic checks (§8) | **geom, mesh, tool, kin, gcode only** |
 | L4½ | `pathcraft-reference` (`crates/reference`) | The part a 2D job is verified against without `verify_part` (§3, D36): the job's removals with its own selection reading, as a closed mesh | **geom, mesh, job, tool only** |
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), the session's caches of parts, plans and judged runs (§9, "Reuse"), diagnostics | everything below |
-| L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine and job; geom and mesh for display (UI) |
+| L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine and job; geom and mesh for display, tool for the tool drawing (UI) |
 | L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (friendly subcommands for common commands, `call` for any registry id, `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13); the desktop app runs the engine on a thread of its own (§9.1) | L6, engine, job (the machine library); eframe, winit and rfd (the desktop app) |
 | — | `xtask` | `ci` (runs every gate below plus fmt, clippy, test and cargo deny), `consistency`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `attribution`, `docs`, `site --check`; `roadmap` prints each milestone's progress; `affected` what a change can affect, `queue` the merge queue's decisions; `acceptance` the controller acceptance sets; `fuzz` the fuzz targets; `dist` and `package` the portable zip and the installers; `site` writes the docs site to `target/site/` (§9, "The docs site") | anything (dev only) |
 
@@ -369,8 +369,8 @@ of cutter and shank) plus `c`, and each holder section's bottom likewise by its 
 `c`, since a low rapid passes beside what a rapid at `safe_z` passes over. A tool without
 holder data counts as of unknown width above its stickout (the owner, 2026-12-15; D123): its
 holder face, tip + stickout, stays `c` and the margin above the setup's highest stock or fixture
-point, because nothing else bounds a holder nobody described and the oracle does not sweep a
-table setup's holder yet; refusing `minimum` for such a tool was rejected. The tool crosses along
+point, because nothing else bounds a holder nobody described (the oracle sweeps only the holder
+sections a tool states, M6.21); refusing `minimum` for such a tool was rejected. The tool crosses along
 one axis and then the other, so each G0 still moves along one axis and its dog-leg box is a
 strip, and descends. The material is the setup's in-process material as a bounded heightfield,
 lowered by each chain as it is linked (`linking::minimum`), or the stock box where it cannot be
@@ -592,7 +592,8 @@ source, in the strategy module's `//!` docs:
 | `pocket` | a drawing | `strategy::pocket` | Clears the regions, islands left standing, skipping the top levels where the setup's earlier operations left no material within the tool's reach (`cleared_levels`, an info; `nothing_to_cut`, a warning, when that is every level); with `rest`, only the material the setup's earlier enabled operations left in them (the in-process material below), an error when none comes before it; `feed_modulation` (off by default) scales each move's feed by its engagement (below), with `rest` on the material the earlier operations left |
 | `adaptive` | a drawing | `strategy::adaptive` | Clears the regions like a pocket, keeping every level move's radial engagement within `target_engagement_deg` (Stage A: offset passes with rounded corners and loops, D21); always plans on the in-process material, so it clears only what the earlier operations left; enters with its own vertical plunge pairs or where the tool is free of material (D71), so `linking.entry` other than `plunge` and the leads are `unsupported`; `feed_modulation` on by default |
 | `chamfer` | a drawing | `strategy::chamfer` | Bevels the top edges (at the stock top; a `heights.top` other than it is `unsupported`) of the regions `width` wide with the flank of a chamfer mill or V-bit, the tip `tip_offset` below the bevel; `side` `outside` (default: the regions remain) or `inside` (the material around them); one pass, or passes of at most `step_down`; `heights.bottom` is not a depth but the floor the tip must clear, as is the stock's bottom; where the cone does not fit beside an edge, an `unreachable` warning with the place; where a wall is narrower than the bevels cut into it, a `bevels_meet` warning with the place and the edge's drop (the module's docs have the proof that the cone never enters the bevelled part) |
-| `thread` | a drawing | `strategy::thread` | An ISO metric thread (the ISO 68-1 basic profile of `major_d` and `pitch`, from its formulas) with a thread mill at every selected full circle: `side` `internal` (default: the circle is the drilled hole, between the minor and the major diameter) or `external` (a boss); `hand` and `direction` set the helix's sense (counter-clockwise exactly when inside equals climb) and whether it rises (exactly when counter-clockwise equals right-handed); the tooth's virtual tip on the fundamental triangle's tip; one helix turn per pitch from `heights.bottom` (the tip's lowest point) until the top tooth is half a pitch above `heights.top`, so the grooves centred above the top are cut at full depth and the last cut is in air (a `heights.top` below the stock top, material above the thread, is `unsupported`), at least one turn (a multi-form tool's shorter climb); `passes` radial passes; the helix at full depth from the tip at `heights.bottom` on +X (the anchor below), entered or left there straight along +X at that height, and a half-circle lead at the helix's slope at the top, then straight up at feed; linking's leads and entries are `unsupported`. Errors: a tool axis other than +Z, teeth other than 60°, a multi-form tool's pitch other than the thread's, a crest too wide for the pitch or narrower than the mating root's flat (P/8 on a nut, P/4 on a bolt: it would reach past the root into the part), a neck or tool roots that would cut the crests, a hole too small for the thread or the tool, a boss outside the thread, a shank that would meet the wall, a thread deeper than the tool's stickout, a ramp limit below the helix's lead angle; the allowances, `step_down` and the `ramp` and `lead` feeds are `unsupported`. **The thread's contract** (what the operation cuts, from the job alone, for the verifier, oracle.md §2c item 4): one thread per full circle among the operation's selected curves (the curves `drill` takes, the same circle test) whose diameter lies in `diameters` (each end widened by 1e-9 mm), its axis through the circle's centre in the workpiece frame along +Z; the ISO 68-1 profile of the operation's `major_d` and `pitch`, its `hand` (right: advancing along +Z while turning counter-clockwise seen from +Z) and its `side`; the circle's diameter bounds the crest and nothing else: around a boss the crest ends at min(D, the drawn diameter), inside a hole at max(D₁, the drawn diameter), so a blank made to its tolerance class (an M10 6g bolt's major diameter is 9.732–9.968) is no gouge (D116); the diameter must lie in [D₁ − 0.01, D) for a hole, (D₁, D + 0.01] for a boss, else the operation is an error. A selected curve that is not a full circle, or a circle outside `diameters`, is no thread and is skipped with a `not_threaded` diagnostic naming it (a warning for a curve named in `select.curves`, an info otherwise); a selection that leaves no circle is an error (`nothing_to_cut`). With c₀ the tool's lowest tooth's centre plane above its tip, c₀ = e + (d − neck_d)/2 · tan(form_angle/2), where e = crest_flat/2 for a flat crest or crest_r · (1/cos(form_angle/2) − tan(form_angle/2)) for a rounded one (the tooth count does not enter): the thread runs from z_lo = `heights.bottom` + c₀ − P/2 to z_hi = `heights.top` (default the stock top); its phase is the tip passing `heights.bottom` (mod P) on the +X half-plane, so the minor-diameter flat's middle lies at `heights.bottom` + c₀ + P/2 (mod P) on +X inside a hole and at `heights.bottom` + c₀ (mod P) around a boss. `job.run` gives the oracle these threads as `pathcraft-reference` derives them from the job (`reference::thread::setup_threads`, D33; `pipeline::thread_specs`), never from the strategy, whose own reading of the contract (`strategy::thread::targets`) an engine test holds equal to it, and verifies with `verify_threads`; a part derived from a drawing has no thread, so the setup needs a `verify_part` |
+| `thread` | a drawing | `strategy::thread` | An ISO metric thread (the ISO 68-1 basic profile of `major_d` and `pitch`, from its formulas) with a thread mill at every selected full circle: `side` `internal` (default: the circle is the drilled hole, between the minor and the major diameter) or `external` (a boss); `hand` and `direction` set the helix's sense (counter-clockwise exactly when inside equals climb) and whether it rises (exactly when counter-clockwise equals right-handed); the tooth's virtual tip on the fundamental triangle's tip; one helix turn per pitch from `heights.bottom` (the tip's lowest point) until the top tooth is half a pitch above `heights.top`, so the grooves centred above the top are cut at full depth and the last cut is in air (a `heights.top` below the stock top, material above the thread, is `unsupported`), at least one turn (a multi-form tool's shorter climb); `passes` radial passes; the helix at full depth from the tip at `heights.bottom` on +X (the anchor below), entered or left there straight along +X at that height, and a half-circle lead at the helix's slope at the top, then straight up at feed; linking's leads and entries are `unsupported`. Errors: a tool axis other than +Z, teeth other than 60°, a multi-form tool's pitch other than the thread's, a crest too wide for the pitch or narrower than the mating root's flat (P/8 on a nut, P/4 on a bolt: it would reach past the root into the part), a neck or tool roots that would cut the crests, a hole too small for the thread or the tool, a boss outside the thread, a shank that would meet the wall, a thread deeper than the tool's stickout, a ramp limit below the helix's lead angle; the allowances, `step_down` and the `ramp` and `lead` feeds are `unsupported`. **The thread's contract** (what the operation cuts, from the job alone, for the verifier, oracle.md §2c item 4): one thread per full circle among the operation's selected curves (the curves `drill` takes, the same circle test) whose diameter lies in `diameters` (each end widened by 1e-9 mm), its axis through the circle's centre in the workpiece frame along +Z; the ISO 68-1 profile of the operation's `major_d` and `pitch`, its `hand` (right: advancing along +Z while turning counter-clockwise seen from +Z) and its `side`; the circle's diameter bounds the crest and nothing else: around a boss the crest ends at min(D, the drawn diameter), inside a hole at max(D₁, the drawn diameter), so a blank made to its tolerance class (an M10 6g bolt's major diameter is 9.732–9.968) is no gouge (D116; M5.56 in the reference,
+M5.57 in the strategy); the diameter must lie in [D₁ − 0.01, D) for a hole, (D₁, D + 0.01] for a boss, else the operation is an error. A selected curve that is not a full circle, or a circle outside `diameters`, is no thread and is skipped with a `not_threaded` diagnostic naming it (a warning for a curve named in `select.curves`, an info otherwise); a selection that leaves no circle is an error (`nothing_to_cut`). With c₀ the tool's lowest tooth's centre plane above its tip, c₀ = e + (d − neck_d)/2 · tan(form_angle/2), where e = crest_flat/2 for a flat crest or crest_r · (1/cos(form_angle/2) − tan(form_angle/2)) for a rounded one (the tooth count does not enter): the thread runs from z_lo = `heights.bottom` + c₀ − P/2 to z_hi = `heights.top` (default the stock top); its phase is the tip passing `heights.bottom` (mod P) on the +X half-plane, so the minor-diameter flat's middle lies at `heights.bottom` + c₀ + P/2 (mod P) on +X inside a hole and at `heights.bottom` + c₀ (mod P) around a boss. `job.run` gives the oracle these threads as `pathcraft-reference` derives them from the job (`reference::thread::setup_threads`, D33; `pipeline::thread_specs`), never from the strategy, whose own reading of the contract (`strategy::thread::targets`) an engine test holds equal to it, and verifies with `verify_threads`; a part derived from a drawing has no thread, so the setup needs a `verify_part` |
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
 | `engrave` | a drawing | `strategy::engrave` | The tool's tip on the selected curves at `heights.bottom`, open curves as drawn and closed ones as loops, with an end mill, a V-bit or an engraver; cut into the stock top (a `heights.top` other than it is `unsupported`), the depth at most the flute length; one pass unless `step_down` is set, the points of all passes bounded (`too_large`); the allowances, the leads and a helix entry are `unsupported`; reports the line's width at the top (`cut_width`); every pass of a cutter narrower at its tip than its body ends with a feed straight up to the stock top, and the next comes down above the stock top (the oracle sweeps a rapid as the body's cylinder from the tip). With `onto` (a 3D part and a depth, M5.14, `engrave::projected`) the curves are projected along the tool axis (+Z only) onto that part: the tool rides on the part's drop-cutter surface (every cutter `engrave` takes: end mills, V-bits, engravers), lowered by the depth, so no point of it cuts deeper than the depth below the surface along the axis (with a cone the depth also sets the line's width, reported as `cut_width`); the shank and holder clear the part and the in-process material with the tool lowered; stretches without the part in reach, where the curve leaves the part (`off_part`) and where a wall holds the lowered tip above the surface under the curve (`unreachable`) are warnings with their places |
 | `vcarve` | a drawing | `strategy::vcarve` | A V-bit follows the regions' medial axes (`geom::medial_axis`) at the depth where it is as wide as the region, `start_depth + (r − tip_d/2) / tan(angle/2)` for the clearance r, so its flanks cut the outline `start_depth` below the stock top (default 0) and sloped walls below it; above the start depth the cone cuts on at the bit's angle into the material beside the outline, which is an inlay plug's carving (D79), and the depth limits and the floor below stay measured from the stock top; a `heights.top` other than the stock top is `unsupported` (the depth limits and the width cut at the surface count from the material that stands). The depth is limited by the bit's cutting depth (its cone's height, at most the flute length) and by `heights.bottom` when given: where the walls ask for more the tool follows the axis at the limit (`depth_limited`, an info) and the strips it leaves along the walls are an `unreachable` warning, as is every place narrower than a tip flat. `heights.step_down` cuts in passes (default: one). Allowances, a `linking.entry` other than `plunge` and leads are `unsupported`. With `flat_bottom`, `heights.bottom` is required and is the carving's flat floor at the depth F below the stock top, which the bit must reach: the bit follows the axis only where it fits above the floor and the outline's offset curves by `tip_d/2 + (F − start_depth)·tan(angle/2)` with its tip on the floor (with a step-down, each level as a floor of its own, the levels half a step apart: an outline pass's tip lands where the level before left the material its spacing higher, so it cuts twice the spacing), so its flanks cut the walls down to the floor. The floor is cleared by the setup's operations before it: a `pocket` with the same `bottom` and an `allowance_xy` of `(F − start_depth)·tan(angle/2)`, and a `pocket` with `rest` and a smaller end mill for its corners. One operation has one tool, so the clearing is no option of `vcarve`; instead the carving reads the in-process material, carves with its tip on the floor what the end mills left in the floor's sharp corners, which no round tool reaches (within a corner allowance and a step of the bit), and reports each piece of the floor that still stands as an `unreachable` warning with its location (`strategy::vcarve::flat`). Every chain ends with a feed move up to the stock top: the oracle sweeps a rapid as the bit's body cylinder, which does not fit the groove. Without `verify_part` the carving is judged against the derived part (below) |
@@ -876,7 +877,8 @@ thread mill is a row of form teeth on a neck narrower than them:
 angle (60 for ISO metric threads), a crest that is flat (`crest_flat`, 0 for sharp) or rounded
 (`crest_r`), one of the two, `teeth` (1 for single-form) and, for more than one, their `pitch`;
 `neck_d` is below `d`, the flute length covers the teeth and the stickout the teeth and the
-neck. A drill comes with the strategy and oracle check that use it (M5).
+neck. There is no drill kind: `drill` takes flat end mills until the owner decides whether a
+drill's sweep joins the oracle ([roadmap](roadmap.md), "Open").
 
 `Cutter::profile(ρ) -> Option<z>` gives the height of the cutter's lower envelope above the tip
 at radial distance ρ, `None` beyond the radius; `Cutter::radius_at(h)` is its inverse, the
@@ -1174,8 +1176,9 @@ with a 4th axis along X adds one axis and names it on the part side:
   tool side. A rotary axis may be a removable unit with a `body` (D44, §3). `controller.overrides`
   defines no keys yet, so any key is an error.
 * v1 reads and validates every machine definition, rotary axes included, so a 4-axis machine
-  can run 3-axis jobs. v1 posts never emit rotary words. A job that would need a rotary joint to
-  move returns `unsupported_axis_mode`.
+  can run 3-axis jobs. Only the LinuxCNC post writes rotary words, for an indexed rotary setup
+  (M6.13, §6); `job.run` answers a rotary setup with `unsupported_axis_mode` until M6.14, and
+  every other dialect refuses rotary output.
 * `tool_change.procedure`: `split_files` (default) | `m6` | `m6_then_probe` | `pause_m0`.
   * **`split_files`** is the default on every controller: one file per tool, each with the full
     preamble, so no modal state leaks from one tool to the next. A tool that comes back later in
@@ -1260,7 +1263,8 @@ origin (D63) and needs no `wcs_hint`. v1 chains have exactly three linear joints
   hazard.
 
 The dialect table as designed (the struct in `crates/post/src/dialects/mod.rs` has the fields
-built so far; the rotary and canned-cycle entries come with M6 and with a dialect that opts in):
+built: the `rotary` entry, which LinuxCNC fills (M6.13); the canned-cycle entry comes with a
+dialect that opts in):
 
 ```text
 Dialect {
@@ -1376,9 +1380,11 @@ Dialect {
 * **Rotary output** (M6; the design). Per block: inverse kinematics (§5.1), then
   unwrapping, then joint-space subdivision to `linearize_tol`, then feed conversion (inverse time
   where the dialect supports it, otherwise an error), then words. Rotary joints move only on the
-  clearance surface unless the block is `Simultaneous`. The posts write the moves that turn no
-  rotary joint and return `unsupported_axis_mode` for a `Reorient` and for a move that turns
-  one.
+  clearance surface unless the block is `Simultaneous`. Built (M6.13): on a dialect with a
+  verified `rotary` entry (LinuxCNC), a rotary setup's file sets the joint's angle in a `G0` of
+  its own right after its retract, and a `Reorient` is a `G0` with the rotary word alone, both at
+  or above the clearance height (`crates/post/src/lib.rs`); any other move that turns a rotary
+  joint is `unsupported_axis_mode`, and a dialect without the entry is `unsupported`.
 * **Errors, never omissions**: unsupported tool axis, rotary axis, inch output on a dialect
   without G20, or a feed above machine limits all return `PostError` with the op id and IR
   index.
@@ -1444,10 +1450,12 @@ against `KeepOut` fixtures, the exact part check, the comparison with part + all
 achievable surface of the program's tools, the measured scallop for ball and bull-nose
 programs, the radial engagement of the cutting moves per operation the caller names
 (`verify_operations`, M4.1), and the JSON report; beside them the laser checks (`verify_laser`),
-the thread region (`verify_threads`), the tri-dexel stock, keep-down rapids, and on a rotary
-setup the rapids against the clearance cylinder. Rotary motion beyond that rule is a `block`
-finding (`unsupported_axis_mode`): M6.8 and M7 are the open work, and [oracle.md](oracle.md) §2
-names each case.
+the thread region (`verify_threads`), the tri-dexel stock, keep-down rapids, the tool holder
+and shank (`holder_contact`; table setups M6.21, rotary setups M6.9), and on a rotary setup the
+rapids against the clearance cylinder and the cuts, part and fixture checks and the comparison
+on the tri-dexel stock (M6.8–M6.10). A rotary joint turning in a feed move, a tool axis that
+turns during a move and keep-down rapids on a rotary setup are `block` findings
+(`unsupported_axis_mode`): M7 is the open work, and [oracle.md](oracle.md) §2 names each case.
 
 ---
 
@@ -1603,8 +1611,9 @@ belong to the session: the reset after an `internal_panic` (`session_reset`, §1
 **Looking is not verifying.** `sim.render_png`, `view.scene`, `op.region`, `sim.stock` and
 `sim.advance` only show (programs, failing ones included, or an operation's area) and write no G-code:
 
-* `sim.render_png` draws the oracle's final heightmap (read only; the engine simulates nothing
-  itself) as a PNG whose bytes depend only on the inputs (`commands/render.rs`).
+* `sim.render_png` draws the oracle's final heightmap, with the thread region's tri-dexel column
+  tops in place of its cells where the oracle judged a thread mill (`region_unsupported` where it
+  cannot) (read only; the engine simulates nothing itself) as a PNG whose bytes depend only on the inputs (`commands/render.rs`).
 * `view.scene` is what the 3D view draws, so the UI gets it the way the CLI and MCP would: parts,
   stock and the program the last `toolpath.generate` or `job.run` left in the session, in the
   workpiece frame, each point with tip and tool axis (rule 7), each segment with its move class
@@ -2336,13 +2345,13 @@ milestones add implementations, not file-format migrations.
 | Post (§6) | `rotary` dialect table, `deg` decimals, feed conversion | no rotary words | M6: rotary output, joint-space subdivision. M7: inverse-time feed |
 | G-code parser (§7) | joint-space events with A/B/C, `G93` | parsed; the oracle rejects axes the machine lacks | — |
 | Oracle (§8) | `kinematics` input, own FK, pose-based `StockModel::sweep` | FK runs (identity); `Heightmap` and v1's `TriDexel` (box stock, D90) reject axis ≠ +Z | M6: `TriDexel` for cylinder stock and any fixed axis, rotary rapid envelope, holder and shank collision |
-| Tool (§3) | holder stack, `gauge_length` | clearance warnings only | M6: holder collision checks on rotary setups (M6.9) and on table setups (M6.21, D118) |
+| Tool (§3) | holder stack, `gauge_length` | holder and shank checked on table setups (M6.21, D118) | M6: holder collision checks on rotary setups (M6.9) |
 | Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
 Readiness is tested, not assumed: an indexed tool axis on a table setup, a wrapped or
-simultaneous axis, `job.run` on a rotary setup (planned and linked, but no dialect writes its
-rotary word) and G-code with an A word on a machine without A each return a typed error with a
+simultaneous axis, `job.run` on a rotary setup (planned and linked; posting and verifying it
+from a job is M6.14) and G-code with an A word on a machine without A each return a typed error with a
 location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis poses.
 
 ### 12.1 The 4th axis (M6, M7)
@@ -2485,7 +2494,7 @@ that stock is verified against the heightmap and performs comparably: its run ti
 comes close to the heightmap's (D93, M6.20). Simulate draws the stock the oracle judged on, the
 tri-dexel one included, so a milled thread shows (D92). The tri-dexel cell size, its caps, the severity of a holder or shank
 finding and the tolerances of the comparison are the owner's, decided in the oracle packages
-M5.47 and M6.7–M6.10 as every tolerance is (D33); those packages do not land without them.
+M5.47 and M6.7–M6.10 as every tolerance is (D33).
 
 **Wrapped 2.5D (M7, D69).** `tool_axis: { "wrapped": { "joint": "A" } }`
 lays the drawing on the cylinder of the wrap radius `r_w` about the joint's axis (the stock
