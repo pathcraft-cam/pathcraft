@@ -21,7 +21,7 @@ agent-hours and so far run 5–8× high (D39). What each package changed is in i
 |---|---|
 | Corpus | **37 parts pass** the oracle on their machine's dialect, and their 70 runs on the other dialects of the build (4 laser runs skipped: those dialects write no laser work): 0 gouges, 0 rapid or limit errors. Coverage is 100 % on 32 parts (the tabs of 15-plate-two-tools excused, D47) and the laser coverage 100 % on 35-laser-tag and 37-laser-dome; 25-adaptive-sharp covers 99.87 %, 20-freeform (Z-level roughing at an allowance) 55.9 % and 21-nest-sheet 17.3 %, each at or above its floor. Measured by `cargo xtask verify-corpus`, never estimated |
 | STEP corpus | **33 of 34** files import (the 33 NIST files and the owner's Advent wreath body; floor 33); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
-| Owner questions open | **0** |
+| Owner questions open | **1** (D138: may the oracle rules built but only proposed to the owner stand as built) |
 
 ## Milestones
 
@@ -44,7 +44,7 @@ has every package done.
 | M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | packages done; closes with the owner's walkthrough sign-off | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | complete | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
-| M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
+| M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — (D138: oracle rules already built, for the owner's word; no package waits on it) |
 | M6 | Indexed 4th axis (3+1) | under way | — |
 | M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | — |
 
