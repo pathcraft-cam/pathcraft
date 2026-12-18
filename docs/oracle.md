@@ -78,9 +78,9 @@ generator code: its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in
 
 **Enforcement.** `.github/CODEOWNERS` names the owner for `oracle/`, this file,
 `crates/gcode/`, `crates/reference/`, `.github/CODEOWNERS` and
-`.github/workflows/owner-paths.yml`, and branch protection on `main` requires the owner's review for them. While the
-repository is private on GitHub's free plan neither is enforced. Until it is public, the rules
-in AGENTS.md guard these paths: agents write them only when the owner assigns the work, from a
+`.github/workflows/owner-paths.yml`. GitHub requires the owner's review for them only once
+branch protection on `main` asks for code-owner review, which is an open owner question (D15,
+[roadmap.md](roadmap.md), "Open"). Until then the rules in AGENTS.md guard these paths: agents write them only when the owner assigns the work, from a
 session that writes no generator code in that milestone, and the owner reviews every such change
 before it merges (AGENTS.md, "Parallel agents", D33). The `owner-paths` CI job lists every change
 to them in its run summary and fails a pull request that mixes them with other files, unless the
@@ -98,7 +98,8 @@ verify(gcode_text, VerifyInput {
     kinematics: kin::Chain,        # data only; the oracle has its own forward kinematics
     limits: Limits { axes: [AxisLimit { name, min: Option, max: Option, max_feed }] (linear and rotary), max_cut_feed, rpm_min, rpm_max, wcs_origin: Option<Vec3> },
     expect: Expectations { allowance_xy, allowance_z, scallop_max, rapid_policy, ignore_regions: [],
-                           clearance: Plane { z } | Cylinder { point, axis, radius } },
+                           clearance: Plane { z } | Cylinder { point, axis, radius, unit_body_in_fixtures },
+                           faces: Option<Vec<u32>>, target_triangles: Option<Vec<bool>> },
     resolution: Resolution { cell: 0.05 mm },   # from tolerances.json
     start: Vec3,                   # where the reader puts the tool tip before a file's first move (WCS): an
                                    # assumption, not a fact (§2 step 2, "Start position"); rotary axes start at 0
@@ -115,7 +116,7 @@ each operation wrote and, where the operation declares one, its engagement targe
 oracle measures the radial engagement (§2 step 3c) and reports it per operation name. Spans may
 share a name (they are one operation, and must agree on the target) and may not overlap;
 malformed spans are `invalid_input`. Without the list the report has no `engagement` section and
-is byte for byte what it was before the measurement existed.
+with it everything outside that section is the same byte for byte (`oracle/tests/engagement.rs`).
 
 **Tools** are read as data, without `pathcraft-tool`'s helpers: a flat, ball or bull-nose end
 mill becomes the oracle's own cutter shape, its measured diameter (`measured_d`) replacing the
@@ -125,8 +126,9 @@ the oracle's cone (`profile::cone_shape`): its tip flat (`tip_d`, an engraver's 
 included angle and its body diameter, checked by the oracle itself (angle above 0° and below
 180°, tip at least 0 and below the diameter, a finite cone height), else `invalid_input`. A
 measured diameter on a cone kind is `invalid_input` too: its cut width comes from its angle and
-tip, and the oracle cannot know which of them the measurement changed. Any other cutter kind
-(the drill, when it comes) is `invalid_input` until the oracle simulates it.
+tip, and the oracle cannot know which of them the measurement changed. A thread mill is read as
+§2c item 1 says. A cutter kind the tool crate gains later (a drill) is `invalid_input` until the
+oracle simulates it.
 
 **The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
 `pathcraft-reference` derives, above), so strategies and oracle never judge different
@@ -965,8 +967,8 @@ The oracle builds its pieces from the raw fields, never from `Cutter::profile` o
 
 **The entry point.** A program that cuts threads is verified by
 `verify_threads(files, input, operations, threads, cancel)`, as §2b's laser entry is, so
-`VerifyInput` keeps its form. `threads` is each thread as data (item 4, D89): until M5.44 the
-tests construct it, and M5.44 fills it from the job's `thread` operation through
+`VerifyInput` keeps its form. `threads` is each thread as data (item 4, D89): the engine fills
+it from the job's `thread` operation through
 `pathcraft_reference::thread::setup_threads`, which reads the job alone (its `//!` docs give the
 circles, `z_lo` and the phase). A thread mill verified without threads is judged against the
 mesh alone, so a thread cut into a part that has none is a gouge.
@@ -1448,7 +1450,8 @@ before it left.
 ## 5. Reference corpus (`corpus/`)
 
 Each part directory holds `job.json`, the part (`part.stl`, `part.dxf` or `part.svg`; STEP
-files are not committed here: the NIST STEP corpus lives in `p3rd1x/pathcraft-corpus` (D50), and
+files are not committed here: the NIST STEP corpus lives in the private
+`pathcraft-cam/pathcraft-corpus` (D50), and
 `cargo xtask step-corpus` fetches it at a pinned commit, checks every file against that commit's
 checksums and imports it; [workflow.md](workflow.md#corpus-files-d50)), `expect.json` and `README.md` (what it tests). `expect.json` names the job
 and the applicable operations (descriptive; no code reads them), and holds the part's **floors**: `min_coverage_pct`,
