@@ -2491,7 +2491,8 @@ fn the_verifier_judges_the_machines_arc_tolerance() {
 
 /// One `job.run` of a corpus job, with every machine's controller set to `dialect` (`None`: as
 /// the library has it): the posted files `(tool, text)` and the report as JSON.
-fn run_entry(e: &Entry, dialect: Option<&str>) -> (Vec<(u64, String)>, Value) {
+/// The run's program files, its verify report (without `runtime_ms`) and its diagnostics.
+fn run_entry(e: &Entry, dialect: Option<&str>) -> (Vec<(u64, String)>, Value, Vec<Value>) {
     let mut ctx = ctx_on(dialect);
     let v = match Registry::new().invoke(&mut ctx, "job.run", json!({ "path": job_path(e) })) {
         Ok(v) => v,
@@ -2521,7 +2522,8 @@ fn run_entry(e: &Entry, dialect: Option<&str>) -> (Vec<(u64, String)>, Value) {
     if let Some(m) = report["metrics"].as_object_mut() {
         m.remove("runtime_ms");
     }
-    (files, report)
+    let diagnostics = v["diagnostics"].as_array().cloned().unwrap_or_default();
+    (files, report, diagnostics)
 }
 
 /// The golden files of a run, by file name.
@@ -2684,9 +2686,21 @@ fn goldens_match() {
         others.insert(e.name, run_on);
     }
     let results = par_items(&runs, |(e, d)| run_entry(e, d.as_deref()));
-    for ((e, d), (files, report)) in runs.iter().zip(results) {
+    for ((e, d), (files, report, diagnostics)) in runs.iter().zip(results) {
         let on = d.as_deref().map_or(String::new(), |d| format!(" on {d}"));
         assert_eq!(report["pass"], json!(true), "{}{on}", e.name);
+        // D115: verify-corpus reads the committed report, which holds no diagnostics, so this
+        // run is where no error diagnostic is checked.
+        let errors: Vec<&Value> = diagnostics
+            .iter()
+            .filter(|d| d["severity"] == json!("error"))
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "{}{on}: error diagnostic(s): {}",
+            e.name,
+            serde_json::to_string_pretty(&errors).unwrap()
+        );
         let mut dir = root().join("tests/golden").join(e.name);
         let mut label = format!("tests/golden/{}", e.name);
         if let Some(d) = d {
