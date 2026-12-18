@@ -187,7 +187,7 @@ local control channel and an offscreen snapshot example let agents drive and loo
 | M2.7 | Control channel and snapshot example | 14 | ✓ #40 (0.7 h) |
 | M2.8 | Scripted UI test of the M1 pocket job; every action a registry id | 8 | ✓ #52 (0.9 h) |
 
-Exit criteria (met 2026-12-18: the full CI run on `main` is green on every platform):
+Exit criteria (met 2026-12-18: the full CI run on `main`, 50030501442, is green on every platform):
 - [x] A scripted UI test (egui_kittest or headless harness) builds the M1 pocket job from scratch. Its G-code is byte-identical to the CLI result. *(tests: `the_scripted_ui_builds_the_pocket_job_byte_identical_to_the_cli` (apps/pathcraft-cli/tests/ui_script.rs))*
 - [x] Test: every UI action maps to a registry id; no command is UI-only. *(tests: `every_ui_action_maps_to_a_registry_id` (crates/ui-egui/src/action_tests.rs), `the_editors_build_the_same_job_as_the_commands` (crates/ui-egui/src/editor_tests.rs))*
 - [x] UI tests for the verification rules (architecture §9.1): export is disabled while verification fails; a warning stays visible until the job changes; units, bounding box, machine and dialect are shown. *(tests: `export_is_disabled_while_verification_fails`, `a_warning_stays_visible_until_the_job_changes`, `units_bounding_box_machine_and_dialect_are_shown` (crates/ui-egui/src/bottom_tests.rs))*
@@ -591,7 +591,7 @@ and bull-nose cutters, and measures finishing leftover normal to the surface (D5
 | M3.13 | PathCraft's own STEP face tessellation (D52) | 24 | ✓ #74 (2 h) |
 | M3.14 | Oracle: finishing leftover measured normal to the surface (D54, D33) | 8 | ✓ #104 (0.4 h) |
 
-Exit criteria (met 2026-12-18: the full CI run on `main` is green on every platform):
+Exit criteria (met 2026-12-18: the full CI run on `main`, 50030501442, is green on every platform):
 - [x] Hemisphere R25, ball R3, stepover 1.0 mm: measured scallop within the [oracle.md](oracle.md) §3 analytic band; coverage ≥ 99 % within scallop_max + tol. It is measured on a steep-and-shallow job (D53): raster finishing (M3.7) where the surface is shallower than 45° and waterline (M3.8) where it is steeper, each bounded by the slope region from the part's normals (M3.10). Coverage and scallop are measured normal to the surface (D54, M3.14). *(tests: `the_d53_job_on_the_hemisphere_r25_leaves_the_analytic_scallop_and_covers_99_percent` (crates/engine/src/corpus_3d_tests.rs))*
 - [x] Drop-cutter vs oracle opening: max |CL-z − opening-z| ≤ 0.005 mm over 10⁴ random points on 5 meshes (flat, ball, bull). Test: `the_drop_cutter_matches_the_oracle_opening_on_ten_thousand_points` (`crates/engine`), against the oracle's `ExactPart::opening`. *(tests: `the_drop_cutter_matches_the_oracle_opening_on_ten_thousand_points` (crates/engine/src/dropcutter_oracle_tests.rs))*
 - [x] Z-level roughing leaves allowance 0.3 ± 0.05 mm on all corpus 3D parts; 0 gouges. *(tests: `zlevel_roughing_leaves_0_3_mm_allowance_with_no_gouge::{c17_hemisphere_r25, c18_stepped_bosses, c19_thin_wall, c20_freeform, on_every_corpus_3d_part}` (crates/engine/src/corpus_3d_tests.rs))*

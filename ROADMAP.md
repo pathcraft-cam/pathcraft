@@ -40,7 +40,7 @@ has every package done.
 | M2e | Simulation playback review: the stock advanced from where it is, machine-time speeds, a stable bar; part transforms: move, turn, mirror, scale and lay flat as commands, ribbon buttons and a 3D view mode; long commands off the UI thread with Cancel, and faster Calculate | packages done; closes with the owner's walkthrough sign-off | — |
 | M2f | One role per UI area (D62): a ribbon of tools without the job's state, deletion and a Job node in the job tree, an inspector of the selected element, context menus | packages done; closes with the owner's walkthrough sign-off | — |
 | M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar, the view cube, a part's pose with an anchor (D87) | packages done; closes with the owner's walkthrough sign-off | — |
-| M2h | UI review 5: material kind optional, feeds from the tool, the cylinder in the setup form and *Fit to part*, lay flat on every planar face, *Align with stock*, toolpath display in the job tree, waterline on faces and by region, `retract: minimum` | under way | — |
+| M2h | UI review 5: material kind optional, feeds from the tool, the cylinder in the setup form and *Fit to part*, lay flat on every planar face, *Align with stock*, toolpath display in the job tree, waterline on faces and by region, `retract: minimum` | packages done; closes with the owner's walkthrough sign-off | — |
 | M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | packages done; closes with the owner's walkthrough sign-off | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | complete | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
@@ -61,7 +61,7 @@ Agent time is not what limits progress; these items are (D39). In order:
    describes.
 3. At the end of M1: cut at least 3 corpus 2.5D parts on the Makera Z1 Pro for alpha
    ([stages](docs/roadmap.md#stages)).
-4. The walkthrough sign-offs that close M2b, M2c, M2d, M2e, M2f, M2g and M2i; all their packages
+4. The walkthrough sign-offs that close M2b, M2c, M2d, M2e, M2f, M2g, M2h and M2i; all their packages
    are in. M2e's is on `17-hemisphere-r25`: the stock follows the tool, speeds 1× to 100× in machine time (the
    bar shows the speed reached where the stock cannot keep up), the bar's text still; Calculate
    and imports off the UI thread under the job tree's overlay, *Cancel* stopping them, and an
@@ -76,7 +76,10 @@ Agent time is not what limits progress; these items are (D39). In order:
    job*, the colour key as the toolpath switch, the library window with the tool drawing, a
    linked tool refreshed from its library with a notice and *Detach from library*, the job
    tree's *Tools* by library, the preferences' groups and search, autosave and recovery, and
-   the defaults of new operations and jobs. To judge in
+   the defaults of new operations and jobs. M2h's is of the review's points of 2026-12-11: the
+   optional material kind, feeds from the tool, the cylinder and *Fit to part*, lay flat on every
+   planar face, *Align with stock*, the toolpath display in the job tree, waterline on faces and
+   by region, and `retract: minimum` on `17-hemisphere-r25`. To judge in
    M2c's and M2d's: an editor field has no hint line under it, so an error that appears or
    disappears as the field is left moves the rows below it.
 5. D54 (#104): the four points the oracle session put to you on #102: whether the normal measure
