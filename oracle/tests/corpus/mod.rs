@@ -169,7 +169,9 @@ pub fn corpus_input(job: &Path) -> VerifyInput {
         "grbl" => Profile::grbl_1_1(),
         d => Profile::for_dialect(d)
             .unwrap_or_else(|| panic!("{}: no reader profile for dialect {d}", job.display())),
-    };
+    }
+    // The machine's stated arc tolerance, as the engine sets it (D94, D112).
+    .with_arc_tolerance(m["controller"]["arc_tolerance_mm"].as_f64());
     inp
 }
 
