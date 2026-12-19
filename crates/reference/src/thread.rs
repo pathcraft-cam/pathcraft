@@ -11,7 +11,11 @@
 //!   is not one either. A selection that leaves no circle is `nothing_to_cut`. A kept circle
 //!   must fit the thread, to within [`SIZE_FIT`] for drawing rounding: a drilled hole
 //!   (`internal`) in `[D₁ − SIZE_FIT, D)`, a boss (`external`) in `(D₁, D + SIZE_FIT]`, else an
-//!   error. Its diameter does not enter the thread otherwise.
+//!   error.
+//! - **The crest** ends at the drawn diameter (D116): around a boss at `min(D, drawn)`, inside
+//!   a hole at `max(D₁, drawn)`. A blank made to its tolerance class (an M10 6g bolt's major
+//!   diameter is 9.732–9.968) is then no gouge, and a cut past the drawn crest still is. The
+//!   circle's diameter enters the thread nowhere else.
 //! - **The axis** runs through the circle's centre along the operation's tool axis, which must
 //!   be +Z (`unsupported_axis_mode` otherwise, AGENTS.md rule 7).
 //! - **The Z range** runs from `z_lo`, half a pitch below the lowest tooth's centre plane with
@@ -69,6 +73,9 @@ pub struct Thread {
     pub major_d: f64,
     /// Pitch `P` (mm).
     pub pitch: f64,
+    /// The crest's diameter (mm): `min(D, drawn)` around a boss, `max(D₁, drawn)` in a hole
+    /// (D116). The basic profile is cut off there; its roots are unchanged.
+    pub crest_d: f64,
     pub hand: ThreadHand,
     pub side: ThreadSide,
     /// The thread runs from `z_lo` to `z_hi` along the axis (mm).
@@ -208,11 +215,17 @@ pub fn setup_threads<'p>(
                     ),
                 ));
             }
+            // The crest ends at the drawn diameter (D116), never past the basic profile's.
+            let crest_d = match t.side {
+                ThreadSide::Internal => dia.max(d1),
+                ThreadSide::External => dia.min(major_d),
+            };
             out.push(Thread {
                 axis_point: [centre.x, centre.y, 0.0],
                 axis_dir: [0.0, 0.0, 1.0],
                 major_d,
                 pitch,
+                crest_d,
                 hand: t.hand,
                 side: t.side,
                 z_lo,

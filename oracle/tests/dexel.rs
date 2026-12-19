@@ -33,6 +33,7 @@ fn a_threads_material_along_a_column_is_exact() {
     for kind in [ThreadKind::Internal, ThreadKind::External] {
         for hand in [Hand::Right, Hand::Left] {
             let t = ThreadSpec {
+                crest_d: pathcraft_oracle::thread::basic_crest_d(6.0, 1.0, kind),
                 axis_point: [1.0, -2.0, 0.0],
                 axis_dir: [0.0, 0.0, 1.0],
                 major_d: 6.0,
@@ -90,6 +91,7 @@ fn a_threads_material_along_a_column_is_exact() {
 #[test]
 fn a_column_past_its_turn_cap_is_an_error() {
     let t = ThreadSpec {
+        crest_d: pathcraft_oracle::thread::basic_crest_d(6.0, 1.0, ThreadKind::Internal),
         axis_point: [0.0, 0.0, 0.0],
         axis_dir: [0.0, 0.0, 1.0],
         major_d: 6.0,

@@ -113,6 +113,11 @@ pub struct Helix {
 /// Turns beyond this are refused: the candidate list grows with the turns.
 pub const MAX_TURNS: f64 = 1.0e5;
 
+/// How far (mm) a thread's `crest_d` may lie outside `[D₁, D]` and still be read as that end:
+/// the reference and the oracle compute `D₁` each in their own words, so they may differ by
+/// rounding.
+pub const CREST_SLACK: f64 = 1.0e-9;
+
 fn slopes(chain: &[(f64, f64)]) -> Vec<f64> {
     chain
         .windows(2)
@@ -684,7 +689,9 @@ pub enum ThreadKind {
 }
 
 /// One thread of the part, as the reference supplies it (oracle.md §2c item 4). The profile is
-/// the ISO 68-1 basic profile from the major diameter and the pitch, never a table.
+/// the ISO 68-1 basic profile from the major diameter and the pitch, never a table, cut off at
+/// the crest diameter `crest_d` (D116): an external thread's crest at most `D`, an internal
+/// one's at least `D₁`. Its roots are the basic profile's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThreadSpec {
     /// A point on the thread's axis, in the workpiece frame.
@@ -695,6 +702,10 @@ pub struct ThreadSpec {
     pub major_d: f64,
     /// Pitch `P` (mm).
     pub pitch: f64,
+    /// The crest's diameter (mm), where the reference ends it (D116): the drawn diameter, but
+    /// at most `D` for an external thread and at least `D₁` for an internal one. It must lie in
+    /// `[D₁, D]` (each end widened by [`CREST_SLACK`]); `D` and `D₁` give the basic profile.
+    pub crest_d: f64,
     pub hand: Hand,
     pub kind: ThreadKind,
     /// The thread runs from `z_lo` to `z_hi` along the axis (mm, workpiece frame).
@@ -714,6 +725,15 @@ pub enum ThreadError {
     Axis(String),
 }
 
+/// The crest diameter of the basic profile, uncut: `D` for an external thread, `D₁ = D − 2 ·
+/// 5/8 · H` for an internal one (as [`ThreadSpec::minor_d`] computes it).
+pub fn basic_crest_d(major_d: f64, pitch: f64, kind: ThreadKind) -> f64 {
+    match kind {
+        ThreadKind::Internal => major_d - 1.25 * (0.75f64.sqrt() * pitch),
+        ThreadKind::External => major_d,
+    }
+}
+
 impl ThreadSpec {
     /// Checks the data: finite numbers, a positive diameter and pitch, a pitch below the
     /// diameter, a non-empty Z range, and an axis along +Z.
@@ -727,6 +747,7 @@ impl ThreadSpec {
             self.axis_dir[2],
             self.major_d,
             self.pitch,
+            self.crest_d,
             self.z_lo,
             self.z_hi,
             self.phase_z,
@@ -740,6 +761,13 @@ impl ThreadSpec {
             return Err(ThreadError::Invalid(format!(
                 "a thread needs 0 < pitch < major diameter, has pitch {} and diameter {}",
                 self.pitch, self.major_d
+            )));
+        }
+        let (d1, d) = (self.minor_d(), self.major_d);
+        if self.crest_d < d1 - CREST_SLACK || self.crest_d > d + CREST_SLACK {
+            return Err(ThreadError::Invalid(format!(
+                "a thread's crest diameter {} lies outside its basic profile, {d1} to {d}",
+                self.crest_d
             )));
         }
         if self.z_hi <= self.z_lo {
@@ -777,22 +805,51 @@ impl ThreadSpec {
         self.major_d - 1.25 * self.h_fund()
     }
 
-    /// The basic profile's wall radius at axial phase `s` (any real; period `P`). With
-    /// `s′ = s` folded into `[−P/2, P/2)`: the minor-diameter flat `D₁/2` for `|s′| ≤ P/8`, the
-    /// major-diameter flat `D/2` for `|s′| ≥ 7P/16`, and the 30° flank between them (radial
-    /// `5/8 H` over axial `5P/16`).
+    /// The radii the wall spans, `(low, high)`: the basic profile's `D₁/2` and `D/2`, the crest
+    /// side cut off at `crest_d/2` (the high end for an external thread, the low end for an
+    /// internal one; D116). `crest_d` is clamped to `[D₁, D]`, so rounding within
+    /// [`CREST_SLACK`] never widens the profile.
+    pub fn wall_radii(&self) -> (f64, f64) {
+        let (r1, r2) = (0.5 * self.minor_d(), 0.5 * self.major_d);
+        let rc = (0.5 * self.crest_d).clamp(r1, r2);
+        match self.kind {
+            ThreadKind::Internal => (rc, r2),
+            ThreadKind::External => (r1, rc),
+        }
+    }
+
+    /// The axial half-width `|s′|` at which the basic profile's flank reaches radius `r`
+    /// (between `P/8` at `D₁/2` and `7P/16` at `D/2`, which it returns exactly at the ends).
+    pub fn flank_at(&self, r: f64) -> f64 {
+        let p = self.pitch;
+        let (r1, r2) = (0.5 * self.minor_d(), 0.5 * self.major_d);
+        if r <= r1 {
+            p / 8.0
+        } else if r >= r2 {
+            7.0 * p / 16.0
+        } else {
+            p / 8.0 + (r - r1) * (5.0 * p / 16.0) / (r2 - r1)
+        }
+    }
+
+    /// The wall radius at axial phase `s` (any real; period `P`): the basic profile, clamped to
+    /// [`Self::wall_radii`]. With `s′ = s` folded into `[−P/2, P/2)`, the basic profile is the
+    /// minor-diameter flat `D₁/2` for `|s′| ≤ P/8`, the major-diameter flat `D/2` for
+    /// `|s′| ≥ 7P/16`, and the 30° flank between them (radial `5/8 H` over axial `5P/16`).
     pub fn wall_radius(&self, s: f64) -> f64 {
         let p = self.pitch;
         let sp = (s + 0.5 * p).rem_euclid(p) - 0.5 * p;
         let a = sp.abs();
         let (r1, r2) = (0.5 * self.minor_d(), 0.5 * self.major_d);
-        if a <= p / 8.0 {
+        let basic = if a <= p / 8.0 {
             r1
         } else if a >= 7.0 * p / 16.0 {
             r2
         } else {
             r1 + (r2 - r1) * (a - p / 8.0) / (5.0 * p / 16.0)
-        }
+        };
+        let (lo, hi) = self.wall_radii();
+        basic.clamp(lo, hi)
     }
 
     /// The axial phase of the point at angle `theta` (radians, from +X) and height `z`:
@@ -838,16 +895,17 @@ impl ThreadSpec {
         let s = self.phase(th, z);
         let pp = self.pitch;
         let base = (s / pp).floor() * pp;
-        let (r1, r2) = (0.5 * self.minor_d(), 0.5 * self.major_d);
         // One period of the profile as a polyline in (r, s), centred on a minor flat, and its
-        // neighbours.
+        // neighbours; the crest cut off at its diameter (D116).
+        let (lo, hi) = self.wall_radii();
+        let (a_lo, a_hi) = (self.flank_at(lo), self.flank_at(hi));
         let period = [
-            (r2, -0.5 * pp),
-            (r2, -7.0 * pp / 16.0),
-            (r1, -pp / 8.0),
-            (r1, pp / 8.0),
-            (r2, 7.0 * pp / 16.0),
-            (r2, 0.5 * pp),
+            (hi, -0.5 * pp),
+            (hi, -a_hi),
+            (lo, -a_lo),
+            (lo, a_lo),
+            (hi, a_hi),
+            (hi, 0.5 * pp),
         ];
         let mut best = f64::INFINITY;
         for k in -1..=2 {
