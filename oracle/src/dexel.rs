@@ -99,6 +99,16 @@ pub fn thread_material(
     if z1.is_nan() || z0.is_nan() || z1 <= z0 || r < r1 || r > r2 {
         return Ok(Vec::new());
     }
+    // Past the crest's cut-off (D116), between it and the basic crest, there is no material:
+    // outside an external thread's crest radius, inside an internal one's.
+    let (lo, hi) = spec.wall_radii();
+    let past_crest = match spec.kind {
+        ThreadKind::Internal => r < lo,
+        ThreadKind::External => r > hi,
+    };
+    if past_crest {
+        return Ok(Vec::new());
+    }
     let p = spec.pitch;
     // Within one period centred on a minor flat (s′ in [−P/2, P/2)), the set where W(s′) ≤ r is
     // |s′| ≤ a, with a = P/8 + (r − r₁)·(5P/16)/(r₂ − r₁): the flanks are linear in |s′|.
