@@ -436,6 +436,7 @@ fn verify_two_close_parts(tab_z: &dyn Fn(usize) -> f64) -> pathcraft_oracle::Rep
         Some(crate::PartView {
             curves: Some(&parts[..]),
             top: 0.0,
+            solid: None,
         })
     };
     let tabs = setup_tabs(&job, 0, &view).unwrap();
@@ -740,15 +741,15 @@ fn a_profile_on_picked_walls_gets_the_tabs_of_its_outline() {
             triangles: 12,
         },
     };
-    let solids = |_: &str| Some(solid);
-    let none = |_: &str| -> Option<crate::PartView> {
+    let block = |_: &str| -> Option<crate::PartView> {
         Some(crate::PartView {
             curves: None,
             top: 0.0,
+            solid: Some(solid),
         })
     };
     let walls = picked_job("step", r#"{ "faces": [2, 3, 4, 5] }"#, "{}");
-    let picked = setup_tabs_with(&walls, 0, &none, &solids).unwrap();
+    let picked = setup_tabs(&walls, 0, &block).unwrap();
     assert_eq!(picked.len(), 2);
     assert!(
         picked.iter().all(|t| (t.top + 10.5).abs() < 1e-12),
@@ -765,6 +766,7 @@ fn a_profile_on_picked_walls_gets_the_tabs_of_its_outline() {
         Some(crate::PartView {
             curves: Some(&rect[..]),
             top: 0.0,
+            solid: None,
         })
     };
     let drawn = setup_tabs(
@@ -785,7 +787,7 @@ fn a_profile_on_picked_walls_gets_the_tabs_of_its_outline() {
         r#"{ "faces": [2, 3, 4, 5] }"#,
         r#"{ "bottom": -6 }"#,
     );
-    let tabs = setup_tabs_with(&given, 0, &none, &solids).unwrap();
+    let tabs = setup_tabs(&given, 0, &block).unwrap();
     assert!(tabs.iter().all(|t| (t.top + 4.5).abs() < 1e-12), "{tabs:?}");
 }
 
@@ -802,12 +804,20 @@ fn picked_walls_that_do_not_close_or_cannot_be_read_are_refused() {
             triangles: 12,
         },
     };
-    let none = |_: &str| -> Option<crate::PartView> { None };
+    let view = |solid| {
+        move |_: &str| -> Option<crate::PartView> {
+            Some(crate::PartView {
+                curves: None,
+                top: 0.0,
+                solid,
+            })
+        }
+    };
     let open = picked_job("step", r#"{ "faces": [2, 3, 4] }"#, "{}");
-    let e = setup_tabs_with(&open, 0, &none, &|_| Some(solid)).unwrap_err();
+    let e = setup_tabs(&open, 0, &view(Some(solid))).unwrap_err();
     assert_eq!(e.code, code::INVALID_VALUE, "{e:?}");
     assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select");
     assert!(e.message.contains("do not close"), "{}", e.message);
-    let e = setup_tabs(&open, 0, &none).unwrap_err();
+    let e = setup_tabs(&open, 0, &view(None)).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
 }

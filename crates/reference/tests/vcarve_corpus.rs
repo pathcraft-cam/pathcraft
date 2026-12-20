@@ -236,6 +236,7 @@ fn derived(c: &Carving) -> Mesh {
         Some(PartView {
             curves: Some(c.curves.as_slice()),
             top,
+            solid: None,
         })
     };
     let cuts = pathcraft_reference::setup_cuts(&c.job, 0, &view).unwrap();

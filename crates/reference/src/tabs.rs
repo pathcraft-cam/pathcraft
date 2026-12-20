@@ -110,25 +110,14 @@ pub struct TabRegion {
 
 /// The tabs of every enabled profile operation of setup `setup`, in operation order and loop
 /// order. `parts` gives each part by id in the setup's workpiece frame (as for
-/// [`crate::setup_cuts`]). Reads the job only, never a toolpath. A profile on picked walls needs
-/// the part's solid: [`setup_tabs_with`].
+/// [`crate::setup_cuts`]). Reads the job only, never a toolpath. A profile on picked walls of a
+/// 3D part (M2j.3, D134) runs on the walls' closed loops ([`crate::walls`]), read from the
+/// part's solid (`PartView::solid`), its side the operation's (D132: the user's value runs) and
+/// its bottom `heights.bottom`, or else the walls' lowest point.
 pub fn setup_tabs<'p>(
     job: &Job,
     setup: usize,
     parts: &dyn Fn(&str) -> Option<PartView<'p>>,
-) -> Result<Vec<TabRegion>, Error> {
-    setup_tabs_with(job, setup, parts, &|_| None)
-}
-
-/// [`setup_tabs`], with `solids` giving a 3D part's solid by id in the setup's workpiece frame.
-/// A profile on picked walls of a 3D part (M2j.3, D134) runs on the walls' closed loops
-/// ([`crate::walls`]), its side the operation's (D132: the user's value runs) and its bottom
-/// `heights.bottom`, or else the walls' lowest point.
-pub fn setup_tabs_with<'p>(
-    job: &Job,
-    setup: usize,
-    parts: &dyn Fn(&str) -> Option<PartView<'p>>,
-    solids: &dyn Fn(&str) -> Option<crate::SolidView<'p>>,
 ) -> Result<Vec<TabRegion>, Error> {
     let Some(s) = job.setups.get(setup) else {
         return Ok(Vec::new());
@@ -145,7 +134,7 @@ pub fn setup_tabs_with<'p>(
         let at = format!("/setups/{setup}/operations/{j}");
         let (curves, selection, walls_bottom) =
             if let pathcraft_job::Selection::Faces(_) = &op.geometry.select {
-                let (curves, low) = picked_walls(job, setup, j, op, solids, &at)?;
+                let (curves, low) = picked_walls(job, setup, j, op, parts, &at)?;
                 (curves, pathcraft_job::Selection::All, Some(low))
             } else {
                 let curves = crate::op_part(job, op)
@@ -227,7 +216,7 @@ fn picked_walls<'p>(
     setup: usize,
     j: usize,
     op: &pathcraft_job::Operation,
-    solids: &dyn Fn(&str) -> Option<crate::SolidView<'p>>,
+    parts: &dyn Fn(&str) -> Option<PartView<'p>>,
     at: &str,
 ) -> Result<(Vec<Polyline>, f64), Error> {
     let at_select = format!("{at}/geometry/select");
@@ -238,7 +227,7 @@ fn picked_walls<'p>(
             "a profile on picked faces names its 3D part",
         )
     })?;
-    let solid = solids(part).ok_or_else(|| {
+    let solid = parts(part).and_then(|v| v.solid).ok_or_else(|| {
         Error::new(
             code::UNSUPPORTED,
             at_select.clone(),

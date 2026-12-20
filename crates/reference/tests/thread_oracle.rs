@@ -134,6 +134,7 @@ fn specs() -> Vec<ThreadSpec> {
         Some(PartView {
             curves: Some(curves.as_slice()),
             top: 0.0,
+            solid: None,
         })
     };
     let threads = pathcraft_reference::thread::setup_threads(&job(), 0, &view, 0.0).unwrap();

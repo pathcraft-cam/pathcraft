@@ -1566,6 +1566,7 @@ fn setup_cuts(
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
+            solid: None,
         })
     };
     pathcraft_reference::setup_cuts(&loaded.job, setup, &view)
@@ -1574,8 +1575,11 @@ fn setup_cuts(
 
 /// The profile tabs of a setup as the oracle's ignore regions (D47): rebuilt by
 /// `pathcraft-reference` from the job, never from the toolpaths; each excuses exactly its tab,
-/// up to its top (oracle.md §2 step 4).
+/// up to its top (oracle.md §2 step 4). With `ctx`, a 3D part whose walls a profile with tabs
+/// picks is read with its faces and handed to the reference as its solid (M2j.3); nothing else
+/// changes.
 pub(crate) fn tab_regions(
+    ctx: Option<&Ctx>,
     loaded: &Loaded,
     setup: usize,
     context: &SetupContext,
@@ -1583,11 +1587,25 @@ pub(crate) fn tab_regions(
 ) -> Result<Vec<pathcraft_oracle::IgnoreRegion>, CommandError> {
     let origin = context.wcs_origin;
     let drawings = drawings(parts, origin)?;
+    let solids = picked_solids(ctx, loaded, setup, parts, origin)?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
+            solid: solids
+                .get(id)
+                .map(|(mesh, runs, step)| pathcraft_reference::SolidView {
+                    mesh,
+                    faces: if *step {
+                        pathcraft_reference::faces::PartFaces::Step {
+                            face_runs: runs,
+                            triangles: mesh.triangle_count(),
+                        }
+                    } else {
+                        pathcraft_reference::faces::PartFaces::Mesh(mesh)
+                    },
+                }),
         })
     };
     let tabs = pathcraft_reference::tabs::setup_tabs(&loaded.job, setup, &view)
@@ -1602,6 +1620,58 @@ pub(crate) fn tab_regions(
             top: Some(t.top),
         })
         .collect())
+}
+
+/// A 3D part for the reference's reading of its picked faces: its mesh in the workpiece frame,
+/// its face runs and whether it is a STEP part ([`picked_solids`]).
+type PickedSolid = (Mesh, Vec<usize>, bool);
+
+/// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, each in the
+/// workpiece frame with its face runs and whether it is a STEP part (M2j.3): read with its
+/// faces as `target_triangles` reads them, only with `ctx` and only for such a part.
+fn picked_solids(
+    ctx: Option<&Ctx>,
+    loaded: &Loaded,
+    setup: usize,
+    parts: &BTreeMap<String, PartGeom>,
+    origin: Vec3,
+) -> Result<BTreeMap<String, PickedSolid>, CommandError> {
+    let mut out = BTreeMap::new();
+    let (Some(ctx), Some(s)) = (ctx, loaded.job.setups.get(setup)) else {
+        return Ok(out);
+    };
+    for op in &s.operations {
+        let picks = op.enabled
+            && matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
+            && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_));
+        let id = match (&op.geometry.part, loaded.job.parts.as_slice()) {
+            (Some(id), _) => id.as_str(),
+            (None, [only]) => only.id.as_str(),
+            _ => continue,
+        };
+        if !picks || out.contains_key(id) {
+            continue;
+        }
+        let Some(PartGeom::Solid(mesh)) = parts.get(id) else {
+            continue;
+        };
+        let Some((index, part)) = loaded
+            .job
+            .parts
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.id == id)
+        else {
+            continue;
+        };
+        let read = crate::load::load_part_with_faces(ctx, loaded, index, part, true)?;
+        let step = part.source.format == pathcraft_job::PartFormat::Step;
+        out.insert(
+            id.to_owned(),
+            (solid_in_workpiece(mesh, origin)?, read.faces.runs(), step),
+        );
+    }
+    Ok(out)
 }
 
 /// The allowance a setup's final stock is judged with (D82): the smallest one of its enabled
@@ -1632,7 +1702,7 @@ pub(crate) fn verify_input(
     parts: &BTreeMap<String, PartGeom>,
     start: Pose,
 ) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
-    verify_input_part(loaded, machine, setup, context, parts, start).map(|(i, n, _)| (i, n))
+    verify_input_part(None, loaded, machine, setup, context, parts, start).map(|(i, n, _)| (i, n))
 }
 
 /// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job), with
@@ -1650,7 +1720,7 @@ pub(crate) fn verify_input_for(
     start: Pose,
 ) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
     let (mut input, note, part_id) =
-        verify_input_part(loaded, machine, setup, context, parts, start)?;
+        verify_input_part(Some(ctx), loaded, machine, setup, context, parts, start)?;
     if let Some(id) = part_id {
         input.expect.target_triangles = target_triangles(ctx, loaded, setup, &id)?;
     }
@@ -1704,6 +1774,7 @@ fn target_triangles(
 /// The oracle's plain inputs for one setup and the id of the part it verifies against (`None`
 /// for a laser setup).
 fn verify_input_part(
+    ctx: Option<&Ctx>,
     loaded: &Loaded,
     machine: &Machine,
     setup: usize,
@@ -1853,7 +1924,7 @@ fn verify_input_part(
             ignore_regions: if laser {
                 Vec::new()
             } else {
-                tab_regions(loaded, setup, context, parts)?
+                tab_regions(ctx, loaded, setup, context, parts)?
             },
             // M6.14 sets it for a rotary setup's part.
             faces: None,
@@ -2162,6 +2233,7 @@ pub(crate) fn thread_specs(
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
+            solid: None,
         })
     };
     let threads =
