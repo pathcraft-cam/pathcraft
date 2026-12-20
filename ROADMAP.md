@@ -42,6 +42,7 @@ has every package done.
 | M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar, the view cube, a part's pose with an anchor (D87) | packages done; closes with the owner's walkthrough sign-off | — |
 | M2h | UI review 5: material kind optional, feeds from the tool, the cylinder in the setup form and *Fit to part*, lay flat on every planar face, *Align with stock*, toolpath display in the job tree, waterline on faces and by region, `retract: minimum` | packages done; closes with the owner's walkthrough sign-off | — |
 | M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | packages done; closes with the owner's walkthrough sign-off | — |
+| M2j | Machining picked faces: pocket, profile with tabs and chamfer from the faces of a 3D part picked in the 3D view, and a chamfer from its picked edges, for the owner's tealight star | under way | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | complete | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
