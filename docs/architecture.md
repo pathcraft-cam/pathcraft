@@ -498,6 +498,13 @@ is read against the part and the in-process material, so a facing to the part's 
 chamfer plan, and anything standing within the cone's reach is an error with its place. A
 chamfer on a drawing keeps the stock-top rule.
 
+**Edge selections (D137, M2j).** `select: { "edges": [...] }` names B-rep edges of a STEP part
+by index, counted by the import from the file and independent of the tessellation, with the
+file's check value `geometry.faces_sha256` (additive, D27); only `chamfer` reads them, and a mesh
+part has none. A chamfer on picked edges bevels a sharp edge the model keeps, its width the
+operation's `width`, so the oracle judges it against the model with that bevel taken off, which
+the reference derives from the job alone (D36).
+
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
 `unsupported` until the strategies read it) an operation that reads regions (profile `inside`

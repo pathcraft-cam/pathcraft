@@ -564,9 +564,9 @@ Exit criteria:
 - [ ] No preference changes a program: the corpus jobs give byte-identical G-code under non-default preferences (D120).
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2i.
 
-## M2j — Machining picked faces (≈ 65 h)
+## M2j — Machining picked faces (≈ 93 h)
 
-Blocked by: — (packages: edges by D137)
+Blocked by: —
 
 Goal: the owner machines a STEP part by picking in the 3D view (2026-12-16): a pocket from the
 pocket's faces, a profile with tabs around the part's outline, and a chamfer of each size from
@@ -606,8 +606,11 @@ outline, a 4 mm × 45° chamfer on the outline's top edge, a Ø60 × 15 mm centr
   picked faces, as for the waterline: leftover elsewhere is `unselected_leftover`. Picking a
   pocket's floor in the app picks the walls bounding it too, so they are its target. The tabs of
   a profile on walls come from the reference's own reading of the walls.
-- **Edges.** `select: edges` (a chamfer on a sharp edge of a model without chamfer faces) stays
-  `unsupported` in this milestone **(proposed, open: D137, #75)**.
+- **Edges (D137).** `select: edges` names a STEP part's B-rep edges by index (an additive format
+  change, D27), and a chamfer on picked edges bevels a sharp edge of a model without chamfer
+  faces, its width the operation's `width`. The model keeps the sharp edge, so the oracle judges
+  such a chamfer against the model with the bevel the job asks for taken off (M2j.15). A mesh
+  part has no edges.
 
 | ID | Work package | h | Done |
 |---|---|---|---|
@@ -623,11 +626,17 @@ outline, a 4 mm × 45° chamfer on the outline's top edge, a Ø60 × 15 mm centr
 | M2j.10 | Profile picking: a click on a wall picks its whole loop of walls, hovering shows the loop; the editor fills in the side and bottom from the walls, which stay editable, and the tabs as on a drawing (after M2j.5 and M2j.8) | 4 | |
 | M2j.11 | Chamfer picking: a click on a slope picks its band, hovering shows the band; the editor fills in the width and side from the band, which stay editable, and warns of a tool whose angle is not the face's (after M2j.6 and M2j.8) | 4 | |
 | M2j.12 | Corpus: a star plate with a centre pocket, a chamfer on the outline and one at the pocket's edge, written as a STEP file in code (planes, a cylinder, a cone; original, CC0); a job with the pocket, the profile with tabs and both chamfers picked from its faces, verified, with its floors (after M2j.4–M2j.7) | 5 | |
+| M2j.13 | Edges of a STEP part in the import: each B-rep edge with its index, its polyline as the tessellation of its two faces shares it, and its two faces, the order read from the file and independent of the tessellation; `view.scene` gives them (each edge's points and faces) with the file's check value. Tests: a box's 12 edges, a cylinder's, the order stable across tessellation tolerances, the STEP corpus importing as before | 6 | |
+| M2j.14 | Shared change: `select: edges` in the format (additive, D27): the entries name a STEP part's edges by M2j.13's index, with the file's check value `faces_sha256`; `OpKind::reads_edges` (`chamfer`); `Job::validate` and the engine check each index against the part's edges (`invalid_job` past them); a mesh part's edges and every other operation's stay `unsupported`; the schema and the round trip of every old file (after M2j.1 and M2j.13) | 3 | |
+| M2j.15 | Oracle (oracle-only session, D33; assigned by the owner): the part a chamfer on picked edges is judged against is the model with the bevel the job asks for taken off, derived by `pathcraft-reference` from the job alone (the picked edges, the `width`, the tool's angle; D36), so the bevel is no gouge, a cut past it still is, and a bevel left uncut is leftover (after M2j.14) | 8 | |
+| M2j.16 | Chamfer on picked edges: edges where a wall below meets a face above, at the stock top or under D136's rule, chained into closed loops (an open chain `unsupported`, naming its ends); the side from the faces, the width the operation's `width`; the bevel cut as on a drawing's region; a corpus job on a block without chamfer faces (after M2j.6 and M2j.14; merges after M2j.15) | 6 | |
+| M2j.17 | Edge picking: the edges chip in the geometry selection mode for a chamfer on a STEP part, the edges drawn and highlighted on hover, a click picking the edge's whole chain round the outline, the width field required (after M2j.8 and M2j.16) | 5 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; every refusal (a tool axis other than +Z, a face turned away, an undercut, an open loop of walls) has one, and so has every warning of a value the faces contradict (a side, a width, a bottom, a tool's angle).
 - [ ] M2j.12's job plans from its face selections alone and passes the oracle with no gouge; its leftover lies only on unpicked faces, at the tabs and in inside corners the cone cannot reach (`unreachable`).
-- [ ] In the app, each of the four operations is made by picking in the 3D view (an action test per operation).
+- [ ] A chamfer on picked edges of a block without chamfer faces passes the oracle with no gouge (M2j.16's corpus job).
+- [ ] In the app, each of the four operations is made by picking in the 3D view, the edge chamfer too (an action test each).
 - [ ] The owner's run on the tealight star, signed off in the pull request that closes M2j.
 
 ## M3 — 3D finishing and roughing (≈ 184 h)
