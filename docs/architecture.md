@@ -488,6 +488,11 @@ normals and the bottom from their lowest point (D134); a loop that does not clos
 naming its ends. `select: all` on a 3D part is the part's silhouette, the outline seen along the
 tool axis (`strategy::outline`'s, without growing).
 
+The oracle's target for these operations is their picked faces, as for the waterline (D135):
+the reference counts their face selections (`reference::faces`), and leftover on other faces is
+`unselected_leftover`. A front end that picks a pocket's floor picks the walls bounding it with
+it, so they are the target too.
+
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
 `unsupported` until the strategies read it) an operation that reads regions (profile `inside`
