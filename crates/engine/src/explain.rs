@@ -860,6 +860,16 @@ pub const EXPLANATIONS: &[Explanation] = &[
          top.",
     ),
     e(
+        "faces_differ",
+        "A value differs from the picked faces",
+        "The operation reads values from the faces picked on the 3D part (a chamfer's side and \
+         width, the half angle of the cone that lies on its faces), and one of the operation's \
+         own values differs from what the faces give. The operation runs with its own value; \
+         the message names both.",
+        "Take the value the faces give, or keep yours if the difference is meant: the verifier \
+         judges the result against the part either way.",
+    ),
+    e(
         "fill_gaps",
         "Raster lines further apart than the spot",
         "A laser fill's lines lie further apart than the laser's spot is wide, so strips between \
