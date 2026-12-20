@@ -22,6 +22,7 @@ use super::geometry::Curve;
 use super::geometry::Surface;
 use super::model::Index;
 use super::refine::Mesh2;
+use super::tessellate::EdgeLine;
 use super::tessellate::FaceMesh;
 use super::work::Work;
 use pathcraft_geom::Vec2;
@@ -56,7 +57,7 @@ pub(super) fn solid(
     scale: f64,
     limits: &Limits,
     work: &mut Work,
-) -> Result<Vec<FaceMesh>, StepError> {
+) -> Result<(Vec<FaceMesh>, Vec<EdgeLine>), StepError> {
     let on = ON_MM / scale;
     let mut points: Vec<Vec3> = brep.vertices.iter().map(|v| v.1).collect();
     let mut curves = Vec::with_capacity(brep.edges.len());
@@ -223,7 +224,23 @@ pub(super) fn solid(
             triangles: tris,
         });
     }
-    Ok(out)
+    // Every edge's final samples: the points both of its faces' meshes use.
+    let lines = samples
+        .iter()
+        .zip(edge_faces)
+        .map(|(s, faces)| EdgeLine {
+            points: s
+                .idx
+                .iter()
+                .map(|&k| {
+                    let q = points.get(k).copied().unwrap_or_default();
+                    [q.x, q.y, q.z]
+                })
+                .collect(),
+            faces,
+        })
+        .collect();
+    Ok((out, lines))
 }
 
 /// The boundary samples of each edge loop of a face, in loop order; each sample names the
