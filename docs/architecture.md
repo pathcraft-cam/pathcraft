@@ -493,6 +493,11 @@ the reference counts their face selections (`reference::faces`), and leftover on
 `unselected_leftover`. A front end that picks a pocket's floor picks the walls bounding it with
 it, so they are the target too.
 
+A chamfer on picked faces may bevel an edge below the stock top (D136): the cone above the edge
+is read against the part and the in-process material, so a facing to the part's top and then the
+chamfer plan, and anything standing within the cone's reach is an error with its place. A
+chamfer on a drawing keeps the stock-top rule.
+
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
 `unsupported` until the strategies read it) an operation that reads regions (profile `inside`

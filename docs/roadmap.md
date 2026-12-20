@@ -566,7 +566,7 @@ Exit criteria:
 
 ## M2j — Machining picked faces (≈ 65 h)
 
-Blocked by: — (packages: M2j.7 by D136, edges by D137)
+Blocked by: — (packages: edges by D137)
 
 Goal: the owner machines a STEP part by picking in the 3D view (2026-12-16): a pocket from the
 pocket's faces, a profile with tabs around the part's outline, and a chamfer of each size from
@@ -600,7 +600,7 @@ outline, a 4 mm × 45° chamfer on the outline's top edge, a Ø60 × 15 mm centr
 - **Chamfer.** The picked slopes chain into bands: the edge is a band's lower boundary, the width
   its width across the axis, the side from its normals; a tool whose half angle is not the
   face's is a warning naming both. An edge below the stock top, after a facing, is read
-  against the part and the in-process material **(proposed, open: D136, #74)**.
+  against the part and the in-process material (D136).
 - **What the oracle finishes (D135).** A setup whose operations machine one 3D part is judged
   against it (D30), so every gouge is judged as now. The target of the leftover check is the
   picked faces, as for the waterline: leftover elsewhere is `unselected_leftover`. Picking a
@@ -617,7 +617,7 @@ outline, a 4 mm × 45° chamfer on the outline's top edge, a Ø60 × 15 mm centr
 | M2j.4 | Pocket on picked floors: the region and depth from `strategy::picked`, islands where the part rises, floors at several heights `unsupported`, a sloped face refused, the error for part material above the floor inside the region; a corpus job (after M2j.2; merges after M2j.3) | 6 | |
 | M2j.5 | Profile on picked walls, with tabs: the loops, side and bottom from the walls, `all` on a 3D part its silhouette, an open chain an error naming the gap, part material beyond the loop on the tool's side an error; a corpus job (after M2j.2; merges after M2j.3) | 8 | |
 | M2j.6 | Chamfer on picked slopes: the edge, width and side from the bands, a tool whose half angle is not the face's a warning naming both, a band of varying width an error at the place; a corpus job (after M2j.2; merges after M2j.3) | 6 | |
-| M2j.7 | Chamfer edges below the stock top on a 3D part **(proposed, open: D136, #74)**: the cone above the edge read against the solid and the in-process material, so a facing to the part's top and then the chamfer plan; where something stands within the cone's reach, an error with the place. A drawing keeps the stock-top rule (after M2j.6) | 6 | |
+| M2j.7 | Chamfer edges below the stock top on a 3D part: the cone above the edge read against the solid and the in-process material, so a facing to the part's top and then the chamfer plan; where something stands within the cone's reach, an error with the place. A drawing keeps the stock-top rule (after M2j.6) | 6 | |
 | M2j.8 | The faces for picking: `view.scene` gives each face's kind for the setup's tool axis (floor, wall, slope, turned away), its normal, height or angle, and its neighbours, from `strategy::picked`, so that a front end picks a whole wall loop or chamfer band (after M2j.2) | 4 | |
 | M2j.9 | Pocket picking in the geometry selection mode: the faces chip for a pocket on a 3D part; a click on a floor picks it with the walls bounding it; the editor fills in the depth from the floor, which stays editable; a click on a face a pocket cannot use is refused with the reason in the banner (after M2j.4 and M2j.8) | 4 | |
 | M2j.10 | Profile picking: a click on a wall picks its whole loop of walls, hovering shows the loop; the editor fills in the side and bottom from the walls, which stay editable, and the tabs as on a drawing (after M2j.5 and M2j.8) | 4 | |
