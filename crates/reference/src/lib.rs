@@ -16,7 +16,9 @@
 //! through [`terrain`].
 //!
 //! A face selection of a 3D part is read as the oracle's target triangles
-//! ([`faces::target_triangles`]): what a face-limited waterline is to finish (M2h.13).
+//! ([`faces::target_triangles`]): what a face-limited waterline is to finish (M2h.13), and the
+//! faces a profile, pocket or chamfer picks (D135). A profile's picked walls are read as closed
+//! loops ([`walls::wall_loops`]) for its tabs ([`tabs::setup_tabs_with`], D134).
 //!
 //! A `thread` operation is read as data ([`thread::setup_threads`]): each thread's axis, profile,
 //! Z range and phase, which the engine hands the oracle (docs/oracle.md §2c item 4).
@@ -42,6 +44,7 @@ mod sloped;
 pub mod tabs;
 pub mod terrain;
 pub mod thread;
+pub mod walls;
 
 use derive::Cut;
 use derive::Removal;
@@ -85,6 +88,15 @@ impl Error {
             message: message.into(),
         }
     }
+}
+
+/// A 3D part's solid as the reference sees it: its mesh in the setup's workpiece frame and its
+/// faces as a face selection counts them (STEP: runs over the same triangles; STL, 3MF: the
+/// mesh). For the walls a profile picks (M2j.3, [`tabs::setup_tabs_with`]).
+#[derive(Debug, Clone, Copy)]
+pub struct SolidView<'a> {
+    pub mesh: &'a pathcraft_mesh::Mesh,
+    pub faces: faces::PartFaces<'a>,
 }
 
 /// A part as the reference sees it, in the setup's workpiece frame.
