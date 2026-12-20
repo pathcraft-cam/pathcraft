@@ -1,6 +1,6 @@
 # Workflow procedures
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 The procedures that [AGENTS.md](../AGENTS.md) names but does not spell out. AGENTS.md holds the
 rules; this file says how to carry out the ones that need steps.

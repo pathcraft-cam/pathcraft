@@ -2167,6 +2167,7 @@ pub(crate) fn thread_specs(
             axis_dir: t.axis_dir,
             major_d: t.major_d,
             pitch: t.pitch,
+            crest_d: t.crest_d,
             hand: match t.hand {
                 pathcraft_job::ThreadHand::Right => Hand::Right,
                 pathcraft_job::ThreadHand::Left => Hand::Left,
