@@ -503,10 +503,11 @@ fn job_run_judges_a_face_limited_waterline_against_its_faces() {
     assert_eq!(unselected(&whole), 0.0);
 }
 
-/// Profile, pocket and chamfer take picked faces of a 3D part in the job (M2j.1): the job is
-/// valid without a drawing or a bottom, the faces are checked against the part and reach the
-/// strategy with the solid, which refuses them, naming the operation, until it reads them
-/// (`pathcraft_strategy::cuts_faces`). Nothing is planned from the whole part instead.
+/// Profile and chamfer take picked faces of a 3D part in the job (M2j.1): the job is valid
+/// without a drawing or a bottom, the faces are checked against the part and reach the strategy
+/// with the solid, which refuses them, naming the operation, until it reads them
+/// (`pathcraft_strategy::cuts_faces`; the pocket reads them since M2j.4). Nothing is planned
+/// from the whole part instead.
 #[cfg(feature = "step")]
 #[test]
 fn profile_pocket_and_chamfer_take_faces_and_refuse_them_when_planning() {
@@ -517,11 +518,6 @@ fn profile_pocket_and_chamfer_take_faces_and_refuse_them_when_planning() {
         (
             json!({ "profile": { "side": "outside" } }),
             "profile",
-            json!({ "kind": "flat", "d": 6 }),
-        ),
-        (
-            json!({ "pocket": {} }),
-            "pocket",
             json!({ "kind": "flat", "d": 6 }),
         ),
         (
@@ -558,4 +554,38 @@ fn profile_pocket_and_chamfer_take_faces_and_refuse_them_when_planning() {
         assert_eq!(e.code, code::INVALID_JOB, "{name}: {e}");
         assert_eq!(e.location, at("/select/faces/0"), "{name}: {e}");
     }
+}
+
+/// A pocket on the picked floor of a mesh part (M2j.4): a 60 x 40 x 12 plate with a 30 x 20
+/// pocket down to 6, its floor named by one of its triangles. The pocket plans to the floor's
+/// height with no bottom given, and `job.run`'s oracle judges the program against the part with
+/// no gouge.
+#[test]
+fn a_pocket_on_a_picked_floor_passes_the_oracle() {
+    let xs = [0.0, 15.0, 45.0, 60.0];
+    let ys = [0.0, 10.0, 30.0, 40.0];
+    let mesh =
+        crate::corpus_tests::columns(&xs, &ys, |i, j| if i == 1 && j == 1 { 6.0 } else { 12.0 });
+    // A triangle of the floor: all its corners at 6 inside the pocket.
+    let floor = (0..mesh.triangle_count())
+        .find(|&t| {
+            let [a, b, c] = mesh.triangle(t).unwrap();
+            [a, b, c].iter().all(|p| p.z == 6.0) && (a.x + b.x + c.x) / 3.0 > 15.0
+        })
+        .unwrap();
+    let stl = pathcraft_mesh::stl::write_binary(&mesh);
+    let job = mesh_job(
+        &stl,
+        [0.0, 0.0, 0.0],
+        [60.0, 40.0, 12.0],
+        json!({ "kind": "flat", "d": 6 }),
+        json!([{
+            "id": "pocket", "tool": "finisher", "kind": { "pocket": {} },
+            "geometry": { "select": { "faces": [floor] }, "faces_sha256": sha256::hex(&stl) },
+            "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+            "heights": { "step_down": 2 }
+        }]),
+    );
+    let checked = crate::zlevel_tests::check(stl, job);
+    crate::zlevel_tests::assert_passes(checked.judged.report());
 }

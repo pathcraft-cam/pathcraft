@@ -136,6 +136,9 @@ pub mod code {
     /// cut: their tabs are narrower than the tool, face one another, or have their stock cut
     /// away by another path (a warning that names them).
     pub const TAB_NOT_BRIDGED: &str = "tab_not_bridged";
+    /// An operation's own value (a side, a width, a bottom) differs from the one its picked
+    /// faces give (D132): a warning naming the faces' value; the operation runs with its own.
+    pub const FACES_DIFFER: &str = "faces_differ";
     /// V-carving follows a centre line at its depth limit (the bit's cutting depth or the
     /// operation's maximum depth) where the walls would ask for more (an info, with the
     /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
@@ -438,12 +441,12 @@ pub trait Strategy {
 }
 
 /// Whether the strategy of `kind` cuts by a `faces` selection (architecture §3 "Face
-/// selections"): the waterline. The job takes faces for more kinds
-/// (`pathcraft_job::OpKind::reads_faces`: profile, pocket and chamfer, M2j); their strategies
+/// selections"): the waterline and the pocket (M2j.4, `pocket::faces`). The job takes faces for
+/// more kinds (`pathcraft_job::OpKind::reads_faces`: profile and chamfer, M2j); their strategies
 /// refuse a face selection with `unsupported` at `geometry/select`, naming the kind, until they
 /// read it.
 pub fn cuts_faces(kind: &OpKind) -> bool {
-    matches!(kind, OpKind::Waterline(_))
+    matches!(kind, OpKind::Waterline(_) | OpKind::Pocket(_))
 }
 
 /// The error for a face selection `select` that the strategy of `kind` does not cut

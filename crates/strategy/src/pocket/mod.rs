@@ -80,6 +80,7 @@
 //! its cutter (the model takes the cutter's radius above the flutes) or when a section cannot
 //! be read (an info each).
 
+mod faces;
 mod leftover;
 mod order;
 #[cfg(test)]
@@ -271,7 +272,12 @@ impl Strategy for Pocket {
         };
         let h = ctx.heights;
         let top = h.top.unwrap_or(ctx.stock.max.z);
-        let Some(bottom) = h.bottom else {
+        // Picked faces of a 3D part give the regions and the floor (M2j.4, `faces`).
+        let from_faces = match ctx.select {
+            pathcraft_job::Selection::Faces(_) => Some(faces::read(ctx)?),
+            _ => None,
+        };
+        let Some(bottom) = h.bottom.or(from_faces.as_ref().map(|f| f.floor)) else {
             return err(
                 code::INVALID_VALUE,
                 "/heights/bottom",
@@ -327,8 +333,15 @@ impl Strategy for Pocket {
                 .all(|c| c.tool.shank_d >= c.tool.effective_diameter())
         });
 
-        let regions = planar::selected_regions(ctx, &ctx.select)?;
         let mut diagnostics = Vec::new();
+        let regions = match from_faces {
+            Some(f) => {
+                diagnostics.extend(faces::bottom_note(ctx, f.floor));
+                diagnostics.extend(f.diagnostics);
+                f.regions
+            }
+            None => planar::selected_regions(ctx, &ctx.select)?,
+        };
         diagnostics.extend(flute_note);
         // A plain pocket skips the top levels the setup's earlier operations cleared.
         let mut cleared = match regions
