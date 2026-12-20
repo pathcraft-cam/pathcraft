@@ -723,11 +723,16 @@ impl OpKind {
 
     /// Whether the operation takes a `faces` selection of its 3D part (`geometry.select`,
     /// architecture §3 "Face selections"): the waterline, which then finishes only where the
-    /// cutter touches the selected faces. Every other kind refuses `faces` as `unsupported`.
-    /// This is what the job accepts; a strategy that does not read the faces yet refuses them
-    /// itself, located at the selection.
+    /// cutter touches the selected faces, and the 2.5D operations that take their contours
+    /// from picked faces (M2j): `profile`, `pocket` and `chamfer`, which otherwise read a
+    /// drawing. Every other kind refuses `faces` as `unsupported`. This is what the job
+    /// accepts; a strategy that does not read the faces yet refuses them itself, located at the
+    /// selection.
     pub fn reads_faces(&self) -> bool {
-        matches!(self, OpKind::Waterline(_))
+        matches!(
+            self,
+            OpKind::Waterline(_) | OpKind::Profile(_) | OpKind::Pocket(_) | OpKind::Chamfer(_)
+        )
     }
 
     /// The 3D part the operation's curves are projected onto (`engrave.onto`, M5.14;
