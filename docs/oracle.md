@@ -1086,13 +1086,19 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
    - the axis, which must be parallel to +Z, else `unsupported_axis_mode`;
    - the major diameter, the pitch and the hand;
    - the Z range, internal or external;
-   - the ISO 68-1 basic profile, from the formulas (`H = √3/2 · P`).
+   - the ISO 68-1 basic profile, from the formulas (`H = √3/2 · P`);
+   - the crest diameter `crest_d` (D116): the drawn circle's diameter, at most `D` around a
+     boss and at least `D₁` in a hole. The reference takes the minimum or maximum; the oracle
+     refuses a `crest_d` outside `[D₁, D]` as `invalid_input`.
 
    It does not tessellate the thread. The thread region's part is that analytic solid: in
    cylindrical coordinates about the axis, the thread wall is `r = W(s)`, where
-   `s = (z − hand · p·θ/2π) mod p` and `W` is the profile's polyline. The mesh supplies the plain
-   bore (or stud) at the minor (or major) diameter, and the thread grooves it within the thread's
-   Z range.
+   `s = (z − hand · p·θ/2π) mod p` and `W` is the profile's polyline, its crest cut off at
+   `crest_d/2` (`ThreadSpec::wall_radii`) and its roots the basic profile's. A blank made to its
+   tolerance class (an M10 6g bolt's major diameter is 9.732–9.968) is then no gouge, and a cut
+   past the drawn crest still is (`oracle/tests/thread_mill.rs`,
+   `a_cut_past_the_drawn_crest_is_still_a_gouge`). The mesh supplies the plain bore (or stud) at
+   the drawn diameter, and the thread grooves it within the thread's Z range.
 
    **Why this is exact.** The thread surface is invariant under the screw motion of lead `p`
    about its axis. So a tooth on a helix coaxial with the thread, at the thread's lead, stands
