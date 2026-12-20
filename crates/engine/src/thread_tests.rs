@@ -398,7 +398,7 @@ fn what_a_thread_cannot_honour_is_refused_at_its_field() {
 /// A 20 × 20 × 15 block (in the job frame, from z = 0 to 15) with a blind hole of radius `r`,
 /// 12 deep from the top, at (10, 10): the hole a circumscribed 256-gon with a flat floor, so
 /// the mesh's bore holds the true circle.
-fn bored_block(r: f64) -> pathcraft_mesh::Mesh {
+pub(crate) fn bored_block(r: f64) -> pathcraft_mesh::Mesh {
     use pathcraft_geom::Vec3;
     use pathcraft_geom::m;
     use std::f64::consts::PI;
@@ -764,7 +764,7 @@ fn assert_verifies(files: &[(&'static str, Vec<u8>)]) {
 /// (the mesh inside the true circle), the groove's outer wall a circumscribed one.
 const GROOVE_R: f64 = 12.95;
 
-fn grooved_block(stud_r: f64) -> pathcraft_mesh::Mesh {
+pub(crate) fn grooved_block(stud_r: f64) -> pathcraft_mesh::Mesh {
     use pathcraft_geom::Vec3;
     use pathcraft_geom::m;
     use std::f64::consts::PI;

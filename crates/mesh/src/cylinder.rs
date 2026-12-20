@@ -1,6 +1,7 @@
-//! The cylinder that selected faces of a mesh lie on (M5.53 prototype; the tolerances are the
-//! owner's, D139): its axis, diameter and extent along the axis, and whether the faces bound a
-//! hole (their normals point at the axis) or a boss (away from it).
+//! The cylinder that selected faces of a mesh lie on (M5.53, D139; architecture §3 "A thread's
+//! faces"): its axis, diameter and extent along the axis, and whether the faces bound a hole
+//! (their normals point at the axis) or a boss (away from it). A `thread` on a 3D part's faces
+//! reads its target from it.
 //!
 //! Source: a cylinder's surface normals are perpendicular to its axis (M. P. do Carmo,
 //! "Differential Geometry of Curves and Surfaces", 1976, §3-2), so the axis is the cross product
@@ -28,9 +29,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 /// Normals within this of perpendicular to the axis, and the axis found from two normals at
-/// least this far from parallel, in radians (0.01°). Proposed, open: D139.
+/// least this far from parallel, in radians (0.01°, the owner's value, D139).
 pub const ANGLE_TOL: f64 = 0.01 * std::f64::consts::PI / 180.0;
-/// Every vertex within this of the fitted radius, mm. Proposed, open: D139.
+/// Every vertex within this of the fitted radius, mm (the owner's value, D139).
 pub const RADIAL_TOL: f64 = 1e-3;
 
 /// Which side of its surface the material lies on.

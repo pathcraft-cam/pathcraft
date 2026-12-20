@@ -606,6 +606,8 @@ mod rest_tests;
 #[cfg(test)]
 mod sim_region_tests;
 #[cfg(test)]
+mod thread_faces_tests;
+#[cfg(test)]
 mod thread_tests;
 
 #[cfg(test)]

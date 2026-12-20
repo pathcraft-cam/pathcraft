@@ -1,4 +1,4 @@
-//! M5.53 (prototype): the cylinder a STEP part's B-rep faces lie on, fitted from the import's
+//! M5.53 (D139): the cylinder a STEP part's B-rep faces lie on, fitted from the import's
 //! tessellation (`pathcraft_mesh::cylinder`), is the file's exact cylinder: a block's drilled
 //! holes are holes of their drawn diameters, its rounded corners bosses of the fillet's, a
 //! cylinder's two seam halves one boss; a plane among them is refused.

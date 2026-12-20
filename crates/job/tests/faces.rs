@@ -1,8 +1,8 @@
 //! Face selections of a 3D part (`geometry.select` `faces`, M2h.11; architecture §3 "Face
 //! selections"): a face is its index in the part's file, and `geometry.faces_sha256` names that
 //! file. The job takes the selection only for an operation that reads faces
-//! (`OpKind::reads_faces`: the waterline); every other kind refuses it as `unsupported`, naming
-//! itself. A selection that counts in another file than the part's is `selection_stale`, never
+//! (`OpKind::reads_faces`: the waterline and the thread, D139); every other kind refuses it as
+//! `unsupported`, naming itself. A selection that counts in another file than the part's is `selection_stale`, never
 //! counted in the new file.
 
 use pathcraft_job::*;
@@ -211,11 +211,13 @@ fn every_other_operation_refuses_faces() {
     }
 }
 
-/// The kinds that read faces are the waterline alone; a kind added to the format is decided
-/// here.
+/// The kinds that read faces are the waterline and the thread (D139); a kind added to the
+/// format is decided here.
 #[test]
-fn only_the_waterline_reads_faces() {
+fn only_the_waterline_and_the_thread_read_faces() {
     let j = Job::from_json(&waterline(json!({})).to_string(), &machines()).unwrap();
+    assert!(j.setups[0].operations[0].kind.reads_faces());
+    let j = Job::from_json(&thread(json!(FACES)).to_string(), &machines()).unwrap();
     assert!(j.setups[0].operations[0].kind.reads_faces());
     for kind in [
         json!({ "zlevel": {} }),
@@ -240,4 +242,81 @@ fn faces_of_a_part_with_several_instances_are_refused() {
         e.contains(&("unsupported", format!("{GEO}/select"))),
         "{e:?}"
     );
+}
+
+/// A face selection of the test part, with its file.
+const FACES: &str = "faces";
+
+/// An M6 × 1 thread on the STEP part with `geometry` (`json!(FACES)`: faces 3 and 4 of its
+/// file), with no heights: on faces they default to the faces' extent (D139).
+fn thread(geometry: Value) -> Value {
+    let geometry = if geometry == json!(FACES) {
+        json!({ "select": { "faces": [3, 4] }, "faces_sha256": sha('a') })
+    } else {
+        geometry
+    };
+    let mut v = job(json!({ "thread": { "major_d": 6, "pitch": 1 } }), geometry);
+    v["tools"][0]["tool"]["cutter"] = json!({
+        "kind": "thread_mill", "d": 3.2, "form_angle": 60, "crest_flat": 0.125,
+        "teeth": 1, "neck_d": 2, "neck_len": 12
+    });
+    v["tools"][0]["tool"]["flute_length"] = json!(2);
+    v["tools"][0]["tool"]["center_cutting"] = json!(false);
+    v
+}
+
+/// D139: a thread takes faces of a 3D part with the file they count in, and needs no
+/// `heights.bottom` then (the faces' extent gives it, checked with the part); the job writes
+/// the selection back as it read it.
+#[test]
+fn a_thread_takes_faces_of_a_3d_part() {
+    let v = thread(json!(FACES));
+    assert_eq!(errors(&v), vec![]);
+    let j = Job::from_json(&v.to_string(), &machines()).unwrap();
+    let again = Job::from_json(&j.to_json(), &machines()).unwrap();
+    assert_eq!(again, j);
+    assert_eq!(
+        j.setups[0].operations[0].geometry.select,
+        Selection::Faces(vec![3, 4])
+    );
+    // The selection's rules are the waterline's: the file, at least one face, none twice,
+    // the file current.
+    let faces =
+        |f: Value, sha: Value| thread(json!({ "select": { "faces": f }, "faces_sha256": sha }));
+    assert_eq!(
+        errors(&thread(json!({ "select": { "faces": [3] } }))),
+        one("invalid_value", "/faces_sha256")
+    );
+    assert_eq!(
+        errors(&faces(json!([]), json!(sha('a')))),
+        one("invalid_value", "/select/faces")
+    );
+    assert_eq!(
+        errors(&faces(json!([3, 3]), json!(sha('a')))),
+        one("invalid_value", "/select/faces")
+    );
+    assert_eq!(
+        errors(&faces(json!([3]), json!(sha('b')))),
+        one("selection_stale", "/select/faces")
+    );
+}
+
+/// A thread's faces are a 3D part's: on a drawing they are refused at the part, which names
+/// the selections a drawing has. A thread on a 3D part without faces stays refused: a 3D part
+/// has no curves to read.
+#[test]
+fn a_threads_faces_are_a_3d_parts() {
+    let mut v = thread(json!(FACES));
+    v["parts"][0]["source"]["format"] = json!("dxf");
+    v["parts"][0]["source"]["path"] = json!("plate.dxf");
+    let e = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(
+        (e[0].code, e[0].location.to_string()),
+        ("unsupported", format!("{GEO}/part"))
+    );
+    assert!(e[0].message.contains("`curves`"), "{}", e[0].message);
+    let mut v = thread(json!({}));
+    v["setups"][0]["operations"][0]["heights"] = json!({ "bottom": -5 });
+    assert_eq!(errors(&v), one("unsupported", "/part"));
 }
