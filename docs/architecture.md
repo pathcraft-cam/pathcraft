@@ -469,6 +469,15 @@ file. The waterline cuts only where its cutter comes within a band of the select
 warns at each selected face no loop reaches (M2h.12; the rule and the band in
 `strategy::waterline::faces`).
 
+**Picked faces of 2.5D operations (M2j).** `profile`, `pocket` and `chamfer` read a `faces`
+selection of a 3D part through `strategy::picked`, which reads each face against the tool axis
+(floor, wall, slope, turned away, curved) and projects the boundaries of the picked faces of one
+kind along it. The faces fill in the operation's `side`, a chamfer's `width` and
+`heights.bottom`, which stay the user's to change (D132): a value the faces contradict, and a
+chamfer tool whose half angle is not the face's, is a warning naming the value the faces give,
+and the operation runs with the user's value. The oracle judges the result against the part, as
+for every operation on one 3D part.
+
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
 `unsupported` until the strategies read it) an operation that reads regions (profile `inside`
