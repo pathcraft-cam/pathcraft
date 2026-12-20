@@ -20,6 +20,9 @@
 //! faces a profile, pocket or chamfer picks (D135). A profile's picked walls are read as closed
 //! loops ([`walls::wall_loops`]) for its tabs (D134).
 //!
+//! A chamfer on a STEP part's picked edges is judged against the part with its bevel taken
+//! off ([`bevel::bevelled_part`], D137).
+//!
 //! A `thread` operation is read as data ([`thread::setup_threads`]): each thread's axis, profile,
 //! Z range and phase, which the engine hands the oracle (docs/oracle.md §2c item 4).
 //!
@@ -35,6 +38,7 @@
     clippy::unimplemented
 )]
 
+pub mod bevel;
 pub mod carve;
 pub mod derive;
 pub mod faces;
@@ -98,6 +102,9 @@ impl Error {
 pub struct SolidView<'a> {
     pub mesh: &'a pathcraft_mesh::Mesh,
     pub faces: faces::PartFaces<'a>,
+    /// A STEP part's B-rep edges (M2j.13), for a chamfer on picked edges ([`bevel`]); empty
+    /// for a mesh part.
+    pub edges: &'a [bevel::Edge],
 }
 
 /// A part as the reference sees it, in the setup's workpiece frame.

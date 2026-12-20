@@ -1590,25 +1590,16 @@ pub(crate) fn tab_regions(
 ) -> Result<Vec<pathcraft_oracle::IgnoreRegion>, CommandError> {
     let origin = context.wcs_origin;
     let drawings = drawings(parts, origin)?;
-    let solids = picked_solids(ctx, loaded, setup, parts, origin)?;
+    let solids = picked_solids(ctx, loaded, setup, parts, origin, &|op| {
+        matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
+            && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_))
+    })?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
-            solid: solids
-                .get(id)
-                .map(|(mesh, runs, step)| pathcraft_reference::SolidView {
-                    mesh,
-                    faces: if *step {
-                        pathcraft_reference::faces::PartFaces::Step {
-                            face_runs: runs,
-                            triangles: mesh.triangle_count(),
-                        }
-                    } else {
-                        pathcraft_reference::faces::PartFaces::Mesh(mesh)
-                    },
-                }),
+            solid: solids.get(id).map(solid_view),
         })
     };
     let tabs = pathcraft_reference::tabs::setup_tabs(&loaded.job, setup, &view)
@@ -1626,8 +1617,30 @@ pub(crate) fn tab_regions(
 }
 
 /// A 3D part for the reference's reading of its picked faces: its mesh in the workpiece frame,
-/// its face runs and whether it is a STEP part ([`picked_solids`]).
-type PickedSolid = (Mesh, Vec<usize>, bool);
+/// its face runs, whether it is a STEP part, and a STEP part's edges ([`picked_solids`]).
+type PickedSolid = (
+    Mesh,
+    Vec<usize>,
+    bool,
+    Vec<pathcraft_reference::bevel::Edge>,
+);
+
+/// The reference's view of a solid [`picked_solids`] read.
+fn solid_view(s: &PickedSolid) -> pathcraft_reference::SolidView<'_> {
+    let (mesh, runs, step, edges) = s;
+    pathcraft_reference::SolidView {
+        mesh,
+        faces: if *step {
+            pathcraft_reference::faces::PartFaces::Step {
+                face_runs: runs,
+                triangles: mesh.triangle_count(),
+            }
+        } else {
+            pathcraft_reference::faces::PartFaces::Mesh(mesh)
+        },
+        edges,
+    }
+}
 
 /// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, each in the
 /// workpiece frame with its face runs and whether it is a STEP part (M2j.3): read with its
@@ -1638,15 +1651,14 @@ pub(crate) fn picked_solids(
     setup: usize,
     parts: &BTreeMap<String, PartGeom>,
     origin: Vec3,
+    wants: &dyn Fn(&pathcraft_job::Operation) -> bool,
 ) -> Result<BTreeMap<String, PickedSolid>, CommandError> {
     let mut out = BTreeMap::new();
     let (Some(ctx), Some(s)) = (ctx, loaded.job.setups.get(setup)) else {
         return Ok(out);
     };
     for op in &s.operations {
-        let picks = op.enabled
-            && matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
-            && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_));
+        let picks = op.enabled && wants(op);
         let id = match (&op.geometry.part, loaded.job.parts.as_slice()) {
             (Some(id), _) => id.as_str(),
             (None, [only]) => only.id.as_str(),
@@ -1669,9 +1681,23 @@ pub(crate) fn picked_solids(
         };
         let read = crate::load::load_part_with_faces(ctx, loaded, index, part, true)?;
         let step = part.source.format == pathcraft_job::PartFormat::Step;
+        let edges = read
+            .faces
+            .edges()
+            .iter()
+            .map(|e| pathcraft_reference::bevel::Edge {
+                vertices: e.vertices.clone(),
+                faces: e.faces.clone(),
+            })
+            .collect();
         out.insert(
             id.to_owned(),
-            (solid_in_workpiece(mesh, origin)?, read.faces.runs(), step),
+            (
+                solid_in_workpiece(mesh, origin)?,
+                read.faces.runs(),
+                step,
+                edges,
+            ),
         );
     }
     Ok(out)
@@ -1798,6 +1824,27 @@ fn verify_input_part(
         (mesh, note, None)
     } else {
         verification_part(loaded, setup, context, parts)?
+    };
+    // A chamfer on picked edges (D137, M2j.15): the part with the bevels the job asks for taken
+    // off, derived by the reference from the job and the part alone.
+    let part = match (ctx, laser, part_id.as_deref()) {
+        (Some(_), false, Some(id)) => {
+            let solids = picked_solids(ctx, loaded, setup, parts, context.wcs_origin, &|op| {
+                matches!(op.kind, pathcraft_job::OpKind::Chamfer(_))
+                    && matches!(op.geometry.select, pathcraft_job::Selection::Edges(_))
+            })?;
+            let view = |p: &str| {
+                Some(pathcraft_reference::PartView {
+                    curves: None,
+                    top: 0.0,
+                    solid: solids.get(p).map(solid_view),
+                })
+            };
+            pathcraft_reference::bevel::bevelled_part(job, setup, id, &view)
+                .map_err(|e| CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer)))?
+                .unwrap_or(part)
+        }
+        _ => part,
     };
     // A STEP part is a tessellation; the oracle's report states its tolerance (oracle.md §1).
     let tessellation_tol = part_id

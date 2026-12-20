@@ -648,6 +648,12 @@ fn wall_profile(stl: &[u8], tabs: bool, enabled: bool) -> Value {
 /// M2j.3: `picked_solids` reads a part's solid, with the faces `target_triangles` reads, only
 /// for an enabled profile with tabs that picks the part's faces, moved into the workpiece frame;
 /// without tabs, disabled, or picking no faces, nothing; a part it cannot read is an error.
+/// The operations `tab_regions` asks `picked_solids` for: a profile with tabs on picked faces.
+fn profile_tabs(op: &pathcraft_job::Operation) -> bool {
+    matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
+        && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_))
+}
+
 #[test]
 fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
     let stl = box_stl();
@@ -656,10 +662,10 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
     let solids = |ctx: &crate::Ctx, op: Value| {
         let loaded = picked_job(&stl, op);
         let parts = crate::pipeline::load_parts(ctx, &loaded, &mut Vec::new()).unwrap();
-        crate::pipeline::picked_solids(Some(ctx), &loaded, 0, &parts, origin)
+        crate::pipeline::picked_solids(Some(ctx), &loaded, 0, &parts, origin, &profile_tabs)
     };
     let got = solids(&ctx, wall_profile(&stl, true, true)).unwrap();
-    let (mesh, runs, step) = got.get("block").unwrap();
+    let (mesh, runs, step, _) = got.get("block").unwrap();
     assert_eq!(mesh.triangle_count(), 12);
     assert!(
         runs.is_empty(),
@@ -698,11 +704,113 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
             pathcraft_geom::Vec3::new(90.0, 60.0, 20.0),
         ),
     )]);
-    assert!(crate::pipeline::picked_solids(Some(&changed), &loaded, 0, &parts, origin).is_err());
+    assert!(
+        crate::pipeline::picked_solids(Some(&changed), &loaded, 0, &parts, origin, &profile_tabs)
+            .is_err()
+    );
     // Without a context (the tests' `verify_input`), nothing is read.
     assert!(
-        crate::pipeline::picked_solids(None, &loaded, 0, &parts, origin)
+        crate::pipeline::picked_solids(None, &loaded, 0, &parts, origin, &profile_tabs)
             .unwrap()
             .is_empty()
+    );
+}
+
+/// M2j.15: a chamfer on a STEP box's picked top edges: `picked_solids` hands the reference the
+/// part with its faces and edges in the workpiece frame, and the reference takes the bevel off
+/// (`bevelled_part`): 1 mm wide with a 90° mill, 0.5·1·1 per mm of the 320 mm outline less the
+/// four shared corners (1/3 each).
+#[cfg(feature = "step")]
+#[test]
+fn a_chamfer_on_picked_edges_gets_its_part_with_the_bevel_off() {
+    let step = step_box();
+    let mut job = waterline_job("box.step", "step", &step, json!({}));
+    let ctx = ctx_with(&[("box.step", step.clone())]);
+    let probe = crate::load::load_job(
+        &ctx,
+        &crate::load::JobSource {
+            path: None,
+            job: Some(job.clone()),
+            session: false,
+        },
+    )
+    .unwrap();
+    let part = probe.job.parts[0].clone();
+    let read = crate::load::load_part_with_faces(&ctx, &probe, 0, &part, true).unwrap();
+    let crate::PartGeom::Solid(m) = &read.geom else {
+        panic!("a solid")
+    };
+    let top = m.bbox().max.z;
+    let picked: Vec<usize> = read
+        .faces
+        .edges()
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            e.vertices
+                .iter()
+                .all(|&v| m.vertices()[v as usize].z == top)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(picked.len(), 4);
+    job["tools"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "vee", "tool": {
+            "number": 3, "name": "chamfer", "cutter": { "kind": "chamfer", "d": 12, "angle": 90,
+                "tip_d": 0 },
+            "flute_length": 10, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+            "flutes": 2, "center_cutting": true } }));
+    job["setups"][0]["operations"] = json!([{
+        "id": "bevel", "tool": "vee", "kind": { "chamfer": { "width": 1 } },
+        "geometry": { "select": { "edges": picked }, "faces_sha256": sha256::hex(&step) },
+        "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 }
+    }]);
+    let loaded = crate::load::load_job(
+        &ctx,
+        &crate::load::JobSource {
+            path: None,
+            job: Some(job),
+            session: false,
+        },
+    )
+    .unwrap();
+    let parts = crate::pipeline::load_parts(&ctx, &loaded, &mut Vec::new()).unwrap();
+    let origin = pathcraft_geom::Vec3::new(0.0, 0.0, top);
+    let solids = crate::pipeline::picked_solids(Some(&ctx), &loaded, 0, &parts, origin, &|op| {
+        matches!(op.kind, pathcraft_job::OpKind::Chamfer(_))
+    })
+    .unwrap();
+    let (mesh, runs, step_part, edges) = solids.get("block").unwrap();
+    assert!(*step_part && edges.len() == 12 && runs.len() == 6);
+    let view = |_: &str| {
+        Some(pathcraft_reference::PartView {
+            curves: None,
+            top: 0.0,
+            solid: Some(pathcraft_reference::SolidView {
+                mesh,
+                faces: pathcraft_reference::faces::PartFaces::Step {
+                    face_runs: runs,
+                    triangles: mesh.triangle_count(),
+                },
+                edges,
+            }),
+        })
+    };
+    let out = pathcraft_reference::bevel::bevelled_part(&loaded.job, 0, "block", &view)
+        .unwrap()
+        .unwrap();
+    let vol = |m: &pathcraft_mesh::Mesh| {
+        m.iter_triangles()
+            .map(|[a, b, c]| a.dot(b.cross(c)))
+            .sum::<f64>()
+            / 6.0
+    };
+    let removed = 0.5 * 320.0 - 4.0 / 3.0;
+    assert!(
+        (vol(mesh) - vol(&out) - removed).abs() < 1e-6,
+        "{}",
+        vol(mesh) - vol(&out)
     );
 }
