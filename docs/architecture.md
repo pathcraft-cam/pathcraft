@@ -491,6 +491,42 @@ override does not apply: a hole cannot carry an external thread); the faces' ext
 axis sets `heights.bottom` and `heights.top` when the job gives none, and a given one outside
 it is `invalid_job`.
 
+**Picked faces of 2.5D operations (M2j).** `profile`, `pocket` and `chamfer` read a `faces`
+selection of a 3D part through `strategy::picked`, which reads each face against the tool axis
+(floor, wall, slope, turned away, curved) and projects the boundaries of the picked faces of one
+kind along it. The faces fill in the operation's `side`, a chamfer's `width` and
+`heights.bottom`, which stay the user's to change (D132): a value the faces contradict, and a
+chamfer tool whose half angle is not the face's, is a warning naming the value the faces give,
+and the operation runs with the user's value. The oracle judges the result against the part, as
+for every operation on one 3D part.
+
+A pocket's picked floors give its region and depth (D133): the region is their outer boundary
+with islands where the part rises inside it, the depth their height, which is one per
+operation (floors at several heights are `unsupported`); picked walls only widen the oracle's
+target, and a sloped face is refused.
+
+A profile's picked walls chain into closed loops by their shared edges, the side from their
+normals and the bottom from their lowest point (D134); a loop that does not close is an error
+naming its ends. `select: all` on a 3D part is the part's silhouette, the outline seen along the
+tool axis (`strategy::outline`'s, without growing).
+
+The oracle's target for these operations is their picked faces, as for the waterline (D135):
+the reference counts their face selections (`reference::faces`), and leftover on other faces is
+`unselected_leftover`. A front end that picks a pocket's floor picks the walls bounding it with
+it, so they are the target too.
+
+A chamfer on picked faces may bevel an edge below the stock top (D136): the cone above the edge
+is read against the part and the in-process material, so a facing to the part's top and then the
+chamfer plan, and anything standing within the cone's reach is an error with its place. A
+chamfer on a drawing keeps the stock-top rule.
+
+**Edge selections (D137, M2j).** `select: { "edges": [...] }` names B-rep edges of a STEP part
+by index, counted by the import from the file and independent of the tessellation, with the
+file's check value `geometry.faces_sha256` (additive, D27); only `chamfer` reads them, and a mesh
+part has none. A chamfer on picked edges bevels a sharp edge the model keeps, its width the
+operation's `width`, so the oracle judges it against the model with that bevel taken off, which
+the reference derives from the job alone (D36).
+
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
 `unsupported` until the strategies read it) an operation that reads regions (profile `inside`
