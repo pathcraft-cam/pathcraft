@@ -791,7 +791,9 @@ pub enum FacingPattern {
 }
 
 /// Cuts along the selected curves of a 2D part: around regions (`outside`, `inside`) or on
-/// the curves themselves (`on`).
+/// the curves themselves (`on`). On a 3D part it runs round the closed loops of its picked
+/// walls (`faces`), or round its silhouette seen along the tool axis (`all`); the faces give the
+/// side and, when `heights.bottom` is unset, the bottom: the walls' lowest point, or the part's.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {

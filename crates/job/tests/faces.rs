@@ -304,9 +304,9 @@ fn their_faces_are_checked_as_the_waterlines() {
     );
 }
 
-/// On a 3D part they read faces only: the whole part, curves and regions stay refused at the
-/// part, the message naming the operation and the way to faces. A drawing's operation still
-/// needs its bottom.
+/// On a 3D part they read faces only, and a profile also the whole part, its silhouette (M2j.5):
+/// otherwise the whole part, curves and regions stay refused at the part, the message naming
+/// the operation and the way to faces. A drawing's operation still needs its bottom.
 #[test]
 fn without_faces_a_3d_part_is_still_refused() {
     for (kind, tool, name) in [
@@ -315,6 +315,9 @@ fn without_faces_a_3d_part_is_still_refused() {
         (json!({ "chamfer": { "width": 1 } }), "chamfer", "chamfer"),
     ] {
         for geometry in [json!({}), json!({ "select": { "regions": [0] } })] {
+            if name == "profile" && geometry == json!({}) {
+                continue;
+            }
             let v = planar_job(kind.clone(), tool, geometry, json!({ "bottom": -5 }));
             let e = Job::from_json(&v.to_string(), &machines()).unwrap_err();
             assert_eq!(e.len(), 1, "{e:?}");
@@ -339,6 +342,34 @@ fn without_faces_a_3d_part_is_still_refused() {
         e.iter().any(|e| e.code == "unsupported"
             && e.location.to_string() == format!("{GEO}/part")
             && !e.message.contains("`faces`")),
+        "{e:?}"
+    );
+}
+
+/// A profile takes the whole of a 3D part (`select: all`), its silhouette (M2j.5, D134), with
+/// or without a bottom of its own: the part gives one.
+#[test]
+fn a_profile_takes_a_3d_parts_silhouette() {
+    for heights in [json!({}), json!({ "bottom": -5 })] {
+        let v = planar_job(
+            json!({ "profile": { "side": "outside" } }),
+            "flat",
+            json!({}),
+            heights.clone(),
+        );
+        assert_eq!(errors(&v), vec![], "{heights}");
+    }
+    // Curves of a 3D part name what a profile takes.
+    let v = planar_job(
+        json!({ "profile": {} }),
+        "flat",
+        json!({ "select": { "curves": [0] } }),
+        json!({}),
+    );
+    let e = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+    assert!(
+        e.iter()
+            .any(|e| e.code == "unsupported" && e.message.contains("silhouette (`all`)")),
         "{e:?}"
     );
 }

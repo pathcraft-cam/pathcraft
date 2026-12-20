@@ -507,8 +507,12 @@ pub(crate) fn generate(
                         )
                         .at(loaded.locate(&format!("{}/geometry/part", c.op_pointer)))
                     })?;
+                    // A profile on a 3D part reads its picked walls or its silhouette
+                    // (M2j.5).
                     if let PartGeom::Solid(m) = p
-                        && (op.kind.needs_solid() || c.faces.is_some())
+                        && (op.kind.needs_solid()
+                            || c.faces.is_some()
+                            || matches!(op.kind, pathcraft_job::OpKind::Profile(_)))
                     {
                         let at_frame = format!("{id}{frame}");
                         let solid = match solids.get(&at_frame) {
