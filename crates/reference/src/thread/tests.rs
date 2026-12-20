@@ -84,6 +84,7 @@ fn threads(job: &Job, curves: &[Polyline]) -> Result<Vec<Thread>, Error> {
         Some(PartView {
             curves: Some(curves),
             top: 0.0,
+            solid: None,
         })
     };
     setup_threads(job, 0, &view, 0.0)
@@ -340,6 +341,7 @@ fn what_the_reference_cannot_read_is_refused() {
         Some(PartView {
             curves: None,
             top: 0.0,
+            solid: None,
         })
     };
     let e = setup_threads(&base(), 0, &view, 0.0).unwrap_err();
@@ -349,6 +351,7 @@ fn what_the_reference_cannot_read_is_refused() {
         Some(PartView {
             curves: Some(&one),
             top: 0.0,
+            solid: None,
         })
     };
     let e = setup_threads(&base(), 0, &view, f64::NAN).unwrap_err();

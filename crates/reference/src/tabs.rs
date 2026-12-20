@@ -110,7 +110,10 @@ pub struct TabRegion {
 
 /// The tabs of every enabled profile operation of setup `setup`, in operation order and loop
 /// order. `parts` gives each part by id in the setup's workpiece frame (as for
-/// [`crate::setup_cuts`]). Reads the job only, never a toolpath.
+/// [`crate::setup_cuts`]). Reads the job only, never a toolpath. A profile on picked walls of a
+/// 3D part (M2j.3, D134) runs on the walls' closed loops ([`crate::walls`]), read from the
+/// part's solid (`PartView::solid`), its side the operation's (D132: the user's value runs) and
+/// its bottom `heights.bottom`, or else the walls' lowest point.
 pub fn setup_tabs<'p>(
     job: &Job,
     setup: usize,
@@ -129,17 +132,24 @@ pub fn setup_tabs<'p>(
             continue;
         }
         let at = format!("/setups/{setup}/operations/{j}");
-        let curves = crate::op_part(job, op)
-            .and_then(parts)
-            .and_then(|v| v.curves)
-            .ok_or_else(|| {
-                Error::new(
-                    code::INVALID_VALUE,
-                    format!("{at}/geometry/part"),
-                    "this operation reads the curves of a 2D drawing (DXF or SVG)",
-                )
-            })?;
-        let bottom = op.heights.bottom.ok_or_else(|| {
+        let (curves, selection, walls_bottom) =
+            if let pathcraft_job::Selection::Faces(_) = &op.geometry.select {
+                let (curves, low) = picked_walls(job, setup, j, op, parts, &at)?;
+                (curves, pathcraft_job::Selection::All, Some(low))
+            } else {
+                let curves = crate::op_part(job, op)
+                    .and_then(parts)
+                    .and_then(|v| v.curves)
+                    .ok_or_else(|| {
+                        Error::new(
+                            code::INVALID_VALUE,
+                            format!("{at}/geometry/part"),
+                            "this operation reads the curves of a 2D drawing (DXF or SVG)",
+                        )
+                    })?;
+                (curves.to_vec(), op.geometry.select.clone(), None)
+            };
+        let bottom = op.heights.bottom.or(walls_bottom).ok_or_else(|| {
             Error::new(
                 code::INVALID_JOB,
                 format!("{at}/heights/bottom"),
@@ -149,8 +159,8 @@ pub fn setup_tabs<'p>(
         let radius = crate::tool_diameter(job, op, &at)? / 2.0;
         let allowance = op.heights.allowance_xy.unwrap_or(0.0);
         let loops = tool_loops(
-            curves,
-            &op.geometry.select,
+            &curves,
+            &selection,
             op.geometry.overlaps,
             p.side,
             p.direction,
@@ -197,6 +207,65 @@ pub fn setup_tabs<'p>(
         }
     }
     Ok(out)
+}
+
+/// The closed loops of a profile's picked walls as closed curves, and the walls' lowest point
+/// (M2j.3; [`crate::walls::wall_loops`]).
+fn picked_walls<'p>(
+    job: &Job,
+    setup: usize,
+    j: usize,
+    op: &pathcraft_job::Operation,
+    parts: &dyn Fn(&str) -> Option<PartView<'p>>,
+    at: &str,
+) -> Result<(Vec<Polyline>, f64), Error> {
+    let at_select = format!("{at}/geometry/select");
+    let part = crate::op_part(job, op).ok_or_else(|| {
+        Error::new(
+            code::INVALID_VALUE,
+            format!("{at}/geometry/part"),
+            "a profile on picked faces names its 3D part",
+        )
+    })?;
+    let solid = parts(part).and_then(|v| v.solid).ok_or_else(|| {
+        Error::new(
+            code::UNSUPPORTED,
+            at_select.clone(),
+            format!("the walls of part `{part}` cannot be read here: its solid is not given"),
+        )
+    })?;
+    let mask = crate::faces::op_triangles(job, setup, j, part, solid.faces)?.ok_or_else(|| {
+        Error::new(
+            code::INVALID_VALUE,
+            at_select.clone(),
+            format!("operation {} picks no faces of part `{part}`", op.id),
+        )
+    })?;
+    let loops = crate::walls::wall_loops(solid.mesh, &mask, &at_select)?;
+    if loops.is_empty() {
+        return Err(Error::new(
+            code::NOTHING_TO_CUT,
+            at_select,
+            format!("the faces operation {} picks close no loop of walls", op.id),
+        ));
+    }
+    let low = loops.iter().map(|l| l.bottom).fold(f64::INFINITY, f64::min);
+    let mut curves = Vec::with_capacity(loops.len());
+    for (k, l) in loops.iter().enumerate() {
+        let verts = l
+            .pts
+            .iter()
+            .map(|&p| pathcraft_geom::Vertex { p, bulge: 0.0 })
+            .collect();
+        curves.push(Polyline::new(verts, true).map_err(|e| {
+            Error::new(
+                code::INVALID_VALUE,
+                at_select.clone(),
+                format!("loop {k} of the picked walls: {e}"),
+            )
+        })?);
+    }
+    Ok((curves, low))
 }
 
 /// The closed tool-centre loops of a profile, each starting in the middle of its longest edge

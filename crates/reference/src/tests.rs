@@ -61,6 +61,7 @@ fn cuts(job: &Job, curves: &[Polyline]) -> Result<Vec<Cut>, Error> {
         Some(PartView {
             curves: Some(curves),
             top: 21.0,
+            solid: None,
         })
     };
     setup_cuts(job, 0, &view)

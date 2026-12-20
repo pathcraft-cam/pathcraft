@@ -17,8 +17,13 @@ fn job_as(format: &str, ops: &[&str]) -> Job {
         .iter()
         .enumerate()
         .map(|(i, o)| {
+            let tool = if o.contains(r#""chamfer""#) {
+                "vee"
+            } else {
+                "ball"
+            };
             format!(
-                r#"{{ "id": "op-{i}", "tool": "ball", {o},
+                r#"{{ "id": "op-{i}", "tool": "{tool}", {o},
                 "feeds": {{ "rpm": 18000, "cut": 600, "plunge": 150 }}, "heights": {{}} }}"#
             )
         })
@@ -30,6 +35,11 @@ fn job_as(format: &str, ops: &[&str]) -> Job {
         "machine": {{ "ref": {{ "id": "generic-grbl-300x300" }} }},
         "tools": [{{ "id": "ball", "tool": {{
             "number": 1, "name": "ball", "cutter": {{ "kind": "ball", "d": 6 }},
+            "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+            "flutes": 2, "center_cutting": true }} }},
+            {{ "id": "vee", "tool": {{
+            "number": 2, "name": "vee", "cutter": {{ "kind": "chamfer", "d": 12, "angle": 90,
+                "tip_d": 2 }},
             "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
             "flutes": 2, "center_cutting": true }} }}],
         "parts": [{{ "id": "block",
@@ -71,6 +81,40 @@ const RUNS: [usize; 4] = [2, 0, 3, 1];
 
 fn mask(on: &[usize]) -> Vec<bool> {
     (0..6).map(|t| on.contains(&t)).collect()
+}
+
+/// A 2.5D operation of kind `kind` (a JSON object) that picks faces `list` of the part (M2j).
+fn picked(kind: &str, list: &str) -> String {
+    format!(
+        r#""kind": {kind},
+        "geometry": {{ "select": {{ "faces": {list} }}, "faces_sha256": "{}" }}"#,
+        "a".repeat(64)
+    )
+}
+
+/// D135: a profile's, a pocket's and a chamfer's picked faces of a 3D part are the target, as a
+/// waterline's are, and join the union; with an operation on the whole part the whole part is
+/// the target.
+#[test]
+fn picked_faces_of_profile_pocket_and_chamfer_are_the_target() {
+    for kind in [
+        r#"{ "profile": { "side": "outside" } }"#,
+        r#"{ "pocket": {} }"#,
+        r#"{ "chamfer": { "width": 1 } }"#,
+    ] {
+        let j = job(&[&picked(kind, "[2]")]);
+        let m = target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap();
+        assert_eq!(m, Some(mask(&[2, 3, 4])), "{kind}");
+        let j = job(&[&picked(kind, "[3]"), &faces("[0]")]);
+        let m = target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap();
+        assert_eq!(m, Some(mask(&[0, 1, 5])), "{kind}");
+        let j = job(&[&picked(kind, "[3]"), ALL]);
+        assert_eq!(
+            target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap(),
+            None,
+            "{kind}"
+        );
+    }
 }
 
 #[test]
