@@ -16,6 +16,14 @@
 //!   a hole at `max(D₁, drawn)`. A blank made to its tolerance class (an M10 6g bolt's major
 //!   diameter is 9.732–9.968) is then no gouge, and a cut past the drawn crest still is. The
 //!   circle's diameter enters the thread nowhere else.
+//! - **On a 3D part's faces** (D139, M5.55): a `faces` selection names the wall of one hole or
+//!   boss (a STEP face by index; on a mesh part a triangle's face, the whole smooth surface when
+//!   it is a facet of one). The reference fits the cylinder they lie on itself
+//!   (`pathcraft_mesh::cylinder::fit`, the owner's tolerances) from the part's solid
+//!   (`PartView::solid`, never `engine::faces`); its diameter stands for the drawn circle's, its
+//!   side must be the operation's, its axis +Z (`unsupported_axis_mode` otherwise), and its
+//!   extent along the axis gives `heights.bottom` and `heights.top` where the job gives none
+//!   (given ones outside it are an error). `diameters` filters a drawing's circles only.
 //! - **The axis** runs through the circle's centre along the operation's tool axis, which must
 //!   be +Z (`unsupported_axis_mode` otherwise, AGENTS.md rule 7).
 //! - **The Z range** runs from `z_lo`, half a pitch below the lowest tooth's centre plane with
@@ -138,17 +146,28 @@ pub fn setup_threads<'p>(
             }
         }
         let c0 = lowest_tooth_centre(job, op, &at)?;
-        let bottom = finite(op.heights.bottom, &at, "bottom")?.ok_or_else(|| {
-            Error::new(
-                code::INVALID_JOB,
-                format!("{at}/heights/bottom"),
-                "a thread needs heights.bottom: the lowest point of the tool's tip",
-            )
-        })?;
-        let z_hi = match finite(op.heights.top, &at, "top")? {
-            Some(top) => top,
-            None if stock_top.is_finite() => stock_top,
-            None => {
+        // A thread on a 3D part's faces (D139): its cylinder and its heights.
+        let on_faces = match &op.geometry.select {
+            pathcraft_job::Selection::Faces(entries) => {
+                Some(faces_target(job, setup, op, t, entries, parts, &at)?)
+            }
+            _ => None,
+        };
+        let bottom = match on_faces {
+            Some(f) => f.bottom,
+            None => finite(op.heights.bottom, &at, "bottom")?.ok_or_else(|| {
+                Error::new(
+                    code::INVALID_JOB,
+                    format!("{at}/heights/bottom"),
+                    "a thread needs heights.bottom: the lowest point of the tool's tip",
+                )
+            })?,
+        };
+        let z_hi = match (on_faces, finite(op.heights.top, &at, "top")?) {
+            (Some(f), _) => f.top,
+            (None, Some(top)) => top,
+            (None, None) if stock_top.is_finite() => stock_top,
+            (None, None) => {
                 return Err(Error::new(
                     code::INVALID_VALUE,
                     format!("{at}/heights/top"),
@@ -172,25 +191,36 @@ pub fn setup_threads<'p>(
             ThreadSide::Internal => z_c - 0.5 * pitch,
             ThreadSide::External => z_c,
         };
-        let Some(curves) = op_part(job, op).and_then(parts).and_then(|p| p.curves) else {
-            return Err(Error::new(
-                code::INVALID_VALUE,
-                format!("{at}/geometry/part"),
-                "a thread is cut at the circles of a 2D drawing (DXF or SVG)",
-            ));
-        };
+        // The circles: a drawing's selected full circles within `diameters`, or the faces'
+        // cylinder (one, its diameter in place of a drawn one; `diameters` filters circles).
+        let mut circles: Vec<(usize, pathcraft_geom::Vec2, f64)> = Vec::new();
+        if let Some(f) = on_faces {
+            circles.push((0, f.centre, f.diameter));
+        } else {
+            let Some(curves) = op_part(job, op).and_then(parts).and_then(|p| p.curves) else {
+                return Err(Error::new(
+                    code::INVALID_VALUE,
+                    format!("{at}/geometry/part"),
+                    "a thread is cut at the circles of a 2D drawing (DXF or SVG) or on a 3D \
+                     part's cylindrical faces",
+                ));
+            };
+            for (i, curve) in select::curves(curves, &op.geometry.select, &at)? {
+                // A curve that is not a full circle is no thread, as for drilling.
+                let Some((centre, dia)) = select::circle(curve) else {
+                    continue;
+                };
+                if let Some([lo, hi]) = t.diameters
+                    && (dia < lo - DIAMETER_SLACK || dia > hi + DIAMETER_SLACK)
+                {
+                    continue;
+                }
+                circles.push((i, centre, dia));
+            }
+        }
         let d1 = minor_d(major_d, pitch);
         let before = out.len();
-        for (i, curve) in select::curves(curves, &op.geometry.select, &at)? {
-            // A curve that is not a full circle is no thread, as for drilling.
-            let Some((centre, dia)) = select::circle(curve) else {
-                continue;
-            };
-            if let Some([lo, hi]) = t.diameters
-                && (dia < lo - DIAMETER_SLACK || dia > hi + DIAMETER_SLACK)
-            {
-                continue;
-            }
+        for (i, centre, dia) in circles {
             let fits = match t.side {
                 ThreadSide::Internal => dia >= d1 - SIZE_FIT && dia < major_d,
                 ThreadSide::External => dia > d1 && dia <= major_d + SIZE_FIT,
@@ -210,8 +240,13 @@ pub fn setup_threads<'p>(
                     code::INVALID_VALUE,
                     format!("{at}/geometry/select"),
                     format!(
-                        "curve {i}, a circle of diameter {dia}, does not fit a thread of \
-                         diameter {major_d} and pitch {pitch}: its {what} must be {range}"
+                        "{}, a circle of diameter {dia}, does not fit a thread of diameter \
+                         {major_d} and pitch {pitch}: its {what} must be {range}",
+                        if on_faces.is_some() {
+                            "the selected faces' cylinder".to_string()
+                        } else {
+                            format!("curve {i}")
+                        }
                     ),
                 ));
             }
@@ -244,6 +279,192 @@ pub fn setup_threads<'p>(
         }
     }
     Ok(out)
+}
+
+/// A thread's target on a 3D part's faces (D139): the cylinder's centre in the plane and
+/// diameter, and the heights the thread runs between.
+#[derive(Debug, Clone, Copy)]
+struct OnFaces {
+    centre: pathcraft_geom::Vec2,
+    diameter: f64,
+    bottom: f64,
+    top: f64,
+}
+
+/// The reference's own reading of a thread's `faces` selection (D139, architecture §3 "A
+/// thread's faces"), from the job and the part's solid alone (`PartView::solid`, in the
+/// workpiece frame): each entry names a STEP face by index, or, on a mesh part, the face of a
+/// triangle, the whole smooth surface when that face is a facet of one
+/// (`PlanarFaces::surfaces`), no two entries the same; the named triangles lie on one cylinder
+/// (`pathcraft_mesh::cylinder::fit`, the owner's tolerances); its axis is +Z within
+/// `cylinder::ANGLE_TOL` (`unsupported_axis_mode` otherwise, rule 7); `side` agrees with the
+/// faces (a hole is `internal`, a boss `external`); given heights lie within the faces' extent
+/// along the axis (by `cylinder::RADIAL_TOL`), and missing ones are that extent.
+fn faces_target<'p>(
+    job: &Job,
+    setup: usize,
+    op: &pathcraft_job::Operation,
+    t: &pathcraft_job::Thread,
+    entries: &[u32],
+    parts: &dyn Fn(&str) -> Option<PartView<'p>>,
+    at: &str,
+) -> Result<OnFaces, Error> {
+    use pathcraft_mesh::cylinder::ANGLE_TOL;
+    use pathcraft_mesh::cylinder::CylinderSide;
+    use pathcraft_mesh::cylinder::RADIAL_TOL;
+    let select = format!("{at}/geometry/select/faces");
+    let invalid = |at: String, m: String| Error::new(code::INVALID_JOB, at, m);
+    let part = op_part(job, op).ok_or_else(|| {
+        Error::new(
+            code::INVALID_VALUE,
+            format!("{at}/geometry/part"),
+            "a thread on faces names its 3D part",
+        )
+    })?;
+    let solid = parts(part).and_then(|v| v.solid).ok_or_else(|| {
+        Error::new(
+            code::UNSUPPORTED,
+            select.clone(),
+            format!("the faces of part `{part}` cannot be read here: its solid is not given"),
+        )
+    })?;
+    let file = job.parts.iter().find(|p| p.id == part);
+    if op.geometry.faces_sha256.as_deref() != file.map(|f| f.source.sha256.as_str()) {
+        return Err(invalid(
+            format!("{at}/geometry/faces_sha256"),
+            format!(
+                "operation {}'s faces count in another file than part `{part}`'s; choose them \
+                 again",
+                op.id
+            ),
+        ));
+    }
+    if job
+        .setups
+        .get(setup)
+        .is_some_and(|s| s.instances_of(part).nth(1).is_some())
+    {
+        return Err(Error::new(
+            code::UNSUPPORTED,
+            select,
+            format!(
+                "part `{part}` has several instances in this setup; a thread on faces over \
+                 several instances is not defined"
+            ),
+        ));
+    }
+    let mesh = solid.mesh;
+    let triangles = mesh.triangle_count();
+    // Each entry's triangles, and a key naming what it names (a face or a smooth surface).
+    let mut lists: Vec<Vec<usize>> = Vec::with_capacity(entries.len());
+    let mut seen: std::collections::BTreeMap<(bool, usize), usize> =
+        std::collections::BTreeMap::new();
+    let mut planar = None;
+    for (i, &entry) in entries.iter().enumerate() {
+        let e = usize::try_from(entry).unwrap_or(usize::MAX);
+        let named: Option<((bool, usize), Vec<usize>)> = match solid.faces {
+            crate::faces::PartFaces::Step { face_runs, .. } => {
+                let start: usize = face_runs.iter().take(e).sum();
+                face_runs
+                    .get(e)
+                    .filter(|_| face_runs.iter().sum::<usize>() == triangles)
+                    .map(|&n| ((false, e), (start..start.saturating_add(n)).collect()))
+            }
+            crate::faces::PartFaces::Mesh(m) => {
+                let p = planar.get_or_insert_with(|| pathcraft_mesh::planar::planar_faces(m));
+                match (p.surface_of(e), p.of_triangle.get(e).copied().flatten()) {
+                    (Some(s), _) => p.surfaces.get(s).map(|t| ((true, s), t.clone())),
+                    (None, Some(f)) => p.faces.get(f).map(|pf| ((false, f), pf.triangles.clone())),
+                    (None, None) => None,
+                }
+            }
+        };
+        let Some((key, tris)) = named else {
+            return Err(invalid(
+                format!("{select}/{i}"),
+                format!(
+                    "operation {} selects {entry}, which names no face of part `{part}`",
+                    op.id
+                ),
+            ));
+        };
+        if let Some(&before) = seen.get(&key) {
+            return Err(invalid(
+                format!("{select}/{i}"),
+                format!("entry {i} names the face or surface entry {before} already names"),
+            ));
+        }
+        seen.insert(key, i);
+        lists.push(tris);
+    }
+    let refs: Vec<&[usize]> = lists.iter().map(Vec::as_slice).collect();
+    let cyl = pathcraft_mesh::cylinder::fit(mesh, &refs).map_err(|e| {
+        invalid(
+            select.clone(),
+            format!(
+                "the faces operation {} selects are not one cylinder: {e}",
+                op.id
+            ),
+        )
+    })?;
+    let axis = cyl.axis.get();
+    if axis.z < pathcraft_geom::m::cos(ANGLE_TOL) {
+        return Err(Error::new(
+            code::UNSUPPORTED_AXIS_MODE,
+            select,
+            format!(
+                "the faces lie on a cylinder about ({}, {}, {}); a thread is derived about +Z \
+                 only",
+                axis.x, axis.y, axis.z
+            ),
+        ));
+    }
+    let wrong = match (cyl.side, t.side) {
+        (CylinderSide::Hole, ThreadSide::External) => Some("a hole, which takes no external"),
+        (CylinderSide::Boss, ThreadSide::Internal) => Some("a boss, which takes no internal"),
+        _ => None,
+    };
+    if let Some(w) = wrong {
+        return Err(invalid(
+            format!("{at}/kind/thread/side"),
+            format!("the selected faces are {w} thread"),
+        ));
+    }
+    let lo = cyl.base.z;
+    let hi = lo + cyl.length * axis.z;
+    let mut heights = [lo, hi];
+    for (k, (name, v)) in [("bottom", op.heights.bottom), ("top", op.heights.top)]
+        .into_iter()
+        .enumerate()
+    {
+        if let Some(z) = finite(v, at, name)? {
+            if z < lo - RADIAL_TOL || z > hi + RADIAL_TOL {
+                return Err(invalid(
+                    format!("{at}/heights/{name}"),
+                    format!(
+                        "heights.{name} {z} lies outside the selected faces, which run from {lo} \
+                         to {hi} along the thread's axis"
+                    ),
+                ));
+            }
+            if let Some(h) = heights.get_mut(k) {
+                *h = z;
+            }
+        }
+    }
+    let [bottom, top] = heights;
+    if bottom >= top {
+        return Err(invalid(
+            format!("{at}/heights/bottom"),
+            format!("the thread's bottom {bottom} is not below its top {top}"),
+        ));
+    }
+    Ok(OnFaces {
+        centre: pathcraft_geom::Vec2::new(cyl.base.x, cyl.base.y),
+        diameter: cyl.diameter,
+        bottom,
+        top,
+    })
 }
 
 /// A height of the operation, refused when it is given but not finite.

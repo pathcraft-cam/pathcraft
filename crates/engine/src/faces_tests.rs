@@ -594,6 +594,12 @@ fn wall_profile(stl: &[u8], tabs: bool, enabled: bool) -> Value {
 /// M2j.3: `picked_solids` reads a part's solid, with the faces `target_triangles` reads, only
 /// for an enabled profile with tabs that picks the part's faces, moved into the workpiece frame;
 /// without tabs, disabled, or picking no faces, nothing; a part it cannot read is an error.
+/// The operations `tab_regions` asks `picked_solids` for: a profile with tabs on picked faces.
+fn profile_tabs(op: &pathcraft_job::Operation) -> bool {
+    matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
+        && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_))
+}
+
 #[test]
 fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
     let stl = box_stl();
@@ -602,7 +608,7 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
     let solids = |ctx: &crate::Ctx, op: Value| {
         let loaded = picked_job(&stl, op);
         let parts = crate::pipeline::load_parts(ctx, &loaded, &mut Vec::new()).unwrap();
-        crate::pipeline::picked_solids(Some(ctx), &loaded, 0, &parts, origin)
+        crate::pipeline::picked_solids(Some(ctx), &loaded, 0, &parts, origin, &profile_tabs)
     };
     let got = solids(&ctx, wall_profile(&stl, true, true)).unwrap();
     let (mesh, runs, step) = got.get("block").unwrap();
@@ -644,10 +650,13 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
             pathcraft_geom::Vec3::new(90.0, 60.0, 20.0),
         ),
     )]);
-    assert!(crate::pipeline::picked_solids(Some(&changed), &loaded, 0, &parts, origin).is_err());
+    assert!(
+        crate::pipeline::picked_solids(Some(&changed), &loaded, 0, &parts, origin, &profile_tabs)
+            .is_err()
+    );
     // Without a context (the tests' `verify_input`), nothing is read.
     assert!(
-        crate::pipeline::picked_solids(None, &loaded, 0, &parts, origin)
+        crate::pipeline::picked_solids(None, &loaded, 0, &parts, origin, &profile_tabs)
             .unwrap()
             .is_empty()
     );
