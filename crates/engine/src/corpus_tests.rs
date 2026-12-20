@@ -1821,6 +1821,19 @@ pub(crate) fn chamfered_block(w: f64, d: f64, h: f64, width: f64, depth: f64) ->
     Mesh::new(vertices, triangles).unwrap()
 }
 
+/// The picked faces of a 3D part (M2j): a profile with tabs round the walls it picks.
+const ENTRIES_PICKED: &[Entry] = &[Entry {
+    // A 60 x 40 x 10 mm plate with a 20 x 20 pocket 4 mm deep in its middle.
+    name: "38-profile-walls",
+    part: Source::Stl(profile_walls_plate),
+}];
+
+/// The plate of `38-profile-walls`.
+pub(crate) fn profile_walls_plate() -> Mesh {
+    let (xs, ys) = ([0.0, 20.0, 40.0, 60.0], [0.0, 10.0, 30.0, 40.0]);
+    columns(&xs, &ys, |i, j| if i == 1 && j == 1 { 6.0 } else { 10.0 })
+}
+
 /// Every corpus entry, 3D then 2D, then the nested sheet, the carved drawing, M4's pockets, the
 /// cone-cutter parts, the engraved plate and the engraved barrel.
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
@@ -1838,6 +1851,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_LASER_PROJECTED)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
+        .chain(ENTRIES_PICKED)
 }
 
 /// The engraved-text corpus (M5.4, D78): a line of text in the corpus font (generated in code,

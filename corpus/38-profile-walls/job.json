@@ -1,0 +1,35 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": { "name": "38-profile-walls", "notes": "A 60 x 40 x 10 mm plate with a 20 x 20 pocket 4 mm deep, cut out of stock 1.5 mm larger on every side by a profile round the plate's four outer walls, picked on the STL; the walls give the side and the bottom." },
+  "machine": { "ref": { "id": "generic-grbl-300x300" } },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+        "flute_length": 25, "shank_d": 6, "stickout": 35, "gauge_length": 75,
+        "flutes": 2, "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    { "id": "part", "source": { "path": "part.stl", "sha256": "7eaa4c0d94e7137defb52aad0c1a2e7951f490ebc8b40f3536726e0ceae0f878", "format": "stl" } }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": { "shape": { "box": { "min": [-1.5, -1.5, 0], "max": [61.5, 41.5, 10] } }, "material": "aluminium" },
+      "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+      "operations": [
+        {
+          "id": "cut-out", "tool": "flat6",
+          "kind": { "profile": { "side": "outside" } },
+          "geometry": { "select": { "faces": [36, 46, 52, 62] }, "faces_sha256": "7eaa4c0d94e7137defb52aad0c1a2e7951f490ebc8b40f3536726e0ceae0f878" },
+          "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+          "heights": { "step_down": 2.5 }
+        }
+      ]
+    }
+  ]
+}
