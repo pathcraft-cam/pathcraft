@@ -635,7 +635,7 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 363 h)
+## M5 — v1.0 release (≈ 370 h)
 
 Blocked by: — (D138, the owner's word on oracle rules already built, which no package waits on;
 packages: M5.26's FluidNC column for the owner's acceptance run on the ESP32
@@ -785,6 +785,8 @@ a licence) follow in v1.x ("Later").
 | M5.55 | Oracle (oracle-only session, D33; assigned by the owner; D114): `pathcraft-reference` derives the thread of a `thread` on a 3D part's faces from the job alone (the faces' cylinder, its axis, which must be +Z, and Z range, the contract's profile and phase), and judges it as a drawing's thread; a stud or hole whose faces miss the thread is caught (after M5.53) | 6 | |
 | M5.56 | Oracle (oracle-only session, D33; assigned by the owner; D116): the reference ends a thread's crest at the drawn diameter (min(D, drawn) around a boss, max(D₁, drawn) in a hole, architecture §3's contract), so a blank made to its tolerance class is no gouge, and a cut past the drawn crest still is (after M5.50) | 3 | |
 | M5.57 | The thread strategy's reading of the contract (`strategy::thread::targets`) ends the crest at the drawn diameter as M5.56 does, the engine test holding it equal to the reference on a stud drawn below D and a hole drawn above D₁ (after M5.56) | 2 | |
+| M5.58 | Oracle (oracle-only session, D33; assigned by the owner; D116 (c)): the reference lets a thread's root lie deeper than the ISO 68-1 basic profile, down to a stated limit: a nut's crest past D (D has no upper limit in ISO 965-1), a bolt's below d₃ only within its tolerance class's root rule; a cut past the limit is still a gouge (values: proposed from ISO 965-1, the owner decides them in this package) | 4 | |
+| M5.59 | The thread strategy accepts a thread mill whose crest is narrower than the mating root's flat where the root it cuts stays within M5.58's limit, and refuses it at `/tool` with the depth past the limit otherwise; the engine test holds the strategy's reading equal to the reference's; a corpus or engine job with a partial-profile mill, verified (after M5.58) | 3 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
