@@ -224,22 +224,26 @@ pub(super) fn solid(
             triangles: tris,
         });
     }
-    // Every edge's final samples: the points both of its faces' meshes use.
-    let lines = samples
-        .iter()
-        .zip(edge_faces)
-        .map(|(s, faces)| EdgeLine {
-            points: s
-                .idx
-                .iter()
-                .map(|&k| {
-                    let q = points.get(k).copied().unwrap_or_default();
-                    [q.x, q.y, q.z]
-                })
-                .collect(),
-            faces,
-        })
-        .collect();
+    // Every edge's final samples: the points both of its faces' meshes use. A sample is a
+    // point the sampling added, so a missing one is a bug of the tessellation, said as an error
+    // naming the edge, never a point made up.
+    let mut lines = Vec::with_capacity(samples.len());
+    for ((s, faces), e) in samples.iter().zip(edge_faces).zip(&brep.edges) {
+        let points = s
+            .idx
+            .iter()
+            .map(|&k| {
+                points
+                    .get(k)
+                    .map(|q| [q.x, q.y, q.z])
+                    .ok_or_else(|| StepError::Tessellation {
+                        face: e.id,
+                        message: format!("edge sample {k} is not a point of the tessellation"),
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        lines.push(EdgeLine { points, faces });
+    }
     Ok((out, lines))
 }
 
