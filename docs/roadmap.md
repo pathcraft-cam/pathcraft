@@ -564,6 +564,81 @@ Exit criteria:
 - [ ] No preference changes a program: the corpus jobs give byte-identical G-code under non-default preferences (D120).
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2i.
 
+## M2j — Machining picked faces (≈ 93 h)
+
+Blocked by: —
+
+Goal: the owner machines a STEP part by picking in the 3D view (2026-12-16): a pocket from the
+pocket's faces, a profile with tabs around the part's outline, and a chamfer of each size from
+the model's chamfer faces. The owner's test part is a tealight star (an 18 mm plate with a star
+outline, a 4 mm × 45° chamfer on the outline's top edge, a Ø60 × 15 mm centre pocket with a
+1 mm × 45° chamfer at its edge); the owner's test waits for this milestone.
+
+- **Faces for 2.5D operations.** `profile`, `pocket` and `chamfer` take a `faces` selection of a
+  3D part (architecture §3 "Face selections"), as the waterline does. Each picked face is read
+  against the operation's tool axis in the workpiece frame: a *floor* (flat, facing the tool, at
+  one height), a *wall* (parallel to the axis) or a *slope* (facing the tool at one angle), its
+  boundary projected along the axis. A face turned away from the tool, or tilted where the
+  operation needs it facing the tool, is `unsupported_axis_mode` naming the face, never read as
+  if the axis were +Z (rule 7). The contours are the tessellation's, which is also the mesh the
+  oracle judges. A mesh part offers its planar faces only, so a cylindrical wall or a conical
+  chamfer is picked on a STEP part.
+- **Values from the faces (D132).** The faces fill in an operation's `side`, a chamfer's `width`
+  and `heights.bottom`, and the user may change them: a value the faces contradict is a warning
+  naming the value the faces give, and the operation runs with the user's value; the oracle
+  judges the result against the part as always.
+- **Pocket (D133).** The picked floors give the region (islands where the part rises inside it) and
+  the depth, one floor height per operation (floors at several heights are `unsupported`: one
+  operation per height); picked walls are allowed and only widen the oracle's target, and a
+  sloped face is refused; material of the part above the floor inside the region (an
+  undercut, an inward draft) is an error with its place.
+- **Profile (D134).** The picked walls chain into closed loops, the side follows from their
+  normals and the bottom from their lowest point; `select: all` on a 3D part is its silhouette,
+  the outline seen along the tool axis; tabs as on a drawing. A
+  loop that does not close is an error naming the gap; part material beyond the loop on the
+  tool's side is an error.
+- **Chamfer.** The picked slopes chain into bands: the edge is a band's lower boundary, the width
+  its width across the axis, the side from its normals; a tool whose half angle is not the
+  face's is a warning naming both. An edge below the stock top, after a facing, is read
+  against the part and the in-process material (D136).
+- **What the oracle finishes (D135).** A setup whose operations machine one 3D part is judged
+  against it (D30), so every gouge is judged as now. The target of the leftover check is the
+  picked faces, as for the waterline: leftover elsewhere is `unselected_leftover`. Picking a
+  pocket's floor in the app picks the walls bounding it too, so they are its target. The tabs of
+  a profile on walls come from the reference's own reading of the walls.
+- **Edges (D137).** `select: edges` names a STEP part's B-rep edges by index (an additive format
+  change, D27), and a chamfer on picked edges bevels a sharp edge of a model without chamfer
+  faces, its width the operation's `width`. The model keeps the sharp edge, so the oracle judges
+  such a chamfer against the model with the bevel the job asks for taken off (M2j.15). A mesh
+  part has no edges.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2j.1 | Shared change: `OpKind::reads_faces` takes `profile`, `pocket` and `chamfer`; `Job::validate` accepts their `faces` selection of a 3D part (no schema change: `faces` exists, and only a refusal is lifted); each strategy refuses it with `unsupported` at `geometry/select` until it reads the faces, naming itself; the engine passes these operations the solid and its faces | 2 | |
+| M2j.2 | Shared change: `strategy::picked`, the picked faces of a solid in the workpiece frame: each face classified against the tool axis (floor with its height, wall, slope with its angle; turned away or tilted: `unsupported_axis_mode` naming the face), its boundary loops projected along the axis, walls chained into loops and slopes into bands by their shared edges, and the part's material above a region and beyond a loop. Tests on synthetic meshes: a box with a pocket, a star plate with a chamfer, a drafted wall, an undercut, a face turned away (after M2j.1) | 8 | |
+| M2j.3 | Oracle (oracle-only session, D33; assigned by the owner): `reference::faces::target_triangles` counts the face selections of `profile`, `pocket` and `chamfer` as it counts the waterline's, and `reference::tabs` rebuilds the tool-centre loops of a profile on picked walls from the walls, its own reading (D36); leftover on unpicked faces is `unselected_leftover`, and a gouge anywhere and a stretch cut short beside a tab are still reported (after M2j.1) | 8 | |
+| M2j.4 | Pocket on picked floors: the region and depth from `strategy::picked`, islands where the part rises, floors at several heights `unsupported`, a sloped face refused, the error for part material above the floor inside the region; a corpus job (after M2j.2; merges after M2j.3) | 6 | |
+| M2j.5 | Profile on picked walls, with tabs: the loops, side and bottom from the walls, `all` on a 3D part its silhouette, an open chain an error naming the gap, part material beyond the loop on the tool's side an error; a corpus job (after M2j.2; merges after M2j.3) | 8 | |
+| M2j.6 | Chamfer on picked slopes: the edge, width and side from the bands, a tool whose half angle is not the face's a warning naming both, a band of varying width an error at the place; a corpus job (after M2j.2; merges after M2j.3) | 6 | |
+| M2j.7 | Chamfer edges below the stock top on a 3D part: the cone above the edge read against the solid and the in-process material, so a facing to the part's top and then the chamfer plan; where something stands within the cone's reach, an error with the place. A drawing keeps the stock-top rule (after M2j.6) | 6 | |
+| M2j.8 | The faces for picking: `view.scene` gives each face's kind for the setup's tool axis (floor, wall, slope, turned away), its normal, height or angle, and its neighbours, from `strategy::picked`, so that a front end picks a whole wall loop or chamfer band (after M2j.2) | 4 | |
+| M2j.9 | Pocket picking in the geometry selection mode: the faces chip for a pocket on a 3D part; a click on a floor picks it with the walls bounding it; the editor fills in the depth from the floor, which stays editable; a click on a face a pocket cannot use is refused with the reason in the banner (after M2j.4 and M2j.8) | 4 | |
+| M2j.10 | Profile picking: a click on a wall picks its whole loop of walls, hovering shows the loop; the editor fills in the side and bottom from the walls, which stay editable, and the tabs as on a drawing (after M2j.5 and M2j.8) | 4 | |
+| M2j.11 | Chamfer picking: a click on a slope picks its band, hovering shows the band; the editor fills in the width and side from the band, which stay editable, and warns of a tool whose angle is not the face's (after M2j.6 and M2j.8) | 4 | |
+| M2j.12 | Corpus: a star plate with a centre pocket, a chamfer on the outline and one at the pocket's edge, written as a STEP file in code (planes, a cylinder, a cone; original, CC0); a job with the pocket, the profile with tabs and both chamfers picked from its faces, verified, with its floors (after M2j.4–M2j.7) | 5 | |
+| M2j.13 | Edges of a STEP part in the import: each B-rep edge with its index, its polyline as the tessellation of its two faces shares it, and its two faces, the order read from the file and independent of the tessellation; `view.scene` gives them (each edge's points and faces) with the file's check value. Tests: a box's 12 edges, a cylinder's, the order stable across tessellation tolerances, the STEP corpus importing as before | 6 | |
+| M2j.14 | Shared change: `select: edges` in the format (additive, D27): the entries name a STEP part's edges by M2j.13's index, with the file's check value `faces_sha256`; `OpKind::reads_edges` (`chamfer`); `Job::validate` and the engine check each index against the part's edges (`invalid_job` past them); a mesh part's edges and every other operation's stay `unsupported`; the schema and the round trip of every old file (after M2j.1 and M2j.13) | 3 | |
+| M2j.15 | Oracle (oracle-only session, D33; assigned by the owner): the part a chamfer on picked edges is judged against is the model with the bevel the job asks for taken off, derived by `pathcraft-reference` from the job alone (the picked edges, the `width`, the tool's angle; D36), so the bevel is no gouge, a cut past it still is, and a bevel left uncut is leftover (after M2j.14) | 8 | |
+| M2j.16 | Chamfer on picked edges: edges where a wall below meets a face above, at the stock top or under D136's rule, chained into closed loops (an open chain `unsupported`, naming its ends); the side from the faces, the width the operation's `width`; the bevel cut as on a drawing's region; a corpus job on a block without chamfer faces (after M2j.6 and M2j.14; merges after M2j.15) | 6 | |
+| M2j.17 | Edge picking: the edges chip in the geometry selection mode for a chamfer on a STEP part, the edges drawn and highlighted on hover, a click picking the edge's whole chain round the outline, the width field required (after M2j.8 and M2j.16) | 5 | |
+
+Exit criteria:
+- [ ] Each package's behaviour has its tests; every refusal (a tool axis other than +Z, a face turned away, an undercut, an open loop of walls) has one, and so has every warning of a value the faces contradict (a side, a width, a bottom, a tool's angle).
+- [ ] M2j.12's job plans from its face selections alone and passes the oracle with no gouge; its leftover lies only on unpicked faces, at the tabs and in inside corners the cone cannot reach (`unreachable`).
+- [ ] A chamfer on picked edges of a block without chamfer faces passes the oracle with no gouge (M2j.16's corpus job).
+- [ ] In the app, each of the four operations is made by picking in the 3D view, the edge chamfer too (an action test each).
+- [ ] The owner's run on the tealight star, signed off in the pull request that closes M2j.
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
@@ -637,8 +712,7 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 370 h)
 
-Blocked by: — (D138, the owner's word on oracle rules already built, which no package waits on;
-packages: M5.26's FluidNC column for the owner's acceptance run on the ESP32
+Blocked by: — (packages: M5.26's FluidNC column for the owner's acceptance run on the ESP32
 (D88); M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware and Makera columns of M5.21 and M5.26 for M1.18
 and M1.20)
