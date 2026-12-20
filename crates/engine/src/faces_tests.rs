@@ -503,10 +503,11 @@ fn job_run_judges_a_face_limited_waterline_against_its_faces() {
     assert_eq!(unselected(&whole), 0.0);
 }
 
-/// Profile, pocket and chamfer take picked faces of a 3D part in the job (M2j.1): the job is
-/// valid without a drawing or a bottom, the faces are checked against the part and reach the
-/// strategy with the solid, which refuses them, naming the operation, until it reads them
-/// (`pathcraft_strategy::cuts_faces`). Nothing is planned from the whole part instead.
+/// Profile and pocket take picked faces of a 3D part in the job (M2j.1): the job is valid
+/// without a drawing or a bottom, the faces are checked against the part and reach the strategy
+/// with the solid, which refuses them, naming the operation, until it reads them
+/// (`pathcraft_strategy::cuts_faces`; the chamfer reads them, M2j.6). Nothing is planned from
+/// the whole part instead.
 #[cfg(feature = "step")]
 #[test]
 fn profile_pocket_and_chamfer_take_faces_and_refuse_them_when_planning() {
@@ -523,11 +524,6 @@ fn profile_pocket_and_chamfer_take_faces_and_refuse_them_when_planning() {
             json!({ "pocket": {} }),
             "pocket",
             json!({ "kind": "flat", "d": 6 }),
-        ),
-        (
-            json!({ "chamfer": { "width": 1 } }),
-            "chamfer",
-            json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 }),
         ),
     ] {
         let mut job = waterline_job(

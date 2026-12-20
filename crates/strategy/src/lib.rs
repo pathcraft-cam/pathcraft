@@ -150,6 +150,10 @@ pub mod code {
     /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
     /// width and how far the edge drops).
     pub const BEVELS_MEET: &str = "bevels_meet";
+    /// A value of an operation on picked faces that the faces contradict (D132): a side, a
+    /// width or a tool's angle; the operation runs with its own value (a warning naming the
+    /// value the faces give).
+    pub const FACES_DIFFER: &str = "faces_differ";
     /// A laser fill's raster lines lie further apart than the spot, so strips between them stay
     /// unburnt (a warning, with their width).
     pub const FILL_GAPS: &str = "fill_gaps";
@@ -438,12 +442,12 @@ pub trait Strategy {
 }
 
 /// Whether the strategy of `kind` cuts by a `faces` selection (architecture §3 "Face
-/// selections"): the waterline. The job takes faces for more kinds
-/// (`pathcraft_job::OpKind::reads_faces`: profile, pocket and chamfer, M2j); their strategies
-/// refuse a face selection with `unsupported` at `geometry/select`, naming the kind, until they
-/// read it.
+/// selections"): the waterline and the chamfer (on picked slopes, M2j.6). The job takes faces
+/// for more kinds (`pathcraft_job::OpKind::reads_faces`: profile and pocket, M2j); their
+/// strategies refuse a face selection with `unsupported` at `geometry/select`, naming the kind,
+/// until they read it.
 pub fn cuts_faces(kind: &OpKind) -> bool {
-    matches!(kind, OpKind::Waterline(_))
+    matches!(kind, OpKind::Waterline(_) | OpKind::Chamfer(_))
 }
 
 /// The error for a face selection `select` that the strategy of `kind` does not cut
