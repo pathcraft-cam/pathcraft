@@ -554,3 +554,60 @@ fn view_scene_gives_each_face_its_kind_and_neighbours() {
         check(&scene(&mut ctx, &job));
     }
 }
+
+/// Profile, pocket and chamfer take picked faces of a 3D part in the job (M2j.1): the job is
+/// valid without a drawing or a bottom, the faces are checked against the part and reach the
+/// strategy with the solid, which refuses them, naming the operation, until it reads them
+/// (`pathcraft_strategy::cuts_faces`). Nothing is planned from the whole part instead.
+#[cfg(feature = "step")]
+#[test]
+fn profile_pocket_and_chamfer_take_faces_and_refuse_them_when_planning() {
+    let step = step_box();
+    let hash = sha256::hex(&step);
+    let r = Registry::new();
+    for (kind, name, cutter) in [
+        (
+            json!({ "profile": { "side": "outside" } }),
+            "profile",
+            json!({ "kind": "flat", "d": 6 }),
+        ),
+        (
+            json!({ "pocket": {} }),
+            "pocket",
+            json!({ "kind": "flat", "d": 6 }),
+        ),
+        (
+            json!({ "chamfer": { "width": 1 } }),
+            "chamfer",
+            json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 }),
+        ),
+    ] {
+        let mut job = waterline_job(
+            "box.step",
+            "step",
+            &step,
+            json!({ "select": { "faces": [1, 5] }, "faces_sha256": hash }),
+        );
+        job["setups"][0]["operations"][0]["kind"] = kind;
+        job["setups"][0]["operations"][0]["heights"] = json!({});
+        job["tools"][1]["tool"]["cutter"] = cutter;
+        let mut ctx = ctx_with(&[("box.step", step.clone())]);
+        let v = r
+            .invoke(&mut ctx, "job.validate", json!({ "job": job }))
+            .unwrap();
+        assert_eq!(v["diagnostics"], json!([]), "{name}: {v}");
+        let e = r
+            .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+            .unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{name}: {e}");
+        assert_eq!(e.location, at("/select"), "{name}: {e}");
+        assert!(e.message.contains(name), "{name}: {e}");
+        // A face the part does not have is the face check's error, before the strategy.
+        job["setups"][0]["operations"][0]["geometry"]["select"] = json!({ "faces": [9] });
+        let e = r
+            .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+            .unwrap_err();
+        assert_eq!(e.code, code::INVALID_JOB, "{name}: {e}");
+        assert_eq!(e.location, at("/select/faces/0"), "{name}: {e}");
+    }
+}

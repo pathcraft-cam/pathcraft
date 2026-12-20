@@ -113,6 +113,7 @@ fn spec(t: &Thread) -> ThreadSpec {
         axis_dir: t.axis_dir,
         major_d: t.major_d,
         pitch: t.pitch,
+        crest_d: t.crest_d,
         hand: match t.hand {
             ThreadHand::Right => Hand::Right,
             ThreadHand::Left => Hand::Left,

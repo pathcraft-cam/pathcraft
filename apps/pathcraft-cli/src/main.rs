@@ -204,10 +204,15 @@ fn parse(
             "job.validate".to_owned(),
             json!({ "path": one("a job file")? }),
         ),
-        "import" => (
-            "part.import".to_owned(),
-            json!({ "path": one("a part file")?, "units_in_file": if inch { "inch" } else { "mm" } }),
-        ),
+        "import" => {
+            // Without `--inch` the file's own units hold: a DXF, SVG, STEP or 3MF file states
+            // them, and an STL is read as mm (`part.import`).
+            let mut p = json!({ "path": one("a part file")? });
+            if inch {
+                p["units_in_file"] = json!("inch");
+            }
+            ("part.import".to_owned(), p)
+        }
         "generate" => {
             let mut p = json!({ "path": one("a job file")? });
             if let Some(s) = setup.clone() {
@@ -599,6 +604,12 @@ mod tests {
         assert_eq!(
             p(&["import", "p.stl", "--inch"]).unwrap().params,
             json!({ "path": "p.stl", "units_in_file": "inch" })
+        );
+        // Without `--inch` the CLI names no units, so a STEP, 3MF, DXF or SVG file is read in
+        // the units it states.
+        assert_eq!(
+            p(&["import", "p.step"]).unwrap().params,
+            json!({ "path": "p.step" })
         );
         let c = p(&["--machines", "m", "generate", "j.json", "--setup", "top"]).unwrap();
         assert_eq!(
