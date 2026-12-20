@@ -478,6 +478,11 @@ chamfer tool whose half angle is not the face's, is a warning naming the value t
 and the operation runs with the user's value. The oracle judges the result against the part, as
 for every operation on one 3D part.
 
+A pocket's picked floors give its region and depth (D133): the region is their outer boundary
+with islands where the part rises inside it, the depth their height, which is one per
+operation (floors at several heights are `unsupported`); picked walls only widen the oracle's
+target, and a sloped face is refused.
+
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
 `unsupported` until the strategies read it) an operation that reads regions (profile `inside`
