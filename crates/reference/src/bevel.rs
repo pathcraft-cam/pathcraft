@@ -3,9 +3,9 @@
 //! the part's solid alone (D36), never from `strategy::chamfer` or the toolpath.
 //!
 //! **Scope** (M2j.16's): the picked edges chain into closed loops, each where a vertical wall
-//! below meets a horizontal planar face above (normals within `mesh::cylinder::ANGLE_TOL` of
-//! across or along +Z, the owner's value of D139 in a new use; the loop's points at one height
-//! within `cylinder::RADIAL_TOL`). Anything else is `unsupported`, never guessed: a sloped top, a
+//! below meets a horizontal planar face above (normals within [`FACE_ANGLE_TOL`] of across or
+//! along +Z; the loop's points at one height within [`HEIGHT_TOL`]: D139's values in a new use,
+//! proposed to the owner). Anything else is `unsupported`, never guessed: a sloped top, a
 //! leaning wall, an open chain (naming its ends), a vertex three picked edges meet, a bevel
 //! deeper than the wall below it, a band wider than the top face, and two bevels that meet.
 //!
@@ -46,11 +46,18 @@ use pathcraft_job::Job;
 use pathcraft_job::OpKind;
 use pathcraft_job::Selection;
 use pathcraft_mesh::Mesh;
-use pathcraft_mesh::cylinder::ANGLE_TOL;
-use pathcraft_mesh::cylinder::RADIAL_TOL;
 use pathcraft_tool::Cutter;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+
+/// How far a face's normals may lean from +Z (a top) or from across it (a wall), in radians:
+/// D139's `mesh::cylinder::ANGLE_TOL` (0.01°) in a new use, proposed to the owner (M2j.15).
+pub const FACE_ANGLE_TOL: f64 = pathcraft_mesh::cylinder::ANGLE_TOL;
+
+/// How far (mm) the loop's points may lie from one height, and the wall's points from the
+/// bevel's foot: D139's `mesh::cylinder::RADIAL_TOL` (1e-3 mm) in a new use, proposed to the
+/// owner (M2j.15).
+pub const HEIGHT_TOL: f64 = pathcraft_mesh::cylinder::RADIAL_TOL;
 
 /// One B-rep edge of a STEP part as the import gives it: its chain of the mesh's vertices
 /// (closed when it ends where it starts) and the faces whose bounds use it, ascending.
@@ -216,7 +223,7 @@ enum Lie {
 }
 
 fn lie(mesh: &Mesh, tris: &[usize]) -> Lie {
-    let (up, across) = (m::cos(ANGLE_TOL), m::sin(ANGLE_TOL));
+    let (up, across) = (m::cos(FACE_ANGLE_TOL), m::sin(FACE_ANGLE_TOL));
     let ns: Vec<Vec3> = tris
         .iter()
         .map(|&t| normal(mesh, t))
@@ -408,7 +415,7 @@ fn chain(
         // One height.
         let zs: Vec<f64> = verts.iter().filter_map(|&v| pos(v)).map(|p| p.z).collect();
         let h = zs.first().copied().unwrap_or(0.0);
-        if zs.iter().any(|z| (z - h).abs() > RADIAL_TOL) {
+        if zs.iter().any(|z| (z - h).abs() > HEIGHT_TOL) {
             return Err(unsupported(
                 "the picked edges do not lie at one height".into(),
             ));
@@ -466,7 +473,7 @@ fn rebuild(mesh: &Mesh, face_runs: &[usize], loops: &[Loop]) -> Result<Mesh, Err
     for (l, &(h, low)) in loops.iter().zip(&per_loop) {
         for &f in &l.walls {
             if let Some(&(h0, low0)) = wall_cut.get(&f)
-                && ((h0 - h).abs() > RADIAL_TOL || (low0 - low).abs() > RADIAL_TOL)
+                && ((h0 - h).abs() > HEIGHT_TOL || (low0 - low).abs() > HEIGHT_TOL)
             {
                 return Err(unsupported(format!(
                     "wall face {f} runs under two bevels of other depths"
@@ -488,7 +495,7 @@ fn rebuild(mesh: &Mesh, face_runs: &[usize], loops: &[Loop]) -> Result<Mesh, Err
         };
         for &v in tri {
             let z = pos(&verts, v).z;
-            if !loop_verts.contains(&v) && z > low + RADIAL_TOL {
+            if !loop_verts.contains(&v) && z > low + HEIGHT_TOL {
                 let p = pos(&verts, v);
                 return Err(unsupported(format!(
                     "the bevel is deeper than the wall below it near ({}, {}, {})",
@@ -578,7 +585,7 @@ fn rebuild(mesh: &Mesh, face_runs: &[usize], loops: &[Loop]) -> Result<Mesh, Err
             }
         }
         if let Some((dist, li, par)) = best {
-            if dist > RADIAL_TOL {
+            if dist > HEIGHT_TOL {
                 continue;
             }
             if let Some(f) = foot.get_mut(li) {
@@ -687,9 +694,9 @@ fn rebuild(mesh: &Mesh, face_runs: &[usize], loops: &[Loop]) -> Result<Mesh, Err
         let corner_foot = |fp: &[(f64, u32)], par: f64| -> Option<u32> {
             fp.iter()
                 .find(|(t, _)| {
-                    (t - par).abs() <= RADIAL_TOL
-                        || (t - par - total).abs() <= RADIAL_TOL
-                        || (t - par + total).abs() <= RADIAL_TOL
+                    (t - par).abs() <= HEIGHT_TOL
+                        || (t - par - total).abs() <= HEIGHT_TOL
+                        || (t - par + total).abs() <= HEIGHT_TOL
                 })
                 .map(|&(_, v)| v)
         };
@@ -713,7 +720,7 @@ fn rebuild(mesh: &Mesh, face_runs: &[usize], loops: &[Loop]) -> Result<Mesh, Err
                 chain.push(c);
             }
             for &(t, v) in &fp {
-                if t > t0 + RADIAL_TOL && t < t1 - RADIAL_TOL && !chain.contains(&v) {
+                if t > t0 + HEIGHT_TOL && t < t1 - HEIGHT_TOL && !chain.contains(&v) {
                     chain.push(v);
                 }
             }
