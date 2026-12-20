@@ -4,7 +4,7 @@
 //! smooth surface) and on a STEP part (exact cylinders); faces of two cylinders, a planar face,
 //! a tilted axis, a `side` that contradicts the faces, heights outside the faces and malformed
 //! entries are errors at their fields, never panics. `job.run` checks the target before
-//! anything is planned; the cutting is M5.54's.
+//! anything is planned, and the strategy cuts it as a drawing's circle (M5.54).
 
 use crate::faces::Faces;
 use crate::faces::ThreadFacesError;
@@ -345,10 +345,11 @@ fn holes_on_a_step_part_are_exact() {
     assert!(e.message.contains(&format!("face {hole}")), "{}", e.message);
 }
 
-/// The tapped block's STL (`thread_tests::bored_block`, Ø 4.9) threaded M6 × 1 on the faces
+/// The tapped block's STL (`thread_tests::bored_block`, Ø 4.92, above the minor diameter's
+/// window) threaded M6 × 1 on the faces
 /// `select`, with `edit` applied to the operation.
 fn stl_job(select: Value, edit: impl Fn(&mut Value)) -> Vec<(&'static str, Vec<u8>)> {
-    let stl = pathcraft_mesh::stl::write_binary(&bored_block(2.45));
+    let stl = pathcraft_mesh::stl::write_binary(&bored_block(2.46));
     let mut op = json!({
         "id": "thread", "tool": "thread-m6", "geometry": {
             "part": "tapped", "select": { "faces": select }, "faces_sha256": sha256::hex(&stl)
@@ -401,20 +402,14 @@ fn pointer(e: &crate::CommandError) -> String {
     }
 }
 
-/// End to end: `job.validate` takes a thread on a mesh part's faces; `job.run` checks its
-/// target before planning (a contradicting side is `invalid_job` at the side, an entry off the
-/// mesh at the entry) and, the target valid, says that cutting it is not implemented yet, at
-/// the selection: nothing is planned, nothing written.
+/// End to end: `job.validate` takes a thread on a mesh part's faces, and `job.run` checks its
+/// target before planning: a contradicting side is `invalid_job` at the side, an entry off the
+/// mesh at the entry, a bottom below the faces at the height. (A valid target is planned, and
+/// verified once the reference derives the thread from the faces, M5.55.)
 #[test]
 fn job_run_checks_the_target_before_planning() {
     let ok = stl_job(json!([BORE]), |_| {});
     call(&ok, "job.validate").unwrap();
-    let e = run(&ok);
-    assert_eq!(e.code, "unsupported", "{e}");
-    assert!(
-        pointer(&e).ends_with("/operations/0/geometry/select"),
-        "{e:?}"
-    );
     let e = run(&stl_job(json!([BORE]), |op| {
         op["kind"]["thread"]["side"] = json!("external");
     }));
@@ -434,4 +429,77 @@ fn job_run_checks_the_target_before_planning() {
         pointer(&e).ends_with("/operations/0/heights/bottom"),
         "{e:?}"
     );
+}
+
+/// M5.54: the strategy cuts a thread on a mesh's bore exactly as on a drawing's circle of the
+/// bore's diameter at its axis: the same program, move for move, with the heights the faces
+/// give (the bore's floor −12 and its top 0 in the workpiece frame) written into the drawing's
+/// job. The strategy's own reading of the target agrees (one thread, its crest at the bore).
+#[test]
+fn a_thread_on_a_bore_is_cut_as_on_its_circle() {
+    let rc = 2.46 / pathcraft_geom::m::cos(std::f64::consts::PI / 256.0);
+    let on_faces = stl_job(json!([BORE]), |_| {});
+    let dxf = crate::corpus_tests::dxf(4, &[], &[(10.0, 10.0, rc)]).into_bytes();
+    let mut job: Value = serde_json::from_slice(&on_faces[1].1).unwrap();
+    job["parts"] = json!([{
+        "id": "tapped",
+        "source": { "path": "plate.dxf", "sha256": sha256::hex(&dxf), "format": "dxf" },
+        "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 15]]
+    }]);
+    let op = &mut job["setups"][0]["operations"][0];
+    op["geometry"] = json!({ "part": "tapped" });
+    op["heights"] = json!({ "bottom": -12, "top": 0 });
+    let on_circle = vec![
+        ("j/plate.dxf", dxf),
+        ("j/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ];
+    let program = |files: &[(&'static str, Vec<u8>)]| {
+        let ctx = crate::tests::ctx_with(files);
+        let source = crate::load::JobSource {
+            path: Some("j/job.json".into()),
+            job: None,
+            session: false,
+        };
+        let loaded = crate::load::load_job(&ctx, &source).unwrap();
+        let g = crate::pipeline::generate(&ctx, &loaded, None).unwrap_or_else(|e| panic!("{e}"));
+        format!("{:?}", g.program)
+    };
+    let (a, b) = (program(&on_faces), program(&on_circle));
+    assert!(a.contains("Arc"), "{a}");
+    // The STL's vertices are f32: the fitted axis lies within 1e-7 mm of the drawn centre, so
+    // every number is compared at 1e-5 mm.
+    assert_eq!(rounded(&a), rounded(&b));
+}
+
+/// `text` with every number in it rounded to 5 decimals (−0 as 0).
+fn rounded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut num = String::new();
+    let flush = |num: &mut String, out: &mut String| {
+        if num.is_empty() {
+            return;
+        }
+        match num.parse::<f64>() {
+            Ok(x) if num.contains('.') => {
+                let r = format!("{:.5}", x);
+                out.push_str(if r == "-0.00000" { "0.00000" } else { &r });
+            }
+            _ => out.push_str(num),
+        }
+        num.clear();
+    };
+    for ch in text.chars() {
+        let continues = ch.is_ascii_digit()
+            || ch == '.'
+            || (ch == '-' && num.is_empty())
+            || ((ch == 'e' || ch == '-') && !num.is_empty() && num.contains('.'));
+        if continues {
+            num.push(ch);
+        } else {
+            flush(&mut num, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut num, &mut out);
+    out
 }

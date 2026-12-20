@@ -49,7 +49,6 @@ use pathcraft_job::Thread;
 use pathcraft_job::ThreadSide;
 use pathcraft_mesh::Mesh;
 use pathcraft_mesh::cylinder::ANGLE_TOL;
-use pathcraft_mesh::cylinder::Cylinder;
 use pathcraft_mesh::cylinder::CylinderError;
 use pathcraft_mesh::cylinder::CylinderSide;
 use pathcraft_mesh::cylinder::RADIAL_TOL;
@@ -448,17 +447,7 @@ pub(crate) fn check_selection(
     Ok(Some(selected_face_of(&read.faces, selected, triangles)))
 }
 
-/// A thread's target on a 3D part's faces (D139, architecture §3 "A thread's faces"), in the
-/// workpiece frame: the cylinder the selected faces lie on, and the heights the thread runs
-/// between (the job's, or the faces' extent along the axis where it gives none).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ThreadOnFaces {
-    pub cylinder: Cylinder,
-    /// `heights.bottom`, or the faces' lowest point along the axis.
-    pub bottom: f64,
-    /// `heights.top`, or the faces' highest point along the axis.
-    pub top: f64,
-}
+pub use pathcraft_strategy::thread::ThreadOnFaces;
 
 /// Why a thread's faces are no target ([`thread_target`]): the code, the pointer under the
 /// operation's, and the message.

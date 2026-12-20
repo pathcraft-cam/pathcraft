@@ -396,6 +396,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         cancel: _,
         fixtures: _,
         feed_cap: _,
+        thread_faces: _,
     } = &c;
     let resolved: [(&str, &Edit); 15] = [
         ("op_pointer", &|c| c.op_pointer.push('1')),
@@ -435,7 +436,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         ],
         vec![[0, 1, 2]],
     );
-    let derived: [(&str, &Edit<'_>); 5] = [
+    let derived: [(&str, &Edit<'_>); 6] = [
         ("planar", &|c| c.planar = Some(Vec::new())),
         ("solid", &|c| {
             c.solid = mesh.as_ref().ok().map(|m| std::sync::Arc::new(m.clone()));
@@ -449,6 +450,20 @@ fn the_key_covers_every_input_of_a_strategy() {
         // From the part's file and the selection, both in the key (M2h.12).
         ("faces", &|c| {
             c.faces = Some(std::sync::Arc::from(vec![Some(0u32)]))
+        }),
+        // From the part's file, the selection and the heights, all in the key (D139).
+        ("thread_faces", &|c| {
+            c.thread_faces = Some(pathcraft_strategy::thread::ThreadOnFaces {
+                cylinder: pathcraft_mesh::cylinder::Cylinder {
+                    side: pathcraft_mesh::cylinder::CylinderSide::Hole,
+                    base: Vec3::ZERO,
+                    axis: pathcraft_geom::UnitVec3::new(Vec3::new(0.0, 0.0, 1.0)).unwrap(),
+                    diameter: 5.0,
+                    length: 10.0,
+                },
+                bottom: -10.0,
+                top: 0.0,
+            });
         }),
     ];
     for (name, f) in derived {

@@ -158,9 +158,37 @@ pub fn sense(side: ThreadSide, hand: ThreadHand, direction: CutDirection) -> (bo
     (ccw, rises)
 }
 
-/// One hole or boss: its curve index, centre and drawn diameter.
+/// A thread's target on a 3D part's faces (D139, architecture §3 "A thread's faces"), in the
+/// workpiece frame: the cylinder the selected faces lie on (`pathcraft_mesh::cylinder::fit`),
+/// and the heights the thread runs between, the job's or the faces' extent along the axis. The
+/// engine builds it after checking it (`engine::faces::thread_target`: one cylinder, about +Z,
+/// on the operation's side, the heights within the faces); the strategy reads it as it reads a
+/// drawing's circle, the cylinder's diameter as the drawn one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThreadOnFaces {
+    pub cylinder: pathcraft_mesh::cylinder::Cylinder,
+    /// `heights.bottom`, or the faces' lowest point along the axis.
+    pub bottom: f64,
+    /// `heights.top`, or the faces' highest point along the axis.
+    pub top: f64,
+}
+
+/// The thread's bottom (if any) and top: the faces' on a 3D part (D139), else `heights.bottom`
+/// and `heights.top` (default the stock top).
+fn bottom_top(ctx: &Context) -> (Option<f64>, f64) {
+    match &ctx.thread_faces {
+        Some(f) => (Some(f.bottom), f.top),
+        None => (
+            ctx.heights.bottom,
+            ctx.heights.top.unwrap_or(ctx.stock.max.z),
+        ),
+    }
+}
+
+/// One hole or boss: its curve index, how messages name it, its centre and drawn diameter.
 struct Circle {
     index: usize,
+    name: String,
     x: f64,
     y: f64,
     d: f64,
@@ -169,6 +197,40 @@ struct Circle {
 /// The selected full circles, filtered by `diameters`, with diagnostics for the rest.
 fn circles(t: &Thread, ctx: &Context) -> Result<(Vec<Circle>, Vec<Diagnostic>), StrategyError> {
     let op = ctx.op_pointer.as_str();
+    // On a 3D part's faces (D139): the one cylinder they lie on, as a circle at its axis (curve
+    // index 0: the selection's one target), which must be +Z (rule 7; the engine refuses any
+    // other first). `diameters` applies as to a drawing's circles.
+    if let Some(f) = &ctx.thread_faces {
+        let c = f.cylinder;
+        let axis = c.axis.get();
+        if axis.z < m::cos(pathcraft_mesh::cylinder::ANGLE_TOL) {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                format!("{op}/geometry/select/faces"),
+                format!(
+                    "the faces lie on a cylinder about ({:.6}, {:.6}, {:.6}); threads are cut \
+                     about +Z only",
+                    axis.x, axis.y, axis.z
+                ),
+            ));
+        }
+        let d = c.diameter;
+        if let Some([lo, hi]) = t.diameters
+            && (d < lo - 1e-9 || d > hi + 1e-9)
+        {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        return Ok((
+            vec![Circle {
+                index: 0,
+                name: "the selected faces' cylinder".to_owned(),
+                x: c.base.x,
+                y: c.base.y,
+                d,
+            }],
+            Vec::new(),
+        ));
+    }
     let select = &ctx.select;
     let curves = planar::selected_curves(ctx, select)?;
     let explicit = !matches!(select, pathcraft_job::Selection::All);
@@ -182,6 +244,7 @@ fn circles(t: &Thread, ctx: &Context) -> Result<(Vec<Circle>, Vec<Diagnostic>), 
                 Some([lo, hi]) if d < lo - 1e-9 || d > hi + 1e-9 => filtered.push(i),
                 _ => found.push(Circle {
                     index: i,
+                    name: format!("curve {i}"),
                     x: p.x,
                     y: p.y,
                     d,
@@ -391,8 +454,8 @@ impl Targets for Thread {
         let profile = IsoProfile::new(self.major_d, self.pitch);
         let mill = Mill::of(ctx, &profile)?;
         let p = self.pitch;
-        let top = ctx.heights.top.unwrap_or(ctx.stock.max.z);
-        let Some(bottom) = ctx.heights.bottom else {
+        let (bottom, top) = bottom_top(ctx);
+        let Some(bottom) = bottom else {
             return Ok(Vec::new());
         };
         let c0 = mill.form.crest_height(0);
@@ -666,8 +729,8 @@ impl Strategy for Thread {
                 ),
             );
         }
-        let top = ctx.heights.top.unwrap_or(ctx.stock.max.z);
-        let Some(bottom) = ctx.heights.bottom else {
+        let (bottom, top) = bottom_top(ctx);
+        let Some(bottom) = bottom else {
             return err(
                 code::INVALID_VALUE,
                 "/heights/bottom",
@@ -687,12 +750,18 @@ impl Strategy for Thread {
         // stop with its groove below the top and leave radially, which is not built (roadmap,
         // Open); the half-circle exit and the one-turn floor would cut past the top.
         if top < ctx.stock.max.z - TOP_AIR {
+            let how = if ctx.thread_faces.is_some() {
+                "the faces' top is the thread's top: a part whose hole or boss ends below the \
+                 stock top needs the stock above it removed first and its top set there"
+            } else {
+                "leave heights.top unset, at the stock top"
+            };
             return err(
                 code::UNSUPPORTED,
                 "/heights/top",
                 format!(
                     "a thread top {top} below the stock top {} (material above the thread) is \
-                     not supported yet: leave heights.top unset, at the stock top",
+                     not supported yet: {how}",
                     ctx.stock.max.z
                 ),
             );
@@ -758,10 +827,10 @@ impl Strategy for Thread {
                             code::INVALID_VALUE,
                             "/geometry/select",
                             format!(
-                                "curve {} is a hole of diameter {} mm at ({:.3}, {:.3}), narrower \
+                                "{} is a hole of diameter {} mm at ({:.3}, {:.3}), narrower \
                                  than the thread's minor diameter {:.4} mm: drill it to at least \
                                  that first",
-                                circle.index, circle.d, at.0, at.1, profile.minor_d
+                                circle.name, circle.d, at.0, at.1, profile.minor_d
                             ),
                         );
                     }
@@ -770,9 +839,9 @@ impl Strategy for Thread {
                             code::INVALID_VALUE,
                             "/geometry/select",
                             format!(
-                                "curve {} is a hole of diameter {} mm at ({:.3}, {:.3}), not \
+                                "{} is a hole of diameter {} mm at ({:.3}, {:.3}), not \
                                  below the thread's major diameter {}: no thread to cut",
-                                circle.index, circle.d, at.0, at.1, self.major_d
+                                circle.name, circle.d, at.0, at.1, self.major_d
                             ),
                         );
                     }
@@ -781,9 +850,9 @@ impl Strategy for Thread {
                             code::INVALID_VALUE,
                             "/geometry/select",
                             format!(
-                                "curve {} is a hole of diameter {} mm at ({:.3}, {:.3}), too \
+                                "{} is a hole of diameter {} mm at ({:.3}, {:.3}), too \
                                  small for {}, whose teeth are {} mm across",
-                                circle.index,
+                                circle.name,
                                 circle.d,
                                 at.0,
                                 at.1,
@@ -800,9 +869,9 @@ impl Strategy for Thread {
                             code::INVALID_VALUE,
                             "/geometry/select",
                             format!(
-                                "curve {} is a boss of diameter {} mm at ({:.3}, {:.3}), wider \
+                                "{} is a boss of diameter {} mm at ({:.3}, {:.3}), wider \
                                  than the thread's major diameter {}: turn it down to that first",
-                                circle.index, circle.d, at.0, at.1, self.major_d
+                                circle.name, circle.d, at.0, at.1, self.major_d
                             ),
                         );
                     }
@@ -811,9 +880,9 @@ impl Strategy for Thread {
                             code::INVALID_VALUE,
                             "/geometry/select",
                             format!(
-                                "curve {} is a boss of diameter {} mm at ({:.3}, {:.3}), not \
+                                "{} is a boss of diameter {} mm at ({:.3}, {:.3}), not \
                                  above the thread's minor diameter {:.4} mm: no thread to cut",
-                                circle.index, circle.d, at.0, at.1, profile.minor_d
+                                circle.name, circle.d, at.0, at.1, profile.minor_d
                             ),
                         );
                     }
@@ -832,7 +901,7 @@ impl Strategy for Thread {
                         "/heights/bottom",
                         format!(
                             "the thread is {} mm deep, and the neck of {} ends {:.4} mm above its \
-                             tip: its shank (diameter {} mm) would meet the {} of curve {}",
+                             tip: its shank (diameter {} mm) would meet the {} of {}",
                             material_top - bottom,
                             tool_desc(),
                             mill.form.neck_top(),
@@ -841,7 +910,7 @@ impl Strategy for Thread {
                                 ThreadSide::Internal => "hole's wall",
                                 ThreadSide::External => "boss",
                             },
-                            circle.index
+                            circle.name
                         ),
                     );
                 }

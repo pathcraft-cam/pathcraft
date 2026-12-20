@@ -102,6 +102,7 @@ fn ctx(part: Mesh, curves: Vec<Polyline>, cutter: Cutter, top: f64) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        thread_faces: None,
     }
 }
 

@@ -462,20 +462,9 @@ pub(crate) fn generate(
         // workpiece frame keeps (`faces` module).
         c.faces = crate::faces::check_selection(ctx, loaded, setup_index, j, op)?.map(Arc::from);
         // A thread on a 3D part's faces (D139): its target is checked before anything is
-        // planned; its planning is M5.54's, so until then it stops here, after every check.
-        if crate::faces::check_thread_faces(ctx, loaded, setup_index, j, op, c.wcs_origin)?
-            .is_some()
-        {
-            return Err(CommandError::new(
-                code::UNSUPPORTED,
-                format!(
-                    "operation {}: its faces are a valid thread target, but cutting a thread \
-                     on a 3D part's faces is not implemented yet; select a drawing's circles",
-                    op.id
-                ),
-            )
-            .at(loaded.locate(&format!("{}/geometry/select", c.op_pointer))));
-        }
+        // planned, and the strategy cuts it as a drawing's circle (M5.54).
+        c.thread_faces =
+            crate::faces::check_thread_faces(ctx, loaded, setup_index, j, op, c.wcs_origin)?;
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
         let key = op_key(
