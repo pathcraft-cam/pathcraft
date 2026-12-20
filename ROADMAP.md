@@ -21,7 +21,7 @@ agent-hours and so far run 5–8× high (D39). What each package changed is in i
 |---|---|
 | Corpus | **37 parts pass** the oracle on their machine's dialect, and their 70 runs on the other dialects of the build (4 laser runs skipped: those dialects write no laser work): 0 gouges, 0 rapid or limit errors. Coverage is 100 % on 32 parts (the tabs of 15-plate-two-tools excused, D47) and the laser coverage 100 % on 35-laser-tag and 37-laser-dome; 25-adaptive-sharp covers 99.87 %, 20-freeform (Z-level roughing at an allowance) 55.9 % and 21-nest-sheet 17.3 %, each at or above its floor. Measured by `cargo xtask verify-corpus`, never estimated |
 | STEP corpus | **33 of 34** files import (the 33 NIST files and the owner's Advent wreath body; floor 33); the other one, a tessellated model without a B-rep solid, fails with an import error. Measured by `cargo xtask step-corpus` (D50) |
-| Owner questions open | **1** (D138: may the oracle rules built but only proposed to the owner stand as built) |
+| Owner questions open | **0** |
 
 ## Milestones
 
@@ -44,7 +44,7 @@ has every package done.
 | M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | packages done; closes with the owner's walkthrough sign-off | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | complete | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
-| M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — (D138: oracle rules already built, for the owner's word; no package waits on it) |
+| M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
 | M6 | Indexed 4th axis (3+1) | under way | — |
 | M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | — |
 
@@ -82,11 +82,7 @@ Agent time is not what limits progress; these items are (D39). In order:
    by region, and `retract: minimum` on `17-hemisphere-r25`. To judge in
    M2c's and M2d's: an editor field has no hint line under it, so an error that appears or
    disappears as the field is left moves the rows below it.
-5. D54 (#104): the four points the oracle session put to you on #102: whether the normal measure
-   applies to every program (as implemented; 2D jobs are unchanged), whether a finding's excess
-   stays along Z, the facet slope against the exact 3D distance, and the achievable surface's
-   band on slopes (up to 0.035 mm normal).
-6. Decisions left by M2c and M2d:
+5. Decisions left by M2c and M2d:
    - whether `job.new` creates the job's first setup, which needs assumed values or an optional
      stock in the format; the UI asks for the stock and origin as the first step and names the
      setup `top`;
@@ -94,8 +90,8 @@ Agent time is not what limits progress; these items are (D39). In order:
      is an item's one name), are removed (a format change);
    - the T number a library tool gets in a job where its own is taken: the next after the job's
      highest (as built) or the lowest free one.
-7. M4: the logs of two machines' measured run times for the cycle-time criterion (M4.13).
-8. M5:
+6. M4: the logs of two machines' measured run times for the cycle-time criterion (M4.13).
+7. M5:
     - whether the oracle gains the `drill` cutter kind's sweep (docs/roadmap.md, "Open");
     - how GRBL 1.1 is signed off without hardware (docs/roadmap.md, "Open"); FluidNC, v1.0's
       conditional controller (D88), is accepted on your ESP32 without a machine (M5.25, M5.26);
@@ -103,7 +99,7 @@ Agent time is not what limits progress; these items are (D39). In order:
       products, as the Makera Z1 and Z1 Pro (D100);
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and
       where the docs site is hosted (M5.33).
-9. Open pull requests waiting for review or merge.
+8. Open pull requests waiting for review or merge.
 
 ## Code structure
 

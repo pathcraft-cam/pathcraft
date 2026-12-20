@@ -24,7 +24,7 @@ intended leftover (§2 step 4); for that alone it may call `geom`'s offsetting (
 offsetting bug could at worst excuse leftover inside a tab-sized band, or change which parts the tab
 hold check judges (§2 step 4b, a `warn` finding), never a `block` finding.
 
-**Nested sheets (issue #305) (proposed, open: D138).** On a setup with nesting instances
+**Nested sheets (issue #305).** On a setup with nesting instances
 the derived part keeps every instance of every part standing against the other parts'
 operations (`reference::setup_standing`, `derive::derived_part_standing`): each cut records the
 part its operation works on, and a face inside another part's outline is not lowered by it, so a
@@ -752,7 +752,7 @@ pub trait HeightField: StockModel {
      the grid would read as a full-depth gouge wherever a cell centre fell into it. The report
      gives location, depth, and the line of the move that caused it (the move that produced the
      cell's final height, step 3).
-   * **Engraving region** (`oracle::fine`, M5.2) (proposed, open: D138). Where a cone
+   * **Engraving region** (`oracle::fine`, M5.2). Where a cone
      cutter cuts, the same gouge rule runs again on `cell_vbit_engraver_mm` (0.01 mm) cells. The
      region is the tiles (squares of 256 × 256 fine cells on one global lattice, 2.56 mm at
      0.01 mm) whose centre lies within the cutter's radius plus half a tile's diagonal of one of
@@ -777,7 +777,7 @@ pub trait HeightField: StockModel {
      for a layer parallel to a plane and follows the scallop height of the literature (Choi
      and Jerard). Coverage and `scallop_mm` use the same measure; gouges and every safety check
      keep the heights along Z. The excess a finding reports (its value, `max_leftover_mm`)
-     stays the height along Z above its target (proposed, open: D138). On a slope the
+     stays the height along Z above its target. On a slope the
      achievable surface, widened by `h` per cell (above), stands `h·tan θ` above a plane target,
      so it excuses up to `h·sin θ` normal to the surface beyond the limit (0.031 mm at 60°, at
      most `h` = 0.035 mm) (test `a_layer_just_past_the_limit_normal_to_the_surface_is_still_leftover`).
@@ -900,7 +900,7 @@ pub trait HeightField: StockModel {
    sequence (§1). A new check gets its severity when it is added; moving a finding to a weaker
    severity is an owner decision.
 
-## 2b. Laser programs (M5.11) (proposed, open: D138)
+## 2b. Laser programs (M5.11)
 
 A laser program is verified by its own entry point, `verify_laser(files, input, laser)`, so
 `VerifyInput` keeps its form. `LaserInput` holds the laser head's data (`pathcraft_tool::Laser`,
@@ -1307,7 +1307,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 |---|---|---|
 | Heightmap cell size | **0.05 mm** (corpus and default verify) | Below desktop-mill repeatability (~0.02–0.05 mm), so the simulation is not the weakest link. Memory: 100×100 mm stock → 4 M cells × 4 B = 16 MB; 300×300 mm → 36 M cells = 144 MB. |
 | Cell-count cap | 64 M cells; above this, cell becomes 0.1 then 0.2 mm, *and the report says so* | Keeps verify usable for full-bed jobs. The coarsening is deterministic. |
-| Cell size for V-bit / engraver moves | **0.01 mm**, on tiles covering only the engraving region (§2 step 4; tile size, piece log and bounds from M5.2) (proposed, open: D138) | Brings the V-bit blind depth to ≈ 0.012 mm at β = 30°, close to `tol.gouge`. |
+| Cell size for V-bit / engraver moves | **0.01 mm**, on tiles covering only the engraving region (§2 step 4; tile size, piece log and bounds from M5.2) | Brings the V-bit blind depth to ≈ 0.012 mm at β = 30°, close to `tol.gouge`. |
 | Sweep accuracy | exact per cell (golden section to 1e-7 mm) | No sampling error term. |
 | Arc chordal error in sim | ≤ cell / 20 (0.0025 mm) from arc to chord, along every axis; the exact part, fixture and shank checks grow and lower the cutter by it; the holder pieces, whose sections have a finite top, are grown by it on every side instead (`Frustum::grown`) | The chord lies inside the arc, so growing the cutter keeps those checks on the safe side. Lowering a holder section would drop its top and narrow a flank that narrows upward. |
 | `tol.gouge` | **0.01 mm** | Gouges are the worst failure. At the corpus cell size this is the strictest value that still clears f32 noise and post rounding (0.001 mm). It holds everywhere, walls included, because the exact part check (§2, step 3b) does not depend on the grid. |
@@ -1324,8 +1324,8 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Envelope | exact (0 mm margin), tool tip position | The check covers the tip's axis values only. The holder is checked against the stock and the fixtures (`holder_contact`, §2 step 3), not against the axis travel. |
 | Post arc rounding | radius mismatch ≤ **0.001 mm** after rounding; IJK only, never R-format; ≤ 180° per block. A rule for the post, not checked by the oracle: its reader accepts the profile's arc tolerance (0.002 mm) and R-format arcs ([gcode.md](gcode.md) §5) | Beats the strictest *documented* controller limit (NIST RS274NGC / Mach3: 0.002 mm). GRBL's limit is not documented. See [gcode.md](gcode.md) §1. |
 | Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
-| Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes) (proposed, open: D138; the `e` term) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
-| Laser track (`laser_track_mm`) | **0.05 mm** (M5.11) (proposed, open: D138): how far the centre of a burning move may stray from the drawing (§2b) | About a quarter of a diode laser's spot (0.1–0.3 mm) and within desktop-machine repeatability; the sampling adds at most 0.0025 mm. |
+| Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
+| Laser track (`laser_track_mm`) | **0.05 mm** (M5.11): how far the centre of a burning move may stray from the drawing (§2b) | About a quarter of a diode laser's spot (0.1–0.3 mm) and within desktop-machine repeatability; the sampling adds at most 0.0025 mm. |
 | Tri-dexel cell and ray cap (`tridexel_rays_max`) | the heightmap's cell (**0.05 mm**), at most **16 M rays** in all three directions; above it the cell becomes 0.1 then 0.2 mm (D91) | The Z rays then sit on the heightmap's cell centres, so the two models can agree exactly. 12 B a ray plus the pool of further intervals: a 100 × 100 × 50 mm stock is 8.7 M rays (≈ 104 MB) at 0.05 mm; 300 × 300 × 50 mm needs 0.1 mm (12.4 M rays, ≈ 149 MB). |
 | Intervals per dexel (`dexel_intervals_max`) | **256** (D91) | Far above what a 3-axis program leaves on one ray; past it the run is `unsupported`, never truncated. |
 | Tri-dexel against the heightmap | on every M0–M3 corpus program: the same observations on every feed move and rapid, the same final heights (bit for bit), the three directions agreeing at every lattice point except within **1e-4 mm** of a ray's end, and each direction's removed volume within **2 %** of the heightmap's (D91) | Both models are exact at their sample points, so any difference beyond f32 ends and the 1e-7 mm searches is a defect. The X and Y volumes sample the same solid on other rays, so they differ from the Z volume by their own boundary cells. |

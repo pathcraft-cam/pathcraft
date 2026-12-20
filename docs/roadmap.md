@@ -637,8 +637,7 @@ Exit criteria:
 
 ## M5 — v1.0 release (≈ 363 h)
 
-Blocked by: — (D138, the owner's word on oracle rules already built, which no package waits on;
-packages: M5.26's FluidNC column for the owner's acceptance run on the ESP32
+Blocked by: — (packages: M5.26's FluidNC column for the owner's acceptance run on the ESP32
 (D88); M5.29's macOS package for the owner's licence review of the
 objc2 crates and `dispatch`; the Smoothieware and Makera columns of M5.21 and M5.26 for M1.18
 and M1.20)
