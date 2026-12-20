@@ -1789,6 +1789,11 @@ const ENTRIES_CONE: &[Entry] = &[Entry {
         // The finished shape: the block 12 mm high, its top edges bevelled 2 mm at 45°.
         Source::Stl(|| chamfered_block(60.0, 40.0, 12.0, 2.0, 2.0)),
     ]),
+}, Entry {
+    // The same finished block, its bevel faces picked (M2j.6): the chamfer reads its edge,
+    // width and side from them.
+    name: "42-chamfer-picked-slopes",
+    part: Source::Stl(|| chamfered_block(60.0, 40.0, 12.0, 2.0, 2.0)),
 }];
 
 /// A block `w` × `d` × `h` from the origin whose four top edges are bevelled `width` wide and

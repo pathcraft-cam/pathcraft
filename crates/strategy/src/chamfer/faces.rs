@@ -21,8 +21,9 @@
 //! the faces give: a `side` other than the band's, a `width` more than [`WIDTH_TOL`] from the
 //! band's, a tool whose half angle is more than [`ANGLE_TOL_DEG`] from a face's.
 //!
-//! **Refusals.** A chamfer takes slopes: a picked floor, wall or curved face is `invalid_value`
-//! at its entry, one turned away from the tool `unsupported_axis_mode` (`Picked::refuse`). A
+//! **Refusals.** A chamfer takes slopes, planar strips and cones alike (each face at one angle
+//! to the axis, `picked`'s kinds): a picked floor, wall or curved face (one whose angle varies)
+//! is `invalid_value` at its entry, one turned away from the tool `unsupported_axis_mode` (`Picked::refuse`). A
 //! band whose faces are not of one width (more than [`WIDTH_TOL`] apart: two chamfers of
 //! different sizes joined) is an error at its widest face, naming the narrowest. A band whose top
 //! does not lie at the stock top is `unsupported`: an edge below it, after a facing, needs the
@@ -45,10 +46,11 @@ use pathcraft_job::Chamfer;
 use pathcraft_job::ChamferSide;
 
 /// A band's width (mm) the operation's `width` may differ from without a warning, and that the
-/// widths of one band's faces may spread over (proposed; the lead's or owner's value).
+/// widths of one band's faces may spread over (decided by the owner, 2026-12-20).
 pub const WIDTH_TOL: f64 = 0.01;
 /// How far (degrees) the tool's half angle may lie from a face's without a warning: the facets
-/// of one slope already spread this far (`picked::SLOPE_TOL_DEG`).
+/// of one slope already spread this far (`picked::SLOPE_TOL_DEG`; decided by the owner,
+/// 2026-12-20).
 pub const ANGLE_TOL_DEG: f64 = picked::SLOPE_TOL_DEG;
 /// A band's top lies at the stock top when it is this close to it (mm): one height, as for a
 /// floor (`picked::FLAT_TOL`).
@@ -74,7 +76,9 @@ pub(super) fn edges(
     if let Some((i, _)) = picked.refused(|k| matches!(k, FaceKind::Slope { .. })) {
         return Err(picked.refuse(
             i,
-            "a chamfer bevels along slopes (the faces of a chamfer); pick its band of slopes",
+            "a chamfer bevels along slopes, each at one angle to the tool axis (a planar or \
+             conical chamfer face; a curved face's angle varies); pick the band of a chamfer's \
+             slopes",
         ));
     }
     let bands = picked.bands()?;

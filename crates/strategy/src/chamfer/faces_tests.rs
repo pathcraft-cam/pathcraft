@@ -7,6 +7,7 @@ use crate::dense;
 use crate::plan;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Vec3;
+use pathcraft_geom::m;
 use pathcraft_job::Heights;
 use pathcraft_job::OpKind;
 use pathcraft_job::ToolAxis;
@@ -17,35 +18,61 @@ use std::sync::Arc;
 /// A rectangle `[x0, y0, x1, y1]` at height `z`; one of no size is a point (a cap).
 type Ring = ([f64; 4], f64);
 
-/// A closed solid through the rings in order, with each triangle's face: the four sides of
-/// segment `s` (between rings `s` and `s + 1`) are faces `4s .. 4s + 3` (low y, high x, high
-/// y, low x), a segment to a point one face `4s`.
+/// A closed solid with each triangle's face.
 struct Solid {
     mesh: Mesh,
     face_of: Vec<u32>,
 }
 
+/// A closed solid through the rectangles in order: the four sides of segment `s` (between rings
+/// `s` and `s + 1`) are faces `4s .. 4s + 3` (low y, high x, high y, low x), a segment to a
+/// point one face `4s`.
 fn solid(rings: &[Ring]) -> Solid {
-    let corners = |([x0, y0, x1, y1], z): Ring| {
-        [
-            Vec3::new(x0, y0, z),
-            Vec3::new(x1, y0, z),
-            Vec3::new(x1, y1, z),
-            Vec3::new(x0, y1, z),
-        ]
-    };
-    let point = |r: &Ring| r.0[0] == r.0[2] && r.0[1] == r.0[3];
+    let loops: Vec<Vec<Vec3>> = rings
+        .iter()
+        .map(|&([x0, y0, x1, y1], z)| {
+            if x0 == x1 && y0 == y1 {
+                vec![Vec3::new(x0, y0, z)]
+            } else {
+                vec![
+                    Vec3::new(x0, y0, z),
+                    Vec3::new(x1, y0, z),
+                    Vec3::new(x1, y1, z),
+                    Vec3::new(x0, y1, z),
+                ]
+            }
+        })
+        .collect();
+    stack(&loops, false, |k| k, 4)
+}
+
+/// A closed solid through the loops in order (and from the last back to the first when
+/// `closed`), each loop of one point (a cap's centre) or of the same count of points: edge `k`
+/// of segment `s` (from point `k` to `k + 1`) belongs to face `groups · s + group(k)`, a
+/// segment to a point to face `groups · s`.
+fn stack(
+    loops: &[Vec<Vec3>],
+    closed: bool,
+    group: impl Fn(usize) -> usize,
+    groups: usize,
+) -> Solid {
+    let n = loops.iter().map(Vec::len).max().unwrap();
+    let mut pairs: Vec<(&Vec<Vec3>, &Vec<Vec3>)> =
+        loops.windows(2).map(|w| (&w[0], &w[1])).collect();
+    if closed {
+        pairs.push((loops.last().unwrap(), &loops[0]));
+    }
     let mut tris: Vec<[Vec3; 3]> = Vec::new();
     let mut face_of = Vec::new();
-    for (s, w) in rings.windows(2).enumerate() {
-        let (a, b) = (corners(w[0]), corners(w[1]));
-        for k in 0..4 {
-            let id = if point(&w[0]) || point(&w[1]) {
-                4 * s
+    for (s, (a, b)) in pairs.into_iter().enumerate() {
+        for k in 0..n {
+            let id = if a.len() == 1 || b.len() == 1 {
+                groups * s
             } else {
-                4 * s + k
+                groups * s + group(k)
             } as u32;
-            let (a0, a1, b0, b1) = (a[k], a[(k + 1) % 4], b[k], b[(k + 1) % 4]);
+            let at = |l: &Vec<Vec3>, i: usize| l[i % n % l.len()];
+            let (a0, a1, b0, b1) = (at(a, k), at(a, k + 1), at(b, k), at(b, k + 1));
             if a0 != a1 {
                 tris.push([a0, a1, b1]);
                 face_of.push(id);
@@ -81,6 +108,83 @@ fn solid(rings: &[Ring]) -> Solid {
         mesh: Mesh::new(vertices, triangles).unwrap(),
         face_of,
     }
+}
+
+/// Points of the circle of radius `r` round the axis at height `z`, `n` of them.
+fn circle(r: f64, z: f64, n: usize) -> Vec<Vec3> {
+    (0..n)
+        .map(|k| {
+            let t = 2.0 * m::PI * k as f64 / n as f64;
+            Vec3::new(r * m::cos(t), r * m::sin(t), z)
+        })
+        .collect()
+}
+
+/// How many edges the fillet of an L plate's loop has.
+const L_ARC: usize = 12;
+
+fn l_loop(r: f64, d: f64, z: f64) -> Vec<Vec3> {
+    let mut pts = vec![
+        Vec3::new(d, d, z),
+        Vec3::new(40.0 - d, d, z),
+        Vec3::new(40.0 - d, 20.0 - d, z),
+    ];
+    let (c, rr) = (20.0 + r, r + d);
+    for k in 0..=L_ARC {
+        let t = -0.5 * m::PI - 0.5 * m::PI * k as f64 / L_ARC as f64;
+        pts.push(Vec3::new(c + rr * m::cos(t), c + rr * m::sin(t), z));
+    }
+    pts.push(Vec3::new(20.0 - d, 40.0 - d, z));
+    pts.push(Vec3::new(d, 40.0 - d, z));
+    pts
+}
+
+/// The face group of edge `k` of an L loop: each straight side its own (0–2, 4–6), the
+/// fillet's edges one (3: a cylinder, a cone).
+fn l_group(k: usize) -> usize {
+    if k < 3 {
+        k
+    } else if k < 3 + L_ARC {
+        3
+    } else {
+        k - L_ARC + 1
+    }
+}
+
+/// An L plate 10 high with a 2 mm × 45° chamfer round its top, its inside corner filleted R5: the
+/// chamfer's faces are 14–20, six planar strips and the cone round the fillet (17).
+fn l_plate() -> Solid {
+    let centre = |z: f64| vec![Vec3::new(10.0, 10.0, z)];
+    stack(
+        &[
+            centre(0.0),
+            l_loop(5.0, 0.0, 0.0),
+            l_loop(5.0, 0.0, 8.0),
+            l_loop(5.0, 2.0, 10.0),
+            centre(10.0),
+        ],
+        false,
+        l_group,
+        7,
+    )
+}
+
+/// A round plate R20 × 10 with a hole R5 through it, countersunk 1 mm × 45° at the top: faces 0
+/// the bottom, 1 the outside, 2 the top, 3 the countersink (a cone), 4 the hole's wall.
+fn countersunk() -> Solid {
+    let n = 48;
+    stack(
+        &[
+            circle(5.0, 0.0, n),
+            circle(20.0, 0.0, n),
+            circle(20.0, 10.0, n),
+            circle(6.0, 10.0, n),
+            circle(5.0, 9.0, n),
+        ],
+        true,
+        |_| 0,
+        1,
+    )
 }
 
 fn square(a: f64, z: f64) -> Ring {
@@ -388,4 +492,82 @@ fn picked_faces_without_the_mesh_are_an_error() {
     let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
     assert_eq!(e.code, code::INVALID_VALUE, "{e}");
     assert!(e.message.contains("mesh"), "{e}");
+}
+
+/// A cone is a slope of one angle: an outline's band of planar strips and the cone round a
+/// filleted inside corner is one edge, bevelled round the fillet at the cone's distance.
+#[test]
+fn a_band_of_strips_and_a_cone_round_a_fillet_is_one_edge() {
+    let s = l_plate();
+    let mut c = ctx(&s, &[14, 15, 16, 17, 18, 19, 20]);
+    c.stock.min = Vec3::new(0.0, 0.0, 0.0);
+    c.stock.max = Vec3::new(40.0, 40.0, 10.0);
+    let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!(p.toolpath.chains.len(), 1);
+    let chain = &p.toolpath.chains[0];
+    let (_, cut) = chain.points.split_last().unwrap();
+    assert!(cut.iter().all(|q| near(q.z, 7.5 + WALL_MARGIN)), "{cut:?}");
+    // Round the fillet the centre runs 1.5 mm off it, on the radius 5 − 1.5 (within the
+    // facets' chord).
+    let fillet = Vec2::new(25.0, 25.0);
+    let round: Vec<f64> = dense(chain)
+        .iter()
+        .map(|q| (q.xy() - fillet).length())
+        .filter(|&d| d < 4.0)
+        .collect();
+    assert!(!round.is_empty());
+    for d in round {
+        assert!((d - (3.5 - WALL_MARGIN)).abs() < 0.05, "{d}");
+    }
+}
+
+/// A hole's countersink is a cone: an inside band, bevelled from inside the hole.
+#[test]
+fn a_countersink_cone_is_bevelled_inside_its_hole() {
+    let s = countersunk();
+    let p = plan(&chamfer(1.0, ChamferSide::Inside), &ctx(&s, &[3])).unwrap();
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!(p.toolpath.chains.len(), 1);
+    let chain = &p.toolpath.chains[0];
+    let (_, cut) = chain.points.split_last().unwrap();
+    assert!(cut.iter().all(|q| near(q.z, 8.5 + WALL_MARGIN)), "{cut:?}");
+    for q in dense(chain) {
+        // 1.5 mm inside the hole's R5 edge (its facets lie within 0.06 mm inside the circle).
+        let r = q.xy().length();
+        assert!(r < 3.5 && r > 3.4, "{q:?}: {r}");
+    }
+}
+
+/// A face whose angle to the axis varies is curved, not a chamfer's: refused, naming it.
+#[test]
+fn a_face_of_varying_angle_is_refused_naming_it() {
+    // The fillet's top edge pushed out by a seventh: the cone is steeper there, and the strips
+    // beside it, warped to meet it, turn from one angle to another along them.
+    let centre = |z: f64| vec![Vec3::new(10.0, 10.0, z)];
+    let mut top = l_loop(5.0, 2.0, 10.0);
+    for q in &mut top[3..4 + L_ARC] {
+        let (dx, dy) = (q.x - 25.0, q.y - 25.0);
+        *q = Vec3::new(25.0 + dx * 8.0 / 7.0, 25.0 + dy * 8.0 / 7.0, q.z);
+    }
+    let s = stack(
+        &[
+            centre(0.0),
+            l_loop(5.0, 0.0, 0.0),
+            l_loop(5.0, 0.0, 8.0),
+            top,
+            centre(10.0),
+        ],
+        false,
+        l_group,
+        7,
+    );
+    let mut c = ctx(&s, &[14, 15, 16, 17, 18, 19, 20]);
+    c.stock.min = Vec3::new(0.0, 0.0, 0.0);
+    c.stock.max = Vec3::new(40.0, 40.0, 10.0);
+    let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select/faces/2");
+    assert!(e.message.contains("face 16 is curved"), "{e}");
+    assert!(e.message.contains("one angle"), "{e}");
 }
