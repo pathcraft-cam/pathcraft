@@ -58,6 +58,7 @@ use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_job::OpKind;
+use pathcraft_job::Selection;
 use pathcraft_job::ToolAxis;
 use std::fmt;
 
@@ -435,8 +436,36 @@ pub trait Strategy {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError>;
 }
 
+/// Whether the strategy of `kind` cuts by a `faces` selection (architecture §3 "Face
+/// selections"): the waterline. The job takes faces for more kinds
+/// (`pathcraft_job::OpKind::reads_faces`: profile, pocket and chamfer, M2j); their strategies
+/// refuse a face selection with `unsupported` at `geometry/select`, naming the kind, until they
+/// read it.
+pub fn cuts_faces(kind: &OpKind) -> bool {
+    matches!(kind, OpKind::Waterline(_))
+}
+
+/// The error for a face selection `select` that the strategy of `kind` does not cut
+/// ([`cuts_faces`]): `unsupported` at the operation's `geometry/select`, naming the kind; `None`
+/// for any other selection or kind. A caller checks it before it prepares the part's solid, so
+/// that this refusal comes first.
+pub fn faces_refused(kind: &OpKind, select: &Selection, op_pointer: &str) -> Option<StrategyError> {
+    (matches!(select, Selection::Faces(_)) && !cuts_faces(kind)).then(|| {
+        StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{op_pointer}/geometry/select"),
+            format!(
+                "{} does not cut picked faces of a 3D part; select its whole part or a \
+                 drawing's curves",
+                kind.name()
+            ),
+        )
+    })
+}
+
 /// Plans one operation. A cutter its kind does not take is `unsupported` at the operation's
-/// `tool` before any strategy sees it (`pathcraft_job::cutter_problem`).
+/// `tool` before any strategy sees it (`pathcraft_job::cutter_problem`), and a face selection
+/// [`cuts_faces`] does not cover is `unsupported` at `geometry/select`.
 pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
     // A laser kind is planned by `laser::plan` with a laser's context; a cutter's context
     // never stands in for it.
@@ -461,6 +490,9 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
             format!("{}/tool", ctx.op_pointer),
             message,
         ));
+    }
+    if let Some(e) = faces_refused(kind, &ctx.select, &ctx.op_pointer) {
+        return Err(e);
     }
     match kind {
         OpKind::Facing(f) => f.plan(ctx),
