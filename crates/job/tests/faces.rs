@@ -1,8 +1,9 @@
 //! Face selections of a 3D part (`geometry.select` `faces`, M2h.11; architecture §3 "Face
 //! selections"): a face is its index in the part's file, and `geometry.faces_sha256` names that
 //! file. The job takes the selection only for an operation that reads faces
-//! (`OpKind::reads_faces`: the waterline); every other kind refuses it as `unsupported`, naming
-//! itself. A selection that counts in another file than the part's is `selection_stale`, never
+//! (`OpKind::reads_faces`: the waterline, and profile, pocket and chamfer on a 3D part, M2j);
+//! every other kind refuses it as `unsupported`, naming itself. A selection that counts in
+//! another file than the part's is `selection_stale`, never
 //! counted in the new file.
 
 use pathcraft_job::*;
@@ -211,19 +212,143 @@ fn every_other_operation_refuses_faces() {
     }
 }
 
-/// The kinds that read faces are the waterline alone; a kind added to the format is decided
-/// here.
+/// The kinds that read faces are the waterline and the 2.5D operations that take their
+/// contours from picked faces (M2j): profile, pocket and chamfer. A kind added to the format is
+/// decided here.
 #[test]
-fn only_the_waterline_reads_faces() {
-    let j = Job::from_json(&waterline(json!({})).to_string(), &machines()).unwrap();
-    assert!(j.setups[0].operations[0].kind.reads_faces());
-    for kind in [
-        json!({ "zlevel": {} }),
-        json!({ "dropcutter": { "stepover": 1 } }),
+fn the_kinds_that_read_faces() {
+    for (kind, reads) in [
+        (json!({ "waterline": {} }), true),
+        (json!({ "profile": {} }), true),
+        (json!({ "pocket": {} }), true),
+        (json!({ "chamfer": { "width": 1 } }), true),
+        (json!({ "zlevel": {} }), false),
+        (json!({ "dropcutter": { "stepover": 1 } }), false),
+        (json!({ "facing": {} }), false),
+        (json!({ "drill": {} }), false),
+        (json!({ "adaptive": {} }), false),
     ] {
-        let j = Job::from_json(&job(kind, json!({})).to_string(), &machines()).unwrap();
-        assert!(!j.setups[0].operations[0].kind.reads_faces());
+        let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
+        assert_eq!(k.reads_faces(), reads, "{kind}");
     }
+}
+
+/// A STEP part machined by a 2.5D operation of `kind` with `geometry` and `heights`, with an
+/// end mill and a chamfer mill.
+fn planar_job(kind: Value, tool: &str, geometry: Value, heights: Value) -> Value {
+    let mut v = job(kind, geometry);
+    v["tools"] = json!([
+        { "id": "flat", "tool": {
+            "number": 1, "name": "flat", "cutter": { "kind": "flat", "d": 6 },
+            "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+            "flutes": 2, "center_cutting": true } },
+        { "id": "chamfer", "tool": {
+            "number": 2, "name": "chamfer",
+            "cutter": { "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 },
+            "flute_length": 10, "shank_d": 12, "stickout": 30, "gauge_length": 70,
+            "flutes": 2, "center_cutting": false } }
+    ]);
+    v["setups"][0]["operations"][0]["tool"] = json!(tool);
+    v["setups"][0]["operations"][0]["heights"] = heights;
+    v
+}
+
+fn picked() -> Value {
+    json!({ "select": { "faces": [3, 1] }, "faces_sha256": sha('a') })
+}
+
+/// Profile, pocket and chamfer take picked faces of a 3D part (M2j.1): no drawing, and no
+/// `heights.bottom`, since the faces give the depth. The job writes the selection back as it
+/// read it.
+#[test]
+fn profile_pocket_and_chamfer_take_faces_of_a_3d_part() {
+    for (kind, tool) in [
+        (json!({ "profile": { "side": "outside" } }), "flat"),
+        (json!({ "pocket": {} }), "flat"),
+        (json!({ "chamfer": { "width": 1 } }), "chamfer"),
+    ] {
+        let v = planar_job(kind.clone(), tool, picked(), json!({}));
+        assert_eq!(errors(&v), vec![], "{kind}");
+        let j = Job::from_json(&v.to_string(), &machines()).unwrap();
+        assert_eq!(
+            j.setups[0].operations[0].geometry.select,
+            Selection::Faces(vec![3, 1])
+        );
+        assert_eq!(Job::from_json(&j.to_json(), &machines()).unwrap(), j);
+        // A bottom of its own is still taken (what it means beside the faces is the
+        // strategy's).
+        let v = planar_job(kind.clone(), tool, picked(), json!({ "bottom": -5 }));
+        assert_eq!(errors(&v), vec![], "{kind}");
+    }
+}
+
+/// The face checks apply to them as to the waterline: the check value, stale files, duplicates.
+#[test]
+fn their_faces_are_checked_as_the_waterlines() {
+    let pocket = |geometry: Value| planar_job(json!({ "pocket": {} }), "flat", geometry, json!({}));
+    assert_eq!(
+        errors(&pocket(json!({ "select": { "faces": [0] } }))),
+        one("invalid_value", "/faces_sha256")
+    );
+    assert_eq!(
+        errors(&pocket(
+            json!({ "select": { "faces": [0] }, "faces_sha256": sha('b') })
+        )),
+        one("selection_stale", "/select/faces")
+    );
+    assert_eq!(
+        errors(&pocket(
+            json!({ "select": { "faces": [2, 2] }, "faces_sha256": sha('a') })
+        )),
+        one("invalid_value", "/select/faces")
+    );
+}
+
+/// On a 3D part they read faces only: the whole part, curves and regions stay refused at the
+/// part, the message naming the operation and the way to faces. A drawing's operation still
+/// needs its bottom.
+#[test]
+fn without_faces_a_3d_part_is_still_refused() {
+    for (kind, tool, name) in [
+        (json!({ "profile": {} }), "flat", "profile"),
+        (json!({ "pocket": {} }), "flat", "pocket"),
+        (json!({ "chamfer": { "width": 1 } }), "chamfer", "chamfer"),
+    ] {
+        for geometry in [json!({}), json!({ "select": { "regions": [0] } })] {
+            let v = planar_job(kind.clone(), tool, geometry, json!({ "bottom": -5 }));
+            let e = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+            assert_eq!(e.len(), 1, "{e:?}");
+            assert_eq!(e[0].code, "unsupported");
+            assert_eq!(e[0].location.to_string(), format!("{GEO}/part"));
+            assert!(
+                e[0].message.contains(name) && e[0].message.contains("`faces`"),
+                "{}",
+                e[0].message
+            );
+        }
+    }
+    // Drilling reads no faces: its message does not offer them.
+    let v = planar_job(
+        json!({ "drill": {} }),
+        "flat",
+        picked(),
+        json!({ "bottom": -5 }),
+    );
+    let e = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+    assert!(
+        e.iter().any(|e| e.code == "unsupported"
+            && e.location.to_string() == format!("{GEO}/part")
+            && !e.message.contains("`faces`")),
+        "{e:?}"
+    );
+}
+
+/// Faces of a drawing are refused as before: a drawing has curves and regions.
+#[test]
+fn faces_of_a_drawing_are_refused() {
+    let mut v = planar_job(json!({ "pocket": {} }), "flat", picked(), json!({}));
+    v["parts"][0]["source"] = json!({ "path": "plate.dxf", "sha256": sha('a'), "format": "dxf" });
+    assert_eq!(errors(&v), one("unsupported", "/select"));
 }
 
 /// A selection by index over several instances of the part stays refused (nesting): which
