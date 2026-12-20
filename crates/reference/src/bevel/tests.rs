@@ -280,8 +280,8 @@ fn circle_part(hole: bool) -> (Mesh, Vec<usize>, Vec<Edge>, Vec<Vec2>) {
 }
 
 /// What the scope leaves out is `unsupported` or an error at the entry, never a guess: an index
-/// past the part's edges (an edge picked twice the job's validation refuses), an open chain (naming its ends), a chain
-/// through vertical edges, a bevel deeper than the wall, and a mesh part.
+/// past the part's edges (an edge picked twice the job's validation refuses), an open chain
+/// (naming its ends), a chain through vertical edges, and a bevel deeper than the wall.
 #[test]
 fn what_the_scope_leaves_out_is_refused() {
     let (mesh, runs, edges) = block();
