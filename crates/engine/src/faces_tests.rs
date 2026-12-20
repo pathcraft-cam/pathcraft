@@ -613,3 +613,48 @@ fn profile_pocket_and_chamfer_take_faces_and_refuse_them_when_planning() {
         assert_eq!(e.location, at("/select/faces/0"), "{name}: {e}");
     }
 }
+
+/// M2j.14 (D137): a chamfer takes edges of a STEP part in the job. The engine checks every index
+/// against the part's B-rep edges (the box has 12) before planning: an index past them is
+/// `invalid_job` at the index. Valid edges reach the strategy, which refuses them, naming the
+/// operation, until it bevels them (M2j.16): nothing is planned from the whole part instead.
+#[cfg(feature = "step")]
+#[test]
+fn a_chamfer_takes_edges_checked_against_the_part() {
+    let step = step_box();
+    let hash = sha256::hex(&step);
+    let r = Registry::new();
+    let mut job = waterline_job(
+        "box.step",
+        "step",
+        &step,
+        json!({ "select": { "edges": [0, 11] }, "faces_sha256": hash }),
+    );
+    job["setups"][0]["operations"][0]["kind"] = json!({ "chamfer": { "width": 1 } });
+    job["setups"][0]["operations"][0]["heights"] = json!({});
+    job["tools"][1]["tool"]["cutter"] =
+        json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 });
+    let mut ctx = ctx_with(&[("box.step", step.clone())]);
+    let v = r
+        .invoke(&mut ctx, "job.validate", json!({ "job": job }))
+        .unwrap();
+    assert_eq!(v["diagnostics"], json!([]), "{v}");
+    let e = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+        .unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+    assert_eq!(e.location, at("/select"), "{e}");
+    assert!(
+        e.message.contains("chamfer") && e.message.contains("edges"),
+        "{e}"
+    );
+    for (edges, bad) in [(json!([12]), 0), (json!([3, 4_000_000_000u32]), 1)] {
+        job["setups"][0]["operations"][0]["geometry"]["select"] = json!({ "edges": edges });
+        let e = r
+            .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+            .unwrap_err();
+        assert_eq!(e.code, code::INVALID_JOB, "{e}");
+        assert_eq!(e.location, at(&format!("/select/edges/{bad}")), "{e}");
+        assert!(e.message.contains("12 edges"), "{e}");
+    }
+}
