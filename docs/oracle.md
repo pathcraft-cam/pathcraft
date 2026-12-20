@@ -799,7 +799,11 @@ pub trait HeightField: StockModel {
      loops, which the reference reads from the part's triangles (`reference::walls`): the
      bottom boundary of each band of picked faces joined by shared edges, projected along the
      tool axis; a band with one boundary (an open chain) is an error naming its ends. Its side
-     is the operation's (D132), its bottom `heights.bottom` or else the walls' lowest point.
+     is the operation's (D132), its bottom `heights.bottom` or else the walls' lowest point. A
+     profile with `select: all` on a 3D part (M2j.18) runs on the part's silhouette along the
+     tool axis, which the reference builds itself (`reference::silhouette`): the union of the
+     part's projected triangles as labelled faces of their arrangement, through-holes kept; its
+     bottom is `heights.bottom` or else the part's lowest point.
    * **Target faces** (M2h.13, `Expectations::target_triangles`): when the job finishes only
      some faces of the part (a face-limited waterline, architecture §3 "Face selections"; a
      profile, pocket or chamfer on picked faces, D135), the

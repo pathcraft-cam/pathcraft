@@ -1626,7 +1626,8 @@ pub(crate) fn tab_regions(
 /// its face runs and whether it is a STEP part ([`picked_solids`]).
 type PickedSolid = (Mesh, Vec<usize>, bool);
 
-/// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, each in the
+/// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, or whose
+/// silhouette it follows (`select: all`, M2j.18), each in the
 /// workpiece frame with its face runs and whether it is a STEP part (M2j.3): read with its
 /// faces as `target_triangles` reads them, only with `ctx` and only for such a part.
 pub(crate) fn picked_solids(
@@ -1643,7 +1644,10 @@ pub(crate) fn picked_solids(
     for op in &s.operations {
         let picks = op.enabled
             && matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
-            && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_));
+            && matches!(
+                op.geometry.select,
+                pathcraft_job::Selection::Faces(_) | pathcraft_job::Selection::All
+            );
         let id = match (&op.geometry.part, loaded.job.parts.as_slice()) {
             (Some(id), _) => id.as_str(),
             (None, [only]) => only.id.as_str(),
