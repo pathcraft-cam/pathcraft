@@ -483,6 +483,11 @@ with islands where the part rises inside it, the depth their height, which is on
 operation (floors at several heights are `unsupported`); picked walls only widen the oracle's
 target, and a sloped face is refused.
 
+A profile's picked walls chain into closed loops by their shared edges, the side from their
+normals and the bottom from their lowest point (D134); a loop that does not close is an error
+naming its ends. `select: all` on a 3D part is the part's silhouette, the outline seen along the
+tool axis (`strategy::outline`'s, without growing).
+
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
 `unsupported` until the strategies read it) an operation that reads regions (profile `inside`
