@@ -272,7 +272,7 @@ fn the_crest_ends_at_the_drawn_diameter() {
     }
 }
 
-/// D116 (c): the deepest root the reference states, the values proposed to the owner: a nut's
+/// D116 (c): the deepest root the reference states, the values the owner decided: a nut's
 /// at `D + H/4`, where the flanks meet, a bolt's at `d₃ = D₁ − H/6` (M6×1: 6.2165 and 4.7731).
 #[test]
 fn the_root_may_lie_deeper_down_to_its_limit() {

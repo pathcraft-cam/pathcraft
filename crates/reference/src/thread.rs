@@ -20,8 +20,8 @@
 //!   nut's past `D` up to the fundamental triangle's tip, `D + H/4` ([`ROOT_PAST_D`]: ISO 965-1
 //!   sets no maximum for a nut's major diameter, and past the tip the flanks themselves would
 //!   be cut); a bolt's below `D₁` down to `d₃ = D₁ − H/6` ([`ROOT_BELOW_D1`]: the root of ISO
-//!   965-1's rounded design profile, `R = H/6`). These values are proposed to the owner in
-//!   M5.58 and are the owner's to decide. A cut past the limit is a gouge.
+//!   965-1's rounded design profile, `R = H/6`). The owner decided these values on 2026-12-20
+//!   (M5.58). A cut past the limit is a gouge.
 //! - **The axis** runs through the circle's centre along the operation's tool axis, which must
 //!   be +Z (`unsupported_axis_mode` otherwise, AGENTS.md rule 7).
 //! - **The Z range** runs from `z_lo`, half a pitch below the lowest tooth's centre plane with
@@ -68,11 +68,11 @@ const DIAMETER_SLACK: f64 = 1e-9;
 pub const SIZE_FIT: f64 = 0.01;
 
 /// How far a nut's root may lie past `D`, on the radius, as a fraction of `H`: `H/8`, where
-/// the flanks meet (D116 (c); proposed to the owner in M5.58, the owner decides).
+/// the flanks meet (D116 (c); decided by the owner on 2026-12-20).
 pub const ROOT_PAST_D: f64 = 1.0 / 8.0;
 
 /// How far a bolt's root may lie below `D₁`, on the radius, as a fraction of `H`: `H/12`, down
-/// to `d₃ = D₁ − H/6` (D116 (c); proposed to the owner in M5.58, the owner decides).
+/// to `d₃ = D₁ − H/6` (D116 (c); decided by the owner on 2026-12-20).
 pub const ROOT_BELOW_D1: f64 = 1.0 / 12.0;
 
 /// The deepest root's diameter of a thread (D116 (c)): `D + 2·ROOT_PAST_D·H` for a nut,
