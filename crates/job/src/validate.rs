@@ -1717,7 +1717,28 @@ impl Job {
                 _ => None,
             },
         };
-        if planar {
+        // A thread on a 3D part's faces (D139): the faces of a 3D part, in place of a
+        // drawing's circles; its heights default to the faces' extent (checked with the part).
+        let thread_faces = matches!(op.kind, OpKind::Thread(_))
+            && matches!(op.geometry.select, Selection::Faces(_));
+        if thread_faces {
+            if let Some(p) = part
+                && matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg)
+            {
+                e.push(
+                    code::UNSUPPORTED,
+                    ptr(&geo, "part"),
+                    format!(
+                        "part `{}` is a 2D drawing; a thread selects the faces of a 3D part \
+                         (STL, STEP or 3MF), or a drawing's circles by `curves` or `all`",
+                        p.id
+                    ),
+                );
+            }
+            if let Selection::Faces(faces) = &op.geometry.select {
+                check_faces(e, &geo, faces, op.geometry.faces_sha256.as_deref(), part);
+            }
+        } else if planar {
             // Profile, pocket, drill, adaptive, engrave, vcarve and chamfer read the curves of a
             // 2D drawing; profile, pocket and chamfer also the picked faces of a 3D part (M2j,
             // `OpKind::reads_faces`), which give them their contours and depth.

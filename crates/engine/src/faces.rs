@@ -22,6 +22,13 @@
 //! it lies. They do not hold for a part with several instances in a setup, whose triangles are
 //! every instance's one after another; `Job::validate` refuses an index selection there.
 //!
+//! **A thread's faces** (D139, architecture §3 "A thread's faces"). A `thread` on a 3D part
+//! takes a `faces` selection as its target: on a mesh an entry on a curved facet names the
+//! whole smooth surface it lies on (`pathcraft_mesh::planar`'s surfaces, [`Faces::named_for_thread`]),
+//! and the faces must be one cylinder about +Z, on the `side` the job says, the heights within
+//! their extent ([`thread_target`]; the cylinder from `pathcraft_mesh::cylinder::fit`). The
+//! pipeline checks it before anything is planned ([`check_thread_faces`]).
+//!
 //! **Identity.** A face is known by its index alone. What makes the index mean something is
 //! the file: the job records the file a selection counts in (`geometry.faces_sha256`), and
 //! `Job::validate` refuses a selection whose file is not the part's (`selection_stale`). The
@@ -33,10 +40,20 @@ use crate::CommandError;
 use crate::Ctx;
 use crate::code;
 use crate::load::Loaded;
+use pathcraft_geom::m;
+use pathcraft_job::OpKind;
 use pathcraft_job::Operation;
 use pathcraft_job::PartFormat;
 use pathcraft_job::Selection;
+use pathcraft_job::Thread;
+use pathcraft_job::ThreadSide;
 use pathcraft_mesh::Mesh;
+use pathcraft_mesh::cylinder::ANGLE_TOL;
+use pathcraft_mesh::cylinder::Cylinder;
+use pathcraft_mesh::cylinder::CylinderError;
+use pathcraft_mesh::cylinder::CylinderSide;
+use pathcraft_mesh::cylinder::RADIAL_TOL;
+use pathcraft_mesh::cylinder::fit;
 use std::ops::Range;
 
 /// The faces of a solid: a STEP part's as runs of its triangles in face order, or a mesh's
@@ -52,6 +69,11 @@ pub struct Faces {
     /// With `sets`: for each triangle, its face (an index into `sets`), `None` for a triangle of
     /// a curved surface.
     of_set: Vec<Option<usize>>,
+    /// A mesh's smooth surfaces (`pathcraft_mesh::planar`, D139): each its triangles, which a
+    /// thread's entry on a curved facet names. Empty for a STEP part's faces.
+    surfaces: Vec<Vec<usize>>,
+    /// With `surfaces`: for each triangle, its surface, `None` off every curved facet.
+    of_surface: Vec<Option<usize>>,
     /// A STEP part's B-rep edges (M2j.13), in the import's order
     /// (`pathcraft_import::step::StepReport::edges`); none for a mesh's faces.
     edges: Vec<PartEdge>,
@@ -122,8 +144,44 @@ impl Faces {
             ends: Vec::new(),
             sets,
             of_set,
-            edges: Vec::new(),
+            ..Faces::default()
         })
+    }
+
+    /// These faces with the smooth surfaces `surfaces` of their mesh (each its triangles), which
+    /// a thread's selection names by a triangle of a curved facet (D139). A triangle past the
+    /// mesh or in two surfaces is an error.
+    pub fn with_surfaces(mut self, surfaces: Vec<Vec<usize>>) -> Result<Faces, String> {
+        let triangles = self.of_set.len();
+        let mut of_surface = vec![None; triangles];
+        for (k, set) in surfaces.iter().enumerate() {
+            for &t in set {
+                match of_surface.get_mut(t) {
+                    Some(slot @ None) => *slot = Some(k),
+                    Some(Some(_)) => return Err(format!("triangle {t} is in two surfaces")),
+                    None => {
+                        return Err(format!(
+                            "triangle {t} of a surface is past the mesh's {triangles} triangles"
+                        ));
+                    }
+                }
+            }
+        }
+        self.surfaces = surfaces;
+        self.of_surface = of_surface;
+        Ok(self)
+    }
+
+    /// The triangles that a thread's selection entry `entry` names (D139), with a key that is
+    /// the same for two entries naming the same faces: a STEP part's face `entry`; for a mesh,
+    /// the smooth surface that triangle `entry` lies on, or else its planar face (which the
+    /// cylinder fit then refuses as planar). `None` when the part has no such face.
+    pub fn named_for_thread(&self, entry: usize) -> Option<(usize, Vec<usize>)> {
+        if let Some(s) = self.of_surface.get(entry).copied().flatten() {
+            let key = self.sets.len().checked_add(s)?;
+            return Some((key, self.surfaces.get(s)?.clone()));
+        }
+        self.named(entry)
     }
 
     /// The faces with the part's B-rep edges `edges`, checked against a mesh of `vertices`
@@ -158,7 +216,7 @@ impl Faces {
     /// Whether a selection names these faces by a triangle of each (a mesh's planar faces)
     /// rather than by their indices (a STEP part's faces).
     pub fn is_by_triangle(&self) -> bool {
-        !self.sets.is_empty()
+        !self.sets.is_empty() || !self.surfaces.is_empty()
     }
 
     /// A mesh's faces as sets of triangles, in the order of their first triangles
@@ -234,7 +292,7 @@ impl Faces {
 
 /// The faces of a mesh part (STL, 3MF): its planar faces (`pathcraft_mesh::planar`), without
 /// the facets of curved surfaces. Which face holds a triangle depends on the mesh alone.
-pub(crate) fn mesh_faces(mesh: &Mesh) -> Faces {
+pub fn mesh_faces(mesh: &Mesh) -> Faces {
     let planar = pathcraft_mesh::planar::planar_faces(mesh);
     let sets = planar
         .faces
@@ -242,8 +300,11 @@ pub(crate) fn mesh_faces(mesh: &Mesh) -> Faces {
         .filter(|f| !f.curved)
         .map(|f| f.triangles)
         .collect();
-    // The grouping gives every triangle one face at most, inside the mesh.
-    Faces::from_sets(sets, mesh.triangle_count()).unwrap_or_default()
+    let surfaces = planar.surfaces;
+    // The grouping gives every triangle one face and one surface at most, inside the mesh.
+    Faces::from_sets(sets, mesh.triangle_count())
+        .and_then(|f| f.with_surfaces(surfaces))
+        .unwrap_or_default()
 }
 
 /// Why a part of `format` offers no faces to select, for a message; `None` for a format whose
@@ -319,24 +380,15 @@ pub fn selected_face_of(faces: &Faces, selected: &[u32], triangles: usize) -> Ve
     of
 }
 
-/// Checks the `faces` selection of operation `op` (operation `j` of setup `setup`) against the
-/// faces of its part, read again here (from the session's kept import when it has one): every
-/// index names a face of the part. An index beyond the part's faces, and a selection on a part
-/// without faces, are errors at the index; nothing is clamped or dropped (rule 2). Gives the
-/// selected face of each of the part's triangles ([`selected_face_of`]); `None` for another
-/// selection.
-pub(crate) fn check_selection(
+/// The part whose faces operation `op` selects, read with its faces (from the session's kept
+/// import when it has one); `select` locates the selection for an error.
+fn selected_part<'a>(
     ctx: &Ctx,
-    loaded: &Loaded,
-    setup: usize,
-    j: usize,
+    loaded: &'a Loaded,
     op: &Operation,
-) -> Result<Option<Vec<Option<u32>>>, CommandError> {
-    let Selection::Faces(selected) = &op.geometry.select else {
-        return Ok(None);
-    };
+    select: &str,
+) -> Result<(&'a pathcraft_job::Part, crate::load::LoadedPart), CommandError> {
     let job = &loaded.job;
-    let select = format!("/setups/{setup}/operations/{j}/geometry/select/faces");
     let id = match &op.geometry.part {
         Some(id) => Some(id.as_str()),
         None => match job.parts.as_slice() {
@@ -354,9 +406,34 @@ pub(crate) fn check_selection(
             code::UNKNOWN_REFERENCE,
             format!("operation {} names no part whose faces it selects", op.id),
         )
-        .at(loaded.locate(&select)));
+        .at(loaded.locate(select)));
     };
     let read = crate::load::load_part_with_faces(ctx, loaded, index, part, true)?;
+    Ok((part, read))
+}
+
+/// Checks the `faces` selection of operation `op` (operation `j` of setup `setup`) against the
+/// faces of its part, read again here (from the session's kept import when it has one): every
+/// index names a face of the part. An index beyond the part's faces, and a selection on a part
+/// without faces, are errors at the index; nothing is clamped or dropped (rule 2). Gives the
+/// selected face of each of the part's triangles ([`selected_face_of`]); `None` for another
+/// selection.
+pub(crate) fn check_selection(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    setup: usize,
+    j: usize,
+    op: &Operation,
+) -> Result<Option<Vec<Option<u32>>>, CommandError> {
+    let Selection::Faces(selected) = &op.geometry.select else {
+        return Ok(None);
+    };
+    // A thread's faces are checked as its target (D139, [`check_thread_faces`]).
+    if matches!(op.kind, OpKind::Thread(_)) {
+        return Ok(None);
+    }
+    let select = format!("/setups/{setup}/operations/{j}/geometry/select/faces");
+    let (part, read) = selected_part(ctx, loaded, op, &select)?;
     let triangles = match &read.geom {
         crate::PartGeom::Solid(m) => m.triangle_count(),
         crate::PartGeom::Drawing { .. } => 0,
@@ -409,6 +486,264 @@ pub(crate) fn check_selection(
         CommandError::new(code::INVALID_JOB, message).at(loaded.locate(&format!("{select}/{i}")))
     })?;
     Ok(Some(selected_face_of(&read.faces, selected, triangles)))
+}
+
+/// A thread's target on a 3D part's faces (D139, architecture §3 "A thread's faces"), in the
+/// workpiece frame: the cylinder the selected faces lie on, and the heights the thread runs
+/// between (the job's, or the faces' extent along the axis where it gives none).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThreadOnFaces {
+    pub cylinder: Cylinder,
+    /// `heights.bottom`, or the faces' lowest point along the axis.
+    pub bottom: f64,
+    /// `heights.top`, or the faces' highest point along the axis.
+    pub top: f64,
+}
+
+/// Why a thread's faces are no target ([`thread_target`]): the code, the pointer under the
+/// operation's, and the message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreadFacesError {
+    pub code: &'static str,
+    /// Relative to the operation: `/geometry/select/faces/2`, `/kind/thread/side`, ...
+    pub at: String,
+    pub message: String,
+}
+
+/// The target of a thread `t` on the faces `selected` (the job's entries) of a part whose faces
+/// are `faces` and whose mesh in the workpiece frame is `mesh`, with the job's `heights` (in the
+/// workpiece frame). In order: every entry names a face or a mesh's smooth surface, no two the
+/// same; the faces are one cylinder (`pathcraft_mesh::cylinder::fit`, within the owner's
+/// tolerances); its axis is +Z within [`ANGLE_TOL`] (`unsupported_axis_mode` otherwise, rule
+/// 7); `side` agrees with the faces (a hole is `internal`, a boss `external`); the given heights
+/// lie within the faces' extent along the axis (by [`RADIAL_TOL`]), the bottom below the top.
+pub fn thread_target(
+    t: &Thread,
+    faces: &Faces,
+    mesh: &Mesh,
+    selected: &[u32],
+    heights: &pathcraft_job::Heights,
+) -> Result<ThreadOnFaces, ThreadFacesError> {
+    let by_triangle = faces.is_by_triangle();
+    let name = |entry: u32| {
+        if by_triangle {
+            format!("the face of triangle {entry}")
+        } else {
+            format!("face {entry}")
+        }
+    };
+    let names = selected
+        .iter()
+        .map(|&e| name(e))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let at_entry = |i: usize| format!("/geometry/select/faces/{i}");
+    let mut lists: Vec<Vec<usize>> = Vec::with_capacity(selected.len());
+    let mut keys: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+    for (i, &entry) in selected.iter().enumerate() {
+        let Some((key, tris)) = usize::try_from(entry)
+            .ok()
+            .and_then(|e| faces.named_for_thread(e))
+        else {
+            let what = if by_triangle {
+                format!(
+                    "triangle {entry}, which is past the mesh's {} triangles or on no face",
+                    faces.mesh_triangles().unwrap_or(0)
+                )
+            } else {
+                format!("face {entry}, but the part has {} faces", faces.len())
+            };
+            return Err(ThreadFacesError {
+                code: code::INVALID_JOB,
+                at: at_entry(i),
+                message: format!("the thread selects {what}"),
+            });
+        };
+        if let Some(&before) = keys.get(&key) {
+            return Err(ThreadFacesError {
+                code: code::INVALID_JOB,
+                at: at_entry(i),
+                message: format!(
+                    "{} is the face entry {before} already names: a smooth surface is named \
+                     once, by one of its triangles",
+                    name(entry)
+                ),
+            });
+        }
+        keys.insert(key, i);
+        lists.push(tris);
+    }
+    let refs: Vec<&[usize]> = lists.iter().map(Vec::as_slice).collect();
+    let cylinder = match fit(mesh, &refs) {
+        Ok(c) => c,
+        Err(whole) => {
+            // The entry to blame is the first whose faces break the ones before it: the first
+            // prefix of the selection that is no cylinder for another reason than being too
+            // little of one (planar, no circle). Only on this error path, at most one fit per
+            // entry (the job bounds the entries).
+            let blamed = (2..=refs.len()).find_map(|k| {
+                let prefix = refs.get(..k)?;
+                match fit(mesh, prefix) {
+                    Err(
+                        e @ (CylinderError::NotAcrossAxis { .. }
+                        | CylinderError::OffRadius { .. }
+                        | CylinderError::MixedSides { .. }
+                        | CylinderError::UnknownTriangle { .. }),
+                    ) => Some((k - 1, e)),
+                    _ => None,
+                }
+            });
+            let why = |e: &CylinderError| match e {
+                CylinderError::Empty => "they hold no triangle of any area".to_string(),
+                CylinderError::NoCircle => "their section is no circle".to_string(),
+                CylinderError::Planar => "they are planar".to_string(),
+                CylinderError::UnknownTriangle { .. } => e.to_string(),
+                CylinderError::NotAcrossAxis { .. } => {
+                    "it does not face across the axis of the faces before it".to_string()
+                }
+                CylinderError::OffRadius { off, .. } => format!(
+                    "it lies {off:.4} mm off the cylinder of the faces before it (more than \
+                     {RADIAL_TOL} mm)"
+                ),
+                CylinderError::MixedSides { .. } => {
+                    "it faces the other way: the faces are not one hole or one boss".to_string()
+                }
+            };
+            let (at, message) = match blamed.and_then(|(i, e)| Some((i, *selected.get(i)?, e))) {
+                Some((i, entry, e)) => (
+                    at_entry(i),
+                    format!(
+                        "{names} are not one cylinder, which a thread is cut on: {}: {}",
+                        name(entry),
+                        why(&e)
+                    ),
+                ),
+                None => (
+                    "/geometry/select/faces".to_string(),
+                    format!(
+                        "{names} are not one cylinder, which a thread is cut on: {}",
+                        why(&whole)
+                    ),
+                ),
+            };
+            return Err(ThreadFacesError {
+                code: code::INVALID_JOB,
+                at,
+                message,
+            });
+        }
+    };
+    let axis = cylinder.axis.get();
+    if axis.z < m::cos(ANGLE_TOL) {
+        return Err(ThreadFacesError {
+            code: code::UNSUPPORTED_AXIS_MODE,
+            at: "/geometry/select/faces".to_string(),
+            message: format!(
+                "{names} lie on a cylinder about the axis ({:.6}, {:.6}, {:.6}); this build \
+                 cuts threads about +Z only",
+                axis.x, axis.y, axis.z
+            ),
+        });
+    }
+    let (faces_side, wrong) = match (cylinder.side, t.side) {
+        (CylinderSide::Hole, ThreadSide::External) => ("a hole", "external"),
+        (CylinderSide::Boss, ThreadSide::Internal) => ("a boss", "internal"),
+        _ => ("", ""),
+    };
+    if !wrong.is_empty() {
+        return Err(ThreadFacesError {
+            code: code::INVALID_JOB,
+            at: "/kind/thread/side".to_string(),
+            message: format!(
+                "{names} are {faces_side} of diameter {:.4}, which takes no {wrong} thread; \
+                 set `side` to `{}` or select other faces",
+                cylinder.diameter,
+                if wrong == "external" {
+                    "internal"
+                } else {
+                    "external"
+                }
+            ),
+        });
+    }
+    let lo = cylinder.base.z;
+    let hi = lo + cylinder.length * axis.z;
+    let within = |z: f64| z >= lo - RADIAL_TOL && z <= hi + RADIAL_TOL;
+    for (field, value) in [("bottom", heights.bottom), ("top", heights.top)] {
+        if let Some(z) = value
+            && !within(z)
+        {
+            return Err(ThreadFacesError {
+                code: code::INVALID_JOB,
+                at: format!("/heights/{field}"),
+                message: format!(
+                    "{z} is outside the selected faces, which run from {lo:.4} to {hi:.4} \
+                     along the thread's axis; leave it out to take the faces' {}",
+                    if field == "bottom" { "bottom" } else { "top" }
+                ),
+            });
+        }
+    }
+    let (bottom, top) = (heights.bottom.unwrap_or(lo), heights.top.unwrap_or(hi));
+    if bottom >= top {
+        return Err(ThreadFacesError {
+            code: code::INVALID_JOB,
+            at: "/heights/bottom".to_string(),
+            message: format!("the thread's bottom {bottom} is not below its top {top}"),
+        });
+    }
+    Ok(ThreadOnFaces {
+        cylinder,
+        bottom,
+        top,
+    })
+}
+
+/// Checks a thread's `faces` selection (operation `j` of setup `setup`, D139) against its part,
+/// read again here: [`thread_target`] on the part in the workpiece frame (`wcs_origin`), every
+/// error located in the job. `None` for any other operation or selection.
+pub(crate) fn check_thread_faces(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    setup: usize,
+    j: usize,
+    op: &Operation,
+    wcs_origin: pathcraft_geom::Vec3,
+) -> Result<Option<ThreadOnFaces>, CommandError> {
+    let (OpKind::Thread(t), Selection::Faces(selected)) = (&op.kind, &op.geometry.select) else {
+        return Ok(None);
+    };
+    let at_op = format!("/setups/{setup}/operations/{j}");
+    let select = format!("{at_op}/geometry/select/faces");
+    let (part, read) = selected_part(ctx, loaded, op, &select)?;
+    let crate::PartGeom::Solid(m) = &read.geom else {
+        return Err(CommandError::new(
+            code::INVALID_JOB,
+            format!(
+                "part `{}` is a drawing; a thread's faces are a 3D part's",
+                part.id
+            ),
+        )
+        .at(loaded.locate(&select)));
+    };
+    if read.faces.is_empty() && !read.faces.is_by_triangle() {
+        let why = no_faces_reason(part.source.format).unwrap_or("its import found none");
+        return Err(CommandError::new(
+            code::INVALID_JOB,
+            format!(
+                "operation {} selects faces of part `{}`, which has none: {why}",
+                op.id, part.id
+            ),
+        )
+        .at(loaded.locate(&select)));
+    }
+    let mesh = crate::pipeline::solid_in_workpiece(m, wcs_origin)?;
+    thread_target(t, &read.faces, &mesh, selected, &op.heights)
+        .map(Some)
+        .map_err(|e| {
+            CommandError::new(e.code, format!("operation {}: {}", op.id, e.message))
+                .at(loaded.locate(&format!("{at_op}{}", e.at)))
+        })
 }
 
 #[cfg(test)]
