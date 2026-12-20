@@ -128,7 +128,11 @@ included angle and its body diameter, checked by the oracle itself (angle above 
 measured diameter on a cone kind is `invalid_input` too: its cut width comes from its angle and
 tip, and the oracle cannot know which of them the measurement changed. A thread mill is read as
 §2c item 1 says. A cutter kind the tool crate gains later (a drill) is `invalid_input` until the
-oracle simulates it.
+oracle simulates it. A flat, ball or bull-nose end mill whose shank is narrower than its cutter
+(a necked end mill) is `unsupported`, naming the tool (#41): the stock models take a cutter as
+reaching up without end, so they would remove the stock above its flutes that nothing cuts. A
+cone cutter wider than its shank is judged as before, and its neck is left for the model that
+gives a neck its own radius (#41).
 
 **The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
 `pathcraft-reference` derives, above), so strategies and oracle never judge different
