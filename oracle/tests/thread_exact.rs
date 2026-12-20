@@ -235,6 +235,7 @@ const DEPTH: f64 = 3.0;
 fn m6() -> ThreadSpec {
     ThreadSpec {
         crest_d: pathcraft_oracle::thread::basic_crest_d(6.0, 1.0, ThreadKind::Internal),
+        root_d: pathcraft_oracle::thread::basic_root_d(6.0, 1.0, ThreadKind::Internal),
         axis_point: [CX, CY, 0.0],
         axis_dir: [0.0, 0.0, 1.0],
         major_d: 6.0,
@@ -728,6 +729,11 @@ fn on_boss(tool: pathcraft_oracle::thread::MillShape, paths: &[MillPath]) -> (Ve
             m6().pitch,
             ThreadKind::External,
         ),
+        root_d: pathcraft_oracle::thread::basic_root_d(
+            m6().major_d,
+            m6().pitch,
+            ThreadKind::External,
+        ),
         kind: ThreadKind::External,
         ..m6()
     };
@@ -922,6 +928,7 @@ fn m10_climb(part: &Mesh) -> pathcraft_oracle::thread_exact::ExactResult {
     let tol = tolerances();
     let m10 = ThreadSpec {
         crest_d: pathcraft_oracle::thread::basic_crest_d(10.0, 1.5, ThreadKind::External),
+        root_d: pathcraft_oracle::thread::basic_root_d(10.0, 1.5, ThreadKind::External),
         major_d: 10.0,
         pitch: 1.5,
         kind: ThreadKind::External,
