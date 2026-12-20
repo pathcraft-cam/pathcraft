@@ -2362,6 +2362,7 @@ mod tests {
     #[test]
     fn runout_bands_lie_at_the_ends_inside_material() {
         let t = ThreadSpec {
+            crest_d: crate::thread::basic_crest_d(6.0, 1.0, crate::thread::ThreadKind::Internal),
             axis_point: [10.0, 10.0, 0.0],
             axis_dir: [0.0, 0.0, 1.0],
             major_d: 6.0,

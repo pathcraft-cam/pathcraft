@@ -5,6 +5,7 @@ use crate::thread::MillShape;
 
 fn spec(kind: ThreadKind) -> ThreadSpec {
     ThreadSpec {
+        crest_d: crate::thread::basic_crest_d(6.0, 1.0, kind),
         axis_point: [0.0, 0.0, 0.0],
         axis_dir: [0.0, 0.0, 1.0],
         major_d: 6.0,

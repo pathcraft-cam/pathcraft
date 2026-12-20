@@ -363,6 +363,11 @@ pub struct ThreadTarget {
     pub axis: Vec3,
     pub major_d: f64,
     pub pitch: f64,
+    /// The crest's diameter (mm): the drawn circle's, within the basic profile's (D116):
+    /// `min(D, drawn)` around a boss, `max(D₁, drawn)` in a hole. The roots are the basic
+    /// profile's; a blank made to its tolerance class ends the crest early, and the toolpath
+    /// is the same (the passes already start at the drawn wall).
+    pub crest_d: f64,
     pub hand: ThreadHand,
     pub side: ThreadSide,
     pub z_lo: f64,
@@ -404,6 +409,10 @@ impl Targets for Thread {
                 axis: Vec3::new(0.0, 0.0, 1.0),
                 major_d: self.major_d,
                 pitch: p,
+                crest_d: match self.side {
+                    ThreadSide::Internal => c.d.max(profile.minor_d),
+                    ThreadSide::External => c.d.min(profile.major_d),
+                },
                 hand: self.hand,
                 side: self.side,
                 z_lo: bottom + c0 - p / 2.0,

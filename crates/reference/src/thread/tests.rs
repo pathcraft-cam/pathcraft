@@ -240,6 +240,38 @@ fn no_circle_left_is_nothing_to_cut() {
     assert_eq!(e.code, code::NOTHING_TO_CUT, "{e:?}");
 }
 
+/// D116: the crest ends at the drawn diameter. Inside a hole at `max(D₁, drawn)`, so a hole
+/// drawn above `D₁` (a 6H nut's minor diameter is 4.917–5.153) keeps its bore, and one drawn
+/// just below `D₁` for rounding keeps the basic crest. Around a boss at `min(D, drawn)`, so a
+/// stud drawn below `D` (a 6g bolt's major diameter is 5.794–5.974) keeps its blank, and one
+/// drawn just above `D` keeps the basic crest.
+#[test]
+fn the_crest_ends_at_the_drawn_diameter() {
+    let d1 = minor_d(6.0, 1.0);
+    let int = job(r#"{ "major_d": 6, "pitch": 1 }"#);
+    let ext = job(r#"{ "major_d": 6, "pitch": 1, "side": "external" }"#);
+    for (j, dia, crest) in [
+        (&int, 5.05, 5.05),
+        (&int, 5.9, 5.9),
+        (&int, 4.917, d1),
+        (&int, d1, d1),
+        (&ext, 5.9, 5.9),
+        (&ext, 5.0, 5.0),
+        (&ext, 6.009, 6.0),
+        (&ext, 6.0, 6.0),
+    ] {
+        let t = threads(j, &[circle(0.0, 0.0, dia)]).unwrap();
+        assert_eq!(t.len(), 1, "{dia}");
+        assert!(close(t[0].crest_d, crest), "{dia}: {}", t[0].crest_d);
+        assert!(
+            (d1..=6.0).contains(&t[0].crest_d),
+            "{dia}: {}",
+            t[0].crest_d
+        );
+        assert_eq!(t[0].major_d, 6.0);
+    }
+}
+
 #[test]
 fn a_circle_that_does_not_fit_the_thread_is_refused() {
     // M6×1: D₁ = 4.91747. A hole in [D₁ − 0.01, 6), a boss in (D₁, 6.01].
