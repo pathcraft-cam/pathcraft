@@ -55,6 +55,11 @@
 //! band's height in place of `top` − D, and the faces give the side, the width and the cone's
 //! angle, which the operation's own values may contradict with a warning (D132).
 //!
+//! **Picked edges (M2j.16).** On a STEP part the edges may be picked B-rep edges (`edges`):
+//! they chain into closed loops, each the edge of the region it bounds (the material for
+//! `outside`, the cavity for `inside`, from the faces), bevelled as above at the loop's height,
+//! within the scope the oracle's reference models; everything else is `unsupported`.
+//!
 //! **The way out.** A rapid is judged as the cylinder of the cutter's body radius from its tip
 //! (oracle.md §2, "Rapids"), and a cone in its own cut has stock within that radius: it cannot
 //! leave by a rapid. So every pass ends with a straight move up along the axis to the highest
@@ -62,6 +67,7 @@
 //! plunge; the retract starts there. A lead-out has no place before that move, so the job's
 //! validation refuses one.
 
+mod edges;
 mod faces;
 #[cfg(test)]
 mod faces_tests;
@@ -587,7 +593,12 @@ impl Strategy for Chamfer {
         let mut diagnostics = Vec::new();
         // The edges and where the bevel's top lies: a drawing's at the stock top, picked
         // slopes' D above their bands' lower ends (`faces`).
-        let edges: Vec<(Vec<Region>, f64)> = if matches!(ctx.select, Selection::Faces(_)) {
+        let edges: Vec<(Vec<Region>, f64)> = if matches!(ctx.select, Selection::Edges(_)) {
+            edges::edges(self, ctx, depth, &mut diagnostics)?
+                .into_iter()
+                .map(|e| (e.regions, e.low + depth))
+                .collect()
+        } else if matches!(ctx.select, Selection::Faces(_)) {
             faces::edges(self, ctx, &cone, &mut diagnostics)?
                 .into_iter()
                 .map(|e| (e.regions, e.low + depth))
