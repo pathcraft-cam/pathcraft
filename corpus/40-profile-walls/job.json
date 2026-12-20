@@ -1,7 +1,7 @@
 {
   "$schema": "../../schemas/pathcraft.job-1.json",
   "schema": "pathcraft.job/1",
-  "meta": { "name": "38-profile-walls", "notes": "A 60 x 40 x 10 mm plate with a 20 x 20 pocket 4 mm deep, cut out of stock 1.5 mm larger on every side by a profile round the plate's four outer walls, picked on the STL; the walls give the side and the bottom." },
+  "meta": { "name": "40-profile-walls", "notes": "A 60 x 40 x 10 mm plate with a 20 x 20 pocket 4 mm deep, cut out of stock 1.5 mm larger on every side by a profile round the plate's four outer walls, picked on the STL; the walls give the side and the bottom." },
   "machine": { "ref": { "id": "generic-grbl-300x300" } },
   "tools": [
     {

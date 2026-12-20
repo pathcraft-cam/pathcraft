@@ -1824,11 +1824,11 @@ pub(crate) fn chamfered_block(w: f64, d: f64, h: f64, width: f64, depth: f64) ->
 /// The picked faces of a 3D part (M2j): a profile with tabs round the walls it picks.
 const ENTRIES_PICKED: &[Entry] = &[Entry {
     // A 60 x 40 x 10 mm plate with a 20 x 20 pocket 4 mm deep in its middle.
-    name: "38-profile-walls",
+    name: "40-profile-walls",
     part: Source::Stl(profile_walls_plate),
 }];
 
-/// The plate of `38-profile-walls`.
+/// The plate of `40-profile-walls`.
 pub(crate) fn profile_walls_plate() -> Mesh {
     let (xs, ys) = ([0.0, 20.0, 40.0, 60.0], [0.0, 10.0, 30.0, 40.0]);
     columns(&xs, &ys, |i, j| if i == 1 && j == 1 { 6.0 } else { 10.0 })

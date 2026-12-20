@@ -1,4 +1,4 @@
-# 38-profile-walls
+# 40-profile-walls
 
 A 60 × 40 × 10 mm plate with a 20 × 20 mm pocket 4 mm deep in its middle, generated in code
 (`ENTRIES_PICKED` in `crates/engine/src/corpus_tests.rs`, `profile_walls_plate`), on stock

@@ -179,6 +179,12 @@ fn a_side_other_than_the_walls_is_named_and_the_material_there_refused() {
         "{e}"
     );
     assert!(e.message.contains("outside the picked walls"), "{e}");
+    // The error says why: the walls give the other side.
+    assert!(
+        e.message
+            .contains("the picked walls give the side `inside`, the operation says `outside`"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -236,6 +242,8 @@ fn a_flange_below_the_walls_is_refused_where_the_cut_goes_deeper() {
     assert_eq!(e.code, code::INVALID_VALUE, "{e}");
     assert!(e.message.contains("outside the picked walls"), "{e}");
     assert!(e.message.contains("bottom 2 mm"), "{e}");
+    // The side is the walls': the step alone is refused.
+    assert!(!e.message.contains("give the side"), "{e}");
 }
 
 #[test]
@@ -288,6 +296,7 @@ fn tabs_on_a_silhouette_are_unsupported() {
     let e = plan(&with_tabs(outside()), &on_part(&part, None)).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED, "{e}");
     assert_eq!(e.pointer, "/setups/0/operations/0/kind/profile/tabs");
+    assert!(e.message.contains("M2j.18"), "{e}");
 }
 
 #[test]

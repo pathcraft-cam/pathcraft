@@ -120,8 +120,9 @@ pub(crate) fn read<'a>(
                 return Err(StrategyError::new(
                     code::UNSUPPORTED,
                     format!("{op}/kind/profile/tabs"),
-                    "tabs on a 3D part's silhouette (`select: all`) are not verified yet; pick \
-                     the part's walls (`faces`) for a profile with tabs",
+                    "tabs on a 3D part's silhouette (`select: all`) are not verified yet (the \
+                     verification reads them from M2j.18 on); pick the part's walls (`faces`) \
+                     for a profile with tabs",
                 ));
             }
             let axis = crate::fixed_axis(&ctx.tool_axis, op)?;
@@ -310,12 +311,24 @@ impl FromPart<'_> {
                 beside.side = tool;
                 let region = picked.tool_side(&beside, reach)?;
                 if let Some(at) = picked.material_over(&bvh, &region, bottom)? {
+                    // A side other than the walls' puts the tool on the part: say so (D132).
+                    let faces = side_of(l.side, *d);
+                    let why = if faces == side {
+                        String::new()
+                    } else {
+                        format!(
+                            "; the picked walls give the side `{}`, the operation says `{}`",
+                            side_name(faces),
+                            side_name(side)
+                        )
+                    };
                     return Err(StrategyError::new(
                         code::INVALID_VALUE,
                         format!("{op}/geometry/select"),
                         format!(
                             "the part stands at {} {} the picked walls ({}), above the \
-                             profile's bottom {}: the tool running {} them would cut into it",
+                             profile's bottom {}: the tool running {} them would cut into \
+                             it{why}",
                             place(at),
                             if tool == ToolSide::Outside {
                                 "outside"
