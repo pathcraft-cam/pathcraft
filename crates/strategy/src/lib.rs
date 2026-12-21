@@ -136,6 +136,9 @@ pub mod code {
     /// cut: their tabs are narrower than the tool, face one another, or have their stock cut
     /// away by another path (a warning that names them).
     pub const TAB_NOT_BRIDGED: &str = "tab_not_bridged";
+    /// An operation's own value (a side, a width, a bottom) differs from the one its picked
+    /// faces give (D132): a warning naming the faces' value; the operation runs with its own.
+    pub const FACES_DIFFER: &str = "faces_differ";
     /// V-carving follows a centre line at its depth limit (the bit's cutting depth or the
     /// operation's maximum depth) where the walls would ask for more (an info, with the
     /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
@@ -150,10 +153,6 @@ pub mod code {
     /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
     /// width and how far the edge drops).
     pub const BEVELS_MEET: &str = "bevels_meet";
-    /// A value of an operation on picked faces that the faces contradict (D132): a side, a
-    /// width or a tool's angle; the operation runs with its own value (a warning naming the
-    /// value the faces give).
-    pub const FACES_DIFFER: &str = "faces_differ";
     /// A laser fill's raster lines lie further apart than the spot, so strips between them stay
     /// unburnt (a warning, with their width).
     pub const FILL_GAPS: &str = "fill_gaps";

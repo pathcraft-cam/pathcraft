@@ -818,6 +818,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Move the parts at least a tool diameter apart, or hold this part another way.",
     ),
     e(
+        "faces_differ",
+        "Value differs from the picked faces",
+        "The operation's own value (its side, width or bottom) is not the one the faces you \
+         picked on the part give. The operation runs with its own value, and the message names \
+         the faces' value.",
+        "Keep your value if you meant it, or set the field to the faces' value.",
+    ),
+    e(
         "tab_not_bridged",
         "Parts not joined to the stock",
         "At the top of the tabs, the named parts are not connected to the stock around the cut. \
@@ -866,16 +874,6 @@ pub const EXPLANATIONS: &[Explanation] = &[
          edge; the place, the wall's width and the drop are given.",
         "Use a narrower bevel, leave the thin wall out of the selection, or accept the lower \
          top.",
-    ),
-    e(
-        "faces_differ",
-        "A value differs from the picked faces",
-        "The operation reads values from the faces picked on the 3D part (a chamfer's side and \
-         width, the half angle of the cone that lies on its faces), and one of the operation's \
-         own values differs from what the faces give. The operation runs with its own value; \
-         the message names both.",
-        "Take the value the faces give, or keep yours if the difference is meant: the verifier \
-         judges the result against the part either way.",
     ),
     e(
         "fill_gaps",
