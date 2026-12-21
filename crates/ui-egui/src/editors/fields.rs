@@ -285,8 +285,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     .tooltip(
         "All of the part: every contour or region. Contours: the ones chosen in the 3D view \
          with Select geometry (open ones too). Faces: the faces of a 3D part chosen in the 3D \
-         view (waterline; a pocket's floor and walls). Facing, Z-level roughing and raster finishing work on the whole \
-         part only.",
+         view (waterline; a pocket's floor and walls). Facing, Z-level roughing and raster \
+         finishing work on the whole part only.",
     );
     // Profile, pocket and drill choose their contours in the 3D view (M2d.1).
     let select_geometry = Field::new(

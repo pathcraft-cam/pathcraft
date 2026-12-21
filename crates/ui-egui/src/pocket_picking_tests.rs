@@ -28,9 +28,18 @@ const STL: &[u8] = include_bytes!("../../../corpus/41-pocket-on-faces/part.stl")
 
 /// Corpus 41 opened, its pocket selected; its selection is the floor, as the corpus job has it.
 fn pocket() -> Harness<'static, Shell> {
+    pocket_from("top")
+}
+
+/// [`pocket`] with the WCS origin at the stock's `z` corner (`top`, `bottom`).
+fn pocket_from(z: &str) -> Harness<'static, Shell> {
+    let mut job: Value = serde_json::from_slice(JOB).unwrap();
+    job["setups"][0]["wcs"]["origin"]["stock_corner"]["z"] = json!(z);
     let mut host = MemHost::default();
-    host.files
-        .insert(crate::abs!("/w/job.json").into(), JOB.to_vec());
+    host.files.insert(
+        crate::abs!("/w/job.json").into(),
+        serde_json::to_vec(&job).unwrap(),
+    );
     host.files.insert(
         format!("{}/w/part.stl", crate::harness::DRIVE),
         STL.to_vec(),
@@ -53,19 +62,20 @@ fn faces_of(h: &Harness<'_, Shell>, kind: FaceKindName) -> Vec<usize> {
         .collect()
 }
 
-/// The pocket's floor (the floor at −6 in the view frame) and the walls bounding it (the walls
-/// next to it that rise from it).
+/// The pocket's floor (the lower of the two floors) and the walls bounding it (the walls next
+/// to it that rise from it).
 fn floor_and_walls(h: &Harness<'_, Shell>) -> (usize, Vec<usize>) {
     let scene = h.state().view().pick_scene().unwrap();
+    let height = |f: usize| scene.face_kind("part", f).unwrap().height.unwrap();
     let floor = faces_of(h, FaceKindName::Floor)
         .into_iter()
-        .find(|&f| scene.face_kind("part", f).unwrap().height == Some(-6.0))
-        .expect("the pocket's floor at -6");
+        .min_by(|&a, &b| height(a).total_cmp(&height(b)))
+        .expect("the pocket's floor");
     let walls: Vec<usize> = faces_of(h, FaceKindName::Wall)
         .into_iter()
         .filter(|&w| {
             let k = scene.face_kind("part", w).unwrap();
-            k.neighbours.contains(&floor) && k.low == Some(-6.0)
+            k.neighbours.contains(&floor) && k.low == Some(height(floor))
         })
         .collect();
     (floor, walls)
@@ -207,4 +217,62 @@ fn done_fills_in_the_depth_from_the_floor() {
     s.click("Apply operation");
     assert_eq!(updates(s.h), 2);
     assert_eq!(op(s.h)["heights"]["bottom"], json!(-5.0));
+}
+
+/// The depth is filled in the workpiece frame whatever the origin: with the WCS origin at the
+/// stock's bottom the floor (6 mm up the 12 mm plate) is a bottom of 6, and the engine plans the
+/// pocket to it without a `faces_differ` warning.
+#[test]
+fn the_depth_is_in_the_workpiece_frame() {
+    let mut h = pocket_from("bottom");
+    let (floor, _) = floor_and_walls(&h);
+    let mut s = Script::new(&mut h);
+    s.click(SELECT_GEOMETRY);
+    click_face(&mut s, floor);
+    click_face(&mut s, floor);
+    s.click(DONE);
+    s.click("Apply operation");
+    let job = s.h.state().job().unwrap().clone();
+    assert_eq!(
+        job["setups"][0]["operations"][0]["heights"]["bottom"],
+        json!(6.0)
+    );
+    let v =
+        s.h.state_mut()
+            .call("toolpath.generate", json!({ "session": true }))
+            .unwrap();
+    let codes: Vec<&Value> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["code"])
+        .collect();
+    assert!(!codes.contains(&&json!("faces_differ")), "{codes:?}");
+}
+
+/// Floors at two heights (the plate's top and the pocket's floor) are chosen together: the
+/// banner says the pocket takes one, and *Done* leaves the depth as it was.
+#[test]
+fn floors_at_two_heights_are_said_and_leave_the_depth() {
+    let mut h = pocket();
+    let (floor, _) = floor_and_walls(&h);
+    let top = faces_of(&h, FaceKindName::Floor)
+        .into_iter()
+        .find(|&f| f != floor)
+        .unwrap();
+    let mut s = Script::new(&mut h);
+    s.click(SELECT_GEOMETRY);
+    let scene = s.shell().view().pick_scene().unwrap().clone();
+    let mut m = s.shell().geometry_mode().cloned().unwrap();
+    m.choose(top, &scene);
+    let two = m.floor_height(&scene).unwrap_err();
+    assert!(two == (-6.0, 0.0) || two == (0.0, -6.0), "{two:?}");
+    let note = m.floors_note(&scene).unwrap();
+    assert!(
+        note.contains("different heights") && note.contains("-6") && note.contains("0"),
+        "{note}"
+    );
+    m.choose(top, &scene);
+    assert_eq!(m.floor_height(&scene), Ok(Some(-6.0)));
+    assert_eq!(m.floors_note(&scene), None);
 }

@@ -218,17 +218,42 @@ impl GeometryMode {
         }
     }
 
-    /// The height of the floor among the faces chosen (M2j.9), in the view frame: `None`
-    /// without one, or with floors at several heights (the pocket refuses those).
-    pub fn floor_height(&self, scene: &PickScene) -> Option<f64> {
+    /// The height of the floor among the faces chosen (M2j.9), in the scene's frame: `Ok(None)`
+    /// without one; `Err` with two of them when floors lie at heights further apart than a
+    /// floor's flatness (`pathcraft_strategy::picked::FLAT_TOL`), which the pocket refuses.
+    pub fn floor_height(&self, scene: &PickScene) -> Result<Option<f64>, (f64, f64)> {
         let mut heights = self.chosen.iter().filter_map(|&f| {
             scene
                 .face_kind(&self.part, f)
                 .filter(|k| k.kind == FaceKindName::Floor)
                 .and_then(|k| k.height)
         });
-        let first = heights.next()?;
-        heights.all(|h| h == first).then_some(first)
+        let Some(first) = heights.next() else {
+            return Ok(None);
+        };
+        match heights.find(|h| (h - first).abs() > pathcraft_strategy::picked::FLAT_TOL) {
+            Some(other) => Err((first, other)),
+            None => Ok(Some(first)),
+        }
+    }
+
+    /// The banner's note while floors at different heights are chosen (M2j.9): the pocket
+    /// takes one, and *Done* leaves the depth as it is.
+    pub fn floors_note(&self, scene: &PickScene) -> Option<String> {
+        if !self.pocket {
+            return None;
+        }
+        let (a, b) = self.floor_height(scene).err()?;
+        let mm = |v: f64| {
+            crate::form::number_text(&serde_json::json!((v * 1000.0).round() / 1000.0 + 0.0))
+        };
+        Some(format!(
+            "The floors chosen lie at different heights ({} and {} in the view): a pocket takes \
+             one floor, so Done leaves the depth as it is and the pocket is refused until one \
+             height is left",
+            mm(a),
+            mm(b)
+        ))
     }
 
     /// Moves the keyboard's current contour to the next one (`forward`) or the previous one
@@ -549,7 +574,12 @@ impl Shell {
             let Some(scene) = self.view.pick_scene() else {
                 return;
             };
-            let floor = m.pocket.then(|| m.floor_height(scene)).flatten();
+            // In the workpiece frame, as the job's heights are (the scene may be in the job's).
+            let floor = m
+                .pocket
+                .then(|| m.floor_height(scene).ok().flatten())
+                .flatten()
+                .and_then(|h| self.view.workpiece_z(h));
             let Some(mut entries) = m
                 .chosen
                 .iter()
@@ -777,6 +807,7 @@ impl Shell {
         let (keys, (one, many)) = (m.keys(), m.nouns());
         let note = m.region_note.clone();
         let refused = m.refused.clone();
+        let floors = self.view.pick_scene().and_then(|s| m.floors_note(s));
         let (chips, kinds, hint) = (m.chips(), m.kinds, m.click_hint());
         // Along the top, right of the view cube (it stays in view), centred in the room left
         // there, or under the cube where that room is narrow (M2g.11).
@@ -816,8 +847,9 @@ impl Shell {
                             theme::status(ui, theme::Severity::Warning, n.as_str())
                                 .on_hover_text(n.as_str());
                         }
-                        // Why the last click on a pocket's face added nothing (M2j.9).
-                        if let Some(n) = &refused {
+                        // Why the last click on a pocket's face added nothing, and floors at
+                        // two heights (M2j.9).
+                        for n in refused.iter().chain(&floors) {
                             theme::status(ui, theme::Severity::Warning, n.as_str())
                                 .on_hover_text(n.as_str());
                         }
