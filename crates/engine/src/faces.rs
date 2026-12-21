@@ -68,11 +68,22 @@ pub struct Faces {
     /// With `sets`: for each triangle, its face (an index into `sets`), `None` for a triangle of
     /// a curved surface.
     of_set: Vec<Option<usize>>,
+    /// A STEP part's B-rep edges (M2j.13), in the import's order
+    /// (`pathcraft_import::step::StepReport::edges`); none for a mesh's faces.
+    edges: Vec<PartEdge>,
     /// A mesh's smooth surfaces (`pathcraft_mesh::planar`, D139): each its triangles, which a
     /// thread's entry on a curved facet names. Empty for a STEP part's faces.
     surfaces: Vec<Vec<usize>>,
     /// With `surfaces`: for each triangle, its surface, `None` off every curved facet.
     of_surface: Vec<Option<usize>>,
+}
+
+/// One B-rep edge of a STEP part: its chain of the mesh's vertices (indices, which a placement
+/// keeps) and the faces whose bounds use it, ascending.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartEdge {
+    pub vertices: Vec<u32>,
+    pub faces: Vec<usize>,
 }
 
 impl Faces {
@@ -170,6 +181,35 @@ impl Faces {
             return Some((key, self.surfaces.get(s)?.clone()));
         }
         self.named(entry)
+    }
+
+    /// The faces with the part's B-rep edges `edges`, checked against a mesh of `vertices`
+    /// vertices: an edge naming a vertex past the mesh, a face past the faces, or fewer than two
+    /// vertices is an error (they come from an import; nothing past the mesh is ever named).
+    pub fn with_edges(mut self, edges: Vec<PartEdge>, vertices: usize) -> Result<Faces, String> {
+        for (i, e) in edges.iter().enumerate() {
+            if e.vertices.len() < 2 {
+                return Err(format!("edge {i} has fewer than two points"));
+            }
+            if let Some(v) = e.vertices.iter().find(|&&v| v as usize >= vertices) {
+                return Err(format!(
+                    "edge {i} names vertex {v}, the mesh has {vertices} vertices"
+                ));
+            }
+            if let Some(f) = e.faces.iter().find(|&&f| f >= self.len()) {
+                return Err(format!(
+                    "edge {i} names face {f}, the part has {} faces",
+                    self.len()
+                ));
+            }
+        }
+        self.edges = edges;
+        Ok(self)
+    }
+
+    /// The part's B-rep edges (a STEP part's; none for a mesh), in the import's order.
+    pub fn edges(&self) -> &[PartEdge] {
+        &self.edges
     }
 
     /// Whether a selection names these faces by a triangle of each (a mesh's planar faces)
@@ -371,6 +411,49 @@ fn selected_part<'a>(
     Ok((part, read))
 }
 
+/// Checks the `edges` selection `selected` of operation `op` (operation `j` of setup `setup`,
+/// D137, M2j.14) against its part's B-rep edges, read again here: every index names an edge of
+/// the part (M2j.13's order). An index past them, and a part without edges, are `invalid_job`
+/// at the index or the selection; nothing is clamped or dropped (rule 2).
+fn check_edges(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    setup: usize,
+    j: usize,
+    op: &Operation,
+    selected: &[u32],
+) -> Result<(), CommandError> {
+    let select = format!("/setups/{setup}/operations/{j}/geometry/select/edges");
+    let (part, read) = selected_part(ctx, loaded, op, &select)?;
+    let n = read.faces.edges().len();
+    if n == 0 {
+        return Err(CommandError::new(
+            code::INVALID_JOB,
+            format!(
+                "operation {} selects edges of part `{}`, which has none: only a STEP part's \
+                 B-rep edges can be picked",
+                op.id, part.id
+            ),
+        )
+        .at(loaded.locate(&select)));
+    }
+    for (i, &edge) in selected.iter().enumerate() {
+        if usize::try_from(edge).map_or(true, |e| e >= n) {
+            return Err(CommandError::new(
+                code::INVALID_JOB,
+                format!(
+                    "operation {} selects edge {edge}, but part `{}` has {n} edges (0 to {})",
+                    op.id,
+                    part.id,
+                    n - 1
+                ),
+            )
+            .at(loaded.locate(&format!("{select}/{i}"))));
+        }
+    }
+    Ok(())
+}
+
 /// Checks the `faces` selection of operation `op` (operation `j` of setup `setup`) against the
 /// faces of its part, read again here (from the session's kept import when it has one): every
 /// index names a face of the part. An index beyond the part's faces, and a selection on a part
@@ -384,6 +467,10 @@ pub(crate) fn check_selection(
     j: usize,
     op: &Operation,
 ) -> Result<Option<Vec<Option<u32>>>, CommandError> {
+    if let Selection::Edges(selected) = &op.geometry.select {
+        check_edges(ctx, loaded, setup, j, op, selected)?;
+        return Ok(None);
+    }
     let Selection::Faces(selected) = &op.geometry.select else {
         return Ok(None);
     };

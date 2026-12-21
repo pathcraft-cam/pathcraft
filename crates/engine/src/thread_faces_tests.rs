@@ -503,3 +503,70 @@ fn rounded(text: &str) -> String {
     flush(&mut num, &mut out);
     out
 }
+
+/// M5.55: the verification reference reads a thread on a mesh part's faces by itself
+/// (`pathcraft_reference::thread::setup_threads`, D33), from the part `picked_solids` hands it
+/// (as `thread_specs` does), and agrees with the engine's own reading of the target
+/// ([`thread_target`]): the bore's axis, its diameter as the crest (above `D₁`), and the
+/// thread's range from the faces' extent.
+#[test]
+fn the_reference_reads_a_thread_on_faces_as_the_engine_does() {
+    let block = bored_block(2.5);
+    let stl = pathcraft_mesh::stl::write_binary(&block);
+    let files = {
+        let mut f = stl_job(json!([BORE]), |_| {});
+        let mut job: Value = serde_json::from_slice(&f[1].1).unwrap();
+        job["parts"][0]["source"]["sha256"] = json!(sha256::hex(&stl));
+        job["setups"][0]["operations"][0]["geometry"]["faces_sha256"] = json!(sha256::hex(&stl));
+        f[0].1 = stl.clone();
+        f[1].1 = serde_json::to_vec_pretty(&job).unwrap();
+        f
+    };
+    let ctx = crate::tests::ctx_with(&files);
+    let loaded = crate::load::load_job(
+        &ctx,
+        &crate::load::JobSource {
+            path: Some("j/job.json".into()),
+            job: None,
+            session: false,
+        },
+    )
+    .unwrap();
+    let parts = crate::pipeline::load_parts(&ctx, &loaded, &mut Vec::new()).unwrap();
+    let origin = Vec3::new(0.0, 0.0, 15.0);
+    let solids = crate::pipeline::picked_solids(Some(&ctx), &loaded, 0, &parts, origin, &|op| {
+        matches!(op.kind, pathcraft_job::OpKind::Thread(_))
+    })
+    .unwrap();
+    let (mesh, runs, step) = solids.get("tapped").unwrap();
+    assert!(runs.is_empty() && !step);
+    let view = |_: &str| {
+        Some(pathcraft_reference::PartView {
+            curves: None,
+            top: 0.0,
+            solid: Some(pathcraft_reference::SolidView {
+                mesh,
+                faces: pathcraft_reference::faces::PartFaces::Mesh(mesh),
+            }),
+        })
+    };
+    let threads = pathcraft_reference::thread::setup_threads(&loaded.job, 0, &view, 0.0).unwrap();
+    assert_eq!(threads.len(), 1);
+    let r = &threads[0];
+    // The engine's reading of the same part as loaded (the STL's single-precision corners).
+    let e = target(
+        "internal",
+        mesh,
+        &mesh_faces(mesh),
+        &[BORE],
+        Heights::default(),
+    )
+    .unwrap();
+    let c = e.cylinder;
+    assert!((r.axis_point[0] - c.base.x).abs() < 1e-9, "{r:?} {c:?}");
+    assert!((r.axis_point[1] - c.base.y).abs() < 1e-9, "{r:?} {c:?}");
+    assert!((r.crest_d - c.diameter).abs() < 1e-9, "{r:?} {c:?}");
+    let c0 = 0.0625 + 0.6 * pathcraft_geom::m::tan(std::f64::consts::PI / 6.0);
+    assert!((r.z_lo - (e.bottom + c0 - 0.5)).abs() < 1e-9, "{r:?} {e:?}");
+    assert!((r.z_hi - e.top).abs() < 1e-9, "{r:?} {e:?}");
+}

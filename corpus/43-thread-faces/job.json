@@ -1,0 +1,278 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "43-thread-faces",
+    "notes": "An M6 x 1 internal thread in a bore and an external one on a stud, each picked as the cylindrical faces of the STL block (D139): the drill and a profile make the blank from the drawn circles, then two thread mills cut the threads the faces' cylinders give."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "drill",
+      "tool": {
+        "number": 1,
+        "name": "4.92 mm flat (the bore)",
+        "cutter": {
+          "kind": "flat",
+          "d": 4.92
+        },
+        "flute_length": 20,
+        "shank_d": 4.92,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "flat10",
+      "tool": {
+        "number": 2,
+        "name": "10 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 10
+        },
+        "flute_length": 20,
+        "shank_d": 10,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 3,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "thread-m6",
+      "tool": {
+        "number": 3,
+        "name": "M6 x 1 thread mill",
+        "cutter": {
+          "kind": "thread_mill",
+          "d": 3.2,
+          "form_angle": 60,
+          "crest_flat": 0.125,
+          "teeth": 1,
+          "neck_d": 2,
+          "neck_len": 12
+        },
+        "flute_length": 2,
+        "shank_d": 6,
+        "stickout": 25,
+        "gauge_length": 65,
+        "flutes": 3,
+        "center_cutting": false,
+        "max_ramp_angle": 20
+      }
+    },
+    {
+      "id": "thread-m6-bolt",
+      "tool": {
+        "number": 4,
+        "name": "M6 x 1 thread mill for bolts",
+        "cutter": {
+          "kind": "thread_mill",
+          "d": 6.4,
+          "form_angle": 60,
+          "crest_flat": 0.25,
+          "teeth": 1,
+          "neck_d": 2,
+          "neck_len": 12
+        },
+        "flute_length": 3,
+        "shank_d": 6,
+        "stickout": 25,
+        "gauge_length": 65,
+        "flutes": 3,
+        "center_cutting": false,
+        "max_ramp_angle": 20
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "plate",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          15
+        ]
+      ]
+    },
+    {
+      "id": "block",
+      "source": {
+        "path": "part.stl",
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              60,
+              30,
+              15
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "block",
+      "operations": [
+        {
+          "id": "drill",
+          "tool": "drill",
+          "geometry": {
+            "part": "plate",
+            "select": {
+              "curves": [
+                0
+              ]
+            }
+          },
+          "kind": {
+            "drill": {
+              "cycle": {
+                "peck": {
+                  "depth": 3
+                }
+              }
+            }
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -12
+          }
+        },
+        {
+          "id": "stud",
+          "tool": "flat10",
+          "geometry": {
+            "part": "plate",
+            "select": {
+              "curves": [
+                1
+              ]
+            }
+          },
+          "kind": {
+            "profile": {
+              "side": "outside"
+            }
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -10,
+            "step_down": 2.5
+          }
+        },
+        {
+          "id": "nut",
+          "tool": "thread-m6",
+          "geometry": {
+            "part": "block",
+            "select": {
+              "faces": [
+                2
+              ]
+            },
+            "faces_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "kind": {
+            "thread": {
+              "major_d": 6,
+              "pitch": 1
+            }
+          },
+          "feeds": {
+            "rpm": 12000,
+            "cut": 600,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -10
+          }
+        },
+        {
+          "id": "bolt",
+          "tool": "thread-m6-bolt",
+          "geometry": {
+            "part": "block",
+            "select": {
+              "faces": [
+                6
+              ]
+            },
+            "faces_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "kind": {
+            "thread": {
+              "major_d": 6,
+              "pitch": 1,
+              "side": "external"
+            }
+          },
+          "feeds": {
+            "rpm": 12000,
+            "cut": 600,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -8
+          }
+        }
+      ]
+    }
+  ]
+}

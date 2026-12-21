@@ -22,6 +22,7 @@ use super::geometry::Curve;
 use super::geometry::Surface;
 use super::model::Index;
 use super::refine::Mesh2;
+use super::tessellate::EdgeLine;
 use super::tessellate::FaceMesh;
 use super::work::Work;
 use pathcraft_geom::Vec2;
@@ -56,7 +57,7 @@ pub(super) fn solid(
     scale: f64,
     limits: &Limits,
     work: &mut Work,
-) -> Result<Vec<FaceMesh>, StepError> {
+) -> Result<(Vec<FaceMesh>, Vec<EdgeLine>), StepError> {
     let on = ON_MM / scale;
     let mut points: Vec<Vec3> = brep.vertices.iter().map(|v| v.1).collect();
     let mut curves = Vec::with_capacity(brep.edges.len());
@@ -223,7 +224,27 @@ pub(super) fn solid(
             triangles: tris,
         });
     }
-    Ok(out)
+    // Every edge's final samples: the points both of its faces' meshes use. A sample is a
+    // point the sampling added, so a missing one is a bug of the tessellation, said as an error
+    // naming the edge, never a point made up.
+    let mut lines = Vec::with_capacity(samples.len());
+    for ((s, faces), e) in samples.iter().zip(edge_faces).zip(&brep.edges) {
+        let points = s
+            .idx
+            .iter()
+            .map(|&k| {
+                points
+                    .get(k)
+                    .map(|q| [q.x, q.y, q.z])
+                    .ok_or_else(|| StepError::Tessellation {
+                        face: e.id,
+                        message: format!("edge sample {k} is not a point of the tessellation"),
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        lines.push(EdgeLine { points, faces });
+    }
+    Ok((out, lines))
 }
 
 /// The boundary samples of each edge loop of a face, in loop order; each sample names the

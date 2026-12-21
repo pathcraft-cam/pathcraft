@@ -436,6 +436,7 @@ fn verify_two_close_parts(tab_z: &dyn Fn(usize) -> f64) -> pathcraft_oracle::Rep
         Some(crate::PartView {
             curves: Some(&parts[..]),
             top: 0.0,
+            solid: None,
         })
     };
     let tabs = setup_tabs(&job, 0, &view).unwrap();
@@ -663,4 +664,218 @@ fn a_tab_cut_too_low_or_left_too_high_there_is_still_reported() {
         "{}",
         high.metrics.max_leftover_mm
     );
+}
+
+/// A job of one outside profile with two 10 mm tabs 1.5 mm high and a 6 mm end mill, on part
+/// `p` in `format` (sha256 all `a`), selecting `select` (JSON), with `heights` (JSON).
+fn picked_job(format: &str, select: &str, heights: &str) -> pathcraft_job::Job {
+    let m = pathcraft_job::Machine::from_json(include_str!(
+        "../../../../machines/generic-grbl-300x300.json"
+    ))
+    .unwrap();
+    let machines = std::collections::BTreeMap::from([(m.id.clone(), m)]);
+    let sha = if select.contains("faces") {
+        format!(r#", "faces_sha256": "{}""#, "a".repeat(64))
+    } else {
+        String::new()
+    };
+    pathcraft_job::Job::from_json(
+        &format!(
+            r#"{{
+        "schema": "pathcraft.job/1", "meta": {{ "name": "walls" }},
+        "machine": {{ "ref": {{ "id": "generic-grbl-300x300" }} }},
+        "tools": [{{ "id": "flat6", "tool": {{
+            "number": 1, "name": "6 mm flat", "cutter": {{ "kind": "flat", "d": 6 }},
+            "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+            "flutes": 2, "center_cutting": true }} }}],
+        "parts": [{{ "id": "p", "source": {{ "path": "p.{format}", "sha256": "{a}",
+            "format": "{format}" }} }}],
+        "setups": [{{
+            "id": "top",
+            "stock": {{ "shape": {{ "box": {{ "min": [-10, -10, -12], "max": [50, 30, 0] }} }},
+                        "material": "aluminium" }},
+            "wcs": {{ "register": "G54", "origin": {{ "stock_corner":
+                {{ "x": "min", "y": "min", "z": "top" }} }} }},
+            "operations": [{{
+                "id": "cut", "tool": "flat6",
+                "kind": {{ "profile": {{ "side": "outside",
+                    "tabs": {{ "count": 2, "width": 10, "height": 1.5 }} }} }},
+                "geometry": {{ "select": {select}{sha} }},
+                "feeds": {{ "rpm": 18000, "cut": 1200, "plunge": 300 }},
+                "heights": {heights}
+            }}]
+        }}]
+    }}"#,
+            a = "a".repeat(64)
+        ),
+        &machines,
+    )
+    .unwrap()
+}
+
+/// The centres of the tabs' spans, sorted.
+fn span_centres(tabs: &[TabRegion]) -> Vec<(f64, f64)> {
+    let mut c: Vec<(f64, f64)> = tabs
+        .iter()
+        .map(|t| {
+            let p = centre(&t.span);
+            (p.x, p.y)
+        })
+        .collect();
+    c.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    c
+}
+
+/// M2j.3 (D134): a profile on the four picked walls of a 40 × 20 × 12 block rebuilds the tabs
+/// a profile of the block's outline drawn as a rectangle gets: the walls' bottom outline is the
+/// loop, the walls' lowest point the bottom when `heights.bottom` is not given (the tabs' top
+/// 1.5 mm above it), and the job's own bottom when it is.
+#[test]
+fn a_profile_on_picked_walls_gets_the_tabs_of_its_outline() {
+    let mesh = crate::walls::tests::box_mesh(-12.0, 0.0);
+    let runs = [2usize; 6];
+    let solid = crate::SolidView {
+        mesh: &mesh,
+        faces: crate::faces::PartFaces::Step {
+            face_runs: &runs,
+            triangles: 12,
+        },
+    };
+    let block = |_: &str| -> Option<crate::PartView> {
+        Some(crate::PartView {
+            curves: None,
+            top: 0.0,
+            solid: Some(solid),
+        })
+    };
+    let walls = picked_job("step", r#"{ "faces": [2, 3, 4, 5] }"#, "{}");
+    let picked = setup_tabs(&walls, 0, &block).unwrap();
+    assert_eq!(picked.len(), 2);
+    assert!(
+        picked.iter().all(|t| (t.top + 10.5).abs() < 1e-12),
+        "{picked:?}"
+    );
+
+    let rect = [closed(&[
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 20.0),
+        (0.0, 20.0),
+    ])];
+    let drawing = |_: &str| {
+        Some(crate::PartView {
+            curves: Some(&rect[..]),
+            top: 0.0,
+            solid: None,
+        })
+    };
+    let drawn = setup_tabs(
+        &picked_job("dxf", r#""all""#, r#"{ "bottom": -12 }"#),
+        0,
+        &drawing,
+    )
+    .unwrap();
+    assert_eq!(drawn.len(), 2);
+    let (a, b) = (span_centres(&picked), span_centres(&drawn));
+    for (p, q) in a.iter().zip(&b) {
+        assert!(close(v(p.0, p.1), v(q.0, q.1), 1e-9), "{a:?} {b:?}");
+    }
+    assert!((picked[0].radius - drawn[0].radius).abs() < 1e-12);
+
+    let given = picked_job(
+        "step",
+        r#"{ "faces": [2, 3, 4, 5] }"#,
+        r#"{ "bottom": -6 }"#,
+    );
+    let tabs = setup_tabs(&given, 0, &block).unwrap();
+    assert!(tabs.iter().all(|t| (t.top + 4.5).abs() < 1e-12), "{tabs:?}");
+}
+
+/// M2j.3: walls that do not close are an error at the selection naming the chain's ends, and a
+/// profile on picked faces without the part's solid is `unsupported`, never a guess.
+#[test]
+fn picked_walls_that_do_not_close_or_cannot_be_read_are_refused() {
+    let mesh = crate::walls::tests::box_mesh(-12.0, 0.0);
+    let runs = [2usize; 6];
+    let solid = crate::SolidView {
+        mesh: &mesh,
+        faces: crate::faces::PartFaces::Step {
+            face_runs: &runs,
+            triangles: 12,
+        },
+    };
+    let view = |solid| {
+        move |_: &str| -> Option<crate::PartView> {
+            Some(crate::PartView {
+                curves: None,
+                top: 0.0,
+                solid,
+            })
+        }
+    };
+    let open = picked_job("step", r#"{ "faces": [2, 3, 4] }"#, "{}");
+    let e = setup_tabs(&open, 0, &view(Some(solid))).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e:?}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select");
+    assert!(e.message.contains("do not close"), "{}", e.message);
+    let e = setup_tabs(&open, 0, &view(None)).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
+}
+
+/// M2j.18: a profile with `select: all` on a 3D part runs on the part's silhouette: the block's
+/// tabs are those of its outline drawn as a rectangle, the bottom the part's lowest point when
+/// `heights.bottom` is not given. (The job format does not yet take `all` for a profile on a 3D
+/// part, M2j.19; the selection is set on the parsed job here.)
+#[test]
+fn a_profile_on_a_3d_parts_silhouette_gets_the_tabs_of_its_outline() {
+    let mesh = crate::walls::tests::box_mesh(-12.0, 0.0);
+    let runs = [2usize; 6];
+    let solid = crate::SolidView {
+        mesh: &mesh,
+        faces: crate::faces::PartFaces::Step {
+            face_runs: &runs,
+            triangles: 12,
+        },
+    };
+    let block = |_: &str| -> Option<crate::PartView> {
+        Some(crate::PartView {
+            curves: None,
+            top: 0.0,
+            solid: Some(solid),
+        })
+    };
+    let mut job = picked_job("step", r#"{ "faces": [2, 3, 4, 5] }"#, "{}");
+    let op = &mut job.setups[0].operations[0];
+    op.geometry.select = Selection::All;
+    op.geometry.faces_sha256 = None;
+    let outline = setup_tabs(&job, 0, &block).unwrap();
+    assert_eq!(outline.len(), 2);
+    assert!(
+        outline.iter().all(|t| (t.top + 10.5).abs() < 1e-12),
+        "{outline:?}"
+    );
+    let rect = [closed(&[
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 20.0),
+        (0.0, 20.0),
+    ])];
+    let drawing = |_: &str| {
+        Some(crate::PartView {
+            curves: Some(&rect[..]),
+            top: 0.0,
+            solid: None,
+        })
+    };
+    let drawn = setup_tabs(
+        &picked_job("dxf", r#""all""#, r#"{ "bottom": -12 }"#),
+        0,
+        &drawing,
+    )
+    .unwrap();
+    let (a, b) = (span_centres(&outline), span_centres(&drawn));
+    assert_eq!(a.len(), b.len());
+    for (p, q) in a.iter().zip(&b) {
+        assert!(close(v(p.0, p.1), v(q.0, q.1), 1e-9), "{a:?} {b:?}");
+    }
 }

@@ -4,7 +4,9 @@
 //!
 //! * **The plane.** In a thread's axial half-plane, with `s` the axial phase (period `P`) and
 //!   `r` the distance from the axis, the groove is the air side of the wall `r = W(s)`: below it
-//!   for an internal thread, above it for an external one. With `σ = +1` inside and `−1`
+//!   for an internal thread, above it for an external one. The wall's root may lie deeper than
+//!   the target's, the basic one (D116 (c), [`ThreadSpec::wall_radius`]): the tooth fits the
+//!   wall's groove, and what it reaches is then cut down to the target. With `σ = +1` inside and `−1`
 //!   outside, `r̃ = σ·r` puts both the same way: the air is `r̃ < W̃(s) = σ·W(s)`.
 //! * **The tooth.** The tooth's section about its centre plane is `τ(d)`, its radius at the
 //!   axial distance `d` from that plane, for `|d| ≤ s_max` (the tooth's half-height). Placed with
@@ -17,12 +19,12 @@
 //!   `R̃(s) = max_{|s − c| ≤ s_max} e(c) + τ(s − c)` (the dilation of the erosion: the
 //!   morphological opening of the groove by the tooth). Everything at or below `R̃(s)` the tooth
 //!   reaches (it can always stand back), nothing above it. `R̃ ≤ W̃`; they differ where the
-//!   tooth's crest does not fill the root's corners. With several thread mills, `R̃` is the
+//!   tooth's crest does not fill the root's corners, or the target. With several thread mills, `R̃` is the
 //!   largest of theirs.
 //! * **Leftover.** Stock in the groove above `R̃` is the achievable surface's, not leftover: its
 //!   distance is 0. Below it the leftover is measured to the curve `r̃ = R̃(s)` in the
 //!   half-plane, times `cos λ₁` as the axial distance is (never overstated), which is at most the
-//!   axial distance to the wall. The measure stays 1-Lipschitz along Z.
+//!   axial distance to the target. The measure stays 1-Lipschitz along Z.
 //! * **Sampling.** `e` and `R̃` are computed on a grid of `s` of step `P/N` over one period,
 //!   `N` = [`SAMPLES`], the tooth at the same step. A sampled minimum overstates `e` and a
 //!   sampled maximum understates `R̃`, each by at most the profiles' slope (`√3` on a 60° flank)
@@ -159,9 +161,10 @@ impl Achievable {
         if !any || reach.iter().any(|v| !v.is_finite()) {
             return None;
         }
-        // Never above the wall (the sampling cannot lift it there).
-        for (r, w) in reach.iter_mut().zip(&wall) {
-            *r = r.min(*w);
+        // Never above the target (the sampling cannot lift it past the wall, and a root the
+        // tooth reaches deeper than basic is no leftover to measure from, D116 (c)).
+        for (i, r) in reach.iter_mut().enumerate() {
+            *r = r.min(sign * t.target_radius(i as f64 * step));
         }
         let blocks = (0..n.div_ceil(BLOCK))
             .map(|b| {
