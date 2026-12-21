@@ -1592,7 +1592,10 @@ pub(crate) fn tab_regions(
     let drawings = drawings(parts, origin)?;
     let solids = picked_solids(ctx, loaded, setup, parts, origin, &|op| {
         matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
-            && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_))
+            && matches!(
+                op.geometry.select,
+                pathcraft_job::Selection::Faces(_) | pathcraft_job::Selection::All
+            )
     })?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
@@ -1642,7 +1645,8 @@ fn solid_view(s: &PickedSolid) -> pathcraft_reference::SolidView<'_> {
     }
 }
 
-/// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, each in the
+/// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, or whose
+/// silhouette it follows (`select: all`, M2j.18), each in the
 /// workpiece frame with its face runs and whether it is a STEP part (M2j.3): read with its
 /// faces as `target_triangles` reads them, only with `ctx` and only for such a part.
 pub(crate) fn picked_solids(
@@ -2269,6 +2273,7 @@ pub(crate) fn cycle_time(
 /// of architecture §3 `thread` (D33), never from the strategy or the toolpaths. Empty for a
 /// setup without threads.
 pub(crate) fn thread_specs(
+    ctx: &Ctx,
     loaded: &Loaded,
     setup: usize,
     context: &SetupContext,
@@ -2278,12 +2283,17 @@ pub(crate) fn thread_specs(
     use pathcraft_oracle::thread::ThreadKind;
     let origin = context.wcs_origin;
     let drawings = drawings(parts, origin)?;
+    // A thread on a 3D part's faces (D139, M5.55): the part read with its faces.
+    let solids = picked_solids(Some(ctx), loaded, setup, parts, origin, &|op| {
+        matches!(op.kind, pathcraft_job::OpKind::Thread(_))
+            && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_))
+    })?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
-            solid: None,
+            solid: solids.get(id).map(solid_view),
         })
     };
     let threads =
@@ -2297,6 +2307,7 @@ pub(crate) fn thread_specs(
             major_d: t.major_d,
             pitch: t.pitch,
             crest_d: t.crest_d,
+            root_d: t.root_d,
             hand: match t.hand {
                 pathcraft_job::ThreadHand::Right => Hand::Right,
                 pathcraft_job::ThreadHand::Left => Hand::Left,
@@ -2349,7 +2360,7 @@ pub(crate) fn check_setup(
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
         Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
         None => {
-            let threads = thread_specs(loaded, g.setup_index, &g.context, &g.parts)?;
+            let threads = thread_specs(ctx, loaded, g.setup_index, &g.context, &g.parts)?;
             crate::verified::judge_threads(files, &input, &spans, &threads, &ctx.cancel)?
         }
     };

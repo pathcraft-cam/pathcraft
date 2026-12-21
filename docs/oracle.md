@@ -415,7 +415,11 @@ pub trait HeightField: StockModel {
      reads it once; each call then costs the moves it runs. Memory is one stock model and the
      current file's events, plus, only inside a file whose reading fails after lines that cut,
      the stock from before that file, and, once a thread mill has cut and the region's stock is
-     asked for, the region's kept tiles (below).
+     asked for, the region's kept tiles (below). `memory_bytes()` says how much of it the stock
+     models hold, in the units the caps count (issue #44): the heightmap at 8 bytes a cell, a
+     rotary setup's tri-dexel at 8 bytes a ray entry or interval, and the region's move log and
+     kept tiles (48 bytes a tile cell, 16 an interval); the program's text and readings, shared
+     between clones, are not counted.
    * **The thread region's stock** (M5.48, D92): `region_snapshots` and `StockPlayer::region`
      give the region's tri-dexel columns (§2c item 2) at a point, bit for bit those of a run of
      the sequence cut off there, with the snapshot rules above; outside the region the stock is
@@ -814,7 +818,11 @@ pub trait HeightField: StockModel {
      loops, which the reference reads from the part's triangles (`reference::walls`): the
      bottom boundary of each band of picked faces joined by shared edges, projected along the
      tool axis; a band with one boundary (an open chain) is an error naming its ends. Its side
-     is the operation's (D132), its bottom `heights.bottom` or else the walls' lowest point.
+     is the operation's (D132), its bottom `heights.bottom` or else the walls' lowest point. A
+     profile with `select: all` on a 3D part (M2j.18) runs on the part's silhouette along the
+     tool axis, which the reference builds itself (`reference::silhouette`): the union of the
+     part's projected triangles as labelled faces of their arrangement, through-holes kept; its
+     bottom is `heights.bottom` or else the part's lowest point.
    * **Target faces** (M2h.13, `Expectations::target_triangles`): when the job finishes only
      some faces of the part (a face-limited waterline, architecture §3 "Face selections"; a
      profile, pocket or chamfer on picked faces, D135), the
@@ -1104,22 +1112,39 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
 4. **The exact check, against an analytic thread (M5.42b: packages M5.50, the reference's
    threads; M5.51, this check; M5.52, the achievable surface).** The reference (`pathcraft-reference`) gives
    the oracle each thread as data:
-   - the axis, which must be parallel to +Z, else `unsupported_axis_mode`;
+   - the axis, which must be parallel to +Z, else `unsupported_axis_mode`; on a 3D part's faces
+     (D139, M5.55) the axis, the diameter in place of a drawn circle's and the default heights
+     come from the cylinder the reference fits to the named faces itself
+     (`pathcraft_mesh::cylinder::fit` on the part as `PartView::solid` gives it), and faces that
+     are not one cylinder, a `side` they contradict, heights outside them and a diameter that
+     does not fit the thread are errors;
    - the major diameter, the pitch and the hand;
    - the Z range, internal or external;
    - the ISO 68-1 basic profile, from the formulas (`H = √3/2 · P`);
    - the crest diameter `crest_d` (D116): the drawn circle's diameter, at most `D` around a
      boss and at least `D₁` in a hole. The reference takes the minimum or maximum; the oracle
-     refuses a `crest_d` outside `[D₁, D]` as `invalid_input`.
+     refuses a `crest_d` outside `[D₁, D]` as `invalid_input`;
+   - the root diameter `root_d` (D116 (c)): the deepest root the job allows, from the
+     reference's limits (`pathcraft_reference::thread::root_d`): a nut's root up to
+     `D + H/4`, where the flanks meet (ISO 965-1 sets no maximum for a nut's major diameter), a
+     bolt's down to `d₃ = D₁ − H/6`, the root of ISO 965-1's rounded design profile. The oracle
+     refuses a `root_d` outside the range from the basic root to the flanks' meeting point
+     (`D + H/4` inside, `D₁ − H/2` outside) as `invalid_input`.
 
    It does not tessellate the thread. The thread region's part is that analytic solid: in
    cylindrical coordinates about the axis, the thread wall is `r = W(s)`, where
    `s = (z − hand · p·θ/2π) mod p` and `W` is the profile's polyline, its crest cut off at
-   `crest_d/2` (`ThreadSpec::wall_radii`) and its roots the basic profile's. A blank made to its
-   tolerance class (an M10 6g bolt's major diameter is 9.732–9.968) is then no gouge, and a cut
-   past the drawn crest still is (`oracle/tests/thread_mill.rs`,
-   `a_cut_past_the_drawn_crest_is_still_a_gouge`). The mesh supplies the plain bore (or stud) at
-   the drawn diameter, and the thread grooves it within the thread's Z range.
+   `crest_d/2` (`ThreadSpec::wall_radii`), its flanks run on past the basic root to its root at
+   `root_d/2`. A blank made to its tolerance class (an M10 6g bolt's major diameter is
+   9.732–9.968) is then no gouge, and a cut past the drawn crest still is
+   (`oracle/tests/thread_mill.rs`, `a_cut_past_the_drawn_crest_is_still_a_gouge`). A root cut
+   deeper than basic, within `root_d`, is no gouge either, and one past it is
+   (`a_root_deeper_than_basic_within_its_limit_is_no_gouge`,
+   `a_root_past_its_limit_is_still_a_gouge`). The **target** is the same profile with the
+   basic profile's roots (`ThreadSpec::target_radius`): leftover is measured to it, so a root
+   left at basic is no leftover. The thread decides its ring from `D₁/2` to `D/2`, widened to
+   the root (`ThreadSpec::ring_radii`). The mesh supplies the plain bore (or stud) at the drawn
+   diameter, and the thread grooves it within the thread's Z range.
 
    **Why this is exact.** The thread surface is invariant under the screw motion of lead `p`
    about its axis. So a tooth on a helix coaxial with the thread, at the thread's lead, stands
@@ -1205,7 +1230,8 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
        `tol.gouge + DIST_EPS` is never missed by the depth's bound (a skin point's witness,
        sampled, may fall short of its chord's deepest point by under 0.0006 mm). A search
        that runs out of its budget, witness samples and the certificate included, is
-       `unsupported`: a finding, never a pass. The search stops at the first certain gouge,
+       `unsupported`: a finding, never a pass; the moves after it are still checked, so a
+       later gouge is named too (#31). The search stops at the first certain gouge,
        so the depth reported for a gouge only this check finds is a lower bound past
        `tol.gouge`, not the deepest.
      - It runs after the rays, on the moves they did not blame, and its gouges join
@@ -1257,13 +1283,14 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      does not depend on the threads.
    - **Leftover** (Z rays). Stock outside the part, beyond the allowance, is leftover when it
      lies more than `tol.leftover` from the target, measured in the thread's axial half-plane
-     times `cos λ₁`, never overstated. Where a thread decides, the target is its achievable
-     surface (M5.52, `oracle/src/thread_achievable.rs`): the groove the teeth of the program's
-     thread mills can reach, the morphological opening of the groove by each tooth's section
-     in the half-plane (erosion, then dilation). Stock in the root's corners that a crest
-     narrower or rounder than the ISO root cannot reach lies above it and is not leftover;
-     below it, leftover is measured to it, which is never more than the axial distance to the
-     wall. It is sampled at `P/2000` along the period, an error of at most 0.0004·P.
+     times `cos λ₁`, never overstated. Where a thread decides, stock on the target's material
+     side (between the basic root and a deeper one, item 4) is not leftover, and otherwise the
+     target is its achievable surface (M5.52, `oracle/src/thread_achievable.rs`): the groove
+     the teeth of the program's thread mills can reach, the morphological opening of the wall's
+     groove by each tooth's section in the half-plane (erosion, then dilation), cut down to the
+     target. Stock in the root's corners that a crest narrower or rounder than the ISO root
+     cannot reach lies above it and is not leftover; below it, leftover is measured to it,
+     which is never more than the axial distance to the target. It is sampled at `P/2000` along the period, an error of at most 0.0004·P.
    - **Runout bands** (D103). At a thread end that lies inside material, a disc tooth cannot
      finish the groove without cutting past the end. This covers the bottom of a blind thread,
      and a top below the part's top. So up to a pitch of partial groove stays there.

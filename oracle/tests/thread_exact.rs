@@ -235,6 +235,7 @@ const DEPTH: f64 = 3.0;
 fn m6() -> ThreadSpec {
     ThreadSpec {
         crest_d: pathcraft_oracle::thread::basic_crest_d(6.0, 1.0, ThreadKind::Internal),
+        root_d: pathcraft_oracle::thread::basic_root_d(6.0, 1.0, ThreadKind::Internal),
         axis_point: [CX, CY, 0.0],
         axis_dir: [0.0, 0.0, 1.0],
         major_d: 6.0,
@@ -728,6 +729,11 @@ fn on_boss(tool: pathcraft_oracle::thread::MillShape, paths: &[MillPath]) -> (Ve
             m6().pitch,
             ThreadKind::External,
         ),
+        root_d: pathcraft_oracle::thread::basic_root_d(
+            m6().major_d,
+            m6().pitch,
+            ThreadKind::External,
+        ),
         kind: ThreadKind::External,
         ..m6()
     };
@@ -922,6 +928,7 @@ fn m10_climb(part: &Mesh) -> pathcraft_oracle::thread_exact::ExactResult {
     let tol = tolerances();
     let m10 = ThreadSpec {
         crest_d: pathcraft_oracle::thread::basic_crest_d(10.0, 1.5, ThreadKind::External),
+        root_d: pathcraft_oracle::thread::basic_root_d(10.0, 1.5, ThreadKind::External),
         major_d: 10.0,
         pitch: 1.5,
         kind: ThreadKind::External,
@@ -1026,4 +1033,15 @@ fn a_move_past_the_budget_is_named() {
         "{:?}",
         exact.unsupported_tag
     );
+}
+
+/// #31: a move past its budget does not end the check. The widened lead-in of #447 (its deepest
+/// point 0.00977 mm, under the limit by less than the search can settle in its budget) is
+/// `unsupported`, and the full turn after it, a flank gouge of 0.0106 mm, is still named.
+#[test]
+fn a_gouge_after_a_move_past_its_budget_is_still_named() {
+    let r1 = 0.5 * m6().minor_d();
+    let (exact, ok) = skin_case(r1, 0.0068, 0.0, true, 1);
+    assert!(!ok, "the lead-in passes its budget");
+    assert_eq!(exact, vec![3], "the full turn's gouge");
 }

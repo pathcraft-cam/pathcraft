@@ -557,6 +557,58 @@ fn view_scene_names_a_step_parts_edges() {
     assert!(scene(&mut ctx, &job).get("edges").is_none());
 }
 
+/// `view.scene` reads each face against +Z for picking (M2j.8): a box's top is a floor at its
+/// height in the view frame, its bottom turned away, its sides walls; each side meets the top,
+/// the bottom and two sides. A mesh part's planar faces get the same, in `planar_faces` order.
+#[test]
+fn view_scene_gives_each_face_its_kind_and_neighbours() {
+    let r = Registry::new();
+    let scene = |ctx: &mut crate::Ctx, job: &Value| {
+        r.invoke(ctx, "view.scene", json!({ "job": job })).unwrap()["value"]["parts"][0].clone()
+    };
+    let check = |part: &Value| {
+        let kinds = part["face_kinds"].as_array().unwrap();
+        assert_eq!(part["face_axis"], json!([0.0, 0.0, 1.0]), "{part}");
+        assert_eq!(kinds.len(), 6, "{part}");
+        let top = part["bbox"]["max"][2].as_f64().unwrap();
+        let bottom = part["bbox"]["min"][2].as_f64().unwrap();
+        let of = |k: &str| kinds.iter().filter(|f| f["kind"] == k).count();
+        assert_eq!(
+            (of("floor"), of("wall"), of("turned_away")),
+            (1, 4, 1),
+            "{part}"
+        );
+        for (i, f) in kinds.iter().enumerate() {
+            let near = f["neighbours"].as_array().unwrap();
+            assert_eq!(near.len(), 4, "face {i}: {f}");
+            assert!(!near.contains(&json!(i)), "face {i}: {f}");
+            match f["kind"].as_str().unwrap() {
+                "floor" => {
+                    assert_eq!(f["normal"], json!([0.0, 0.0, 1.0]), "{f}");
+                    assert!((f["height"].as_f64().unwrap() - top).abs() < 1e-9, "{f}");
+                }
+                "wall" => {
+                    assert!(f["normal"][2].as_f64().unwrap().abs() < 1e-12, "{f}");
+                    assert!((f["low"].as_f64().unwrap() - bottom).abs() < 1e-9, "{f}");
+                    assert!((f["high"].as_f64().unwrap() - top).abs() < 1e-9, "{f}");
+                }
+                _ => assert!(f.get("height").is_none(), "{f}"),
+            }
+        }
+    };
+    let stl = box_stl();
+    let job = waterline_job("box.stl", "stl", &stl, json!({}));
+    let mut ctx = ctx_with(&[("box.stl", stl)]);
+    check(&scene(&mut ctx, &job));
+    #[cfg(feature = "step")]
+    {
+        let step = step_box();
+        let job = waterline_job("box.step", "step", &step, json!({}));
+        let mut ctx = ctx_with(&[("box.step", step)]);
+        check(&scene(&mut ctx, &job));
+    }
+}
+
 /// Profile, pocket and chamfer take picked faces of a 3D part in the job (M2j.1): the job is
 /// valid without a drawing or a bottom, the faces are checked against the part and reach the
 /// strategy with the solid, which refuses them, naming the operation, until it reads them
@@ -614,6 +666,51 @@ fn profile_pocket_and_chamfer_take_faces_and_refuse_them_when_planning() {
     }
 }
 
+/// M2j.14 (D137): a chamfer takes edges of a STEP part in the job. The engine checks every index
+/// against the part's B-rep edges (the box has 12) before planning: an index past them is
+/// `invalid_job` at the index. Valid edges reach the strategy, which refuses them, naming the
+/// operation, until it bevels them (M2j.16): nothing is planned from the whole part instead.
+#[cfg(feature = "step")]
+#[test]
+fn a_chamfer_takes_edges_checked_against_the_part() {
+    let step = step_box();
+    let hash = sha256::hex(&step);
+    let r = Registry::new();
+    let mut job = waterline_job(
+        "box.step",
+        "step",
+        &step,
+        json!({ "select": { "edges": [0, 11] }, "faces_sha256": hash }),
+    );
+    job["setups"][0]["operations"][0]["kind"] = json!({ "chamfer": { "width": 1 } });
+    job["setups"][0]["operations"][0]["heights"] = json!({});
+    job["tools"][1]["tool"]["cutter"] =
+        json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 });
+    let mut ctx = ctx_with(&[("box.step", step.clone())]);
+    let v = r
+        .invoke(&mut ctx, "job.validate", json!({ "job": job }))
+        .unwrap();
+    assert_eq!(v["diagnostics"], json!([]), "{v}");
+    let e = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+        .unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+    assert_eq!(e.location, at("/select"), "{e}");
+    assert!(
+        e.message.contains("chamfer") && e.message.contains("edges"),
+        "{e}"
+    );
+    for (edges, bad) in [(json!([12]), 0), (json!([3, 4_000_000_000u32]), 1)] {
+        job["setups"][0]["operations"][0]["geometry"]["select"] = json!({ "edges": edges });
+        let e = r
+            .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+            .unwrap_err();
+        assert_eq!(e.code, code::INVALID_JOB, "{e}");
+        assert_eq!(e.location, at(&format!("/select/edges/{bad}")), "{e}");
+        assert!(e.message.contains("12 edges"), "{e}");
+    }
+}
+
 /// A job of the 100 x 60 x 20 box (STL) and one operation `op` (JSON), stock 4 mm around it.
 fn picked_job(stl: &[u8], op: Value) -> crate::load::Loaded {
     let job = waterline_job("box.stl", "stl", stl, json!({}));
@@ -645,14 +742,19 @@ fn wall_profile(stl: &[u8], tabs: bool, enabled: bool) -> Value {
     })
 }
 
-/// M2j.3: `picked_solids` reads a part's solid, with the faces `target_triangles` reads, only
-/// for an enabled profile with tabs that picks the part's faces, moved into the workpiece frame;
-/// without tabs, disabled, or picking no faces, nothing; a part it cannot read is an error.
-/// The operations `tab_regions` asks `picked_solids` for: a profile with tabs on picked faces.
+/// The operations `tab_regions` asks `picked_solids` for: a profile with tabs on picked faces or
+/// following its silhouette.
 fn profile_tabs(op: &pathcraft_job::Operation) -> bool {
     matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
-        && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_))
+        && matches!(
+            op.geometry.select,
+            pathcraft_job::Selection::Faces(_) | pathcraft_job::Selection::All
+        )
 }
+
+/// M2j.3: `picked_solids` reads a part's solid, with the faces `target_triangles` reads, only
+/// for an enabled profile with tabs that picks the part's faces or follows its silhouette, moved into the workpiece frame;
+/// without tabs, disabled, or picking no faces, nothing; a part it cannot read is an error.
 
 #[test]
 fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
@@ -693,6 +795,17 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
         "heights": { "step_down": 5 }
     });
     assert!(solids(&ctx, waterline).unwrap().is_empty());
+
+    // A profile with tabs on the part's silhouette (`select: all`, M2j.18; set on the loaded
+    // job, as the format does not take it yet, M2j.19) gets the solid too.
+    let mut loaded = picked_job(&stl, wall_profile(&stl, true, true));
+    let op = &mut loaded.job.setups[0].operations[0];
+    op.geometry.select = pathcraft_job::Selection::All;
+    op.geometry.faces_sha256 = None;
+    let parts = crate::pipeline::load_parts(&ctx, &loaded, &mut Vec::new()).unwrap();
+    let got = crate::pipeline::picked_solids(Some(&ctx), &loaded, 0, &parts, origin, &profile_tabs)
+        .unwrap();
+    assert_eq!(got.get("block").map(|s| s.0.triangle_count()), Some(12));
 
     // The file changed since the job was written: an error, never no solid.
     let loaded = picked_job(&stl, wall_profile(&stl, true, true));
