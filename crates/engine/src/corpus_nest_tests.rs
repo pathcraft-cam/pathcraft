@@ -137,6 +137,7 @@ fn verify_against_every_instance(extra: &[[f64; 4]]) -> pathcraft_oracle::Report
         (id == "every-instance").then_some(pathcraft_reference::PartView {
             curves: Some(curves.as_slice()),
             top,
+            solid: None,
         })
     };
     let cuts = pathcraft_reference::setup_cuts(&job, g.setup_index, &view).unwrap();

@@ -1682,7 +1682,8 @@ fn part_material(
     let mut out = mesh;
     for t in threads {
         let (r, _, _) = t.cylindrical([x, y, 0.0]);
-        if r < 0.5 * t.minor_d() || r > 0.5 * t.major_d {
+        let (ring_lo, ring_hi) = t.ring_radii();
+        if r < ring_lo || r > ring_hi {
             continue;
         }
         let (lo, hi) = (t.z_lo.max(z0), t.z_hi.min(z1));
@@ -1726,10 +1727,12 @@ pub(crate) fn gouge_distance(threads: &[ThreadSpec], bvh: &Bvh, p: [f64; 3]) -> 
 }
 
 /// The distance from leftover stock to the part's surface, never overstated: where a thread
-/// decides, the distance in its axial half-plane times `cos λ`, to the achievable surface where
-/// the thread mills' teeth leave a part of the groove they cannot reach (0 in that part,
-/// [`crate::thread_achievable`]) and to the wall otherwise; the mesh's elsewhere (and never
-/// more than the mesh's, whose surface outside the thread is real).
+/// decides, 0 on the target's material side (stock between the target and the wall is the root
+/// a program may leave at basic, D116 (c)), else the distance in its axial half-plane times
+/// `cos λ`, to the achievable surface where the thread mills' teeth leave a part of the groove
+/// they cannot reach (0 in that part, [`crate::thread_achievable`]) and to the target
+/// otherwise; the mesh's elsewhere (and never more than the mesh's, whose surface outside the
+/// thread is real).
 fn leftover_distance(
     threads: &[ThreadSpec],
     reach: &[Option<Achievable>],
@@ -1740,12 +1743,15 @@ fn leftover_distance(
     let Some((i, t)) = threads.iter().enumerate().find(|(_, t)| t.decides(p)) else {
         return mesh;
     };
+    if t.is_target_material(p) {
+        return 0.0;
+    }
     let axial = match reach.get(i).and_then(Option::as_ref) {
         Some(a) => {
             let (r, th, z) = t.cylindrical(p);
             a.leftover(r, t.phase(th, z))
         }
-        None => t.axial_distance(p),
+        None => t.target_axial_distance(p),
     };
     (axial * m::cos(t.max_lead_angle())).min(mesh)
 }
@@ -1784,7 +1790,8 @@ fn runout_bands(threads: &[ThreadSpec], ends: &[[bool; 2]], x: f64, y: f64) -> V
     let mut out = Vec::new();
     for (t, e) in threads.iter().zip(ends) {
         let (r, _, _) = t.cylindrical([x, y, 0.0]);
-        if !(0.5 * t.minor_d()..=0.5 * t.major_d).contains(&r) {
+        let (ring_lo, ring_hi) = t.ring_radii();
+        if !(ring_lo..=ring_hi).contains(&r) {
             continue;
         }
         if e[0] {
@@ -1998,7 +2005,7 @@ fn ring_spans(
             (th.axis_point[1], th.axis_point[0])
         };
         let d = across - c_across;
-        let (r1, r2) = (0.5 * th.minor_d(), 0.5 * th.major_d);
+        let (r1, r2) = th.ring_radii();
         let annuli = match band {
             None => vec![(r1, r2)],
             Some(w) => vec![(r1, (r1 + w).min(r2)), ((r2 - w).max(r1), r2)],
@@ -2363,6 +2370,7 @@ mod tests {
     fn runout_bands_lie_at_the_ends_inside_material() {
         let t = ThreadSpec {
             crest_d: crate::thread::basic_crest_d(6.0, 1.0, crate::thread::ThreadKind::Internal),
+            root_d: crate::thread::basic_root_d(6.0, 1.0, crate::thread::ThreadKind::Internal),
             axis_point: [10.0, 10.0, 0.0],
             axis_dir: [0.0, 0.0, 1.0],
             major_d: 6.0,
