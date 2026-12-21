@@ -146,6 +146,14 @@ pub struct PartView {
     /// in, which a selection of them records (`geometry.faces_sha256`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub faces_sha256: Option<String>,
+    /// With `face_triangles`: the B-rep edges of a STEP part (M2j.13), in the import's order,
+    /// which is the file's and never the tessellation's (the indices a `geometry.select.edges`
+    /// will name, D137): each its chain of the part's vertices (indices into `vertices_f32`,
+    /// from its start to its end; a closed edge ends where it starts) and the faces whose bounds
+    /// use it (indices as `face_triangles` counts them). They count in the file
+    /// `faces_sha256` names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edges: Option<Vec<EdgeView>>,
     /// With `face_triangles` or `planar_faces`: each face, in the same order, read against the
     /// tool axis `face_axis` (`pathcraft_strategy::picked`, M2j.8): its kind, normal, extent
     /// along the axis and the faces it shares an edge with. A front end picks a pocket's floor,
@@ -165,6 +173,15 @@ pub struct PartView {
     /// shown where it lies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instances: Option<Vec<InstanceView>>,
+}
+
+/// One B-rep edge of a STEP part (`PartView::edges`).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct EdgeView {
+    /// The part's vertices along it, in order (indices into `vertices_f32`).
+    pub vertices: Vec<u32>,
+    /// The faces whose bounds use it, ascending (indices as `face_triangles` counts them).
+    pub faces: Vec<usize>,
 }
 
 /// What a face is against the tool axis `face_axis`, here +Z
@@ -407,6 +424,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 face_triangles: None,
                 planar_faces: None,
                 faces_sha256: None,
+                edges: None,
                 face_kinds: None,
                 face_axis: None,
                 instances: None,
@@ -445,6 +463,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 face_triangles: None,
                 planar_faces: None,
                 faces_sha256: None,
+                edges: None,
                 face_kinds: None,
                 face_axis: None,
                 instances: None,
@@ -696,6 +715,17 @@ impl Command for Scene {
                         view.planar_faces = Some(f.sets().to_vec());
                     } else {
                         view.face_triangles = Some(f.runs());
+                        if !f.edges().is_empty() {
+                            view.edges = Some(
+                                f.edges()
+                                    .iter()
+                                    .map(|e| EdgeView {
+                                        vertices: e.vertices.clone(),
+                                        faces: e.faces.clone(),
+                                    })
+                                    .collect(),
+                            );
+                        }
                     }
                     view.faces_sha256 = Some(sha256.clone());
                     if let PartGeom::Solid(mesh) = part

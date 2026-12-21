@@ -503,6 +503,60 @@ fn job_run_judges_a_face_limited_waterline_against_its_faces() {
     assert_eq!(unselected(&whole), 0.0);
 }
 
+/// `view.scene` gives a STEP part's B-rep edges (M2j.13): a box's 12, each between two faces,
+/// its chain of the part's vertices from corner to corner; a placement keeps them, as it keeps
+/// the faces' runs.
+#[cfg(feature = "step")]
+#[test]
+fn view_scene_names_a_step_parts_edges() {
+    let step = step_box();
+    let job = waterline_job("box.step", "step", &step, json!({}));
+    let r = Registry::new();
+    let mut ctx = ctx_with(&[("box.step", step.clone())]);
+    let scene = |ctx: &mut crate::Ctx, job: &Value| {
+        r.invoke(ctx, "view.scene", json!({ "job": job })).unwrap()["value"]["parts"][0].clone()
+    };
+    let part = scene(&mut ctx, &job);
+    let edges = part["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 12, "{part}");
+    let bytes = crate::base64::decode(part["vertices_f32"].as_str().unwrap()).unwrap();
+    let vertices = bytes.len() / 12;
+    let mut pairs: Vec<Vec<u64>> = Vec::new();
+    for e in edges {
+        let chain = e["vertices"].as_array().unwrap();
+        assert!(chain.len() >= 2, "{e}");
+        assert!(
+            chain
+                .iter()
+                .all(|v| (v.as_u64().unwrap() as usize) < vertices),
+            "{e}"
+        );
+        let faces: Vec<u64> = e["faces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f.as_u64().unwrap())
+            .collect();
+        assert_eq!(faces.len(), 2, "{e}");
+        assert!(faces.iter().all(|&f| f < 6), "{e}");
+        pairs.push(faces);
+    }
+    pairs.sort();
+    pairs.dedup();
+    assert_eq!(pairs.len(), 12);
+    // Turned and mirrored, the same edges.
+    let mut moved = job.clone();
+    moved["parts"][0]["transform"] = json!([[-1, 0, 0, 100], [0, 1, 0, 0], [0, 0, 1, 0]]);
+    moved["setups"][0]["stock"]["shape"] =
+        json!({ "box": { "min": [-10, -10, 0], "max": [140, 110, 23] } });
+    assert_eq!(scene(&mut ctx, &moved)["edges"], part["edges"]);
+    // A mesh part has no edges.
+    let stl = box_stl();
+    let job = waterline_job("box.stl", "stl", &stl, json!({}));
+    let mut ctx = ctx_with(&[("box.stl", stl)]);
+    assert!(scene(&mut ctx, &job).get("edges").is_none());
+}
+
 /// `view.scene` reads each face against +Z for picking (M2j.8): a box's top is a floor at its
 /// height in the view frame, its bottom turned away, its sides walls; each side meets the top,
 /// the bottom and two sides. A mesh part's planar faces get the same, in `planar_faces` order.
