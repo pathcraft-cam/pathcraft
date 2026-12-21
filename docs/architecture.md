@@ -2582,7 +2582,7 @@ checked on the owner's machine before its rotary post.
   new G-code output (a UI export, an MCP tool) goes through `write_if_verified` and so needs a
   `Judged`. `Host::write` itself still takes plain bytes (`sim.render_png` writes images), so
   review keeps G-code away from it.
-* **Verification receipts** (D104, M5.53). Beside every program it writes, `job.run` writes
+* **Verification receipts** (D104, M5.60). Beside every program it writes, `job.run` writes
   `<out>.receipt.json` through the same `Verified`: the SHA-256 of each file the run wrote, in a
   format with its schema in `schemas/` (an additive output, D27). `pathcraft-cli verify
   --receipt` checks that the files a receipt names are unchanged. The goldens hold a receipt

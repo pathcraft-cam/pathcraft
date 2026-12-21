@@ -777,7 +777,7 @@ a licence) follow in v1.x ("Later").
 | M5.50 | Oracle (oracle-only session, D33; oracle.md §2c item 4, there M5.42b): `pathcraft-reference` derives each thread a `thread` operation cuts from the job alone (the selected full circles, the +Z axis, the ISO 68-1 profile, the Z range from the tool's lowest tooth and `heights`, the phase of the job's contract), which the engine hands `verify_threads` in place of the generator's own targets (after M5.44's job change) | 4 | |
 | M5.51 | Oracle (oracle-only session, D33; oracle.md §2c items 4 and 5, there M5.42b): the exact check of a thread mill's moves against the analytic thread and the mesh (the coaxial helix by screw invariance, every other move by a certified Lipschitz search, the inside corners' branch-and-bound), its gouges reported beside the thread region's at `tol.gouge` (D91), a bounded budget per move; a defect thinner than a cell in two directions is caught, and every gouge the region reports the exact check reports too (after M5.50) | 12 | |
 | M5.52 | Oracle (oracle-only session, D33; oracle.md §2c item 5, there M5.42b): the surface a tooth's section can reach in the thread's root, so the corners a crest narrower than the ISO root leaves are no longer reported as leftover, and leftover beyond that surface still is (after M5.50) | 4 | |
-| M5.53 | Verification receipt (D104): `job.run` writes `<out>.receipt.json` beside every program, through `Verified`, with the SHA-256 of each file the run wrote; its schema in `schemas/` (additive, D27); `pathcraft-cli verify --receipt` checks the files a receipt names; the goldens gain a receipt per case; `sha2` as an engine dependency, its licence file read and recorded in `ATTRIBUTION.md` (architecture §13) | 10 | |
+| M5.60 | Verification receipt (D104): `job.run` writes `<out>.receipt.json` beside every program, through `Verified`, with the SHA-256 of each file the run wrote; its schema in `schemas/` (additive, D27); `pathcraft-cli verify --receipt` checks the files a receipt names; the goldens gain a receipt per case; `sha2` as an engine dependency, its licence file read and recorded in `ATTRIBUTION.md` (architecture §13) | 10 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
@@ -893,7 +893,7 @@ Exit criteria:
 Blocked by: —
 
 Goal: `pathcraft-sender`, a separate program that sends a machine only the files a verification
-receipt names (M5.53, D104), in three stages (D105). The design is
+receipt names (M5.60, D104), in three stages (D105). The design is
 [architecture §14](architecture.md#14-machine-sender-after-10-m8): a sans-I/O protocol core, a
 driver per protocol family configured by data profiles (D110), no plugin system and no
 scripting, no sender function reachable from MCP, the CLI's `call` or the control channel (a
