@@ -196,3 +196,110 @@ fn done_fills_in_the_side_and_the_bottom() {
     s.click("Apply operation");
     assert_eq!(op(s.h)["heights"]["bottom"], json!(-9.0));
 }
+
+/// A plain *Done* on the faces the mode started with keeps the values the user gave (a bottom
+/// above the walls' foot, the side on the line): the engine then says they differ from the
+/// faces (`faces_differ`). Only what the form leaves out is filled in.
+#[test]
+fn done_on_the_same_faces_keeps_the_users_values() {
+    let mut h = profile();
+    let mut s = Script::new(&mut h);
+    s.type_into("Bottom (mm)", "-8");
+    s.choose("Side", "On the line");
+    s.click("Apply operation");
+    s.click(SELECT_GEOMETRY);
+    s.click(DONE);
+    assert!(s.h.query_by_label(crate::editors::UNSAVED).is_none());
+    let op = s.h.state().job().unwrap()["setups"][0]["operations"][0].clone();
+    assert_eq!(op["heights"]["bottom"], json!(-8.0));
+    assert_eq!(op["kind"]["profile"]["side"], json!("on"));
+}
+
+/// An outline and a hole picked together, on a STEP block with rounded corners and a hole
+/// through it: the side is the outline's (`outside`, the hole being a cavity inside it), the
+/// bottom the block's underside, and the job plans with no `faces_differ`. (Corpus 40's pocket
+/// is blind: its loop with the outline's bottom would cut its floor, which the engine refuses.)
+#[test]
+fn an_outline_and_a_hole_together_are_outside() {
+    let step = pathcraft_import::step::block_file([80.0, 40.0, 15.0], 5.0, &[[40.0, 20.0, 8.0]])
+        .into_bytes();
+    let mut job: Value =
+        serde_json::from_slice(include_bytes!("../../../corpus/01-block/job.json")).unwrap();
+    job["parts"][0]["source"] = json!({
+        "path": "block.step", "sha256": pathcraft_engine::sha256::hex(&step), "format": "step"
+    });
+    job["setups"][0]["stock"]["shape"]["box"]["max"] = json!([100, 60, 16]);
+    job["setups"][0]["operations"] = json!([{
+        "id": "cut-out", "tool": "flat6", "kind": { "profile": { "side": "outside" } },
+        "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+        "heights": { "step_down": 5, "bottom": -16 }
+    }]);
+    let mut host = MemHost::default();
+    host.files.insert(
+        crate::abs!("/w/job.json").into(),
+        serde_json::to_vec(&job).unwrap(),
+    );
+    host.files
+        .insert(format!("{}/w/block.step", crate::harness::DRIVE), step);
+    let mut h = harness_sized(shell_with(host), TALL);
+    h.state_mut()
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
+        .unwrap();
+    h.state_mut().refresh();
+    h.run();
+    Script::new(&mut h).click("Operation cut-out");
+    let scene = h.state().view().pick_scene().unwrap().clone();
+    let walls: Vec<usize> = (0..scene.face_count("block"))
+        .filter(|&f| {
+            scene
+                .face_kind("block", f)
+                .is_some_and(|k| k.kind == FaceKindName::Wall)
+        })
+        .collect();
+    let first = groups::wall_loop(&scene, "block", walls[0]);
+    let other: Vec<usize> = walls
+        .iter()
+        .copied()
+        .filter(|w| !first.contains(w))
+        .collect();
+    let second = groups::wall_loop(&scene, "block", other[0]);
+    let (outline, hole) = if first.len() > second.len() {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(
+        (outline.len(), hole.len()),
+        (8, 1),
+        "four sides, four corners; the hole"
+    );
+    let mut s = Script::new(&mut h);
+    s.click(SELECT_GEOMETRY);
+    for wall in [outline[0], hole[0]] {
+        while s.shell().geometry_mode().unwrap().current != Some(wall) {
+            s.key("next face", Modifiers::NONE, egui::Key::ArrowDown);
+        }
+        s.key("pick its loop", Modifiers::NONE, egui::Key::Space);
+    }
+    let mut both = [outline, hole].concat();
+    both.sort_unstable();
+    assert_eq!(chosen(s.h), both);
+    s.type_into("Bottom (mm)", "");
+    s.click(DONE);
+    s.click("Apply operation");
+    let op = s.h.state().job().unwrap()["setups"][0]["operations"][0].clone();
+    assert_eq!(op["kind"]["profile"]["side"], json!("outside"));
+    // The block's underside, the stock's top 16 above it.
+    assert_eq!(op["heights"]["bottom"], json!(-16.0));
+    let v =
+        s.h.state_mut()
+            .call("toolpath.generate", json!({ "session": true }))
+            .unwrap();
+    let codes: Vec<&Value> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["code"])
+        .collect();
+    assert!(!codes.contains(&&json!("faces_differ")), "{codes:?}");
+}

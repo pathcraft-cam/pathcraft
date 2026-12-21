@@ -81,8 +81,10 @@
 //! A face that is no wall is refused as for a pocket. *Done* fills in the side from the
 //! outermost loop chosen (`outside` round material, `inside` round a cavity, as the strategy
 //! reads the loops' nesting) and the bottom at the walls' lowest point, in the workpiece frame,
-//! editable as a pocket's depth. For a pocket or a profile *Done* fills these in even when the
-//! faces are the ones the mode started with.
+//! editable as a pocket's depth, or says in the banner that the walls do not tell the side.
+//! For a pocket or a profile *Done* fills these in where the faces changed, or where the form
+//! has none (the same faces fill in what a job left out); a value the user gave for the same
+//! faces stays, so the engine can warn that it differs.
 //!
 //! Rule 7: picking casts along the view direction in the workpiece frame
 //! (`view3d::pick`); nothing here assumes a tool axis.
@@ -242,6 +244,19 @@ impl GeometryMode {
             mm(a),
             mm(b)
         ))
+    }
+
+    /// The banner's note while a profile's walls are chosen whose side cannot be told (M2j.10):
+    /// *Done* then leaves the side and the bottom as they are.
+    pub fn walls_note(&self, scene: &PickScene) -> Option<String> {
+        (self.picking == Picking::Profile
+            && !self.chosen.is_empty()
+            && self.profile_values(scene).is_none())
+        .then(|| {
+            "The walls chosen do not tell which side the material is on (the view gives no \
+             normals for them), so Done leaves the side and the bottom as they are"
+                .to_owned()
+        })
     }
 
     /// A profile's side and bottom from the walls chosen (M2j.10), in the scene's frame: the
@@ -606,22 +621,23 @@ impl Shell {
                 crate::labels::contour_list(&entries),
             );
             form.values.insert(FACES_FILE.to_owned(), sha.clone());
-            // A pocket's depth from its floor (M2j.9), as a change not applied yet that stays
-            // editable: a bottom the user then gives differently is the engine's
-            // `faces_differ` warning, or its error below the floor (D132).
+            // The values the faces give, as changes not applied yet that stay editable: a
+            // pocket's depth from its floor (M2j.9), a profile's side and bottom from its walls
+            // (M2j.10). Filled where the faces changed or the form has none: a value the user
+            // gave for the same faces stays, so the engine can say it differs (`faces_differ`)
+            // or refuse it where it would cut the part (D132).
+            let changed = m.chosen != m.start;
+            let mut fill = |key: &str, value: String| {
+                if changed || form.values.get(key).is_none_or(|v| v.trim().is_empty()) {
+                    form.values.insert(key.to_owned(), value);
+                }
+            };
             if let Some(h) = floor {
-                form.values
-                    .insert(BOTTOM.to_owned(), crate::form::number_text(&json!(h + 0.0)));
+                fill(BOTTOM, crate::form::number_text(&json!(h + 0.0)));
             }
-            // A profile's side and bottom from its walls (M2j.10), the same way: a side or a
-            // bottom then given differently is `faces_differ`, or an error where it would cut
-            // the part (D132).
             if let Some((side, low)) = walls {
-                form.values.insert(SIDE.to_owned(), side.to_owned());
-                form.values.insert(
-                    BOTTOM.to_owned(),
-                    crate::form::number_text(&json!(low + 0.0)),
-                );
+                fill(SIDE, side.to_owned());
+                fill(BOTTOM, crate::form::number_text(&json!(low + 0.0)));
             }
         } else if m.from_all && m.chosen.len() == m.count {
             form.values
@@ -824,7 +840,10 @@ impl Shell {
         let (keys, (one, many)) = (m.keys(), m.nouns());
         let note = m.region_note.clone();
         let refused = m.refused.clone();
-        let floors = self.view.pick_scene().and_then(|s| m.floors_note(s));
+        let floors = self
+            .view
+            .pick_scene()
+            .and_then(|s| m.floors_note(s).or_else(|| m.walls_note(s)));
         let (chips, kinds, hint) = (m.chips(), m.kinds, m.click_hint());
         // Along the top, right of the view cube (it stays in view), centred in the room left
         // there, or under the cube where that room is narrow (M2g.11).
