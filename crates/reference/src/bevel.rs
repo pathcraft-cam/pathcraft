@@ -35,7 +35,7 @@
 //! the chamfer selects its bevels (`faces::target_triangles_bevelled`).
 //!
 //! **Refused besides the scope:** bevels that meet or touch each other or another edge of the
-//! top face, a loop with a segment of no length across the tool axis, and any triangle of a face
+//! top face, or whose inner line comes within [`MEET_TOL`] of another inner line or boundary, a loop with a segment of no length across the tool axis, and any triangle of a face
 //! other than the top and the loop's walls that meets the wedge the bevel removes (the band
 //! between the loop and its inner line, from the foot's height up to the top), such as a cavity
 //! under the band. The surgery's work is held to [`crate::tabs::MAX_OWNER_WORK`] and its result
@@ -80,8 +80,16 @@ pub const FACE_ANGLE_TOL: f64 = pathcraft_mesh::cylinder::ANGLE_TOL;
 pub const HEIGHT_TOL: f64 = pathcraft_mesh::cylinder::RADIAL_TOL;
 
 /// The most vertices and triangles the bevelled part may have together: the derived part's
-/// segment cap, [`crate::derive::MAX_SEGMENTS`], in a new use (proposed to the owner).
+/// segment cap, [`crate::derive::MAX_SEGMENTS`], in a new use, approved by the owner on
+/// 2026-12-21.
 pub const MAX_OUTPUT: usize = crate::derive::MAX_SEGMENTS;
+
+/// How close (mm) a bevel's inner line may come to another inner line, or to another boundary
+/// of its top face, before the bevels are taken as meeting and refused: D139's
+/// `mesh::cylinder::RADIAL_TOL` (1e-3 mm) reused as a distance, approved by the owner on
+/// 2026-12-21. Exact touching is lost to rounding (the 40 × 20 block's long sides at `w = 10`
+/// leave their inner lines 4e-15 mm apart), so it is refused by this distance.
+pub const MEET_TOL: f64 = pathcraft_mesh::cylinder::RADIAL_TOL;
 
 /// The bevelled part: its mesh and its faces as runs over its triangles (module docs): the
 /// part's faces in their order, then one face per chamfer on picked edges, holding its bevels.
@@ -1006,6 +1014,8 @@ fn rebuild(
         }
         // Replace picked loops by their inner lines, oriented as the ring.
         let mut replaced = Vec::new();
+        // The inner lines among the new boundary's rings.
+        let mut inner_rings: BTreeSet<Vec<u32>> = BTreeSet::new();
         for r in rings {
             work.spend(r.len() as u64, "reading the top faces' boundaries", &at)?;
             let set: BTreeSet<u32> = r.iter().copied().collect();
@@ -1027,6 +1037,7 @@ fn rebuild(
                     if !same {
                         ring.reverse();
                     }
+                    inner_rings.insert(ring.clone());
                     replaced.push(ring);
                 }
                 None => replaced.push(r),
@@ -1053,24 +1064,26 @@ fn rebuild(
                 "top face {f} is not one region after the bevels"
             )));
         };
-        // Simple and apart: no two boundary segments of the new face cross or touch.
-        let mut segs: Vec<(Vec2, Vec2)> = Vec::new();
+        // Simple and apart: no two boundary segments of the new face cross or touch, and no
+        // inner line comes within MEET_TOL of another segment.
+        let mut segs: Vec<(Vec2, Vec2, bool)> = Vec::new();
         for r in std::iter::once(outer).chain(holes.iter()) {
             let p = flat(r)?;
             let n = p.len();
-            segs.extend((0..n).map(|k| (p[k], p[(k + 1) % n])));
+            let line = inner_rings.contains(r);
+            segs.extend((0..n).map(|k| (p[k], p[(k + 1) % n], line)));
         }
         work.spend(
             (segs.len() as u64).saturating_mul(segs.len() as u64),
             "checking the bevelled top face's edges",
             &at,
         )?;
-        for (i, &(a, b)) in segs.iter().enumerate() {
-            for &(c, d) in segs.iter().skip(i + 1) {
+        for (i, &(a, b, la)) in segs.iter().enumerate() {
+            for &(c, d, lc) in segs.iter().skip(i + 1) {
                 if a == c || a == d || b == c || b == d {
                     continue;
                 }
-                if crosses(a, b, c, d) {
+                if crosses(a, b, c, d) || ((la || lc) && segment_distance(a, b, c, d) < MEET_TOL) {
                     return Err(unsupported(format!(
                         "the bevels meet each other or another edge of the top face near ({}, {})",
                         a.x, a.y
@@ -1249,6 +1262,27 @@ fn facing_up(verts: &[Vec3], t: [u32; 3], at: &str) -> Result<[u32; 3], Error> {
     );
     let n = (b - a).cross(c - a);
     Ok(if n.z < 0.0 { [t[0], t[2], t[1]] } else { t })
+}
+
+/// The distance in the plane between segments `ab` and `cd`.
+fn segment_distance(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f64 {
+    if crosses(a, b, c, d) {
+        return 0.0;
+    }
+    let to = |p: Vec2, q: Vec2, r: Vec2| {
+        let e = r - q;
+        let l2 = e.dot(e);
+        let s = if l2 > 0.0 {
+            ((p - q).dot(e) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (p - (q + e * s)).length()
+    };
+    to(a, c, d)
+        .min(to(b, c, d))
+        .min(to(c, a, b))
+        .min(to(d, a, b))
 }
 
 /// Whether segments `ab` and `cd` cross or touch: a point in common, an end of one on the

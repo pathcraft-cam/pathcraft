@@ -73,7 +73,9 @@ directions are read within `bevel::FACE_ANGLE_TOL` and the loop's height within
 `bevel::HEIGHT_TOL` (D139's 0.01° and 1e-3 mm in a new use, approved by the owner on 2026-12-21).
 The surgery's work is held to the reference's `MAX_OWNER_WORK` and its output to
 `bevel::MAX_OUTPUT` vertices and triangles (the derived part's segment cap in a new use,
-proposed to the owner), past either `too_large`. Every triangle of the bevelled part keeps the
+approved by the owner on 2026-12-21), past either `too_large`. Bevels whose inner lines come
+within `bevel::MEET_TOL` (D139's 1e-3 mm reused as a distance, approved by the owner on
+2026-12-21) of each other or of another boundary of the top face are refused as meeting. Every triangle of the bevelled part keeps the
 face it came from, and each chamfer's bevels form a face after the part's, so the target faces
 (§2 step 4) are read over the bevelled part's own triangles: a face selection names the part's
 faces, a chamfer on edges its bevels (`faces::target_triangles_bevelled`). Tests:

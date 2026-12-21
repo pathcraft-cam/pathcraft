@@ -519,15 +519,28 @@ fn refused(job: &Job, part: &(Mesh, Vec<usize>, Vec<Edge>), says: &str) {
 }
 
 /// Review of #107, B3: bevels that meet are refused: the block's long sides bevelled 10.5 mm
-/// wide cross over the ridge at y = 10; 9.5 mm wide they stay apart. Bevels of two loops that
-/// touch are refused by the crossing test (`a_hole_whose_bevel_touches_the_outline_is_refused`). (At exactly 10 mm the inner
-/// lines' rounding leaves them 4e-15 mm apart: touching is decided exactly, so this one passes;
-/// `crossing_segments_include_touching_ones` holds the touching rule itself.)
+/// wide cross over the ridge at y = 10; 9.5 mm wide they stay apart. Near-touching ones too
+/// (the owner's `MEET_TOL`, 1e-3 mm): at `w = 10` the inner lines touch (4e-15 mm apart after
+/// rounding) and at 9.9996 they lie 8e-4 mm apart, both refused; at 9.999 (2e-3 mm apart) the
+/// band is accepted. A bevel touching another boundary of the top face:
+/// `a_hole_whose_bevel_touches_the_outline_is_refused`.
 #[test]
 fn bevels_that_meet_are_refused() {
     let part = block();
     // Crossed, the inner line turns inside out: no region is left of the top.
     refused(&chamfer_job(&[0, 1, 2, 3], 10.5), &part, "not one region");
+    refused(&chamfer_job(&[0, 1, 2, 3], 10.0), &part, "meet");
+    refused(&chamfer_job(&[0, 1, 2, 3], 9.9996), &part, "meet");
+    assert!(
+        bevel(
+            &chamfer_job(&[0, 1, 2, 3], 9.999),
+            &part.0,
+            &part.1,
+            &part.2
+        )
+        .unwrap()
+        .is_some()
+    );
     assert!(
         bevel(&chamfer_job(&[0, 1, 2, 3], 9.5), &part.0, &part.1, &part.2)
             .unwrap()
