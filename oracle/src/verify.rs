@@ -18,6 +18,7 @@ use crate::heightmap::CellRect;
 use crate::heightmap::FeedContact;
 use crate::heightmap::Heightmap;
 use crate::heightmap::RapidContact;
+use crate::heightmap::RapidSweep;
 use crate::heightmap::StockModel;
 use crate::heightmap::Unsupported;
 use crate::heightmap::part_surface;
@@ -401,12 +402,19 @@ impl TriRun {
         }
     }
 
-    fn rapid(&mut self, cutter: &CutterShape, s: &PoseSegment, noise: f64, r: &RapidContact) {
+    fn rapid(
+        &mut self,
+        cutter: &CutterShape,
+        s: &PoseSegment,
+        sweep: RapidSweep,
+        noise: f64,
+        r: &RapidContact,
+    ) {
         if self.agree.error.is_some() {
             return;
         }
         self.agree.rapids += 1;
-        match self.model.rapid_contact(cutter, s, noise) {
+        match self.model.rapid_contact(cutter, s, sweep, noise) {
             Ok(t) => {
                 if t != *r {
                     self.agree.rapid_mismatches += 1;
@@ -4098,7 +4106,9 @@ impl<'a> Run<'a> {
             self.holder_table_rapid(tool, a, b, out);
         }
         let Some(hm) = &self.hm else { return false };
-        let (shape, swept) = match keep_down {
+        // A rapid along the tool axis sweeps the cutter's own profile (owner decision, issue
+        // #13); a keep-down rapid keeps the grown cylinder, its clearance in every direction.
+        let (shape, swept, sweep) = match keep_down {
             Some(c) => {
                 let down = Vec3::new(0.0, 0.0, c);
                 (
@@ -4107,13 +4117,14 @@ impl<'a> Run<'a> {
                         from: Pose::new(s.from.p - down, s.from.axis),
                         to: Pose::new(s.to.p - down, s.to.axis),
                     },
+                    RapidSweep::Cylinder,
                 )
             }
-            None => (tool.shape, *s),
+            None => (tool.shape, *s, RapidSweep::ProfileAlongAxis),
         };
-        let rc = hm.rapid_contact(&shape, &swept, self.tol.height_noise_mm);
+        let rc = hm.rapid_contact(&shape, &swept, sweep, self.tol.height_noise_mm);
         if let (Some(t), Ok(r)) = (&mut self.tri, &rc) {
-            t.rapid(&shape, &swept, self.tol.height_noise_mm, r);
+            t.rapid(&shape, &swept, sweep, self.tol.height_noise_mm, r);
         }
         match rc {
             Err(u) => {
@@ -4671,16 +4682,29 @@ impl<'a> Run<'a> {
             // definition in §2 step 3b): sub-micron overcuts at walls that do not run along
             // the grid would otherwise read as full-depth gouges (issue #13). The exact part
             // check judges walls.
-            let near_surface = |ex: &ExactPart| {
+            let near_surface = |ex: &ExactPart, h: f64| {
                 let d = |z: f64| ex.bvh().distance(Vec3::new(g.cx(i), g.cy(j), z));
                 d(h).max(d((h + ph) / 2.0)) <= self.tol.gouge_mm
             };
             if tag != 0
                 && ph.is_finite()
                 && h < ph - self.tol.gouge_mm
-                && !self.exact.as_ref().is_some_and(near_surface)
+                && !self.exact.as_ref().is_some_and(|ex| near_surface(ex, h))
             {
                 rec.gouge = Some((tag, ph - h, h));
+            }
+            // The floor of a hollow a necked cutter's flutes cut under the column's top (#41):
+            // the column keeps its height, so the hollow is judged on its own, by the same rule.
+            if let Some((f32_, ftag)) = hm.hollow(i, j) {
+                let f = f64::from(f32_);
+                if ftag != 0
+                    && ph.is_finite()
+                    && f < ph - self.tol.gouge_mm
+                    && !self.exact.as_ref().is_some_and(|ex| near_surface(ex, f))
+                    && rec.gouge.is_none_or(|(_, d, _)| ph - f > d)
+                {
+                    rec.gouge = Some((ftag, ph - f, f));
+                }
             }
             rec.above_bottom = h > bottom;
             rec.above_target = normal(k, h - target(i, j));

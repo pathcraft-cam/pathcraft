@@ -60,7 +60,21 @@ pub fn target_triangles(
     part: &str,
     faces: PartFaces<'_>,
 ) -> Result<Option<Vec<bool>>, Error> {
-    triangles_of(job, setup, part, faces, None)
+    triangles_of(job, setup, part, faces, None, &[])
+}
+
+/// [`target_triangles`] over a part with bevels taken off (M2j.15, [`crate::bevel::Bevelled`]):
+/// its faces are the part's, then one per chamfer on picked edges, `bevels` naming each such
+/// operation's index in the setup and its face. Such a chamfer selects its bevel's face; a face
+/// selection names the part's faces only.
+pub fn target_triangles_bevelled(
+    job: &Job,
+    setup: usize,
+    part: &str,
+    faces: PartFaces<'_>,
+    bevels: &[(usize, usize)],
+) -> Result<Option<Vec<bool>>, Error> {
+    triangles_of(job, setup, part, faces, None, bevels)
 }
 
 /// The triangles operation `op` of setup `setup` picks on part `part`, as
@@ -73,7 +87,7 @@ pub fn op_triangles(
     part: &str,
     faces: PartFaces<'_>,
 ) -> Result<Option<Vec<bool>>, Error> {
-    triangles_of(job, setup, part, faces, Some(op))
+    triangles_of(job, setup, part, faces, Some(op), &[])
 }
 
 /// [`target_triangles`] over every operation, or over operation `only` alone.
@@ -83,6 +97,7 @@ fn triangles_of(
     part: &str,
     faces: PartFaces<'_>,
     only: Option<usize>,
+    bevels: &[(usize, usize)],
 ) -> Result<Option<Vec<bool>>, Error> {
     let at_setup = format!("/setups/{setup}");
     let s = job.setups.get(setup).ok_or_else(|| {
@@ -132,9 +147,16 @@ fn triangles_of(
             continue;
         }
         let at = format!("{at_setup}/operations/{j}/geometry/select");
-        let selected = match &op.geometry.select {
-            Selection::All => return Ok(None),
-            Selection::Faces(f) => f,
+        // A chamfer on picked edges selects the face of its bevel, where the part has one.
+        let bevel = bevels.iter().find(|&&(o, _)| o == j).map(|&(_, f)| f);
+        let bevel_face;
+        let selected = match (&op.geometry.select, bevel) {
+            (Selection::All, _) => return Ok(None),
+            (Selection::Faces(f), _) => f,
+            (Selection::Edges(_), Some(f)) => {
+                bevel_face = [u32::try_from(f).unwrap_or(u32::MAX)];
+                &bevel_face[..]
+            }
             _ => {
                 return Err(Error::new(
                     code::UNSUPPORTED,
@@ -185,9 +207,13 @@ fn triangles_of(
             }
         };
         let ends = runs_end(face_runs, triangles, &at)?;
+        // A face selection names the part's own faces, never a bevel's.
+        let own = ends.len().saturating_sub(bevels.len());
+        let named = if bevel.is_some() { ends.len() } else { own };
         for (i, &face) in selected.iter().enumerate() {
             let range = usize::try_from(face)
                 .ok()
+                .filter(|&f| f < named)
                 .and_then(|f| {
                     let end = *ends.get(f)?;
                     let start = match f.checked_sub(1) {
@@ -201,9 +227,8 @@ fn triangles_of(
                         code::INVALID_JOB,
                         format!("{at}/faces/{i}"),
                         format!(
-                            "operation {} selects face {face}, but part `{part}` has {} faces",
+                            "operation {} selects face {face}, but part `{part}` has {own} faces",
                             op.id,
-                            ends.len()
                         ),
                     )
                 })?;

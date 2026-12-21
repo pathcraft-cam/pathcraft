@@ -362,6 +362,10 @@ struct Interp<'a> {
     speed: f64,
     spindle: SpindleDir,
     tool: Option<u32>,
+    /// The tool the last M6 loaded.
+    loaded: Option<u32>,
+    /// The H word of an active `G43 H<n>` and its column (always the loaded tool, or an error).
+    tlo: Option<(u32, usize)>,
     flood: bool,
     mist: bool,
     pos: Joints,
@@ -433,6 +437,8 @@ impl<'a> Interp<'a> {
             speed: 0.0,
             spindle: SpindleDir::Off,
             tool: None,
+            loaded: None,
+            tlo: None,
             flood: false,
             mist: false,
             pos: machine.start,
@@ -729,6 +735,7 @@ impl<'a> Interp<'a> {
                     "M6 without a selected tool (T)".to_owned(),
                 )
             })?;
+            self.loaded = Some(t);
             self.emit(EventKind::ToolChange { t }, line, col)?;
             if self.profile.m6_clears_speed {
                 self.speed = 0.0;
@@ -834,8 +841,31 @@ impl<'a> Interp<'a> {
         if let Some((_, col)) = cls.g[G_COMP] {
             self.emit(EventKind::Mode(Mode::CutterCompOff), line, col)?;
         }
-        if let Some((_, col)) = cls.g[G_TLO] {
-            self.emit(EventKind::Mode(Mode::ToolLengthOffsetOff), line, col)?;
+        if let Some((t, col)) = cls.g[G_TLO] {
+            if t == 430 {
+                let h = self.g43(&mut cls, line, col)?;
+                self.tlo = Some((h, col));
+                self.emit(EventKind::Mode(Mode::ToolLengthOffset { h }), line, col)?;
+            } else {
+                self.tlo = None;
+                self.emit(EventKind::Mode(Mode::ToolLengthOffsetOff), line, col)?;
+            }
+        }
+        // An M6 under an active G43 H<n> (6 runs before 14): the offset of tool n would apply
+        // to another tool, so the block must state G43 H<new tool> or G49 itself.
+        if let (Some((h, _)), Some((_, col))) = (self.tlo, cls.m[M_TOOL])
+            && self.loaded != Some(h)
+        {
+            return Err(err(
+                code::E_UNSUPPORTED,
+                col,
+                format!(
+                    "M6 loads tool {} while G43 H{h} is active: the controller would apply the \
+                     length of tool {h} to it; put G43 H<new tool> or G49 on the same line",
+                    self.loaded
+                        .map_or_else(|| "?".to_owned(), |t| t.to_string())
+                ),
+            ));
         }
         // 15. WCS. After motion the position in the new WCS is unknown to the reader.
         if let Some((t, col)) = cls.g[G_WCS] {
@@ -1235,6 +1265,50 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// The H of a `G43` the reader accepts (owner decision, issue #12): `G43 H<n>` with n the
+    /// tool the last M6 loaded, on a profile that reads it with a tool table. Every other form
+    /// is refused, because its offset is controller state the reader cannot know.
+    fn g43(&self, cls: &mut Cls, line: usize, col: usize) -> Result<u32, Diagnostic> {
+        let refuse = |c: usize, why: String| {
+            Diagnostic::new(code::E_UNSUPPORTED, line, c, format!("G43: {why}"))
+        };
+        let Some((h, hcol)) = cls.take(b'H') else {
+            return Err(refuse(
+                col,
+                "without H the offset is the loaded tool's as the controller is set up; the \
+                 reader reads only G43 H<n> with n the tool loaded by the last M6"
+                    .to_owned(),
+            ));
+        };
+        let h = int_word(h).ok_or_else(|| {
+            Diagnostic::new(
+                code::E_VALUE,
+                line,
+                hcol,
+                "H must be a non-negative integer",
+            )
+        })?;
+        match self.loaded {
+            None => Err(refuse(
+                hcol,
+                format!("H{h} before any M6: the tool in the spindle is unknown"),
+            )),
+            // H0 means "the tool in the spindle" or tool 0 of the table, depending on the
+            // changer (LC-G): refused whatever is loaded.
+            Some(_) if h == 0 => Err(refuse(
+                hcol,
+                "H0's meaning depends on the controller's tool changer".to_owned(),
+            )),
+            Some(t) if t != h => Err(refuse(
+                hcol,
+                format!(
+                    "H{h} is not the loaded tool (T{t}): only the loaded tool's offset is read"
+                ),
+            )),
+            Some(_) => Ok(h),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn arc(
         &mut self,
@@ -1265,18 +1339,38 @@ impl<'a> Interp<'a> {
             Units::Mm => self.profile.arc_tol_mm,
             Units::Inch => self.profile.arc_tol_inch * 25.4,
         };
+        // A centre word for the axis normal to the plane: an error on RS274NGC, ignored with a
+        // warning elsewhere; either way the message names the word and the plane's own words.
+        let letter = |i: usize| char::from(OFFSETS.get(i).copied().unwrap_or(b'I'));
+        let (gname, in1, in2) = match self.plane {
+            Plane::Xy => ("G17", letter(0), letter(1)),
+            Plane::Zx => ("G18", letter(0), letter(2)),
+            Plane::Yz => ("G19", letter(1), letter(2)),
+        };
         let off_n = OFFSETS.get(n).copied().unwrap_or(b'K');
-        if cls.has(off_n) {
-            sink.push(err(
-                code::W_ARC_OFFPLANE,
-                cls.col(off_n),
-                format!(
-                    "{} word is not in the arc plane and is ignored",
-                    off_n as char
-                ),
-            ));
+        let offplane = cls.has(off_n).then(|| {
+            format!(
+                "{} is not a centre word of {gname} (its centre words are {in1} and {in2})",
+                off_n as char
+            )
+        });
+        if let Some(why) = &offplane {
+            let ocol = cls.col(off_n);
+            if self.profile.arc_offplane_error {
+                return Err(err(
+                    code::E_ARC_OFFPLANE,
+                    ocol,
+                    format!("{why}; {} refuses it", self.profile.id),
+                ));
+            }
+            sink.push(err(code::W_ARC_OFFPLANE, ocol, format!("{why}; ignored")));
             cls.take(off_n);
         }
+        // An arc error after an ignored out-of-plane word names that word as the likely cause.
+        let note = |msg: String| match &offplane {
+            Some(why) => format!("{msg} ({why})"),
+            None => msg,
+        };
         let off1 = cls.take(OFFSETS.get(e1).copied().unwrap_or(b'I'));
         let off2 = cls.take(OFFSETS.get(e2).copied().unwrap_or(b'J'));
         let r_word = cls.take(b'R');
@@ -1364,7 +1458,7 @@ impl<'a> Interp<'a> {
                 return Err(err(
                     code::E_ARC_NOOFFSET,
                     col,
-                    "arc without in-plane centre offsets".to_owned(),
+                    note("arc without in-plane centre offsets".to_owned()),
                 ));
             }
             let o1 = off1.map_or(0.0, |o| o.0 * s);
@@ -1376,7 +1470,7 @@ impl<'a> Interp<'a> {
                         return Err(err(
                             code::E_ARC_NOOFFSET,
                             col,
-                            "G90.1 arc needs both in-plane centre coordinates".to_owned(),
+                            note("G90.1 arc needs both in-plane centre coordinates".to_owned()),
                         ));
                     }
                     (o1, o2)
@@ -1389,14 +1483,16 @@ impl<'a> Interp<'a> {
             return Err(err(
                 code::E_ARC_RADIUS,
                 col,
-                "arc with zero radius".to_owned(),
+                note("arc with zero radius".to_owned()),
             ));
         }
         if (r0 - r1).abs() > tol {
             return Err(err(
                 code::E_ARC_RADIUS,
                 col,
-                format!("start radius {r0} mm and end radius {r1} mm differ by more than {tol} mm"),
+                note(format!(
+                    "start radius {r0} mm and end radius {r1} mm differ by more than {tol} mm"
+                )),
             ));
         }
         if self.profile.arc_mode_configurable && !self.arc_mode_set && !self.warned_noarcmode {
@@ -1452,6 +1548,11 @@ fn check_g(t: u16, p: &Profile) -> Result<(), (&'static str, String)> {
                  the path by a radius only it knows)"
             ),
         )),
+        430 if p.g43_loaded_tool && !p.tool_table => unsupported(
+            "the machine definition states no tool table, so the offset is controller state the \
+             reader cannot know",
+        ),
+        430 if p.g43_loaded_tool => Ok(()),
         430..=432 => unsupported("tool length offsets are controller state the reader cannot know"),
         100 | 920..=923 => unsupported("coordinate offsets set by the program are not interpreted"),
         382..=385 => unsupported("probing is not supported"),

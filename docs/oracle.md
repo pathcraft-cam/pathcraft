@@ -59,6 +59,31 @@ against the derived part exactly as against their `carved_plate` models, which t
 must match within 0.002 mm, the owner's bound (issue #397, 2026-12-06: twice the facet
 tolerance; measured at most 0.000975 mm); a wall cut past the outline and a floor too deep caught at their lines).
 
+**Chamfers on picked edges (D137, M2j.15).** A chamfer that picks a STEP part's edges is judged
+against the part with the bevel it asks for taken off, which the reference derives from the job
+and the part alone (`reference::bevel`): the picked edges chained into closed loops where a
+vertical wall below meets a horizontal planar face above; the top lowered to
+`h − d·(1 − s/w)` within the operation's `width` `w` of the loop, `d = w / tan(α/2)` for the
+tool's included angle `α` (a mitre where the material turns in, an arc within the reference's
+`PATH_TOL` of the circle, its chords inside it, where it turns away); the walls clipped at
+`h − d`; the result checked closed. Anything else (a sloped top, a leaning wall, an open chain,
+a bevel deeper than its wall, bevels that meet or touch, a segment of no length across the tool
+axis, other part geometry in the wedge a bevel removes, a mesh part) is `unsupported`. The faces'
+directions are read within `bevel::FACE_ANGLE_TOL` and the loop's height within
+`bevel::HEIGHT_TOL` (D139's 0.01° and 1e-3 mm in a new use, approved by the owner on 2026-12-21).
+The surgery's work is held to the reference's `MAX_OWNER_WORK` and its output to
+`bevel::MAX_OUTPUT` vertices and triangles (the derived part's segment cap in a new use,
+approved by the owner on 2026-12-21), past either `too_large`. Bevels whose inner lines come
+within `bevel::MEET_TOL` (D139's 1e-3 mm reused as a distance, approved by the owner on
+2026-12-21) of each other or of another boundary of the top face are refused as meeting. Every triangle of the bevelled part keeps the
+face it came from, and each chamfer's bevels form a face after the part's, so the target faces
+(§2 step 4) are read over the bevelled part's own triangles: a face selection names the part's
+faces, a chamfer on edges its bevels (`faces::target_triangles_bevelled`). Tests:
+`crates/reference/src/bevel/tests.rs` (a straight-edged and a circular loop against the
+analytic bevel; the bevel no gouge, a cut `tol.gouge` + 0.002 mm past it a gouge, at an arc
+corner too, an uncut bevel and a cut 0.05 mm short of it leftover; each refusal) and the
+engine's `a_bevelled_part_takes_its_target_faces_over_its_own_triangles`.
+
 **Inlays (M5.39, D113).** An inlay plug's `inlay` link and a clearing pocket's `clears` link
 never reach the reference. Before it plans and before it calls the reference, the engine
 resolves them into a plain flat-bottom `vcarve` (the pocket's bit, `start_depth` S = Df −
@@ -128,7 +153,8 @@ included angle and its body diameter, checked by the oracle itself (angle above 
 measured diameter on a cone kind is `invalid_input` too: its cut width comes from its angle and
 tip, and the oracle cannot know which of them the measurement changed. A thread mill is read as
 §2c item 1 says. A cutter kind the tool crate gains later (a drill) is `invalid_input` until the
-oracle simulates it.
+oracle simulates it. A cutter whose shank is narrower than itself (a necked tool, a cone wider
+than its shank among them) is simulated with its neck (§2 step 3, "A necked cutter", #41).
 
 **The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
 `pathcraft-reference` derives, above), so strategies and oracle never judge different
@@ -306,8 +332,8 @@ pub trait HeightField: StockModel {
    interval ends. It holds box and cylinder stock (M6.7: each ray starts with its chord through
    the cylinder) and sweeps any fixed tool axis; tool axes that turn are M7.6
    (`unsupported_axis_mode`).
-   * Every cutter the heightmap sweeps is convex, and reaches upward without end as the
-     heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
+   * Every cutter the heightmap sweeps, but a necked one (below), is convex, and reaches
+     upward without end as the heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
      interval. A Z ray loses `[h, ∞)` with the heightmap's own `h`, so the Z rays hold the
      heightmap's heights exactly. An X or Y ray meets the cutter's section at its height, a
      disc whose radius is concave in the height above the tip, so the chord's ends are concave
@@ -315,6 +341,29 @@ pub trait HeightField: StockModel {
      plunges, golden section and bisection to 1e-7 mm of tip travel otherwise).
    * The order-dependent observations of a move (shank, start height, deepest, changed cells,
      contact) and the rapid contact are the heightmap's, taken on the Z rays.
+   * **A necked cutter** (#41; tests `oracle/tests/necked_tool.rs`, the necked cases of
+     `oracle/tests/tridexel.rs` and `oracle/tests/tridexel_tilted.rs`): a tool whose shank is
+     narrower than its cutter is two convex pieces, its flutes (the profile up to the flute
+     length, within the section there) and the shank's column from their top up, and removes
+     what the two sweep. The other cutters reach upward without end as above. On the heightmap
+     a column the flutes pass under is lowered as for any cutter when the shank passes over it
+     too or the flutes' highest top over the move reaches its top; else the flutes cut under
+     stock they do not reach the top of, and the column keeps its height, the true top, over
+     the hollow (a height per cell cannot hold it). The heightmap keeps the hollow's lowest floor
+     and its move per cell, and the cell gouge checks (§2 step 4, the main grid and the fine
+     engraving cells) judge that floor by the same rule as a column's height, so a cut into the
+     part under the kept top is a gouge whatever the flute length (the exact check's depth
+     search reaches only half of it). A thread's region, whose columns take the heightmap's
+     tops, refuses such a hollow (`unsupported`). That move's contact counts the hollow as cut
+     stock, and later moves see stock in it: the stock-presence checks (rapid, holder, shank,
+     engagement, spindle and ramp) read high there, on the safe side. On a part with an
+     overhang of its own the floor below the part's upper envelope can read as a gouge it is
+     not (§2 step 4 takes the part as its upper envelope). The tri-dexel's rays hold the hollow: a Z ray loses the
+     flutes' interval, X and Y rays the chords of both pieces (the cutter cut off at the flute
+     length keeps the convexity the searches need, at any fixed axis), so its tops lie at or
+     below the heightmap's and its contact at or below the heightmap's. The exact gouge check
+     (§2 step 3b) already takes the cutter up to its flute length. The rapid, fixture and
+     engagement checks take the cutter's radius above the flutes, on the safe side.
    * **Any fixed tool axis** `u` (M6.7, `oracle/src/tilted.rs`; tests
      `oracle/tests/tridexel_tilted.rs`). The cutter is convex and reaches without end along
      `u`, so for a ray `o + s·d` and a move `p(t)` the set `{(t, s) : o + s·d ∈ C + p(t)}` is an
@@ -463,7 +512,13 @@ pub trait HeightField: StockModel {
      independently ("dog-leg") rather than in a straight line. The tool is swept over the
      axis-aligned box spanned by start and end, at the *lower* of the two Z values, without
      removing stock. Stock reaching more than `height_noise_mm` (§3) into it is `rapid_contact`. The tool here, as in the shank and fixture checks, is the cylinder of the
-     cutter's radius from its tip, which holds a ball or bull-nose cutter: on the safe side.
+     cutter's radius from its tip, which holds a ball, bull-nose or cone cutter: on the safe side.
+     A rapid along the tool axis (the same XY, up or down) sweeps the cutter's own profile
+     instead (flat, ball, bull-nose, cone; `RapidSweep::ProfileAlongAxis`, owner decision, issue
+     #13): such a move sweeps exactly the profile at its lower end and the cylinder above it, so a
+     retract straight up out of a V-groove does not touch the walls the cone just cut. Every other
+     rapid keeps the cylinder, and so do the fixture check, the keep-down sweep and the rotary
+     setups' rapids.
      **Keep-down rapids** (M2h.15, `RapidPolicy::KeepDown { clearance: c }`): a rapid may
      travel below the clearance plane, and is held to `c` from the simulated stock instead.
      The same sweep runs with the cutter grown by `c` in every direction and its tip lowered by
@@ -476,7 +531,9 @@ pub trait HeightField: StockModel {
      does not narrow it for descents; linking keeps a setup's descents `c` clear instead. Vertical
      descents keep their standoff too. Fixtures keep the same clearance (D121, Q1 (a)): the
      fixture check runs with the tool grown by `c` and lowered by it, so a low rapid past a clamp
-     closer than `c` is `fixture_contact`; cutting moves and retract rapids keep their 0 mm rule.
+     closer than `c` is `fixture_contact`, in either fixture frame
+     (`oracle/tests/keep_down_machine_frame.rs`, #42); cutting moves and retract rapids keep their
+     0 mm rule.
      The plane check (a rapid across the work below the clearance plane) does not apply. Keep-down
      rapids on a rotary setup (the clearance cylinder) are `unsupported_axis_mode`. `c` is the
      job's stated clearance, bounded below by the owner's `rapid_keep_down_min_mm` (§3): a
