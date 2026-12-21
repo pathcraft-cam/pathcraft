@@ -574,6 +574,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Tick 'Enabled' in the operation's editor to include it.",
     ),
     e(
+        "face_kinds",
+        "Faces not classified",
+        "A rotary setup's operations each machine along an axis of their own, so the part's \
+         faces are not marked as floors, walls or slopes for any one axis.",
+        "Pick faces in a setup on the table, or choose the operation's geometry without picking \
+         faces.",
+    ),
+    e(
         "job_frame",
         "Shown in the job's frame",
         "The job has no setup yet, so there is no stock and no workpiece frame; the parts are \

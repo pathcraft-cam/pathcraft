@@ -84,6 +84,7 @@ fn threads(job: &Job, curves: &[Polyline]) -> Result<Vec<Thread>, Error> {
         Some(PartView {
             curves: Some(curves),
             top: 0.0,
+            solid: None,
         })
     };
     setup_threads(job, 0, &view, 0.0)
@@ -272,6 +273,22 @@ fn the_crest_ends_at_the_drawn_diameter() {
     }
 }
 
+/// D116 (c): the deepest root the reference states, the values the owner decided: a nut's
+/// at `D + H/4`, where the flanks meet, a bolt's at `d₃ = D₁ − H/6` (M6×1: 6.2165 and 4.7731).
+#[test]
+fn the_root_may_lie_deeper_down_to_its_limit() {
+    let h = 0.75f64.sqrt();
+    let d1 = minor_d(6.0, 1.0);
+    let int = job(r#"{ "major_d": 6, "pitch": 1 }"#);
+    let ext = job(r#"{ "major_d": 6, "pitch": 1, "side": "external" }"#);
+    let t = threads(&int, &[circle(0.0, 0.0, 5.0)]).unwrap();
+    assert!(close(t[0].root_d, 6.0 + 0.25 * h), "{}", t[0].root_d);
+    assert!((t[0].root_d - 6.216_506).abs() < 1e-6, "{}", t[0].root_d);
+    let t = threads(&ext, &[circle(0.0, 0.0, 6.0)]).unwrap();
+    assert!(close(t[0].root_d, d1 - h / 6.0), "{}", t[0].root_d);
+    assert!((t[0].root_d - 4.773_130).abs() < 1e-6, "{}", t[0].root_d);
+}
+
 #[test]
 fn a_circle_that_does_not_fit_the_thread_is_refused() {
     // M6×1: D₁ = 4.91747. A hole in [D₁ − 0.01, 6), a boss in (D₁, 6.01].
@@ -340,6 +357,7 @@ fn what_the_reference_cannot_read_is_refused() {
         Some(PartView {
             curves: None,
             top: 0.0,
+            solid: None,
         })
     };
     let e = setup_threads(&base(), 0, &view, 0.0).unwrap_err();
@@ -349,6 +367,7 @@ fn what_the_reference_cannot_read_is_refused() {
         Some(PartView {
             curves: Some(&one),
             top: 0.0,
+            solid: None,
         })
     };
     let e = setup_threads(&base(), 0, &view, f64::NAN).unwrap_err();

@@ -3835,6 +3835,7 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
                 Some(pathcraft_reference::PartView {
                     curves: drawings.get(id).map(Vec::as_slice),
                     top: p.bbox().max.z - origin.z,
+                    solid: None,
                 })
             };
             let tabs = pathcraft_reference::tabs::setup_tabs(&loaded.job, si, &view).unwrap();

@@ -29,6 +29,12 @@
 //! than [`SMOOTH_ANGLE_DEG`] read as a curved surface: a crease that shallow is a
 //! tessellation's, not a machined edge.
 //!
+//! **Smooth surfaces** ([`PlanarFaces::surfaces`], D139). The curved faces joined by smooth
+//! edges are one smooth surface: a tessellated cylinder's flats, or a cylinder and a fillet
+//! that runs into it tangentially. A `thread` on a mesh part names a hole's or a boss's wall by
+//! a triangle of it, which names the whole surface (architecture §3, "A thread's faces"); the
+//! surface a triangle lies on depends on the mesh alone, as its face does.
+//!
 //! **Determinism.** The groups, their order (by their seeds: largest triangle first, ties by
 //! index) and which group each triangle falls in depend only on the mesh's triangles and
 //! vertices, not on any state: the same mesh gives the same groups every time, and a triangle
@@ -94,12 +100,26 @@ pub struct PlanarFaces {
     /// For each triangle of the mesh, by index, its face (an index into [`Self::faces`]);
     /// `None` for a triangle of no area.
     pub of_triangle: Vec<Option<usize>>,
+    /// The smooth surfaces: the curved faces joined by smooth edges (module docs, "Smooth
+    /// surfaces"), each its triangles, ascending, in the order of their first faces.
+    pub surfaces: Vec<Vec<usize>>,
+    /// For each face, by index, its smooth surface (an index into [`Self::surfaces`]); `None`
+    /// for a face that is not curved.
+    pub surface_of_face: Vec<Option<usize>>,
 }
 
 impl PlanarFaces {
     /// The face triangle `triangle` falls in.
     pub fn face_of(&self, triangle: usize) -> Option<&PlanarFace> {
         self.faces.get((*self.of_triangle.get(triangle)?)?)
+    }
+
+    /// The smooth surface triangle `triangle` lies on (an index into [`Self::surfaces`]);
+    /// `None` for a triangle of no curved face.
+    pub fn surface_of(&self, triangle: usize) -> Option<usize> {
+        *self
+            .surface_of_face
+            .get((*self.of_triangle.get(triangle)?)?)?
     }
 }
 
@@ -207,6 +227,7 @@ pub fn planar_faces(mesh: &crate::Mesh) -> PlanarFaces {
     // of a curved surface.
     let cos_smooth = m::cos(m::deg_to_rad(SMOOTH_ANGLE_DEG));
     let mut curved = vec![false; regions.len()];
+    let mut smooth: Vec<(usize, usize)> = Vec::new();
     for list in edges.values().filter(|list| list.len() == 2) {
         for (k, &i) in list.iter().enumerate() {
             for &j in list.iter().skip(k + 1) {
@@ -222,6 +243,7 @@ pub fn planar_faces(mesh: &crate::Mesh) -> PlanarFaces {
                 if a.normal.dot(b.normal) <= cos_smooth {
                     continue;
                 }
+                smooth.push(((*ri).min(*rj), (*ri).max(*rj)));
                 if b.area >= NEIGHBOUR_SHARE * a.area
                     && let Some(f) = curved.get_mut(*ri)
                 {
@@ -238,6 +260,7 @@ pub fn planar_faces(mesh: &crate::Mesh) -> PlanarFaces {
     for (r, f) in regions.iter_mut().zip(curved) {
         r.curved = f;
     }
+    let (surfaces, surface_of_face) = smooth_surfaces(&regions, &smooth);
     let mut of_triangle = vec![None; mesh.triangles().len()];
     for (k, r) in regions.iter().enumerate() {
         for &i in &r.triangles {
@@ -249,7 +272,70 @@ pub fn planar_faces(mesh: &crate::Mesh) -> PlanarFaces {
     PlanarFaces {
         faces: regions,
         of_triangle,
+        surfaces,
+        surface_of_face,
     }
+}
+
+/// The curved faces of `regions` joined by the smooth edges `smooth` (pairs of face indices):
+/// each surface's triangles, ascending, the surfaces in the order of their first faces, and
+/// each face's surface. Union by the smaller root, so the result does not depend on the order
+/// of the pairs; the paths are halved, so the work stays near linear.
+fn smooth_surfaces(
+    regions: &[PlanarFace],
+    smooth: &[(usize, usize)],
+) -> (Vec<Vec<usize>>, Vec<Option<usize>>) {
+    let mut parent: Vec<usize> = (0..regions.len()).collect();
+    let find = |parent: &mut Vec<usize>, mut x: usize| {
+        // Each step moves to a smaller index, so this ends within `regions.len()` steps.
+        for _ in 0..=regions.len() {
+            let p = parent.get(x).copied().unwrap_or(x);
+            if p == x {
+                break;
+            }
+            let gp = parent.get(p).copied().unwrap_or(p);
+            if let Some(slot) = parent.get_mut(x) {
+                *slot = gp;
+            }
+            x = gp;
+        }
+        x
+    };
+    let curved = |k: usize| regions.get(k).is_some_and(|r| r.curved);
+    for &(a, b) in smooth {
+        if !(curved(a) && curved(b)) {
+            continue;
+        }
+        let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+        let (lo, hi) = (ra.min(rb), ra.max(rb));
+        if let Some(slot) = parent.get_mut(hi) {
+            *slot = lo;
+        }
+    }
+    let mut surfaces: Vec<Vec<usize>> = Vec::new();
+    let mut of_root: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut surface_of_face = vec![None; regions.len()];
+    for (k, r) in regions.iter().enumerate() {
+        if !r.curved {
+            continue;
+        }
+        let root = find(&mut parent, k);
+        let next = surfaces.len();
+        let s = *of_root.entry(root).or_insert(next);
+        if s == next {
+            surfaces.push(Vec::new());
+        }
+        if let Some(list) = surfaces.get_mut(s) {
+            list.extend(&r.triangles);
+        }
+        if let Some(slot) = surface_of_face.get_mut(k) {
+            *slot = Some(s);
+        }
+    }
+    for list in &mut surfaces {
+        list.sort_unstable();
+    }
+    (surfaces, surface_of_face)
 }
 
 #[cfg(test)]
@@ -397,5 +483,58 @@ mod tests {
         let f = planar_faces(&cyl(8));
         assert_eq!(f.faces.iter().filter(|x| x.curved).count(), 0);
         assert_eq!(f.faces.len(), 10);
+    }
+
+    /// D139: a 64-sided cylinder's flats are one smooth surface, every side triangle on it and
+    /// no end's; an 8-sided prism has none. Two cylinders apart are two surfaces, in the order
+    /// of their first faces, and the same mesh gives the same surfaces.
+    #[test]
+    fn a_cylinders_flats_are_one_smooth_surface() {
+        let ring = |n: u32, cx: f64, z: f64| {
+            (0..n).map(move |k| {
+                let a = 2.0 * m::PI * f64::from(k) / f64::from(n);
+                v(cx + 10.0 * m::cos(a), 10.0 * m::sin(a), z)
+            })
+        };
+        let cyl = |n: u32, cx: f64, vs: &mut Vec<Vec3>, ts: &mut Vec<[u32; 3]>| {
+            let b = vs.len() as u32;
+            vs.extend(ring(n, cx, 0.0).chain(ring(n, cx, 20.0)));
+            vs.extend([v(cx, 0.0, 0.0), v(cx, 0.0, 20.0)]);
+            for i in 0..n {
+                let j = (i + 1) % n;
+                ts.push([b + i, b + j, b + n + j]);
+                ts.push([b + i, b + n + j, b + n + i]);
+                ts.push([b + 2 * n, b + j, b + i]);
+                ts.push([b + 2 * n + 1, b + n + i, b + n + j]);
+            }
+        };
+        let (mut vs, mut ts) = (Vec::new(), Vec::new());
+        cyl(64, 0.0, &mut vs, &mut ts);
+        let one = Mesh::new(vs.clone(), ts.clone()).unwrap();
+        let f = planar_faces(&one);
+        assert_eq!(f.surfaces.len(), 1);
+        let sides: Vec<usize> = (0..64usize).flat_map(|i| [4 * i, 4 * i + 1]).collect();
+        let mut want = sides.clone();
+        want.sort_unstable();
+        assert_eq!(f.surfaces[0], want);
+        for t in 0..ts.len() {
+            let on_side = sides.contains(&t);
+            assert_eq!(f.surface_of(t), on_side.then_some(0), "triangle {t}");
+        }
+        assert_eq!(f.surface_of(usize::MAX), None);
+        // Two cylinders apart.
+        cyl(64, 50.0, &mut vs, &mut ts);
+        let two = Mesh::new(vs, ts).unwrap();
+        let f2 = planar_faces(&two);
+        assert_eq!(f2.surfaces.len(), 2);
+        assert_ne!(f2.surface_of(0), f2.surface_of(256));
+        assert!(f2.surface_of(0).is_some() && f2.surface_of(256).is_some());
+        assert_eq!(planar_faces(&two), f2);
+        // A prism's sides are faces, not a surface.
+        let (mut vs, mut ts) = (Vec::new(), Vec::new());
+        cyl(8, 0.0, &mut vs, &mut ts);
+        let f = planar_faces(&Mesh::new(vs, ts).unwrap());
+        assert!(f.surfaces.is_empty());
+        assert!(f.surface_of_face.iter().all(Option::is_none));
     }
 }

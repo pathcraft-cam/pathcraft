@@ -1,0 +1,437 @@
+//! A thread on a 3D part's cylindrical faces (M5.53, D139; architecture §3 "A thread's faces"):
+//! the faces a selection names become the thread's target, the cylinder they lie on
+//! ([`crate::faces::thread_target`]), on a mesh part (a pick on a curved facet names the whole
+//! smooth surface) and on a STEP part (exact cylinders); faces of two cylinders, a planar face,
+//! a tilted axis, a `side` that contradicts the faces, heights outside the faces and malformed
+//! entries are errors at their fields, never panics. `job.run` checks the target before
+//! anything is planned; the cutting is M5.54's.
+
+use crate::faces::Faces;
+use crate::faces::ThreadFacesError;
+use crate::faces::ThreadOnFaces;
+use crate::faces::mesh_faces;
+use crate::faces::thread_target;
+use crate::sha256;
+use crate::thread_tests::bored_block;
+use crate::thread_tests::grooved_block;
+use pathcraft_geom::Vec3;
+use pathcraft_job::Heights;
+use pathcraft_job::Thread;
+use pathcraft_mesh::Mesh;
+use pathcraft_mesh::cylinder::CylinderSide;
+use serde_json::Value;
+use serde_json::json;
+
+fn thread(side: &str) -> Thread {
+    serde_json::from_value(json!({ "major_d": 6, "pitch": 1, "side": side })).unwrap()
+}
+
+/// `mesh` moved by `-origin` (the workpiece frame of a WCS at `origin`).
+fn shifted(mesh: &Mesh, origin: Vec3) -> Mesh {
+    Mesh::new(
+        mesh.vertices().iter().map(|&v| v - origin).collect(),
+        mesh.triangles().to_vec(),
+    )
+    .unwrap()
+}
+
+fn target(
+    side: &str,
+    mesh: &Mesh,
+    faces: &Faces,
+    selected: &[u32],
+    heights: Heights,
+) -> Result<ThreadOnFaces, ThreadFacesError> {
+    thread_target(&thread(side), faces, mesh, selected, &heights)
+}
+
+fn heights(bottom: Option<f64>, top: Option<f64>) -> Heights {
+    Heights {
+        bottom,
+        top,
+        ..Heights::default()
+    }
+}
+
+/// The bored block's triangles (`thread_tests::bored_block`, 8 per step round): the bore's wall
+/// is 8k + 4 and 8k + 5, the hole's floor 8k + 6.
+const BORE: u32 = 4;
+const FLOOR: u32 = 6;
+/// The grooved block's (12 per step): the stud's side 12k + 1, 12k + 2; the groove's outer
+/// wall 12k + 5, 12k + 6.
+const STUD: u32 = 1;
+const GROOVE_WALL: u32 = 5;
+
+/// A hole on a mesh part: one pick on the bore's wall names the whole wall (its 256 flats), a
+/// hole of the bore's diameter about +Z through (10, 10); the heights default to the wall's
+/// extent in the workpiece frame (the stock top at z = 15 in the job frame: −12 to 0), and
+/// heights within it are kept.
+#[test]
+fn a_hole_on_a_mesh_part_is_one_pick() {
+    let block = bored_block(2.45);
+    let faces = mesh_faces(&block);
+    let mesh = shifted(&block, Vec3::new(0.0, 0.0, 15.0));
+    let t = target(
+        "internal",
+        &mesh,
+        &faces,
+        &[8 * 17 + BORE],
+        Heights::default(),
+    )
+    .unwrap();
+    let c = t.cylinder;
+    assert_eq!(c.side, CylinderSide::Hole);
+    // The block's bore is a circumscribed 256-gon: its vertices lie on the circle the fit
+    // finds.
+    let rc = 2.45 / pathcraft_geom::m::cos(std::f64::consts::PI / 256.0);
+    assert!((c.diameter - 2.0 * rc).abs() < 1e-9, "{c:?}");
+    assert!(
+        (c.base - Vec3::new(10.0, 10.0, -12.0)).length() < 1e-9,
+        "{c:?}"
+    );
+    assert!(
+        (t.bottom + 12.0).abs() < 1e-9 && t.top.abs() < 1e-9,
+        "{t:?}"
+    );
+    let t = target(
+        "internal",
+        &mesh,
+        &faces,
+        &[BORE + 1],
+        heights(Some(-10.0), Some(-1.0)),
+    )
+    .unwrap();
+    assert_eq!((t.bottom, t.top), (-10.0, -1.0));
+}
+
+/// A boss on a mesh part: the stud turned out of the grooved block, an external thread's
+/// target; its diameter is the stud's.
+#[test]
+fn a_boss_on_a_mesh_part_is_one_pick() {
+    let block = grooved_block(2.95);
+    let faces = mesh_faces(&block);
+    let t = target(
+        "external",
+        &block,
+        &faces,
+        &[12 * 3 + STUD],
+        Heights::default(),
+    )
+    .unwrap();
+    assert_eq!(t.cylinder.side, CylinderSide::Boss);
+    assert!((t.cylinder.diameter - 5.9).abs() < 1e-9);
+    assert!((t.bottom - 5.0).abs() < 1e-9 && (t.top - 15.0).abs() < 1e-9);
+}
+
+/// A `side` that contradicts the faces is `invalid_job` at the side, naming the faces (D139:
+/// not D132's warning, a hole carries no external thread).
+#[test]
+fn a_side_against_the_faces_is_an_error_naming_them() {
+    let block = bored_block(2.45);
+    let faces = mesh_faces(&block);
+    let e = target("external", &block, &faces, &[BORE], Heights::default()).unwrap_err();
+    assert_eq!(
+        (e.code, e.at.as_str()),
+        ("invalid_job", "/kind/thread/side")
+    );
+    assert!(
+        e.message.contains("triangle 4") && e.message.contains("a hole"),
+        "{}",
+        e.message
+    );
+    let stud = grooved_block(2.95);
+    let e = target(
+        "internal",
+        &stud,
+        &mesh_faces(&stud),
+        &[STUD],
+        Heights::default(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        (e.code, e.at.as_str()),
+        ("invalid_job", "/kind/thread/side")
+    );
+    assert!(e.message.contains("a boss"), "{}", e.message);
+}
+
+/// Faces of two cylinders (the stud and the groove's outer wall: coaxial, other radii), and a
+/// planar face beside a wall, are not one cylinder: `invalid_job` at the entry that breaks it.
+/// A planar face alone is refused at the selection.
+#[test]
+fn faces_that_are_not_one_cylinder_are_refused() {
+    let block = grooved_block(2.95);
+    let faces = mesh_faces(&block);
+    let e = target(
+        "external",
+        &block,
+        &faces,
+        &[STUD, GROOVE_WALL],
+        Heights::default(),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "invalid_job");
+    assert_eq!(e.at, "/geometry/select/faces/1", "{e:?}");
+    assert!(e.message.contains("not one cylinder"), "{}", e.message);
+    let bored = bored_block(2.45);
+    let faces = mesh_faces(&bored);
+    let e = target(
+        "internal",
+        &bored,
+        &faces,
+        &[BORE, FLOOR],
+        Heights::default(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        (e.code, e.at.as_str()),
+        ("invalid_job", "/geometry/select/faces/1")
+    );
+    let e = target("internal", &bored, &faces, &[FLOOR], Heights::default()).unwrap_err();
+    assert_eq!(
+        (e.code, e.at.as_str()),
+        ("invalid_job", "/geometry/select/faces")
+    );
+    assert!(e.message.contains("planar"), "{}", e.message);
+}
+
+/// A hole about a tilted axis (the block turned 30° about X) is `unsupported_axis_mode` (rule
+/// 7), never threaded as if along +Z; a turn of 0.005° (within the owner's 0.01°) is +Z.
+#[test]
+fn a_tilted_axis_is_unsupported() {
+    let block = bored_block(2.45);
+    let turned = |deg: f64| {
+        let (s, c) = pathcraft_geom::m::sin_cos_deg(deg);
+        Mesh::new(
+            block
+                .vertices()
+                .iter()
+                .map(|v| Vec3::new(v.x, c * v.y - s * v.z, s * v.y + c * v.z))
+                .collect(),
+            block.triangles().to_vec(),
+        )
+        .unwrap()
+    };
+    let tilted = turned(30.0);
+    let e = target(
+        "internal",
+        &tilted,
+        &mesh_faces(&tilted),
+        &[BORE],
+        Heights::default(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        (e.code, e.at.as_str()),
+        ("unsupported_axis_mode", "/geometry/select/faces")
+    );
+    let nearly = turned(0.005);
+    assert!(
+        target(
+            "internal",
+            &nearly,
+            &mesh_faces(&nearly),
+            &[BORE],
+            Heights::default()
+        )
+        .is_ok()
+    );
+}
+
+/// Heights outside the faces' extent are `invalid_job` at the field, a bottom not below the
+/// top too; the faces' tolerance (1e-3 mm) is allowed.
+#[test]
+fn heights_outside_the_faces_are_refused() {
+    let block = bored_block(2.45);
+    let faces = mesh_faces(&block);
+    let mesh = shifted(&block, Vec3::new(0.0, 0.0, 15.0));
+    let err = |b: Option<f64>, t: Option<f64>| {
+        target("internal", &mesh, &faces, &[BORE], heights(b, t))
+            .map(|_| ())
+            .map_err(|e| (e.code, e.at))
+    };
+    let at = |f: &str| Err(("invalid_job", format!("/heights/{f}")));
+    assert_eq!(err(Some(-12.5), None), at("bottom"));
+    assert_eq!(err(None, Some(0.5)), at("top"));
+    assert_eq!(err(Some(-3.0), Some(-5.0)), at("bottom"));
+    assert_eq!(err(Some(-12.0005), Some(0.0005)), Ok(()));
+}
+
+/// Malformed selections are errors at the entry, never panics: an entry past the mesh, a
+/// triangle of no face, the same surface named twice (two flats of one wall).
+#[test]
+fn malformed_entries_are_errors_at_the_entry() {
+    let block = bored_block(2.45);
+    let faces = mesh_faces(&block);
+    for bad in [u32::MAX, 8 * 256 + 10] {
+        let e = target("internal", &block, &faces, &[BORE, bad], Heights::default()).unwrap_err();
+        assert_eq!(
+            (e.code, e.at.as_str()),
+            ("invalid_job", "/geometry/select/faces/1"),
+            "{bad}"
+        );
+    }
+    let e = target(
+        "internal",
+        &block,
+        &faces,
+        &[BORE, BORE + 8],
+        Heights::default(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        (e.code, e.at.as_str()),
+        ("invalid_job", "/geometry/select/faces/1")
+    );
+    assert!(e.message.contains("entry 0"), "{}", e.message);
+    // An empty selection (the job refuses it first) names no cylinder.
+    let e = target("internal", &block, &faces, &[], Heights::default()).unwrap_err();
+    assert_eq!(
+        (e.code, e.at.as_str()),
+        ("invalid_job", "/geometry/select/faces")
+    );
+}
+
+/// A STEP part's exact cylinders: the test block's two drilled holes are faces of the file,
+/// each a hole target of its drawn diameter about +Z; a fillet (a quarter boss) takes an
+/// external thread's side only; a hole with a planar face is refused.
+#[cfg(feature = "step")]
+#[test]
+fn holes_on_a_step_part_are_exact() {
+    use pathcraft_import::step::Limits;
+    use pathcraft_import::step::block_file;
+    use pathcraft_mesh::stl::Units;
+    let holes = [[20.0, 20.0, 5.0], [42.0, 15.0, 3.0]];
+    let (mesh, report) = pathcraft_import::step::read(
+        block_file([60.0, 40.0, 12.0], 6.0, &holes).as_bytes(),
+        Units::Millimetres,
+        Limits::default(),
+    )
+    .unwrap();
+    let faces = Faces::from_runs(&report.face_triangles, mesh.triangle_count()).unwrap();
+    let mut found = Vec::new();
+    let mut planar = None;
+    for k in 0..faces.len() as u32 {
+        match target("internal", &mesh, &faces, &[k], Heights::default()) {
+            Ok(t) => found.push(t),
+            Err(e) if e.message.contains("planar") => planar = planar.or(Some(k)),
+            Err(e) => assert_eq!(e.at, "/kind/thread/side", "face {k}: {e:?}"),
+        }
+    }
+    assert_eq!(found.len(), 2, "{found:?}");
+    for [x, y, r] in holes {
+        assert!(
+            found
+                .iter()
+                .any(|t| (t.cylinder.diameter - 2.0 * r).abs() < 1e-9
+                    && (t.cylinder.base - Vec3::new(x, y, 0.0)).length() < 1e-9
+                    && t.bottom.abs() < 1e-9
+                    && (t.top - 12.0).abs() < 1e-9),
+            "{found:?}"
+        );
+    }
+    let hole = (0..faces.len() as u32)
+        .find(|&k| target("internal", &mesh, &faces, &[k], Heights::default()).is_ok())
+        .unwrap();
+    let e = target(
+        "internal",
+        &mesh,
+        &faces,
+        &[hole, planar.unwrap()],
+        Heights::default(),
+    )
+    .unwrap_err();
+    assert_eq!(e.at, "/geometry/select/faces/1", "{e:?}");
+    assert!(e.message.contains(&format!("face {hole}")), "{}", e.message);
+}
+
+/// The tapped block's STL (`thread_tests::bored_block`, Ø 4.9) threaded M6 × 1 on the faces
+/// `select`, with `edit` applied to the operation.
+fn stl_job(select: Value, edit: impl Fn(&mut Value)) -> Vec<(&'static str, Vec<u8>)> {
+    let stl = pathcraft_mesh::stl::write_binary(&bored_block(2.45));
+    let mut op = json!({
+        "id": "thread", "tool": "thread-m6", "geometry": {
+            "part": "tapped", "select": { "faces": select }, "faces_sha256": sha256::hex(&stl)
+        },
+        "kind": { "thread": { "major_d": 6, "pitch": 1 } },
+        "feeds": { "rpm": 12000, "cut": 600, "plunge": 300 }
+    });
+    edit(&mut op);
+    let job = json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "M6 x 1 on a mesh's bore" },
+        "machine": { "ref": { "id": "generic-grbl-300x300" } },
+        "tools": [crate::commands::job::thread_tool_example()],
+        "parts": [{
+            "id": "tapped",
+            "source": { "path": "tapped.stl", "sha256": sha256::hex(&stl), "format": "stl" }
+        }],
+        "setups": [{
+            "id": "top",
+            "stock": {
+                "shape": { "box": { "min": [0, 0, 0], "max": [20, 20, 15] } },
+                "material": "aluminium"
+            },
+            "wcs": {
+                "register": "G54",
+                "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } }
+            },
+            "operations": [op]
+        }]
+    });
+    vec![
+        ("j/tapped.stl", stl),
+        ("j/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ]
+}
+
+fn call(files: &[(&'static str, Vec<u8>)], id: &str) -> Result<Value, crate::CommandError> {
+    let mut ctx = crate::tests::ctx_with(files);
+    crate::Registry::new().invoke(&mut ctx, id, json!({ "path": "j/job.json" }))
+}
+
+fn run(files: &[(&'static str, Vec<u8>)]) -> crate::CommandError {
+    call(files, "job.run").unwrap_err()
+}
+
+fn pointer(e: &crate::CommandError) -> String {
+    match &e.location {
+        Some(crate::Location::File { pointer, .. }) => pointer.clone().unwrap_or_default(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// End to end: `job.validate` takes a thread on a mesh part's faces; `job.run` checks its
+/// target before planning (a contradicting side is `invalid_job` at the side, an entry off the
+/// mesh at the entry) and, the target valid, says that cutting it is not implemented yet, at
+/// the selection: nothing is planned, nothing written.
+#[test]
+fn job_run_checks_the_target_before_planning() {
+    let ok = stl_job(json!([BORE]), |_| {});
+    call(&ok, "job.validate").unwrap();
+    let e = run(&ok);
+    assert_eq!(e.code, "unsupported", "{e}");
+    assert!(
+        pointer(&e).ends_with("/operations/0/geometry/select"),
+        "{e:?}"
+    );
+    let e = run(&stl_job(json!([BORE]), |op| {
+        op["kind"]["thread"]["side"] = json!("external");
+    }));
+    assert_eq!(e.code, "invalid_job", "{e}");
+    assert!(
+        pointer(&e).ends_with("/operations/0/kind/thread/side"),
+        "{e:?}"
+    );
+    let e = run(&stl_job(json!([BORE, 99_999]), |_| {}));
+    assert_eq!(e.code, "invalid_job", "{e}");
+    assert!(pointer(&e).ends_with("/geometry/select/faces/1"), "{e:?}");
+    let e = run(&stl_job(json!([BORE]), |op| {
+        op["heights"] = json!({ "bottom": -14 });
+    }));
+    assert_eq!(e.code, "invalid_job", "{e}");
+    assert!(
+        pointer(&e).ends_with("/operations/0/heights/bottom"),
+        "{e:?}"
+    );
+}
