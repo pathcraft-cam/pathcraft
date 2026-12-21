@@ -500,3 +500,68 @@ fn param_scale(s: &Surface, uv: &[Vec2], work: &mut Work) -> Result<Vec2, StepEr
     let fix = |x: f64| if x > 0.0 && x.is_finite() { x } else { 1.0 };
     Ok(Vec2::new(fix(su / n), fix(sv / n)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line() -> (Samples, Curve, Vec<Vec3>) {
+        let s = Samples {
+            t: vec![0.0, 1.0],
+            idx: vec![0, 1],
+            line: true,
+        };
+        let curve = Curve::Line {
+            p: Vec3::new(0.0, 0.0, 0.0),
+            d: Vec3::new(1.0, 0.0, 0.0),
+        };
+        (
+            s,
+            curve,
+            vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)],
+        )
+    }
+
+    fn message(r: Result<(), StepError>) -> (u64, String) {
+        match r {
+            Err(StepError::Tessellation { face, message }) => (face, message),
+            other => panic!("expected a tessellation error, got {other:?}"),
+        }
+    }
+
+    /// A line edge splits into its pieces, each a point on the segment.
+    #[test]
+    fn split_divides_a_segment() {
+        let (mut s, curve, mut points) = line();
+        split(&mut s, 7, 0, 4, &curve, &mut points, &mut Work::new(1000)).unwrap();
+        assert_eq!(s.t, [0.0, 0.25, 0.5, 0.75, 1.0]);
+        assert_eq!(s.idx, [0, 2, 3, 4, 1]);
+        assert_eq!(points.get(3).copied(), Some(Vec3::new(0.5, 0.0, 0.0)));
+    }
+
+    /// A segment past the edge's samples is an error naming the edge, never a request skipped.
+    #[test]
+    fn split_of_a_segment_past_the_samples_is_an_error() {
+        let (mut s, curve, mut points) = line();
+        let r = split(&mut s, 7, 1, 2, &curve, &mut points, &mut Work::new(1000));
+        let (edge, msg) = message(r);
+        assert_eq!(edge, 7);
+        assert!(msg.contains("edge segment 1 has no ends"), "{msg}");
+        assert_eq!(s.t.len(), 2);
+    }
+
+    /// A sample whose point is missing is an error naming the edge, never a point at the origin.
+    #[test]
+    fn split_of_a_segment_without_its_points_is_an_error() {
+        let (mut s, curve, mut points) = line();
+        s.idx = vec![0, 5];
+        let r = split(&mut s, 7, 0, 2, &curve, &mut points, &mut Work::new(1000));
+        let (edge, msg) = message(r);
+        assert_eq!(edge, 7);
+        assert!(
+            msg.contains("has no end points in the tessellation"),
+            "{msg}"
+        );
+        assert_eq!(points.len(), 2);
+    }
+}
