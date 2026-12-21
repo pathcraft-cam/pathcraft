@@ -387,8 +387,8 @@ fn the_folders_open_in_the_file_manager() {
 /// program and the same job but for its `libraries`.
 #[test]
 fn the_library_preferences_never_change_a_program() {
-    const JOB: &str = "/w/job.json";
-    const DXF: &str = "/w/part.dxf";
+    const JOB: &str = crate::abs!("/w/job.json");
+    const DXF: &str = crate::abs!("/w/part.dxf");
     let order = vec!["Bench".to_owned(), "Shop".to_owned()];
     let defaults = vec!["Bench".to_owned(), "Shop".to_owned()];
     let shell = |prefs: Option<Prefs>| {

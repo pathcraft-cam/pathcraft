@@ -94,9 +94,14 @@ pub fn packages(meta: &Value, root: &Path) -> Result<Vec<Package>, String> {
         let manifest = p["manifest_path"]
             .as_str()
             .ok_or_else(|| format!("{WHAT}: {name} has no manifest_path"))?;
+        // Both sides canonical: on Windows `canonicalize` gives the root a `\\?\` prefix that
+        // cargo's manifest paths lack, and a symlinked checkout differs the same way.
         let dir = Path::new(manifest)
             .parent()
-            .and_then(|d| d.strip_prefix(&root).ok())
+            .and_then(|d| {
+                let d = d.canonicalize().unwrap_or_else(|_| d.to_path_buf());
+                d.strip_prefix(&root).ok().map(Path::to_path_buf)
+            })
             .ok_or_else(|| format!("{WHAT}: {name} is outside the workspace"))?;
         let dir = dir
             .components()
@@ -562,6 +567,35 @@ mod tests {
             tested_examples: Vec::new(),
             examples: Vec::new(),
         }
+    }
+
+    /// A manifest path that is not canonical (Windows' paths without the `\\?\` prefix that
+    /// `canonicalize` adds to the root; here a symlinked checkout) is still inside the
+    /// workspace. Before the fix: "cargo metadata: pathcraft-engine is outside the workspace".
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_path_that_is_not_canonical_is_inside_the_workspace() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap();
+        let link_dir = std::env::temp_dir().join("pathcraft-affected-symlink");
+        let _ = std::fs::remove_dir_all(&link_dir);
+        std::fs::create_dir_all(&link_dir).unwrap();
+        let link = link_dir.join("checkout");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let manifest = link.join("crates/engine/Cargo.toml");
+        let meta = json!({ "packages": [{
+            "name": "pathcraft-engine",
+            "manifest_path": manifest.to_str().unwrap(),
+            "dependencies": [],
+            "targets": [],
+        }]});
+        let pkgs = packages(&meta, &root).unwrap();
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!(pkgs[0].dir, "crates/engine");
+        let _ = std::fs::remove_dir_all(&link_dir);
     }
 
     /// A small copy of the workspace's shape.

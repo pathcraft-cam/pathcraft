@@ -18,7 +18,7 @@ use crate::prefs::PREFS_NAME;
 use crate::prefs::PREFS_SCHEMA;
 use crate::prefs::Prefs;
 
-const JOB: &str = "/w/job.json";
+const JOB: &str = crate::abs!("/w/job.json");
 
 /// Corpus jobs with every kind of operation whose fields the defaults fill: a profile, a
 /// pocket, a drill grid, Z-level roughing, waterline and raster finishing, adaptive clearing.
@@ -79,7 +79,10 @@ fn stored(d: OpDefaults) -> Vec<u8> {
 /// open.
 fn shell_over(n: usize, prefs: Option<&[u8]>) -> Harness<'static, Shell> {
     let (_, job, part, bytes) = CORPUS[n];
-    let files = SharedHost::with(&[(JOB, job), (&format!("/w/{part}"), bytes)]);
+    let files = SharedHost::with(&[
+        (JOB, job),
+        (&format!("{}/w/{part}", crate::harness::DRIVE), bytes),
+    ]);
     let settings = MemSettings::over(&files);
     if let Some(p) = prefs {
         settings

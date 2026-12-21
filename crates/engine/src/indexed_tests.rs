@@ -712,3 +712,33 @@ fn a_rotary_setup_with_minimum_retracts_fully_and_is_judged_strict() {
         pathcraft_oracle::RapidPolicy::Retract
     );
 }
+
+/// `view.scene` reads faces against the tool axis (M2j.8, rule 7): a rotary setup's operations
+/// machine along axes of their own, so its scene gives the part's faces but not their kinds, and
+/// says why. Nothing is read against +Z where +Z is not the axis.
+#[test]
+fn a_rotary_setups_scene_leaves_the_face_kinds_out() {
+    let r = Registry::new();
+    let mut ctx = ctx_with(&files());
+    let v = r
+        .invoke(&mut ctx, "view.scene", json!({ "path": "w/job.json" }))
+        .unwrap();
+    let part = &v["value"]["parts"][0];
+    assert!(part["planar_faces"].is_array(), "{part}");
+    assert!(part.get("face_kinds").is_none(), "{part}");
+    assert!(part.get("face_axis").is_none(), "{part}");
+    let notes: Vec<&Value> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "face_kinds")
+        .collect();
+    assert_eq!(notes.len(), 1, "{v:#}");
+    assert!(
+        notes[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("rotary setup"),
+        "{v:#}"
+    );
+}

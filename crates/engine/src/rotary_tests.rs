@@ -450,6 +450,16 @@ fn a_thread_on_a_rotary_setup_is_unsupported_axis_mode() {
         z_lo: 2.0,
         z_hi: 12.0,
         phase_z: 2.0,
+        crest_d: pathcraft_oracle::thread::basic_crest_d(
+            6.0,
+            1.0,
+            pathcraft_oracle::thread::ThreadKind::Internal,
+        ),
+        root_d: pathcraft_oracle::thread::basic_root_d(
+            6.0,
+            1.0,
+            pathcraft_oracle::thread::ThreadKind::Internal,
+        ),
     };
     let e =
         pipeline::engagement_spans(&loaded(&c), 0, &[], &[thread], &mut Vec::new()).unwrap_err();
@@ -458,5 +468,81 @@ fn a_thread_on_a_rotary_setup_is_unsupported_axis_mode() {
         matches!(&e.location, Some(Location::File { pointer: Some(p), .. }) if p == "/setups/0/operations/4/kind"),
         "{:?}",
         e.location
+    );
+}
+
+/// A chamfer on picked edges (M2j.15) on a rotary setup is `unsupported`: the oracle's part is
+/// then the bevelled one, whose triangles are not the part file's, and the rotary coverage per
+/// face (M6.8) reads the faces of the file's triangles. Before the merge of M2j.15 and M6.14
+/// the two met in `verify_input_for`, and a count mismatch would have been misreported as a part
+/// placed more than once.
+#[cfg(feature = "step")]
+#[test]
+fn a_chamfer_on_picked_edges_on_a_rotary_setup_is_unsupported() {
+    let step = pathcraft_import::step::box_file([20.0, 24.0, 24.0], false).into_bytes();
+    let hash = sha256::hex(&step);
+    let probe_files = square_bar(|job| {
+        job["parts"][0]["source"] = json!({ "path": "bar.step", "sha256": hash, "format": "step" });
+    });
+    let mut probe_files = probe_files;
+    probe_files.push(("w/bar.step", step.clone()));
+    let (c, _) = ctx(&probe_files);
+    let probe = loaded(&c);
+    let part = probe.job.parts[0].clone();
+    let read = crate::load::load_part_with_faces(&c, &probe, 0, &part, true).unwrap();
+    let crate::PartGeom::Solid(m) = &read.geom else {
+        panic!("a solid")
+    };
+    let top = m.bbox().max.z;
+    let picked: Vec<usize> = read
+        .faces
+        .edges()
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            e.vertices
+                .iter()
+                .all(|&v| m.vertices()[v as usize].z == top)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(picked.len(), 4);
+    let mut f = square_bar(|job| {
+        job["parts"][0]["source"] = json!({ "path": "bar.step", "sha256": hash, "format": "step" });
+        job["tools"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": "vee", "tool": {
+                "number": 3, "name": "chamfer", "cutter": { "kind": "chamfer", "d": 12,
+                    "angle": 90, "tip_d": 0 },
+                "flute_length": 10, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+                "flutes": 2, "center_cutting": true } }));
+        job["setups"][0]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "bevel", "tool": "vee", "kind": { "chamfer": { "width": 1 } },
+                "geometry": { "select": { "edges": picked }, "faces_sha256": hash },
+                "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 }
+            }));
+    });
+    f.push(("w/bar.step", step));
+    let (c, _) = ctx(&f);
+    let loaded = loaded(&c);
+    let mut diagnostics = Vec::new();
+    let parts = pipeline::setup_parts(&c, &loaded, 0, &mut diagnostics).unwrap();
+    let machine = pipeline::machine(&c, &loaded).unwrap();
+    let context = pipeline::setup_context(&loaded, Some(machine), 0, &parts).unwrap();
+    let start = Pose::new(
+        Vec3::new(0.0, 0.0, context.safe_z),
+        pathcraft_geom::UnitVec3::Z,
+    );
+    let e =
+        pipeline::verify_input_for(&c, &loaded, machine, 0, &context, &parts, start).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
+    assert!(
+        e.message.contains("chamfer on picked edges") && e.message.contains("rotary"),
+        "{}",
+        e.message
     );
 }

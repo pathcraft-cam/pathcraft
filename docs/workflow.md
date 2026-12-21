@@ -1,6 +1,6 @@
 # Workflow procedures
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 The procedures that [AGENTS.md](../AGENTS.md) names but does not spell out. AGENTS.md holds the
 rules; this file says how to carry out the ones that need steps.
@@ -158,7 +158,10 @@ The full gate runs once per batch of pull requests in `.github/workflows/queue.y
 on each pull request; a ready pull request's own CI is the quick check. The owner's
 `merge-queue` label is the approval, and the queue merges a green batch itself (D83): approving
 reviews do not work when every pull request comes from the owner's account, and GitHub's own
-merge queue is not set up for this repository yet (`docs/roadmap.md`, Open). Its labels:
+merge queue is not set up for this repository yet (`docs/roadmap.md`, Open). A ruleset on `main`
+blocks force pushes and restricts deletion, with repository admins on its bypass list (D126); it
+requires no review, and `CODEOWNERS` stays advisory while `owner-paths` enforces the oracle split.
+Its labels:
 
 | Label | Set by | Meaning |
 |---|---|---|

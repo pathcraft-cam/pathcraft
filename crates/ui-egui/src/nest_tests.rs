@@ -28,7 +28,10 @@ const PLATE_DXF: &[u8] = include_bytes!("../../../corpus/21-nest-sheet/part.dxf"
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/21-nest-sheet/part.stl");
 
 fn files() -> Files {
-    Files::with(&[("/w/plate.dxf", PLATE_DXF), ("/w/block.stl", BLOCK_STL)])
+    Files::with(&[
+        (crate::abs!("/w/plate.dxf"), PLATE_DXF),
+        (crate::abs!("/w/block.stl"), BLOCK_STL),
+    ])
 }
 
 /// A sheet 140 × 90 × 6 mm with the corpus sheet's plate (36 × 24 mm, profiled outside 3 mm
@@ -48,10 +51,10 @@ fn sheet_job() -> Value {
         }],
         "parts": [
             { "id": "plate",
-              "source": { "path": "/w/plate.dxf", "sha256": pathcraft_engine::sha256::hex(PLATE_DXF), "format": "dxf" },
+              "source": { "path": crate::abs!("/w/plate.dxf"), "sha256": pathcraft_engine::sha256::hex(PLATE_DXF), "format": "dxf" },
               "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 6]] },
             { "id": "block",
-              "source": { "path": "/w/block.stl", "sha256": pathcraft_engine::sha256::hex(BLOCK_STL), "format": "stl" } }
+              "source": { "path": crate::abs!("/w/block.stl"), "sha256": pathcraft_engine::sha256::hex(BLOCK_STL), "format": "stl" } }
         ],
         "setups": [{
             "id": "top",
