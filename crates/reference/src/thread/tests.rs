@@ -84,6 +84,7 @@ fn threads(job: &Job, curves: &[Polyline]) -> Result<Vec<Thread>, Error> {
         Some(PartView {
             curves: Some(curves),
             top: 0.0,
+            solid: None,
         })
     };
     setup_threads(job, 0, &view, 0.0)
@@ -356,6 +357,7 @@ fn what_the_reference_cannot_read_is_refused() {
         Some(PartView {
             curves: None,
             top: 0.0,
+            solid: None,
         })
     };
     let e = setup_threads(&base(), 0, &view, 0.0).unwrap_err();
@@ -365,6 +367,7 @@ fn what_the_reference_cannot_read_is_refused() {
         Some(PartView {
             curves: Some(&one),
             top: 0.0,
+            solid: None,
         })
     };
     let e = setup_threads(&base(), 0, &view, f64::NAN).unwrap_err();
@@ -419,4 +422,179 @@ fn disabled_operations_and_other_kinds_give_no_thread() {
     assert_eq!(threads(&j, &[]).unwrap(), vec![]);
     let view = |_: &str| None;
     assert_eq!(setup_threads(&j, 7, &view, 0.0).unwrap(), vec![]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// A thread on a 3D part's faces (D139, M5.55).
+
+/// A tessellated cylinder wall about `(cx, cy)`, radius `r`, from `z0` to `z1`, `n` facets: a
+/// hole's (normals at the axis) or a boss's (away from it). Then a plane quad beside it, so the
+/// faces as STEP runs are `[2n, 2]`: face 0 the wall, face 1 the plane.
+fn wall_mesh(c: (f64, f64), r: f64, z: (f64, f64), n: usize, hole: bool) -> pathcraft_mesh::Mesh {
+    use pathcraft_geom::Vec3;
+    let mut verts = Vec::new();
+    for k in 0..n {
+        let a = std::f64::consts::TAU * k as f64 / n as f64;
+        let (x, y) = (c.0 + r * m::cos(a), c.1 + r * m::sin(a));
+        verts.push(Vec3::new(x, y, z.0));
+        verts.push(Vec3::new(x, y, z.1));
+    }
+    let mut tris = Vec::new();
+    for k in 0..n {
+        let (b0, t0) = (2 * k as u32, 2 * k as u32 + 1);
+        let (b1, t1) = (2 * ((k + 1) % n) as u32, 2 * ((k + 1) % n) as u32 + 1);
+        if hole {
+            tris.push([b0, t1, b1]);
+            tris.push([b0, t0, t1]);
+        } else {
+            tris.push([b0, b1, t1]);
+            tris.push([b0, t1, t0]);
+        }
+    }
+    let q = verts.len() as u32;
+    for (x, y) in [(50.0, 0.0), (60.0, 0.0), (60.0, 10.0), (50.0, 10.0)] {
+        verts.push(Vec3::new(x, y, z.1));
+    }
+    tris.push([q, q + 1, q + 2]);
+    tris.push([q, q + 2, q + 3]);
+    pathcraft_mesh::Mesh::new(verts, tris).unwrap()
+}
+
+/// A job with one `thread` (`thread`, JSON) on a 3D part's faces `faces`, with `heights`
+/// (bottom, top).
+fn faces_job(thread: &str, faces: &[u32], heights: (Option<f64>, Option<f64>)) -> Job {
+    let mut j = job_with(thread, r#"{ "bottom": -10 }"#, MILL);
+    j.setups[0].operations[0].heights.bottom = heights.0;
+    j.setups[0].operations[0].heights.top = heights.1;
+    j.parts[0].source.path = "plate.step".into();
+    j.parts[0].source.format = pathcraft_job::PartFormat::Step;
+    j.parts[0].source.sha256 = "a".repeat(64);
+    let op = &mut j.setups[0].operations[0];
+    op.geometry.select = pathcraft_job::Selection::Faces(faces.to_vec());
+    op.geometry.faces_sha256 = Some("a".repeat(64));
+    j
+}
+
+/// The threads of `job` on the part's solid `mesh`, its faces as STEP runs `runs` (or, with
+/// `None`, as a mesh part's).
+fn solid_threads(
+    job: &Job,
+    mesh: &pathcraft_mesh::Mesh,
+    runs: Option<&[usize]>,
+) -> Result<Vec<Thread>, Error> {
+    let faces = match runs {
+        Some(face_runs) => crate::faces::PartFaces::Step {
+            face_runs,
+            triangles: mesh.triangle_count(),
+        },
+        None => crate::faces::PartFaces::Mesh(mesh),
+    };
+    let view = |_: &str| {
+        Some(PartView {
+            curves: None,
+            top: 0.0,
+            solid: Some(crate::SolidView { mesh, faces }),
+        })
+    };
+    setup_threads(job, 0, &view, 0.0)
+}
+
+/// The fields a thread on faces shares with the drawn circle's (all but `curve`).
+fn same_thread(a: &Thread, b: &Thread) {
+    assert!(near(a.axis_point, b.axis_point), "{a:?} {b:?}");
+    assert_eq!(a.axis_dir, b.axis_dir);
+    assert!((a.crest_d - b.crest_d).abs() < 1e-9, "{a:?} {b:?}");
+    for (x, y) in [(a.z_lo, b.z_lo), (a.z_hi, b.z_hi), (a.phase_z, b.phase_z)] {
+        assert!((x - y).abs() < 1e-9, "{a:?} {b:?}");
+    }
+    assert_eq!(
+        (a.major_d, a.pitch, a.hand, a.side),
+        (b.major_d, b.pitch, b.hand, b.side)
+    );
+}
+
+/// D139: a hole's wall and a boss's, picked as faces, give the thread a drawn circle of the
+/// same diameter gives, their heights the faces' extent; given heights inside it are taken.
+#[test]
+fn a_thread_on_a_cylinders_faces_is_the_drawn_circles_thread() {
+    let runs = [128usize, 2];
+    for (side, hole, dia) in [("internal", true, 5.0), ("external", false, 5.9)] {
+        let thread = format!(r#"{{ "major_d": 6, "pitch": 1, "side": "{side}" }}"#);
+        let mesh = wall_mesh((10.0, 20.0), 0.5 * dia, (-10.0, 0.0), 64, hole);
+        let got =
+            solid_threads(&faces_job(&thread, &[0], (None, None)), &mesh, Some(&runs)).unwrap();
+        let drawn = threads(
+            &job_with(&thread, r#"{ "bottom": -10, "top": 0 }"#, MILL),
+            &[circle(10.0, 20.0, dia)],
+        )
+        .unwrap();
+        assert_eq!(got.len(), 1);
+        same_thread(&got[0], &drawn[0]);
+        // A mesh part names the whole tessellated wall by one of its triangles.
+        let got = solid_threads(&faces_job(&thread, &[37], (None, None)), &mesh, None).unwrap();
+        same_thread(&got[0], &drawn[0]);
+        // Heights given inside the faces' extent.
+        let got = solid_threads(
+            &faces_job(&thread, &[0], (Some(-8.0), Some(-1.0))),
+            &mesh,
+            Some(&runs),
+        )
+        .unwrap();
+        let drawn = threads(
+            &job_with(&thread, r#"{ "bottom": -8, "top": -1 }"#, MILL),
+            &[circle(10.0, 20.0, dia)],
+        )
+        .unwrap();
+        same_thread(&got[0], &drawn[0]);
+    }
+}
+
+/// D139, M5.55: faces that miss the thread are caught, each at its place: a hole too small for
+/// M6 (Ø 4.0), faces that are not one cylinder, a side the faces contradict, heights outside the
+/// faces, a cylinder about another axis, and no solid to read.
+#[test]
+fn faces_that_miss_the_thread_are_refused() {
+    let runs = [128usize, 2];
+    let m6 = r#"{ "major_d": 6, "pitch": 1 }"#;
+    let hole = wall_mesh((10.0, 20.0), 2.5, (-10.0, 0.0), 64, true);
+    let small = wall_mesh((10.0, 20.0), 2.0, (-10.0, 0.0), 64, true);
+    let e = solid_threads(&faces_job(m6, &[0], (None, None)), &small, Some(&runs)).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e:?}");
+    assert!(e.message.contains("does not fit"), "{}", e.message);
+    let e = solid_threads(&faces_job(m6, &[0, 1], (None, None)), &hole, Some(&runs)).unwrap_err();
+    assert_eq!(e.code, code::INVALID_JOB, "{e:?}");
+    assert!(e.message.contains("not one cylinder"), "{}", e.message);
+    let ext = r#"{ "major_d": 6, "pitch": 1, "side": "external" }"#;
+    let e = solid_threads(&faces_job(ext, &[0], (None, None)), &hole, Some(&runs)).unwrap_err();
+    assert_eq!(e.code, code::INVALID_JOB);
+    assert_eq!(e.pointer, "/setups/0/operations/0/kind/thread/side");
+    let e = solid_threads(
+        &faces_job(m6, &[0], (Some(-11.0), None)),
+        &hole,
+        Some(&runs),
+    )
+    .unwrap_err();
+    assert_eq!(e.pointer, "/setups/0/operations/0/heights/bottom", "{e:?}");
+    let e = solid_threads(&faces_job(m6, &[2], (None, None)), &hole, Some(&runs)).unwrap_err();
+    assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select/faces/0");
+    // The same wall about X.
+    let tilted = pathcraft_mesh::Mesh::new(
+        hole.vertices()
+            .iter()
+            .map(|p| pathcraft_geom::Vec3::new(p.z, p.y, p.x))
+            .collect(),
+        hole.triangles().to_vec(),
+    )
+    .unwrap();
+    let e = solid_threads(&faces_job(m6, &[0], (None, None)), &tilted, Some(&runs)).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE, "{e:?}");
+    let view = |_: &str| {
+        Some(PartView {
+            curves: None,
+            top: 0.0,
+            solid: None,
+        })
+    };
+    let e = setup_threads(&faces_job(m6, &[0], (None, None)), 0, &view, 0.0).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
 }

@@ -8,8 +8,12 @@
 //!   triangle ([`pathcraft_mesh::planar`], read here from the mesh alone). The facets of a curved
 //!   surface are no face, and a selection names each face once.
 //!
-//! The target is the union of the faces the setup's enabled 3D operations on the part
-//! select. One such operation on the whole part (`select: all`) makes the whole part the target.
+//! The target is the union of the faces the setup's enabled operations on the part select: its
+//! 3D operations, and the 2.5D operations that take their contours from picked faces
+//! (`profile`, `pocket` and `chamfer`, M2j; D135: their target is their picked faces, as the
+//! waterline's). One such operation on the whole part (`select: all`) makes the whole part the
+//! target. Leftover on the other faces is `unselected_leftover`; gouges are judged against the
+//! whole part.
 //! Nothing here reads a toolpath or the engine's own reading of the selection
 //! (`engine::faces`), so a selection bug there cannot move the target with the cut (D36).
 //!
@@ -54,6 +58,30 @@ pub fn target_triangles(
     part: &str,
     faces: PartFaces<'_>,
 ) -> Result<Option<Vec<bool>>, Error> {
+    triangles_of(job, setup, part, faces, None)
+}
+
+/// The triangles operation `op` of setup `setup` picks on part `part`, as
+/// [`target_triangles`] reads them for it alone: `None` when it selects the whole part or does
+/// not work on the part's faces (M2j.3: a profile's walls for its tabs).
+pub fn op_triangles(
+    job: &Job,
+    setup: usize,
+    op: usize,
+    part: &str,
+    faces: PartFaces<'_>,
+) -> Result<Option<Vec<bool>>, Error> {
+    triangles_of(job, setup, part, faces, Some(op))
+}
+
+/// [`target_triangles`] over every operation, or over operation `only` alone.
+fn triangles_of(
+    job: &Job,
+    setup: usize,
+    part: &str,
+    faces: PartFaces<'_>,
+    only: Option<usize>,
+) -> Result<Option<Vec<bool>>, Error> {
     let at_setup = format!("/setups/{setup}");
     let s = job.setups.get(setup).ok_or_else(|| {
         Error::new(
@@ -93,7 +121,12 @@ pub fn target_triangles(
     let mut planar: Option<PlanarFaces> = None;
     let mut mask: Option<Vec<bool>> = None;
     for (j, op) in s.operations.iter().enumerate() {
-        if !op.enabled || !op.kind.needs_solid() || op_part(job, op) != Some(part) {
+        let on_solid = op.kind.needs_solid() || op.kind.reads_faces();
+        if !op.enabled
+            || !on_solid
+            || op_part(job, op) != Some(part)
+            || only.is_some_and(|o| o != j)
+        {
             continue;
         }
         let at = format!("{at_setup}/operations/{j}/geometry/select");
