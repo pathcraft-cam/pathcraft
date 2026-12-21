@@ -1495,6 +1495,33 @@ impl<'a> Run<'a> {
                 ok = false;
                 continue;
             }
+            // A necked end mill (flat, ball or bull-nose, its shank narrower than its cutter) is
+            // not modelled yet: the stock models take the cutter as reaching up without end, so
+            // they would remove the ring above its flutes that nothing cuts, and a later rapid
+            // into that stock would pass (#41). Refused, never judged wrongly. A thread mill's
+            // neck is its own (`neck_d`, oracle.md §2c) and is modelled; cone cutters, whose body
+            // is commonly wider than their shank, wait for the full model (#41).
+            let cutting = t.measured_d.unwrap_or_else(|| t.cutter.diameter());
+            let end_mill = matches!(
+                t.cutter,
+                pathcraft_tool::Cutter::Flat { .. }
+                    | pathcraft_tool::Cutter::Ball { .. }
+                    | pathcraft_tool::Cutter::Bull { .. }
+            );
+            if end_mill && t.shank_d.is_finite() && cutting.is_finite() && t.shank_d < cutting {
+                col.push(Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    format!(
+                        "tool T{n} ({}): its shank (Ø {} mm) is narrower than its cutter (Ø {} \
+                         mm); a necked end mill is not modelled yet, since the stock models \
+                         would remove the stock above its flutes (#41)",
+                        t.name, t.shank_d, cutting
+                    ),
+                ));
+                ok = false;
+                continue;
+            }
             match ToolModel::from_tool(t) {
                 Ok(tm) => {
                     tools.insert(n, tm);

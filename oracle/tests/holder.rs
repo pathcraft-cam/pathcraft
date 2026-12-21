@@ -65,6 +65,8 @@ fn a_holder_that_dips_into_the_stock_is_found_at_its_line() {
 /// section from radius 2.5 at its bottom (inside the 6 mm slot, 1 mm under the walls' top) out
 /// to radius 6 at its top widens past the walls (contact), and one narrowing from radius 2.5 to
 /// 1 stays inside the slot (none) although its larger radius would reach the walls if it were 6.
+/// The flutes run up to the holder, so no neck is left between them (a necked end mill is
+/// `unsupported`, #41).
 #[test]
 fn a_tapered_section_is_judged_by_its_taper() {
     let slot = [
@@ -77,10 +79,10 @@ fn a_tapered_section_is_judged_by_its_taper() {
         "G1 X45 F1000",
     ];
     let l = program(&slot);
-    let widening = holder_tool(6.5, 5.0, 7.0, 7.0, 5.0, 12.0);
+    let widening = holder_tool(7.0, 6.0, 7.0, 7.0, 5.0, 12.0);
     let r = verify(&text(&l), &bar(2.0, widening));
     assert!(!holder(&r).is_empty(), "{:?}", blocks(&r));
-    let narrowing = holder_tool(6.5, 5.0, 7.0, 7.0, 5.0, 2.0);
+    let narrowing = holder_tool(7.0, 6.0, 7.0, 7.0, 5.0, 2.0);
     let r = verify(&text(&l), &bar(2.0, narrowing));
     assert!(holder(&r).is_empty(), "{:?}", blocks(&r));
 }
