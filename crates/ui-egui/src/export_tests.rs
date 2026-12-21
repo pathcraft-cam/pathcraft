@@ -118,11 +118,11 @@ fn a_job_that_comes_back_to_a_tool_shows_and_exports_each_file_by_its_own_name()
         assert!(h.query_by_label(&format!("{tool}: {n} lines")).is_none());
     }
 
-    pick_file(&mut h, "Export G-code…", "/out/block.nc");
+    pick_file(&mut h, "Export G-code…", crate::abs!("/out/block.nc"));
     let paths = [
-        "/out/block.1.T1.nc",
-        "/out/block.2.T2.nc",
-        "/out/block.3.T1.nc",
+        crate::abs!("/out/block.1.T1.nc"),
+        crate::abs!("/out/block.2.T2.nc"),
+        crate::abs!("/out/block.3.T1.nc"),
     ];
     assert_eq!(files.written(), paths);
     let t = h.state().export_toast().cloned().unwrap();
@@ -161,8 +161,14 @@ fn a_two_tool_job_keeps_its_files_named_t1_and_t2() {
         h.state().problem_lines()
     );
     files_are_shown_as(&mut h, &["T1", "T2"]);
-    pick_file(&mut h, "Export G-code…", "/out/block.nc");
-    assert_eq!(files.written(), ["/out/block.T1.nc", "/out/block.T2.nc"]);
+    pick_file(&mut h, "Export G-code…", crate::abs!("/out/block.nc"));
+    assert_eq!(
+        files.written(),
+        [
+            crate::abs!("/out/block.T1.nc"),
+            crate::abs!("/out/block.T2.nc")
+        ]
+    );
     let t = h.state().export_toast().cloned().unwrap();
     let names: Vec<&str> = t.files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["T1", "T2"]);
@@ -213,8 +219,14 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
         h.state().problem_lines()
     );
     assert!(h.state().export_toast().is_none());
-    pick_file(&mut h, "Export G-code…", "/out/block.nc");
-    assert_eq!(files.written(), ["/out/block.T1.nc", "/out/block.T2.nc"]);
+    pick_file(&mut h, "Export G-code…", crate::abs!("/out/block.nc"));
+    assert_eq!(
+        files.written(),
+        [
+            crate::abs!("/out/block.T1.nc"),
+            crate::abs!("/out/block.T2.nc")
+        ]
+    );
     let t = h.state().export_toast().cloned().unwrap();
     assert_eq!(
         t.title(),
@@ -222,7 +234,13 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
     );
     h.get_by_label(&t.title());
     let paths: Vec<&str> = t.files.iter().map(|f| f.path.as_str()).collect();
-    assert_eq!(paths, ["/out/block.T1.nc", "/out/block.T2.nc"]);
+    assert_eq!(
+        paths,
+        [
+            crate::abs!("/out/block.T1.nc"),
+            crate::abs!("/out/block.T2.nc")
+        ]
+    );
     for (f, tool) in t.files.iter().zip(["1", "2"]) {
         assert_eq!(f.tool, tool);
         let text = String::from_utf8(files.get(&f.path).unwrap()).unwrap();
@@ -235,19 +253,19 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
         assert_eq!(f.line(), line);
         h.get_by_label(&line);
     }
-    h.get_by_label("in /out");
-    assert_eq!(t.folder().as_deref(), Some("/out"));
+    h.get_by_label(&format!("in {}/out", crate::harness::DRIVE));
+    assert_eq!(t.folder().as_deref(), Some(crate::abs!("/out")));
 
     // Show folder: the file manager shows /out, no command runs, the toast goes.
     let from = h.state().log().len();
     click(&mut h, SHOW_FOLDER);
-    assert_eq!(*folders.shown.borrow(), ["/out"]);
+    assert_eq!(*folders.shown.borrow(), [crate::abs!("/out")]);
     assert_eq!(h.state().log().len(), from, "Show folder runs no command");
     assert!(h.state().export_toast().is_none());
     assert!(h.query_by_label(SHOW_FOLDER).is_none());
 
     // A file manager that fails: an error of the export, nothing else changes.
-    pick_file(&mut h, "Export G-code…", "/out/block.nc");
+    pick_file(&mut h, "Export G-code…", crate::abs!("/out/block.nc"));
     h.get_by_label(&t.title());
     *folders.fail.borrow_mut() = Some("no file manager answered".to_owned());
     click(&mut h, SHOW_FOLDER);
@@ -262,7 +280,7 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
 
     // Dismiss closes it.
     h.state_mut().clear_messages();
-    pick_file(&mut h, "Export G-code…", "/out/block.nc");
+    pick_file(&mut h, "Export G-code…", crate::abs!("/out/block.nc"));
     click(&mut h, DISMISS);
     assert!(h.state().export_toast().is_none());
 
@@ -271,7 +289,7 @@ fn the_toast_names_the_files_written_and_shows_their_folder() {
     let mut h = ui_with(&files, None, None);
     open(&mut h, block_job(100.0, false));
     click(&mut h, "Calculate all");
-    pick_file(&mut h, "Export G-code…", "/out/one.nc");
+    pick_file(&mut h, "Export G-code…", crate::abs!("/out/one.nc"));
     h.get_by_label("Exported the program: 1 file");
     assert!(h.get_by_label(SHOW_FOLDER).accesskit_node().is_disabled());
 }
@@ -372,7 +390,7 @@ fn exporting_a_program_out_of_date_asks_to_recalculate() {
     // Recalculate: job.run calculates the setup, the dialog picks the file, then job.run with
     // the output writes it.
     click(&mut h, "Export G-code…");
-    dialog.pick("/out/block.nc");
+    dialog.pick(crate::abs!("/out/block.nc"));
     click(&mut h, RECALCULATE);
     assert!(h.state().recalculate_prompt().is_none());
     let runs: Vec<Value> = h.state().log()[from..]
@@ -384,14 +402,14 @@ fn exporting_a_program_out_of_date_asks_to_recalculate() {
         runs,
         [
             json!({ "session": true, "setup": "top" }),
-            json!({ "session": true, "setup": "top", "output": "/out/block.nc" }),
+            json!({ "session": true, "setup": "top", "output": crate::abs!("/out/block.nc") }),
         ]
     );
     assert_eq!(h.state().export_block(), None);
     let shown = h.state().program_files("top");
     assert_eq!(shown.len(), 1);
     assert_eq!(
-        files.get("/out/block.nc").unwrap(),
+        files.get(crate::abs!("/out/block.nc")).unwrap(),
         shown[0].1.as_bytes(),
         "the newly verified program"
     );
@@ -419,7 +437,7 @@ fn a_failing_recalculation_exports_nothing_and_says_why() {
         h.state().export_block(),
         Some(ExportBlock::OutOfDate(_))
     ));
-    pick_file(&mut h, "Export G-code…", "/out/block.nc");
+    pick_file(&mut h, "Export G-code…", crate::abs!("/out/block.nc"));
     click(&mut h, RECALCULATE);
     assert!(files.written().is_empty(), "nothing was exported");
     assert!(
@@ -473,7 +491,7 @@ fn a_switched_off_operation_is_left_out_of_the_exported_program() {
     let ask = h.state().recalculate_prompt().cloned().unwrap();
     assert_eq!(ask.setup, "top");
     assert!(files.written().is_empty(), "nothing before the answer");
-    dialog.pick("/out/block.nc");
+    dialog.pick(crate::abs!("/out/block.nc"));
     click(&mut h, RECALCULATE);
     let runs: Vec<Value> = h.state().log()[from..]
         .iter()
@@ -484,14 +502,14 @@ fn a_switched_off_operation_is_left_out_of_the_exported_program() {
         runs,
         [
             json!({ "session": true, "setup": "top" }),
-            json!({ "session": true, "setup": "top", "output": "/out/block.nc" }),
+            json!({ "session": true, "setup": "top", "output": crate::abs!("/out/block.nc") }),
         ]
     );
     // One tool left: one file, the newly verified program, without T2's lines.
-    assert_eq!(files.written(), ["/out/block.nc"]);
+    assert_eq!(files.written(), [crate::abs!("/out/block.nc")]);
     let shown = h.state().program_files("top");
     assert_eq!(shown.len(), 1);
-    let written = String::from_utf8(files.get("/out/block.nc").unwrap()).unwrap();
+    let written = String::from_utf8(files.get(crate::abs!("/out/block.nc")).unwrap()).unwrap();
     assert_eq!(written, shown[0].1, "the program the oracle verified");
     assert!(!written.contains("T2"), "{written}");
     assert!(written.lines().count() < before.iter().map(|t| t.lines().count()).sum());
@@ -501,10 +519,14 @@ fn a_switched_off_operation_is_left_out_of_the_exported_program() {
     click(&mut h, "Switch on operation op-2");
     click(&mut h, "Export G-code…");
     assert!(h.state().recalculate_prompt().is_some());
-    dialog.pick("/out/again.nc");
+    dialog.pick(crate::abs!("/out/again.nc"));
     click(&mut h, RECALCULATE);
     assert_eq!(
         files.written(),
-        ["/out/again.T1.nc", "/out/again.T2.nc", "/out/block.nc"]
+        [
+            crate::abs!("/out/again.T1.nc"),
+            crate::abs!("/out/again.T2.nc"),
+            crate::abs!("/out/block.nc")
+        ]
     );
 }

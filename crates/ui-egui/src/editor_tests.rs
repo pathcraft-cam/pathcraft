@@ -27,7 +27,7 @@ use serde_json::json;
 
 const POCKET_JOB: &str = include_str!("../../../corpus/07-pocket-rect/job.json");
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 /// A tall window, so the long editors need little scrolling.
 fn ui(shell: Shell) -> Harness<'static, Shell> {
@@ -606,10 +606,13 @@ fn operations_are_ordered_and_removed_in_the_job_tree() {
 fn file_actions_report_their_errors() {
     let mut h = ui(shell_with(files()));
     click(&mut h, "Messages");
-    crate::harness::pick_file(&mut h, "Open…", "/w/missing.pcjob.json");
+    crate::harness::pick_file(&mut h, "Open…", crate::abs!("/w/missing.pcjob.json"));
     h.get_by_label("File cannot be opened or saved");
     crate::harness::open_message_details(&mut h);
-    h.get_by_label_contains("io: cannot read /w/missing.pcjob.json");
+    h.get_by_label_contains(&format!(
+        "io: cannot read {}/w/missing.pcjob.json",
+        crate::harness::DRIVE
+    ));
     click(&mut h, "New job");
     click(&mut h, "Add setup");
     crate::harness::fill_new_setup(&mut Script::new(&mut h), "s", [10, 10, 10]);
@@ -623,7 +626,7 @@ fn file_actions_report_their_errors() {
     click(&mut h, crate::basics::CANCEL);
     assert_eq!(h.state().unsaved_prompt(), None);
     assert_eq!(h.state().setups.len(), 1);
-    crate::harness::pick_file(&mut h, "Save as…", "/w/out.pcjob.json");
+    crate::harness::pick_file(&mut h, "Save as…", crate::abs!("/w/out.pcjob.json"));
     assert!(
         h.state().problem_lines().is_empty(),
         "{:?}",
@@ -633,7 +636,7 @@ fn file_actions_report_their_errors() {
     click(&mut h, "New job");
     assert_eq!(h.state().setups.len(), 0, "{:?}", h.state().problem_lines());
     // A new job is unsaved too, so opening over it asks; Don't save opens the file.
-    crate::harness::pick_file(&mut h, "Open…", "/w/out.pcjob.json");
+    crate::harness::pick_file(&mut h, "Open…", crate::abs!("/w/out.pcjob.json"));
     assert_eq!(h.state().setups.len(), 0);
     click(&mut h, crate::basics::DONT_SAVE);
     assert_eq!(h.state().setups, ["top"], "{:?}", h.state().problem_lines());
@@ -1205,7 +1208,7 @@ const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
 fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     let mut host = MemHost::default();
     host.files
-        .insert("/w/part.stl".to_owned(), BLOCK_STL.to_vec());
+        .insert(crate::abs!("/w/part.stl").to_owned(), BLOCK_STL.to_vec());
     let mut h = ui(shell_with(host));
     let job = json!({
         "schema": "pathcraft.job/1",
@@ -1222,7 +1225,7 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
         "parts": [{
             "id": "block",
             "source": {
-                "path": "/w/part.stl",
+                "path": crate::abs!("/w/part.stl"),
                 "sha256": pathcraft_engine::sha256::hex(BLOCK_STL),
                 "format": "stl"
             }
@@ -1468,7 +1471,7 @@ fn the_adaptive_editor_and_the_rest_and_feed_modulation_switches_reach_the_job()
 fn the_zlevel_editor_switches_adaptive_passes_on() {
     let mut host = MemHost::default();
     host.files
-        .insert("/w/part.stl".to_owned(), BLOCK_STL.to_vec());
+        .insert(crate::abs!("/w/part.stl").to_owned(), BLOCK_STL.to_vec());
     let mut h = ui(shell_with(host));
     let tool = |id: &str, n: u32, kind: &str| {
         json!({
@@ -1488,7 +1491,7 @@ fn the_zlevel_editor_switches_adaptive_passes_on() {
         "parts": [{
             "id": "block",
             "source": {
-                "path": "/w/part.stl",
+                "path": crate::abs!("/w/part.stl"),
                 "sha256": pathcraft_engine::sha256::hex(BLOCK_STL),
                 "format": "stl"
             }

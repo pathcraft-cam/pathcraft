@@ -102,7 +102,8 @@
 //!     starts where the one before it ended, inside that move's gouge, holds the same points
 //!     as deep, and is reported again only where it reaches deeper.
 //! * **Bounds.** A move past its evaluation budget or its open cells is `unsupported`, never a
-//!   shortened answer. A tool wholly inside the part meets no surface point; the region's rays
+//!   shortened answer. The check goes on with the moves after it, so their gouges are named
+//!   too (#31); the first move past its budget locates the finding. A tool wholly inside the part meets no surface point; the region's rays
 //!   find that.
 //!
 //! Source: branch and bound with Lipschitz bounds (R. Horst and H. Tuy, "Global Optimization:
@@ -394,9 +395,9 @@ pub struct ExactResult {
     /// Moves whose gouge only continues the move before them: the same tool, starting where
     /// it ended inside its gouge, and no point past the limit deeper than at the start.
     pub continued: BTreeSet<u32>,
-    /// Set when a move passed its budget.
+    /// Set when a move passed its budget (the moves after it are still checked).
     pub unsupported: Option<String>,
-    /// The tag of the move that passed its budget, for the finding's location.
+    /// The tag of the first move that passed its budget, for the finding's location.
     pub unsupported_tag: Option<u32>,
     /// Depth evaluations spent.
     pub evals: u64,
@@ -533,11 +534,15 @@ fn wall_point(t: &ThreadSpec, th: f64, z: f64, shift: f64) -> [f64; 3] {
 
 /// The wall's Lipschitz constants in `θ` and `z`, the wall moved `shift` into the material:
 /// `W` changes by `(r₂ − r₁)/(5P/16)` per mm of phase, and the phase by `P/2π` per radian and
-/// 1 per mm of `z`; the radius is at most `r₂ + shift`.
+/// 1 per mm of `z`; the radius is at most the ring's outer radius plus `shift`.
 fn wall_lip(t: &ThreadSpec, shift: f64) -> (f64, f64) {
     let (r1, r2) = (0.5 * t.minor_d(), 0.5 * t.major_d);
     let slope = (r2 - r1) / (5.0 * t.pitch / 16.0);
-    (r2 + shift.abs() + slope * t.pitch / TAU, hypot(1.0, slope))
+    let r_max = t.ring_radii().1;
+    (
+        r_max + shift.abs() + slope * t.pitch / TAU,
+        hypot(1.0, slope),
+    )
 }
 
 /// The samples of [`offset_radius`] across `[−shift, shift]`.
@@ -1200,9 +1205,10 @@ fn hull_distance(q: &[(f64, f64); 4]) -> f64 {
     best
 }
 
-/// The radii a thread's ring spans, from `D₁/2` to `D/2`, each widened by [`RING_SLACK`].
+/// The radii a thread's ring spans ([`ThreadSpec::ring_radii`]: from `D₁/2` to `D/2`, widened
+/// to a root deeper than basic), each widened by [`RING_SLACK`].
 fn ring(t: &ThreadSpec) -> (f64, f64) {
-    let (r1, r2) = (0.5 * t.minor_d(), 0.5 * t.major_d);
+    let (r1, r2) = t.ring_radii();
     (r1 - RING_SLACK, r2 + RING_SLACK)
 }
 
@@ -1519,7 +1525,7 @@ fn problems<'a>(
     );
     let mut out: Vec<Box<dyn Problem + 'a>> = Vec::new();
     for t in threads {
-        let r2 = 0.5 * t.major_d;
+        let r2 = t.ring_radii().1;
         let near = t.axis_point[0] + r2 >= bmin.x
             && t.axis_point[0] - r2 <= bmax.x
             && t.axis_point[1] + r2 >= bmin.y
@@ -1681,9 +1687,13 @@ pub fn exact_gouges(
         let prs = problems(mv, section, *reach, threads, bvh, tol, false, &mut budget);
         let found = deepest(&prs, grow, tol, &mut budget);
         out.evals = out.evals.saturating_add(MOVE_EVALS - budget);
+        // Past its budget the move is `unsupported` (the first such move names the finding),
+        // and the check goes on: a later move's gouge is still named (#31).
         let Ok(found) = found else {
-            over(&mut out, mv.tag);
-            return Ok(out);
+            if out.unsupported.is_none() {
+                over(&mut out, mv.tag);
+            }
+            continue;
         };
         let Some((d, p)) = found else {
             continue;

@@ -206,13 +206,17 @@ fn carving_alone_with(edit: impl Fn(&mut Value)) -> Harness<'static, Shell> {
     let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
     ops.drain(0..2);
     let mut host = MemHost::default();
+    host.files.insert(
+        crate::abs!("/w/job.json").into(),
+        job.to_string().into_bytes(),
+    );
     host.files
-        .insert("/w/job.json".into(), job.to_string().into_bytes());
-    host.files.insert("/w/part.dxf".into(), DXF.to_vec());
-    host.files.insert("/w/part.stl".into(), STL.to_vec());
+        .insert(crate::abs!("/w/part.dxf").into(), DXF.to_vec());
+    host.files
+        .insert(crate::abs!("/w/part.stl").into(), STL.to_vec());
     let mut h = harness_sized(shell_with(host), TALL);
     h.state_mut()
-        .call("job.open", json!({ "path": "/w/job.json" }))
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
         .unwrap();
     h.state_mut().refresh();
     h.run();

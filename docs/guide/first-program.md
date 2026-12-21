@@ -1,6 +1,6 @@
 # From a part to a verified program
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 A program comes from a **job**: the machine, the tools, the parts, and one or more **setups**.
 A setup is one clamping of the stock, with the stock's size, the program's zero (the origin you

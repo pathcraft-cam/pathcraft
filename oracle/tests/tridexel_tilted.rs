@@ -675,3 +675,95 @@ fn line_chord_is_never_short_on_a_ramp() {
     assert!(n > 300, "{n} cases with a chord");
     assert!(worst <= 1e-6);
 }
+
+/// Whether `q` lies in the solid a necked cutter with the axis `u` sweeps from `a` to `b`, by
+/// sampling the move (#41): within its flutes (above the lower envelope, at most the flute length
+/// along `u` above the tip) or its shank (within the shank's radius, above the flutes).
+fn in_necked(c: &CutterShape, u: Vec3, a: Vec3, b: Vec3, q: Vec3) -> bool {
+    let (fl, rs) = (c.flute_length(), c.shank_radius());
+    let n = 4000;
+    (0..=n).any(|i| {
+        let p = a + (b - a) * (f64::from(i) / f64::from(n));
+        let w = q - p;
+        let h = w.dot(u);
+        let radial = (w - u * h).length();
+        let flutes =
+            pathcraft_oracle::profile::height(c, radial).is_some_and(|e| e <= h && h <= fl);
+        flutes || (radial <= rs && h >= fl)
+    })
+}
+
+/// A necked cutter at axes other than +Z (#41, oracle.md §2 step 3, "A necked cutter"): 2 mm
+/// flutes of a 6 mm cutter on a 2 mm neck, along X through a bar, at the axis +Y (the rays
+/// along and across it) and at an oblique axis (the general searches). Away from the solid's
+/// boundary every sampled lattice point is material on its X, Y and Z rays alike, and exactly
+/// where it lies outside the swept solid by the sampling test; some points beside the flutes,
+/// under stock that stays, are cut.
+#[test]
+fn a_necked_cutter_at_a_turned_axis_leaves_the_stock_above_its_flutes() {
+    let bar = StockShape::Box {
+        min: v(0.0, -10.0, -10.0),
+        max: v(40.0, 10.0, 10.0),
+    };
+    let c = CutterShape::Flat {
+        radius: 3.0,
+        flute_length: 2.0,
+        shank_radius: 1.0,
+    };
+    let oblique = UnitVec3::new(v(0.0, 1.0, 1.0)).expect("a direction");
+    for (u, a, b) in [
+        (UnitVec3::Y, v(5.0, 6.0, 0.0), v(35.0, 6.0, 0.0)),
+        (oblique, v(5.0, 4.0, 4.0), v(35.0, 4.0, 4.0)),
+    ] {
+        let mut t = model(bar, 3.0);
+        t.cut(&c, &seg(a, b, u), 0.0).expect("a cut");
+        let g = t.grid;
+        let uv = u.get();
+        let near = |iv: &[[f32; 2]], q: f64| {
+            iv.iter()
+                .any(|&[l, h]| (f64::from(l) - q).abs() < 2e-3 || (f64::from(h) - q).abs() < 2e-3)
+        };
+        let holds = |iv: &[[f32; 2]], q: f64| {
+            iv.iter()
+                .any(|&[l, h]| f64::from(l) <= q && q <= f64::from(h))
+        };
+        let (mut checked, mut hollow) = (0u64, 0u64);
+        for k in (0..t.zl.nz).step_by(2) {
+            let z = t.cz(k);
+            for j in (0..g.ny).step_by(2) {
+                let xr = t.x_ray(j, k);
+                for i in (0..g.nx).step_by(2) {
+                    let (x, y) = (g.cx(i), g.cy(j));
+                    if !((0.5..=39.5).contains(&x)
+                        && (-9.5..=9.5).contains(&y)
+                        && (-9.5..=9.5).contains(&z))
+                    {
+                        continue;
+                    }
+                    let (zr, yr) = (t.z_ray(i, j), t.y_ray(i, k));
+                    if near(&xr, x) || near(&yr, y) || near(&zr, z) {
+                        continue;
+                    }
+                    let (inx, iny, inz) = (holds(&xr, x), holds(&yr, y), holds(&zr, z));
+                    assert!(
+                        inx == inz && iny == inz,
+                        "{u:?}: point {x} {y} {z}: x {inx} y {iny} z {inz}"
+                    );
+                    let q = v(x, y, z);
+                    let cut = in_necked(&c, uv, a, b, q);
+                    assert_eq!(inz, !cut, "{u:?}: point {x} {y} {z}");
+                    checked += 1;
+                    // Beside the flutes, past the neck, under the stock above them.
+                    let w = q - a;
+                    let h = w.dot(uv);
+                    let radial = (w - uv * h - v(1.0, 0.0, 0.0) * (w - uv * h).x).length();
+                    if cut && radial > 1.5 && h < 2.0 {
+                        hollow += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 1000, "{u:?}: {checked}");
+        assert!(hollow > 0, "{u:?}: no point beside the flutes was cut");
+    }
+}

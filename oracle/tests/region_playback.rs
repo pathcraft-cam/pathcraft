@@ -481,3 +481,43 @@ fn a_program_without_a_thread_mill_has_no_region() {
     assert!(p.region(&Cancel::never()).unwrap().is_none());
     assert!(p.take_changed_region().is_none());
 }
+
+/// Issue #44: `StockPlayer::memory_bytes` counts what a player holds in the caps' units. Before
+/// any move it is the heightmap (8 bytes a cell); the moves add the region's log (every feed
+/// move is logged, the thread mill's reaching tiles), and asking for the region adds the tiles
+/// it keeps (4096 cells of 48 bytes each, and 16 per interval). A clone holds as much.
+#[test]
+fn memory_bytes_counts_the_heightmap_the_region_log_and_its_tiles() {
+    let inp = setup();
+    let files = [
+        file("bore", &bore(&[A]), 1),
+        file("thread", &thread(A.0, A.1, false), 2),
+    ];
+    let mut p = StockPlayer::new(&files, &inp);
+    let hm = p.stock().expect("a heightmap").grid.cells() * 8;
+    assert_eq!(p.memory_bytes(), hm);
+    p.advance_to(SnapshotAt {
+        file: 0,
+        line: usize::MAX,
+    })
+    .unwrap();
+    let bored = p.memory_bytes();
+    assert!(bored > hm, "the bore's moves logged: {bored} against {hm}");
+    p.advance_to(SnapshotAt {
+        file: 1,
+        line: usize::MAX,
+    })
+    .unwrap();
+    let logged = p.memory_bytes();
+    assert!(
+        logged > bored,
+        "the thread's moves logged: {logged} against {bored}"
+    );
+    let r = p.region(&Cancel::never()).unwrap().expect("a region");
+    let tiles = p.memory_bytes() - logged;
+    assert!(
+        tiles >= 64 * 64 * 48 && tiles % (64 * 64 * 48) <= r.intervals() as usize * 16,
+        "{tiles}"
+    );
+    assert_eq!(p.clone().memory_bytes(), p.memory_bytes());
+}

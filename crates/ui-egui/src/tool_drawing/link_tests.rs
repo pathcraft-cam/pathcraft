@@ -16,7 +16,7 @@ use egui::accesskit::Toggled;
 const FORM: &str = "tool:flat6";
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 /// A job with a part and the tool flat6, nothing selected.
 fn job() -> Harness<'static, Shell> {

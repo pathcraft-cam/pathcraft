@@ -24,7 +24,7 @@ use crate::program_bar::EXPORT;
 use crate::view3d::SIMULATE;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 /// A shell with the pocket's drawing and a file dialog, in a tall window.
 fn ui() -> Harness<'static, Shell> {

@@ -1,6 +1,6 @@
 # PathCraft roadmap
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 **Stage: pre-alpha (Phase 1)** since 2026-10-27 (D37): every M0 exit criterion passes in CI.
 Next: **alpha** at the end of M1 ([stages](docs/roadmap.md#stages)).
@@ -33,16 +33,17 @@ has every package done.
 |---|---|---|---|
 | M0 | Walking skeleton: facing, GRBL post, G-code reader, heightmap oracle, CLI, MCP | complete | — |
 | M1 | 2.5D core: profile, pocket, drilling, entries, ordering, DXF/SVG, LinuxCNC and Smoothieware posts | under way | — |
-| M2 | Desktop UI v1 | packages done; the exit criteria wait for the full CI (D46) and the reference-GPU frame rate | — |
+| M2 | Desktop UI v1 | complete | — |
 | M2b | UI usability, taken before the open M3 packages | packages done; closes with the owner's walkthrough sign-off | — |
 | M2c | UI review 2: names, stock by size, job tree structure and dragging, preferences, inch display, selection filter | packages done; closes with the owner's walkthrough sign-off | — |
 | M2d | UI review 3: geometry selection mode, quieter ribbon and inspector, operations switched on in the tree, tool library files | packages done; closes with the owner's walkthrough sign-off | — |
 | M2e | Simulation playback review: the stock advanced from where it is, machine-time speeds, a stable bar; part transforms: move, turn, mirror, scale and lay flat as commands, ribbon buttons and a 3D view mode; long commands off the UI thread with Cancel, and faster Calculate | packages done; closes with the owner's walkthrough sign-off | — |
 | M2f | One role per UI area (D62): a ribbon of tools without the job's state, deletion and a Job node in the job tree, an inspector of the selected element, context menus | packages done; closes with the owner's walkthrough sign-off | — |
 | M2g | UI review 4 (D77): the eye only hides, precise out-of-date, bins shown, inspector reset and close, selection on the body, lay flat on hull facets, keep-down links, one program bar, the view cube, a part's pose with an anchor (D87) | packages done; closes with the owner's walkthrough sign-off | — |
-| M2h | UI review 5: material kind optional, feeds from the tool, the cylinder in the setup form and *Fit to part*, lay flat on every planar face, *Align with stock*, toolpath display in the job tree, waterline on faces and by region, `retract: minimum` | under way | — |
+| M2h | UI review 5: material kind optional, feeds from the tool, the cylinder in the setup form and *Fit to part*, lay flat on every planar face, *Align with stock*, toolpath display in the job tree, waterline on faces and by region, `retract: minimum` | packages done; closes with the owner's walkthrough sign-off | — |
 | M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | packages done; closes with the owner's walkthrough sign-off | — |
-| M3 | 3D finishing and roughing, STEP and 3MF import | packages done; the exit criteria wait for the full CI (D46) | — |
+| M2j | Machining picked faces: pocket, profile with tabs and chamfer from the faces of a 3D part picked in the 3D view, and a chamfer from its picked edges, for the owner's tealight star | under way | — |
+| M3 | 3D finishing and roughing, STEP and 3MF import | complete | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
 | M6 | Indexed 4th axis (3+1) | under way | — |
@@ -62,10 +63,7 @@ Agent time is not what limits progress; these items are (D39). In order:
    describes.
 3. At the end of M1: cut at least 3 corpus 2.5D parts on the Makera Z1 Pro for alpha
    ([stages](docs/roadmap.md#stages)).
-4. The M2 frame-rate criterion on the reference GPU (`view3d_bench` on the development machine;
-   docs/roadmap.md, "Open"), and reinstating the full CI (D46), without which no exit criterion
-   of M1 or M2 is ticked.
-5. The walkthrough sign-offs that close M2b, M2c, M2d, M2e, M2f, M2g and M2i; all their packages
+4. The walkthrough sign-offs that close M2b, M2c, M2d, M2e, M2f, M2g, M2h and M2i; all their packages
    are in. M2e's is on `17-hemisphere-r25`: the stock follows the tool, speeds 1× to 100× in machine time (the
    bar shows the speed reached where the stock cannot keep up), the bar's text still; Calculate
    and imports off the UI thread under the job tree's overlay, *Cancel* stopping them, and an
@@ -80,14 +78,13 @@ Agent time is not what limits progress; these items are (D39). In order:
    job*, the colour key as the toolpath switch, the library window with the tool drawing, a
    linked tool refreshed from its library with a notice and *Detach from library*, the job
    tree's *Tools* by library, the preferences' groups and search, autosave and recovery, and
-   the defaults of new operations and jobs. To judge in
+   the defaults of new operations and jobs. M2h's is of the review's points of 2026-12-11: the
+   optional material kind, feeds from the tool, the cylinder and *Fit to part*, lay flat on every
+   planar face, *Align with stock*, the toolpath display in the job tree, waterline on faces and
+   by region, and `retract: minimum` on `17-hemisphere-r25`. To judge in
    M2c's and M2d's: an editor field has no hint line under it, so an error that appears or
    disappears as the field is left moves the rows below it.
-6. D54 (#104): the four points the oracle session put to you on #102: whether the normal measure
-   applies to every program (as implemented; 2D jobs are unchanged), whether a finding's excess
-   stays along Z, the facet slope against the exact 3D distance, and the achievable surface's
-   band on slopes (up to 0.035 mm normal).
-7. Decisions left by M2c and M2d:
+5. Decisions left by M2c and M2d:
    - whether `job.new` creates the job's first setup, which needs assumed values or an optional
      stock in the format; the UI asks for the stock and origin as the first step and names the
      setup `top`;
@@ -95,9 +92,8 @@ Agent time is not what limits progress; these items are (D39). In order:
      is an item's one name), are removed (a format change);
    - the T number a library tool gets in a job where its own is taken: the next after the job's
      highest (as built) or the lowest free one.
-8. M4: review its work packages (docs/roadmap.md), and the logs of two machines' measured run
-   times for the cycle-time criterion (M4.13).
-9. M5: review its work packages (docs/roadmap.md), then:
+6. M4: the logs of two machines' measured run times for the cycle-time criterion (M4.13).
+7. M5:
     - whether the oracle gains the `drill` cutter kind's sweep (docs/roadmap.md, "Open");
     - how GRBL 1.1 is signed off without hardware (docs/roadmap.md, "Open"); FluidNC, v1.0's
       conditional controller (D88), is accepted on your ESP32 without a machine (M5.25, M5.26);
@@ -105,7 +101,7 @@ Agent time is not what limits progress; these items are (D39). In order:
       products, as the Makera Z1 and Z1 Pro (D100);
     - the licence review of the objc2 crates and `dispatch` before a macOS package (M5.29), and
       where the docs site is hosted (M5.33).
-10. Open pull requests waiting for review or merge.
+8. Open pull requests waiting for review or merge.
 
 ## Code structure
 
