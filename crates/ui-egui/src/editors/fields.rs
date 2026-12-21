@@ -948,21 +948,6 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                  edge) would run below this height is an error, as for the edge of a pocket's \
                  or a step's floor.",
             ),
-        // A pocket on a 3D part takes its depth from the floor picked (M2j.4); *Select
-        // geometry* fills it in (M2j.9), and a drawing's pocket without one is the engine's error.
-        "pocket" => Field::num("Bottom (mm)", "/heights/bottom")
-            .default_text("the floor's")
-            .hint("Depth of the cut, in the workpiece coordinates")
-            .tooltip(&format!(
-                "Measured along the tool axis in the workpiece frame; with the origin on the \
-                 stock top, a cut {} deep is {}. Required for a drawing, which has no depth of \
-                 its own. Faces picked on a 3D part give it from their floor, and Select \
-                 geometry fills it in; a value you give instead is used, with a warning that \
-                 it differs from the floor (one below the floor is refused: it would cut into \
-                 the part).",
-                c.units.len(4.0),
-                c.units.num(-4.0)
-            )),
         _ if planar => Field::req("Bottom (mm)", "/heights/bottom")
             .hint("Depth of the cut, in the workpiece coordinates")
             .tooltip(&format!(
