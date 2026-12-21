@@ -129,9 +129,10 @@ pub(super) fn solid(
             let (Some(s), Some(curve)) = (samples.get_mut(e), curves.get(e)) else {
                 continue;
             };
+            let id = brep.edges.get(e).map_or(brep.shell, |x| x.id);
             // From the last segment back, so the earlier ones keep their numbers.
             for (&seg, &pieces) in segs.iter().rev() {
-                split(s, seg, pieces, curve, &mut points, work)?;
+                split(s, id, seg, pieces, curve, &mut points, work)?;
             }
             if s.t.len() > MAX_EDGE_SAMPLES {
                 return Err(StepError::TooLarge {
@@ -194,13 +195,23 @@ pub(super) fn solid(
             .iter()
             .enumerate()
             .map(|(i, p)| {
+                // A boundary point is a sample of the face's edges; a missing one is a bug of
+                // the tessellation, said as an error naming the face, never a point made up.
                 let q = match dom.idx.get(i) {
-                    Some(&k) => points.get(k).copied().unwrap_or_default(),
+                    Some(&k) => points
+                        .get(k)
+                        .copied()
+                        .ok_or_else(|| StepError::Tessellation {
+                            face: f.id,
+                            message: format!(
+                                "boundary sample {k} is not a point of the tessellation"
+                            ),
+                        })?,
                     None => s.point(p.x, p.y),
                 };
-                [q.x, q.y, q.z]
+                Ok([q.x, q.y, q.z])
             })
-            .collect();
+            .collect::<Result<_, StepError>>()?;
         work.charge(positions.len() as u64)?;
         // Counter-clockwise in (u, v) is along Su × Sv; outward is the face normal where the
         // shell uses the face as it is.
@@ -282,27 +293,33 @@ fn face_loops(f: &super::brep::Face, samples: &[Samples]) -> Vec<Vec<Sample>> {
     out
 }
 
-/// Divides the segment `seg` of an edge into `pieces`.
+/// Divides the segment `seg` of the edge `edge` (its STEP id) into `pieces`. The segment and
+/// its end points come from the edge's own sampling, so a missing one is a bug of the
+/// tessellation, said as an error naming the edge, never a point made up.
 fn split(
     s: &mut Samples,
+    edge: u64,
     seg: usize,
     pieces: usize,
     curve: &Curve,
     points: &mut Vec<Vec3>,
     work: &mut Work,
 ) -> Result<(), StepError> {
+    let missing = |what: &str| StepError::Tessellation {
+        face: edge,
+        message: format!("edge segment {seg} has no {what}"),
+    };
     let (Some(&t0), Some(&t1), Some(&i0), Some(&i1)) = (
         s.t.get(seg),
-        s.t.get(seg + 1),
+        s.t.get(seg.saturating_add(1)),
         s.idx.get(seg),
-        s.idx.get(seg + 1),
+        s.idx.get(seg.saturating_add(1)),
     ) else {
-        return Ok(());
+        return Err(missing("ends"));
     };
-    let (p0, p1) = (
-        points.get(i0).copied().unwrap_or_default(),
-        points.get(i1).copied().unwrap_or_default(),
-    );
+    let (Some(&p0), Some(&p1)) = (points.get(i0), points.get(i1)) else {
+        return Err(missing("end points in the tessellation"));
+    };
     work.charge(pieces as u64)?;
     let mut ts = Vec::with_capacity(pieces);
     let mut ids = Vec::with_capacity(pieces);
