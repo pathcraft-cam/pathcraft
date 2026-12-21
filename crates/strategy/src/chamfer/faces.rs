@@ -257,7 +257,10 @@ pub(super) fn cuts(
                 && (c.under - under).abs() <= picked::FLAT_TOL
                 && (c.centre - centre).abs() <= picked::FLAT_TOL
         }) {
-            Some(c) => c.regions.push(region),
+            Some(c) => {
+                c.regions.push(region);
+                c.upper.push(band.upper.clone());
+            }
             None => out.push(Cut {
                 regions: vec![region],
                 top: high,
@@ -265,6 +268,8 @@ pub(super) fn cuts(
                 under,
                 centre,
                 meet: false,
+                upper: vec![band.upper.clone()],
+                upper_width: width,
             }),
         }
     }

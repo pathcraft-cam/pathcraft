@@ -1084,3 +1084,62 @@ fn a_narrower_cut_reaches_its_whole_edge() {
     assert_eq!(p.diagnostics.len(), 1, "{:?}", p.diagnostics);
     assert_eq!(p.diagnostics[0].code, code::FACES_DIFFER);
 }
+
+/// The loop of an L plate with a sharp inside corner at (20, 20), moved `d` into the material.
+fn sharp_l(d: f64, z: f64) -> Vec<Vec3> {
+    [
+        (d, d),
+        (40.0 - d, d),
+        (40.0 - d, 20.0 - d),
+        (20.0 - d, 20.0 - d),
+        (20.0 - d, 40.0 - d),
+        (d, 40.0 - d),
+    ]
+    .iter()
+    .map(|&(x, y)| Vec3::new(x, y, z))
+    .collect()
+}
+
+/// Round a reflex corner the cone cannot follow the chamfer's crease: a cut narrower than the
+/// band, whose centre runs over it, reports the corner as `unreachable` with its place, as the
+/// whole band's cut does.
+#[test]
+fn a_reflex_corner_is_unreachable_whatever_the_width() {
+    let centre = |z: f64| vec![Vec3::new(10.0, 10.0, z)];
+    // The chamfer's faces: 12–17.
+    let s = stack(
+        &[
+            centre(0.0),
+            sharp_l(0.0, 0.0),
+            sharp_l(0.0, 8.0),
+            sharp_l(2.0, 10.0),
+            centre(10.0),
+        ],
+        false,
+        |k| k,
+        6,
+    );
+    let mut c = ctx(&s, &[12, 13, 14, 15, 16, 17]);
+    c.stock.min = Vec3::new(0.0, 0.0, 0.0);
+    c.stock.max = Vec3::new(40.0, 40.0, 10.0);
+    // Reported at the top of the cut, the crease at (18, 18).
+    for (width, near_at) in [(1.0, Vec2::new(18.0, 18.0)), (2.0, Vec2::new(18.0, 18.0))] {
+        let p = plan(&chamfer(width, ChamferSide::Outside), &c).unwrap();
+        let unreached: Vec<&Diagnostic> = p
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == code::UNREACHABLE)
+            .collect();
+        assert_eq!(unreached.len(), 1, "{width}: {:?}", p.diagnostics);
+        let at = unreached[0].message.split_once(" near (").unwrap().1;
+        let xy: Vec<f64> = at
+            .split_once(')')
+            .unwrap()
+            .0
+            .split(", ")
+            .map(|t| t.parse().unwrap())
+            .collect();
+        let d = (Vec2::new(xy[0], xy[1]) - near_at).length();
+        assert!(d < 1.0, "{width}: {:?}", unreached[0].message);
+    }
+}

@@ -1119,3 +1119,125 @@ fn a_chamfer_on_picked_slopes_passes_the_oracle() {
         "{e}"
     );
 }
+
+/// A plate 40 × 40 × 10 with a pocket 16 × 16 down to 4 whose rim has a 1 mm × 45° chamfer, as
+/// a mesh, with the first triangles of the chamfer's four strips and of the pocket's floor.
+fn rim_chamfered_plate() -> (pathcraft_mesh::Mesh, Vec<u32>, u32) {
+    use pathcraft_geom::Vec3;
+    let square = |a: f64, b: f64, z: f64| -> Vec<Vec3> {
+        vec![
+            Vec3::new(a, a, z),
+            Vec3::new(b, a, z),
+            Vec3::new(b, b, z),
+            Vec3::new(a, b, z),
+        ]
+    };
+    let rings = [
+        vec![Vec3::new(20.0, 20.0, 0.0)],
+        square(0.0, 40.0, 0.0),
+        square(0.0, 40.0, 10.0),
+        square(11.0, 29.0, 10.0),
+        square(12.0, 28.0, 9.0),
+        square(12.0, 28.0, 4.0),
+        vec![Vec3::new(20.0, 20.0, 4.0)],
+    ];
+    let mut tris: Vec<[Vec3; 3]> = Vec::new();
+    // The first triangle of each segment's sides.
+    let mut first: Vec<Vec<u32>> = Vec::new();
+    for w in rings.windows(2) {
+        let mut starts = Vec::new();
+        for k in 0..4 {
+            let at = |r: &Vec<Vec3>, i: usize| r[i % 4 % r.len()];
+            let (a0, a1, b0, b1) = (
+                at(&w[0], k),
+                at(&w[0], k + 1),
+                at(&w[1], k),
+                at(&w[1], k + 1),
+            );
+            starts.push(tris.len() as u32);
+            if a0 != a1 {
+                tris.push([a0, a1, b1]);
+            }
+            if b0 != b1 {
+                tris.push([a0, b1, b0]);
+            }
+        }
+        first.push(starts);
+    }
+    let volume: f64 = tris.iter().map(|[a, b, c]| a.dot(b.cross(*c))).sum();
+    if volume < 0.0 {
+        for t in &mut tris {
+            t.swap(1, 2);
+        }
+    }
+    let vertices: Vec<Vec3> = tris.iter().flatten().copied().collect();
+    let triangles: Vec<[u32; 3]> = (0..tris.len() as u32)
+        .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
+        .collect();
+    let mesh = pathcraft_mesh::Mesh::new(vertices, triangles).unwrap();
+    (mesh, first[3].clone(), first[5][0])
+}
+
+/// A pocket on its picked floor and the chamfer round its rim on the picked strips pass the
+/// oracle with no gouge. The cone cannot follow the chamfer's creases in the pocket's four
+/// inside corners, which the chamfer reports as `unreachable` there, and the only leftover lies
+/// in those corners (with the flat end mill's radius in the pocket's).
+#[test]
+fn a_rim_chamfer_leaves_only_the_pockets_corners() {
+    let (mesh, strips, floor) = rim_chamfered_plate();
+    let stl = pathcraft_mesh::stl::write_binary(&mesh);
+    let hash = sha256::hex(&stl);
+    let job = crate::zlevel_tests::mesh_job(
+        &stl,
+        [0.0, 0.0, 0.0],
+        [40.0, 40.0, 10.0],
+        json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 }),
+        json!([
+            {
+                "id": "pocket", "tool": "flat6", "kind": { "pocket": {} },
+                "geometry": { "select": { "faces": [floor] }, "faces_sha256": hash },
+                "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+                "heights": { "step_down": 3 }
+            },
+            {
+                "id": "chamfer", "tool": "finisher",
+                "kind": { "chamfer": { "width": 1, "side": "inside" } },
+                "geometry": { "select": { "faces": strips }, "faces_sha256": hash },
+                "feeds": { "rpm": 18000, "cut": 800, "plunge": 300 }
+            }
+        ]),
+    );
+    let r = Registry::new();
+    let mut ctx = ctx_with(&[("dome.stl", stl.clone())]);
+    let g = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+        .unwrap();
+    let corners = [(12.0, 12.0), (28.0, 12.0), (28.0, 28.0), (12.0, 28.0)];
+    let in_corner = |x: f64, y: f64| {
+        corners
+            .iter()
+            .any(|&(cx, cy)| ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() < 4.0)
+    };
+    let unreachable: Vec<&Value> = g["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| {
+            d["code"] == json!("unreachable") && d["message"].as_str().unwrap().contains("bevelled")
+        })
+        .collect();
+    assert_eq!(unreachable.len(), 4, "{g}");
+    let checked = crate::zlevel_tests::check(stl, job);
+    let report = checked.judged.report();
+    crate::zlevel_tests::assert_passes(report);
+    let leftover: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.code.contains("leftover"))
+        .collect();
+    assert_eq!(leftover.len(), 4, "{leftover:?}");
+    for f in leftover {
+        let at = f.at.unwrap();
+        assert!(in_corner(at[0], at[1]), "{f:?}");
+    }
+}

@@ -91,6 +91,7 @@ use crate::profile::track_rooms;
 use crate::track::Traced;
 use crate::track::Track;
 use pathcraft_geom::OffsetLimits;
+use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
@@ -632,6 +633,8 @@ impl Strategy for Chamfer {
                 under,
                 centre: cone.a + under * cone.t,
                 meet: true,
+                upper: Vec::new(),
+                upper_width: 0.0,
             }]
         };
         let params = Params {
@@ -698,6 +701,10 @@ pub(super) struct Cut {
     pub under: f64,
     pub centre: f64,
     pub meet: bool,
+    /// A picked band's upper loops, `upper_width` from its lower ones: where the centre runs
+    /// over the band (a narrower cut), the cut is checked for reach at them (`bevel`).
+    pub upper: Vec<Polyline>,
+    pub upper_width: f64,
 }
 
 /// Bevels the edges of `cut` as `op` asks within the operation's `budget`: appends their
@@ -802,16 +809,29 @@ fn bevel(
 
     // Where the cone's width does not fit beside the edge (module docs).
     ctx.checkpoint()?;
-    // A centre over the edge's own material (a cut narrower than a picked band, which runs over
-    // the band) has nothing beside the edge to fit into.
-    let unreached = if off > 0.0 {
-        unbevelled(regions, &paths, off, &ctx.cancel, budget).map_err(|e| match e {
+    // A picked band's cut is checked for reach at the band's upper loops, the top of the cut,
+    // whatever the centre's side of the edge (a narrower cut runs it over the band): a straight
+    // run passes them `off` + the band's width away (a signed distance from the edge), and
+    // wherever the path keeps further from them, round a reflex corner, the cone leaves the
+    // cut's corner standing. A drawing's edge is its own target.
+    let (checked, reach): (Vec<Region>, f64) = if cut.upper.is_empty() {
+        (regions.to_vec(), off)
+    } else {
+        let mut upper = Vec::with_capacity(cut.upper.len());
+        for l in &cut.upper {
+            let ccw = match l.signed_area() {
+                Some(a) if a < 0.0 => l.reversed(),
+                _ => l.clone(),
+            };
+            upper.push(Region::new(ccw, Vec::new()).map_err(|e| geo(0, e))?);
+        }
+        (upper, (off + cut.upper_width).max(0.0))
+    };
+    let unreached =
+        unbevelled(&checked, &paths, reach, &ctx.cancel, budget).map_err(|e| match e {
             Unchecked::Cancelled => crate::cancelled(op),
             Unchecked::TooLarge(m) => too_many(m),
-        })?
-    } else {
-        Vec::new()
-    };
+        })?;
     for (at, length) in unreached.iter().take(MAX_REPORTED) {
         diagnostics.push(Diagnostic {
             severity: Severity::Warning,
