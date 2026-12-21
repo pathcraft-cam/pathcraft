@@ -4671,16 +4671,29 @@ impl<'a> Run<'a> {
             // definition in §2 step 3b): sub-micron overcuts at walls that do not run along
             // the grid would otherwise read as full-depth gouges (issue #13). The exact part
             // check judges walls.
-            let near_surface = |ex: &ExactPart| {
+            let near_surface = |ex: &ExactPart, h: f64| {
                 let d = |z: f64| ex.bvh().distance(Vec3::new(g.cx(i), g.cy(j), z));
                 d(h).max(d((h + ph) / 2.0)) <= self.tol.gouge_mm
             };
             if tag != 0
                 && ph.is_finite()
                 && h < ph - self.tol.gouge_mm
-                && !self.exact.as_ref().is_some_and(near_surface)
+                && !self.exact.as_ref().is_some_and(|ex| near_surface(ex, h))
             {
                 rec.gouge = Some((tag, ph - h, h));
+            }
+            // The floor of a hollow a necked cutter's flutes cut under the column's top (#41):
+            // the column keeps its height, so the hollow is judged on its own, by the same rule.
+            if let Some((f32_, ftag)) = hm.hollow(i, j) {
+                let f = f64::from(f32_);
+                if ftag != 0
+                    && ph.is_finite()
+                    && f < ph - self.tol.gouge_mm
+                    && !self.exact.as_ref().is_some_and(|ex| near_surface(ex, f))
+                    && rec.gouge.is_none_or(|(_, d, _)| ph - f > d)
+                {
+                    rec.gouge = Some((ftag, ph - f, f));
+                }
             }
             rec.above_bottom = h > bottom;
             rec.above_target = normal(k, h - target(i, j));

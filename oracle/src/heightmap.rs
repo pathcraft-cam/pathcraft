@@ -239,8 +239,9 @@ fn cutter_min_z_within(
 /// to `flute_length` above the tip, and above it the shank of `shank_radius`; a straight move
 /// sweeps each of the two convex pieces into a convex solid. The cutter's meets the column in
 /// one interval, from the lowest envelope height ([`sweep_min_z`]) up to the highest flute top
-/// over the stretch whose flutes are over the cell (within [`necked_radius`]), `top`. When the shank also passes over the
-/// cell, or the flutes reach the column's top, the column is lowered as for any cutter. Else the
+/// over the stretch whose flutes are over the cell (within [`necked_radius`]), `top`. When the
+/// shank also passes over the cell, or the flutes reach the column's top, the column is lowered
+/// as for any cutter. Else the
 /// flutes cut under stock they do not reach the top of: the stock above `top` stays, and a
 /// height per cell cannot hold the hollow below it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -412,6 +413,9 @@ pub struct FeedContact {
     pub shank: Option<[f64; 3]>,
     /// The smallest rectangle holding every cell the move lowered (`None`: it lowered none).
     pub changed: Option<CellRect>,
+    /// The first cell where a necked cutter's flutes cut under stock they do not reach the top
+    /// of (#41): `(x, y, lowest height)`.
+    pub undercut: Option<[f64; 3]>,
 }
 
 /// Rapid contact over the conservative dog-leg box (oracle.md §2 step 3, "Rapids").
@@ -434,6 +438,10 @@ pub struct Heightmap {
     /// Bottom of the stock (material exists in a cell while its height is above it).
     bottom: f64,
     pub coarsened: bool,
+    /// Per cell, once a necked cutter's flutes have cut under a column's top (#41): the lowest
+    /// height they reached there and the tag of the move, `(+∞, 0)` where none did. Empty until
+    /// the first such cut. The gouge checks read it, as the column's height cannot show it.
+    hollow: Vec<(f32, u32)>,
 }
 
 pub(crate) fn rows(shape: &StockShape) -> Result<(Vec3, Vec3), Unsupported> {
@@ -525,6 +533,7 @@ impl StockModel for Heightmap {
                 h,
                 bottom: min.z,
                 coarsened,
+                hollow: Vec::new(),
             });
         }
         Err(Unsupported {
@@ -603,11 +612,36 @@ impl Heightmap {
             h,
             bottom: min.z,
             coarsened: false,
+            hollow: Vec::new(),
         })
     }
 
     pub fn bottom(&self) -> f64 {
         self.bottom
+    }
+
+    /// The lowest height a necked cutter's flutes cut to under cell `(i, j)`'s kept top, and the
+    /// tag of that move (#41); `None` where they cut under none.
+    pub fn hollow(&self, i: usize, j: usize) -> Option<(f32, u32)> {
+        if i >= self.grid.nx {
+            return None;
+        }
+        let &(z, tag) = self
+            .hollow
+            .get(j.checked_mul(self.grid.nx)?.checked_add(i)?)?;
+        z.is_finite().then_some((z, tag))
+    }
+
+    /// Records a necked cutter's cut under cell `k`'s kept top down to `z` by move `tag`.
+    fn record_hollow(&mut self, k: usize, z: f32, tag: u32) {
+        if self.hollow.is_empty() {
+            self.hollow = vec![(f32::INFINITY, 0); self.h.len()];
+        }
+        if let Some(c) = self.hollow.get_mut(k)
+            && z < c.0
+        {
+            *c = (z, tag);
+        }
     }
 
     /// Height and blame tag of cell `(i, j)`.
@@ -730,8 +764,8 @@ impl Heightmap {
                 }
                 let new = new32 as f64;
                 // A necked cutter's flutes under stock they do not reach the top of (#41): the
-                // column keeps its height. The contact counts as if the hollow they cut were
-                // still stock, which can only over-report.
+                // column keeps its height, and the hollow's floor is kept for the gouge checks.
+                // The contact counts as if the hollow they cut were still stock.
                 let undercut = match neck(cutter, x, y, a, b, old) {
                     Neck::Lowers => None,
                     Neck::Undercuts { top } => Some(top),
@@ -750,6 +784,10 @@ impl Heightmap {
                     out.below_start = Some([x, y, new]);
                 }
                 if undercut.is_some() {
+                    if out.undercut.is_none() {
+                        out.undercut = Some([x, y, new]);
+                    }
+                    self.record_hollow(k, new32, tag);
                     continue;
                 }
                 if let Some(c) = self.h.get_mut(k) {
@@ -827,8 +865,8 @@ impl Heightmap {
                 }
                 let new = new32 as f64;
                 // A necked cutter's flutes under stock they do not reach the top of (#41): the
-                // column keeps its height. The contact counts as if the hollow they cut were
-                // still stock, which can only over-report.
+                // column keeps its height, and the hollow's floor is kept for the gouge checks.
+                // The contact counts as if the hollow they cut were still stock.
                 let undercut = match neck(cutter, x, y, a, b, old) {
                     Neck::Lowers => None,
                     Neck::Undercuts { top } => Some(top),
@@ -847,6 +885,10 @@ impl Heightmap {
                     out.below_start = Some([x, y, new]);
                 }
                 if undercut.is_some() {
+                    if out.undercut.is_none() {
+                        out.undercut = Some([x, y, new]);
+                    }
+                    self.record_hollow(k, new32, tag);
                     continue;
                 }
                 if let Some(c) = self.h.get_mut(k) {

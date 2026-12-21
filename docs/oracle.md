@@ -323,10 +323,17 @@ pub trait HeightField: StockModel {
      what the two sweep. The other cutters reach upward without end as above. On the heightmap
      a column the flutes pass under is lowered as for any cutter when the shank passes over it
      too or the flutes' highest top over the move reaches its top; else the flutes cut under
-     stock they do not reach the top of, and the column keeps its height, the true top, with
-     the hollow below it unrecorded (a height per cell cannot hold it). That move's contact
-     counts the hollow as cut stock, and later moves see stock in it: the heightmap's checks
-     read high there, never low. The tri-dexel's rays hold the hollow: a Z ray loses the
+     stock they do not reach the top of, and the column keeps its height, the true top, over
+     the hollow (a height per cell cannot hold it). The heightmap keeps the hollow's lowest floor
+     and its move per cell, and the cell gouge checks (§2 step 4, the main grid and the fine
+     engraving cells) judge that floor by the same rule as a column's height, so a cut into the
+     part under the kept top is a gouge whatever the flute length (the exact check's depth
+     search reaches only half of it). A thread's region, whose columns take the heightmap's
+     tops, refuses such a hollow (`unsupported`). That move's contact counts the hollow as cut
+     stock, and later moves see stock in it: the stock-presence checks (rapid, holder, shank,
+     engagement, spindle and ramp) read high there, on the safe side. On a part with an
+     overhang of its own the floor below the part's upper envelope can read as a gouge it is
+     not (§2 step 4 takes the part as its upper envelope). The tri-dexel's rays hold the hollow: a Z ray loses the
      flutes' interval, X and Y rays the chords of both pieces (the cutter cut off at the flute
      length keeps the convexity the searches need, at any fixed axis), so its tops lie at or
      below the heightmap's and its contact at or below the heightmap's. The exact gouge check

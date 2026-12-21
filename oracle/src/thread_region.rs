@@ -848,8 +848,17 @@ impl TileStock {
                     from: Pose::new(Vec3::new(a[0], a[1], a[2]), z),
                     to: Pose::new(Vec3::new(b[0], b[1], b[2]), z),
                 };
-                if let Err(u) = self.hm.cut(&shape, &seg, tag, 0.0) {
-                    return Ok(Err(u.message));
+                match self.hm.cut(&shape, &seg, tag, 0.0) {
+                    Err(u) => return Ok(Err(u.message)),
+                    // The region's columns take the heightmap's tops, not a hollow below one.
+                    Ok(c) if c.undercut.is_some() => {
+                        return Ok(Err(
+                            "a necked tool's flutes cut under stock in a thread's region, whose \
+                             columns do not hold that hollow (#41)"
+                                .to_owned(),
+                        ));
+                    }
+                    Ok(_) => {}
                 }
             }
             Entry::Mill {

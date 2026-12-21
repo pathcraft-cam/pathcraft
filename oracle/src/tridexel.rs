@@ -17,8 +17,8 @@
 //! reaches upward without end (oracle.md §2 step 3), so the solid a straight move sweeps is the
 //! Minkowski sum of a convex solid and a segment, convex itself, and meets every line in one
 //! interval:
-//! - a Z ray at `(x, y)` loses `[h, ∞)`, `h` the heightmap's own [`crate::heightmap::cutter_min_z`], so the Z
-//!   rays carry the heightmap's heights exactly;
+//! - a Z ray at `(x, y)` loses `[h, ∞)`, `h` the heightmap's own
+//!   [`crate::heightmap::cutter_min_z`], so the Z rays carry the heightmap's heights exactly;
 //! - an X ray at `(y₀, z₀)` meets the cutter's section at height `z₀`, a disc of radius
 //!   `s(z₀ − z(t))` about the tip's `(x(t), y(t))`. The section radius `s` is concave and
 //!   nondecreasing in the height above the tip for every convex profile, so along the move
@@ -581,6 +581,9 @@ impl TriDexel {
                     }
                     if new32 < a.z as f32 && out.below_start.is_none() {
                         out.below_start = Some([x, y, new]);
+                    }
+                    if out.undercut.is_none() {
+                        out.undercut = Some([x, y, new]);
                     }
                     continue;
                 }

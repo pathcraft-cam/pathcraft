@@ -137,3 +137,100 @@ fn the_heightmap_keeps_the_stock_above_a_necked_tools_flutes() {
     let (mid, _, ring, _) = cut(3.0, -2.0);
     assert_eq!((mid, ring), (-2.0, -2.0));
 }
+
+/// Review of #118, must-fix: a necked tool whose flutes are shorter than 2·`tol.gouge` (0.015
+/// mm) cuts sideways into a part wall under stock it does not reach the top of. The heightmap
+/// keeps the column's top there, and the exact check's depth search is capped at half the
+/// flute length, so before the fix nothing reported it. The box part stands at x 20 to 40; a
+/// 2 mm slot at X18.5 to Z−5 (T2), then the 6 mm cutter on a 2 mm neck along it (T1): its
+/// flutes reach 1.5 mm into the wall, a gouge from the hollow's floor. With the shank as wide as
+/// the cutter it is a gouge too (and `shank_contact`), as before.
+#[test]
+fn short_flutes_under_stock_into_a_wall_are_a_gouge() {
+    let run = |shank: f64| {
+        let mut inp = input(
+            box_mesh(v(20.0, -10.0, -10.0), v(40.0, 10.0, 0.0)),
+            v(0.0, -10.0, -10.0),
+            v(40.0, 10.0, 0.0),
+        );
+        inp.expect.clearance = Clearance::Plane { z: 15.0 };
+        inp.start = v(0.0, 0.0, 30.0);
+        inp.resolution.cell = 0.25;
+        inp.tools.insert(2, flat_tool(2, 2.0));
+        if let Some(t) = inp.tools.get_mut(&1) {
+            t.flute_length = 0.015;
+            t.shank_d = shank;
+        }
+        let slot = ["G0 X18.5 Y-15", "G1 Z-5 F300", "G1 Y15 F1000"];
+        verify_sequence(&[file(2, &slot), file(1, &slot)], &inp)
+    };
+    let necked = run(2.0);
+    assert!(!necked.pass);
+    let g: Vec<_> = necked.with_code(code::GOUGE).collect();
+    assert!(!g.is_empty(), "{:?}", necked.findings);
+    let deepest = g.iter().filter_map(|f| f.value).fold(0.0, f64::max);
+    assert!(deepest > 1.0, "{deepest}: {:?}", necked.findings);
+    let wide = run(6.0);
+    assert!(wide.count(code::GOUGE) > 0, "{:?}", wide.findings);
+}
+
+/// Review of #118: a neck just wider than the slot meets its walls above the flutes:
+/// `shank_contact`. On the reproducer's 0.5 mm cells the slot's first uncut cell centres lie
+/// 1.25 mm off its axis, so the neck is 2.6 mm (1.3 mm radius), the narrowest the grid sees;
+/// the 2 mm neck (`a_rapid_into_stock_above_a_necked_tools_flutes_is_blocked`) is no contact.
+#[test]
+fn a_neck_wider_than_the_slot_is_shank_contact() {
+    let r = run(Some(2.6), 5.0);
+    assert!(r.count(code::SHANK_CONTACT) > 0, "{:?}", r.findings);
+}
+
+/// Review of #118: the flutes' top exactly at the stock top lowers the column (the 1 mm flutes at
+/// Z−1 reach the top at 0); 1e-7 mm lower they cut under it, and the column keeps its top over
+/// a hollow whose floor the heightmap records.
+#[test]
+fn the_flutes_top_at_the_stock_top_is_the_boundary() {
+    use pathcraft_geom::Pose;
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_oracle::Resolution;
+    use pathcraft_oracle::StockShape;
+    use pathcraft_oracle::fk::PoseSegment;
+    use pathcraft_oracle::heightmap::HeightField;
+    use pathcraft_oracle::heightmap::Heightmap;
+    use pathcraft_oracle::heightmap::StockModel;
+    use pathcraft_oracle::profile::CutterShape;
+    let cut = |z: f64| {
+        let mut h = Heightmap::from_stock(
+            &StockShape::Box {
+                min: v(0.0, 0.0, -10.0),
+                max: v(20.0, 20.0, 0.0),
+            },
+            &Resolution { cell: 0.1 },
+            3.0,
+            64_000_000,
+            &[],
+        )
+        .unwrap();
+        let c = CutterShape::Flat {
+            radius: 3.0,
+            flute_length: 1.0,
+            shank_radius: 1.0,
+        };
+        let s = PoseSegment {
+            from: Pose::new(v(2.0, 10.0, z), UnitVec3::Z),
+            to: Pose::new(v(18.0, 10.0, z), UnitVec3::Z),
+        };
+        let got = h.cut(&c, &s, 7, 0.0).unwrap();
+        let (i, j) = h.grid.cell_of(10.0, 12.05).unwrap();
+        (
+            h.height_at(10.0, 12.05).unwrap(),
+            h.hollow(i, j),
+            got.undercut,
+        )
+    };
+    let (top, hollow, undercut) = cut(-1.0);
+    assert_eq!((top, hollow, undercut), (-1.0, None, None));
+    let (top, hollow, undercut) = cut(-1.000_000_1);
+    assert_eq!(top, 0.0);
+    assert_eq!(hollow, Some(((-1.000_000_1f64) as f32, 7)));
+    assert!(undercut.is_some());
+}
