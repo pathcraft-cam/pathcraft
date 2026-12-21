@@ -30,9 +30,16 @@
 //!   searches to `sweep_search_mm` of tip travel otherwise, as the heightmap's;
 //! - a Y ray likewise, with X and Y exchanged.
 //!
+//! A necked cutter (#41, its shank narrower than itself) is two convex pieces instead: its flutes,
+//! the cutter cut off at the flute length (a half-space, so still convex, and the stretch of the
+//! move within the cap below a line one interval), and the shank's column from their top up. A
+//! Z ray loses the flutes' interval where they pass under stock they do not reach the top of
+//! ([`crate::heightmap::neck`]); X and Y rays lose both pieces' chords.
+//!
 //! The order-dependent observations of a feed move (shank, start height, deepest, changed
 //! cells, contact) are the heightmap's, taken on the Z rays, so both models report the same
-//! (the corpus test holds them to it).
+//! (the corpus test holds them to it). After a necked cutter's hollow they may read lower: the
+//! heightmap keeps a column's top over the hollow and counts its stock again.
 
 use crate::fk::PoseSegment;
 use crate::heightmap::CellRect;
@@ -1607,6 +1614,16 @@ fn bisect(out: f64, inn: f64, len: f64, inside: &dyn Fn(f64) -> bool) -> f64 {
     }
     // The outer end, so the chord is never short by the bracket.
     o
+}
+
+/// The chords of `x` that the tool sweeps on the line `y = y0, z = z0` while its tip moves
+/// from `a` to `b` at +Z: [`line_chord`] for a cutter reaching up without end, one chord per
+/// piece for a necked one (#41, [`necked_pieces`]).
+pub(crate) fn tool_chords(c: &CutterShape, a: Vec3, b: Vec3, y0: f64, z0: f64) -> Vec<(f64, f64)> {
+    necked_pieces(c, a, b)
+        .iter()
+        .filter_map(|(p, cap, pa, pb)| line_chord_capped(p, *pa, *pb, y0, z0, *cap))
+        .collect()
 }
 
 /// The convex pieces a feed move sweeps, as `(shape, cap above its tip, tip at the start, tip at

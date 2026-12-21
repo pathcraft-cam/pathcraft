@@ -7,7 +7,9 @@
 //! `z(t)` is linear, so the lowest tip height over that interval is at one of its ends. The
 //! heightmap ("z-buffer") stock model is R. B. Jerard, R. L. Drysdale et al., "Methods for
 //! detecting errors in numerically controlled machining of sculptured surfaces", IEEE CG&A 9(1),
-//! 1989 (the "lawn mower" model); here it is sampled at cell centres without stamping.
+//! 1989 (the "lawn mower" model); here it is sampled at cell centres without stamping. A necked
+//! cutter (#41) lowers a column only where its flutes reach the column's top or its shank passes
+//! over it ([`neck`]); the hollow its flutes cut under stock is not recorded.
 
 use crate::fk::PoseSegment;
 use crate::input::Resolution;

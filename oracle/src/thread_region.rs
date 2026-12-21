@@ -68,7 +68,6 @@ use crate::thread::ThreadSpec;
 use crate::thread::helix_intervals;
 use crate::thread::line_intervals;
 use crate::thread_achievable::Achievable;
-use crate::tridexel::line_chord;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
@@ -2241,7 +2240,8 @@ fn ray_judge(
                         Vec3::new(pb[1], pb[0], pb[2]),
                     )
                 };
-                if let Some((u, v)) = line_chord(&shape, va, vb, a, z) {
+                // A necked tool sweeps its flutes and its shank (#41).
+                for (u, v) in crate::tridexel::tool_chords(&shape, va, vb, a, z) {
                     cut_ray(&mut ray, u, v);
                 }
             }

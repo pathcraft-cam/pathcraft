@@ -128,11 +128,8 @@ included angle and its body diameter, checked by the oracle itself (angle above 
 measured diameter on a cone kind is `invalid_input` too: its cut width comes from its angle and
 tip, and the oracle cannot know which of them the measurement changed. A thread mill is read as
 §2c item 1 says. A cutter kind the tool crate gains later (a drill) is `invalid_input` until the
-oracle simulates it. A flat, ball or bull-nose end mill whose shank is narrower than its cutter
-(a necked end mill) is `unsupported`, naming the tool (#41): the stock models take a cutter as
-reaching up without end, so they would remove the stock above its flutes that nothing cuts. A
-cone cutter wider than its shank is judged as before, and its neck is left for the model that
-gives a neck its own radius (#41).
+oracle simulates it. A cutter whose shank is narrower than itself (a necked tool, a cone wider
+than its shank among them) is simulated with its neck (§2 step 3, "A necked cutter", #41).
 
 **The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
 `pathcraft-reference` derives, above), so strategies and oracle never judge different
@@ -310,8 +307,8 @@ pub trait HeightField: StockModel {
    interval ends. It holds box and cylinder stock (M6.7: each ray starts with its chord through
    the cylinder) and sweeps any fixed tool axis; tool axes that turn are M7.6
    (`unsupported_axis_mode`).
-   * Every cutter the heightmap sweeps is convex, and reaches upward without end as the
-     heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
+   * Every cutter the heightmap sweeps, but a necked one (below), is convex, and reaches
+     upward without end as the heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
      interval. A Z ray loses `[h, ∞)` with the heightmap's own `h`, so the Z rays hold the
      heightmap's heights exactly. An X or Y ray meets the cutter's section at its height, a
      disc whose radius is concave in the height above the tip, so the chord's ends are concave
@@ -319,6 +316,22 @@ pub trait HeightField: StockModel {
      plunges, golden section and bisection to 1e-7 mm of tip travel otherwise).
    * The order-dependent observations of a move (shank, start height, deepest, changed cells,
      contact) and the rapid contact are the heightmap's, taken on the Z rays.
+   * **A necked cutter** (#41; tests `oracle/tests/necked_tool.rs`, the necked cases of
+     `oracle/tests/tridexel.rs` and `oracle/tests/tridexel_tilted.rs`): a tool whose shank is
+     narrower than its cutter is two convex pieces, its flutes (the profile up to the flute
+     length, within the section there) and the shank's column from their top up, and removes
+     what the two sweep. The other cutters reach upward without end as above. On the heightmap
+     a column the flutes pass under is lowered as for any cutter when the shank passes over it
+     too or the flutes' highest top over the move reaches its top; else the flutes cut under
+     stock they do not reach the top of, and the column keeps its height, the true top, with
+     the hollow below it unrecorded (a height per cell cannot hold it). That move's contact
+     counts the hollow as cut stock, and later moves see stock in it: the heightmap's checks
+     read high there, never low. The tri-dexel's rays hold the hollow: a Z ray loses the
+     flutes' interval, X and Y rays the chords of both pieces (the cutter cut off at the flute
+     length keeps the convexity the searches need, at any fixed axis), so its tops lie at or
+     below the heightmap's and its contact at or below the heightmap's. The exact gouge check
+     (§2 step 3b) already takes the cutter up to its flute length. The rapid, fixture and
+     engagement checks take the cutter's radius above the flutes, on the safe side.
    * **Any fixed tool axis** `u` (M6.7, `oracle/src/tilted.rs`; tests
      `oracle/tests/tridexel_tilted.rs`). The cutter is convex and reaches without end along
      `u`, so for a ray `o + s·d` and a move `p(t)` the set `{(t, s) : o + s·d ∈ C + p(t)}` is an
