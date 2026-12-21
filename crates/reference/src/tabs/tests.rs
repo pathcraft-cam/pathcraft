@@ -740,6 +740,7 @@ fn a_profile_on_picked_walls_gets_the_tabs_of_its_outline() {
             face_runs: &runs,
             triangles: 12,
         },
+        edges: &[],
     };
     let block = |_: &str| -> Option<crate::PartView> {
         Some(crate::PartView {
@@ -803,6 +804,7 @@ fn picked_walls_that_do_not_close_or_cannot_be_read_are_refused() {
             face_runs: &runs,
             triangles: 12,
         },
+        edges: &[],
     };
     let view = |solid| {
         move |_: &str| -> Option<crate::PartView> {
@@ -836,6 +838,7 @@ fn a_profile_on_a_3d_parts_silhouette_gets_the_tabs_of_its_outline() {
             face_runs: &runs,
             triangles: 12,
         },
+        edges: &[],
     };
     let block = |_: &str| -> Option<crate::PartView> {
         Some(crate::PartView {
