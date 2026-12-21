@@ -93,6 +93,21 @@
 //!     two-dimensional. A posted helix's centre is rounded off the axis; [`screw_fit`] fits
 //!     the coaxial helix through its tool positions and grows the depth by how far the tool
 //!     strays from it (on the safe side), when that is at most `tol.gouge/4`.
+//!   - **Centred bounds** (#31). The plain wall search (`shift` 0) bounds a cell and an
+//!     interval of `u` also by a centred form ([`centred_cell`], [`centred_bound`],
+//!     [`WallMove::enclosures`]), and keeps the smaller of the two bounds. Near contact the
+//!     tool's flank lies almost parallel to the thread's, so the depth barely changes along
+//!     the wall, and the Lipschitz bound needs cells about 1e-4 mm wide over the whole patch
+//!     where the deepest point lies just under the limit. The centred form uses the
+//!     derivatives instead, so its excess shrinks with the square of the cell's width. The
+//!     depth is at most `max(0, d_e)` for any element `e` of the section (inside it is the
+//!     least of them, outside it is negative), and for a segment `d_e ≤ |ℓ| + x`, linear in
+//!     `(ρ, h)` (`ℓ` and the foot `τ`); by the mean value theorem (Clarke's, at the profile's
+//!     breaks) each lies within its centre value plus its derivative's enclosure times the
+//!     half-widths. The enclosure is used only where the centre lies in the tool (outside,
+//!     `|ℓ|` overstates the depth by more than any split removes); the inner search over `u`
+//!     is then best-first over intervals with the same two bounds, and the cell is split
+//!     along the parameter whose share of the bound is largest.
 //!   - **Deciding.** Below the limit, a cell whose bound does not pass `tol.gouge + DIST_EPS`
 //!     is dropped, so a gouge deeper than that is never missed. Once a kept point passes
 //!     `tol.gouge` the move is a gouge and its search stops: the reported depth is a true
@@ -108,9 +123,12 @@
 //!
 //! Source: branch and bound with Lipschitz bounds (R. Horst and H. Tuy, "Global Optimization:
 //! Deterministic Approaches", 3rd ed., 1996, ch. XI; S. A. Piyavskii, "An algorithm for finding
-//! the absolute extremum of a function", USSR Comput. Math. 12(4), 1972); the distance from a
-//! point to a segment and to a circular arc (elementary geometry); the ISO 68-1 basic profile
-//! as [`crate::thread::ThreadSpec`] gives it.
+//! the absolute extremum of a function", USSR Comput. Math. 12(4), 1972); the centred (mean
+//! value) form of an interval enclosure (R. E. Moore, R. B. Kearfott and M. J. Cloud,
+//! "Introduction to Interval Analysis", SIAM, 2009), with Lebourg's mean value theorem for
+//! Lipschitz functions (F. H. Clarke, "Optimization and Nonsmooth Analysis", 1983, §2.3); the
+//! distance from a point to a segment and to a circular arc (elementary geometry); the ISO 68-1
+//! basic profile as [`crate::thread::ThreadSpec`] gives it.
 
 use crate::solid::Bvh;
 use crate::thread::Helix;
@@ -377,6 +395,17 @@ impl Section {
         let inside = self.radius_at(h).is_some_and(|r| rho <= r);
         if inside { d } else { -d }
     }
+
+    /// The element of the boundary nearest `(ρ, h)`. Whatever the element, the depth is at
+    /// most `max(0, its distance)`: inside, the depth is the least distance of all elements;
+    /// outside, it is negative ([`centred_bound`]).
+    fn nearest(&self, rho: f64, h: f64) -> Option<Elem> {
+        self.elems
+            .iter()
+            .map(|e| (e.dist((rho, h)), *e))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, e)| e)
+    }
 }
 
 /// One thread-mill feed move as the region logged it.
@@ -433,6 +462,22 @@ impl Tip {
         match self.path {
             MillPath::Line(a, b) => hypot(hypot(b[0] - a[0], b[1] - a[1]), b[2] - a[2]),
             MillPath::Helix(h, _) => h.sweep.abs() * hypot(h.e, h.k),
+        }
+    }
+
+    /// The tip's velocity in `u` at `u`, and a bound of how fast its XY part turns: `|v_xy(u)
+    /// − v_xy(u′)| ≤ turn·|u − u′|` (0 on a line, `e·sweep²` on a helix).
+    fn velocity(&self, u: f64) -> ([f64; 3], f64) {
+        match self.path {
+            MillPath::Line(a, b) => ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], 0.0),
+            MillPath::Helix(h, _) => {
+                let a = h.alpha0 + u * h.sweep;
+                let w = h.e * h.sweep;
+                (
+                    [-w * m::sin(a), w * m::cos(a), h.k * h.sweep.abs()],
+                    h.e * h.sweep * h.sweep,
+                )
+            }
         }
     }
 
@@ -621,6 +666,162 @@ trait Problem {
     fn value_cap(&self, _c: [f64; 2], _h: [f64; 2]) -> Option<f64> {
         None
     }
+    /// Whether the problem bounds its cells by [`Problem::centred`] (module docs, "Centred
+    /// bounds").
+    fn has_centred(&self) -> bool {
+        false
+    }
+    /// An upper bound of the depth over the cell `c ± h` and the move over `u` by the centred
+    /// form ([`centred_bound`]), or `None` where it does not apply.
+    fn centred(&self, _c: [f64; 2], _h: [f64; 2], _u: [f64; 2]) -> Option<Centred> {
+        None
+    }
+}
+
+/// A centred bound ([`centred_bound`]): the bound, and what each of `θ`/`s`, `z`/`t` and `u`
+/// adds to it (where a split helps most).
+#[derive(Debug, Clone, Copy)]
+struct Centred {
+    bound: f64,
+    parts: [f64; 3],
+}
+
+/// A closed interval, for the derivatives' enclosures of [`centred_bound`].
+#[derive(Debug, Clone, Copy)]
+struct Iv(f64, f64);
+
+impl Iv {
+    fn around(c: f64, r: f64) -> Iv {
+        Iv(c - r, c + r)
+    }
+    fn add(self, o: Iv) -> Iv {
+        Iv(self.0 + o.0, self.1 + o.1)
+    }
+    fn mul(self, o: Iv) -> Iv {
+        let p = [self.0 * o.0, self.0 * o.1, self.1 * o.0, self.1 * o.1];
+        Iv(
+            p.iter().copied().fold(f64::INFINITY, f64::min),
+            p.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        )
+    }
+    fn scale(self, k: f64) -> Iv {
+        if k >= 0.0 {
+            Iv(k * self.0, k * self.1)
+        } else {
+            Iv(k * self.1, k * self.0)
+        }
+    }
+    fn clip_unit(self) -> Iv {
+        Iv(self.0.max(-1.0), self.1.min(1.0))
+    }
+    /// The largest magnitude in the interval.
+    fn mag(self) -> f64 {
+        self.0.abs().max(self.1.abs())
+    }
+}
+
+/// The centred bound of the depth near one element of the tool's section (module docs,
+/// "Centred bounds"). `seg` is the element nearest the meridian point `(ρ, h)` at the box's
+/// centre; `drho` and `dh` enclose the derivatives of `ρ` and `h` in each of the box's three
+/// variables over the whole box, and `half` holds its half-widths. The depth is at most
+/// `max(0, dist(seg))`, and the distance to a segment is at most `|ℓ| + x`, `ℓ` the signed
+/// distance to its line and `x` how far the foot of the point lies past the segment's ends;
+/// `ℓ` and the foot's position `τ` are linear in `(ρ, h)`, so by the mean value theorem each
+/// lies within its centre value plus the sum of its derivative's largest magnitude times the
+/// half-width. `None` for an element that is not a segment.
+fn centred_bound(
+    seg: Elem,
+    rho: f64,
+    h: f64,
+    drho: [Iv; 3],
+    dh: [Iv; 3],
+    half: [f64; 3],
+) -> Option<Centred> {
+    let Elem::Seg(a, b) = seg else {
+        return None;
+    };
+    let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+    let len = hypot(ex, ey);
+    if len.is_nan() || len <= 0.0 {
+        return None;
+    }
+    let t = (ex / len, ey / len);
+    let n = (-t.1, t.0);
+    let lin = |k: (f64, f64)| -> (f64, [f64; 3]) {
+        let c = k.0 * (rho - a.0) + k.1 * (h - a.1);
+        let mut parts = [0.0; 3];
+        for (i, part) in parts.iter_mut().enumerate() {
+            let (dr, dz, w) = match (drho.get(i), dh.get(i), half.get(i)) {
+                (Some(&dr), Some(&dz), Some(&w)) => (dr, dz, w),
+                _ => return (c, [f64::INFINITY; 3]),
+            };
+            *part = dr.scale(k.0).add(dz.scale(k.1)).mag() * w;
+        }
+        (c, parts)
+    };
+    let (l, lp) = lin(n);
+    let (tau, tp) = lin(t);
+    let (ls, ts) = (lp.iter().sum::<f64>(), tp.iter().sum::<f64>());
+    let past = (-(tau - ts)).max(tau + ts - len).max(0.0);
+    let mut parts = lp;
+    if past > 0.0 {
+        for (p, q) in parts.iter_mut().zip(tp) {
+            *p += q;
+        }
+    }
+    let bound = l.abs() + ls + past;
+    bound.is_finite().then_some(Centred { bound, parts })
+}
+
+/// The wall radius `W` and its slope `dW/ds` over the phases `[s0, s1]`, as enclosures: the
+/// profile ([`ThreadSpec::profile_radius`]) is `clamp(r₁ + (|s′| − P/8)·σ, lo, hi)`, `s′` the
+/// phase folded into `[−P/2, P/2)` and `σ` the flank's slope, so it is linear between the
+/// breaks `kP + {0, P/2, ±a_lo, ±a_hi}` (`a_lo`, `a_hi` where the line meets the clamps):
+/// the radius's extremes lie at the ends and the breaks, and the slope on each piece is its
+/// value at the piece's middle.
+fn wall_ranges(t: &ThreadSpec, s0: f64, s1: f64) -> (Iv, Iv) {
+    let p = t.pitch;
+    let (r1, r2) = (0.5 * t.minor_d(), 0.5 * t.major_d);
+    let sigma = (r2 - r1) / (5.0 * p / 16.0);
+    let (lo, hi) = t.wall_radii();
+    let full = (Iv(lo, hi), Iv(-sigma, sigma));
+    let fits = s0 <= s1 && s1 - s0 <= p && sigma.is_finite() && sigma > 0.0;
+    if !fits {
+        return full;
+    }
+    let (a_lo, a_hi) = (p / 8.0 + (lo - r1) / sigma, p / 8.0 + (hi - r1) / sigma);
+    let mut pts = vec![s0, s1];
+    let k0 = (s0 / p).floor() - 1.0;
+    for i in 0..4 {
+        let k = (k0 + f64::from(i)) * p;
+        for o in [0.0, 0.5 * p, -0.5 * p, a_lo, -a_lo, a_hi, -a_hi] {
+            let b = k + o;
+            if b > s0 && b < s1 {
+                pts.push(b);
+            }
+        }
+    }
+    pts.sort_by(f64::total_cmp);
+    let mut w = Iv(f64::INFINITY, f64::NEG_INFINITY);
+    for &q in &pts {
+        let r = t.wall_radius(q);
+        w = Iv(w.0.min(r), w.1.max(r));
+    }
+    let mut d = Iv(f64::INFINITY, f64::NEG_INFINITY);
+    for pair in pts.windows(2) {
+        if let [x, y] = pair {
+            let mid = 0.5 * (x + y);
+            let sp = (mid + 0.5 * p).rem_euclid(p) - 0.5 * p;
+            let v = r1 + (sp.abs() - p / 8.0) * sigma;
+            let slope = if v < lo || v > hi {
+                0.0
+            } else {
+                sigma * sp.signum()
+            };
+            d = Iv(d.0.min(slope), d.1.max(slope));
+        }
+    }
+    if d.0 > d.1 { full } else { (w, d) }
 }
 
 /// The largest depth of `p` over `u ∈ [u0, u1]`, by Piyavskii's bound `f(mid) + L·w/2`:
@@ -732,6 +933,68 @@ impl Problem for WallMove<'_> {
     }
     fn world(&self, c: [f64; 2], _: f64) -> [f64; 3] {
         self.point(c)
+    }
+    fn has_centred(&self) -> bool {
+        self.shift == 0.0
+    }
+    /// The centred bound over the cell and `u` (module docs, "Centred bounds"). With `P(θ, z)
+    /// = A + W(s)·r̂(θ) + z ẑ`, `s` the phase, and `D = P_xy − T_xy(u)`, the meridian point is
+    /// `ρ = |D|`, `h = z − T_z(u)`, and `∂ρ = ê·∂D` with `ê = D/ρ`: `∂ρ/∂θ = W′ s_θ (ê·r̂) + W
+    /// (ê·t̂)`, `∂ρ/∂z = W′ (ê·r̂)`, `∂ρ/∂u = −ê·T′_xy`. Over the box `D` moves at most `δ`
+    /// from its centre value, so `ê` moves at most `2δ/ρ` (`|â − b̂| ≤ 2|a − b|/|a|`) and `r̂`,
+    /// `t̂` at most the half-width in `θ`; the dot products are enclosed by that. Where `2δ`
+    /// is not below `ρ` (the tool's axis may pass the point) there is no bound.
+    fn centred(&self, c: [f64; 2], h: [f64; 2], u: [f64; 2]) -> Option<Centred> {
+        let (rho, hh, drho, dh) = self.enclosures(c, h, u)?;
+        let seg = self.section.nearest(rho, hh)?;
+        centred_bound(seg, rho, hh, drho, dh, [h[0], h[1], 0.5 * (u[1] - u[0])])
+    }
+}
+
+impl WallMove<'_> {
+    /// The meridian point `(ρ, h)` at the box's centre and the enclosures of the derivatives
+    /// of `ρ` and `h` in `θ`, `z` and `u` over the box, for [`Problem::centred`] (whose docs
+    /// give the derivation); `None` on the offset wall or where the tool's axis may pass the
+    /// point.
+    fn enclosures(
+        &self,
+        c: [f64; 2],
+        h: [f64; 2],
+        [u0, u1]: [f64; 2],
+    ) -> Option<(f64, f64, [Iv; 3], [Iv; 3])> {
+        if self.shift != 0.0 {
+            return None;
+        }
+        let t = self.t;
+        let (um, w) = (0.5 * (u0 + u1), 0.5 * (u1 - u0));
+        let p = self.point(c);
+        let q = self.tip.at(um);
+        let (dx, dy) = (p[0] - q[0], p[1] - q[1]);
+        let rho = hypot(dx, dy);
+        let hh = p[2] - q[2];
+        let s_th = -screw_rise(t);
+        let s_c = t.phase(c[0], c[1]);
+        let s_h = s_th.abs() * h[0] + h[1];
+        let (wr, wd) = wall_ranges(t, s_c - s_h, s_c + s_h);
+        let wc = t.wall_radius(s_c);
+        let (v, turn) = self.tip.velocity(um);
+        let speed_xy = hypot(v[0], v[1]);
+        let delta = (wr.1 - wr.0) + wc * h[0] + speed_xy * w;
+        let e = 2.0 * delta / rho;
+        if e.is_nan() || e >= 1.0 {
+            return None;
+        }
+        let (ct, st) = (m::cos(c[0]), m::sin(c[0]));
+        let er = Iv::around((dx * ct + dy * st) / rho, e + h[0]).clip_unit();
+        let et = Iv::around((-dx * st + dy * ct) / rho, e + h[0]).clip_unit();
+        let g = Iv::around((dx * v[0] + dy * v[1]) / rho, speed_xy * e + turn * w);
+        let drho = [
+            wd.scale(s_th).mul(er).add(wr.mul(et)),
+            wd.mul(er),
+            g.scale(-1.0),
+        ];
+        let dh = [Iv(0.0, 0.0), Iv(1.0, 1.0), Iv(-v[2], -v[2])];
+        Some((rho, hh, drho, dh))
     }
 }
 
@@ -1228,6 +1491,8 @@ struct Cell2 {
     c: [f64; 2],
     h: [f64; 2],
     bound: f64,
+    /// The parameter to split, where the cell's bound says which (a centred bound).
+    axis: Option<usize>,
 }
 
 impl PartialEq for Cell2 {
@@ -1301,6 +1566,24 @@ fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u
                 *best = Some((v, pr.world(c, u), u));
             }
         };
+        if pr.has_centred() {
+            let (up, axis) = centred_cell(
+                pr,
+                c,
+                h,
+                p,
+                range,
+                own,
+                spread,
+                lips,
+                floor(best) - grow,
+                budget,
+                |d, u, budget| note(d, u, best, budget),
+            );
+            let b = up + grow;
+            let bound = pr.value_cap(c, h).map_or(b, |cap| b.min(cap));
+            return Some(Cell2 { c, h, bound, axis });
+        }
         let up = if own == Some(range) {
             let (d, u, up) = inner(pr, p, range, stop, loose, budget);
             note(d, u, best, budget);
@@ -1316,7 +1599,12 @@ fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u
         // A certified skin cell's values are capped whatever their depth (module docs, "The
         // witness").
         let bound = pr.value_cap(c, h).map_or(b, |cap| b.min(cap));
-        Some(Cell2 { c, h, bound })
+        Some(Cell2 {
+            c,
+            h,
+            bound,
+            axis: None,
+        })
     };
     let centre = dom.map(|[a, b]| 0.5 * (a + b));
     let half = dom.map(|[a, b]| 0.5 * (b - a));
@@ -1339,7 +1627,9 @@ fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u
             // Too small to split: its centre was noted when it was made.
             continue;
         }
-        let axis = usize::from(lips[1] * cell.h[1] > lips[0] * cell.h[0]);
+        let axis = cell
+            .axis
+            .unwrap_or_else(|| usize::from(lips[1] * cell.h[1] > lips[0] * cell.h[0]));
         let mut h = cell.h;
         let w = 0.5 * h.get(axis).copied().unwrap_or(0.0);
         if let Some(x) = h.get_mut(axis) {
@@ -1357,6 +1647,114 @@ fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u
     }
     // A cell refused for a non-finite constant empties the budget.
     *budget > 0
+}
+
+/// Most splits of the move's `u` one cell's centred bound makes ([`centred_cell`]).
+const CENTRED_SPLITS: u32 = 48;
+
+/// An interval of the move's `u` in [`centred_cell`], by its bound.
+#[derive(Debug, Clone, Copy)]
+struct UCell {
+    bound: f64,
+    u: [f64; 2],
+    parts: [f64; 3],
+}
+
+impl PartialEq for UCell {
+    fn eq(&self, o: &Self) -> bool {
+        self.cmp(o) == Ordering::Equal
+    }
+}
+impl Eq for UCell {}
+impl PartialOrd for UCell {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for UCell {
+    fn cmp(&self, o: &Self) -> Ordering {
+        self.bound
+            .total_cmp(&o.bound)
+            .then_with(|| o.u[0].total_cmp(&self.u[0]))
+    }
+}
+
+/// The bound of the depth over the cell `c ± h` (centre point `p`) and the move's `u` in
+/// `range`, for a problem with centred bounds (module docs, "Centred bounds"): a best-first
+/// search over `u`, each interval bounded by the smaller of the Lipschitz bound (its centre's
+/// depth, plus the move's constant times its half-width, plus the cell's `spread`) and the
+/// centred one. Each centre's depth is a true depth, noted by `note` where the point is kept.
+/// It stops once the bound is at most `stop`, or when splitting `u` no longer helps (the
+/// interval's own share is at most the cell's, or the bound lies within a quarter of the
+/// cell's share, at least `BEST_ETA`, of the deepest centre seen), and returns the bound and the parameter whose
+/// split lowers it most.
+#[allow(clippy::too_many_arguments)]
+fn centred_cell(
+    pr: &dyn Problem,
+    c: [f64; 2],
+    h: [f64; 2],
+    p: [f64; 3],
+    range: [f64; 2],
+    own: Option<[f64; 2]>,
+    spread: f64,
+    lips: [f64; 2],
+    stop: f64,
+    budget: &mut u64,
+    mut note: impl FnMut(f64, f64, &mut u64),
+) -> (f64, Option<usize>) {
+    let l = pr.lip_u();
+    let mut seen = f64::NEG_INFINITY;
+    let mut eval = |u: [f64; 2], budget: &mut u64, seen: &mut f64| {
+        let (um, w) = (0.5 * (u[0] + u[1]), 0.5 * (u[1] - u[0]));
+        *budget = budget.saturating_sub(1);
+        let d = pr.depth(p, um);
+        *seen = seen.max(d);
+        if own.is_some_and(|[a, b]| (a..=b).contains(&um)) {
+            note(d, um, budget);
+        }
+        let plain = UCell {
+            bound: d + l * w + spread,
+            u,
+            parts: [lips[0] * h[0], lips[1] * h[1], l * w],
+        };
+        // Outside the tool `|ℓ|` overstates the depth by more than a split removes: the
+        // plain bound decides there.
+        let centred = (d >= 0.0).then(|| {
+            // The centred bound costs about one evaluation more.
+            *budget = budget.saturating_sub(1);
+            pr.centred(c, h, u)
+        });
+        match centred.flatten() {
+            Some(cb) if cb.bound < plain.bound => UCell {
+                bound: cb.bound,
+                u,
+                parts: cb.parts,
+            },
+            _ => plain,
+        }
+    };
+    let mut heap = BinaryHeap::new();
+    heap.push(eval(range, budget, &mut seen));
+    let mut splits = 0u32;
+    while let Some(top) = heap.peek().copied() {
+        let [pt, pz, pu] = top.parts;
+        let done = top.bound <= stop
+            || *budget == 0
+            || splits >= CENTRED_SPLITS
+            || top.u[1] - top.u[0] < 1e-12
+            || pu <= pt.max(pz)
+            || top.bound <= seen + (0.25 * (pt + pz)).max(BEST_ETA);
+        if done {
+            let axis = usize::from(pz > pt);
+            return (top.bound, Some(axis));
+        }
+        heap.pop();
+        splits += 1;
+        let mid = 0.5 * (top.u[0] + top.u[1]);
+        heap.push(eval([top.u[0], mid], budget, &mut seen));
+        heap.push(eval([mid, top.u[1]], budget, &mut seen));
+    }
+    (f64::NEG_INFINITY, None)
 }
 
 /// Samples of a helix when it is fitted to a thread's screw.

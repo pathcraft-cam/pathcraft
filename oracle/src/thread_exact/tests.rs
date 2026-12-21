@@ -811,3 +811,252 @@ fn an_end_face_belongs_to_whichever_thread_ends_there() {
         }
     }
 }
+
+/// A small deterministic generator for the sampled tests (no dependency).
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn range(&mut self, a: f64, b: f64) -> f64 {
+        a + (b - a) * self.next()
+    }
+    /// A size spread over decades from `lo` up to about `10^n·lo`.
+    fn decades(&mut self, lo: f64, n: u32) -> f64 {
+        let k = ((self.next() * f64::from(n)) as u32).min(n.saturating_sub(1));
+        let mut x = lo;
+        for _ in 0..k {
+            x *= 10.0;
+        }
+        x * self.range(1.0, 10.0)
+    }
+}
+
+/// The wall's radius and slope enclosures hold every sampled radius and every difference
+/// quotient over the interval, for internal and external threads, deeper roots and flattened
+/// crests, on intervals across the profile's breaks.
+#[test]
+fn the_wall_ranges_enclose_the_profile() {
+    let mut rng = Lcg(31);
+    let int = spec();
+    let mut deep = spec();
+    deep.root_d = 6.0 + 0.2 * deep.h_fund();
+    deep.crest_d = 5.2;
+    let mut ext = spec();
+    ext.kind = crate::thread::ThreadKind::External;
+    ext.crest_d = 6.0;
+    ext.root_d = ext.minor_d() - 0.3 * ext.h_fund();
+    for t in [int, deep, ext] {
+        for _ in 0..4000 {
+            let s0 = rng.range(-3.0, 3.0);
+            let s1 = s0 + rng.range(0.0, 0.4) * rng.next();
+            let (w, d) = wall_ranges(&t, s0, s1);
+            let n = 400;
+            let mut prev: Option<(f64, f64)> = None;
+            for i in 0..=n {
+                let s = s0 + (s1 - s0) * f64::from(i) / f64::from(n);
+                let r = t.wall_radius(s);
+                assert!(
+                    r >= w.0 - 1e-12 && r <= w.1 + 1e-12,
+                    "{s0} {s1}: {r} in {w:?}"
+                );
+                if let Some((sp, rp)) = prev
+                    && s > sp
+                {
+                    let q = (r - rp) / (s - sp);
+                    assert!(
+                        q >= d.0 - 1e-6 && q <= d.1 + 1e-6,
+                        "{s0} {s1}: {q} in {d:?}"
+                    );
+                }
+                prev = Some((s, r));
+            }
+        }
+    }
+}
+
+/// The centred bound of the plain wall search is an upper bound of the depth over its whole
+/// box: on random boxes of `θ`, `z` and `u` near the tool, against a 9 × 9 × 9 grid of the box,
+/// for the lead-in arc of #31, a full helix off the axis and a line.
+#[test]
+fn the_centred_bound_holds_over_its_box() {
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let t = spec();
+    let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
+    let e = 1.4 + 0.0068;
+    let z_start = -1.5 - c0;
+    let paths = [
+        MillPath::Helix(
+            Helix {
+                cx: 0.0,
+                cy: 0.5 * e,
+                e: 0.5 * e,
+                alpha0: 0.0,
+                sweep: 0.5 * std::f64::consts::PI,
+                z0: z_start + 0.125,
+                k: 0.25 / std::f64::consts::PI,
+            },
+            0.0,
+        ),
+        MillPath::Helix(
+            Helix {
+                cx: 0.01,
+                cy: -0.02,
+                e: 1.41,
+                alpha0: 0.3,
+                sweep: TAU,
+                z0: z_start,
+                k: 1.0 / TAU,
+            },
+            0.0,
+        ),
+        MillPath::Line([1.39, 0.0, z_start], [0.2, 1.4, z_start + 0.3]),
+    ];
+    let mut rng = Lcg(5);
+    let (mut checked, mut tight) = (0u32, 0u32);
+    for path in paths {
+        let tip = Tip { path };
+        let wm = WallMove {
+            t: &t,
+            tip,
+            section: &section,
+            reach: 1.6,
+            shift: 0.0,
+        };
+        let mut tries = 0u32;
+        let mut found = 0u32;
+        while found < 600 && tries < 200_000 {
+            tries += 1;
+            // A box about a wall point near the tool at some u.
+            let u = rng.next();
+            let q = tip.at(u);
+            let th = m::atan2(q[1], q[0]) + rng.range(-0.6, 0.6);
+            let z = q[2] + rng.range(0.0, 1.0);
+            let c = [th, z];
+            let p = wm.point(c);
+            if wm.depth(p, u) < -0.02 {
+                continue;
+            }
+            let size = rng.decades(1e-4, 3);
+            let h = [size * rng.range(0.2, 1.0), size * rng.range(0.2, 1.0)];
+            let w = rng.decades(1e-4, 3);
+            let uu = [(u - w).max(0.0), (u + w).min(1.0)];
+            let Some(cb) = wm.centred(c, h, uu) else {
+                continue;
+            };
+            found += 1;
+            let n = 8;
+            let mut most = f64::NEG_INFINITY;
+            for i in 0..=n {
+                for j in 0..=n {
+                    for k in 0..=n {
+                        let f = |a: usize, lo: f64, hi: f64| lo + (hi - lo) * a as f64 / n as f64;
+                        let x = [
+                            f(i, c[0] - h[0], c[0] + h[0]),
+                            f(j, c[1] - h[1], c[1] + h[1]),
+                        ];
+                        let uk = f(k, uu[0], uu[1]);
+                        most = most.max(wm.depth(wm.point(x), uk));
+                    }
+                }
+            }
+            assert!(
+                cb.bound >= most - 1e-12,
+                "{c:?} {h:?} {uu:?}: {} < {most}",
+                cb.bound
+            );
+            checked += 1;
+            if most > 0.0 && cb.bound - most < 1e-3 {
+                tight += 1;
+            }
+        }
+        assert!(found >= 600, "only {found} boxes with a centred bound");
+    }
+    // The bound is useful too: within a micrometre of the sampled maximum on many boxes.
+    assert!(tight > checked / 10, "{tight} of {checked}");
+}
+
+/// The derivative enclosures of the centred bound hold every difference quotient of `ρ` and
+/// `h` along `θ`, `z` and `u` between two points of the box (the mean value theorem's premise),
+/// on random boxes about the lead-in arc of #31 and a line.
+#[test]
+fn the_centred_enclosures_hold_the_difference_quotients() {
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let t = spec();
+    let e = 1.4068;
+    let paths = [
+        MillPath::Helix(
+            Helix {
+                cx: 0.0,
+                cy: 0.5 * e,
+                e: 0.5 * e,
+                alpha0: 0.0,
+                sweep: 0.5 * std::f64::consts::PI,
+                z0: -1.6,
+                k: 0.25 / std::f64::consts::PI,
+            },
+            0.0,
+        ),
+        MillPath::Line([1.39, 0.0, -1.7], [0.2, 1.4, -1.4]),
+    ];
+    let mut rng = Lcg(17);
+    for path in paths {
+        let tip = Tip { path };
+        let wm = WallMove {
+            t: &t,
+            tip,
+            section: &section,
+            reach: 1.6,
+            shift: 0.0,
+        };
+        let mut found = 0;
+        while found < 3000 {
+            let u = rng.next();
+            let c = [rng.range(0.0, TAU), rng.range(-3.0, 0.0)];
+            let size = rng.decades(1e-3, 2);
+            let h = [size * rng.range(0.2, 1.0), size * rng.range(0.2, 1.0)];
+            let w = rng.decades(1e-3, 2);
+            let uu = [(u - w).max(0.0), (u + w).min(1.0)];
+            let Some((_, _, drho, dh)) = wm.enclosures(c, h, uu) else {
+                continue;
+            };
+            found += 1;
+            let meridian = |x: [f64; 3]| {
+                let p = wm.point([x[0], x[1]]);
+                let q = tip.at(x[2]);
+                (hypot(p[0] - q[0], p[1] - q[1]), p[2] - q[2])
+            };
+            let lo = [c[0] - h[0], c[1] - h[1], uu[0]];
+            let hi = [c[0] + h[0], c[1] + h[1], uu[1]];
+            for _ in 0..20 {
+                let a: Vec<f64> = (0..3).map(|i| rng.range(lo[i], hi[i])).collect();
+                let i = (rng.next() * 3.0) as usize % 3;
+                let mut b = a.clone();
+                b[i] = rng.range(lo[i], hi[i]);
+                if (b[i] - a[i]).abs() < 1e-9 {
+                    continue;
+                }
+                let (ra, ha) = meridian([a[0], a[1], a[2]]);
+                let (rb, hb) = meridian([b[0], b[1], b[2]]);
+                let (qr, qh) = ((rb - ra) / (b[i] - a[i]), (hb - ha) / (b[i] - a[i]));
+                let slack = 1e-6 * (1.0 + drho[i].mag());
+                assert!(
+                    qr >= drho[i].0 - slack && qr <= drho[i].1 + slack,
+                    "ρ along {i}: {qr} not in {:?} ({c:?} {h:?} {uu:?})",
+                    drho[i]
+                );
+                assert!(
+                    qh >= dh[i].0 - slack && qh <= dh[i].1 + slack,
+                    "h along {i}"
+                );
+            }
+        }
+    }
+}
