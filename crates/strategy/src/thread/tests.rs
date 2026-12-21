@@ -715,10 +715,13 @@ fn many_holes_times_many_passes_are_too_large_before_planning() {
     assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select");
 }
 
-/// A crest narrower than the mating root's flat (P/8 on a nut, P/4 on a bolt) would reach past
-/// the root into the part: an error at the tool, on each side. A crest exactly as wide plans.
+/// D116 (c): a crest narrower than the mating root's flat (P/8 on a nut, P/4 on a bolt) reaches
+/// past the basic root, which is allowed down to the deepest root: a nut's to the fundamental
+/// triangle's tip (any crest, a sharp one too), a bolt's to d₃ = D₁ − H/6 (a flat crest of at
+/// least P/6). Past that it is an error at the tool naming the depth, the limit and the
+/// narrowest crest. The targets carry the deepest root.
 #[test]
-fn a_crest_narrower_than_the_root_flat_is_an_error_at_the_tool() {
+fn a_crest_narrower_than_the_root_flat_plans_down_to_the_deepest_root() {
     let narrow = |flat: f64| {
         mill_with(|k| {
             if let Cutter::ThreadMill { crest_flat, .. } = k {
@@ -726,29 +729,15 @@ fn a_crest_narrower_than_the_root_flat_is_an_error_at_the_tool() {
             }
         })
     };
-    for (side, d, flat, past) in [
-        (
-            ThreadSide::Internal,
-            5.0,
-            0.1,
-            "past the major diameter (the nut's root)",
-        ),
-        (
-            ThreadSide::External,
-            6.0,
-            0.125,
-            "past the minor diameter (the bolt's root)",
-        ),
-    ] {
-        let mut c = ctx(d);
+    let h = 0.75f64.sqrt();
+    // A nut: every crest stays within the fundamental triangle.
+    for flat in [0.1, 0.01, 0.0] {
+        let mut c = ctx(5.0);
         c.tool = narrow(flat);
-        let e = run(&m6(side), &c).unwrap_err();
-        assert_eq!(e.code, code::INVALID_VALUE, "{side:?}: {e:?}");
-        assert_eq!(e.pointer, "/setups/0/operations/0/tool", "{side:?}");
-        assert!(e.message.contains("too narrow at the crest"), "{e:?}");
-        assert!(e.message.contains(past), "{e:?}");
+        assert!(run(&m6(ThreadSide::Internal), &c).is_ok(), "{flat}");
+        let t = targets(&m6(ThreadSide::Internal), &c).unwrap();
+        assert!((t[0].root_d - (6.0 + h / 4.0)).abs() < 1e-12, "{t:?}");
     }
-    // A rounded crest tighter than the nut's root flat reaches past it too.
     let mut c = ctx(5.0);
     c.tool = mill_with(|k| {
         if let Cutter::ThreadMill {
@@ -761,8 +750,34 @@ fn a_crest_narrower_than_the_root_flat_is_an_error_at_the_tool() {
             *crest_r = Some(0.01);
         }
     });
-    let e = run(&m6(ThreadSide::Internal), &c).unwrap_err();
+    assert!(run(&m6(ThreadSide::Internal), &c).is_ok());
+    // A bolt: P/6 is the narrowest flat crest.
+    let sixth = 1.0 / 6.0;
+    for flat in [sixth + 1e-6, 0.2] {
+        let mut c = ctx(6.0);
+        c.tool = narrow(flat);
+        assert!(run(&m6(ThreadSide::External), &c).is_ok(), "{flat}");
+        let t = targets(&m6(ThreadSide::External), &c).unwrap();
+        let d1 = 6.0 - 1.25 * h;
+        assert!((t[0].root_d - (d1 - h / 6.0)).abs() < 1e-12, "{t:?}");
+    }
+    let mut c = ctx(6.0);
+    c.tool = narrow(0.125);
+    let e = run(&m6(ThreadSide::External), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e:?}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/tool");
     assert!(e.message.contains("too narrow at the crest"), "{e:?}");
+    assert!(
+        e.message
+            .contains("past the minor diameter (the bolt's root)"),
+        "{e:?}"
+    );
+    // 0.125 reaches (P/4 − 0.125)/(2 tan 30°) = 0.1083 past D₁; the limit is H/12 = 0.0722.
+    assert!(
+        e.message.contains("0.1083") && e.message.contains("0.0722"),
+        "{e:?}"
+    );
+    assert!(e.message.contains("0.1667"), "{e:?}");
     // The root's own flat plans on each side.
     assert!(
         run(
@@ -778,4 +793,43 @@ fn a_crest_narrower_than_the_root_flat_is_an_error_at_the_tool() {
         )
         .is_ok()
     );
+}
+
+/// A hole drawn below D₁ (within the size fit) stands nearer the neck than the crests do: a
+/// partial-profile mill whose neck would meet the drawn wall at full depth is an error at the
+/// selection naming the diameter it needs; drawn at D₁ the same tool plans.
+#[test]
+fn the_neck_clears_a_hole_drawn_below_the_minor_diameter() {
+    let d1 = 6.0 - 1.25 * 0.75f64.sqrt();
+    let narrow = |neck_d: Option<f64>| {
+        mill_with(|k| {
+            if let Cutter::ThreadMill {
+                crest_flat,
+                neck_d: n,
+                ..
+            } = k
+            {
+                *crest_flat = Some(0.03);
+                if let Some(d) = neck_d {
+                    *n = d;
+                }
+            }
+        })
+    };
+    // The centre's radius at full depth: the straight entry along +X from the axis.
+    let mut c = ctx(d1 + 1e-6);
+    c.tool = narrow(None);
+    let p = run(&m6(ThreadSide::Internal), &c).unwrap();
+    let c_full = p.toolpath.chains[0].points[1].x - 20.0;
+    // A neck ending 0.002 mm inside D₁/2: clear of the crests, not of a wall drawn 0.009 below.
+    let neck_d = 2.0 * (d1 / 2.0 - c_full - 0.002);
+    let mut c = ctx(d1 - 0.009);
+    c.tool = narrow(Some(neck_d));
+    let e = run(&m6(ThreadSide::Internal), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e:?}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select");
+    assert!(e.message.contains("would meet its wall"), "{e:?}");
+    let mut c = ctx(d1 + 1e-6);
+    c.tool = narrow(Some(neck_d));
+    assert!(run(&m6(ThreadSide::Internal), &c).is_ok());
 }
