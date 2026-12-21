@@ -795,9 +795,14 @@ pub trait HeightField: StockModel {
      (`oracle/tests/ignore_regions.rs`). The tabs come from the verification reference
      (`reference::tabs`, D47), which rebuilds each profile's tool-centre loops from the job and
      the placement rule of architecture §3, and the engine passes them as `Tab` regions with
-     the tab's top.
+     the tab's top. A profile on picked walls of a 3D part (D134, M2j.3) runs on the walls' own
+     loops, which the reference reads from the part's triangles (`reference::walls`): the
+     bottom boundary of each band of picked faces joined by shared edges, projected along the
+     tool axis; a band with one boundary (an open chain) is an error naming its ends. Its side
+     is the operation's (D132), its bottom `heights.bottom` or else the walls' lowest point.
    * **Target faces** (M2h.13, `Expectations::target_triangles`): when the job finishes only
-     some faces of the part (a face-limited waterline, architecture §3 "Face selections"), the
+     some faces of the part (a face-limited waterline, architecture §3 "Face selections"; a
+     profile, pocket or chamfer on picked faces, D135), the
      mask over the part's triangles says which are the target. A cell that ignore regions do not
      excuse, with stock above its target by more than `scallop_max + tol.leftover`, is
      attributed to the part triangle nearest its stock top `(x, y, stock_h)`, the point the
@@ -809,8 +814,9 @@ pub trait HeightField: StockModel {
      coverage share, which then measures the target. Nothing else reads the mask: gouges, the
      exact part check and every safety check judge the whole part. The mask comes from the
      verification reference (`reference::faces::target_triangles`, D36), which reads the
-     selected faces from the job alone: the union over the setup's enabled 3D operations on
-     the part, the whole part as soon as one selects `all`. A STEP part's entries are face
+     selected faces from the job alone: the union over the setup's enabled operations on the
+     part (its 3D operations, and the profiles, pockets and chamfers that pick its faces), the
+     whole part as soon as one selects `all`. A STEP part's entries are face
      indices; an STL or 3MF part's are triangle indices, each naming the planar face holding it
      (`pathcraft_mesh::planar`, grouped from the mesh in the reference), where a triangle of no
      area or on a curved surface's facet, or two entries on one face, are errors at the entry. A mask that does not fit the part,

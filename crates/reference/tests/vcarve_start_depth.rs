@@ -88,6 +88,7 @@ fn input_for(start_depth: f64) -> pathcraft_oracle::VerifyInput {
         Some(PartView {
             curves: Some(curves.as_slice()),
             top: 0.0,
+            solid: None,
         })
     };
     let j = job(start_depth);

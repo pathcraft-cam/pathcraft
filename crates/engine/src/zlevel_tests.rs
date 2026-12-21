@@ -263,6 +263,7 @@ fn a_3d_operation_on_a_drawing_is_unsupported_by_the_job_and_the_reference() {
             Some(pathcraft_reference::PartView {
                 curves: Some(curves.as_slice()),
                 top: 0.0,
+                solid: None,
             })
         };
         let e = pathcraft_reference::setup_cuts(&job, 0, &view).unwrap_err();
