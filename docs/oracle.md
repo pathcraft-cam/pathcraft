@@ -400,7 +400,11 @@ pub trait HeightField: StockModel {
      reads it once; each call then costs the moves it runs. Memory is one stock model and the
      current file's events, plus, only inside a file whose reading fails after lines that cut,
      the stock from before that file, and, once a thread mill has cut and the region's stock is
-     asked for, the region's kept tiles (below).
+     asked for, the region's kept tiles (below). `memory_bytes()` says how much of it the stock
+     models hold, in the units the caps count (issue #44): the heightmap at 8 bytes a cell, a
+     rotary setup's tri-dexel at 8 bytes a ray entry or interval, and the region's move log and
+     kept tiles (48 bytes a tile cell, 16 an interval); the program's text and readings, shared
+     between clones, are not counted.
    * **The thread region's stock** (M5.48, D92): `region_snapshots` and `StockPlayer::region`
      give the region's tri-dexel columns (§2c item 2) at a point, bit for bit those of a run of
      the sequence cut off there, with the snapshot rules above; outside the region the stock is
