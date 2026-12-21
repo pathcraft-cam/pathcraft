@@ -184,7 +184,9 @@ fn recent_files_persist_in_the_config_directory() {
     h.run();
     assert!(h.state().job().is_some(), "{:?}", h.state().problem_lines());
     let stored = std::fs::read_to_string(config.join("recent.json")).unwrap();
-    assert!(stored.contains(&job), "{stored}");
+    // Read the list as JSON: a Windows path's backslashes are escaped in the file's text.
+    let list: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(list["files"][0]["path"], json!(job), "{stored}");
     drop(h);
 
     // The next start reads it and lists it on the start screen.
