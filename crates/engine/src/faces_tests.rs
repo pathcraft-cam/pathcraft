@@ -834,7 +834,7 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
 /// walls, the chamfer's planar strips 45° slopes, the bottom turned away. The corners' and the
 /// pocket's 45° cones are `curved`: a slope is planar (`pathcraft_strategy::picked`). The chamfer
 /// reads cones at one angle itself (M2j.6); reporting them as slopes here, so a front end offers
-/// them, is M2j.8's, which changes this count.
+/// them as a chamfer's band, is M2j.11's, which changes this count.
 #[cfg(feature = "step")]
 #[test]
 fn view_scene_reads_the_star_plates_faces() {
