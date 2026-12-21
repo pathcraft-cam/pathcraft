@@ -111,10 +111,11 @@ commands:
                    texts in every package; each package read back and checked, its CLI and
                    app run, its files listed; written to <target>/package/out. macOS (app,
                    dmg) waits for the owner's licence review
-  verify-corpus    run every corpus job through pathcraft-cli, on its machine's dialect and
-                   on every other dialect of the build (or its listed skip): no error, every
-                   metric meets its floor, no floor lowered (oracle.md §5); writes
-                   target/corpus/report.json
+  verify-corpus    check every corpus part's committed verify report (tests/golden), on its
+                   machine's dialect and on every other dialect of the build (or its listed
+                   skip): present, passing, every metric meets its floor, no floor lowered
+                   (oracle.md §5, D115); runs no job, so it means something after `golden`,
+                   which proves the reports current; writes target/corpus/report.json
   acceptance       the controller acceptance sets (docs/gcode.md §9): per dialect, its corpus
                    parts posted and verified with pathcraft-cli, checked against their
                    goldens, written to target/acceptance/<dialect>/ with a manifest for the
@@ -1460,7 +1461,6 @@ struct CorpusRun {
     expect: Value,
     result: Value,
     exit_ok: bool,
-    runtime_ms: f64,
 }
 
 impl CorpusRun {
@@ -1595,6 +1595,55 @@ fn machines_on(root: &Path, dialect: &str) -> Result<PathBuf, String> {
 /// the cores busy through the single-threaded post and oracle stages without crowding them.
 const CORPUS_WORKERS: usize = 2;
 
+/// A corpus part on one dialect it applies to: its machine's own (`dialect` `None`) or another
+/// one its `expect.json` gives floors for.
+struct Target {
+    name: String,
+    dialect: Option<String>,
+    expect_path: PathBuf,
+    expect: Value,
+    /// The job, relative to the root.
+    job: String,
+}
+
+/// Every corpus part on every dialect it applies to, in part, then dialect order, and the
+/// dialects it is skipped on (`expect.json` `dialects`).
+fn corpus_targets(root: &Path) -> Result<(Vec<Target>, Vec<Skipped>), String> {
+    let mut targets = Vec::new();
+    let mut skipped = Vec::new();
+    for name in corpus_dirs(root)? {
+        let expect_path = root.join("corpus").join(&name).join("expect.json");
+        let expect = read_json(&expect_path)?;
+        let job = expect["job"]
+            .as_str()
+            .ok_or_else(|| format!("corpus/{name}/expect.json: no `job`"))?;
+        let job = format!("corpus/{name}/{job}");
+        let others =
+            corpus::dialects(&expect).map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
+        let mut dialects = vec![None];
+        for (d, on) in others {
+            match on {
+                corpus::OnDialect::Floors(_) => dialects.push(Some(d)),
+                corpus::OnDialect::Skip(reason) => skipped.push(Skipped {
+                    name: name.clone(),
+                    dialect: d,
+                    reason,
+                }),
+            }
+        }
+        for dialect in dialects {
+            targets.push(Target {
+                name: name.clone(),
+                dialect,
+                expect_path: expect_path.clone(),
+                expect: expect.clone(),
+                job: job.clone(),
+            });
+        }
+    }
+    Ok((targets, skipped))
+}
+
 /// Builds the CLI and runs `pathcraft-cli run` on every corpus job, on its machine's own dialect
 /// and on every other dialect its `expect.json` gives floors for (nothing is written but the
 /// machine libraries of `machines_on`). The runs come back in part, then dialect order, however
@@ -1612,56 +1661,34 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
     // The font engraved text names in the corpus: generated, written under target/ and named
     // to the CLI by PATHCRAFT_FONTS_DIR, as the engine's corpus tests do.
     test_font::write_corpus_font(root).map_err(|e| format!("cannot write the corpus font: {e}"))?;
+    let (targets, skipped) = corpus_targets(root)?;
     let mut planned = Vec::new();
-    let mut skipped = Vec::new();
     let mut libraries: BTreeMap<String, PathBuf> = BTreeMap::new();
-    for name in corpus_dirs(root)? {
-        let expect_path = root.join("corpus").join(&name).join("expect.json");
-        let expect = read_json(&expect_path)?;
-        let job = expect["job"]
-            .as_str()
-            .ok_or_else(|| format!("corpus/{name}/expect.json: no `job`"))?;
-        let job = format!("corpus/{name}/{job}");
-        let others =
-            corpus::dialects(&expect).map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
-        let mut targets = vec![(None, root.join("machines"))];
-        for (d, on) in others {
-            match on {
-                corpus::OnDialect::Floors(_) => {
-                    let lib = match libraries.get(&d) {
-                        Some(lib) => lib.clone(),
-                        None => {
-                            let lib = machines_on(root, &d)?;
-                            libraries.insert(d.clone(), lib.clone());
-                            lib
-                        }
-                    };
-                    targets.push((Some(d), lib));
+    for t in targets {
+        let machines = match &t.dialect {
+            None => root.join("machines"),
+            Some(d) => match libraries.get(d) {
+                Some(lib) => lib.clone(),
+                None => {
+                    let lib = machines_on(root, d)?;
+                    libraries.insert(d.clone(), lib.clone());
+                    lib
                 }
-                corpus::OnDialect::Skip(reason) => skipped.push(Skipped {
-                    name: name.clone(),
-                    dialect: d,
-                    reason,
-                }),
-            }
-        }
-        for (dialect, machines) in targets {
-            planned.push(Planned {
-                name: name.clone(),
-                dialect,
-                expect_path: expect_path.clone(),
-                expect: expect.clone(),
-                job: job.clone(),
-                machines,
-            });
-        }
+            },
+        };
+        let job = t.job.clone();
+        planned.push(Planned {
+            name: t.name,
+            dialect: t.dialect,
+            expect_path: t.expect_path,
+            expect: t.expect,
+            job,
+            machines,
+        });
     }
-    /// A run's result JSON, whether the CLI exited with success, and its wall time in ms.
-    type Ran = (Value, bool, f64);
+    /// A run's result JSON and whether the CLI exited with success.
+    type Ran = (Value, bool);
     let run_one = |p: &Planned| -> Result<Ran, String> {
-        // Dev tool, not an output path: the runtime goes into target/corpus/report.json only.
-        #[allow(clippy::disallowed_methods)]
-        let t0 = std::time::Instant::now();
         let out = Command::new(&bin)
             .env("PATHCRAFT_FONTS_DIR", test_font::CORPUS_FONTS_DIR)
             .arg("--machines")
@@ -1670,7 +1697,6 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
             .current_dir(root)
             .output()
             .map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
-        let runtime_ms = t0.elapsed().as_secs_f64() * 1000.0;
         let result: Value = serde_json::from_slice(&out.stdout).map_err(|e| {
             format!(
                 "{}{}: the CLI printed no JSON ({e}): {}",
@@ -1681,7 +1707,7 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
                 String::from_utf8_lossy(&out.stderr)
             )
         })?;
-        Ok((result, out.status.success(), runtime_ms))
+        Ok((result, out.status.success()))
     };
     // Workers take the next run by index; each result goes to its run's slot, so the order
     // does not depend on which worker finished first.
@@ -1713,7 +1739,7 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
     })?;
     let mut runs = Vec::new();
     for (p, slot) in planned.into_iter().zip(slots) {
-        let (result, exit_ok, runtime_ms) = slot.ok_or_else(|| format!("{}: not run", p.job))??;
+        let (result, exit_ok) = slot.ok_or_else(|| format!("{}: not run", p.job))??;
         runs.push(CorpusRun {
             name: p.name,
             dialect: p.dialect,
@@ -1721,7 +1747,6 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
             expect: p.expect,
             result,
             exit_ok,
-            runtime_ms,
         });
     }
     Ok((runs, skipped))
@@ -1762,68 +1787,147 @@ fn check_floors_not_lowered(root: &Path) -> Result<Vec<String>, String> {
     Ok(errs)
 }
 
+/// The committed verify report of a corpus part on a dialect: `tests/golden/<part>/` on its
+/// machine's own dialect, `tests/golden/<part>/<dialect>/` on another one (as the engine's
+/// `corpus_tests::goldens_match` writes and checks them).
+fn golden_report_path(root: &Path, name: &str, dialect: Option<&str>) -> PathBuf {
+    let mut dir = root.join("tests").join("golden").join(name);
+    if let Some(d) = dialect {
+        dir = dir.join(d);
+    }
+    dir.join("expected.verify.json")
+}
+
+/// The dialect of the machine a corpus job names in the library (`machines/*.json`), for the
+/// logs and the report; `None` when the job's machine is not a library reference that resolves.
+fn own_dialect(root: &Path, job: &str) -> Option<String> {
+    let job = read_json(&root.join(job)).ok()?;
+    let id = job["machine"]["ref"]["id"].as_str()?;
+    let entries = std::fs::read_dir(root.join("machines")).ok()?;
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|e| read_json(&e.path()).ok())
+        .find(|m| m["id"].as_str() == Some(id))
+        .and_then(|m| m["controller"]["dialect"].as_str().map(str::to_owned))
+}
+
+/// What is wrong with a committed verify report against its floors (oracle.md §5, D115): a
+/// report that does not pass (any `block` finding), a metric it lacks, a floor that is missing
+/// or a metric worse than its floor; and the measured metrics. The report holds no engine
+/// diagnostics: that none is an error is asserted by `goldens_match` on the run that the
+/// report equals.
+fn report_problems(
+    report: &Value,
+    floors: &BTreeMap<String, f64>,
+) -> (corpus::Measured, Vec<String>) {
+    let mut errs = Vec::new();
+    if report["pass"] != Value::Bool(true) {
+        errs.push("the committed oracle report does not pass".to_owned());
+    }
+    let blocks = report["findings"]
+        .as_array()
+        .map_or(0, |f| f.iter().filter(|f| f["severity"] == "block").count());
+    if blocks > 0 && report["pass"] == Value::Bool(true) {
+        errs.push(format!(
+            "the committed oracle report passes with {blocks} block finding(s)"
+        ));
+    }
+    let measured = match corpus::measure(&serde_json::json!({ "value": { "report": report } })) {
+        Ok(m) => m,
+        Err(e) => {
+            errs.push(e);
+            corpus::Measured::new()
+        }
+    };
+    let missing = corpus::missing_metrics(floors, &measured);
+    if !missing.is_empty() {
+        errs.push(format!(
+            "no floor for {}; `cargo xtask floors --raise` sets it to the measured value",
+            missing.join(", ")
+        ));
+    }
+    errs.extend(corpus::check_metrics(floors, &measured));
+    (measured, errs)
+}
+
+/// `cargo xtask verify-corpus` (oracle.md §5, D115): every corpus part's metrics, on every
+/// dialect it applies to, from its committed verify report (`tests/golden/<part>/[<dialect>/]
+/// expected.verify.json`), checked against its floors; and no floor weaker than on `main` or
+/// `HEAD`. It runs no job: the `golden` gate's `goldens_match` has run each one and proved the
+/// committed report equal to that run, and the merge queue and the full `ci` always select the
+/// two together (`affected::jobs`). Writes `target/corpus/report.json`.
 fn verify_corpus(root: &Path) -> Result<(), String> {
     let mut errs = check_floors_not_lowered(root)?;
-    #[allow(clippy::disallowed_methods)]
-    let t0 = std::time::Instant::now();
-    let (runs, skipped) = run_corpus(root)?;
-    let wall_s = t0.elapsed().as_secs_f64();
+    let (targets, skipped) = corpus_targets(root)?;
     let mut parts = serde_json::Map::new();
-    for r in &runs {
-        let mut part_errs = Vec::new();
-        let report = &r.result["value"]["report"];
-        if !r.exit_ok || r.result["ok"] != Value::Bool(true) {
-            part_errs.push(format!(
-                "the run failed: {}",
-                r.result["error"]["message"]
-                    .as_str()
-                    .unwrap_or("(no message)")
-            ));
-        } else if report["pass"] != Value::Bool(true) {
-            part_errs.push("the oracle report does not pass".to_owned());
-        }
-        let errors = r.result["diagnostics"]
-            .as_array()
-            .map_or(0, |d| d.iter().filter(|d| d["severity"] == "error").count());
-        if errors > 0 {
-            part_errs.push(format!("{errors} error diagnostic(s)"));
-        }
-        let floors = r.floors()?;
-        let measured = corpus::measure(&r.result).unwrap_or_default();
-        let missing = corpus::missing_metrics(&floors, &measured);
-        if !missing.is_empty() {
-            part_errs.push(format!(
-                "no floor for {}; `cargo xtask floors --raise` sets it to the measured value",
-                missing.join(", ")
-            ));
-        }
-        part_errs.extend(corpus::check_metrics(&floors, &measured));
+    let mut own_dialects: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for t in &targets {
+        let label = match &t.dialect {
+            None => format!("corpus/{}", t.name),
+            Some(d) => format!("corpus/{} on {d}", t.name),
+        };
+        let at = |e: String| format!("{}: {e}", t.expect_path.display());
+        let floors = match &t.dialect {
+            None => corpus::floors(&t.expect).map_err(at)?,
+            Some(d) => match corpus::dialects(&t.expect).map_err(at)?.remove(d) {
+                Some(corpus::OnDialect::Floors(f)) => f,
+                _ => return Err(at(format!("`dialects.{d}` holds no floors"))),
+            },
+        };
+        let dialect = match &t.dialect {
+            Some(d) => Some(d.clone()),
+            None => own_dialects
+                .entry(t.name.clone())
+                .or_insert_with(|| own_dialect(root, &t.job))
+                .clone(),
+        };
+        let path = golden_report_path(root, &t.name, t.dialect.as_deref());
+        let shown = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let (measured, part_errs) = match std::fs::read_to_string(&path) {
+            Err(e) => (
+                corpus::Measured::new(),
+                vec![format!(
+                    "no committed report {shown} ({e}); `cargo xtask golden --bless` writes it"
+                )],
+            ),
+            Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Err(e) => (corpus::Measured::new(), vec![format!("{shown}: {e}")]),
+                Ok(report) => report_problems(&report, &floors),
+            },
+        };
+        let on = match &t.dialect {
+            Some(d) => d.clone(),
+            None => format!("{} (own)", dialect.as_deref().unwrap_or("?")),
+        };
         println!(
-            "verify-corpus: {:<18} {:<16} {:>8.0} ms  {}",
-            r.name,
-            r.on(),
-            r.runtime_ms,
+            "verify-corpus: {:<18} {:<16} {}",
+            t.name,
+            on,
             measured
                 .iter()
                 .map(|(k, v)| format!("{k} {v}"))
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        errs.extend(part_errs.iter().map(|e| format!("{}: {e}", r.label())));
+        errs.extend(part_errs.iter().map(|e| format!("{label}: {e}")));
         let entry = serde_json::json!({
             "pass": part_errs.is_empty(),
-            "dialect": r.result["value"]["dialect"],
+            "dialect": dialect,
+            "report": shown,
             "measured": measured,
             "floors": floors,
-            "runtime_ms": r.runtime_ms,
             "errors": part_errs,
         });
-        match &r.dialect {
+        match &t.dialect {
             None => {
-                parts.insert(r.name.clone(), entry);
+                parts.insert(t.name.clone(), entry);
             }
             Some(d) => {
-                if let Some(part) = parts.get_mut(&r.name).and_then(Value::as_object_mut) {
+                if let Some(part) = parts.get_mut(&t.name).and_then(Value::as_object_mut) {
                     let dialects = part
                         .entry("dialects")
                         .or_insert_with(|| Value::Object(serde_json::Map::new()));
@@ -1854,12 +1958,13 @@ fn verify_corpus(root: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     std::fs::write(dir.join("report.json"), report)
         .map_err(|e| format!("{}: {e}", dir.display()))?;
-    let dialect_runs = runs.iter().filter(|r| r.dialect.is_some()).count();
+    let dialect_runs = targets.iter().filter(|t| t.dialect.is_some()).count();
     if errs.is_empty() {
         println!(
-            "verify-corpus: {} parts pass on their machine's dialect, {} runs on other dialects \
-             pass, {} skipped; every floor met in {wall_s:.1} s (target/corpus/report.json)",
-            runs.len().saturating_sub(dialect_runs),
+            "verify-corpus: {} parts pass on their machine's dialect, {} reports on other \
+             dialects pass, {} skipped; every floor met by the committed reports \
+             (target/corpus/report.json)",
+            targets.len().saturating_sub(dialect_runs),
             dialect_runs,
             skipped.len(),
         );
@@ -1891,6 +1996,15 @@ fn floors(root: &Path, check_only: bool, raise: bool) -> Result<(), String> {
     // written once after its last run.
     let mut raised: BTreeMap<String, (PathBuf, Value, Vec<String>)> = BTreeMap::new();
     for r in &runs {
+        if !r.exit_ok || r.result["ok"] != Value::Bool(true) {
+            return Err(format!(
+                "floors: {}: the run failed: {}",
+                r.label(),
+                r.result["error"]["message"]
+                    .as_str()
+                    .unwrap_or("(no message)")
+            ));
+        }
         let measured = corpus::measure(&r.result).map_err(|e| format!("{}: {e}", r.label()))?;
         let floors = r.floors()?;
         let on = r.on();
@@ -1948,6 +2062,7 @@ fn floors(root: &Path, check_only: bool, raise: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// The docs gate reads the pull request's package from its `pull_request` event.
     #[test]
@@ -2060,6 +2175,125 @@ mod tests {
                     .contains(&"deny")
             );
         }
+    }
+
+    /// D115: the full `ci` runs `golden` before `verify-corpus`, which reads the reports that
+    /// `golden` proves current; every selection of the full gate that runs one runs the other.
+    #[test]
+    fn the_full_ci_runs_golden_before_verify_corpus() {
+        let at = |g: &str| CI_GATES.iter().position(|x| *x == g).unwrap();
+        assert!(at("golden") < at("verify-corpus"));
+        for no_deny in [false, true] {
+            let (gates, _) = ci_gates(no_deny, false, None).unwrap();
+            assert!(gates.contains(&"golden") && gates.contains(&"verify-corpus"));
+        }
+    }
+
+    fn report(pass: bool, coverage: f64, findings: Value, counts: Value) -> Value {
+        serde_json::json!({
+            "pass": pass,
+            "counts": counts,
+            "findings": findings,
+            "metrics": { "coverage_pct": coverage, "max_gouge_mm": 0.0, "max_leftover_mm": 0.0 },
+        })
+    }
+
+    fn floors_of(v: Value) -> BTreeMap<String, f64> {
+        corpus::floors(&serde_json::json!({ "floors": v })).unwrap()
+    }
+
+    #[test]
+    fn a_committed_report_is_checked_against_its_floors() {
+        let floors = floors_of(serde_json::json!({
+            "min_coverage_pct": 99.0, "max_gouge_mm": 0.0, "max_leftover_mm": 0.0,
+            "max_warnings": 0,
+        }));
+        let none = serde_json::json!([]);
+        let (m, errs) = report_problems(&report(true, 100.0, none.clone(), json!({})), &floors);
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(m["coverage_pct"], 100.0);
+        // Worse than its floor.
+        let (_, errs) = report_problems(&report(true, 98.0, none.clone(), json!({})), &floors);
+        assert!(errs.iter().any(|e| e.contains("coverage_pct")), "{errs:?}");
+        // A report that does not pass.
+        let block = json!([{ "code": "gouge", "severity": "block" }]);
+        let (_, errs) = report_problems(
+            &report(false, 100.0, block.clone(), json!({"gouge": 1})),
+            &floors,
+        );
+        assert!(errs.iter().any(|e| e.contains("does not pass")), "{errs:?}");
+        // A block finding in a report that claims to pass.
+        let (_, errs) = report_problems(&report(true, 100.0, block, json!({"gouge": 1})), &floors);
+        assert!(errs.iter().any(|e| e.contains("block finding")), "{errs:?}");
+        // A warning over `max_warnings`.
+        let warn = json!([{ "code": "slow", "severity": "warn" }]);
+        let (_, errs) = report_problems(&report(true, 100.0, warn, json!({"slow": 2})), &floors);
+        assert!(errs.iter().any(|e| e.contains("warnings")), "{errs:?}");
+        // A metric with no floor.
+        let partial = floors_of(serde_json::json!({ "min_coverage_pct": 99.0 }));
+        let (_, errs) = report_problems(&report(true, 100.0, none, json!({})), &partial);
+        assert!(errs.iter().any(|e| e.contains("no floor for")), "{errs:?}");
+        // Not a report.
+        let (_, errs) = report_problems(&json!({ "pass": true }), &floors);
+        assert!(!errs.is_empty());
+    }
+
+    /// verify-corpus on a small tree: a part on its own dialect and on another one passes from
+    /// its committed reports alone (no CLI, no job), and fails once a report is missing.
+    #[test]
+    fn verify_corpus_reads_the_committed_reports() {
+        let root =
+            std::env::temp_dir().join(format!("pathcraft-verify-corpus-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let floors = json!({
+            "min_coverage_pct": 100.0, "max_gouge_mm": 0.0, "max_leftover_mm": 0.0,
+            "max_warnings": 0,
+        });
+        let part = root.join("corpus/01-a");
+        std::fs::create_dir_all(&part).unwrap();
+        // The job is never read for a run: verify-corpus runs none.
+        std::fs::write(
+            part.join("expect.json"),
+            json!({
+                "job": "job.json",
+                "floors": floors,
+                "dialects": {
+                    "fluidnc": { "floors": floors },
+                    "linuxcnc": { "skip": "not this one" },
+                },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let golden = root.join("tests/golden/01-a");
+        std::fs::create_dir_all(golden.join("fluidnc")).unwrap();
+        let good = report(true, 100.0, json!([]), json!({})).to_string();
+        std::fs::write(golden.join("expected.verify.json"), &good).unwrap();
+        std::fs::write(golden.join("fluidnc/expected.verify.json"), &good).unwrap();
+        verify_corpus(&root).unwrap();
+        let written = read_json(&root.join("target/corpus/report.json")).unwrap();
+        assert_eq!(written["parts"]["01-a"]["pass"], json!(true));
+        assert_eq!(
+            written["parts"]["01-a"]["dialects"]["fluidnc"]["pass"],
+            json!(true)
+        );
+        assert_eq!(
+            written["parts"]["01-a"]["dialects"]["linuxcnc"]["skip"],
+            json!("not this one")
+        );
+        // A worse metric on the other dialect.
+        std::fs::write(
+            golden.join("fluidnc/expected.verify.json"),
+            report(true, 99.5, json!([]), json!({})).to_string(),
+        )
+        .unwrap();
+        let err = verify_corpus(&root).unwrap_err();
+        assert!(err.contains("corpus/01-a on fluidnc"), "{err}");
+        // A missing report.
+        std::fs::remove_file(golden.join("fluidnc/expected.verify.json")).unwrap();
+        let err = verify_corpus(&root).unwrap_err();
+        assert!(err.contains("no committed report"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// D111: the quick check compares the goldens with 8 threads only and leaves out
