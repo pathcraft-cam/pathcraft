@@ -1845,13 +1845,22 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
 }
 
 /// The edge-chamfer corpus (M2j.16, D137): a STEP block with rounded corners and a hole
-/// through it ([`edge_block`]), its top outline chamfered outside and the hole's top edge
-/// inside, both picked as edges; the setup's `verify_part` is the block, which the reference
-/// bevels as the job says (M2j.15).
+/// through it ([`edge_block`]), cut from a box by its drawn outline and hole (`part.dxf`), then
+/// its top outline chamfered outside and the hole's top edge inside, both picked as edges; the
+/// setup's `verify_part` is the block, which the reference bevels as the job says (M2j.15).
 #[cfg(feature = "step")]
 const ENTRIES_EDGES: &[Entry] = &[Entry {
     name: "45-chamfer-edges",
-    part: Source::Step(edge_block),
+    part: Source::Sheet(&[
+        Source::Step(edge_block),
+        Source::Dxf(|| {
+            dxf(
+                4,
+                &[rounded_rect(0.0, 0.0, 60.0, 40.0, 6.0)],
+                &[(30.0, 20.0, 8.0)],
+            )
+        }),
+    ]),
 }];
 #[cfg(not(feature = "step"))]
 const ENTRIES_EDGES: &[Entry] = &[];
@@ -1898,8 +1907,11 @@ fn the_edge_corpus_picks_the_top_loops() {
     )
     .unwrap();
     let ops = &job["setups"][0]["operations"];
-    assert_eq!(ops[0]["geometry"]["select"]["edges"], json!([2, 3, 4, 5, 6, 7, 8, 9]));
-    assert_eq!(ops[1]["geometry"]["select"]["edges"], json!([1]));
+    assert_eq!(
+        ops[2]["geometry"]["select"]["edges"],
+        json!([2, 3, 4, 5, 6, 7, 8, 9])
+    );
+    assert_eq!(ops[3]["geometry"]["select"]["edges"], json!([1]));
 }
 
 /// The engraved-text corpus (M5.4, D78): a line of text in the corpus font (generated in code,
