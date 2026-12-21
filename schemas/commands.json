@@ -24596,6 +24596,108 @@
           ],
           "type": "object"
         },
+        "FaceKindName": {
+          "description": "What a face is against the tool axis `face_axis`, here +Z\n(`pathcraft_strategy::picked::FaceKind`).",
+          "oneOf": [
+            {
+              "const": "floor",
+              "description": "Flat across +Z, facing up (`height`).",
+              "type": "string"
+            },
+            {
+              "const": "wall",
+              "description": "Parallel to +Z.",
+              "type": "string"
+            },
+            {
+              "const": "slope",
+              "description": "Facing up at one angle to +Z (`angle_deg`): a chamfer.",
+              "type": "string"
+            },
+            {
+              "const": "turned_away",
+              "description": "With a triangle facing down: a tool along +Z cannot reach it.",
+              "type": "string"
+            },
+            {
+              "const": "curved",
+              "description": "None of these (a fillet, a freeform surface).",
+              "type": "string"
+            },
+            {
+              "const": "empty",
+              "description": "No triangle with an area.",
+              "type": "string"
+            }
+          ]
+        },
+        "FaceKindView": {
+          "description": "One face of a part as `view.scene` reads it (`PartView::face_kinds`).",
+          "properties": {
+            "angle_deg": {
+              "description": "A slope's angle to +Z (degrees; 45 for a 45° chamfer).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "height": {
+              "description": "A floor's height in the view frame (mm).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "high": {
+              "description": "The face's highest point along +Z in the view frame (mm).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "kind": {
+              "$ref": "#/$defs/FaceKindName"
+            },
+            "low": {
+              "description": "The face's lowest point along +Z in the view frame (mm).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "neighbours": {
+              "description": "The faces (indices in this list) that share an edge with it, ascending.",
+              "items": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "normal": {
+              "description": "The face's area-weighted mean unit normal in the view frame, pointing out of the part.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "neighbours"
+          ],
+          "type": "object"
+        },
         "FileRun": {
           "properties": {
             "file": {
@@ -24945,6 +25047,29 @@
               "description": "With `face_triangles`: the B-rep edges of a STEP part (M2j.13), in the import's order,\nwhich is the file's and never the tessellation's (the indices a `geometry.select.edges`\nwill name, D137): each its chain of the part's vertices (indices into `vertices_f32`,\nfrom its start to its end; a closed edge ends where it starts) and the faces whose bounds\nuse it (indices as `face_triangles` counts them). They count in the file\n`faces_sha256` names.",
               "items": {
                 "$ref": "#/$defs/EdgeView"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "face_axis": {
+              "description": "With `face_kinds`: the tool axis they are read against, in the view frame.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "face_kinds": {
+              "description": "With `face_triangles` or `planar_faces`: each face, in the same order, read against the\ntool axis `face_axis` (`pathcraft_strategy::picked`, M2j.8): its kind, normal, extent\nalong the axis and the faces it shares an edge with. A front end picks a pocket's floor,\na whole loop of walls or a chamfer's band from it, and says why a face is not offered,\nnever guessing a kind of its own. Given for a setup on the table, whose operations\nmachine along the workpiece frame's +Z; absent without a setup and for a rotary setup,\nwhose operations each have their own axis (a `face_kinds` info says so).",
+              "items": {
+                "$ref": "#/$defs/FaceKindView"
               },
               "type": [
                 "array",
