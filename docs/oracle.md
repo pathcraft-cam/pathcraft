@@ -459,7 +459,13 @@ pub trait HeightField: StockModel {
      independently ("dog-leg") rather than in a straight line. The tool is swept over the
      axis-aligned box spanned by start and end, at the *lower* of the two Z values, without
      removing stock. Stock reaching more than `height_noise_mm` (§3) into it is `rapid_contact`. The tool here, as in the shank and fixture checks, is the cylinder of the
-     cutter's radius from its tip, which holds a ball or bull-nose cutter: on the safe side.
+     cutter's radius from its tip, which holds a ball, bull-nose or cone cutter: on the safe side.
+     A rapid along the tool axis (the same XY, up or down) sweeps the cutter's own profile
+     instead (flat, ball, bull-nose, cone; `RapidSweep::ProfileAlongAxis`, owner decision, issue
+     #13): such a move sweeps exactly the profile at its lower end and the cylinder above it, so a
+     retract straight up out of a V-groove does not touch the walls the cone just cut. Every other
+     rapid keeps the cylinder, and so do the fixture check, the keep-down sweep and the rotary
+     setups' rapids.
      **Keep-down rapids** (M2h.15, `RapidPolicy::KeepDown { clearance: c }`): a rapid may
      travel below the clearance plane, and is held to `c` from the simulated stock instead.
      The same sweep runs with the cutter grown by `c` in every direction and its tip lowered by
