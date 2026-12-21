@@ -5,7 +5,7 @@
 //! **Scope** (M2j.16's): the picked edges chain into closed loops, each where a vertical wall
 //! below meets a horizontal planar face above (normals within [`FACE_ANGLE_TOL`] of across or
 //! along +Z; the loop's points at one height within [`HEIGHT_TOL`]: D139's values in a new use,
-//! proposed to the owner). Anything else is `unsupported`, never guessed: a sloped top, a
+//! approved by the owner on 2026-12-21). Anything else is `unsupported`, never guessed: a sloped top, a
 //! leaning wall, an open chain (naming its ends), a vertex three picked edges meet, a bevel
 //! deeper than the wall below it, a band wider than the top face, and two bevels that meet.
 //!
@@ -51,12 +51,13 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 /// How far a face's normals may lean from +Z (a top) or from across it (a wall), in radians:
-/// D139's `mesh::cylinder::ANGLE_TOL` (0.01°) in a new use, proposed to the owner (M2j.15).
+/// D139's `mesh::cylinder::ANGLE_TOL` (0.01°) in a new use, approved by the owner
+/// on 2026-12-21 (M2j.15).
 pub const FACE_ANGLE_TOL: f64 = pathcraft_mesh::cylinder::ANGLE_TOL;
 
 /// How far (mm) the loop's points may lie from one height, and the wall's points from the
-/// bevel's foot: D139's `mesh::cylinder::RADIAL_TOL` (1e-3 mm) in a new use, proposed to the
-/// owner (M2j.15).
+/// bevel's foot: D139's `mesh::cylinder::RADIAL_TOL` (1e-3 mm) in a new use, approved by the
+/// owner on 2026-12-21 (M2j.15).
 pub const HEIGHT_TOL: f64 = pathcraft_mesh::cylinder::RADIAL_TOL;
 
 /// One B-rep edge of a STEP part as the import gives it: its chain of the mesh's vertices

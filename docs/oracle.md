@@ -69,7 +69,7 @@ tool's included angle `α` (a mitre where the material turns in, an arc within t
 `h − d`; the result checked closed. Anything else (a sloped top, a leaning wall, an open chain,
 a bevel deeper than its wall, bevels that meet, a mesh part) is `unsupported`. The faces'
 directions are read within `bevel::FACE_ANGLE_TOL` and the loop's height within
-`bevel::HEIGHT_TOL` (D139's 0.01° and 1e-3 mm in a new use, proposed to the owner). Tests:
+`bevel::HEIGHT_TOL` (D139's 0.01° and 1e-3 mm in a new use, approved by the owner on 2026-12-21). Tests:
 `crates/reference/src/bevel/tests.rs` (a straight-edged and a circular loop against the
 analytic bevel; the bevel no gouge, a cut `tol.gouge` + 0.002 mm past it a gouge, an uncut
 bevel leftover).
