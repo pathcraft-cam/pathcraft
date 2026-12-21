@@ -215,7 +215,7 @@ fn the_lowest_turn_is_cut_at_full_depth_from_the_anchor() {
     };
     let loaded = crate::load::load_job(&ctx, &source).unwrap();
     let g = pipeline::generate(&ctx, &loaded, None).unwrap();
-    let specs = pipeline::thread_specs(&loaded, g.setup_index, &g.context, &g.parts).unwrap();
+    let specs = pipeline::thread_specs(&ctx, &loaded, g.setup_index, &g.context, &g.parts).unwrap();
     assert_eq!(specs.len(), 1);
     let spec = &specs[0];
     // The example tool: a crest flat of 0.125 and 0.6 mm of tooth beyond the neck, so the
@@ -398,7 +398,7 @@ fn what_a_thread_cannot_honour_is_refused_at_its_field() {
 /// A 20 × 20 × 15 block (in the job frame, from z = 0 to 15) with a blind hole of radius `r`,
 /// 12 deep from the top, at (10, 10): the hole a circumscribed 256-gon with a flat floor, so
 /// the mesh's bore holds the true circle.
-fn bored_block(r: f64) -> pathcraft_mesh::Mesh {
+pub(crate) fn bored_block(r: f64) -> pathcraft_mesh::Mesh {
     use pathcraft_geom::Vec3;
     use pathcraft_geom::m;
     use std::f64::consts::PI;
@@ -568,7 +568,7 @@ fn an_m6_internal_thread_generates_posts_and_verifies() {
 /// `files`' job: the threads the reference derives from the job for the verifier
 /// (`pipeline::thread_specs`) and the targets the strategy cuts to
 /// (`strategy::thread::targets`), one for one in the order of their axes: the axis, size,
-/// crest diameter, pitch, hand, side, Z range and phase (modulo the pitch). Returns the threads.
+/// crest and deepest root diameters, pitch, hand, side, Z range and phase (modulo the pitch). Returns the threads.
 fn assert_readings_agree(
     files: &[(&'static str, Vec<u8>)],
 ) -> Vec<pathcraft_oracle::thread::ThreadSpec> {
@@ -580,7 +580,8 @@ fn assert_readings_agree(
     };
     let loaded = crate::load::load_job(&ctx, &source).unwrap();
     let g = pipeline::generate(&ctx, &loaded, None).unwrap_or_else(|e| panic!("{e}"));
-    let mut specs = pipeline::thread_specs(&loaded, g.setup_index, &g.context, &g.parts).unwrap();
+    let mut specs =
+        pipeline::thread_specs(&ctx, &loaded, g.setup_index, &g.context, &g.parts).unwrap();
     let job = &loaded.job;
     let (j, op, t) = job.setups[0]
         .operations
@@ -610,6 +611,7 @@ fn assert_readings_agree(
         assert_eq!(s.axis_dir, [g.axis.x, g.axis.y, g.axis.z]);
         assert!(close(s.major_d, g.major_d) && close(s.pitch, g.pitch));
         assert!(close(s.crest_d, g.crest_d), "{s:?} {g:?}");
+        assert!(close(s.root_d, g.root_d), "{s:?} {g:?}");
         assert_eq!(
             s.hand,
             match g.hand {
@@ -764,7 +766,7 @@ fn assert_verifies(files: &[(&'static str, Vec<u8>)]) {
 /// (the mesh inside the true circle), the groove's outer wall a circumscribed one.
 const GROOVE_R: f64 = 12.95;
 
-fn grooved_block(stud_r: f64) -> pathcraft_mesh::Mesh {
+pub(crate) fn grooved_block(stud_r: f64) -> pathcraft_mesh::Mesh {
     use pathcraft_geom::Vec3;
     use pathcraft_geom::m;
     use std::f64::consts::PI;
@@ -887,4 +889,40 @@ fn stud_files(stud_r: f64) -> Vec<(&'static str, Vec<u8>)> {
         ("j/stud.stl", stl),
         ("j/job.json", serde_json::to_vec_pretty(&job).unwrap()),
     ]
+}
+
+/// `files` with the thread mill's crest flat set to `flat` (mm).
+fn with_crest(files: &[(&'static str, Vec<u8>)], flat: f64) -> Vec<(&'static str, Vec<u8>)> {
+    files
+        .iter()
+        .map(|(name, bytes)| {
+            if !name.ends_with("job.json") {
+                return (*name, bytes.clone());
+            }
+            let mut job: Value = serde_json::from_slice(bytes).unwrap();
+            for t in job["tools"].as_array_mut().unwrap() {
+                if t["tool"]["cutter"]["kind"] == json!("thread_mill") {
+                    t["tool"]["cutter"]["crest_flat"] = json!(flat);
+                }
+            }
+            (*name, serde_json::to_vec_pretty(&job).unwrap())
+        })
+        .collect()
+}
+
+/// M5.59 (D116 (c)): a partial-profile thread mill, its crest narrower than the mating root's
+/// flat, cuts the root deeper than basic, within the deepest root the reference allows: in the
+/// M6 × 1 hole (drawn and drilled at Ø 4.92) a crest of 0.08 mm (P/8 = 0.125) reaches past D,
+/// around the Ø 5.9 stud one of 0.2 mm (P/4 = 0.25, at least P/6) below D₁. Both readings agree on the deepest root, and
+/// `job.run` verifies each with no gouge.
+#[test]
+fn a_partial_profile_mill_cuts_within_the_deepest_root() {
+    for files in [
+        with_crest(&m6_block_files_drawn(2.46, 4.92), 0.08),
+        with_crest(&stud_files(2.95), 0.2),
+    ] {
+        let specs = assert_readings_agree(&files);
+        assert_eq!(specs.len(), 1);
+        assert_verifies(&files);
+    }
 }
