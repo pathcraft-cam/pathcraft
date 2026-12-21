@@ -1183,7 +1183,10 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
        derivatives of `ρ` and `h` are enclosed over the whole box (the profile is linear
        between its breaks; the direction from the tool's axis turns by at most `2δ/ρ`). The
        bound is used where the centre lies in the tool, and where it is not lower the
-       Lipschitz one decides. It changes no tolerance or budget, and nothing is decided on a
+       Lipschitz one decides. A cell too small to split is searched over the move by the
+       Lipschitz inner search alone, to its full precision
+       (`a_cell_too_small_to_split_is_searched_over_the_whole_move`). A round crest's arc has
+       no centred bound, and its cells are bounded by Lipschitz alone. It changes no tolerance or budget, and nothing is decided on a
        weaker guarantee: a gouge past `tol.gouge + DIST_EPS` is still never missed
        (`the_centred_bound_holds_over_its_box`,
        `the_centred_enclosures_hold_the_difference_quotients`,

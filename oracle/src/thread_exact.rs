@@ -107,7 +107,11 @@
 //!     half-widths. The enclosure is used only where the centre lies in the tool (outside,
 //!     `|ℓ|` overstates the depth by more than any split removes); the inner search over `u`
 //!     is then best-first over intervals with the same two bounds, and the cell is split
-//!     along the parameter whose share of the bound is largest.
+//!     along the parameter whose share of the bound is largest. That search stops at a cap,
+//!     short of the inner search's precision, so a cell too small to split ([`MIN_SPREAD`]),
+//!     which is dropped once made, is searched by the inner search alone, as without centred
+//!     bounds. A section element that is not a segment (a round crest) has no centred bound,
+//!     and its cells are bounded as before.
 //!   - **Deciding.** Below the limit, a cell whose bound does not pass `tol.gouge + DIST_EPS`
 //!     is dropped, so a gouge deeper than that is never missed. Once a kept point passes
 //!     `tol.gouge` the move is a gouge and its search stops: the reported depth is a true
@@ -1566,7 +1570,9 @@ fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u
                 *best = Some((v, pr.world(c, u), u));
             }
         };
-        if pr.has_centred() {
+        // A cell too small to split is dropped once made, so its centre must be searched to
+        // within the inner search's own precision: the centred search may stop at its cap.
+        if pr.has_centred() && spread >= MIN_SPREAD {
             let (up, axis) = centred_cell(
                 pr,
                 c,
@@ -1623,8 +1629,9 @@ fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u
         }
         let lips = pr.lip(cell.c, cell.h);
         let spread = lips[0] * cell.h[0] + lips[1] * cell.h[1];
-        if spread < 1e-9 {
-            // Too small to split: its centre was noted when it was made.
+        if spread < MIN_SPREAD {
+            // Too small to split: its centre was noted when it was made, by the inner search
+            // (never the centred one, which may stop at its cap).
             continue;
         }
         let axis = cell
@@ -1648,6 +1655,10 @@ fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u
     // A cell refused for a non-finite constant empties the budget.
     *budget > 0
 }
+
+/// The spread (mm) under which a cell is not split ([`search`]): its centre is noted once, by
+/// the inner search.
+const MIN_SPREAD: f64 = 1e-9;
 
 /// Most splits of the move's `u` one cell's centred bound makes ([`centred_cell`]).
 const CENTRED_SPLITS: u32 = 48;
