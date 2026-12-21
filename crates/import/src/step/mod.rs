@@ -286,6 +286,18 @@ impl fmt::Display for StepError {
 
 impl std::error::Error for StepError {}
 
+/// One edge of the B-rep as the mesh has it (`StepReport::edges`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepEdge {
+    /// Its tessellation from its start to its end vertex, as indices into the mesh's vertices:
+    /// the very points the meshes of both its faces take along it, so the edge is a chain of
+    /// the mesh's edges. A closed edge (a circle) ends where it starts.
+    pub vertices: Vec<u32>,
+    /// The faces whose bounds use it (indices as `StepReport::face_triangles` counts them),
+    /// ascending: two on a closed shell, one where a face meets itself along a seam.
+    pub faces: Vec<usize>,
+}
+
 /// What an import found; the engine turns it into diagnostics, including the bounding box.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StepReport {
@@ -304,6 +316,12 @@ pub struct StepReport {
     /// counts in it). A face whose triangles all collapsed when the vertices were merged has
     /// a run of 0.
     pub face_triangles: Vec<usize>,
+    /// The B-rep's edges (M2j.13), one entry per edge: the solids in entity order, a solid's
+    /// edges in the order its faces first use them (faces in shell order, each face's bounds
+    /// and their edges in order). Like the faces', the order comes from the file alone, never
+    /// from the tessellation: an edge's index is the same wherever and whenever the same file
+    /// is read (a job's `geometry.select.edges` counts in it).
+    pub edges: Vec<StepEdge>,
     pub triangles: usize,
     pub vertices: usize,
     /// In millimetres.
@@ -389,7 +407,8 @@ fn import(
     let (solids, work) =
         tessellate::solids(&index, &part, tolerance_file, unit.scale, &limits, cancel)?;
     stop(cancel)?;
-    let (mesh, face_triangles) = validate::build(&part, &solids, unit.scale, &limits, cancel)?;
+    let (mesh, face_triangles, edges) =
+        validate::build(&part, &solids, unit.scale, &limits, cancel)?;
     stop(cancel)?;
     validate::bounding_boxes(&index, &part, &mesh, unit.scale)?;
 
@@ -432,6 +451,7 @@ fn import(
         solids: part.solids.len(),
         faces: part.face_count(),
         face_triangles,
+        edges,
         triangles: mesh.triangle_count(),
         vertices: mesh.vertices().len(),
         bbox: mesh.bbox(),

@@ -16,9 +16,6 @@
 # request ready; a red main is fixed before anything else. The corpus
 # (pathcraft-cam/pathcraft-corpus, private) is read with the read-only deploy key in the
 # CORPUS_DEPLOY_KEY secret; without it a full run fails rather than skipping the gate.
-# Reduced CI (D46): while the Actions minutes are short, everything runs on Linux x86_64 only.
-# The other jobs and the other platforms come back when the repository variable FULL_CI is set to
-# "true"; reinstating the full CI is open in docs/roadmap.md.
 # To save minutes, pull requests run CI only once they are ready for review (not as drafts), a new
 # push cancels the run it replaces (on a pull request, and on main, where the newest run covers
 # the commits before it), and a pull request or push to main that changes only Markdown runs
@@ -109,18 +106,13 @@ jobs:
     # Pull requests (quick), pushes to main that the queue did not gate, manual runs and the
     # nightly run when main moved (full). Never on drafts.
     if: ${{ !cancelled() && needs.gated.outputs.full != 'false'
-      && (vars.FULL_CI == 'true' || github.event_name == 'pull_request'
-      || github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-      || github.event_name == 'schedule')
       && github.event.pull_request.draft != true }}
     name: gates (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         # Tier 1. The full list runs on main and nightly; pull requests take the first two.
-        os: ${{ vars.FULL_CI != 'true'
-          && fromJSON('["ubuntu-24.04"]')
-          || github.event_name == 'pull_request'
+        os: ${{ github.event_name == 'pull_request'
           && fromJSON('["ubuntu-24.04", "windows-2025"]')
           || fromJSON('["ubuntu-24.04", "windows-2025", "ubuntu-24.04-arm", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
@@ -240,7 +232,7 @@ jobs:
 
   # Tier 2: built and smoke-tested; main and nightly only.
   tier2:
-    if: vars.FULL_CI == 'true' && github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request'
     name: tier 2 (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -255,7 +247,7 @@ jobs:
 
   wasm:
     name: wasm
-    if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -268,7 +260,7 @@ jobs:
   # natively through `cargo xtask ci`).
   golden-wasip1:
     name: goldens (wasm32-wasip1)
-    if: vars.FULL_CI == 'true' && github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

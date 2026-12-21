@@ -146,6 +146,26 @@ pub struct PartView {
     /// in, which a selection of them records (`geometry.faces_sha256`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub faces_sha256: Option<String>,
+    /// With `face_triangles`: the B-rep edges of a STEP part (M2j.13), in the import's order,
+    /// which is the file's and never the tessellation's (the indices a `geometry.select.edges`
+    /// will name, D137): each its chain of the part's vertices (indices into `vertices_f32`,
+    /// from its start to its end; a closed edge ends where it starts) and the faces whose bounds
+    /// use it (indices as `face_triangles` counts them). They count in the file
+    /// `faces_sha256` names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edges: Option<Vec<EdgeView>>,
+    /// With `face_triangles` or `planar_faces`: each face, in the same order, read against the
+    /// tool axis `face_axis` (`pathcraft_strategy::picked`, M2j.8): its kind, normal, extent
+    /// along the axis and the faces it shares an edge with. A front end picks a pocket's floor,
+    /// a whole loop of walls or a chamfer's band from it, and says why a face is not offered,
+    /// never guessing a kind of its own. Given for a setup on the table, whose operations
+    /// machine along the workpiece frame's +Z; absent without a setup and for a rotary setup,
+    /// whose operations each have their own axis (a `face_kinds` info says so).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_kinds: Option<Vec<FaceKindView>>,
+    /// With `face_kinds`: the tool axis they are read against, in the view frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_axis: Option<[f64; 3]>,
     /// The part's instances in the setup (`setups[].nesting.instances`, M5.20), in the order
     /// their triangles or curves follow each other in this part: instance `k` is the run of
     /// `triangles` (a solid) or `curves` (a drawing, counted as `curve_lines` counts them)
@@ -153,6 +173,94 @@ pub struct PartView {
     /// shown where it lies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instances: Option<Vec<InstanceView>>,
+}
+
+/// One B-rep edge of a STEP part (`PartView::edges`).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct EdgeView {
+    /// The part's vertices along it, in order (indices into `vertices_f32`).
+    pub vertices: Vec<u32>,
+    /// The faces whose bounds use it, ascending (indices as `face_triangles` counts them).
+    pub faces: Vec<usize>,
+}
+
+/// What a face is against the tool axis `face_axis`, here +Z
+/// (`pathcraft_strategy::picked::FaceKind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceKindName {
+    /// Flat across +Z, facing up (`height`).
+    Floor,
+    /// Parallel to +Z.
+    Wall,
+    /// Facing up at one angle to +Z (`angle_deg`): a chamfer.
+    Slope,
+    /// With a triangle facing down: a tool along +Z cannot reach it.
+    TurnedAway,
+    /// None of these (a fillet, a freeform surface).
+    Curved,
+    /// No triangle with an area.
+    Empty,
+}
+
+/// One face of a part as `view.scene` reads it (`PartView::face_kinds`).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct FaceKindView {
+    pub kind: FaceKindName,
+    /// A floor's height in the view frame (mm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// A slope's angle to +Z (degrees; 45 for a 45° chamfer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle_deg: Option<f64>,
+    /// The face's lowest point along +Z in the view frame (mm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub low: Option<f64>,
+    /// The face's highest point along +Z in the view frame (mm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub high: Option<f64>,
+    /// The face's area-weighted mean unit normal in the view frame, pointing out of the part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub normal: Option<[f64; 3]>,
+    /// The faces (indices in this list) that share an edge with it, ascending.
+    pub neighbours: Vec<usize>,
+}
+
+/// The faces of `mesh` (`faces` its faces) read against +Z, heights in a frame whose origin
+/// lies `origin_z` above the mesh's.
+fn face_kinds(
+    mesh: &pathcraft_mesh::Mesh,
+    faces: &crate::faces::Faces,
+    origin_z: f64,
+) -> Vec<FaceKindView> {
+    use pathcraft_strategy::picked::FaceKind;
+    let of: Vec<Option<usize>> = (0..mesh.triangle_count())
+        .map(|t| faces.face_of(t))
+        .collect();
+    pathcraft_strategy::picked::survey(mesh, &of, faces.len(), pathcraft_geom::UnitVec3::Z)
+        .into_iter()
+        .map(|s| {
+            let (kind, height, angle_deg) = match s.kind {
+                Some(FaceKind::Floor { height }) => {
+                    (FaceKindName::Floor, Some(height - origin_z), None)
+                }
+                Some(FaceKind::Wall) => (FaceKindName::Wall, None, None),
+                Some(FaceKind::Slope { angle_deg }) => (FaceKindName::Slope, None, Some(angle_deg)),
+                Some(FaceKind::TurnedAway) => (FaceKindName::TurnedAway, None, None),
+                Some(FaceKind::Curved) => (FaceKindName::Curved, None, None),
+                None => (FaceKindName::Empty, None, None),
+            };
+            FaceKindView {
+                kind,
+                height,
+                angle_deg,
+                low: s.low.map(|z| z - origin_z),
+                high: s.high.map(|z| z - origin_z),
+                normal: s.normal.map(|n| [n.x, n.y, n.z]),
+                neighbours: s.neighbours,
+            }
+        })
+        .collect()
 }
 
 /// One placed instance of a part (`PartView::instances`).
@@ -316,6 +424,9 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 face_triangles: None,
                 planar_faces: None,
                 faces_sha256: None,
+                edges: None,
+                face_kinds: None,
+                face_axis: None,
                 instances: None,
             })
         }
@@ -352,6 +463,9 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 face_triangles: None,
                 planar_faces: None,
                 faces_sha256: None,
+                edges: None,
+                face_kinds: None,
+                face_axis: None,
                 instances: None,
             })
         }
@@ -564,6 +678,27 @@ impl Command for Scene {
                 )
             }
         };
+        // Face kinds are read against the tool axis (rule 7): +Z of the workpiece frame for a
+        // setup on the table; a rotary setup's operations each have their own axis, and the job
+        // frame has none.
+        let kinds_axis_z = match setup {
+            Some((i, s)) => match &s.workholding {
+                pathcraft_job::Workholding::Table => true,
+                pathcraft_job::Workholding::Rotary { .. } => {
+                    if !faces.is_empty() {
+                        diagnostics.push(Diagnostic::new(
+                            Severity::Info,
+                            "face_kinds",
+                            "the faces' kinds are left out on a rotary setup: its operations \
+                             machine along axes of their own, not along one axis of the view",
+                            Some(loaded.locate(&format!("/setups/{i}"))),
+                        ));
+                    }
+                    false
+                }
+            },
+            None => false,
+        };
         let part_views = parts
             .iter()
             .map(|(id, part)| {
@@ -580,8 +715,25 @@ impl Command for Scene {
                         view.planar_faces = Some(f.sets().to_vec());
                     } else {
                         view.face_triangles = Some(f.runs());
+                        if !f.edges().is_empty() {
+                            view.edges = Some(
+                                f.edges()
+                                    .iter()
+                                    .map(|e| EdgeView {
+                                        vertices: e.vertices.clone(),
+                                        faces: e.faces.clone(),
+                                    })
+                                    .collect(),
+                            );
+                        }
                     }
                     view.faces_sha256 = Some(sha256.clone());
+                    if let PartGeom::Solid(mesh) = part
+                        && kinds_axis_z
+                    {
+                        view.face_kinds = Some(face_kinds(mesh, f, origin.z));
+                        view.face_axis = Some([0.0, 0.0, 1.0]);
+                    }
                 }
                 if let Some(list) = spans.get(id) {
                     let solid = view.kind == PartKind::Solid;
