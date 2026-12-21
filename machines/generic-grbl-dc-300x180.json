@@ -13,6 +13,6 @@
   "feeds": { "max_cut": 1500, "max_plunge": 400, "rapid_estimate": 2000 },
   "spindle": { "control": "pwm", "min_rpm": 1000, "max_rpm": 10000, "directions": ["cw"], "spinup_s": 2.0 },
   "tool_change": { "type": "manual", "procedure": "split_files" },
-  "controller": { "dialect": "grbl-1.1", "overrides": {} },
+  "controller": { "dialect": "grbl-1.1", "arc_tolerance_mm": 0.002, "overrides": {} },
   "wcs_hint": { "G54": [150, 90, -25] }
 }

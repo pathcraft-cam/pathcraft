@@ -167,7 +167,9 @@ How to file and apply them: [docs/workflow.md](docs/workflow.md#owner-questions)
 Every commit subject starts with its package ID (`M0.4: facing strategy`); pull request titles
 carry it too. An owner answer uses the question ID (`D6: …`); work outside any package uses
 `chore:`. The body says what landed and why, the numbers, the gates you skipped and what is open.
-No `Signed-off-by:` (D31); an agent adds its `Co-Authored-By:` trailer.
+No `Signed-off-by:` (D31); an agent adds its `Co-Authored-By:` trailer. A pull request's
+description opens with three lines for the owner (D131): what it changes, why, and the risk; the
+record (numbers, skipped gates, open items, elapsed time) follows below them.
 
 ## Before you finish
 

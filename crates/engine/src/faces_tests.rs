@@ -609,29 +609,23 @@ fn view_scene_gives_each_face_its_kind_and_neighbours() {
     }
 }
 
-/// Profile and chamfer take picked faces of a 3D part in the job (M2j.1): the job is valid
-/// without a drawing or a bottom, the faces are checked against the part and reach the strategy
-/// with the solid, which refuses them, naming the operation, until it reads them
-/// (`pathcraft_strategy::cuts_faces`; the pocket reads them since M2j.4). Nothing is planned
-/// from the whole part instead.
+/// The chamfer takes picked faces of a 3D part in the job (M2j.1): the job is valid without a
+/// drawing or a bottom, the faces are checked against the part and reach the strategy with the
+/// solid, which refuses them, naming the operation, until it reads them
+/// (`pathcraft_strategy::cuts_faces`; the pocket reads them since M2j.4, the profile since
+/// M2j.5). Nothing is planned from the whole part instead.
 #[cfg(feature = "step")]
 #[test]
-fn profile_and_chamfer_take_faces_and_refuse_them_when_planning() {
+fn chamfer_takes_faces_and_refuses_them_when_planning() {
     let step = step_box();
     let hash = sha256::hex(&step);
     let r = Registry::new();
-    for (kind, name, cutter) in [
-        (
-            json!({ "profile": { "side": "outside" } }),
-            "profile",
-            json!({ "kind": "flat", "d": 6 }),
-        ),
-        (
-            json!({ "chamfer": { "width": 1 } }),
-            "chamfer",
-            json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 }),
-        ),
-    ] {
+    let (kind, name, cutter) = (
+        json!({ "chamfer": { "width": 1 } }),
+        "chamfer",
+        json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 }),
+    );
+    {
         let mut job = waterline_job(
             "box.step",
             "step",
@@ -1074,4 +1068,75 @@ fn a_bevelled_part_takes_its_target_faces_over_its_own_triangles() {
     let bevels = input.part.iter_triangles().filter(|&t| bevel(t)).count();
     assert!(facing_x >= 2 && bevels >= 4, "{facing_x} {bevels}");
     assert_eq!(marked.len(), facing_x + bevels);
+}
+
+/// A profile on a 3D part (M2j.5): its picked walls, checked against the part, give the loop,
+/// the side and the bottom (the job needs none); `select: all` is the part's silhouette; a
+/// face that is no wall is refused, naming it; a bottom above the walls' foot is a
+/// `faces_differ` warning and runs.
+#[cfg(feature = "step")]
+#[test]
+fn a_profile_runs_round_the_picked_walls_or_the_silhouette() {
+    let step = step_box();
+    let hash = sha256::hex(&step);
+    let r = Registry::new();
+    let mut job = waterline_job(
+        "box.step",
+        "step",
+        &step,
+        json!({ "select": { "faces": [2, 3, 4, 5] }, "faces_sha256": hash }),
+    );
+    let op = &mut job["setups"][0]["operations"][0];
+    op["kind"] = json!({ "profile": { "side": "outside" } });
+    op["heights"] = json!({ "step_down": 5 });
+    job["tools"][1]["tool"]["cutter"] = json!({ "kind": "flat", "d": 6 });
+    let mut ctx = ctx_with(&[("box.step", step.clone())]);
+    // The strategies' diagnostics, without the import's.
+    let planned = |v: &Value| -> Vec<Value> {
+        v["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|d| d["code"] != json!("bounding_box"))
+            .cloned()
+            .collect()
+    };
+    let feed = |v: &Value| v["value"]["operations"][0]["feed_length"].as_f64();
+    let v = r
+        .invoke(&mut ctx, "job.validate", json!({ "job": job }))
+        .unwrap();
+    assert_eq!(v["diagnostics"], json!([]), "{v}");
+    let walls = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+        .unwrap();
+    assert_eq!(planned(&walls), Vec::<Value>::new(), "{walls}");
+    // The silhouette of the box is its outline: the same loop.
+    let mut all = job.clone();
+    all["setups"][0]["operations"][0]["geometry"] = json!({});
+    let v = r
+        .invoke(&mut ctx, "job.validate", json!({ "job": all }))
+        .unwrap();
+    assert_eq!(v["diagnostics"], json!([]), "{v}");
+    let silhouette = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": all }))
+        .unwrap();
+    assert_eq!(silhouette["value"], walls["value"]);
+    // A bottom above the walls' foot: a warning, and the profile stops there.
+    job["setups"][0]["operations"][0]["heights"]["bottom"] = json!(-10);
+    let high = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+        .unwrap();
+    let d = planned(&high);
+    assert_eq!(d.len(), 1, "{high}");
+    assert_eq!(d[0]["code"], json!("faces_differ"), "{high}");
+    assert!(explain("faces_differ").is_some());
+    assert!(feed(&high) < feed(&walls), "{high}");
+    // The top is no wall.
+    job["setups"][0]["operations"][0]["geometry"]["select"] = json!({ "faces": [1, 2, 3, 4, 5] });
+    let e = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert_eq!(e.location, at("/select/faces/0"), "{e}");
+    assert!(e.message.contains("face 1"), "{e}");
 }

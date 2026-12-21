@@ -110,7 +110,10 @@ give it an `id` and a `name` of its own and enter your machine's values. The fie
 - `feeds`: the highest cutting and plunging feed;
 - `spindle`: its speed range and whether the controller sets the speed (`pwm`) or only
   switches it (`on_off`);
-- `controller.dialect`: one of the dialect ids above.
+- `controller.dialect`: one of the dialect ids above;
+- `controller.arc_tolerance_mm` on GRBL: the arc tolerance `$12` of your controller (0.002 mm
+  unless you changed it). GRBL cuts an arc as short lines within it, which the program cannot
+  show, so the verifier blocks arcs on a GRBL machine that does not state it.
 
 Save this as `machines/my-router.json` in the directory you work in:
 
@@ -129,7 +132,7 @@ Save this as `machines/my-router.json` in the directory you work in:
   "feeds": { "max_cut": 3000, "max_plunge": 600, "rapid_estimate": 4000 },
   "spindle": { "control": "pwm", "min_rpm": 8000, "max_rpm": 24000, "directions": ["cw"], "spinup_s": 3.0 },
   "tool_change": { "type": "manual", "procedure": "split_files" },
-  "controller": { "dialect": "grbl-1.1", "overrides": {} }
+  "controller": { "dialect": "grbl-1.1", "arc_tolerance_mm": 0.002, "overrides": {} }
 }
 ```
 
