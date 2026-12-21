@@ -1215,7 +1215,8 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
        `tol.gouge + DIST_EPS` is never missed by the depth's bound (a skin point's witness,
        sampled, may fall short of its chord's deepest point by under 0.0006 mm). A search
        that runs out of its budget, witness samples and the certificate included, is
-       `unsupported`: a finding, never a pass. The search stops at the first certain gouge,
+       `unsupported`: a finding, never a pass; the moves after it are still checked, so a
+       later gouge is named too (#31). The search stops at the first certain gouge,
        so the depth reported for a gouge only this check finds is a lower bound past
        `tol.gouge`, not the deepest.
      - It runs after the rays, on the moves they did not blame, and its gouges join
