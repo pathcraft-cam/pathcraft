@@ -123,7 +123,14 @@ pub(crate) fn bracket(
 /// The interval of `s` on `ray` where the cutter with its tip at `p` and axis `u` holds the
 /// ray's point, within the ray's extent; `F`'s minimum on it as well (`+∞`: no point of the
 /// extent lies on the cutter's side of its tip).
-fn at_tip(c: &CutterShape, u: Vec3, p: Vec3, ray: &Ray, acc: f64) -> (f64, Option<(f64, f64)>) {
+fn at_tip(
+    c: &CutterShape,
+    u: Vec3,
+    p: Vec3,
+    ray: &Ray,
+    cap: f64,
+    acc: f64,
+) -> (f64, Option<(f64, f64)>) {
     let w = ray.o - p;
     let (h0, du) = (w.dot(u), ray.d.dot(u));
     // The side h ≥ 0 within the extent.
@@ -134,6 +141,16 @@ fn at_tip(c: &CutterShape, u: Vec3, p: Vec3, ray: &Ray, acc: f64) -> (f64, Optio
         sb = sb.min(-h0 / du);
     } else if h0 < 0.0 {
         return (f64::INFINITY, None);
+    }
+    // And the side h ≤ cap (a necked tool's flutes, #41; an infinite cap changes nothing).
+    if cap.is_finite() {
+        if du > 0.0 {
+            sb = sb.min((cap - h0) / du);
+        } else if du < 0.0 {
+            sa = sa.max((cap - h0) / du);
+        } else if h0 > cap {
+            return (f64::INFINITY, None);
+        }
     }
     if sa.is_nan() || sb.is_nan() || sa > sb {
         return (f64::INFINITY, None);
@@ -193,6 +210,22 @@ pub(crate) fn chord(
     ray: &Ray,
     acc: f64,
 ) -> Option<(f64, f64)> {
+    chord_capped(c, u, a, b, ray, f64::INFINITY, acc)
+}
+
+/// [`chord`] for the cutter cut off `cap` above its tip along `u` (a necked tool's flutes,
+/// #41). The half-space `h ≤ cap` is convex, so the module docs' argument holds for the cut
+/// cutter too: each search runs on the slab `0 ≤ h ≤ cap` instead of the side `h ≥ 0`. An
+/// infinite `cap` is [`chord`] itself.
+pub(crate) fn chord_capped(
+    c: &CutterShape,
+    u: Vec3,
+    a: Vec3,
+    b: Vec3,
+    ray: &Ray,
+    cap: f64,
+    acc: f64,
+) -> Option<(f64, f64)> {
     if ray.lo.is_nan() || ray.hi.is_nan() || ray.lo > ray.hi {
         return None;
     }
@@ -203,11 +236,11 @@ pub(crate) fn chord(
     }
     let du = ray.d.dot(u);
     if ray.d.cross(u).length() <= ALIGNED {
-        along_axis(c, u, a, b, ray, du.signum(), acc)
+        along_axis(c, u, a, b, ray, du.signum(), cap, acc)
     } else if du.abs() <= ALIGNED {
-        across_axis(c, u, a, b, ray, acc)
+        across_axis(c, u, a, b, ray, cap, acc)
     } else {
-        chord_general(c, u, a, b, ray, acc)
+        chord_general(c, u, a, b, ray, cap, acc)
     }
 }
 
@@ -246,6 +279,7 @@ fn along_axis(
     b: Vec3,
     ray: &Ray,
     sign: f64,
+    cap: f64,
     acc: f64,
 ) -> Option<(f64, f64)> {
     let e = b - a;
@@ -255,7 +289,12 @@ fn along_axis(
     // The ray's distance from the cutter's axis, taken at the middle of its extent (`ALIGNED`).
     let mid = ray.at(0.5 * (ray.lo + ray.hi));
     let rad = |t: f64| flat(mid - tip(t)).length();
-    let r = c.radius();
+    // Cut off at `cap`, the cutter reaches the ray only within its section there.
+    let r = if cap.is_finite() {
+        c.radius().min(section_radius(c, cap)?)
+    } else {
+        c.radius()
+    };
     let tm = golden(0.0, 1.0, len, acc, &rad);
     let tm = [0.0, 1.0, tm]
         .into_iter()
@@ -290,10 +329,20 @@ fn along_axis(
     if !n.is_finite() {
         return None;
     }
-    let (lo, hi) = if sign > 0.0 {
-        (n.max(ray.lo), ray.hi)
+    // The far end: without a cap the ray's extent; with one the highest cap over the stretch
+    // (affine along the move, so at an end of it; the outer ends never make it short).
+    let far = if cap.is_finite() {
+        [tl, tr, tli, tri]
+            .into_iter()
+            .map(|t| (tip(t) - ray.o).dot(u) + cap)
+            .fold(f64::NEG_INFINITY, f64::max)
     } else {
-        (ray.lo, (-n).min(ray.hi))
+        f64::INFINITY
+    };
+    let (lo, hi) = if sign > 0.0 {
+        (n.max(ray.lo), far.min(ray.hi))
+    } else {
+        ((-far).max(ray.lo), (-n).min(ray.hi))
     };
     (lo <= hi).then_some((lo, hi))
 }
@@ -309,6 +358,7 @@ fn across_axis(
     a: Vec3,
     b: Vec3,
     ray: &Ray,
+    cap: f64,
     acc: f64,
 ) -> Option<(f64, f64)> {
     let e = b - a;
@@ -339,6 +389,21 @@ fn across_axis(
             t0 = t0.max(tz);
         } else {
             t1 = t1.min(tz);
+        }
+    }
+    // And h(t) ≤ cap (a necked tool's flutes, #41).
+    if cap.is_finite() {
+        if slope == 0.0 {
+            if h0 > cap {
+                return None;
+            }
+        } else {
+            let tc = (cap - h0) / slope;
+            if slope > 0.0 {
+                t1 = t1.min(tc);
+            } else {
+                t0 = t0.max(tc);
+            }
         }
     }
     if t0.is_nan() || t1.is_nan() || t0 > t1 {
@@ -401,6 +466,7 @@ fn chord_general(
     a: Vec3,
     b: Vec3,
     ray: &Ray,
+    cap: f64,
     acc: f64,
 ) -> Option<(f64, f64)> {
     if ray.lo.is_nan() || ray.hi.is_nan() || ray.lo > ray.hi {
@@ -420,7 +486,7 @@ fn chord_general(
     }
     let tip = |t: f64| a + e * t;
     if len == 0.0 {
-        return at_tip(c, u, a, ray, acc).1;
+        return at_tip(c, u, a, ray, cap, acc).1;
     }
     // The stretch of the move whose tip has part of the extent on its side h ≥ 0:
     // h0(t) + max(lo·du, hi·du) ≥ 0, affine in t.
@@ -442,10 +508,27 @@ fn chord_general(
             t1 = t1.min(tz);
         }
     }
+    // And part of it on the side h ≤ cap (a necked tool's flutes, #41):
+    // h0(t) + min(lo·du, hi·du) ≤ cap, affine in t.
+    if cap.is_finite() {
+        let base = h0(0.0) + (ray.lo * du).min(ray.hi * du) - cap;
+        if slope == 0.0 {
+            if base > 0.0 {
+                return None;
+            }
+        } else {
+            let tc = -base / slope;
+            if slope > 0.0 {
+                t1 = t1.min(tc);
+            } else {
+                t0 = t0.max(tc);
+            }
+        }
+    }
     if t0.is_nan() || t1.is_nan() || t0 > t1 {
         return None;
     }
-    let m = |t: f64| at_tip(c, u, tip(t), ray, acc).0;
+    let m = |t: f64| at_tip(c, u, tip(t), ray, cap, acc).0;
     let tm = golden(t0, t1, len, acc, &m);
     let (mt0, mt1, mtm) = (m(t0), m(t1), m(tm));
     if mt0.min(mt1).min(mtm) > 0.0 {
@@ -470,8 +553,16 @@ fn chord_general(
     };
     // The entry is convex and the exit concave over the stretch, searched between its inner
     // ends (`bracket`); an outer end just outside it has no interval and does not count.
-    let lo = |t: f64| at_tip(c, u, tip(t), ray, acc).1.map_or(ray.hi, |i| i.0);
-    let hi = |t: f64| at_tip(c, u, tip(t), ray, acc).1.map_or(ray.lo, |i| i.1);
+    let lo = |t: f64| {
+        at_tip(c, u, tip(t), ray, cap, acc)
+            .1
+            .map_or(ray.hi, |i| i.0)
+    };
+    let hi = |t: f64| {
+        at_tip(c, u, tip(t), ray, cap, acc)
+            .1
+            .map_or(ray.lo, |i| i.1)
+    };
     let tlo = golden(tli, tri, len, acc, &lo);
     let thi = golden(tli, tri, len, acc, &|t| -hi(t));
     let s_lo = [tl, tr, tli, tri, tlo, tm]
@@ -663,7 +754,7 @@ mod tests {
                         hi: 100.0,
                     };
                     let want = line_chord(&c, a, b, y0, z0);
-                    let nested = chord_general(&c, z, a, b, &ray, 1e-7);
+                    let nested = chord_general(&c, z, a, b, &ray, f64::INFINITY, 1e-7);
                     let got = chord(&c, z, a, b, &ray, 1e-7);
                     for g in [got, nested] {
                         match (want, g) {
@@ -778,7 +869,7 @@ mod tests {
             for (a, b) in moves {
                 for ray in &rays {
                     let fast = chord(&c, u, a, b, ray, 1e-7);
-                    let nested = chord_general(&c, u, a, b, ray, 1e-7);
+                    let nested = chord_general(&c, u, a, b, ray, f64::INFINITY, 1e-7);
                     match (fast, nested) {
                         (None, None) => {}
                         (Some(f), Some(n)) => assert!(

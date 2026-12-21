@@ -155,7 +155,40 @@ const T_ACCURACY_MM: f64 = 1e-7;
 /// search on the clipped stretch finds its single minimum, to 1e-7 mm of tip travel; the ends
 /// of the stretch are candidates too.
 pub fn cutter_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> Option<f64> {
-    let r = shape.radius();
+    cutter_min_z_within(shape, qx, qy, a, b, shape.radius())
+}
+
+/// The radius within which a necked cutter's flutes reach (#41): its section at the flutes'
+/// top, at most its radius. Beyond it the profile stands higher than the flutes, which do not
+/// reach that far. `None` for a cutter whose shank is at least as wide as itself.
+pub fn necked_radius(shape: &CutterShape) -> Option<f64> {
+    let (r, rs) = (shape.radius(), shape.shank_radius());
+    if !(rs < r) {
+        return None;
+    }
+    let top = crate::tridexel::section_radius(shape, shape.flute_length()).unwrap_or(0.0);
+    Some(r.min(top).max(rs))
+}
+
+/// The lowest height the tool's swept cutter reaches over `(qx, qy)`: [`cutter_min_z`], for a
+/// necked cutter within [`necked_radius`].
+pub fn sweep_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> Option<f64> {
+    match necked_radius(shape) {
+        Some(r) => cutter_min_z_within(shape, qx, qy, a, b, r),
+        None => cutter_min_z(shape, qx, qy, a, b),
+    }
+}
+
+/// [`cutter_min_z`] over the stretch of the move within `r` (at most the cutter's radius) of the
+/// cell centre.
+fn cutter_min_z_within(
+    shape: &CutterShape,
+    qx: f64,
+    qy: f64,
+    a: Vec3,
+    b: Vec3,
+    r: f64,
+) -> Option<f64> {
     if let CutterShape::Flat { .. } = shape {
         return flat_min_z(qx, qy, a, b, r);
     }
@@ -202,8 +235,8 @@ pub fn cutter_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> 
 /// `old` (#41, oracle.md §2 step 3, "A necked cutter"). The tool is its cutter, the profile up
 /// to `flute_length` above the tip, and above it the shank of `shank_radius`; a straight move
 /// sweeps each of the two convex pieces into a convex solid. The cutter's meets the column in
-/// one interval, from the lowest envelope height (`cutter_min_z`) up to the highest flute top
-/// over the stretch whose cutter is over the cell, `top`. When the shank also passes over the
+/// one interval, from the lowest envelope height ([`sweep_min_z`]) up to the highest flute top
+/// over the stretch whose flutes are over the cell (within [`necked_radius`]), `top`. When the shank also passes over the
 /// cell, or the flutes reach the column's top, the column is lowered as for any cutter. Else the
 /// flutes cut under stock they do not reach the top of: the stock above `top` stays, and a
 /// height per cell cannot hold the hollow below it.
@@ -218,8 +251,10 @@ pub enum Neck {
 /// [`Neck`] for `shape` over `(qx, qy)` while the tip moves from `a` to `b`. A cutter whose shank
 /// is at least as wide as itself always [`Neck::Lowers`].
 pub fn neck(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3, old: f64) -> Neck {
-    let (r, rs) = (shape.radius(), shape.shank_radius());
-    if !(rs < r) || flat_min_z(qx, qy, a, b, rs).is_some() {
+    let Some(r) = necked_radius(shape) else {
+        return Neck::Lowers;
+    };
+    if flat_min_z(qx, qy, a, b, shape.shank_radius()).is_some() {
         return Neck::Lowers;
     }
     let Some((lo, hi)) = disc_stretch(qx, qy, a, b, r) else {
@@ -674,7 +709,7 @@ impl Heightmap {
                         continue;
                     }
                 }
-                let Some(z) = cutter_min_z(cutter, x, y, a, b) else {
+                let Some(z) = sweep_min_z(cutter, x, y, a, b) else {
                     continue;
                 };
                 let new32 = z as f32;
@@ -771,7 +806,7 @@ impl Heightmap {
                     shank_excess = old - (zs + fl);
                     out.shank = Some([x, y, shank_excess]);
                 }
-                let Some(z) = cutter_min_z(cutter, x, y, a, b) else {
+                let Some(z) = sweep_min_z(cutter, x, y, a, b) else {
                     continue;
                 };
                 let new32 = z as f32;
