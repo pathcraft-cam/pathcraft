@@ -661,6 +661,168 @@ fn pocket_and_chamfer_take_faces_and_refuse_them_when_planning() {
     }
 }
 
+/// M2j.14 (D137): a chamfer takes edges of a STEP part in the job. The engine checks every index
+/// against the part's B-rep edges (the box has 12) before planning: an index past them is
+/// `invalid_job` at the index. Valid edges reach the strategy, which refuses them, naming the
+/// operation, until it bevels them (M2j.16): nothing is planned from the whole part instead.
+#[cfg(feature = "step")]
+#[test]
+fn a_chamfer_takes_edges_checked_against_the_part() {
+    let step = step_box();
+    let hash = sha256::hex(&step);
+    let r = Registry::new();
+    let mut job = waterline_job(
+        "box.step",
+        "step",
+        &step,
+        json!({ "select": { "edges": [0, 11] }, "faces_sha256": hash }),
+    );
+    job["setups"][0]["operations"][0]["kind"] = json!({ "chamfer": { "width": 1 } });
+    job["setups"][0]["operations"][0]["heights"] = json!({});
+    job["tools"][1]["tool"]["cutter"] =
+        json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 });
+    let mut ctx = ctx_with(&[("box.step", step.clone())]);
+    let v = r
+        .invoke(&mut ctx, "job.validate", json!({ "job": job }))
+        .unwrap();
+    assert_eq!(v["diagnostics"], json!([]), "{v}");
+    let e = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+        .unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+    assert_eq!(e.location, at("/select"), "{e}");
+    assert!(
+        e.message.contains("chamfer") && e.message.contains("edges"),
+        "{e}"
+    );
+    for (edges, bad) in [(json!([12]), 0), (json!([3, 4_000_000_000u32]), 1)] {
+        job["setups"][0]["operations"][0]["geometry"]["select"] = json!({ "edges": edges });
+        let e = r
+            .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+            .unwrap_err();
+        assert_eq!(e.code, code::INVALID_JOB, "{e}");
+        assert_eq!(e.location, at(&format!("/select/edges/{bad}")), "{e}");
+        assert!(e.message.contains("12 edges"), "{e}");
+    }
+}
+
+/// A job of the 100 x 60 x 20 box (STL) and one operation `op` (JSON), stock 4 mm around it.
+fn picked_job(stl: &[u8], op: Value) -> crate::load::Loaded {
+    let job = waterline_job("box.stl", "stl", stl, json!({}));
+    let mut job = job;
+    job["setups"][0]["operations"] = json!([op]);
+    let ctx = ctx_with(&[("box.stl", stl.to_vec())]);
+    crate::load::load_job(
+        &ctx,
+        &crate::load::JobSource {
+            path: None,
+            job: Some(job),
+            session: false,
+        },
+    )
+    .unwrap()
+}
+
+/// A profile on the box's walls (triangle 4 names the -y wall), with or without tabs.
+fn wall_profile(stl: &[u8], tabs: bool, enabled: bool) -> Value {
+    let mut kind = json!({ "side": "outside" });
+    if tabs {
+        kind["tabs"] = json!({ "count": 2, "width": 10, "height": 1.5 });
+    }
+    json!({
+        "id": "walls", "tool": "flat6", "kind": { "profile": kind }, "enabled": enabled,
+        "geometry": { "select": { "faces": [4] }, "faces_sha256": sha256::hex(stl) },
+        "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+        "heights": { "bottom": -20 }
+    })
+}
+
+/// The operations `tab_regions` asks `picked_solids` for: a profile with tabs on picked faces or
+/// following its silhouette.
+fn profile_tabs(op: &pathcraft_job::Operation) -> bool {
+    matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
+        && matches!(
+            op.geometry.select,
+            pathcraft_job::Selection::Faces(_) | pathcraft_job::Selection::All
+        )
+}
+
+/// M2j.3: `picked_solids` reads a part's solid, with the faces `target_triangles` reads, only
+/// for an enabled profile with tabs that picks the part's faces or follows its silhouette, moved into the workpiece frame;
+/// without tabs, disabled, or picking no faces, nothing; a part it cannot read is an error.
+#[test]
+fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
+    let stl = box_stl();
+    let ctx = ctx_with(&[("box.stl", stl.clone())]);
+    let origin = pathcraft_geom::Vec3::new(1.0, 2.0, 20.0);
+    let solids = |ctx: &crate::Ctx, op: Value| {
+        let loaded = picked_job(&stl, op);
+        let parts = crate::pipeline::load_parts(ctx, &loaded, &mut Vec::new()).unwrap();
+        crate::pipeline::picked_solids(Some(ctx), &loaded, 0, &parts, origin, &profile_tabs)
+    };
+    let got = solids(&ctx, wall_profile(&stl, true, true)).unwrap();
+    let (mesh, runs, step) = got.get("block").unwrap();
+    assert_eq!(mesh.triangle_count(), 12);
+    assert!(
+        runs.is_empty(),
+        "a mesh part's faces are its planar faces: {runs:?}"
+    );
+    assert!(!step);
+    let b = mesh.bbox();
+    assert_eq!((b.min.x, b.min.y, b.min.z), (-1.0, -2.0, -20.0));
+    assert_eq!((b.max.x, b.max.y, b.max.z), (99.0, 58.0, 0.0));
+
+    assert!(
+        solids(&ctx, wall_profile(&stl, false, true))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        solids(&ctx, wall_profile(&stl, true, false))
+            .unwrap()
+            .is_empty()
+    );
+    let waterline = json!({
+        "id": "finish", "tool": "finisher", "kind": { "waterline": {} },
+        "geometry": { "select": { "faces": [4] }, "faces_sha256": sha256::hex(&stl) },
+        "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+        "heights": { "step_down": 5 }
+    });
+    assert!(solids(&ctx, waterline).unwrap().is_empty());
+
+    // A profile with tabs on the part's silhouette (`select: all`, M2j.18; set on the loaded
+    // job, as the format does not take it yet, M2j.19) gets the solid too.
+    let mut loaded = picked_job(&stl, wall_profile(&stl, true, true));
+    let op = &mut loaded.job.setups[0].operations[0];
+    op.geometry.select = pathcraft_job::Selection::All;
+    op.geometry.faces_sha256 = None;
+    let parts = crate::pipeline::load_parts(&ctx, &loaded, &mut Vec::new()).unwrap();
+    let got = crate::pipeline::picked_solids(Some(&ctx), &loaded, 0, &parts, origin, &profile_tabs)
+        .unwrap();
+    assert_eq!(got.get("block").map(|s| s.0.triangle_count()), Some(12));
+
+    // The file changed since the job was written: an error, never no solid.
+    let loaded = picked_job(&stl, wall_profile(&stl, true, true));
+    let parts = crate::pipeline::load_parts(&ctx, &loaded, &mut Vec::new()).unwrap();
+    let changed = ctx_with(&[(
+        "box.stl",
+        crate::tests::box_stl(
+            pathcraft_geom::Vec3::new(0.0, 0.0, 0.0),
+            pathcraft_geom::Vec3::new(90.0, 60.0, 20.0),
+        ),
+    )]);
+    assert!(
+        crate::pipeline::picked_solids(Some(&changed), &loaded, 0, &parts, origin, &profile_tabs)
+            .is_err()
+    );
+    // Without a context (the tests' `verify_input`), nothing is read.
+    assert!(
+        crate::pipeline::picked_solids(None, &loaded, 0, &parts, origin, &profile_tabs)
+            .unwrap()
+            .is_empty()
+    );
+}
+
 /// A profile on a 3D part (M2j.5): its picked walls, checked against the part, give the loop,
 /// the side and the bottom (the job needs none); `select: all` is the part's silhouette; a
 /// face that is no wall is refused, naming it; a bottom above the walls' foot is a
@@ -730,97 +892,4 @@ fn a_profile_runs_round_the_picked_walls_or_the_silhouette() {
     assert_eq!(e.code, code::INVALID_VALUE, "{e}");
     assert_eq!(e.location, at("/select/faces/0"), "{e}");
     assert!(e.message.contains("face 1"), "{e}");
-}
-
-/// A job of the 100 x 60 x 20 box (STL) and one operation `op` (JSON), stock 4 mm around it.
-fn picked_job(stl: &[u8], op: Value) -> crate::load::Loaded {
-    let job = waterline_job("box.stl", "stl", stl, json!({}));
-    let mut job = job;
-    job["setups"][0]["operations"] = json!([op]);
-    let ctx = ctx_with(&[("box.stl", stl.to_vec())]);
-    crate::load::load_job(
-        &ctx,
-        &crate::load::JobSource {
-            path: None,
-            job: Some(job),
-            session: false,
-        },
-    )
-    .unwrap()
-}
-
-/// A profile on the box's walls (triangle 4 names the -y wall), with or without tabs.
-fn wall_profile(stl: &[u8], tabs: bool, enabled: bool) -> Value {
-    let mut kind = json!({ "side": "outside" });
-    if tabs {
-        kind["tabs"] = json!({ "count": 2, "width": 10, "height": 1.5 });
-    }
-    json!({
-        "id": "walls", "tool": "flat6", "kind": { "profile": kind }, "enabled": enabled,
-        "geometry": { "select": { "faces": [4] }, "faces_sha256": sha256::hex(stl) },
-        "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
-        "heights": { "bottom": -20 }
-    })
-}
-
-/// M2j.3: `picked_solids` reads a part's solid, with the faces `target_triangles` reads, only
-/// for an enabled profile with tabs that picks the part's faces, moved into the workpiece frame;
-/// without tabs, disabled, or picking no faces, nothing; a part it cannot read is an error.
-#[test]
-fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
-    let stl = box_stl();
-    let ctx = ctx_with(&[("box.stl", stl.clone())]);
-    let origin = pathcraft_geom::Vec3::new(1.0, 2.0, 20.0);
-    let solids = |ctx: &crate::Ctx, op: Value| {
-        let loaded = picked_job(&stl, op);
-        let parts = crate::pipeline::load_parts(ctx, &loaded, &mut Vec::new()).unwrap();
-        crate::pipeline::picked_solids(Some(ctx), &loaded, 0, &parts, origin)
-    };
-    let got = solids(&ctx, wall_profile(&stl, true, true)).unwrap();
-    let (mesh, runs, step) = got.get("block").unwrap();
-    assert_eq!(mesh.triangle_count(), 12);
-    assert!(
-        runs.is_empty(),
-        "a mesh part's faces are its planar faces: {runs:?}"
-    );
-    assert!(!step);
-    let b = mesh.bbox();
-    assert_eq!((b.min.x, b.min.y, b.min.z), (-1.0, -2.0, -20.0));
-    assert_eq!((b.max.x, b.max.y, b.max.z), (99.0, 58.0, 0.0));
-
-    assert!(
-        solids(&ctx, wall_profile(&stl, false, true))
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        solids(&ctx, wall_profile(&stl, true, false))
-            .unwrap()
-            .is_empty()
-    );
-    let waterline = json!({
-        "id": "finish", "tool": "finisher", "kind": { "waterline": {} },
-        "geometry": { "select": { "faces": [4] }, "faces_sha256": sha256::hex(&stl) },
-        "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
-        "heights": { "step_down": 5 }
-    });
-    assert!(solids(&ctx, waterline).unwrap().is_empty());
-
-    // The file changed since the job was written: an error, never no solid.
-    let loaded = picked_job(&stl, wall_profile(&stl, true, true));
-    let parts = crate::pipeline::load_parts(&ctx, &loaded, &mut Vec::new()).unwrap();
-    let changed = ctx_with(&[(
-        "box.stl",
-        crate::tests::box_stl(
-            pathcraft_geom::Vec3::new(0.0, 0.0, 0.0),
-            pathcraft_geom::Vec3::new(90.0, 60.0, 20.0),
-        ),
-    )]);
-    assert!(crate::pipeline::picked_solids(Some(&changed), &loaded, 0, &parts, origin).is_err());
-    // Without a context (the tests' `verify_input`), nothing is read.
-    assert!(
-        crate::pipeline::picked_solids(None, &loaded, 0, &parts, origin)
-            .unwrap()
-            .is_empty()
-    );
 }

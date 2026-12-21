@@ -40,6 +40,7 @@ use crate::heightmap::Contact;
 use crate::heightmap::FeedContact;
 use crate::heightmap::Grid;
 use crate::heightmap::RapidContact;
+use crate::heightmap::RapidSweep;
 use crate::heightmap::StockModel;
 use crate::heightmap::Unsupported;
 use crate::heightmap::box_dist;
@@ -446,6 +447,14 @@ impl TriDexel {
             .iter()
             .map(|r| r.head.len() as u64 + r.pool.iter().map(|v| v.len() as u64).sum::<u64>())
             .sum()
+    }
+
+    /// The bytes its rays hold: 8 per entry of [`TriDexel::intervals`] (an interval's two
+    /// `f32` ends), as [`crate::MAX_SNAPSHOT_CELLS`] counts a snapshot's entries.
+    pub fn memory_bytes(&self) -> usize {
+        usize::try_from(self.intervals())
+            .unwrap_or(usize::MAX)
+            .saturating_mul(8)
     }
 
     /// The top of the material on the Z ray of cell `(i, j)`, if any.
@@ -1180,6 +1189,7 @@ impl TriDexel {
         &self,
         cutter: &CutterShape,
         seg: &PoseSegment,
+        sweep: RapidSweep,
         noise: f64,
     ) -> Result<RapidContact, Unsupported> {
         require_z(seg)?;
@@ -1209,8 +1219,13 @@ impl TriDexel {
                     continue;
                 }
                 let d = box_dist(x, y, x0, x1, y0, y1);
-                let pen = if d <= r && h > zl + noise {
-                    h - zl
+                let floor = if d <= r {
+                    zl + sweep.floor(cutter, a, b, d)
+                } else {
+                    zl
+                };
+                let pen = if d <= r && h > floor + noise {
+                    h - floor
                 } else if d <= rs && h > zl + fl + noise {
                     h - zl - fl
                 } else {

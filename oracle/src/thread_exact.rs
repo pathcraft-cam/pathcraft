@@ -102,7 +102,8 @@
 //!     starts where the one before it ended, inside that move's gouge, holds the same points
 //!     as deep, and is reported again only where it reaches deeper.
 //! * **Bounds.** A move past its evaluation budget or its open cells is `unsupported`, never a
-//!   shortened answer. A tool wholly inside the part meets no surface point; the region's rays
+//!   shortened answer. The check goes on with the moves after it, so their gouges are named
+//!   too (#31); the first move past its budget locates the finding. A tool wholly inside the part meets no surface point; the region's rays
 //!   find that.
 //!
 //! Source: branch and bound with Lipschitz bounds (R. Horst and H. Tuy, "Global Optimization:
@@ -394,9 +395,9 @@ pub struct ExactResult {
     /// Moves whose gouge only continues the move before them: the same tool, starting where
     /// it ended inside its gouge, and no point past the limit deeper than at the start.
     pub continued: BTreeSet<u32>,
-    /// Set when a move passed its budget.
+    /// Set when a move passed its budget (the moves after it are still checked).
     pub unsupported: Option<String>,
-    /// The tag of the move that passed its budget, for the finding's location.
+    /// The tag of the first move that passed its budget, for the finding's location.
     pub unsupported_tag: Option<u32>,
     /// Depth evaluations spent.
     pub evals: u64,
@@ -1686,9 +1687,13 @@ pub fn exact_gouges(
         let prs = problems(mv, section, *reach, threads, bvh, tol, false, &mut budget);
         let found = deepest(&prs, grow, tol, &mut budget);
         out.evals = out.evals.saturating_add(MOVE_EVALS - budget);
+        // Past its budget the move is `unsupported` (the first such move names the finding),
+        // and the check goes on: a later move's gouge is still named (#31).
         let Ok(found) = found else {
-            over(&mut out, mv.tag);
-            return Ok(out);
+            if out.unsupported.is_none() {
+                over(&mut out, mv.tag);
+            }
+            continue;
         };
         let Some((d, p)) = found else {
             continue;

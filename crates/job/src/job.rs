@@ -739,6 +739,14 @@ impl OpKind {
         )
     }
 
+    /// Whether the operation takes an `edges` selection of a STEP part (`geometry.select`, D137,
+    /// M2j.14): the chamfer, which bevels the picked edges. Every other kind, and a mesh part,
+    /// refuses `edges` as `unsupported`. This is what the job accepts; a strategy that does not
+    /// read the edges yet refuses them itself, located at the selection.
+    pub fn reads_edges(&self) -> bool {
+        matches!(self, OpKind::Chamfer(_))
+    }
+
     /// The 3D part the operation's curves are projected onto (`engrave.onto`, M5.14;
     /// `laser_line.onto`, M5.15) and the field that names it, if any.
     pub fn onto(&self) -> Option<(&str, &'static str)> {
@@ -1660,6 +1668,11 @@ pub enum Selection {
     /// With it, `geometry.faces_sha256` names the file the entries count in. Only an operation that
     /// reads faces takes it ([`OpKind::reads_faces`]).
     Faces(Vec<u32>),
+    /// Edges of a STEP part by index, from 0 (D137, M2j.14): its B-rep edges in the order the
+    /// import counts them from the file (`pathcraft_import::step::StepReport::edges`),
+    /// independent of the tessellation. With it, `geometry.faces_sha256` names the file the
+    /// entries count in. Only an operation that reads edges takes it ([`OpKind::reads_edges`]);
+    /// a mesh part has no edges.
     Edges(Vec<u32>),
     /// Curves of a 2D part by index: every curve of the file (closed and open) in the order it
     /// starts in the file, from 0.

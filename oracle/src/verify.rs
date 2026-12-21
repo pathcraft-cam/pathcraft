@@ -18,6 +18,7 @@ use crate::heightmap::CellRect;
 use crate::heightmap::FeedContact;
 use crate::heightmap::Heightmap;
 use crate::heightmap::RapidContact;
+use crate::heightmap::RapidSweep;
 use crate::heightmap::StockModel;
 use crate::heightmap::Unsupported;
 use crate::heightmap::part_surface;
@@ -401,12 +402,19 @@ impl TriRun {
         }
     }
 
-    fn rapid(&mut self, cutter: &CutterShape, s: &PoseSegment, noise: f64, r: &RapidContact) {
+    fn rapid(
+        &mut self,
+        cutter: &CutterShape,
+        s: &PoseSegment,
+        sweep: RapidSweep,
+        noise: f64,
+        r: &RapidContact,
+    ) {
         if self.agree.error.is_some() {
             return;
         }
         self.agree.rapids += 1;
-        match self.model.rapid_contact(cutter, s, noise) {
+        match self.model.rapid_contact(cutter, s, sweep, noise) {
             Ok(t) => {
                 if t != *r {
                     self.agree.rapid_mismatches += 1;
@@ -1495,6 +1503,33 @@ impl<'a> Run<'a> {
                 ok = false;
                 continue;
             }
+            // A necked end mill (flat, ball or bull-nose, its shank narrower than its cutter) is
+            // not modelled yet: the stock models take the cutter as reaching up without end, so
+            // they would remove the ring above its flutes that nothing cuts, and a later rapid
+            // into that stock would pass (#41). Refused, never judged wrongly. A thread mill's
+            // neck is its own (`neck_d`, oracle.md §2c) and is modelled; cone cutters, whose body
+            // is commonly wider than their shank, wait for the full model (#41).
+            let cutting = t.measured_d.unwrap_or_else(|| t.cutter.diameter());
+            let end_mill = matches!(
+                t.cutter,
+                pathcraft_tool::Cutter::Flat { .. }
+                    | pathcraft_tool::Cutter::Ball { .. }
+                    | pathcraft_tool::Cutter::Bull { .. }
+            );
+            if end_mill && t.shank_d.is_finite() && cutting.is_finite() && t.shank_d < cutting {
+                col.push(Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    format!(
+                        "tool T{n} ({}): its shank (Ø {} mm) is narrower than its cutter (Ø {} \
+                         mm); a necked end mill is not modelled yet, since the stock models \
+                         would remove the stock above its flutes (#41)",
+                        t.name, t.shank_d, cutting
+                    ),
+                ));
+                ok = false;
+                continue;
+            }
             match ToolModel::from_tool(t) {
                 Ok(tm) => {
                     tools.insert(n, tm);
@@ -1894,6 +1929,19 @@ impl<'a> Run<'a> {
     /// The stock model, if the run has one.
     pub(crate) fn stock(&self) -> Option<&Heightmap> {
         self.hm.as_ref()
+    }
+
+    /// The bytes the run's stock models hold ([`crate::StockPlayer::memory_bytes`]): the
+    /// heightmap, the tri-dexel (a rotary setup's, or the agreement check's), and the thread
+    /// region's log and kept tiles.
+    pub(crate) fn memory_bytes(&self) -> usize {
+        let hm = self.hm.as_ref().map_or(0, Heightmap::memory_bytes);
+        let rot = self.rotary.as_ref().map_or(0, |r| r.tdx.memory_bytes());
+        let tri = self.tri.as_ref().map_or(0, |t| t.model.memory_bytes());
+        let region = self.region.as_ref().map_or(0, RegionLog::memory_bytes);
+        hm.saturating_add(rot)
+            .saturating_add(tri)
+            .saturating_add(region)
     }
 
     /// The thread region's stock after the moves run so far ([`RegionLog::stock`]); `None`
@@ -4085,7 +4133,9 @@ impl<'a> Run<'a> {
             self.holder_table_rapid(tool, a, b, out);
         }
         let Some(hm) = &self.hm else { return false };
-        let (shape, swept) = match keep_down {
+        // A rapid along the tool axis sweeps the cutter's own profile (owner decision, issue
+        // #13); a keep-down rapid keeps the grown cylinder, its clearance in every direction.
+        let (shape, swept, sweep) = match keep_down {
             Some(c) => {
                 let down = Vec3::new(0.0, 0.0, c);
                 (
@@ -4094,13 +4144,14 @@ impl<'a> Run<'a> {
                         from: Pose::new(s.from.p - down, s.from.axis),
                         to: Pose::new(s.to.p - down, s.to.axis),
                     },
+                    RapidSweep::Cylinder,
                 )
             }
-            None => (tool.shape, *s),
+            None => (tool.shape, *s, RapidSweep::ProfileAlongAxis),
         };
-        let rc = hm.rapid_contact(&shape, &swept, self.tol.height_noise_mm);
+        let rc = hm.rapid_contact(&shape, &swept, sweep, self.tol.height_noise_mm);
         if let (Some(t), Ok(r)) = (&mut self.tri, &rc) {
-            t.rapid(&shape, &swept, self.tol.height_noise_mm, r);
+            t.rapid(&shape, &swept, sweep, self.tol.height_noise_mm, r);
         }
         match rc {
             Err(u) => {
