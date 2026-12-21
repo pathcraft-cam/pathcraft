@@ -1324,6 +1324,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Give the arc's centre offsets.",
     ),
     e(
+        "E-ARC-OFFPLANE",
+        "Arc offset off its plane",
+        "The arc has a centre offset along the axis normal to its plane (K with G17, J with \
+         G18, I with G19); the controller refuses the program.",
+        "Remove the offset word, or select the plane the arc lies in.",
+    ),
+    e(
         "E-ARC-RADIUS",
         "Arc end not on its circle",
         "The arc's start and end lie at different distances from its centre, beyond the \

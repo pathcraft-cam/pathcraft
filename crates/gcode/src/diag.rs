@@ -23,6 +23,9 @@ pub mod code {
     pub const E_G80AXIS: &str = "E-G80AXIS";
     /// An arc without its in-plane centre offsets.
     pub const E_ARC_NOOFFSET: &str = "E-ARC-NOOFFSET";
+    /// An arc centre word for the axis normal to the arc plane (K on G17, J on G18, I on G19)
+    /// on a profile with `arc_offplane_error` (RS274NGC).
+    pub const E_ARC_OFFPLANE: &str = "E-ARC-OFFPLANE";
     /// An arc whose start and end radii differ by more than the profile tolerance, or a zero radius.
     pub const E_ARC_RADIUS: &str = "E-ARC-RADIUS";
     /// An R-format arc with end = start, or R mixed with I/J/K or P.
@@ -81,7 +84,8 @@ pub mod code {
     pub const W_UVW: &str = "W-UVW";
     /// A line starting with `%` followed by text, read as a Mach-style comment (lenient only).
     pub const W_PCTCOMMENT: &str = "W-PCTCOMMENT";
-    /// An arc centre offset for the axis normal to the arc plane, ignored.
+    /// An arc centre offset for the axis normal to the arc plane, ignored (profiles without
+    /// `arc_offplane_error`).
     pub const W_ARC_OFFPLANE: &str = "W-ARC-OFFPLANE";
     /// More warnings than `Limits::max_warnings`; the rest are counted, not listed.
     pub const W_LIMIT: &str = "W-LIMIT";

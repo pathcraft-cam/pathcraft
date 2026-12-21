@@ -1478,7 +1478,8 @@ the oracle sees, so the parser is part of the oracle's trust boundary and owned 
   not verify what is cut), G68 rotation, G51 scaling, macros, `O` subroutines, and parameters `#`
   are rejected with a location. The oracle cannot verify what it cannot interpret. So is
   anything whose result would be controller state: a WCS change after motion, G43 tool length
-  offsets, G10 and G92 offsets, G38.x probing, M48/M49, and motion after a G28/G30 move (G28/G30
+  offsets (except `G43 Hn` for the loaded tool on a machine with a tool table, gcode.md §2
+  item 9), G10 and G92 offsets, G38.x probing, M48/M49, and motion after a G28/G30 move (G28/G30
   themselves are a warning the oracle blocks on, oracle.md §2).
 * The dialect is a parser option (`Profile`), because some semantics differ (e.g. GRBL's arc
   radius tolerance, or whether M6 is an error). The default is strict RS274NGC
