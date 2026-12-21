@@ -261,48 +261,16 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     }
     // An operation that reads faces (M2h.11: the waterline) chooses faces of its 3D part in
     // the 3D view instead; with them goes the part file they count in, kept and never shown.
+    // A pocket on a 3D part chooses its floor and walls the same way (M2j.9), beside the
+    // contours of a drawing.
     let by_face =
         crate::view3d::filter::usable_by(kind).contains(crate::view3d::filter::PickKind::Face);
     if by_face {
-        variants = vec![
-            Variant::unit("all"),
-            Variant::with(
-                "faces",
-                vec![
-                    Field::new(
-                        "Faces",
-                        "",
-                        Kind::IntList {
-                            first: 1,
-                            one: "face",
-                            many: "faces",
-                        },
-                    )
-                    .hint("Chosen in the 3D view with Select geometry")
-                    .tooltip(
-                        "The faces of the 3D part this operation works on: the faces of a STEP \
-                         file's solid, numbered from 1 in the file's order, as the 3D view \
-                         names them (Face 1), or the flat faces of an STL or 3MF mesh, each \
-                         numbered by its first triangle in the file (from 1); curved surfaces \
-                         of a mesh are not offered. Select geometry chooses them in the 3D \
-                         view. The job file counts from 0 and records the file they were \
-                         chosen in: after the part's file changes, they are chosen again.",
-                    ),
-                    Field::new(
-                        "",
-                        "#file",
-                        Kind::Kept {
-                            at: "/geometry/faces_sha256",
-                        },
-                    )
-                    .hint("The part file the faces were chosen in; kept, not shown")
-                    .tooltip(
-                        "The SHA-256 of the part file the faces count in, recorded with them \
-                         (the job file's faces_sha256).",
-                    ),
-                ],
-            ),
-        ];
+        variants = vec![Variant::unit("all"), faces_variant()];
+    } else if crate::view3d::filter::usable_on(kind, true)
+        .contains(crate::view3d::filter::PickKind::Face)
+    {
+        variants.push(faces_variant());
     }
     let selection = Field::new(
         "Selection",
@@ -317,7 +285,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     .tooltip(
         "All of the part: every contour or region. Contours: the ones chosen in the 3D view \
          with Select geometry (open ones too). Faces: the faces of a 3D part chosen in the 3D \
-         view (waterline). Facing, Z-level roughing and raster finishing work on the whole \
+         view (waterline; a pocket's floor and walls). Facing, Z-level roughing and raster finishing work on the whole \
          part only.",
     );
     // Profile, pocket and drill choose their contours in the 3D view (M2d.1).
@@ -980,6 +948,21 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                  edge) would run below this height is an error, as for the edge of a pocket's \
                  or a step's floor.",
             ),
+        // A pocket on a 3D part takes its depth from the floor picked (M2j.4); *Select
+        // geometry* fills it in (M2j.9), and a drawing's pocket without one is the engine's error.
+        "pocket" => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("the floor's")
+            .hint("Depth of the cut, in the workpiece coordinates")
+            .tooltip(&format!(
+                "Measured along the tool axis in the workpiece frame; with the origin on the \
+                 stock top, a cut {} deep is {}. Required for a drawing, which has no depth of \
+                 its own. Faces picked on a 3D part give it from their floor, and Select \
+                 geometry fills it in; a value you give instead is used, with a warning that \
+                 it differs from the floor (one below the floor is refused: it would cut into \
+                 the part).",
+                c.units.len(4.0),
+                c.units.num(-4.0)
+            )),
         _ if planar => Field::req("Bottom (mm)", "/heights/bottom")
             .hint("Depth of the cut, in the workpiece coordinates")
             .tooltip(&format!(
@@ -2232,4 +2215,45 @@ fn thread_mill_fields() -> Vec<Field> {
             .hint("From the top of the teeth to the shank")
             .tooltip("At least 0."),
     ]
+}
+
+/// The *Faces* choice of an operation's Selection: the faces of its 3D part, chosen in the 3D
+/// view, with the part file they count in, kept and never shown.
+fn faces_variant() -> Variant {
+    Variant::with(
+        "faces",
+        vec![
+            Field::new(
+                "Faces",
+                "",
+                Kind::IntList {
+                    first: 1,
+                    one: "face",
+                    many: "faces",
+                },
+            )
+            .hint("Chosen in the 3D view with Select geometry")
+            .tooltip(
+                "The faces of the 3D part this operation works on: the faces of a STEP \
+                 file's solid, numbered from 1 in the file's order, as the 3D view \
+                 names them (Face 1), or the flat faces of an STL or 3MF mesh, each \
+                 numbered by its first triangle in the file (from 1); curved surfaces \
+                 of a mesh are not offered. Select geometry chooses them in the 3D \
+                 view. The job file counts from 0 and records the file they were \
+                 chosen in: after the part's file changes, they are chosen again.",
+            ),
+            Field::new(
+                "",
+                "#file",
+                Kind::Kept {
+                    at: "/geometry/faces_sha256",
+                },
+            )
+            .hint("The part file the faces were chosen in; kept, not shown")
+            .tooltip(
+                "The SHA-256 of the part file the faces count in, recorded with them \
+                 (the job file's faces_sha256).",
+            ),
+        ],
+    )
 }
