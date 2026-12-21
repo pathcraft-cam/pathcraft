@@ -17,9 +17,10 @@
 //!   warning says so: material the pocket leaves is never silently cleared or left.
 //! - The part must not stand above the floor anywhere inside the regions (an undercut, a wall
 //!   leaning in): that is an error with the place, never a cut into it.
-//! - The depth is the floor's height. A `heights.bottom` the user gives is taken; when it differs
-//!   from the floor's, a `faces_differ` warning names both (D132), and the oracle judges the
-//!   result against the part as always.
+//! - The depth is the floor's height. A `heights.bottom` the user gives above the floor is taken,
+//!   with a `faces_differ` warning naming both (D132); the oracle judges the result against the
+//!   part as always. One below the floor would cut the floor itself, which is the part: that is
+//!   an `invalid_value` error at the bottom, naming both.
 
 use crate::Context;
 use crate::Diagnostic;
@@ -32,9 +33,6 @@ use crate::picked::FaceKind;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_mesh::Bvh;
-
-/// A user's value further than this (mm) from the faces' is a `faces_differ` warning.
-pub const FACES_DIFFER_TOL: f64 = 1e-3;
 
 /// What a pocket reads from its picked faces.
 #[derive(Debug, Clone)]
@@ -163,10 +161,27 @@ fn beyond(loops: &[(Polyline, Beyond)], hole: &Polyline) -> Beyond {
         .map_or(Beyond::Mixed, |(_, b)| *b)
 }
 
-/// The warning for a user's `heights.bottom` the floor contradicts (D132), if it does.
-pub(super) fn bottom_note(ctx: &Context, floor: f64) -> Option<Diagnostic> {
-    let given = ctx.heights.bottom?;
-    ((given - floor).abs() > FACES_DIFFER_TOL).then(|| Diagnostic {
+/// The warning for a user's `heights.bottom` the floor contradicts (D132), if it does. A bottom
+/// below the floor would cut the floor itself, which is the part: that is an error, never run.
+pub(super) fn bottom_note(ctx: &Context, floor: f64) -> Result<Option<Diagnostic>, StrategyError> {
+    let Some(given) = ctx.heights.bottom else {
+        return Ok(None);
+    };
+    if given < floor - picked::FLAT_TOL {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{}/heights/bottom", ctx.op_pointer),
+            format!(
+                "heights.bottom is {} mm, below the picked floor at {} mm (faces_differ): the \
+                 pocket would cut into the floor, which is the part; set it to {} mm or above, \
+                 or leave it out to take the floor's",
+                round(given),
+                round(floor),
+                round(floor)
+            ),
+        ));
+    }
+    Ok((given > floor + picked::FLAT_TOL).then(|| Diagnostic {
         severity: Severity::Warning,
         code: code::FACES_DIFFER,
         pointer: format!("{}/heights/bottom", ctx.op_pointer),
@@ -177,7 +192,7 @@ pub(super) fn bottom_note(ctx: &Context, floor: f64) -> Option<Diagnostic> {
             round(floor),
             round(given)
         ),
-    })
+    }))
 }
 
 fn round(v: f64) -> f64 {

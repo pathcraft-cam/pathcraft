@@ -130,10 +130,10 @@ fn a_pocket_on_its_floor_clears_the_floors_square_to_its_height() {
     assert_eq!(alone.toolpath, p.toolpath);
 }
 
-/// A bottom the user gives is taken; when the floor says otherwise, a warning names both
-/// (D132). One that agrees says nothing.
+/// A bottom the user gives above the floor is taken; a warning names both (D132). One that
+/// agrees says nothing.
 #[test]
-fn a_bottom_the_floor_contradicts_is_a_warning_and_is_taken() {
+fn a_bottom_above_the_floor_is_a_warning_and_is_taken() {
     let l = plate();
     let p = plan(&pocket(), &ctx(&l, &[20], Some(5.0))).unwrap();
     assert_eq!(lowest(&p), 5.0);
@@ -153,6 +153,27 @@ fn a_bottom_the_floor_contradicts_is_a_warning_and_is_taken() {
     let same = plan(&pocket(), &ctx(&l, &[20], Some(4.0))).unwrap();
     assert!(
         same.diagnostics
+            .iter()
+            .all(|d| d.code != code::FACES_DIFFER)
+    );
+}
+
+/// A bottom below the floor would cut into the floor, which is the part: an error at the bottom
+/// naming both heights, never a program. Within the floor's flatness it agrees.
+#[test]
+fn a_bottom_below_the_floor_is_refused() {
+    let l = plate();
+    let e = plan(&pocket(), &ctx(&l, &[20], Some(3.0))).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e:?}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/heights/bottom");
+    assert!(
+        e.message.contains("3 mm") && e.message.contains("4 mm"),
+        "{}",
+        e.message
+    );
+    let near = plan(&pocket(), &ctx(&l, &[20], Some(4.0 - 1e-5))).unwrap();
+    assert!(
+        near.diagnostics
             .iter()
             .all(|d| d.code != code::FACES_DIFFER)
     );

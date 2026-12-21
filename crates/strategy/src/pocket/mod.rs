@@ -336,7 +336,7 @@ impl Strategy for Pocket {
         let mut diagnostics = Vec::new();
         let regions = match from_faces {
             Some(f) => {
-                diagnostics.extend(faces::bottom_note(ctx, f.floor));
+                diagnostics.extend(faces::bottom_note(ctx, f.floor)?);
                 diagnostics.extend(f.diagnostics);
                 f.regions
             }
