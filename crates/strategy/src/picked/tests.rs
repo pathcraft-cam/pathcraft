@@ -86,7 +86,7 @@ pub(crate) fn lathe(n: usize, profile: &[(f64, f64)], welded: bool) -> Lathe {
 
 /// A square plate 40 x 40 x 10 with a 2 mm x 45° chamfer round its top and a 16 x 16 pocket 6
 /// deep. Segments: 0 bottom cap, 1 outer walls, 2 chamfer, 3 top, 4 pocket walls, 5 floor.
-const PLATE: &[(f64, f64)] = &[
+pub(crate) const PLATE: &[(f64, f64)] = &[
     (0.0, 0.0),
     (20.0, 0.0),
     (20.0, 8.0),
@@ -96,11 +96,11 @@ const PLATE: &[(f64, f64)] = &[
     (0.0, 4.0),
 ];
 
-fn plate() -> Lathe {
+pub(crate) fn plate() -> Lathe {
     lathe(4, PLATE, true)
 }
 
-fn segment(s: u32) -> Vec<u32> {
+pub(crate) fn segment(s: u32) -> Vec<u32> {
     if s == 0 || s == 5 {
         vec![s * 4]
     } else {

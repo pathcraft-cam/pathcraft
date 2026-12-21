@@ -396,7 +396,7 @@ fn zip_chains(a: &[(f64, u32)], b: &[(f64, u32)], vs: &[Vec3], n: Vec3, ts: &mut
 /// A closed solid of rectangular columns on z = 0 (M3.11): the grid `xs × ys` (increasing), the
 /// cell `(i, j)` a column up to `h(i, j)` (> 0). The walls between columns of different heights
 /// carry every vertex their neighbours put on their edges, so no edge has a T-junction.
-fn columns(xs: &[f64], ys: &[f64], h: impl Fn(usize, usize) -> f64) -> Mesh {
+pub(crate) fn columns(xs: &[f64], ys: &[f64], h: impl Fn(usize, usize) -> f64) -> Mesh {
     let (nx, ny) = (xs.len() - 1, ys.len() - 1);
     // The height of a cell, 0 outside the grid.
     let height = |i: isize, j: isize| {
@@ -1821,13 +1821,6 @@ pub(crate) fn chamfered_block(w: f64, d: f64, h: f64, width: f64, depth: f64) ->
     Mesh::new(vertices, triangles).unwrap()
 }
 
-/// The picked faces of a 3D part (M2j): a profile with tabs round the walls it picks.
-const ENTRIES_PICKED: &[Entry] = &[Entry {
-    // A 60 x 40 x 10 mm plate with a 20 x 20 pocket 4 mm deep in its middle.
-    name: "40-profile-walls",
-    part: Source::Stl(profile_walls_plate),
-}];
-
 /// The plate of `40-profile-walls`.
 pub(crate) fn profile_walls_plate() -> Mesh {
     let (xs, ys) = ([0.0, 20.0, 40.0, 60.0], [0.0, 10.0, 30.0, 40.0]);
@@ -1851,8 +1844,32 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_LASER_PROJECTED)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
-        .chain(ENTRIES_PICKED)
+        .chain(ENTRIES_FACES)
 }
+
+/// Operations on picked faces of a 3D part (M2j): the part is the finished shape, which the
+/// oracle judges against.
+const ENTRIES_FACES: &[Entry] = &[
+    Entry {
+        // A 60 x 40 x 10 mm plate with a 20 x 20 pocket 4 mm deep in its middle, cut out round
+        // its picked outer walls.
+        name: "40-profile-walls",
+        part: Source::Stl(profile_walls_plate),
+    },
+    Entry {
+        // A 60 x 40 x 12 mm plate with a 30 x 20 mm pocket 6 mm deep, its floor at z 6.
+        name: "41-pocket-on-faces",
+        part: Source::Stl(|| {
+            columns(
+                &[0.0, 15.0, 45.0, 60.0],
+                &[0.0, 10.0, 30.0, 40.0],
+                |i, j| {
+                    if i == 1 && j == 1 { 6.0 } else { 12.0 }
+                },
+            )
+        }),
+    },
+];
 
 /// The engraved-text corpus (M5.4, D78): a line of text in the corpus font (generated in code,
 /// `crate::test_font`, written under the build directory before a run) engraved into a plate
