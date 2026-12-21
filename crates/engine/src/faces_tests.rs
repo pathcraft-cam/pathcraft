@@ -1216,7 +1216,7 @@ fn a_rim_chamfer_leaves_only_the_pockets_corners() {
     let in_corner = |x: f64, y: f64| {
         corners
             .iter()
-            .any(|&(cx, cy)| ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() < 4.0)
+            .any(|&(cx, cy)| (x - cx) * (x - cx) + (y - cy) * (y - cy) < 16.0)
     };
     let unreachable: Vec<&Value> = g["diagnostics"]
         .as_array()
