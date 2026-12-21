@@ -569,6 +569,15 @@ pub fn require_z(seg: &PoseSegment) -> Result<(), Unsupported> {
 }
 
 impl Heightmap {
+    /// The bytes its cells hold: a height (`f32`) and a blame tag (`u32`) per cell, 8 in all,
+    /// as [`crate::MAX_SNAPSHOT_CELLS`] counts a snapshot's cells.
+    pub fn memory_bytes(&self) -> usize {
+        self.h
+            .len()
+            .saturating_mul(std::mem::size_of::<f32>())
+            .saturating_add(self.blame.len().saturating_mul(std::mem::size_of::<u32>()))
+    }
+
     /// The stock on the cells of `grid` alone: a tile of a finer lattice (the 0.01 mm tiles
     /// over an engraving region, oracle.md §3). Cells whose centre lies in the stock box start
     /// at its top, the others hold no stock.

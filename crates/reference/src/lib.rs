@@ -18,7 +18,8 @@
 //! A face selection of a 3D part is read as the oracle's target triangles
 //! ([`faces::target_triangles`]): what a face-limited waterline is to finish (M2h.13), and the
 //! faces a profile, pocket or chamfer picks (D135). A profile's picked walls are read as closed
-//! loops ([`walls::wall_loops`]) for its tabs (D134).
+//! loops ([`walls::wall_loops`]) for its tabs (D134), and a profile on a 3D part's whole
+//! (`select: all`) follows the part's silhouette ([`silhouette::silhouette`], M2j.18).
 //!
 //! A `thread` operation is read as data ([`thread::setup_threads`]): each thread's axis, profile,
 //! Z range and phase, which the engine hands the oracle (docs/oracle.md §2c item 4).
@@ -40,6 +41,7 @@ pub mod derive;
 pub mod faces;
 mod join;
 pub mod select;
+pub mod silhouette;
 mod sloped;
 pub mod tabs;
 pub mod terrain;

@@ -457,6 +457,14 @@ impl TriDexel {
             .sum()
     }
 
+    /// The bytes its rays hold: 8 per entry of [`TriDexel::intervals`] (an interval's two
+    /// `f32` ends), as [`crate::MAX_SNAPSHOT_CELLS`] counts a snapshot's entries.
+    pub fn memory_bytes(&self) -> usize {
+        usize::try_from(self.intervals())
+            .unwrap_or(usize::MAX)
+            .saturating_mul(8)
+    }
+
     /// The top of the material on the Z ray of cell `(i, j)`, if any.
     pub fn z_top(&self, i: usize, j: usize) -> Option<f32> {
         let k = j.checked_mul(self.grid.nx)?.checked_add(i)?;
