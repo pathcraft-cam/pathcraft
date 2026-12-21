@@ -920,6 +920,8 @@ mod context_menu_tests;
 #[cfg(test)]
 mod crossings_tests;
 #[cfg(test)]
+mod edge_selection_tests;
+#[cfg(test)]
 mod editor_tests;
 #[cfg(test)]
 mod empty_state_tests;

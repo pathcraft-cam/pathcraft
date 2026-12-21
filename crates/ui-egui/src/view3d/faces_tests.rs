@@ -155,6 +155,8 @@ fn a_face_behind_another_part_is_not_picked() {
         faces: Vec::new(),
         planar_faces: Vec::new(),
         faces_sha256: String::new(),
+        edges: Vec::new(),
+        floors: Vec::new(),
     });
     let mut v = view_of(s);
     v.set_choosing(Some(choosing(true)));

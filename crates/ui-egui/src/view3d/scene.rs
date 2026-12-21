@@ -89,6 +89,23 @@ pub struct Solid {
     pub planar_faces: Vec<Vec<u32>>,
     /// The SHA-256 of the part file the faces count in (`faces_sha256`); empty without faces.
     pub faces_sha256: String,
+    /// The B-rep edges of a STEP part (`edges`, M2j.13), in the import's order (the indices of
+    /// `geometry.select.edges`, D137); they count in the file `faces_sha256` names. Empty for a
+    /// mesh part and when the scene does not say.
+    pub edges: Vec<Edge>,
+    /// For each face of `faces`, whether `view.scene` reads it as a floor across the setup's
+    /// tool axis (`face_kinds`, M2j.8): the face above an edge a chamfer bevels. Empty when the
+    /// scene gives no kinds.
+    pub floors: Vec<bool>,
+}
+
+/// One B-rep edge of a STEP part (`edges`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edge {
+    /// The part's vertices along it, in order (a closed edge ends where it starts).
+    pub vertices: Vec<u32>,
+    /// The faces whose bounds use it, ascending.
+    pub faces: Vec<usize>,
 }
 
 /// A 2D drawing's curves as chords.
@@ -435,6 +452,8 @@ fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid,
             ));
         }
     };
+    let edges = edges(v, path, vertices.len(), faces.len())?;
+    let floors = floors(v, path, faces.len().max(planar_faces.len()))?;
     Ok(Solid {
         id,
         vertices,
@@ -442,7 +461,92 @@ fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid,
         faces,
         planar_faces,
         faces_sha256,
+        edges,
+        floors,
     })
+}
+
+/// Most points one part's edges may hold in all (AGENTS.md rule 3: input sizes are capped).
+pub const MAX_EDGE_POINTS: usize = 4_000_000;
+
+/// A STEP solid's `edges` (absent: empty): each its vertices (at least two, below `vertices`)
+/// and its faces (below `faces`); only beside `face_triangles`.
+fn edges(p: &Value, path: &str, vertices: usize, faces: usize) -> Result<Vec<Edge>, String> {
+    let Some(list) = p.get("edges") else {
+        return Ok(Vec::new());
+    };
+    let at = format!("{path}/edges");
+    if faces == 0 {
+        return Err(format!("{at}: edges, but no face_triangles they bound"));
+    }
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    let mut points = 0usize;
+    let mut out = Vec::with_capacity(list.len().min(MAX_FACES));
+    for (k, e) in list.iter().enumerate() {
+        let ea = format!("{at}/{k}");
+        let index_list = |key: &str, below: usize, what: &str| -> Result<Vec<u64>, String> {
+            let l = e
+                .get(key)
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("{ea}/{key} is not a list"))?;
+            l.iter()
+                .enumerate()
+                .map(|(i, x)| {
+                    x.as_u64()
+                        .filter(|&x| usize::try_from(x).is_ok_and(|x| x < below))
+                        .ok_or_else(|| format!("{ea}/{key}/{i} is no {what} of the {below}"))
+                })
+                .collect()
+        };
+        let vs = index_list("vertices", vertices, "vertex")?;
+        if vs.len() < 2 {
+            return Err(format!("{ea}/vertices: fewer than two points"));
+        }
+        points = points.saturating_add(vs.len());
+        if points > MAX_EDGE_POINTS {
+            return Err(format!("{at}: more than {MAX_EDGE_POINTS} points"));
+        }
+        let fs = index_list("faces", faces, "face")?;
+        out.push(Edge {
+            vertices: vs
+                .into_iter()
+                .filter_map(|v| u32::try_from(v).ok())
+                .collect(),
+            faces: fs
+                .into_iter()
+                .filter_map(|f| usize::try_from(f).ok())
+                .collect(),
+        });
+    }
+    Ok(out)
+}
+
+/// Which faces `face_kinds` reads as floors (absent: empty); one kind per face.
+fn floors(p: &Value, path: &str, faces: usize) -> Result<Vec<bool>, String> {
+    let Some(list) = p.get("face_kinds") else {
+        return Ok(Vec::new());
+    };
+    let at = format!("{path}/face_kinds");
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    if list.len() != faces {
+        return Err(format!(
+            "{at}: {} kinds, but the part has {faces} faces",
+            list.len()
+        ));
+    }
+    list.iter()
+        .enumerate()
+        .map(|(i, f)| {
+            f.get("kind")
+                .and_then(Value::as_str)
+                .map(|k| k == "floor")
+                .ok_or_else(|| format!("{at}/{i}/kind is not a kind"))
+        })
+        .collect()
 }
 
 /// A solid's `face_triangles` (absent: empty, a part without faces); they must add up to its

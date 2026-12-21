@@ -64,6 +64,18 @@
 //! from another file are not started with, and the banner says the choice replaces them. No
 //! cut region is shaded: no operation cuts by its faces yet.
 //!
+//! **Edges (M2j.17).** A chamfer on a STEP part (its kinds are contours or edges,
+//! `usable_by`; the mode keeps the one its part has) chooses the part's B-rep edges as
+//! `view.scene` gives them: every edge is drawn thin, the chosen ones in the accent, and the
+//! hovered edge's whole chain in the warning colour. A click on an edge picks its chain round
+//! the flat face above it (`PickScene::edge_chain`: the edges of that floor face joined end to
+//! end, the outline a chamfer bevels), or removes the chain when all of it is chosen; an edge
+//! with no flat face above it picks nothing and the banner says why (a chosen one, from a job
+//! file, is removed alone). An edge is picked where it is in front, within the pick radius on
+//! screen, and not behind the part's faces. *Done* writes the Selection *Edges* by index with
+//! the part file they count in (`geometry.faces_sha256`). The chamfer's width stays the
+//! editor's required field.
+//!
 //! Rule 7: picking casts along the view direction in the workpiece frame
 //! (`view3d::pick`); nothing here assumes a tool axis.
 
@@ -95,7 +107,19 @@ const SELECT_CURVES: &str = "/geometry/select/curves";
 /// count in (`geometry.faces_sha256`, the form's `Kind::Kept`).
 const SELECT_FACES: &str = "/geometry/select/faces";
 pub(crate) const FACES_FILE: &str = "/geometry/select/faces#file";
+/// The edge list (shown from 1) and the part file the edges count in (M2j.17).
+const SELECT_EDGES: &str = "/geometry/select/edges";
+pub(crate) const EDGES_FILE: &str = "/geometry/select/edges#file";
 const PART: &str = "/geometry/part";
+
+/// What the mode chooses on its part: a drawing's contours, a solid's faces (an operation that
+/// reads faces, M2h.11) or a STEP solid's edges (a chamfer on a 3D part, M2j.17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    Contours,
+    Faces,
+    Edges,
+}
 
 /// An operation's contours being chosen in the 3D view.
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +150,11 @@ pub struct GeometryMode {
     pub usable: PickKinds,
     /// The kinds whose chips are on (M2c.12): all of `usable` when the mode starts.
     pub kinds: PickKinds,
+    /// Edges are chosen (M2j.17): `faces` then holds the file they count in.
+    pub edges: bool,
+    /// Why the last click picked nothing (an edge with no flat face above it): the banner's
+    /// note, until the next click.
+    pub pick_note: Option<String>,
     /// Where the banner was drawn last frame.
     pub banner: Option<egui::Rect>,
     /// The params of the last `op.region` run for the cut region (M2d.2); a different
@@ -193,17 +222,53 @@ impl GeometryMode {
 
     /// What is chosen, one and many: a contour of a drawing, or a face of a solid.
     pub fn nouns(&self) -> (&'static str, &'static str) {
-        match self.faces {
-            Some(_) => ("face", "faces"),
-            None => ("contour", "contours"),
+        match (self.edges, &self.faces) {
+            (true, _) => ("edge", "edges"),
+            (false, Some(_)) => ("face", "faces"),
+            (false, None) => ("contour", "contours"),
+        }
+    }
+
+    /// Adds the edges a click on edge `index` picks (its chain round the outline,
+    /// `PickScene::edge_chain`), or removes them when all of them are chosen; an edge with no
+    /// chain is removed alone when chosen, else says why in the banner. Other modes toggle the
+    /// one index ([`Self::toggle`]).
+    pub fn toggle_pick(&mut self, scene: &crate::view3d::pick::PickScene, index: usize) {
+        self.pick_note = None;
+        if !self.edges {
+            self.toggle(index);
+            return;
+        }
+        match scene.edge_chain(&self.part, index) {
+            Ok(chain) => {
+                let all = chain.iter().all(|e| self.chosen.binary_search(e).is_ok());
+                for e in chain.into_iter().filter(|&e| e < self.count) {
+                    match (self.chosen.binary_search(&e), all) {
+                        (Ok(i), true) => {
+                            self.chosen.remove(i);
+                        }
+                        (Err(i), false) => self.chosen.insert(i, e),
+                        _ => {}
+                    }
+                }
+            }
+            // A chosen edge without a chain (from a job file) is removed alone; another says why
+            // it picks nothing.
+            Err(why) => match self.chosen.binary_search(&index) {
+                Ok(i) => {
+                    self.chosen.remove(i);
+                }
+                Err(_) => self.pick_note = Some(why),
+            },
         }
     }
 
     /// The banner's tooltip: the pointer's and the keyboard's ways to choose.
     pub fn keys(&self) -> &'static str {
-        match self.faces {
-            Some(_) => KEYS_FACES,
-            None => KEYS,
+        match (self.edges, &self.faces) {
+            (true, _) => KEYS_EDGES,
+            (false, Some(_)) => KEYS_FACES,
+            (false, None) => KEYS,
         }
     }
 
@@ -249,6 +314,15 @@ pub const KEYS_FACES: &str = "Click a face of the part to add it, a chosen one t
                               adds or removes it, Escape cancels. Done puts the choice into \
                               the editor; its Apply sends it.";
 
+/// [`KEYS`] while a chamfer's edges are chosen (M2j.17).
+pub const KEYS_EDGES: &str = "Click an edge of the part to add its whole chain round the flat \
+                              face above it, a chosen one to remove the chain; clicks \
+                              elsewhere do nothing. An edge is picked where it is in front: \
+                              orbit to reach the others. Keyboard: Up and Down move to the \
+                              previous or next edge (drawn with a halo), Space or Enter adds or \
+                              removes its chain, Escape cancels. Done puts the choice into the \
+                              editor; its Apply sends it.";
+
 /// The contour indices (from 0) of the list `text` shows from 1; `None` when it does not read.
 fn shown_curves(text: &str) -> Option<Vec<usize>> {
     text.split([',', ' '])
@@ -265,9 +339,10 @@ impl Shell {
 
     /// The drawing an operation's contours come from, by the part chosen in its form (`part`,
     /// empty for the job's only part), and how many contours the 3D view shows of it; why
-    /// there is none. With `faces` (an operation that reads faces, M2h.11): the solid whose
-    /// faces are chosen and how many the view shows of it.
-    fn mode_part(&self, part: &str, faces: bool) -> Result<(String, usize), String> {
+    /// there is none. For an operation that reads faces (M2h.11, `usable` has faces): the solid
+    /// whose faces are chosen and how many the view shows of it. For a chamfer on a solid
+    /// (`usable` has edges, M2j.17): its B-rep edges. Also says which of them the mode chooses.
+    fn mode_part(&self, part: &str, usable: PickKinds) -> Result<(String, usize, By), String> {
         let part = match part {
             "" => {
                 let parts = self
@@ -283,8 +358,18 @@ impl Shell {
             }
             p => p.to_owned(),
         };
-        if faces {
-            let scene = self.view.pick_scene();
+        let scene = self.view.pick_scene();
+        if usable.contains(PickKind::Edge) && scene.is_some_and(|s| s.has_solid(&part)) {
+            let count = scene.map_or(0, |s| s.edge_count(&part));
+            return match count {
+                0 => Err(format!(
+                    "{part} has no edges to choose: it is a mesh (STL or 3MF), which states \
+                     none; a STEP file of the part has its edges"
+                )),
+                n => Ok((part, n, By::Edges)),
+            };
+        }
+        if usable.contains(PickKind::Face) {
             let count = scene.map_or(0, |s| s.face_count(&part));
             return match (count, scene) {
                 (0, Some(s)) if s.has_solid(&part) => Err(format!(
@@ -296,12 +381,10 @@ impl Shell {
                     "{part} is a 2D drawing: faces are chosen on a 3D part (a STEP file)"
                 )),
                 (0, _) => Err(format!("The 3D view shows no faces of {part}")),
-                (n, _) => Ok((part, n)),
+                (n, _) => Ok((part, n, By::Faces)),
             };
         }
-        let count = self
-            .view
-            .pick_scene()
+        let count = scene
             .and_then(|s| s.drawing(&part))
             .map_or(0, |d| d.curves.len());
         if count == 0 {
@@ -310,7 +393,7 @@ impl Shell {
                  drill, thread milling, …) read a 2D drawing (DXF or SVG)"
             ));
         }
-        Ok((part, count))
+        Ok((part, count, By::Contours))
     }
 
     /// The form `key` over `source`'s values as they stand (the editor's form while it is over
@@ -331,8 +414,8 @@ impl Shell {
                 "Choosing in the 3D view now: Done or Cancel over the view ends it".to_owned(),
             );
         }
-        let faces = reads_faces(source);
-        self.mode_part(&self.form_part(key, source), faces).err()
+        let usable = crate::view3d::filter::usable_by(&crate::editors::op_kind(source));
+        self.mode_part(&self.form_part(key, source), usable).err()
     }
 
     /// *Select geometry* in the editor of form `key`: starts the mode on its operation's
@@ -344,25 +427,42 @@ impl Shell {
         let source = form.source.clone();
         let part = form.values.get(PART).map(|s| s.trim().to_owned());
         let usable = crate::view3d::filter::usable_by(&crate::editors::op_kind(&source));
-        let by_face = usable.contains(PickKind::Face);
-        let Ok((part, count)) = self.mode_part(part.as_deref().unwrap_or_default(), by_face) else {
+        let Ok((part, count, by)) = self.mode_part(part.as_deref().unwrap_or_default(), usable)
+        else {
             return;
         };
-        // The file the faces count in, as the scene shows the part now.
-        let faces = if by_face {
-            match self.view.pick_scene().and_then(|s| s.faces_sha256(&part)) {
+        // What the mode picks on this part: a chamfer's edges on a solid, its contours on a
+        // drawing (M2j.17), one kind either way.
+        let usable = match by {
+            By::Edges => PickKinds::of(&[PickKind::Edge]),
+            _ => PickKinds::of(
+                &usable
+                    .iter()
+                    .filter(|&k| k != PickKind::Edge)
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        // The file the faces or edges count in, as the scene shows the part now.
+        let faces = match by {
+            By::Faces => match self.view.pick_scene().and_then(|s| s.faces_sha256(&part)) {
                 Some(sha) => Some(sha.to_owned()),
                 None => return,
-            }
-        } else {
-            None
+            },
+            By::Edges => match self.view.pick_scene().and_then(|s| s.edges_sha256(&part)) {
+                Some(sha) => Some(sha.to_owned()),
+                None => return,
+            },
+            By::Contours => None,
         };
-        let (start, replaces) = match (&faces, self.view.pick_scene()) {
-            (Some(sha), Some(scene)) => {
-                start_of_faces(form, sha, |entry| scene.face_named(&part, entry))
+        let (start, replaces) = match (by, &faces, self.view.pick_scene()) {
+            (By::Faces, Some(sha), Some(scene)) => {
+                start_of_faces(form, sha, Picks::FACES, |e| scene.face_named(&part, e))
             }
-            (Some(_), None) => return,
-            (None, _) => start_of(form, count),
+            (By::Edges, Some(sha), Some(_)) => {
+                start_of_faces(form, sha, Picks::EDGES, |e| (e < count).then_some(e))
+            }
+            (By::Contours, _, _) => start_of(form, count),
+            _ => return,
         };
         // A whole part's faces are not all chosen to start with: the faces are added.
         let from_all = faces.is_none()
@@ -391,6 +491,8 @@ impl Shell {
             from_all,
             usable,
             kinds: usable,
+            edges: by == By::Edges,
+            pick_note: None,
             banner: None,
             asked: None,
             region_note: None,
@@ -413,7 +515,19 @@ impl Shell {
         let Some(form) = self.ws.forms.get_mut(&m.form) else {
             return;
         };
-        if let Some(sha) = &m.faces {
+        if m.edges {
+            // The edges with the file they count in (M2j.17): an edge's index is its entry.
+            let Some(sha) = &m.faces else {
+                return;
+            };
+            form.values
+                .insert(SELECT_CHOICE.to_owned(), "edges".to_owned());
+            form.values.insert(
+                SELECT_EDGES.to_owned(),
+                crate::labels::contour_list(&m.chosen),
+            );
+            form.values.insert(EDGES_FILE.to_owned(), sha.clone());
+        } else if let Some(sha) = &m.faces {
             // The faces with the file they count in, which goes wherever they go; a mesh
             // part's face is recorded by its first triangle (M2h.11).
             let Some(scene) = self.view.pick_scene() else {
@@ -477,16 +591,19 @@ impl Shell {
         let same = self.ws.forms.get(&m.form).is_some_and(|f| {
             f.source == m.source
                 && self
-                    .mode_part(
-                        f.values.get(PART).map_or("", |s| s.trim()),
-                        m.faces.is_some(),
-                    )
-                    .is_ok_and(|(p, n)| p == m.part && n == m.count)
+                    .mode_part(f.values.get(PART).map_or("", |s| s.trim()), m.usable)
+                    .is_ok_and(|(p, n, _)| p == m.part && n == m.count)
                 && m.faces.as_deref()
                     == self
                         .view
                         .pick_scene()
-                        .and_then(|s| s.faces_sha256(&m.part))
+                        .and_then(|s| {
+                            if m.edges {
+                                s.edges_sha256(&m.part)
+                            } else {
+                                s.faces_sha256(&m.part)
+                            }
+                        })
                         .filter(|_| m.faces.is_some())
         });
         if editing && same {
@@ -574,13 +691,14 @@ impl Shell {
             match picked {
                 Some(Picked::Contour { curve, .. }) => Some(*curve),
                 Some(Picked::Face { face, .. }) => Some(*face),
+                Some(Picked::Edge { edge, .. }) => Some(*edge),
                 _ => None,
             },
         ) else {
             return;
         };
-        if scene.is_some_and(|s| m.choosing().pickable(s, p)) {
-            m.toggle(index);
+        if let Some(s) = scene.filter(|s| m.choosing().pickable(s, p)) {
+            m.toggle_pick(s, index);
             m.current = Some(index);
         }
     }
@@ -617,8 +735,11 @@ impl Shell {
             m.step(true, allowed);
         }
         // A current contour whose chip was switched off is greyed: Space leaves it alone.
-        if toggle && let Some(c) = m.current.filter(|&c| allowed(c)) {
-            m.toggle(c);
+        if toggle
+            && let Some(c) = m.current.filter(|&c| allowed(c))
+            && let Some(s) = scene
+        {
+            m.toggle_pick(s, c);
         }
         if up || down || toggle {
             self.repaint = true;
@@ -634,7 +755,7 @@ impl Shell {
         };
         let (headline, status, empty) = (m.headline(), m.status(), m.chosen.is_empty());
         let (keys, (one, many)) = (m.keys(), m.nouns());
-        let note = m.region_note.clone();
+        let note = m.pick_note.clone().or_else(|| m.region_note.clone());
         let (chips, kinds, hint) = (m.chips(), m.kinds, m.click_hint());
         // Along the top, right of the view cube (it stays in view), centred in the room left
         // there, or under the cube where that room is narrow (M2g.11).
@@ -760,12 +881,6 @@ fn region_warning(v: &Value) -> Option<String> {
     })
 }
 
-/// Whether the operation `op` (an editor's source) chooses faces of a solid: its kind reads
-/// faces (`crate::view3d::filter::usable_by`).
-fn reads_faces(op: &Value) -> bool {
-    crate::view3d::filter::usable_by(&crate::editors::op_kind(op)).contains(PickKind::Face)
-}
-
 /// What the mode starts with for a form over a solid whose file is `sha256` and whose faces
 /// the selection's entries name through `named` (an index, or a mesh face's triangle): its
 /// faces when they were chosen in that file; none for *All of the part* (faces are added
@@ -774,19 +889,23 @@ fn reads_faces(op: &Value) -> bool {
 fn start_of_faces(
     form: &Form,
     sha256: &str,
+    picks: Picks,
     named: impl Fn(usize) -> Option<usize>,
 ) -> (Vec<usize>, Option<String>) {
     let text = |k: &str| form.values.get(k).map_or("", |s| s.trim());
-    if text(SELECT_CHOICE) != "faces" {
+    if text(SELECT_CHOICE) != picks.choice {
         return (Vec::new(), None);
     }
-    if text(FACES_FILE) != sha256 {
+    if text(picks.file) != sha256 {
         return (
             Vec::new(),
-            Some("the faces chosen in another file of the part".to_owned()),
+            Some(format!(
+                "the {} chosen in another file of the part",
+                picks.choice
+            )),
         );
     }
-    let mut c: Vec<usize> = shown_curves(text(SELECT_FACES))
+    let mut c: Vec<usize> = shown_curves(text(picks.list))
         .unwrap_or_default()
         .into_iter()
         .filter_map(named)
@@ -794,6 +913,27 @@ fn start_of_faces(
     c.sort_unstable();
     c.dedup();
     (c, None)
+}
+
+/// The form keys of a selection of a solid's faces or edges: its choice, list and file.
+#[derive(Debug, Clone, Copy)]
+struct Picks {
+    choice: &'static str,
+    list: &'static str,
+    file: &'static str,
+}
+
+impl Picks {
+    const FACES: Picks = Picks {
+        choice: "faces",
+        list: SELECT_FACES,
+        file: FACES_FILE,
+    };
+    const EDGES: Picks = Picks {
+        choice: "edges",
+        list: SELECT_EDGES,
+        file: EDGES_FILE,
+    };
 }
 
 /// What the mode starts with for a form over a drawing of `count` contours: its contours,

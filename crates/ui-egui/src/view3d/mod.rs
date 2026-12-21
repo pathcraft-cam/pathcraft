@@ -197,7 +197,9 @@ impl ViewSelection {
             }
             // A face is picked only while an operation's faces are chosen (M2h.11), whose
             // clicks do not come here; it would select its part.
-            Some(Picked::Part { id }) | Some(Picked::Face { part: id, .. }) => {
+            Some(Picked::Part { id })
+            | Some(Picked::Face { part: id, .. })
+            | Some(Picked::Edge { part: id, .. }) => {
                 if !toggle {
                     *self = ViewSelection::default();
                 }
@@ -296,6 +298,19 @@ impl Choosing {
         tol: f64,
         drawn: Drawn<'_>,
     ) -> Option<Picked> {
+        if self.edges() {
+            let on = self.allows(PickKind::Edge);
+            return scene.pick_edge(
+                camera,
+                aspect,
+                ndc,
+                tol,
+                &self.part,
+                drawn.solids,
+                drawn.hidden_parts,
+                |_| on,
+            );
+        }
         if self.faces() {
             let on = self.allows(PickKind::Face);
             return scene.pick_face(
@@ -337,10 +352,22 @@ impl Choosing {
         self.usable.contains(PickKind::Face)
     }
 
-    /// What index `index` of the part is as a pick: a face of the solid, or a contour of the
-    /// drawing.
+    /// Whether the B-rep edges of a STEP solid are chosen (a chamfer on a 3D part, M2j.17)
+    /// instead of contours or faces. The shell leaves `Edge` in `usable` only for a solid with
+    /// edges.
+    pub fn edges(&self) -> bool {
+        self.usable.contains(PickKind::Edge)
+    }
+
+    /// What index `index` of the part is as a pick: an edge or a face of the solid, or a
+    /// contour of the drawing.
     pub fn picked(&self, index: usize) -> Picked {
-        if self.faces() {
+        if self.edges() {
+            Picked::Edge {
+                part: self.part.clone(),
+                edge: index,
+            }
+        } else if self.faces() {
             Picked::Face {
                 part: self.part.clone(),
                 face: index,
@@ -356,13 +383,16 @@ impl Choosing {
     /// Whether the mode can use `p` (see [`Choosing::pick`]).
     pub fn pickable(&self, scene: &PickScene, p: &Picked) -> bool {
         match p {
-            Picked::Contour { part, curve } if !self.faces() => {
+            Picked::Edge { part, edge } if self.edges() => {
+                *part == self.part && *edge < scene.edge_count(part) && self.allows(PickKind::Edge)
+            }
+            Picked::Contour { part, curve } if !self.faces() && !self.edges() => {
                 *part == self.part
                     && scene.drawing(part).is_some_and(|d| {
                         *curve < d.curves.len() && self.allows(self.kind_of(d, *curve))
                     })
             }
-            Picked::Face { part, face } if self.faces() => {
+            Picked::Face { part, face } if self.faces() && !self.edges() => {
                 *part == self.part && *face < scene.face_count(part) && self.allows(PickKind::Face)
             }
             _ => false,
@@ -1634,6 +1664,10 @@ impl View3d {
         scene: &PickScene,
         c: &Choosing,
     ) {
+        if c.edges() {
+            self.paint_choosing_edges(ui, painter, rect, scene, c);
+            return;
+        }
         if c.faces() {
             self.paint_choosing_faces(ui, painter, rect, scene, c);
             return;
@@ -1693,6 +1727,77 @@ impl View3d {
                 "click to remove"
             } else {
                 "click to add"
+            };
+            let text = format!("{} · {what}", h.describe());
+            let font = egui::FontId::proportional(crate::theme::size::SMALL + 1.0);
+            let galley = painter.layout_no_wrap(text, font, crate::theme::color::HEADING);
+            let pos = at + egui::vec2(14.0, 10.0);
+            let frame = egui::Rect::from_min_size(pos, galley.size()).expand(4.0);
+            painter.rect_filled(frame, 3.0, crate::theme::color::RIBBON);
+            painter.galley(pos, galley, crate::theme::color::HEADING);
+        }
+    }
+
+    /// The edges being chosen (M2j.17): every B-rep edge of the solid thin, the chosen ones in
+    /// the accent (greyed while the edges' chip is off), the keyboard's current one with a blue
+    /// halo, and the hovered edge's whole chain, which a click takes, in the warning colour, with
+    /// a label at the pointer that says what the click does (or why it picks nothing).
+    fn paint_choosing_edges(
+        &self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        scene: &PickScene,
+        c: &Choosing,
+    ) {
+        let n = scene.edge_count(&c.part);
+        let draw = |edge: usize, stroke: egui::Stroke| {
+            for [a, b] in scene.edge_lines(&c.part, edge) {
+                if let (Some(a), Some(b)) = (self.to_canvas(rect, a), self.to_canvas(rect, b)) {
+                    painter.line_segment([a, b], stroke);
+                }
+            }
+        };
+        if let Some(k) = c.current.filter(|&k| k < n) {
+            draw(
+                k,
+                egui::Stroke::new(9.0, crate::theme::color::INFO.gamma_multiply(0.7)),
+            );
+        }
+        let hovered = match &self.hover {
+            Some(h @ Picked::Edge { edge, .. }) if *edge < n => Some((h, *edge)),
+            _ => None,
+        };
+        let chain = hovered.map(|(_, e)| scene.edge_chain(&c.part, e));
+        if let Some((_, e)) = hovered {
+            let warn = egui::Stroke::new(5.0, crate::theme::color::WARNING);
+            match &chain {
+                Some(Ok(list)) => list.iter().for_each(|&k| draw(k, warn)),
+                _ => draw(e, warn),
+            }
+        }
+        let live = c.allows(PickKind::Edge);
+        let accent = crate::theme::color::ACCENT_HIGHLIGHT;
+        let chosen = if live {
+            egui::Stroke::new(3.0, accent)
+        } else {
+            egui::Stroke::new(2.0, accent.gamma_multiply(GREYED))
+        };
+        let thin = egui::Stroke::new(1.0, crate::theme::color::LABEL.gamma_multiply(0.8));
+        for edge in 0..n {
+            let on = c.chosen.binary_search(&edge).is_ok();
+            draw(edge, if on { chosen } else { thin });
+        }
+        let (Some((h, _)), Some(chain)) = (hovered, chain) else {
+            return;
+        };
+        if let Some(at) = ui.input(|i| i.pointer.hover_pos()) {
+            let what = match &chain {
+                Ok(list) if list.iter().all(|k| c.chosen.binary_search(k).is_ok()) => {
+                    format!("click to remove its chain of {}", list.len())
+                }
+                Ok(list) => format!("click to add its chain of {}", list.len()),
+                Err(_) => "no flat face above it: not a chamfer's edge".to_owned(),
             };
             let text = format!("{} · {what}", h.describe());
             let font = egui::FontId::proportional(crate::theme::size::SMALL + 1.0);
@@ -2071,6 +2176,8 @@ mod cube_tests;
 #[cfg(test)]
 mod filter_tests;
 
+#[cfg(test)]
+mod edges_tests;
 #[cfg(test)]
 mod faces_tests;
 
