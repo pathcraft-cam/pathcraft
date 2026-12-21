@@ -827,3 +827,60 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
             .is_empty()
     );
 }
+
+/// M2j.12's star plate (`pathcraft_import::step::star_plate_file`, the measured tealight star):
+/// `view.scene` reads its faces against +Z as a pocket, a profile and chamfers pick them: the
+/// top and the pocket's floor are floors, the walls and the corners' and pocket's cylinders
+/// walls, the chamfer's planar strips 45° slopes, the bottom turned away. The corners' and the
+/// pocket's 45° cones are `curved`: a slope is planar (`pathcraft_strategy::picked`), and a cone's
+/// band is M2j.6's to read.
+#[cfg(feature = "step")]
+#[test]
+fn view_scene_reads_the_star_plates_faces() {
+    use pathcraft_import::step::StarPlate;
+    let star = StarPlate {
+        tips: 5,
+        tip_r: 65.0,
+        inner_r: 36.0,
+        fillet: 5.0,
+        height: 18.0,
+        chamfer: 4.0,
+        pocket_r: 30.0,
+        pocket_depth: 15.0,
+        pocket_chamfer: 1.0,
+    };
+    let step = pathcraft_import::step::star_plate_file(&star).into_bytes();
+    let job = waterline_job("star.step", "step", &step, json!({}));
+    let mut ctx = ctx_with(&[("star.step", step)]);
+    let part = Registry::new()
+        .invoke(&mut ctx, "view.scene", json!({ "job": job }))
+        .unwrap()["value"]["parts"][0]
+        .clone();
+    let kinds = part["face_kinds"].as_array().unwrap();
+    assert_eq!(kinds.len(), 35, "{part}");
+    let of = |k: &str| kinds.iter().filter(|f| f["kind"] == k).count();
+    assert_eq!(
+        (
+            of("floor"),
+            of("wall"),
+            of("slope"),
+            of("curved"),
+            of("turned_away")
+        ),
+        (2, 16, 10, 6, 1),
+        "{:?}",
+        kinds.iter().map(|f| &f["kind"]).collect::<Vec<_>>()
+    );
+    for f in kinds.iter().filter(|f| f["kind"] == "slope") {
+        assert!(
+            (f["angle_deg"].as_f64().unwrap() - 45.0).abs() < 1e-6,
+            "{f}"
+        );
+    }
+    let mut floors: Vec<f64> = kinds.iter().filter_map(|f| f["height"].as_f64()).collect();
+    floors.sort_by(f64::total_cmp);
+    let bottom = part["bbox"]["min"][2].as_f64().unwrap();
+    assert_eq!(floors.len(), 2, "{floors:?}");
+    assert!((floors[0] - bottom - 3.0).abs() < 1e-9, "{floors:?}");
+    assert!((floors[1] - bottom - 18.0).abs() < 1e-9, "{floors:?}");
+}
