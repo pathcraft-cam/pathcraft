@@ -198,6 +198,42 @@ pub fn cutter_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> 
     Some(best)
 }
 
+/// How a necked cutter's sweep meets the column over the cell centre `(qx, qy)` with its top at
+/// `old` (#41, oracle.md §2 step 3, "A necked cutter"). The tool is its cutter, the profile up
+/// to `flute_length` above the tip, and above it the shank of `shank_radius`; a straight move
+/// sweeps each of the two convex pieces into a convex solid. The cutter's meets the column in
+/// one interval, from the lowest envelope height (`cutter_min_z`) up to the highest flute top
+/// over the stretch whose cutter is over the cell, `top`. When the shank also passes over the
+/// cell, or the flutes reach the column's top, the column is lowered as for any cutter. Else the
+/// flutes cut under stock they do not reach the top of: the stock above `top` stays, and a
+/// height per cell cannot hold the hollow below it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Neck {
+    /// The column is lowered to the cutter's envelope, as for a cutter without a neck.
+    Lowers,
+    /// The flutes pass under the column's top, up to `top`: it keeps its height.
+    Undercuts { top: f64 },
+}
+
+/// [`Neck`] for `shape` over `(qx, qy)` while the tip moves from `a` to `b`. A cutter whose shank
+/// is at least as wide as itself always [`Neck::Lowers`].
+pub fn neck(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3, old: f64) -> Neck {
+    let (r, rs) = (shape.radius(), shape.shank_radius());
+    if !(rs < r) || flat_min_z(qx, qy, a, b, rs).is_some() {
+        return Neck::Lowers;
+    }
+    let Some((lo, hi)) = disc_stretch(qx, qy, a, b, r) else {
+        return Neck::Lowers;
+    };
+    let z = |t: f64| a.z + t * (b.z - a.z);
+    let top = z(lo).max(z(hi)) + shape.flute_length();
+    if old <= top {
+        Neck::Lowers
+    } else {
+        Neck::Undercuts { top }
+    }
+}
+
 /// The parameter stretch `[lo, hi] ⊆ [0, 1]` of the move `a → b` whose XY lies within `r` of
 /// `(qx, qy)`, if any.
 fn disc_stretch(qx: f64, qy: f64, a: Vec3, b: Vec3, r: f64) -> Option<(f64, f64)> {
@@ -646,7 +682,17 @@ impl Heightmap {
                     continue;
                 }
                 let new = new32 as f64;
-                let removed = old - new.max(self.bottom);
+                // A necked cutter's flutes under stock they do not reach the top of (#41): the
+                // column keeps its height. The contact counts as if the hollow they cut were
+                // still stock, which can only over-report.
+                let undercut = match neck(cutter, x, y, a, b, old) {
+                    Neck::Lowers => None,
+                    Neck::Undercuts { top } => Some(top),
+                };
+                let removed = match undercut {
+                    None => old - new.max(self.bottom),
+                    Some(top) => (top - new.max(self.bottom)).max(0.0),
+                };
                 out.contact.cells += 1;
                 out.contact.removed_volume += removed * area;
                 if removed > deepest {
@@ -655,6 +701,9 @@ impl Heightmap {
                 }
                 if new32 < a.z as f32 && out.below_start.is_none() {
                     out.below_start = Some([x, y, new]);
+                }
+                if undercut.is_some() {
+                    continue;
                 }
                 if let Some(c) = self.h.get_mut(k) {
                     *c = new32;
@@ -730,7 +779,17 @@ impl Heightmap {
                     continue;
                 }
                 let new = new32 as f64;
-                let removed = old - new.max(self.bottom);
+                // A necked cutter's flutes under stock they do not reach the top of (#41): the
+                // column keeps its height. The contact counts as if the hollow they cut were
+                // still stock, which can only over-report.
+                let undercut = match neck(cutter, x, y, a, b, old) {
+                    Neck::Lowers => None,
+                    Neck::Undercuts { top } => Some(top),
+                };
+                let removed = match undercut {
+                    None => old - new.max(self.bottom),
+                    Some(top) => (top - new.max(self.bottom)).max(0.0),
+                };
                 out.contact.cells += 1;
                 out.contact.removed_volume += removed * area;
                 if removed > deepest {
@@ -739,6 +798,9 @@ impl Heightmap {
                 }
                 if new32 < a.z as f32 && out.below_start.is_none() {
                     out.below_start = Some([x, y, new]);
+                }
+                if undercut.is_some() {
+                    continue;
                 }
                 if let Some(c) = self.h.get_mut(k) {
                     *c = new32;
