@@ -34,6 +34,9 @@ pathcraft-job = { path = "../job", optional = true }
 pathcraft-tool = { path = "../tool" }
 # The parts' bounding volume hierarchy, for picking in the 3D view (M2b.6).
 pathcraft-mesh = { path = "../mesh" }
+# A floor's flatness (`picked::FLAT_TOL`) when picked floors are compared (M2j.9); in the
+# tests also the format's default rules the editors show, checked against the strategies.
+pathcraft-strategy = { path = "../strategy" }
 serde_json.workspace = true
 # The font parser egui uses; the shell checks a font file with it before egui sees it, because
 # egui panics on a font it cannot parse. Keep the version egui's epaint resolves.
@@ -48,8 +51,6 @@ pathcraft-import = { path = "../import", features = ["step"] }
 pathcraft-job = { path = "../job" }
 # The benchmark builds an IR program.
 pathcraft-ir = { path = "../ir" }
-# The format's default rules the editors show (step down, overrun), checked against the strategies.
-pathcraft-strategy = { path = "../strategy" }
 
 # Frame times of the 3D view with 1 M segments (M2.4); needs a wgpu adapter for the GPU part.
 [[example]]
