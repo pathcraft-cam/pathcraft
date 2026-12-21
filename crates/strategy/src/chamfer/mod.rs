@@ -68,6 +68,8 @@
 //! validation refuses one.
 
 mod edges;
+#[cfg(test)]
+mod edges_tests;
 mod faces;
 #[cfg(test)]
 mod faces_tests;
@@ -594,7 +596,7 @@ impl Strategy for Chamfer {
         // The edges and where the bevel's top lies: a drawing's at the stock top, picked
         // slopes' D above their bands' lower ends (`faces`).
         let edges: Vec<(Vec<Region>, f64)> = if matches!(ctx.select, Selection::Edges(_)) {
-            edges::edges(self, ctx, depth, &mut diagnostics)?
+            edges::edges(self, ctx, &cone, depth)?
                 .into_iter()
                 .map(|e| (e.regions, e.low + depth))
                 .collect()

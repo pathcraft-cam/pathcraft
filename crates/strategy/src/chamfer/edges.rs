@@ -15,23 +15,35 @@
 //! the loop's points at one height (within `cylinder::RADIAL_TOL`); the bevel is no deeper than
 //! the wall below it; and the bevels meet neither each other nor another edge of the top face.
 //! A loop whose top is not the stock top is `unsupported` for M2j.6's reason (an edge below it
-//! needs D136's reading of the cone against the part and the material).
+//! needs D136's reading of the cone against the part and the material; M2j.7).
 //!
 //! **The edge.** A loop bounds a region: the part's material where the top face lies inside it
 //! (an `outside` chamfer: an outline or a boss), the cavity where the top face lies outside it
 //! (`inside`: a hole). The tool bevels it as a drawing's edge (module docs of `chamfer`), the
 //! bevel's top at the loop's height, its width the operation's `width`. The side comes from the
-//! faces: a `side` they contradict is a warning, and the operation cuts on the side it names
-//! (D132, as for picked slopes).
+//! faces, and the operation's must agree: a `side` they contradict would put the tool into the
+//! part, so it is an error naming both, and so are loops of both sides in one operation (as for
+//! picked slopes, D132).
+//!
+//! **What the tool reaches.** The tip runs D + e below the loop (bevel and tip offset); the wall
+//! below must reach down to it, or the tip would cut what lies at the wall's foot (an error at
+//! `tip_offset` naming both heights). Part material on the tool's side of the loop within the
+//! cone's widest reach of it, the centre's distance from the loop and the flank's radius at the
+//! loop's height, and above the tip (`picked::material_above`: the far wall of a groove, a ledge
+//! beside the loop) is an error with its place.
+//!
+//! The picked edges' vertices and faces are checked against the mesh and its face runs; one
+//! past them is an error, never skipped.
 
+use super::Cone;
 use super::faces::Edges;
 use super::faces::TOP_TOL;
 use crate::Context;
-use crate::Diagnostic;
 use crate::PartEdge;
-use crate::Severity;
 use crate::StrategyError;
+use crate::WALL_MARGIN;
 use crate::code;
+use crate::picked::material_above;
 use crate::profile::LINEARIZE_TOL;
 use crate::profile::MAX_POINTS;
 use pathcraft_geom::OffsetLimits;
@@ -44,6 +56,7 @@ use pathcraft_geom::m;
 use pathcraft_job::Chamfer;
 use pathcraft_job::ChamferSide;
 use pathcraft_job::Selection;
+use pathcraft_mesh::Bvh;
 use pathcraft_mesh::Mesh;
 use pathcraft_mesh::cylinder::ANGLE_TOL;
 use pathcraft_mesh::cylinder::RADIAL_TOL;
@@ -52,6 +65,9 @@ use std::collections::BTreeSet;
 
 /// Most segment pairs the check that the bevels meet nothing compares (AGENTS.md rule 3).
 pub const MAX_MEET_WORK: u64 = 50_000_000;
+
+/// Most triangles the reading of the loops' faces looks at, each face once (AGENTS.md rule 3).
+pub const MAX_FACE_WORK: usize = 50_000_000;
 
 /// How a face lies: horizontal facing up, vertical, or otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,14 +87,14 @@ struct Loop {
     material_inside: bool,
 }
 
-/// The edges of the picked loops, grouped by height (lowest first), with the warning of a side
-/// the faces contradict appended to `diagnostics` (module docs). `depth` is the bevel's depth
-/// along the axis (`width` / tan θ).
+/// The edges of the picked loops, grouped by height (lowest first), or the error for loops the
+/// operation cannot bevel (module docs). `depth` is the bevel's depth along the axis
+/// (`width` / tan θ), `cone` the tool's.
 pub(super) fn edges(
     op: &Chamfer,
     ctx: &Context,
+    cone: &Cone,
     depth: f64,
-    diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Vec<Edges>, StrategyError> {
     let sel = format!("{}/geometry/select/edges", ctx.op_pointer);
     let unsupported = |m: String| StrategyError::new(code::UNSUPPORTED, sel.clone(), m);
@@ -137,16 +153,60 @@ pub(super) fn edges(
                 format!("edge {e} has fewer than two points"),
             ));
         }
+        if let Some(v) = edge
+            .vertices
+            .iter()
+            .find(|&&v| mesh.vertices().get(v as usize).is_none())
+        {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{sel}/{i}"),
+                format!(
+                    "edge {e} runs through vertex {v}, but the part's mesh has {} vertices",
+                    mesh.vertices().len()
+                ),
+            ));
+        }
+        if let Some(f) = edge.faces.iter().find(|&&f| f >= face_tris.len()) {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{sel}/{i}"),
+                format!(
+                    "edge {e} bounds face {f}, but the part has {} faces",
+                    face_tris.len()
+                ),
+            ));
+        }
         picked.push(edge);
     }
-    let pos = |v: u32| mesh.vertices().get(v as usize).copied();
-    let loops = chain(mesh, &picked, &face_tris, &unsupported)?;
+    // Every vertex of a picked edge lies in the mesh (checked above); one that does not is an
+    // error here too, never a point made up.
+    let pos = |v: u32| {
+        mesh.vertices().get(v as usize).copied().ok_or_else(|| {
+            StrategyError::new(
+                code::INVALID_VALUE,
+                sel.clone(),
+                format!("vertex {v} lies past the part's mesh"),
+            )
+        })
+    };
+    let loops = chain(ctx, mesh, &picked, &face_tris, &unsupported)?;
+    check_sides(op, ctx, mesh, &loops)?;
+    let bvh = Bvh::new(mesh).map_err(|e| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            sel.clone(),
+            format!("the part's mesh: {e}"),
+        )
+    })?;
+    let under = op.tip_offset;
+    let allow = ctx.heights.allowance_xy.unwrap_or(0.0).max(0.0);
     let stock_top = ctx.stock.max.z;
     let mut groups: Vec<Edges> = Vec::new();
     let mut regions_of: Vec<(Region, Vec<Vec2>, usize, bool)> = Vec::new();
     for l in &loops {
         ctx.checkpoint()?;
-        let pts3: Vec<Vec3> = l.verts.iter().filter_map(|&v| pos(v)).collect();
+        let pts3: Vec<Vec3> = l.verts.iter().map(|&v| pos(v)).collect::<Result<_, _>>()?;
         let h = pts3.first().map_or(0.0, |p| p.z);
         if pts3.iter().any(|p| (p.z - h).abs() > RADIAL_TOL) {
             return Err(unsupported(
@@ -163,25 +223,80 @@ pub(super) fn edges(
                  implemented"
             )));
         }
-        // The bevel is no deeper than the wall below it.
+        // The bevel is no deeper than the wall below it, and the wall reaches down to the tip
+        // (bevel, tip offset and the margin below the loop).
         let low = h - depth;
+        let tip = low - under - WALL_MARGIN;
         let on_loop: BTreeSet<u32> = l.verts.iter().copied().collect();
         for &f in &l.walls {
             for &t in face_tris.get(f).map(Vec::as_slice).unwrap_or(&[]) {
-                for v in mesh.triangles().get(t).copied().unwrap_or_default() {
-                    let Some(p) = pos(v) else { continue };
-                    if !on_loop.contains(&v) && p.z > low + RADIAL_TOL {
+                let tri = mesh.triangles().get(t).copied().ok_or_else(|| {
+                    StrategyError::new(
+                        code::INVALID_VALUE,
+                        sel.clone(),
+                        format!("face {f} names triangle {t}, past the part's mesh"),
+                    )
+                })?;
+                for v in tri {
+                    let p = pos(v)?;
+                    if on_loop.contains(&v) {
+                        continue;
+                    }
+                    if p.z > low + RADIAL_TOL {
                         return Err(unsupported(format!(
                             "the bevel is deeper than the wall below it near ({}, {}, {})",
                             p.x, p.y, p.z
                         )));
+                    }
+                    if p.z > tip + RADIAL_TOL {
+                        return Err(StrategyError::new(
+                            code::INVALID_VALUE,
+                            format!("{}/kind/chamfer/tip_offset", ctx.op_pointer),
+                            format!(
+                                "the wall below the picked edges ends at {:.3} near ({}, {}): the \
+                                 tip runs at {tip:.3} ({depth:.3} mm of bevel and {under} mm of \
+                                 tip offset below the edge at {h}) and would cut what lies at the \
+                                 wall's foot; use a smaller tip offset or a narrower bevel",
+                                p.z, p.x, p.y
+                            ),
+                        ));
                     }
                 }
             }
         }
         let pts: Vec<Vec2> = pts3.iter().map(|p| Vec2::new(p.x, p.y)).collect();
         let region = loop_region(&pts, &sel)?;
-        warn_side(op, ctx, l.material_inside, diagnostics);
+        // The part beside the loop, within the cone's reach and above the tip.
+        let centre = cone.a + under * cone.t + allow + WALL_MARGIN;
+        let widest = (cone.a + (h - tip) * cone.t).min(cone.big_r);
+        let beside = tool_side(&region, l.material_inside, centre + widest, &sel)?;
+        let geom = |e: pathcraft_geom::GeomError| {
+            StrategyError::new(
+                code::INVALID_VALUE,
+                sel.clone(),
+                format!("the area beside the picked edges: {e}"),
+            )
+        };
+        if let Some(at) = material_above(
+            mesh,
+            &bvh,
+            &beside,
+            tip,
+            &ctx.cancel,
+            &ctx.op_pointer,
+            &geom,
+        )? {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                sel.clone(),
+                format!(
+                    "the part stands within the tool's reach beside the picked edges near ({}, \
+                     {}), above the tip at {tip:.3}: a chamfer bevels an edge with a wall below \
+                     it at least as deep as the tip, and the tool would cut what stands there",
+                    at.x, at.y
+                ),
+            ));
+        }
         regions_of.push((region.clone(), pts, l.top, l.material_inside));
         match groups.iter_mut().find(|g| (g.low - low).abs() <= TOP_TOL) {
             Some(g) => g.regions.push(region),
@@ -225,13 +340,30 @@ fn lie(mesh: &Mesh, tris: &[usize]) -> Lie {
 
 /// The picked edges chained into closed loops, each with its top face, walls and side.
 fn chain(
+    ctx: &Context,
     mesh: &Mesh,
     picked: &[&PartEdge],
     face_tris: &[Vec<usize>],
     unsupported: &dyn Fn(String) -> StrategyError,
 ) -> Result<Vec<Loop>, StrategyError> {
-    let pos = |v: u32| mesh.vertices().get(v as usize).copied();
+    let missing = |v: u32| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{}/geometry/select/edges", ctx.op_pointer),
+            format!("vertex {v} lies past the part's mesh"),
+        )
+    };
+    let pos = |v: u32| {
+        mesh.vertices()
+            .get(v as usize)
+            .copied()
+            .ok_or_else(|| missing(v))
+    };
     let at = |p: Vec3| format!("({}, {}, {})", p.x, p.y, p.z);
+    // Each face's lie, read once: the faces along the loops, their triangles counted against
+    // MAX_FACE_WORK.
+    let mut lies: BTreeMap<usize, Lie> = BTreeMap::new();
+    let mut work = 0usize;
     // Open edges by their ends; an edge that ends where it starts is a loop of its own.
     let mut by_end: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (k, e) in picked.iter().enumerate() {
@@ -243,7 +375,7 @@ fn chain(
         }
     }
     if let Some((&v, _)) = by_end.iter().find(|(_, ks)| ks.len() > 2) {
-        let p = pos(v).unwrap_or(Vec3::ZERO);
+        let p = pos(v)?;
         return Err(unsupported(format!(
             "three or more picked edges meet at {}; such a chain is not read",
             at(p)
@@ -252,9 +384,8 @@ fn chain(
     let ends: Vec<String> = by_end
         .iter()
         .filter(|(_, ks)| ks.len() == 1)
-        .filter_map(|(&v, _)| pos(v))
-        .map(at)
-        .collect();
+        .map(|(&v, _)| pos(v).map(at))
+        .collect::<Result<_, _>>()?;
     if !ends.is_empty() {
         return Err(unsupported(format!(
             "the picked edges do not close into a loop: the chain ends at {}",
@@ -301,7 +432,25 @@ fn chain(
         let mut walls = BTreeSet::new();
         for &j in &members {
             for &f in picked.get(j).map(|e| e.faces.as_slice()).unwrap_or(&[]) {
-                match lie(mesh, face_tris.get(f).map(Vec::as_slice).unwrap_or(&[])) {
+                let lie_f = match lies.get(&f) {
+                    Some(&l) => l,
+                    None => {
+                        ctx.checkpoint()?;
+                        let tris = face_tris.get(f).map(Vec::as_slice).unwrap_or(&[]);
+                        work = work.saturating_add(tris.len());
+                        if work > MAX_FACE_WORK {
+                            return Err(StrategyError::new(
+                                code::TOO_LARGE,
+                                format!("{}/geometry/select/edges", ctx.op_pointer),
+                                "the faces along the picked edges have too many triangles to read",
+                            ));
+                        }
+                        let l = lie(mesh, tris);
+                        lies.insert(f, l);
+                        l
+                    }
+                };
+                match lie_f {
                     Lie::Up => {
                         if top.is_some_and(|t| t != f) {
                             return Err(unsupported(
@@ -388,36 +537,102 @@ fn loop_region(pts: &[Vec2], sel: &str) -> Result<Region, StrategyError> {
     Region::new(ccw, Vec::new()).map_err(|e| bad(format!("the picked loop bounds no region: {e}")))
 }
 
-/// The warning of a side the faces contradict (D132): the operation cuts on the side it names.
-fn warn_side(op: &Chamfer, ctx: &Context, material_inside: bool, out: &mut Vec<Diagnostic>) {
-    let side = if material_inside {
-        ChamferSide::Outside
-    } else {
-        ChamferSide::Inside
-    };
-    if side == op.side {
-        return;
-    }
+/// The error for loops of both sides in one operation, or for a `side` the faces contradict
+/// (module docs): the bevel would then lie in the part.
+fn check_sides(
+    op: &Chamfer,
+    ctx: &Context,
+    mesh: &Mesh,
+    loops: &[Loop],
+) -> Result<(), StrategyError> {
     let name = |s: ChamferSide| match s {
         ChamferSide::Outside => "outside",
         ChamferSide::Inside => "inside",
     };
-    out.push(Diagnostic {
-        severity: Severity::Warning,
-        code: code::FACES_DIFFER,
-        pointer: format!("{}/kind/chamfer/side", ctx.op_pointer),
-        message: format!(
-            "the picked edges bound {}: their bevel lies {} them, the side is `{}`; the \
-             operation cuts on the side it names",
-            if material_inside {
-                "the part's material"
-            } else {
-                "a cavity"
-            },
-            name(side),
-            name(op.side)
-        ),
-    });
+    let side = |l: &Loop| {
+        if l.material_inside {
+            ChamferSide::Outside
+        } else {
+            ChamferSide::Inside
+        }
+    };
+    let near = |l: &Loop| {
+        l.verts
+            .first()
+            .and_then(|&v| mesh.vertices().get(v as usize))
+            .map_or_else(String::new, |p| format!(" near ({}, {})", p.x, p.y))
+    };
+    let at = format!("{}/kind/chamfer/side", ctx.op_pointer);
+    let outer = loops.iter().find(|l| side(l) == ChamferSide::Outside);
+    let inner = loops.iter().find(|l| side(l) == ChamferSide::Inside);
+    if let (Some(o), Some(i)) = (outer, inner) {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            format!(
+                "the picked edges bound both the part's material (the loop{}, bevelled \
+                 outside) and a cavity (the loop{}, bevelled inside); an operation cuts one \
+                 side: pick each side's edges in an operation of its own",
+                near(o),
+                near(i)
+            ),
+        ));
+    }
+    if let Some(l) = loops.iter().find(|l| side(l) != op.side) {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            format!(
+                "the picked edges{} bound {}: their bevel lies {} them, and the side `{}` would \
+                 put the tool into the part",
+                near(l),
+                if l.material_inside {
+                    "the part's material"
+                } else {
+                    "a cavity"
+                },
+                name(side(l)),
+                name(op.side)
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The area on the tool's side of the loop bounding `region` (counter-clockwise), within
+/// `reach` of it: the region grown by `reach` with the loop as its hole when the material lies
+/// inside the loop, else the region with itself shrunk by `reach` as its holes.
+fn tool_side(
+    region: &Region,
+    material_inside: bool,
+    reach: f64,
+    sel: &str,
+) -> Result<Region, StrategyError> {
+    let geo = |e: pathcraft_geom::GeomError| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            sel.to_owned(),
+            format!("the area beside the picked edges: {e}"),
+        )
+    };
+    let ccw = region.outer().clone();
+    if material_inside {
+        let grown = region.offset(reach, OffsetLimits::default()).map_err(geo)?;
+        let outer = grown
+            .into_iter()
+            .next()
+            .map(|r| r.outer().clone())
+            .unwrap_or_else(|| ccw.clone());
+        Region::new(outer, vec![ccw.reversed()]).map_err(geo)
+    } else {
+        let holes: Vec<Polyline> = region
+            .offset(-reach, OffsetLimits::default())
+            .map_err(geo)?
+            .into_iter()
+            .map(|r| r.outer().reversed())
+            .collect();
+        Region::new(ccw, holes).map_err(geo)
+    }
 }
 
 /// `unsupported` when the bevels meet each other or another edge of their top faces: each
