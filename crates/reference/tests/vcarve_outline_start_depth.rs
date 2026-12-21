@@ -150,6 +150,7 @@ fn derive(rings: &[Vec<(f64, f64)>], start_depth: f64, w: f64, h: f64) -> Result
         Some(PartView {
             curves: Some(curves.as_slice()),
             top: 0.0,
+            solid: None,
         })
     };
     let j = job(start_depth, w, h);

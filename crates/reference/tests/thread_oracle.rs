@@ -114,6 +114,7 @@ fn spec(t: &Thread) -> ThreadSpec {
         major_d: t.major_d,
         pitch: t.pitch,
         crest_d: t.crest_d,
+        root_d: t.root_d,
         hand: match t.hand {
             ThreadHand::Right => Hand::Right,
             ThreadHand::Left => Hand::Left,
@@ -134,6 +135,7 @@ fn specs() -> Vec<ThreadSpec> {
         Some(PartView {
             curves: Some(curves.as_slice()),
             top: 0.0,
+            solid: None,
         })
     };
     let threads = pathcraft_reference::thread::setup_threads(&job(), 0, &view, 0.0).unwrap();
