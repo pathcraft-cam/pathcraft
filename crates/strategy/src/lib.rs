@@ -446,22 +446,31 @@ pub fn cuts_faces(kind: &OpKind) -> bool {
     matches!(kind, OpKind::Waterline(_))
 }
 
-/// The error for a face selection `select` that the strategy of `kind` does not cut
-/// ([`cuts_faces`]): `unsupported` at the operation's `geometry/select`, naming the kind; `None`
-/// for any other selection or kind. A caller checks it before it prepares the part's solid, so
-/// that this refusal comes first.
+/// Whether the strategy of `kind` cuts by an `edges` selection (D137): none yet. The job takes
+/// edges for the chamfer (`pathcraft_job::OpKind::reads_edges`, M2j.14), whose strategy refuses
+/// them with `unsupported` at `geometry/select` until it bevels them (M2j.16).
+pub fn cuts_edges(_kind: &OpKind) -> bool {
+    false
+}
+
+/// The error for a face or edge selection `select` that the strategy of `kind` does not cut
+/// ([`cuts_faces`], [`cuts_edges`]): `unsupported` at the operation's `geometry/select`, naming
+/// the kind; `None` for any other selection or kind. A caller checks it before it prepares the
+/// part's solid, so that this refusal comes first.
 pub fn faces_refused(kind: &OpKind, select: &Selection, op_pointer: &str) -> Option<StrategyError> {
-    (matches!(select, Selection::Faces(_)) && !cuts_faces(kind)).then(|| {
-        StrategyError::new(
-            code::UNSUPPORTED,
-            format!("{op_pointer}/geometry/select"),
-            format!(
-                "{} does not cut picked faces of a 3D part; select its whole part or a \
-                 drawing's curves",
-                kind.name()
-            ),
-        )
-    })
+    let what = match select {
+        Selection::Faces(_) if !cuts_faces(kind) => "faces of a 3D part",
+        Selection::Edges(_) if !cuts_edges(kind) => "edges of a STEP part",
+        _ => return None,
+    };
+    Some(StrategyError::new(
+        code::UNSUPPORTED,
+        format!("{op_pointer}/geometry/select"),
+        format!(
+            "{} does not cut picked {what} yet; select its whole part or a drawing's curves",
+            kind.name()
+        ),
+    ))
 }
 
 /// Plans one operation. A cutter its kind does not take is `unsupported` at the operation's
