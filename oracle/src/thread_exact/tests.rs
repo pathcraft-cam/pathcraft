@@ -153,6 +153,7 @@ fn the_section_measures_past_the_pieces_at_an_inside_corner() {
 fn spec() -> ThreadSpec {
     ThreadSpec {
         crest_d: crate::thread::basic_crest_d(6.0, 1.0, crate::thread::ThreadKind::Internal),
+        root_d: crate::thread::basic_root_d(6.0, 1.0, crate::thread::ThreadKind::Internal),
         axis_point: [0.0, 0.0, 0.0],
         axis_dir: [0.0, 0.0, 1.0],
         major_d: 6.0,
@@ -435,6 +436,11 @@ fn skin_triangles_face_the_thread_across_its_skin() {
     // An external thread: a facet 0.005 outside its major radius, facing away from the axis.
     let ext = [ThreadSpec {
         crest_d: crate::thread::basic_crest_d(
+            spec().major_d,
+            spec().pitch,
+            crate::thread::ThreadKind::External,
+        ),
+        root_d: crate::thread::basic_root_d(
             spec().major_d,
             spec().pitch,
             crate::thread::ThreadKind::External,

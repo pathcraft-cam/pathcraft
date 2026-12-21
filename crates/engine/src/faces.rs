@@ -69,14 +69,14 @@ pub struct Faces {
     /// With `sets`: for each triangle, its face (an index into `sets`), `None` for a triangle of
     /// a curved surface.
     of_set: Vec<Option<usize>>,
+    /// A STEP part's B-rep edges (M2j.13), in the import's order
+    /// (`pathcraft_import::step::StepReport::edges`); none for a mesh's faces.
+    edges: Vec<PartEdge>,
     /// A mesh's smooth surfaces (`pathcraft_mesh::planar`, D139): each its triangles, which a
     /// thread's entry on a curved facet names. Empty for a STEP part's faces.
     surfaces: Vec<Vec<usize>>,
     /// With `surfaces`: for each triangle, its surface, `None` off every curved facet.
     of_surface: Vec<Option<usize>>,
-    /// A STEP part's B-rep edges (M2j.13), in the import's order
-    /// (`pathcraft_import::step::StepReport::edges`); none for a mesh's faces.
-    edges: Vec<PartEdge>,
 }
 
 /// One B-rep edge of a STEP part: its chain of the mesh's vertices (indices, which a placement
