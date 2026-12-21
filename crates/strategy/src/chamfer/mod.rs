@@ -802,10 +802,16 @@ fn bevel(
 
     // Where the cone's width does not fit beside the edge (module docs).
     ctx.checkpoint()?;
-    let unreached = unbevelled(regions, &paths, off, &ctx.cancel, budget).map_err(|e| match e {
-        Unchecked::Cancelled => crate::cancelled(op),
-        Unchecked::TooLarge(m) => too_many(m),
-    })?;
+    // A centre over the edge's own material (a cut narrower than a picked band, which runs over
+    // the band) has nothing beside the edge to fit into.
+    let unreached = if off > 0.0 {
+        unbevelled(regions, &paths, off, &ctx.cancel, budget).map_err(|e| match e {
+            Unchecked::Cancelled => crate::cancelled(op),
+            Unchecked::TooLarge(m) => too_many(m),
+        })?
+    } else {
+        Vec::new()
+    };
     for (at, length) in unreached.iter().take(MAX_REPORTED) {
         diagnostics.push(Diagnostic {
             severity: Severity::Warning,

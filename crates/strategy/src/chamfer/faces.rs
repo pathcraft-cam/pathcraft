@@ -47,9 +47,15 @@
 //! on the tool's side, where s is the least distance that keeps the flank off the material at
 //! the band's top (the band W from the loop), at the cut's lower end or the loop (the band
 //! (z − z_low)·W / Δz from it) and along the wall below (0): every constraint is linear in z,
-//! so its ends bound it. Bands whose cuts lie at one height (within `picked::FLAT_TOL`) are
-//! grown together, as a drawing's regions are, at the larger centre distance, which only moves
-//! a flank further onto the free side.
+//! so its ends bound it. The band's width there is its narrowest facet's: a cone's facets are
+//! its chords, W·cos(δ/2) wide, and the flank must stay off them. Bands whose cuts lie at one
+//! height with one centre distance (within `picked::FLAT_TOL`) are grown together, as a
+//! drawing's regions are.
+//!
+//! **What stands beside it.** A wall below the loop next to it is not enough: a short wall over
+//! a ledge, or the far wall of a groove, stands within the cone's reach. Part material above the
+//! tip on the tool's side of the loop, within the tool's widest reach of it
+//! (`Picked::material_over`), is an error with its place.
 
 use super::Cone;
 use super::Cut;
@@ -63,12 +69,16 @@ use crate::picked::Band;
 use crate::picked::FaceKind;
 use crate::picked::Picked;
 use crate::picked::ToolSide;
+use crate::picked::WallLoop;
+use pathcraft_geom::OffsetLimits;
+use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use pathcraft_job::Chamfer;
 use pathcraft_job::ChamferSide;
+use pathcraft_mesh::Bvh;
 use pathcraft_mesh::Mesh;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -84,7 +94,7 @@ pub const ANGLE_TOL_DEG: f64 = picked::SLOPE_TOL_DEG;
 /// (mm): one height, as for a floor (`picked::FLAT_TOL`).
 pub const TOP_TOL: f64 = picked::FLAT_TOL;
 
-/// At most this many corner pairs are measured for the widths of a band's cones.
+/// At most this many corner pairs are measured for the widths of an operation's cones.
 const MAX_PAIRS: usize = 20_000_000;
 
 /// The cuts of the picked bands, grouped by height (module docs), with the warnings of the
@@ -139,12 +149,20 @@ pub(super) fn cuts(
     let edges = EdgeMap::of(mesh);
     let theta = m::atan(cone.t).to_degrees();
     let flank = ctx.tool.flute_length.min(cone.h);
+    let bvh = Bvh::new(mesh).map_err(|e| {
+        StrategyError::new(
+            e.code(),
+            format!("{}/geometry/part", ctx.op_pointer),
+            e.to_string(),
+        )
+    })?;
+    let mut pairs = 0usize;
     let mut out: Vec<Cut> = Vec::new();
     for band in &bands {
         ctx.checkpoint()?;
         check_level(ctx, &picked, mesh, band)?;
         check_wall_below(ctx, &picked, mesh, &edges, band)?;
-        let width = band_width(ctx, &picked, mesh, band)?;
+        let (width, narrowest) = band_width(ctx, &picked, mesh, band, &mut pairs)?;
         let named = entries(&picked, &band.faces);
         let (low, high) = (band.low, band.high);
         let dz = high - low;
@@ -200,11 +218,13 @@ pub(super) fn cuts(
         }
         // The least centre distance that keeps the flank off the band and the wall (module
         // docs): at the band's top, and at the cut's lower end or the loop, whichever is
-        // higher (the wall's constraint at the loop is the same).
+        // higher (the wall's constraint at the loop is the same); against the narrowest of
+        // the band's facets, which a cone's facets are (their chords cut its corners).
         let foot = z_end.max(low);
-        let at_top = cone.a + (high - tip) * t - width;
-        let at_foot = cone.a + (foot - tip) * t - (foot - low) * g;
+        let at_top = cone.a + (high - tip) * t - narrowest;
+        let at_foot = cone.a + (foot - tip) * t - (foot - low) * (narrowest / dz);
         let centre = at_top.max(at_foot);
+        check_beside(ctx, &picked, &bvh, band, cone, tip, centre)?;
         let alpha = m::atan(g).to_degrees();
         if (theta - alpha).abs() > ANGLE_TOL_DEG {
             let (touches, left) = if theta > alpha {
@@ -235,11 +255,9 @@ pub(super) fn cuts(
         match out.iter_mut().find(|c| {
             (c.depth - depth).abs() <= picked::FLAT_TOL
                 && (c.under - under).abs() <= picked::FLAT_TOL
+                && (c.centre - centre).abs() <= picked::FLAT_TOL
         }) {
-            Some(c) => {
-                c.regions.push(region);
-                c.centre = c.centre.max(centre);
-            }
+            Some(c) => c.regions.push(region),
             None => out.push(Cut {
                 regions: vec![region],
                 top: high,
@@ -251,6 +269,88 @@ pub(super) fn cuts(
         }
     }
     Ok(out)
+}
+
+/// The error for part material on the tool's side of the band's lower loop, within the tool's
+/// reach of it and above its tip at `tip` (module docs): a ledge below a short wall, the far
+/// wall of a groove. `centre` is the tool centre's distance from the loop.
+fn check_beside(
+    ctx: &Context,
+    picked: &Picked,
+    bvh: &Bvh,
+    band: &Band,
+    cone: &Cone,
+    tip: f64,
+    centre: f64,
+) -> Result<(), StrategyError> {
+    let allow = ctx.heights.allowance_xy.unwrap_or(0.0).max(0.0);
+    let widest = (cone.a + (band.high - tip) * cone.t).min(cone.big_r);
+    let reach = centre.max(0.0) + allow + crate::WALL_MARGIN + widest;
+    let walls = WallLoop {
+        path: band.lower.clone(),
+        side: band.side,
+        low: band.low,
+        high: band.high,
+        faces: band.faces.clone(),
+    };
+    let region = tool_side(picked, &walls, reach)?;
+    if let Some(at) = picked.material_over(bvh, &region, tip)? {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            picked.at(band.faces.first().copied().unwrap_or(0)),
+            format!(
+                "the part stands within the tool's reach beside the chamfer of faces {} near \
+                 {at}, above the tip at {tip:.3}: a chamfer bevels an edge with a wall below it \
+                 at least as deep as the tip, and the tool would cut what stands there",
+                entries(picked, &band.faces)
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The area on the tool's side of wall loop `w` within `reach` of it: the loop's region grown
+/// by `reach` with the loop as its hole (outside), or the loop's region with itself shrunk by
+/// `reach` as its holes (inside).
+fn tool_side(picked: &Picked, w: &WallLoop, reach: f64) -> Result<Region, StrategyError> {
+    let at = || picked.at(w.faces.first().copied().unwrap_or(0));
+    let geo = |e: pathcraft_geom::GeomError| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            at(),
+            format!("the area beside the chamfer's lower edge: {e}"),
+        )
+    };
+    let area = w
+        .path
+        .signed_area()
+        .ok_or_else(|| StrategyError::new(code::INVALID_VALUE, at(), "the loop is not closed"))?;
+    let ccw = if area >= 0.0 {
+        w.path.clone()
+    } else {
+        w.path.reversed()
+    };
+    let inner = Region::new(ccw.clone(), Vec::new()).map_err(geo)?;
+    match w.side {
+        ToolSide::Outside => {
+            let grown = inner.offset(reach, OffsetLimits::default()).map_err(geo)?;
+            let outer = grown
+                .into_iter()
+                .next()
+                .map(|r| r.outer().clone())
+                .unwrap_or_else(|| ccw.clone());
+            Region::new(outer, vec![ccw.reversed()]).map_err(geo)
+        }
+        ToolSide::Inside => {
+            let holes: Vec<Polyline> = inner
+                .offset(-reach, OffsetLimits::default())
+                .map_err(geo)?
+                .into_iter()
+                .map(|r| r.outer().reversed())
+                .collect();
+            Region::new(ccw, holes).map_err(geo)
+        }
+    }
 }
 
 /// The error for a `side` the bands contradict, or for bands of both sides (module docs).
@@ -441,9 +541,12 @@ fn band_width(
     picked: &Picked,
     mesh: &Mesh,
     band: &Band,
-) -> Result<f64, StrategyError> {
+    pairs: &mut usize,
+) -> Result<(f64, f64), StrategyError> {
     let mut widths: Vec<(usize, f64)> = Vec::new();
-    let mut pairs = 0usize;
+    let dz = band.high - band.low;
+    // The narrowest facet: each triangle's plane across the band's height.
+    let mut narrowest = f64::INFINITY;
     for &i in &band.faces {
         ctx.checkpoint()?;
         let Some(f) = picked.faces.get(i) else {
@@ -477,8 +580,8 @@ fn band_width(
                 .filter(|p| (p.z - f.high).abs() <= TOP_TOL)
                 .map(|p| Vec2::new(p.x, p.y))
                 .collect();
-            pairs = pairs.saturating_add(lower.len().saturating_mul(upper.len()));
-            if pairs > MAX_PAIRS {
+            *pairs = pairs.saturating_add(lower.len().saturating_mul(upper.len()));
+            if *pairs > MAX_PAIRS {
                 return Err(StrategyError::new(
                     code::TOO_LARGE,
                     picked.at(i),
@@ -495,6 +598,21 @@ fn band_width(
         };
         if let Some(w) = w.filter(|w| w.is_finite() && *w > 0.0) {
             widths.push((i, w));
+        }
+        for &t in &f.triangles {
+            let Some(q) = mesh.triangle(t) else {
+                continue;
+            };
+            let n = (q[1] - q[0]).cross(q[2] - q[0]);
+            let len = n.length();
+            if len <= 0.0 || n.z <= 0.0 {
+                continue;
+            }
+            let nz = n.z / len;
+            let across = (1.0 - nz * nz).max(0.0).sqrt();
+            if across > 0.0 {
+                narrowest = narrowest.min(dz * nz / across);
+            }
         }
     }
     let narrow = widths.iter().copied().min_by(|a, b| a.1.total_cmp(&b.1));
@@ -520,7 +638,8 @@ fn band_width(
             ),
         ));
     }
-    Ok(widths.iter().map(|w| w.1).sum::<f64>() / widths.len() as f64)
+    let width = widths.iter().map(|w| w.1).sum::<f64>() / widths.len() as f64;
+    Ok((width, narrowest.min(width)))
 }
 
 /// The region the band's lower loop bounds (the part for an outside chamfer, the cavity for an

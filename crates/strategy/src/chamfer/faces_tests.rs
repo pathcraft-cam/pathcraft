@@ -896,3 +896,191 @@ fn a_face_of_varying_angle_is_refused_naming_it() {
     assert!(e.message.contains("face 16 is curved"), "{e}");
     assert!(e.message.contains("one angle"), "{e}");
 }
+
+/// What stands beside the loop within the tool's reach is the part: a short wall over a ledge
+/// and the far wall of a groove are errors with the place, not cuts into them.
+#[test]
+fn the_part_beside_the_loop_within_reach_is_an_error() {
+    let c_of = |s: &Solid, faces: &[u32]| {
+        let mut c = ctx(s, faces);
+        c.stock.min = Vec3::new(-30.0, -30.0, 0.0);
+        c.stock.max = Vec3::new(30.0, 30.0, 10.0);
+        c
+    };
+    // A 0.2 mm wall over a ledge at 7.8: the tip at 7.5 runs in the ledge (faces 16–19).
+    let ledge = solid(&[
+        square(0.0, 0.0),
+        square(30.0, 0.0),
+        square(30.0, 7.8),
+        square(20.0, 7.8),
+        square(20.0, 8.0),
+        square(18.0, 10.0),
+        square(0.0, 10.0),
+    ]);
+    // A slope rising out of a groove 1 deep whose far wall stands at 21 (faces 16–19).
+    let groove = solid(&[
+        square(0.0, 0.0),
+        square(30.0, 0.0),
+        square(30.0, 10.0),
+        square(21.0, 10.0),
+        square(21.0, 9.0),
+        square(20.0, 10.0),
+        square(0.0, 10.0),
+    ]);
+    for (s, width) in [(ledge, 2.0), (groove, 1.0)] {
+        let e = plan(
+            &chamfer(width, ChamferSide::Outside),
+            &c_of(&s, &[16, 17, 18, 19]),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+        assert!(e.message.contains("within the tool's reach"), "{e}");
+        assert!(e.message.contains(" near ("), "{e}");
+    }
+}
+
+/// How far the tool reaches into a faceted cone round `centre` at most (mm; 0 or less: never),
+/// its facets `n_k` (outward from the centre: the material lies beyond them) at `ap` from the
+/// centre at the lower loop's height `low`, moving out `per_z` per unit of height above it;
+/// from the chain points `keep` picks, the cone checked every 0.01 mm of height up to `high`.
+#[allow(clippy::too_many_arguments)]
+fn into_cone(
+    p: &Plan,
+    c: &Context,
+    centre: Vec2,
+    normals: &[Vec2],
+    ap: f64,
+    per_z: f64,
+    low: f64,
+    high: f64,
+    keep: impl Fn(Vec2) -> bool,
+) -> f64 {
+    let cone = cone(c).unwrap();
+    let mut worst = f64::NEG_INFINITY;
+    for chain in &p.toolpath.chains {
+        let (_, cut) = chain.points.split_last().unwrap();
+        for q in dense(&Chain {
+            points: cut.to_vec(),
+            ..chain.clone()
+        }) {
+            if !keep(q.xy()) {
+                continue;
+            }
+            let mut z = q.z;
+            while z <= high {
+                let rho = (cone.a + (z - q.z) * cone.t).min(cone.big_r);
+                let at = ap + (z - low).max(0.0) * per_z;
+                for n in normals {
+                    worst = worst.max(rho - (at - n.dot(q.xy() - centre)));
+                }
+                z += 0.01;
+            }
+        }
+    }
+    worst
+}
+
+/// Coarse cones: the tool keeps off their facets, which lie W·cos(δ/2) wide, not off the cone
+/// through their corners.
+#[test]
+fn the_tool_keeps_off_a_coarse_cones_facets() {
+    for n in [12usize, 16] {
+        let c = ctx(&countersunk_of(n), &[3]);
+        let p = plan(&chamfer(1.0, ChamferSide::Inside), &c).unwrap();
+        let d = m::PI * 2.0 / n as f64;
+        let normals: Vec<Vec2> = (0..n)
+            .map(|k| {
+                let t = (k as f64 + 0.5) * d;
+                Vec2::new(m::cos(t), m::sin(t))
+            })
+            .collect();
+        let half = m::cos(0.5 * d);
+        let into = into_cone(
+            &p,
+            &c,
+            Vec2::ZERO,
+            &normals,
+            5.0 * half,
+            half,
+            9.0,
+            10.0,
+            |_| true,
+        );
+        assert!(into <= 1e-9, "{n}: {into}");
+    }
+    for arc in [3usize, 6] {
+        let s = l_plate_of(arc);
+        let mut c = ctx(&s, &[14, 15, 16, 17, 18, 19, 20]);
+        c.stock.min = Vec3::new(0.0, 0.0, 0.0);
+        c.stock.max = Vec3::new(40.0, 40.0, 10.0);
+        let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
+        let d = 0.5 * m::PI / arc as f64;
+        // The fillet's chords, from (25, 20) round to (20, 25); the air inside them.
+        let normals: Vec<Vec2> = (0..arc)
+            .map(|k| {
+                let t = -0.5 * m::PI - (k as f64 + 0.5) * d;
+                Vec2::new(m::cos(t), m::sin(t))
+            })
+            .collect();
+        let half = m::cos(0.5 * d);
+        let centre = Vec2::new(25.0, 25.0);
+        let quarter = |q: Vec2| q.x < 25.0 && q.y < 25.0 && (q - centre).length() < 5.0;
+        let into = into_cone(
+            &p,
+            &c,
+            centre,
+            &normals,
+            5.0 * half,
+            half,
+            8.0,
+            10.0,
+            quarter,
+        );
+        assert!(into <= 1e-9, "{arc}: {into}");
+    }
+}
+
+/// Bands of different widths are cut each from its own loop, even at one cut depth.
+#[test]
+fn bands_of_different_widths_are_cut_each_from_its_own_loop() {
+    // The plate's 2 mm chamfer and a block 20 × 20 beside it with a 3 mm one (faces 108–111).
+    let block = solid(&[
+        ([40.0, 0.0, 40.0, 0.0], 0.0),
+        ([30.0, -10.0, 50.0, 10.0], 0.0),
+        ([30.0, -10.0, 50.0, 10.0], 7.0),
+        ([33.0, -7.0, 47.0, 7.0], 10.0),
+        ([40.0, 0.0, 40.0, 0.0], 10.0),
+    ]);
+    let s = merge(plate(), block);
+    let mut c = ctx(&s, &[8, 9, 10, 11, 108, 109, 110, 111]);
+    c.stock.max.x = 55.0;
+    let p = plan(&chamfer(1.0, ChamferSide::Outside), &c).unwrap();
+    // Each band is wider than the cut: a warning each, nothing unreachable.
+    assert_eq!(p.diagnostics.len(), 2, "{:?}", p.diagnostics);
+    assert!(
+        p.diagnostics.iter().all(|d| d.code == code::FACES_DIFFER),
+        "{:?}",
+        p.diagnostics
+    );
+    // The block's cut: the top 1 mm of its band, the 90° mill's 1 mm tip flat on it, so the
+    // centre runs 1 mm inside its lower loop at x 50.
+    let right = p
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|c| c.points.iter())
+        .map(|q| q.x)
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!((right - (49.0 + WALL_MARGIN)).abs() < 1e-6, "{right}");
+}
+
+/// A cut narrower than the band runs its centre over the band, inside the lower loop: no
+/// false `unreachable`.
+#[test]
+fn a_narrower_cut_reaches_its_whole_edge() {
+    let mut c = ctx(&plate(), &[8, 9, 10, 11]);
+    c.tool = tool(vbit(90.0));
+    let p = plan(&chamfer(1.0, ChamferSide::Outside), &c).unwrap();
+    assert_eq!(p.diagnostics.len(), 1, "{:?}", p.diagnostics);
+    assert_eq!(p.diagnostics[0].code, code::FACES_DIFFER);
+}
