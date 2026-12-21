@@ -622,13 +622,11 @@ fn profile_takes_faces_and_refuses_them_when_planning() {
     let step = step_box();
     let hash = sha256::hex(&step);
     let r = Registry::new();
-    for (kind, name, cutter) in [
-        (
-            json!({ "profile": { "side": "outside" } }),
-            "profile",
-            json!({ "kind": "flat", "d": 6 }),
-        ),
-    ] {
+    for (kind, name, cutter) in [(
+        json!({ "profile": { "side": "outside" } }),
+        "profile",
+        json!({ "kind": "flat", "d": 6 }),
+    )] {
         let mut job = waterline_job(
             "box.step",
             "step",
