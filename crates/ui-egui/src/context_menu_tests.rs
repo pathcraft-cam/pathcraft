@@ -14,7 +14,7 @@ use crate::harness::shell_with;
 use crate::job_tree;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 /// The corpus 07 pocket job built through the UI, not calculated.
 fn pocket() -> Harness<'static, Shell> {

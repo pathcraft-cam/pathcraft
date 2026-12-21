@@ -17,8 +17,8 @@
 //! a low rapid needs where it passes beside what a rapid at `safe_z` passes over. A tool
 //! without holder data is of unknown width above its stickout (D123): its holder face stays
 //! `c` and the margin above the setup's highest stock or fixture point. So is every part of a
-//! holder that the holder data does not describe (D124). (The oracle
-//! does not yet sweep the holder of a table setup, M6.21; linking keeps it clear regardless.)
+//! holder that the holder data does not describe (D124). (The oracle sweeps only the holder
+//! sections a tool states, M6.21; linking keeps the rest clear by this rule.)
 //! The heightfield is lowered by every chain once linking has linked it, so a lift sees what
 //! the operation and the ones before it have cut. A material the engine cannot model is the
 //! bare stock box: every rapid over the stock then keeps `c` from its top.

@@ -95,20 +95,31 @@ pub fn thread_material(
     max: usize,
 ) -> Result<Vec<(f64, f64)>, String> {
     let (r, th, _) = spec.cylindrical([x, y, 0.0]);
-    let (r1, r2) = (0.5 * spec.minor_d(), 0.5 * spec.major_d);
-    if z1.is_nan() || z0.is_nan() || z1 <= z0 || r < r1 || r > r2 {
+    let (ring_lo, ring_hi) = spec.ring_radii();
+    if z1.is_nan() || z0.is_nan() || z1 <= z0 || r < ring_lo || r > ring_hi {
+        return Ok(Vec::new());
+    }
+    // Past the crest's cut-off (D116), between it and the basic crest, there is no material:
+    // outside an external thread's crest radius, inside an internal one's.
+    let (lo, hi) = spec.wall_radii();
+    let past_crest = match spec.kind {
+        ThreadKind::Internal => r < lo,
+        ThreadKind::External => r > hi,
+    };
+    if past_crest {
         return Ok(Vec::new());
     }
     let p = spec.pitch;
     // Within one period centred on a minor flat (s′ in [−P/2, P/2)), the set where W(s′) ≤ r is
-    // |s′| ≤ a, with a = P/8 + (r − r₁)·(5P/16)/(r₂ − r₁): the flanks are linear in |s′|.
-    // An internal thread's material is W ≤ r: at r = r₂ the major flat qualifies too, so the
-    // whole period. An external thread's material is W ≥ r, the complement of W < r: at r = r₁
-    // nothing has W < r₁, so no gap at all.
+    // |s′| ≤ a, with a = P/8 + (r − r₁)·(5P/16)/(r₂ − r₁): the flanks are linear in |s′|, and
+    // run on past the basic flats to the root (D116 (c)). An internal thread's material is
+    // W ≤ r: at the root's radius the root flat qualifies too, so the whole period. An external
+    // thread's material is W ≥ r, the complement of W < r: at the root's radius nothing has
+    // W < r, so no gap at all.
     let a = match spec.kind {
-        ThreadKind::Internal if r >= r2 => 0.5 * p,
-        ThreadKind::External if r <= r1 => 0.0,
-        _ => (p / 8.0 + (r - r1) * (5.0 * p / 16.0) / (r2 - r1)).clamp(0.0, 0.5 * p),
+        ThreadKind::Internal if r >= hi => 0.5 * p,
+        ThreadKind::External if r <= lo => 0.0,
+        _ => spec.flank_line(r).clamp(0.0, 0.5 * p),
     };
     // s = z + offset.
     let offset = spec.phase(th, 0.0);

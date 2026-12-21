@@ -23,8 +23,10 @@ const PLATE_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf
 /// A new job with the 100 × 60 × 20 mm block (or the 60 × 40 plate drawing) imported, selected.
 fn job_with(path: &str) -> Harness<'static, Shell> {
     let mut host = MemHost::default();
-    host.files.insert("/w/block.stl".into(), BLOCK_STL.to_vec());
-    host.files.insert("/w/plate.dxf".into(), PLATE_DXF.to_vec());
+    host.files
+        .insert(crate::abs!("/w/block.stl").into(), BLOCK_STL.to_vec());
+    host.files
+        .insert(crate::abs!("/w/plate.dxf").into(), PLATE_DXF.to_vec());
     let mut h = harness_sized(shell_with(host), TALL);
     let mut s = Script::new(&mut h);
     s.click("New job");
@@ -62,7 +64,7 @@ fn toggled(h: &Harness<'_, Shell>, label: &str) -> bool {
 /// where the anchor is.
 #[test]
 fn the_anchor_changes_how_the_position_reads_not_the_part() {
-    let mut h = job_with("/w/block.stl");
+    let mut h = job_with(crate::abs!("/w/block.stl"));
     assert!(toggled(&h, FILE_ZERO));
     assert_eq!(position(&h), ["0", "0", "0"]);
     let before = transform(&h);
@@ -102,7 +104,7 @@ fn the_anchor_changes_how_the_position_reads_not_the_part() {
 /// A typed position puts the anchor there; a typed rotation turns the part about it.
 #[test]
 fn position_and_rotation_are_about_the_anchor() {
-    let mut h = job_with("/w/block.stl");
+    let mut h = job_with(crate::abs!("/w/block.stl"));
     let mut s = Script::new(&mut h);
     s.click(LEVELS[2]);
     for (a, v) in [("x", "10"), ("y", "20"), ("z", "0")] {
@@ -135,7 +137,7 @@ fn position_and_rotation_are_about_the_anchor() {
 /// A drawing is flat: the picker has no levels, and a cell anchors it in its plane.
 #[test]
 fn a_drawing_has_no_levels() {
-    let mut h = job_with("/w/plate.dxf");
+    let mut h = job_with(crate::abs!("/w/plate.dxf"));
     assert!(h.query_by_label(LEVELS[0]).is_none());
     let mut s = Script::new(&mut h);
     s.click(GRID[2][2]);

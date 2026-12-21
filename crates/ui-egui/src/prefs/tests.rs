@@ -18,7 +18,7 @@ use egui::Key;
 use egui::Modifiers;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 const LINUXCNC: &str = "generic-linuxcnc-400x300";
 const GRBL: &str = "generic-grbl-300x300";
 
@@ -29,8 +29,8 @@ fn every_pref() -> Prefs {
         units: Units::Mm,
         machine: Some(LINUXCNC.to_owned()),
         material: Some(StockMaterial::Wood(Some("MDF".to_owned()))),
-        jobs_folder: Some("/home/u/jobs".to_owned()),
-        parts_folder: Some("/home/u/parts".to_owned()),
+        jobs_folder: Some(crate::abs!("/home/u/jobs").to_owned()),
+        parts_folder: Some(crate::abs!("/home/u/parts").to_owned()),
         autosave_minutes: 10,
         new_op: OpDefaults::default(),
         library_order: vec!["Shop".to_owned(), "Bench".to_owned()],
@@ -110,7 +110,7 @@ fn preferences_round_trip() {
                 "material": { "wood": { "kind": "MDF" } },
                 "libraries": ["Bench"],
             },
-            "folders": { "jobs": "/home/u/jobs", "parts": "/home/u/parts" },
+            "folders": { "jobs": crate::abs!("/home/u/jobs"), "parts": crate::abs!("/home/u/parts") },
             "autosave_minutes": 10,
             "tool_libraries": { "order": ["Shop", "Bench"] },
         })
@@ -474,12 +474,12 @@ fn the_folders_start_the_file_dialogs() {
     let mut s = f.script();
     s.click(PREFERENCES);
     s.click(&groups::group_label(Group::Files));
-    dialog.pick("/w/jobs");
+    dialog.pick(crate::abs!("/w/jobs"));
     s.click(CHOOSE_JOBS);
     dialog.pick("relative/parts");
     s.click(CHOOSE_PARTS);
     s.h.get_by_label_contains("not absolute");
-    dialog.pick("/w/parts");
+    dialog.pick(crate::abs!("/w/parts"));
     s.click(CHOOSE_PARTS);
     s.click(APPLY);
     {
@@ -489,8 +489,14 @@ fn the_folders_start_the_file_dialogs() {
         assert_eq!(asked[0].directory, None);
         assert_eq!(asked[0].title, "Choose the jobs folder");
     }
-    assert_eq!(s.shell().prefs().jobs_folder.as_deref(), Some("/w/jobs"));
-    assert_eq!(s.shell().prefs().parts_folder.as_deref(), Some("/w/parts"));
+    assert_eq!(
+        s.shell().prefs().jobs_folder.as_deref(),
+        Some(crate::abs!("/w/jobs"))
+    );
+    assert_eq!(
+        s.shell().prefs().parts_folder.as_deref(),
+        Some(crate::abs!("/w/parts"))
+    );
 
     // The dialogs start there.
     s.click("Open…");
@@ -502,7 +508,14 @@ fn the_folders_start_the_file_dialogs() {
     {
         let asked = dialog.asked.borrow();
         let dirs: Vec<Option<&str>> = asked.iter().map(|(_, r)| r.directory.as_deref()).collect();
-        assert_eq!(dirs, [Some("/w/jobs"), Some("/w/parts"), Some("/w/jobs")]);
+        assert_eq!(
+            dirs,
+            [
+                Some(crate::abs!("/w/jobs")),
+                Some(crate::abs!("/w/parts")),
+                Some(crate::abs!("/w/jobs"))
+            ]
+        );
     }
     // Choose… starts in the folder set; Clear sets none.
     s.click(PREFERENCES);
@@ -510,21 +523,30 @@ fn the_folders_start_the_file_dialogs() {
     s.click(CHOOSE_PARTS);
     assert_eq!(
         dialog.folders_asked.borrow()[3].directory.as_deref(),
-        Some("/w/parts")
+        Some(crate::abs!("/w/parts"))
     );
     s.click(CLEAR_JOBS);
     s.click(APPLY);
     assert_eq!(s.shell().prefs().jobs_folder, None);
-    assert_eq!(s.shell().prefs().parts_folder.as_deref(), Some("/w/parts"));
+    assert_eq!(
+        s.shell().prefs().parts_folder.as_deref(),
+        Some(crate::abs!("/w/parts"))
+    );
     // A job saved to a file: Save as… starts beside it, Open… there too without a jobs folder.
-    dialog.pick("/w/saved/job.json");
+    dialog.pick(crate::abs!("/w/saved/job.json"));
     s.click("Save as…");
     s.click("Save as…");
     s.click("Open…");
     let asked = dialog.asked.borrow();
     let n = asked.len();
-    assert_eq!(asked[n - 2].1.directory.as_deref(), Some("/w/saved"));
-    assert_eq!(asked[n - 1].1.directory.as_deref(), Some("/w/saved"));
+    assert_eq!(
+        asked[n - 2].1.directory.as_deref(),
+        Some(crate::abs!("/w/saved"))
+    );
+    assert_eq!(
+        asked[n - 1].1.directory.as_deref(),
+        Some(crate::abs!("/w/saved"))
+    );
 }
 
 /// Ctrl+, opens the dialog, but not while typing in a field; no other key fires while it is
@@ -709,7 +731,7 @@ fn preferences_at_every_cap_round_trip() {
             .collect()
     };
     let folder = |c: char| -> String {
-        let mut f = String::from("/");
+        let mut f = crate::abs!("/").to_owned();
         while f.len() + c.len_utf8() <= MAX_PATH_BYTES {
             f.push(c);
         }

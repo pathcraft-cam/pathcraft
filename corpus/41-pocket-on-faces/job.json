@@ -1,0 +1,35 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": { "name": "41-pocket-on-faces", "notes": "A 60 x 40 x 12 mm plate with a 30 x 20 mm pocket 6 mm deep, from stock the size of the plate: a pocket on the picked floor (M2j.4), its region and depth from the floor, cleared with a 6 mm end mill at step-down 2 mm." },
+  "machine": { "ref": { "id": "generic-grbl-300x300" } },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1, "name": "6 mm flat", "cutter": { "kind": "flat", "d": 6 },
+        "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+        "flutes": 2, "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    { "id": "part", "source": { "path": "part.stl", "sha256": "1d497c5a0afe2860297f841c3dd76c92fc0d381f625f9fc3d63c75e73465fecd", "format": "stl" } }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": { "shape": { "box": { "min": [0, 0, 0], "max": [60, 40, 12] } }, "material": "aluminium" },
+      "wcs": { "register": "G54", "origin": { "stock_corner": { "x": "min", "y": "min", "z": "top" } } },
+      "operations": [
+        {
+          "id": "pocket", "tool": "flat6",
+          "kind": { "pocket": {} },
+          "geometry": { "select": { "faces": [16] }, "faces_sha256": "1d497c5a0afe2860297f841c3dd76c92fc0d381f625f9fc3d63c75e73465fecd" },
+          "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+          "heights": { "step_down": 2 }
+        }
+      ]
+    }
+  ]
+}
