@@ -1592,7 +1592,10 @@ pub(crate) fn tab_regions(
     let drawings = drawings(parts, origin)?;
     let solids = picked_solids(ctx, loaded, setup, parts, origin, &|op| {
         matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
-            && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_))
+            && matches!(
+                op.geometry.select,
+                pathcraft_job::Selection::Faces(_) | pathcraft_job::Selection::All
+            )
     })?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
@@ -1636,7 +1639,8 @@ fn solid_view(s: &PickedSolid) -> pathcraft_reference::SolidView<'_> {
 /// its face runs and whether it is a STEP part ([`picked_solids`]).
 type PickedSolid = (Mesh, Vec<usize>, bool);
 
-/// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, each in the
+/// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, or whose
+/// silhouette it follows (`select: all`, M2j.18), each in the
 /// workpiece frame with its face runs and whether it is a STEP part (M2j.3): read with its
 /// faces as `target_triangles` reads them, only with `ctx` and only for such a part.
 pub(crate) fn picked_solids(

@@ -697,15 +697,19 @@ fn wall_profile(stl: &[u8], tabs: bool, enabled: bool) -> Value {
     })
 }
 
-/// M2j.3: `picked_solids` reads a part's solid, with the faces `target_triangles` reads, only
-/// for an enabled profile with tabs that picks the part's faces, moved into the workpiece frame;
-/// without tabs, disabled, or picking no faces, nothing; a part it cannot read is an error.
-/// The operations `tab_regions` asks `picked_solids` for: a profile with tabs on picked faces.
+/// The operations `tab_regions` asks `picked_solids` for: a profile with tabs on picked faces or
+/// following its silhouette.
 fn profile_tabs(op: &pathcraft_job::Operation) -> bool {
     matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
-        && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_))
+        && matches!(
+            op.geometry.select,
+            pathcraft_job::Selection::Faces(_) | pathcraft_job::Selection::All
+        )
 }
 
+/// M2j.3: `picked_solids` reads a part's solid, with the faces `target_triangles` reads, only
+/// for an enabled profile with tabs that picks the part's faces or follows its silhouette, moved into the workpiece frame;
+/// without tabs, disabled, or picking no faces, nothing; a part it cannot read is an error.
 #[test]
 fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
     let stl = box_stl();
@@ -745,6 +749,17 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
         "heights": { "step_down": 5 }
     });
     assert!(solids(&ctx, waterline).unwrap().is_empty());
+
+    // A profile with tabs on the part's silhouette (`select: all`, M2j.18; set on the loaded
+    // job, as the format does not take it yet, M2j.19) gets the solid too.
+    let mut loaded = picked_job(&stl, wall_profile(&stl, true, true));
+    let op = &mut loaded.job.setups[0].operations[0];
+    op.geometry.select = pathcraft_job::Selection::All;
+    op.geometry.faces_sha256 = None;
+    let parts = crate::pipeline::load_parts(&ctx, &loaded, &mut Vec::new()).unwrap();
+    let got = crate::pipeline::picked_solids(Some(&ctx), &loaded, 0, &parts, origin, &profile_tabs)
+        .unwrap();
+    assert_eq!(got.get("block").map(|s| s.0.triangle_count()), Some(12));
 
     // The file changed since the job was written: an error, never no solid.
     let loaded = picked_job(&stl, wall_profile(&stl, true, true));
