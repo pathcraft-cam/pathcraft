@@ -59,6 +59,31 @@ against the derived part exactly as against their `carved_plate` models, which t
 must match within 0.002 mm, the owner's bound (issue #397, 2026-12-06: twice the facet
 tolerance; measured at most 0.000975 mm); a wall cut past the outline and a floor too deep caught at their lines).
 
+**Chamfers on picked edges (D137, M2j.15).** A chamfer that picks a STEP part's edges is judged
+against the part with the bevel it asks for taken off, which the reference derives from the job
+and the part alone (`reference::bevel`): the picked edges chained into closed loops where a
+vertical wall below meets a horizontal planar face above; the top lowered to
+`h − d·(1 − s/w)` within the operation's `width` `w` of the loop, `d = w / tan(α/2)` for the
+tool's included angle `α` (a mitre where the material turns in, an arc within the reference's
+`PATH_TOL` of the circle, its chords inside it, where it turns away); the walls clipped at
+`h − d`; the result checked closed. Anything else (a sloped top, a leaning wall, an open chain,
+a bevel deeper than its wall, bevels that meet or touch, a segment of no length across the tool
+axis, other part geometry in the wedge a bevel removes, a mesh part) is `unsupported`. The faces'
+directions are read within `bevel::FACE_ANGLE_TOL` and the loop's height within
+`bevel::HEIGHT_TOL` (D139's 0.01° and 1e-3 mm in a new use, approved by the owner on 2026-12-21).
+The surgery's work is held to the reference's `MAX_OWNER_WORK` and its output to
+`bevel::MAX_OUTPUT` vertices and triangles (the derived part's segment cap in a new use,
+approved by the owner on 2026-12-21), past either `too_large`. Bevels whose inner lines come
+within `bevel::MEET_TOL` (D139's 1e-3 mm reused as a distance, approved by the owner on
+2026-12-21) of each other or of another boundary of the top face are refused as meeting. Every triangle of the bevelled part keeps the
+face it came from, and each chamfer's bevels form a face after the part's, so the target faces
+(§2 step 4) are read over the bevelled part's own triangles: a face selection names the part's
+faces, a chamfer on edges its bevels (`faces::target_triangles_bevelled`). Tests:
+`crates/reference/src/bevel/tests.rs` (a straight-edged and a circular loop against the
+analytic bevel; the bevel no gouge, a cut `tol.gouge` + 0.002 mm past it a gouge, at an arc
+corner too, an uncut bevel and a cut 0.05 mm short of it leftover; each refusal) and the
+engine's `a_bevelled_part_takes_its_target_faces_over_its_own_triangles`.
+
 **Inlays (M5.39, D113).** An inlay plug's `inlay` link and a clearing pocket's `clears` link
 never reach the reference. Before it plans and before it calls the reference, the engine
 resolves them into a plain flat-bottom `vcarve` (the pocket's bit, `start_depth` S = Df −
