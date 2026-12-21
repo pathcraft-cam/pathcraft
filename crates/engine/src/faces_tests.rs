@@ -616,6 +616,8 @@ fn view_scene_gives_each_face_its_kind_and_neighbours() {
 /// M2j.6). Nothing is planned from the whole part instead.
 #[cfg(feature = "step")]
 #[test]
+// One kind left until the profile reads faces (M2j.5); the loop keeps the cases' shape.
+#[allow(clippy::single_element_loop)]
 fn profile_takes_faces_and_refuses_them_when_planning() {
     let step = step_box();
     let hash = sha256::hex(&step);
