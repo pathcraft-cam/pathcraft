@@ -105,7 +105,7 @@ fn a_pocket_on_a_3d_part_picks_faces() {
     let mut s = Script::new(&mut h);
     s.click(SELECT_GEOMETRY);
     let m = s.shell().geometry_mode().cloned().unwrap();
-    assert!(m.pocket && m.faces.is_some());
+    assert!(m.picking == crate::view3d::groups::Picking::Pocket && m.faces.is_some());
     assert!(m.usable.contains(PickKind::Face) && !m.usable.contains(PickKind::Contour));
     assert_eq!(m.chosen, [floor]);
     s.h.get_by_label("Click faces to add or remove them");
