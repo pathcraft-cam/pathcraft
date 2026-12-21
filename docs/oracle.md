@@ -153,11 +153,8 @@ included angle and its body diameter, checked by the oracle itself (angle above 
 measured diameter on a cone kind is `invalid_input` too: its cut width comes from its angle and
 tip, and the oracle cannot know which of them the measurement changed. A thread mill is read as
 §2c item 1 says. A cutter kind the tool crate gains later (a drill) is `invalid_input` until the
-oracle simulates it. A flat, ball or bull-nose end mill whose shank is narrower than its cutter
-(a necked end mill) is `unsupported`, naming the tool (#41): the stock models take a cutter as
-reaching up without end, so they would remove the stock above its flutes that nothing cuts. A
-cone cutter wider than its shank is judged as before, and its neck is left for the model that
-gives a neck its own radius (#41).
+oracle simulates it. A cutter whose shank is narrower than itself (a necked tool, a cone wider
+than its shank among them) is simulated with its neck (§2 step 3, "A necked cutter", #41).
 
 **The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
 `pathcraft-reference` derives, above), so strategies and oracle never judge different
@@ -335,8 +332,8 @@ pub trait HeightField: StockModel {
    interval ends. It holds box and cylinder stock (M6.7: each ray starts with its chord through
    the cylinder) and sweeps any fixed tool axis; tool axes that turn are M7.6
    (`unsupported_axis_mode`).
-   * Every cutter the heightmap sweeps is convex, and reaches upward without end as the
-     heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
+   * Every cutter the heightmap sweeps, but a necked one (below), is convex, and reaches
+     upward without end as the heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
      interval. A Z ray loses `[h, ∞)` with the heightmap's own `h`, so the Z rays hold the
      heightmap's heights exactly. An X or Y ray meets the cutter's section at its height, a
      disc whose radius is concave in the height above the tip, so the chord's ends are concave
@@ -344,6 +341,29 @@ pub trait HeightField: StockModel {
      plunges, golden section and bisection to 1e-7 mm of tip travel otherwise).
    * The order-dependent observations of a move (shank, start height, deepest, changed cells,
      contact) and the rapid contact are the heightmap's, taken on the Z rays.
+   * **A necked cutter** (#41; tests `oracle/tests/necked_tool.rs`, the necked cases of
+     `oracle/tests/tridexel.rs` and `oracle/tests/tridexel_tilted.rs`): a tool whose shank is
+     narrower than its cutter is two convex pieces, its flutes (the profile up to the flute
+     length, within the section there) and the shank's column from their top up, and removes
+     what the two sweep. The other cutters reach upward without end as above. On the heightmap
+     a column the flutes pass under is lowered as for any cutter when the shank passes over it
+     too or the flutes' highest top over the move reaches its top; else the flutes cut under
+     stock they do not reach the top of, and the column keeps its height, the true top, over
+     the hollow (a height per cell cannot hold it). The heightmap keeps the hollow's lowest floor
+     and its move per cell, and the cell gouge checks (§2 step 4, the main grid and the fine
+     engraving cells) judge that floor by the same rule as a column's height, so a cut into the
+     part under the kept top is a gouge whatever the flute length (the exact check's depth
+     search reaches only half of it). A thread's region, whose columns take the heightmap's
+     tops, refuses such a hollow (`unsupported`). That move's contact counts the hollow as cut
+     stock, and later moves see stock in it: the stock-presence checks (rapid, holder, shank,
+     engagement, spindle and ramp) read high there, on the safe side. On a part with an
+     overhang of its own the floor below the part's upper envelope can read as a gouge it is
+     not (§2 step 4 takes the part as its upper envelope). The tri-dexel's rays hold the hollow: a Z ray loses the
+     flutes' interval, X and Y rays the chords of both pieces (the cutter cut off at the flute
+     length keeps the convexity the searches need, at any fixed axis), so its tops lie at or
+     below the heightmap's and its contact at or below the heightmap's. The exact gouge check
+     (§2 step 3b) already takes the cutter up to its flute length. The rapid, fixture and
+     engagement checks take the cutter's radius above the flutes, on the safe side.
    * **Any fixed tool axis** `u` (M6.7, `oracle/src/tilted.rs`; tests
      `oracle/tests/tridexel_tilted.rs`). The cutter is convex and reaches without end along
      `u`, so for a ray `o + s·d` and a move `p(t)` the set `{(t, s) : o + s·d ∈ C + p(t)}` is an
@@ -1207,6 +1227,30 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      0.003 mm at 3 decimals): such a helix is fitted to the screw, the coaxial helix through
      its tool positions by polar angle and height, and the depth grown by how far the tool
      strays from the fit, when that is at most `tol.gouge/4`.
+     - **Centred bounds** (#31). Near contact the tool's flank lies almost parallel to the
+       thread's flank, so a point's depth there barely changes along the wall, and a Lipschitz
+       bound needs cells too small for the budget when a move's deepest point lies just under
+       `tol.gouge + DIST_EPS`. The plain wall search (a move off the thread's screw, on the
+       wall itself) also bounds a cell and an interval of the move by a centred (mean value)
+       form, and keeps the smaller bound. The depth is at most `max(0, d)`, `d` the distance
+       to any one element of the tool's section, and for a segment `d ≤ |ℓ| + x`: `ℓ` the
+       signed distance to its line, `x` how far the foot lies past its ends. Both are linear in
+       the meridian point `(ρ, h)`, so each is bounded by its value at the box's centre plus
+       enclosures of its derivatives in `θ`, `z` and the move's `u`, times the half-widths. The
+       derivatives of `ρ` and `h` are enclosed over the whole box (the profile is linear
+       between its breaks; the direction from the tool's axis turns by at most `2δ/ρ`). The
+       bound is used where the centre lies in the tool, and where it is not lower the
+       Lipschitz one decides. A cell too small to split is searched over the move by the
+       Lipschitz inner search alone, to its full precision
+       (`a_cell_too_small_to_split_is_searched_over_the_whole_move`). A round crest's arc has
+       no centred bound, and its cells are bounded by Lipschitz alone. It changes no tolerance or budget, and nothing is decided on a
+       weaker guarantee: a gouge past `tol.gouge + DIST_EPS` is still never missed
+       (`the_centred_bound_holds_over_its_box`,
+       `the_centred_enclosures_hold_the_difference_quotients`,
+       `a_lead_in_just_under_the_limit_is_decided_within_the_budget`,
+       `a_lead_in_just_past_the_limit_is_a_gouge`). The witness's certificate searches the
+       offset wall, which the tool must not reach, so its points lie outside the tool and
+       are bounded by Lipschitz alone.
      - **The witness** (issues #494, #512). A drilled bore a little inside an internal
        thread's minor diameter (outside an external one's major) leaves a skin the groove cuts
        through, and a bore point's depth in the tool overstates the gouge there. So a point of

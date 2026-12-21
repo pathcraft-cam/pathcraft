@@ -68,7 +68,6 @@ use crate::thread::ThreadSpec;
 use crate::thread::helix_intervals;
 use crate::thread::line_intervals;
 use crate::thread_achievable::Achievable;
-use crate::tridexel::line_chord;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
@@ -849,8 +848,17 @@ impl TileStock {
                     from: Pose::new(Vec3::new(a[0], a[1], a[2]), z),
                     to: Pose::new(Vec3::new(b[0], b[1], b[2]), z),
                 };
-                if let Err(u) = self.hm.cut(&shape, &seg, tag, 0.0) {
-                    return Ok(Err(u.message));
+                match self.hm.cut(&shape, &seg, tag, 0.0) {
+                    Err(u) => return Ok(Err(u.message)),
+                    // The region's columns take the heightmap's tops, not a hollow below one.
+                    Ok(c) if c.undercut.is_some() => {
+                        return Ok(Err(
+                            "a necked tool's flutes cut under stock in a thread's region, whose \
+                             columns do not hold that hollow (#41)"
+                                .to_owned(),
+                        ));
+                    }
+                    Ok(_) => {}
                 }
             }
             Entry::Mill {
@@ -2273,7 +2281,8 @@ fn ray_judge(
                         Vec3::new(pb[1], pb[0], pb[2]),
                     )
                 };
-                if let Some((u, v)) = line_chord(&shape, va, vb, a, z) {
+                // A necked tool sweeps its flutes and its shank (#41).
+                for (u, v) in crate::tridexel::tool_chords(&shape, va, vb, a, z) {
                     cut_ray(&mut ray, u, v);
                 }
             }

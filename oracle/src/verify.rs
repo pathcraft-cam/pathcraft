@@ -1503,33 +1503,6 @@ impl<'a> Run<'a> {
                 ok = false;
                 continue;
             }
-            // A necked end mill (flat, ball or bull-nose, its shank narrower than its cutter) is
-            // not modelled yet: the stock models take the cutter as reaching up without end, so
-            // they would remove the ring above its flutes that nothing cuts, and a later rapid
-            // into that stock would pass (#41). Refused, never judged wrongly. A thread mill's
-            // neck is its own (`neck_d`, oracle.md §2c) and is modelled; cone cutters, whose body
-            // is commonly wider than their shank, wait for the full model (#41).
-            let cutting = t.measured_d.unwrap_or_else(|| t.cutter.diameter());
-            let end_mill = matches!(
-                t.cutter,
-                pathcraft_tool::Cutter::Flat { .. }
-                    | pathcraft_tool::Cutter::Ball { .. }
-                    | pathcraft_tool::Cutter::Bull { .. }
-            );
-            if end_mill && t.shank_d.is_finite() && cutting.is_finite() && t.shank_d < cutting {
-                col.push(Finding::new(
-                    code::UNSUPPORTED,
-                    Severity::Block,
-                    format!(
-                        "tool T{n} ({}): its shank (Ø {} mm) is narrower than its cutter (Ø {} \
-                         mm); a necked end mill is not modelled yet, since the stock models \
-                         would remove the stock above its flutes (#41)",
-                        t.name, t.shank_d, cutting
-                    ),
-                ));
-                ok = false;
-                continue;
-            }
             match ToolModel::from_tool(t) {
                 Ok(tm) => {
                     tools.insert(n, tm);
@@ -4709,16 +4682,29 @@ impl<'a> Run<'a> {
             // definition in §2 step 3b): sub-micron overcuts at walls that do not run along
             // the grid would otherwise read as full-depth gouges (issue #13). The exact part
             // check judges walls.
-            let near_surface = |ex: &ExactPart| {
+            let near_surface = |ex: &ExactPart, h: f64| {
                 let d = |z: f64| ex.bvh().distance(Vec3::new(g.cx(i), g.cy(j), z));
                 d(h).max(d((h + ph) / 2.0)) <= self.tol.gouge_mm
             };
             if tag != 0
                 && ph.is_finite()
                 && h < ph - self.tol.gouge_mm
-                && !self.exact.as_ref().is_some_and(near_surface)
+                && !self.exact.as_ref().is_some_and(|ex| near_surface(ex, h))
             {
                 rec.gouge = Some((tag, ph - h, h));
+            }
+            // The floor of a hollow a necked cutter's flutes cut under the column's top (#41):
+            // the column keeps its height, so the hollow is judged on its own, by the same rule.
+            if let Some((f32_, ftag)) = hm.hollow(i, j) {
+                let f = f64::from(f32_);
+                if ftag != 0
+                    && ph.is_finite()
+                    && f < ph - self.tol.gouge_mm
+                    && !self.exact.as_ref().is_some_and(|ex| near_surface(ex, f))
+                    && rec.gouge.is_none_or(|(_, d, _)| ph - f > d)
+                {
+                    rec.gouge = Some((ftag, ph - f, f));
+                }
             }
             rec.above_bottom = h > bottom;
             rec.above_target = normal(k, h - target(i, j));

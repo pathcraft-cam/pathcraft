@@ -13,7 +13,8 @@
 //!   ([`Heightmap::cut`]). A cell's height is a minimum over moves, so it is the final stock at
 //!   that cell centre, and the earliest move that reached it is blamed. Memory is one tile and
 //!   the log, never the region at once.
-//! * **Judgement.** A fine cell that some move cut, below the part by more than `tol.gouge`, is
+//! * **Judgement.** A fine cell that some move cut, below the part by more than `tol.gouge`
+//!   (its top, or the floor of a hollow a necked cutter's flutes cut under it, #41), is
 //!   a gouge unless the cut point and the point halfway up to the part both lie within
 //!   `tol.gouge` of the part surface: the rule of the main grid (§2 step 4). Leftover and
 //!   coverage stay on the main grid.
@@ -291,18 +292,22 @@ impl FineLog {
                     let ph = part_h
                         .get(j * grid.nx + i)
                         .map_or(f64::NEG_INFINITY, |&v| v as f64);
-                    let h = h32 as f64;
-                    if tag == 0 || !ph.is_finite() || h >= ph - gouge_tol {
-                        continue;
-                    }
-                    let (x, y) = (grid.cx(i), grid.cy(j));
-                    let d = |zz: f64| exact.bvh().distance(Vec3::new(x, y, zz));
-                    if d(h).max(d((h + ph) / 2.0)) <= gouge_tol {
-                        continue;
-                    }
-                    let e = out.gouges.entry(tag).or_insert((0.0, [0.0; 3]));
-                    if ph - h > e.0 {
-                        *e = (ph - h, [x, y, h]);
+                    // The column's top, and the floor of a hollow a necked cutter's flutes cut
+                    // under it (#41): either below the part is a gouge.
+                    for (h, tag) in std::iter::once((h32, tag)).chain(hm.hollow(i, j)) {
+                        let h = h as f64;
+                        if tag == 0 || !ph.is_finite() || h >= ph - gouge_tol {
+                            continue;
+                        }
+                        let (x, y) = (grid.cx(i), grid.cy(j));
+                        let d = |zz: f64| exact.bvh().distance(Vec3::new(x, y, zz));
+                        if d(h).max(d((h + ph) / 2.0)) <= gouge_tol {
+                            continue;
+                        }
+                        let e = out.gouges.entry(tag).or_insert((0.0, [0.0; 3]));
+                        if ph - h > e.0 {
+                            *e = (ph - h, [x, y, h]);
+                        }
                     }
                 }
             }
