@@ -325,3 +325,30 @@ fn a_facet_of_a_curved_surface_is_no_face() {
         .unwrap();
     assert_eq!(m.iter().filter(|&&t| t).count(), n);
 }
+
+/// Review of #107, B1: over a bevelled part (M2j.15) a chamfer on picked edges selects its
+/// bevels' face, after the part's own; a face selection names the part's faces only, never a
+/// bevel's. Without the bevel's face the chamfer is refused as before.
+#[test]
+fn a_chamfer_on_edges_selects_its_bevels_over_a_bevelled_part() {
+    let edges = format!(
+        r#""kind": {{ "chamfer": {{ "width": 1 }} }},
+        "geometry": {{ "select": {{ "edges": [0, 1] }}, "faces_sha256": "{}" }}"#,
+        "a".repeat(64)
+    );
+    let j = job(&[&faces("[0]"), &edges]);
+    // The part's faces (RUNS: 2, 0, 3, 1) and the chamfer's bevels as a fifth face of 2.
+    let runs = [2, 0, 3, 1, 2];
+    let m = target_triangles_bevelled(&j, 0, "block", step(&runs, 8), &[(1, 4)]).unwrap();
+    let want: Vec<bool> = (0..8).map(|t| !(2..6).contains(&t)).collect();
+    assert_eq!(m, Some(want));
+    // A face selection cannot name the bevels' face.
+    let j = job(&[&faces("[4]"), &edges]);
+    let e = target_triangles_bevelled(&j, 0, "block", step(&runs, 8), &[(1, 4)]).unwrap_err();
+    assert_eq!(e.code, code::INVALID_JOB, "{e:?}");
+    assert!(e.message.contains("has 4 faces"), "{}", e.message);
+    // Over the part itself the chamfer on edges is still refused.
+    let j = job(&[&faces("[0]"), &edges]);
+    let e = target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
+}

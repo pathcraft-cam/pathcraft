@@ -441,12 +441,15 @@ pub trait Strategy {
 }
 
 /// Whether the strategy of `kind` cuts by a `faces` selection (architecture §3 "Face
-/// selections"): the waterline and the chamfer (on picked slopes, M2j.6). The job takes faces
-/// for more kinds (`pathcraft_job::OpKind::reads_faces`: profile and pocket, M2j); their
-/// strategies refuse a face selection with `unsupported` at `geometry/select`, naming the kind,
-/// until they read it.
+/// selections"): the waterline, the pocket (M2j.4, `pocket::faces`) and the chamfer (on picked
+/// slopes, M2j.6, `chamfer::faces`). The job takes faces for more kinds
+/// (`pathcraft_job::OpKind::reads_faces`: profile, M2j); its strategy refuses a face selection
+/// with `unsupported` at `geometry/select`, naming the kind, until it reads it.
 pub fn cuts_faces(kind: &OpKind) -> bool {
-    matches!(kind, OpKind::Waterline(_) | OpKind::Chamfer(_))
+    matches!(
+        kind,
+        OpKind::Waterline(_) | OpKind::Pocket(_) | OpKind::Chamfer(_)
+    )
 }
 
 /// Whether the strategy of `kind` cuts by an `edges` selection (D137): none yet. The job takes

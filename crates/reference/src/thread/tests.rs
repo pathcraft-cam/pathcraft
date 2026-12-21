@@ -493,7 +493,11 @@ fn solid_threads(
         Some(PartView {
             curves: None,
             top: 0.0,
-            solid: Some(crate::SolidView { mesh, faces }),
+            solid: Some(crate::SolidView {
+                mesh,
+                faces,
+                edges: &[],
+            }),
         })
     };
     setup_threads(job, 0, &view, 0.0)
