@@ -1748,6 +1748,10 @@ impl Job {
                 Selection::Faces(f) if op.kind.reads_faces() => Some(f),
                 _ => None,
             };
+            // `select: all` on a 3D part is its silhouette for a profile (M2j.5, D134).
+            let silhouette = solid_part.is_some()
+                && matches!(op.kind, OpKind::Profile(_))
+                && matches!(op.geometry.select, Selection::All);
             // Picked edges of a STEP part (D137, M2j.14): only an operation that reads edges.
             let edges = match &op.geometry.select {
                 Selection::Edges(x) => Some(x),
@@ -1757,6 +1761,7 @@ impl Job {
                 (Some(p), Some(f)) => {
                     check_faces(e, &geo, f, op.geometry.faces_sha256.as_deref(), Some(p));
                 }
+                (Some(_), None) if silhouette => {}
                 (Some(p), None) if edges.is_some() => {
                     if !op.kind.reads_edges() {
                         e.push(
@@ -1787,9 +1792,14 @@ impl Job {
                     if op.kind.reads_faces() {
                         format!(
                             "part `{}` is not a 2D drawing; {} reads DXF or SVG curves, or \
-                             faces of a 3D part (`faces`)",
+                             faces of a 3D part (`faces`){}",
                             p.id,
-                            op.kind.name()
+                            op.kind.name(),
+                            if matches!(op.kind, OpKind::Profile(_)) {
+                                ", or the whole 3D part's silhouette (`all`)"
+                            } else {
+                                ""
+                            }
                         )
                     } else {
                         format!(
@@ -1818,12 +1828,13 @@ impl Job {
             let projected = matches!(&op.kind, OpKind::Engrave(g) if g.onto.is_some());
             // A laser burns at its focus height (`heights.top` or the stock top).
             let laser = op.kind.head() == crate::Head::Laser;
-            // Picked faces give the depth (M2j).
+            // Picked faces and a 3D part's silhouette give the depth (M2j).
             if op.heights.bottom.is_none()
                 && !projected
                 && !laser
                 && !clears
                 && faces.is_none()
+                && !silhouette
                 && !matches!(op.kind, OpKind::Vcarve(_) | OpKind::Chamfer(_))
             {
                 e.invalid(
