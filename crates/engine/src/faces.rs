@@ -69,11 +69,22 @@ pub struct Faces {
     /// With `sets`: for each triangle, its face (an index into `sets`), `None` for a triangle of
     /// a curved surface.
     of_set: Vec<Option<usize>>,
+    /// A STEP part's B-rep edges (M2j.13), in the import's order
+    /// (`pathcraft_import::step::StepReport::edges`); none for a mesh's faces.
+    edges: Vec<PartEdge>,
     /// A mesh's smooth surfaces (`pathcraft_mesh::planar`, D139): each its triangles, which a
     /// thread's entry on a curved facet names. Empty for a STEP part's faces.
     surfaces: Vec<Vec<usize>>,
     /// With `surfaces`: for each triangle, its surface, `None` off every curved facet.
     of_surface: Vec<Option<usize>>,
+}
+
+/// One B-rep edge of a STEP part: its chain of the mesh's vertices (indices, which a placement
+/// keeps) and the faces whose bounds use it, ascending.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartEdge {
+    pub vertices: Vec<u32>,
+    pub faces: Vec<usize>,
 }
 
 impl Faces {
@@ -171,6 +182,35 @@ impl Faces {
             return Some((key, self.surfaces.get(s)?.clone()));
         }
         self.named(entry)
+    }
+
+    /// The faces with the part's B-rep edges `edges`, checked against a mesh of `vertices`
+    /// vertices: an edge naming a vertex past the mesh, a face past the faces, or fewer than two
+    /// vertices is an error (they come from an import; nothing past the mesh is ever named).
+    pub fn with_edges(mut self, edges: Vec<PartEdge>, vertices: usize) -> Result<Faces, String> {
+        for (i, e) in edges.iter().enumerate() {
+            if e.vertices.len() < 2 {
+                return Err(format!("edge {i} has fewer than two points"));
+            }
+            if let Some(v) = e.vertices.iter().find(|&&v| v as usize >= vertices) {
+                return Err(format!(
+                    "edge {i} names vertex {v}, the mesh has {vertices} vertices"
+                ));
+            }
+            if let Some(f) = e.faces.iter().find(|&&f| f >= self.len()) {
+                return Err(format!(
+                    "edge {i} names face {f}, the part has {} faces",
+                    self.len()
+                ));
+            }
+        }
+        self.edges = edges;
+        Ok(self)
+    }
+
+    /// The part's B-rep edges (a STEP part's; none for a mesh), in the import's order.
+    pub fn edges(&self) -> &[PartEdge] {
+        &self.edges
     }
 
     /// Whether a selection names these faces by a triangle of each (a mesh's planar faces)

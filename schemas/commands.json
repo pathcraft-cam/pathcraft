@@ -24568,6 +24568,34 @@
           ],
           "type": "object"
         },
+        "EdgeView": {
+          "description": "One B-rep edge of a STEP part (`PartView::edges`).",
+          "properties": {
+            "faces": {
+              "description": "The faces whose bounds use it, ascending (indices as `face_triangles` counts them).",
+              "items": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "vertices": {
+              "description": "The part's vertices along it, in order (indices into `vertices_f32`).",
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "vertices",
+            "faces"
+          ],
+          "type": "object"
+        },
         "FaceKindName": {
           "description": "What a face is against the tool axis `face_axis`, here +Z\n(`pathcraft_strategy::picked::FaceKind`).",
           "oneOf": [
@@ -25009,6 +25037,16 @@
                 "format": "uint",
                 "minimum": 0,
                 "type": "integer"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "edges": {
+              "description": "With `face_triangles`: the B-rep edges of a STEP part (M2j.13), in the import's order,\nwhich is the file's and never the tessellation's (the indices a `geometry.select.edges`\nwill name, D137): each its chain of the part's vertices (indices into `vertices_f32`,\nfrom its start to its end; a closed edge ends where it starts) and the faces whose bounds\nuse it (indices as `face_triangles` counts them). They count in the file\n`faces_sha256` names.",
+              "items": {
+                "$ref": "#/$defs/EdgeView"
               },
               "type": [
                 "array",
