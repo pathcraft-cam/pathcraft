@@ -45,6 +45,30 @@ pub const SIZE: [f32; 2] = [1280.0, 800.0];
 /// A tall window, so the long editors need little scrolling.
 pub const TALL: [f32; 2] = [1400.0, 1600.0];
 
+/// Whether [`abs!`](crate::abs) writes Windows paths: on Windows.
+#[doc(hidden)]
+pub const WINDOWS_PATHS: bool = cfg!(windows);
+
+/// The test path literal `$p`, written Unix-style (`"/w/plate.dxf"`), as an absolute path of the
+/// platform the test runs on, a `&'static str` that also fits a `const`: unchanged on Unix, on
+/// drive `C:` on Windows (`C:/w/plate.dxf`), where a path from the root of the current drive is
+/// not absolute and the shell refuses it from a dialog, a drop, the recent list or the
+/// preferences. Windows separates with `/` as well as `\`, so the directory and the file name of
+/// such a path read the same on both.
+/// What [`abs!`](crate::abs) puts before a path, for a path that a test formats.
+pub const DRIVE: &str = if WINDOWS_PATHS { "C:" } else { "" };
+
+#[macro_export]
+macro_rules! abs {
+    ($p:literal) => {
+        if $crate::harness::WINDOWS_PATHS {
+            concat!("C:", $p)
+        } else {
+            $p
+        }
+    };
+}
+
 /// Files in memory, for tests that must not touch the file system.
 #[derive(Debug, Default, Clone)]
 pub struct MemHost {
@@ -921,7 +945,7 @@ pub fn open_message_details(h: &mut Harness<'_, Shell>) {
 pub fn stp_params_error(shell: &mut Shell) {
     let part = serde_json::json!({
         "id": "bracket",
-        "source": { "path": "/w/bracket.stp", "sha256": "0".repeat(64), "format": "stp" },
+        "source": { "path": crate::abs!("/w/bracket.stp"), "sha256": "0".repeat(64), "format": "stp" },
     });
     shell.begin(crate::messages::Scope::Import);
     shell.edit(

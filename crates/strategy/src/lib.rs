@@ -32,6 +32,7 @@ pub mod laser;
 pub mod material;
 pub mod outline;
 pub mod par;
+pub mod picked;
 pub mod planar;
 pub mod pocket;
 pub mod profile;
@@ -58,6 +59,7 @@ use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_job::OpKind;
+use pathcraft_job::Selection;
 use pathcraft_job::ToolAxis;
 use std::fmt;
 
@@ -134,6 +136,9 @@ pub mod code {
     /// cut: their tabs are narrower than the tool, face one another, or have their stock cut
     /// away by another path (a warning that names them).
     pub const TAB_NOT_BRIDGED: &str = "tab_not_bridged";
+    /// An operation's own value (a side, a width, a bottom) differs from the one its picked
+    /// faces give (D132): a warning naming the faces' value; the operation runs with its own.
+    pub const FACES_DIFFER: &str = "faces_differ";
     /// V-carving follows a centre line at its depth limit (the bit's cutting depth or the
     /// operation's maximum depth) where the walls would ask for more (an info, with the
     /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
@@ -435,8 +440,45 @@ pub trait Strategy {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError>;
 }
 
+/// Whether the strategy of `kind` cuts by a `faces` selection (architecture §3 "Face
+/// selections"): the waterline and the pocket (M2j.4, `pocket::faces`). The job takes faces for
+/// more kinds (`pathcraft_job::OpKind::reads_faces`: profile and chamfer, M2j); their strategies
+/// refuse a face selection with `unsupported` at `geometry/select`, naming the kind, until they
+/// read it.
+pub fn cuts_faces(kind: &OpKind) -> bool {
+    matches!(kind, OpKind::Waterline(_) | OpKind::Pocket(_))
+}
+
+/// Whether the strategy of `kind` cuts by an `edges` selection (D137): none yet. The job takes
+/// edges for the chamfer (`pathcraft_job::OpKind::reads_edges`, M2j.14), whose strategy refuses
+/// them with `unsupported` at `geometry/select` until it bevels them (M2j.16).
+pub fn cuts_edges(_kind: &OpKind) -> bool {
+    false
+}
+
+/// The error for a face or edge selection `select` that the strategy of `kind` does not cut
+/// ([`cuts_faces`], [`cuts_edges`]): `unsupported` at the operation's `geometry/select`, naming
+/// the kind; `None` for any other selection or kind. A caller checks it before it prepares the
+/// part's solid, so that this refusal comes first.
+pub fn faces_refused(kind: &OpKind, select: &Selection, op_pointer: &str) -> Option<StrategyError> {
+    let what = match select {
+        Selection::Faces(_) if !cuts_faces(kind) => "faces of a 3D part",
+        Selection::Edges(_) if !cuts_edges(kind) => "edges of a STEP part",
+        _ => return None,
+    };
+    Some(StrategyError::new(
+        code::UNSUPPORTED,
+        format!("{op_pointer}/geometry/select"),
+        format!(
+            "{} does not cut picked {what} yet; select its whole part or a drawing's curves",
+            kind.name()
+        ),
+    ))
+}
+
 /// Plans one operation. A cutter its kind does not take is `unsupported` at the operation's
-/// `tool` before any strategy sees it (`pathcraft_job::cutter_problem`).
+/// `tool` before any strategy sees it (`pathcraft_job::cutter_problem`), and a face selection
+/// [`cuts_faces`] does not cover is `unsupported` at `geometry/select`.
 pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
     // A laser kind is planned by `laser::plan` with a laser's context; a cutter's context
     // never stands in for it.
@@ -461,6 +503,9 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
             format!("{}/tool", ctx.op_pointer),
             message,
         ));
+    }
+    if let Some(e) = faces_refused(kind, &ctx.select, &ctx.op_pointer) {
+        return Err(e);
     }
     match kind {
         OpKind::Facing(f) => f.plan(ctx),

@@ -1,11 +1,11 @@
 # Laser engraving and cutting
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 A laser module on a router burns a drawing into a sheet: its curves as lines, its closed regions
 filled, or its outline cut through in several passes. The part is a **DXF or SVG drawing**, as
 for [2.5D machining](2d.md), and the beam is focused at a fixed height, the sheet's top unless
-you set another.
+you set another, or, for a laser line with `onto` (in a job file), on a 3D part's surface.
 
 | Operation | In the app | `kind` in a job file | What it burns |
 |---|---|---|---|

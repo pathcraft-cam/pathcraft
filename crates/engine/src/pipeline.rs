@@ -461,6 +461,16 @@ pub(crate) fn generate(
         // The strategy cuts by the faces' triangles (M2h.12), in the mesh's order, which the
         // workpiece frame keeps (`faces` module).
         c.faces = crate::faces::check_selection(ctx, loaded, setup_index, j, op)?.map(Arc::from);
+        // A thread on a 3D part's faces (D139): its target is checked before anything else,
+        // so an error of the faces comes ahead of a strategy's refusal.
+        crate::faces::check_thread_faces(ctx, loaded, setup_index, j, op, c.wcs_origin)?;
+        // A face selection the strategy does not cut is refused before the solid is prepared,
+        // so no error of the part's frame comes ahead of it.
+        if let Some(e) =
+            pathcraft_strategy::faces_refused(&op.kind, &op.geometry.select, &c.op_pointer)
+        {
+            return Err(fail(e));
+        }
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
         let key = op_key(
@@ -501,7 +511,7 @@ pub(crate) fn generate(
                         .at(loaded.locate(&format!("{}/geometry/part", c.op_pointer)))
                     })?;
                     if let PartGeom::Solid(m) = p
-                        && op.kind.needs_solid()
+                        && (op.kind.needs_solid() || c.faces.is_some())
                     {
                         let at_frame = format!("{id}{frame}");
                         let solid = match solids.get(&at_frame) {
@@ -1559,6 +1569,7 @@ fn setup_cuts(
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
+            solid: None,
         })
     };
     pathcraft_reference::setup_cuts(&loaded.job, setup, &view)
@@ -1567,8 +1578,11 @@ fn setup_cuts(
 
 /// The profile tabs of a setup as the oracle's ignore regions (D47): rebuilt by
 /// `pathcraft-reference` from the job, never from the toolpaths; each excuses exactly its tab,
-/// up to its top (oracle.md §2 step 4).
+/// up to its top (oracle.md §2 step 4). With `ctx`, a 3D part whose walls a profile with tabs
+/// picks is read with its faces and handed to the reference as its solid (M2j.3); nothing else
+/// changes.
 pub(crate) fn tab_regions(
+    ctx: Option<&Ctx>,
     loaded: &Loaded,
     setup: usize,
     context: &SetupContext,
@@ -1576,11 +1590,19 @@ pub(crate) fn tab_regions(
 ) -> Result<Vec<pathcraft_oracle::IgnoreRegion>, CommandError> {
     let origin = context.wcs_origin;
     let drawings = drawings(parts, origin)?;
+    let solids = picked_solids(ctx, loaded, setup, parts, origin, &|op| {
+        matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
+            && matches!(
+                op.geometry.select,
+                pathcraft_job::Selection::Faces(_) | pathcraft_job::Selection::All
+            )
+    })?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
+            solid: solids.get(id).map(solid_view),
         })
     };
     let tabs = pathcraft_reference::tabs::setup_tabs(&loaded.job, setup, &view)
@@ -1595,6 +1617,94 @@ pub(crate) fn tab_regions(
             top: Some(t.top),
         })
         .collect())
+}
+
+/// A 3D part for the reference's reading of its picked faces: its mesh in the workpiece frame,
+/// its face runs, whether it is a STEP part, and a STEP part's edges ([`picked_solids`]).
+type PickedSolid = (
+    Mesh,
+    Vec<usize>,
+    bool,
+    Vec<pathcraft_reference::bevel::Edge>,
+);
+
+/// The reference's view of a solid [`picked_solids`] read.
+fn solid_view(s: &PickedSolid) -> pathcraft_reference::SolidView<'_> {
+    let (mesh, runs, step, edges) = s;
+    pathcraft_reference::SolidView {
+        mesh,
+        faces: if *step {
+            pathcraft_reference::faces::PartFaces::Step {
+                face_runs: runs,
+                triangles: mesh.triangle_count(),
+            }
+        } else {
+            pathcraft_reference::faces::PartFaces::Mesh(mesh)
+        },
+        edges,
+    }
+}
+
+/// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, or whose
+/// silhouette it follows (`select: all`, M2j.18), each in the
+/// workpiece frame with its face runs and whether it is a STEP part (M2j.3): read with its
+/// faces as `target_triangles` reads them, only with `ctx` and only for such a part.
+pub(crate) fn picked_solids(
+    ctx: Option<&Ctx>,
+    loaded: &Loaded,
+    setup: usize,
+    parts: &BTreeMap<String, PartGeom>,
+    origin: Vec3,
+    wants: &dyn Fn(&pathcraft_job::Operation) -> bool,
+) -> Result<BTreeMap<String, PickedSolid>, CommandError> {
+    let mut out = BTreeMap::new();
+    let (Some(ctx), Some(s)) = (ctx, loaded.job.setups.get(setup)) else {
+        return Ok(out);
+    };
+    for op in &s.operations {
+        let picks = op.enabled && wants(op);
+        let id = match (&op.geometry.part, loaded.job.parts.as_slice()) {
+            (Some(id), _) => id.as_str(),
+            (None, [only]) => only.id.as_str(),
+            _ => continue,
+        };
+        if !picks || out.contains_key(id) {
+            continue;
+        }
+        let Some(PartGeom::Solid(mesh)) = parts.get(id) else {
+            continue;
+        };
+        let Some((index, part)) = loaded
+            .job
+            .parts
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.id == id)
+        else {
+            continue;
+        };
+        let read = crate::load::load_part_with_faces(ctx, loaded, index, part, true)?;
+        let step = part.source.format == pathcraft_job::PartFormat::Step;
+        let edges = read
+            .faces
+            .edges()
+            .iter()
+            .map(|e| pathcraft_reference::bevel::Edge {
+                vertices: e.vertices.clone(),
+                faces: e.faces.clone(),
+            })
+            .collect();
+        out.insert(
+            id.to_owned(),
+            (
+                solid_in_workpiece(mesh, origin)?,
+                read.faces.runs(),
+                step,
+                edges,
+            ),
+        );
+    }
+    Ok(out)
 }
 
 /// The allowance a setup's final stock is judged with (D82): the smallest one of its enabled
@@ -1625,7 +1735,7 @@ pub(crate) fn verify_input(
     parts: &BTreeMap<String, PartGeom>,
     start: Pose,
 ) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
-    verify_input_part(loaded, machine, setup, context, parts, start).map(|(i, n, _)| (i, n))
+    verify_input_part(None, loaded, machine, setup, context, parts, start).map(|(i, n, _)| (i, n))
 }
 
 /// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job), with
@@ -1643,9 +1753,12 @@ pub(crate) fn verify_input_for(
     start: Pose,
 ) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
     let (mut input, note, part_id) =
-        verify_input_part(loaded, machine, setup, context, parts, start)?;
-    if let Some(id) = part_id {
-        input.expect.target_triangles = target_triangles(ctx, loaded, setup, &id)?;
+        verify_input_part(Some(ctx), loaded, machine, setup, context, parts, start)?;
+    if let Some(VerifiedPart { id, bevelled }) = part_id {
+        // A bevelled part (M2j.15) counts its faces over its own triangles: the reference's
+        // runs, in the part's face order.
+        input.expect.target_triangles =
+            target_triangles(ctx, loaded, setup, &id, bevelled.as_ref())?;
     }
     Ok((input, note))
 }
@@ -1656,6 +1769,7 @@ fn target_triangles(
     loaded: &Loaded,
     setup: usize,
     id: &str,
+    bevelled: Option<&pathcraft_reference::bevel::Bevelled>,
 ) -> Result<Option<Vec<bool>>, CommandError> {
     let job = &loaded.job;
     // No operation of the setup selects faces: the whole part, without reading its faces.
@@ -1669,6 +1783,22 @@ fn target_triangles(
     };
     if !selects_faces {
         return Ok(None);
+    }
+    if let Some(b) = bevelled {
+        let faces = pathcraft_reference::faces::PartFaces::Step {
+            face_runs: &b.face_runs,
+            triangles: b.mesh.triangle_count(),
+        };
+        return pathcraft_reference::faces::target_triangles_bevelled(
+            job, setup, id, faces, &b.bevels,
+        )
+        .map_err(|e| {
+            CommandError::new(
+                e.code,
+                format!("the faces to verify the program against: {}", e.message),
+            )
+            .at(loaded.locate(&e.pointer))
+        });
     }
     let read = crate::load::load_part_with_faces(ctx, loaded, index, part, true)?;
     let PartGeom::Solid(mesh) = &read.geom else {
@@ -1694,16 +1824,31 @@ fn target_triangles(
     })
 }
 
-/// The oracle's plain inputs for one setup and the id of the part it verifies against (`None`
-/// for a laser setup).
+/// The part a setup is verified against: its id and, for a part with bevels taken off
+/// (M2j.15), the reference's face runs over the bevelled triangles.
+struct VerifiedPart {
+    id: String,
+    bevelled: Option<pathcraft_reference::bevel::Bevelled>,
+}
+
+/// The oracle's plain inputs for one setup and the part it verifies against (`None` for a
+/// laser setup).
 fn verify_input_part(
+    ctx: Option<&Ctx>,
     loaded: &Loaded,
     machine: &Machine,
     setup: usize,
     context: &SetupContext,
     parts: &BTreeMap<String, PartGeom>,
     start: Pose,
-) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic, Option<String>), CommandError> {
+) -> Result<
+    (
+        pathcraft_oracle::VerifyInput,
+        Diagnostic,
+        Option<VerifiedPart>,
+    ),
+    CommandError,
+> {
     let job = &loaded.job;
     let s = job
         .setups
@@ -1717,6 +1862,35 @@ fn verify_input_part(
         (mesh, note, None)
     } else {
         verification_part(loaded, setup, context, parts)?
+    };
+    // A chamfer on picked edges (D137, M2j.15): the part with the bevels the job asks for taken
+    // off, derived by the reference from the job and the part alone.
+    let mut bevelled_runs = None;
+    let part = match (ctx, laser, part_id.as_deref()) {
+        (Some(_), false, Some(id)) => {
+            let solids = picked_solids(ctx, loaded, setup, parts, context.wcs_origin, &|op| {
+                matches!(op.kind, pathcraft_job::OpKind::Chamfer(_))
+                    && matches!(op.geometry.select, pathcraft_job::Selection::Edges(_))
+            })?;
+            let view = |p: &str| {
+                Some(pathcraft_reference::PartView {
+                    curves: None,
+                    top: 0.0,
+                    solid: solids.get(p).map(solid_view),
+                })
+            };
+            match pathcraft_reference::bevel::bevelled_part(job, setup, id, &view)
+                .map_err(|e| CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer)))?
+            {
+                Some(b) => {
+                    let mesh = b.mesh.clone();
+                    bevelled_runs = Some(b);
+                    mesh
+                }
+                None => part,
+            }
+        }
+        _ => part,
     };
     // A STEP part is a tessellation; the oracle's report states its tolerance (oracle.md §1).
     let tessellation_tol = part_id
@@ -1849,7 +2023,7 @@ fn verify_input_part(
             ignore_regions: if laser {
                 Vec::new()
             } else {
-                tab_regions(loaded, setup, context, parts)?
+                tab_regions(ctx, loaded, setup, context, parts)?
             },
             // M6.14 sets it for a rotary setup's part.
             faces: None,
@@ -1861,7 +2035,11 @@ fn verify_input_part(
         tessellation_tol,
         fixtures,
     };
-    Ok((input, note, part_id))
+    let verified = part_id.map(|id| VerifiedPart {
+        id,
+        bevelled: bevelled_runs,
+    });
+    Ok((input, note, verified))
 }
 
 /// The oracle's fixtures of setup `s` (in the WCS where they turn with the part, machine
@@ -2144,6 +2322,7 @@ pub(crate) fn cycle_time(
 /// of architecture §3 `thread` (D33), never from the strategy or the toolpaths. Empty for a
 /// setup without threads.
 pub(crate) fn thread_specs(
+    ctx: &Ctx,
     loaded: &Loaded,
     setup: usize,
     context: &SetupContext,
@@ -2153,11 +2332,17 @@ pub(crate) fn thread_specs(
     use pathcraft_oracle::thread::ThreadKind;
     let origin = context.wcs_origin;
     let drawings = drawings(parts, origin)?;
+    // A thread on a 3D part's faces (D139, M5.55): the part read with its faces.
+    let solids = picked_solids(Some(ctx), loaded, setup, parts, origin, &|op| {
+        matches!(op.kind, pathcraft_job::OpKind::Thread(_))
+            && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_))
+    })?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
+            solid: solids.get(id).map(solid_view),
         })
     };
     let threads =
@@ -2170,6 +2355,8 @@ pub(crate) fn thread_specs(
             axis_dir: t.axis_dir,
             major_d: t.major_d,
             pitch: t.pitch,
+            crest_d: t.crest_d,
+            root_d: t.root_d,
             hand: match t.hand {
                 pathcraft_job::ThreadHand::Right => Hand::Right,
                 pathcraft_job::ThreadHand::Left => Hand::Left,
@@ -2222,7 +2409,7 @@ pub(crate) fn check_setup(
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
         Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
         None => {
-            let threads = thread_specs(loaded, g.setup_index, &g.context, &g.parts)?;
+            let threads = thread_specs(ctx, loaded, g.setup_index, &g.context, &g.parts)?;
             crate::verified::judge_threads(files, &input, &spans, &threads, &ctx.cancel)?
         }
     };
