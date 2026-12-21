@@ -818,6 +818,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Move the parts at least a tool diameter apart, or hold this part another way.",
     ),
     e(
+        "faces_differ",
+        "Value differs from the picked faces",
+        "The operation's own value (its side, width or bottom) is not the one the faces you \
+         picked on the part give. The operation runs with its own value, and the message names \
+         the faces' value.",
+        "Keep your value if you meant it, or set the field to the faces' value.",
+    ),
+    e(
         "tab_not_bridged",
         "Parts not joined to the stock",
         "At the top of the tabs, the named parts are not connected to the stock around the cut. \

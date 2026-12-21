@@ -396,7 +396,7 @@ fn zip_chains(a: &[(f64, u32)], b: &[(f64, u32)], vs: &[Vec3], n: Vec3, ts: &mut
 /// A closed solid of rectangular columns on z = 0 (M3.11): the grid `xs × ys` (increasing), the
 /// cell `(i, j)` a column up to `h(i, j)` (> 0). The walls between columns of different heights
 /// carry every vertex their neighbours put on their edges, so no edge has a T-junction.
-fn columns(xs: &[f64], ys: &[f64], h: impl Fn(usize, usize) -> f64) -> Mesh {
+pub(crate) fn columns(xs: &[f64], ys: &[f64], h: impl Fn(usize, usize) -> f64) -> Mesh {
     let (nx, ny) = (xs.len() - 1, ys.len() - 1);
     // The height of a cell, 0 outside the grid.
     let height = |i: isize, j: isize| {
@@ -1838,7 +1838,24 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_LASER_PROJECTED)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
+        .chain(ENTRIES_FACES)
 }
+
+/// Operations on picked faces of a 3D part (M2j): the part is the finished shape, which the
+/// oracle judges against.
+const ENTRIES_FACES: &[Entry] = &[Entry {
+    // A 60 x 40 x 12 mm plate with a 30 x 20 mm pocket 6 mm deep, its floor at z 6.
+    name: "41-pocket-on-faces",
+    part: Source::Stl(|| {
+        columns(
+            &[0.0, 15.0, 45.0, 60.0],
+            &[0.0, 10.0, 30.0, 40.0],
+            |i, j| {
+                if i == 1 && j == 1 { 6.0 } else { 12.0 }
+            },
+        )
+    }),
+}];
 
 /// The engraved-text corpus (M5.4, D78): a line of text in the corpus font (generated in code,
 /// `crate::test_font`, written under the build directory before a run) engraved into a plate
