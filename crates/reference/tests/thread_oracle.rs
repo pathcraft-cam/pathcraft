@@ -114,6 +114,7 @@ fn spec(t: &Thread) -> ThreadSpec {
         major_d: t.major_d,
         pitch: t.pitch,
         crest_d: t.crest_d,
+        root_d: t.root_d,
         hand: match t.hand {
             ThreadHand::Right => Hand::Right,
             ThreadHand::Left => Hand::Left,

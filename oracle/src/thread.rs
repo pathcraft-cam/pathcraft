@@ -691,7 +691,13 @@ pub enum ThreadKind {
 /// One thread of the part, as the reference supplies it (oracle.md §2c item 4). The profile is
 /// the ISO 68-1 basic profile from the major diameter and the pitch, never a table, cut off at
 /// the crest diameter `crest_d` (D116): an external thread's crest at most `D`, an internal
-/// one's at least `D₁`. Its roots are the basic profile's.
+/// one's at least `D₁`. Two walls follow from it, both on the basic profile's flanks:
+///
+/// * **the target** ([`Self::target_radius`]), with the basic profile's roots: what a program
+///   must cut, the leftover measure's surface;
+/// * **the wall** ([`Self::wall_radius`]), with its roots at `root_d` (D116 (c)), the flanks run
+///   on past the basic root: the part's surface for the gouge rule, so a root cut deeper than
+///   basic, down to `root_d`, is no gouge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThreadSpec {
     /// A point on the thread's axis, in the workpiece frame.
@@ -706,6 +712,12 @@ pub struct ThreadSpec {
     /// at most `D` for an external thread and at least `D₁` for an internal one. It must lie in
     /// `[D₁, D]` (each end widened by [`CREST_SLACK`]); `D` and `D₁` give the basic profile.
     pub crest_d: f64,
+    /// The deepest root's diameter (mm), the limit the reference states (D116 (c)): at least
+    /// `D` for an internal thread, at most `D₁` for an external one; `D` or `D₁` keeps the basic
+    /// root. It must lie between the basic root and the fundamental triangle's tip, where the
+    /// flanks meet (`D + H/4` inside, `D₁ − H/2` outside), each end widened by
+    /// [`CREST_SLACK`].
+    pub root_d: f64,
     pub hand: Hand,
     pub kind: ThreadKind,
     /// The thread runs from `z_lo` to `z_hi` along the axis (mm, workpiece frame).
@@ -723,6 +735,15 @@ pub enum ThreadError {
     Invalid(String),
     /// An axis other than +Z: `unsupported_axis_mode` (AGENTS.md rule 7).
     Axis(String),
+}
+
+/// The root diameter of the basic profile: `D` for an internal thread, `D₁` for an external
+/// one (no root deeper than basic).
+pub fn basic_root_d(major_d: f64, pitch: f64, kind: ThreadKind) -> f64 {
+    match kind {
+        ThreadKind::Internal => major_d,
+        ThreadKind::External => major_d - 1.25 * (0.75f64.sqrt() * pitch),
+    }
 }
 
 /// The crest diameter of the basic profile, uncut: `D` for an external thread, `D₁ = D − 2 ·
@@ -748,6 +769,7 @@ impl ThreadSpec {
             self.major_d,
             self.pitch,
             self.crest_d,
+            self.root_d,
             self.z_lo,
             self.z_hi,
             self.phase_z,
@@ -768,6 +790,17 @@ impl ThreadSpec {
             return Err(ThreadError::Invalid(format!(
                 "a thread's crest diameter {} lies outside its basic profile, {d1} to {d}",
                 self.crest_d
+            )));
+        }
+        let (lo, hi) = match self.kind {
+            ThreadKind::Internal => (d, d + 0.25 * self.h_fund()),
+            ThreadKind::External => (d1 - 0.5 * self.h_fund(), d1),
+        };
+        if self.root_d < lo - CREST_SLACK || self.root_d > hi + CREST_SLACK {
+            return Err(ThreadError::Invalid(format!(
+                "a thread's root diameter {} lies outside {lo} to {hi}, from its basic root to \
+                 where its flanks meet",
+                self.root_d
             )));
         }
         if self.z_hi <= self.z_lo {
@@ -807,48 +840,95 @@ impl ThreadSpec {
 
     /// The radii the wall spans, `(low, high)`: the basic profile's `D₁/2` and `D/2`, the crest
     /// side cut off at `crest_d/2` (the high end for an external thread, the low end for an
-    /// internal one; D116). `crest_d` is clamped to `[D₁, D]`, so rounding within
-    /// [`CREST_SLACK`] never widens the profile.
+    /// internal one; D116), the root side at `root_d/2` (D116 (c)). Both are clamped to their
+    /// ranges ([`Self::check`]), so rounding within [`CREST_SLACK`] never widens the profile.
     pub fn wall_radii(&self) -> (f64, f64) {
+        self.radii(self.root_d)
+    }
+
+    /// The radii the target spans: [`Self::wall_radii`] with the basic profile's root.
+    pub fn target_radii(&self) -> (f64, f64) {
+        self.radii(basic_root_d(self.major_d, self.pitch, self.kind))
+    }
+
+    /// The radii the thread decides ([`Self::decides`]): from `D₁/2` to `D/2`, widened to the
+    /// root's radius past the basic root.
+    pub fn ring_radii(&self) -> (f64, f64) {
         let (r1, r2) = (0.5 * self.minor_d(), 0.5 * self.major_d);
-        let rc = (0.5 * self.crest_d).clamp(r1, r2);
         match self.kind {
-            ThreadKind::Internal => (rc, r2),
-            ThreadKind::External => (r1, rc),
+            ThreadKind::Internal => (r1, self.wall_radii().1.max(r2)),
+            ThreadKind::External => (self.wall_radii().0.min(r1), r2),
         }
     }
 
-    /// The axial half-width `|s′|` at which the basic profile's flank reaches radius `r`
-    /// (between `P/8` at `D₁/2` and `7P/16` at `D/2`, which it returns exactly at the ends).
+    /// The crest and root radii, `(low, high)`, for a root of diameter `root_d`.
+    fn radii(&self, root_d: f64) -> (f64, f64) {
+        let (r1, r2) = (0.5 * self.minor_d(), 0.5 * self.major_d);
+        let h = self.h_fund();
+        let rc = (0.5 * self.crest_d).clamp(r1, r2);
+        match self.kind {
+            ThreadKind::Internal => (rc, (0.5 * root_d).clamp(r2, r2 + 0.125 * h)),
+            ThreadKind::External => ((0.5 * root_d).clamp(r1 - 0.25 * h, r1), rc),
+        }
+    }
+
+    /// The axial half-width `|s′|` at which the flank, run on past the basic profile, reaches
+    /// radius `r`: `P/8` at `D₁/2` and `7P/16` at `D/2` (exactly), linear between and beyond.
     pub fn flank_at(&self, r: f64) -> f64 {
         let p = self.pitch;
         let (r1, r2) = (0.5 * self.minor_d(), 0.5 * self.major_d);
-        if r <= r1 {
+        if r == r1 {
             p / 8.0
-        } else if r >= r2 {
+        } else if r == r2 {
             7.0 * p / 16.0
         } else {
-            p / 8.0 + (r - r1) * (5.0 * p / 16.0) / (r2 - r1)
+            self.flank_line(r)
         }
     }
 
-    /// The wall radius at axial phase `s` (any real; period `P`): the basic profile, clamped to
-    /// [`Self::wall_radii`]. With `s′ = s` folded into `[−P/2, P/2)`, the basic profile is the
-    /// minor-diameter flat `D₁/2` for `|s′| ≤ P/8`, the major-diameter flat `D/2` for
-    /// `|s′| ≥ 7P/16`, and the 30° flank between them (radial `5/8 H` over axial `5P/16`).
+    /// The flank's line: `P/8 + (r − r₁)·(5P/16)/(r₂ − r₁)`, for any `r`.
+    pub fn flank_line(&self, r: f64) -> f64 {
+        let p = self.pitch;
+        let (r1, r2) = (0.5 * self.minor_d(), 0.5 * self.major_d);
+        p / 8.0 + (r - r1) * (5.0 * p / 16.0) / (r2 - r1)
+    }
+
+    /// The wall radius at axial phase `s` (any real; period `P`): the gouge rule's surface,
+    /// [`Self::profile_radius`] within [`Self::wall_radii`].
     pub fn wall_radius(&self, s: f64) -> f64 {
+        let (lo, hi) = self.wall_radii();
+        self.profile_radius(s, lo, hi)
+    }
+
+    /// The target radius at axial phase `s`: [`Self::profile_radius`] within
+    /// [`Self::target_radii`].
+    pub fn target_radius(&self, s: f64) -> f64 {
+        let (lo, hi) = self.target_radii();
+        self.profile_radius(s, lo, hi)
+    }
+
+    /// The profile at axial phase `s`, clamped to `[lo, hi]`. With `s′ = s` folded into
+    /// `[−P/2, P/2)`, the basic profile is the minor-diameter flat `D₁/2` for `|s′| ≤ P/8`, the
+    /// major-diameter flat `D/2` for `|s′| ≥ 7P/16`, and the 30° flank between them (radial
+    /// `5/8 H` over axial `5P/16`); past either flat the flank runs on at the same slope, toward
+    /// the fundamental triangle's tips (a deeper root, D116 (c)).
+    pub fn profile_radius(&self, s: f64, lo: f64, hi: f64) -> f64 {
         let p = self.pitch;
         let sp = (s + 0.5 * p).rem_euclid(p) - 0.5 * p;
         let a = sp.abs();
         let (r1, r2) = (0.5 * self.minor_d(), 0.5 * self.major_d);
-        let basic = if a <= p / 8.0 {
+        let slope = (r2 - r1) / (5.0 * p / 16.0);
+        let basic = if a < p / 8.0 {
+            r1 - (p / 8.0 - a) * slope
+        } else if a == p / 8.0 {
             r1
-        } else if a >= 7.0 * p / 16.0 {
+        } else if a > 7.0 * p / 16.0 {
+            r2 + (a - 7.0 * p / 16.0) * slope
+        } else if a == 7.0 * p / 16.0 {
             r2
         } else {
             r1 + (r2 - r1) * (a - p / 8.0) / (5.0 * p / 16.0)
         };
-        let (lo, hi) = self.wall_radii();
         basic.clamp(lo, hi)
     }
 
@@ -868,18 +948,31 @@ impl ThreadSpec {
         ((dx * dx + dy * dy).sqrt(), m::atan2(dy, dx), p[2])
     }
 
-    /// Whether the thread decides the point: within its Z range and in the ring between the
-    /// minor and major radius. Elsewhere the mesh decides.
+    /// Whether the thread decides the point: within its Z range and its ring
+    /// ([`Self::ring_radii`]). Elsewhere the mesh decides.
     pub fn decides(&self, p: [f64; 3]) -> bool {
         let (r, _, z) = self.cylindrical(p);
-        (self.z_lo..=self.z_hi).contains(&z)
-            && (0.5 * self.minor_d()..=0.5 * self.major_d).contains(&r)
+        let (lo, hi) = self.ring_radii();
+        (self.z_lo..=self.z_hi).contains(&z) && (lo..=hi).contains(&r)
     }
 
-    /// Whether the point is part material, for a point the thread decides ([`Self::decides`]).
+    /// Whether the point is part material by the wall (the gouge rule's), for a point the
+    /// thread decides ([`Self::decides`]).
     pub fn is_material(&self, p: [f64; 3]) -> bool {
         let (r, th, z) = self.cylindrical(p);
         let w = self.wall_radius(self.phase(th, z));
+        match self.kind {
+            ThreadKind::Internal => r >= w,
+            ThreadKind::External => r <= w,
+        }
+    }
+
+    /// Whether the point lies on the material side of the target (the basic root), for a point
+    /// the thread decides. Between the target and the wall lies the root a program may cut
+    /// deeper, or leave.
+    pub fn is_target_material(&self, p: [f64; 3]) -> bool {
+        let (r, th, z) = self.cylindrical(p);
+        let w = self.target_radius(self.phase(th, z));
         match self.kind {
             ThreadKind::Internal => r >= w,
             ThreadKind::External => r <= w,
@@ -891,13 +984,24 @@ impl ThreadSpec {
     /// curve, shifted by the phase). This is at least the true distance `δ`, and the true
     /// distance is at least `δ_ax · cos λ` with the lead angle `λ` (oracle.md §2c item 4).
     pub fn axial_distance(&self, p: [f64; 3]) -> f64 {
+        let (lo, hi) = self.wall_radii();
+        self.profile_distance(p, lo, hi)
+    }
+
+    /// [`Self::axial_distance`] to the target ([`Self::target_radii`]).
+    pub fn target_axial_distance(&self, p: [f64; 3]) -> f64 {
+        let (lo, hi) = self.target_radii();
+        self.profile_distance(p, lo, hi)
+    }
+
+    /// The distance in the point's axial half-plane to the profile clamped to `[lo, hi]`.
+    fn profile_distance(&self, p: [f64; 3], lo: f64, hi: f64) -> f64 {
         let (r, th, z) = self.cylindrical(p);
         let s = self.phase(th, z);
         let pp = self.pitch;
         let base = (s / pp).floor() * pp;
         // One period of the profile as a polyline in (r, s), centred on a minor flat, and its
-        // neighbours; the crest cut off at its diameter (D116).
-        let (lo, hi) = self.wall_radii();
+        // neighbours; the crest cut off at its diameter, the root at its own (D116).
         let (a_lo, a_hi) = (self.flank_at(lo), self.flank_at(hi));
         let period = [
             (hi, -0.5 * pp),

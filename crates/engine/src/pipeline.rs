@@ -461,6 +461,9 @@ pub(crate) fn generate(
         // The strategy cuts by the faces' triangles (M2h.12), in the mesh's order, which the
         // workpiece frame keeps (`faces` module).
         c.faces = crate::faces::check_selection(ctx, loaded, setup_index, j, op)?.map(Arc::from);
+        // A thread on a 3D part's faces (D139): its target is checked before anything else,
+        // so an error of the faces comes ahead of a strategy's refusal.
+        crate::faces::check_thread_faces(ctx, loaded, setup_index, j, op, c.wcs_origin)?;
         // A face selection the strategy does not cut is refused before the solid is prepared,
         // so no error of the part's frame comes ahead of it.
         if let Some(e) =
@@ -2251,6 +2254,7 @@ pub(crate) fn thread_specs(
             major_d: t.major_d,
             pitch: t.pitch,
             crest_d: t.crest_d,
+            root_d: t.root_d,
             hand: match t.hand {
                 pathcraft_job::ThreadHand::Right => Hand::Right,
                 pathcraft_job::ThreadHand::Left => Hand::Left,
