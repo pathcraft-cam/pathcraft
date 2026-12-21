@@ -823,3 +823,52 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
             .is_empty()
     );
 }
+
+/// A chamfer on picked faces of a mesh part plans, posts and passes the oracle (M2j.6): the
+/// chamfered block's four bevel faces, each named by its first triangle; a `side` the faces
+/// contradict is an error at the side.
+#[test]
+fn a_chamfer_on_picked_slopes_passes_the_oracle() {
+    let stl = pathcraft_mesh::stl::write_binary(&crate::corpus_tests::chamfered_block(
+        60.0, 40.0, 12.0, 2.0, 2.0,
+    ));
+    let hash = sha256::hex(&stl);
+    let job = |side: &str| {
+        crate::zlevel_tests::mesh_job(
+            &stl,
+            [0.0, 0.0, 0.0],
+            [60.0, 40.0, 12.0],
+            json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 }),
+            json!([{
+                "id": "chamfer", "tool": "finisher",
+                "kind": { "chamfer": { "width": 2, "side": side } },
+                "geometry": {
+                    "select": { "faces": [12, 14, 16, 18] },
+                    "faces_sha256": hash
+                },
+                "feeds": { "rpm": 18000, "cut": 800, "plunge": 300 }
+            }]),
+        )
+    };
+    let checked = crate::zlevel_tests::check(stl.clone(), job("outside"));
+    crate::zlevel_tests::assert_passes(checked.judged.report());
+    let report = checked.judged.report();
+    assert_eq!(report.metrics.max_leftover_mm, 0.0, "{:?}", report.metrics);
+    let r = Registry::new();
+    let mut ctx = ctx_with(&[("dome.stl", stl.clone())]);
+    let e = r
+        .invoke(
+            &mut ctx,
+            "toolpath.generate",
+            json!({ "job": job("inside") }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert_eq!(
+        e.location,
+        Some(Location::Param {
+            pointer: "/job/setups/0/operations/0/kind/chamfer/side".into()
+        }),
+        "{e}"
+    );
+}

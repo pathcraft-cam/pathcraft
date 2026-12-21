@@ -124,14 +124,19 @@ fn circle(r: f64, z: f64, n: usize) -> Vec<Vec3> {
 const L_ARC: usize = 12;
 
 fn l_loop(r: f64, d: f64, z: f64) -> Vec<Vec3> {
+    l_loop_of(r, d, z, L_ARC)
+}
+
+/// [`l_loop`] with `arc` edges round the fillet.
+fn l_loop_of(r: f64, d: f64, z: f64, arc: usize) -> Vec<Vec3> {
     let mut pts = vec![
         Vec3::new(d, d, z),
         Vec3::new(40.0 - d, d, z),
         Vec3::new(40.0 - d, 20.0 - d, z),
     ];
     let (c, rr) = (20.0 + r, r + d);
-    for k in 0..=L_ARC {
-        let t = -0.5 * m::PI - 0.5 * m::PI * k as f64 / L_ARC as f64;
+    for k in 0..=arc {
+        let t = -0.5 * m::PI - 0.5 * m::PI * k as f64 / arc as f64;
         pts.push(Vec3::new(c + rr * m::cos(t), c + rr * m::sin(t), z));
     }
     pts.push(Vec3::new(20.0 - d, 40.0 - d, z));
@@ -142,29 +147,39 @@ fn l_loop(r: f64, d: f64, z: f64) -> Vec<Vec3> {
 /// The face group of edge `k` of an L loop: each straight side its own (0–2, 4–6), the
 /// fillet's edges one (3: a cylinder, a cone).
 fn l_group(k: usize) -> usize {
+    l_group_of(k, L_ARC)
+}
+
+/// [`l_group`] with `arc` edges round the fillet.
+fn l_group_of(k: usize, arc: usize) -> usize {
     if k < 3 {
         k
-    } else if k < 3 + L_ARC {
+    } else if k < 3 + arc {
         3
     } else {
-        k - L_ARC + 1
+        k - arc + 1
     }
 }
 
 /// An L plate 10 high with a 2 mm × 45° chamfer round its top, its inside corner filleted R5: the
 /// chamfer's faces are 14–20, six planar strips and the cone round the fillet (17).
 fn l_plate() -> Solid {
+    l_plate_of(L_ARC)
+}
+
+/// [`l_plate`] with `arc` facets round the fillet.
+fn l_plate_of(arc: usize) -> Solid {
     let centre = |z: f64| vec![Vec3::new(10.0, 10.0, z)];
     stack(
         &[
             centre(0.0),
-            l_loop(5.0, 0.0, 0.0),
-            l_loop(5.0, 0.0, 8.0),
-            l_loop(5.0, 2.0, 10.0),
+            l_loop_of(5.0, 0.0, 0.0, arc),
+            l_loop_of(5.0, 0.0, 8.0, arc),
+            l_loop_of(5.0, 2.0, 10.0, arc),
             centre(10.0),
         ],
         false,
-        l_group,
+        |k| l_group_of(k, arc),
         7,
     )
 }
@@ -172,7 +187,11 @@ fn l_plate() -> Solid {
 /// A round plate R20 × 10 with a hole R5 through it, countersunk 1 mm × 45° at the top: faces 0
 /// the bottom, 1 the outside, 2 the top, 3 the countersink (a cone), 4 the hole's wall.
 fn countersunk() -> Solid {
-    let n = 48;
+    countersunk_of(48)
+}
+
+/// [`countersunk`] with `n` facets round.
+fn countersunk_of(n: usize) -> Solid {
     stack(
         &[
             circle(5.0, 0.0, n),
@@ -364,53 +383,359 @@ fn a_rim_band_is_bevelled_from_inside() {
     }
 }
 
-/// D132: each value the faces contradict is a warning naming the faces' value, and the
-/// operation runs with its own.
+/// Two solids side by side as one mesh, the second's faces numbered from 100.
+fn merge(a: Solid, b: Solid) -> Solid {
+    let mut vertices: Vec<Vec3> = Vec::new();
+    let mut triangles = Vec::new();
+    for s in [&a, &b] {
+        let base = vertices.len() as u32;
+        vertices.extend(s.mesh.vertices().iter().copied());
+        triangles.extend(s.mesh.triangles().iter().map(|t| t.map(|i| i + base)));
+    }
+    let mut face_of = a.face_of.clone();
+    face_of.extend(b.face_of.iter().map(|f| f + 100));
+    Solid {
+        mesh: Mesh::new(vertices, triangles).unwrap(),
+        face_of,
+    }
+}
+
+/// How far the tool reaches into the plate's chamfer, faces `low`..`high` high and `width`
+/// wide round the square of half side 20, at most (mm; 0 or less: never), from every point of
+/// the chains on the straight runs, the cone checked every 0.01 mm of height.
+fn into_plate(p: &Plan, c: &Context, low: f64, high: f64, width: f64) -> f64 {
+    let cone = cone(c).unwrap();
+    let g = width / (high - low);
+    let mut worst = f64::NEG_INFINITY;
+    for chain in &p.toolpath.chains {
+        let (_, cut) = chain.points.split_last().unwrap();
+        for q in dense(&Chain {
+            points: cut.to_vec(),
+            ..chain.clone()
+        }) {
+            if q.x.abs() > 20.0 && q.y.abs() > 20.0 {
+                continue;
+            }
+            let s = off_square(20.0, q.x, q.y);
+            let mut z = q.z;
+            while z <= high {
+                let flank = (cone.a + (z - q.z) * cone.t).min(cone.big_r) - s;
+                let face = if z < low { 0.0 } else { (z - low) * g };
+                worst = worst.max(flank - face);
+                z += 0.01;
+            }
+        }
+    }
+    worst
+}
+
+/// The plate with the chamfer of `width` at `half` degrees from the axis (its cone's half
+/// angle) round its top at 10: faces 8–11.
+fn plate_at(width: f64, half: f64) -> Solid {
+    let dz = width / m::tan(half.to_radians());
+    solid(&[
+        square(0.0, 0.0),
+        square(20.0, 0.0),
+        square(20.0, 10.0 - dz),
+        square(20.0 - width, 10.0),
+        square(0.0, 10.0),
+    ])
+}
+
+/// A V-bit of 12 mm of `angle` degrees.
+fn vbit(angle: f64) -> Cutter {
+    Cutter::Vbit {
+        d: 12.0,
+        angle,
+        tip_d: 0.0,
+    }
+}
+
+/// D132, the side: one the faces contradict would cut into the part, an error naming both.
 #[test]
-fn values_the_faces_contradict_are_warnings() {
+fn a_side_the_faces_contradict_is_an_error_naming_both() {
+    let e = plan(
+        &chamfer(2.0, ChamferSide::Inside),
+        &ctx(&plate(), &[8, 9, 10, 11]),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/kind/chamfer/side");
+    assert!(e.message.contains("lies outside"), "{e}");
+    assert!(e.message.contains("`inside`"), "{e}");
+    // And the other way round.
+    let e = plan(
+        &chamfer(1.0, ChamferSide::Outside),
+        &ctx(&rim(), &[12, 13, 14, 15]),
+    )
+    .unwrap_err();
+    assert_eq!(e.pointer, "/setups/0/operations/0/kind/chamfer/side");
+    assert!(e.message.contains("lies inside"), "{e}");
+}
+
+/// Bands of both sides in one operation are refused, naming both.
+#[test]
+fn bands_of_both_sides_are_refused() {
+    // The plate with its outline chamfered (faces 8–11) and a pocket whose rim is (16–19).
+    let s = solid(&[
+        square(0.0, 0.0),
+        square(20.0, 0.0),
+        square(20.0, 8.0),
+        square(18.0, 10.0),
+        square(9.0, 10.0),
+        square(8.0, 9.0),
+        square(8.0, 4.0),
+        square(0.0, 4.0),
+    ]);
+    let e = plan(
+        &chamfer(2.0, ChamferSide::Outside),
+        &ctx(&s, &[8, 9, 10, 11, 16, 17, 18, 19]),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/kind/chamfer/side");
+    assert!(e.message.contains("faces 8, 9, 10, 11 outside"), "{e}");
+    assert!(e.message.contains("faces 16, 17, 18, 19 inside"), "{e}");
+}
+
+/// D132, the width, measured down from the band's top: a narrower one cuts that much and
+/// leaves the rest (a warning), a wider one would cut the wall (the error), one within the
+/// tolerance is the band's.
+#[test]
+fn a_width_is_measured_down_from_the_bands_top() {
     let s = plate();
     let faces = [8, 9, 10, 11];
-    // The width.
-    let p = plan(&chamfer(3.0, ChamferSide::Outside), &ctx(&s, &faces)).unwrap();
+    let p = plan(&chamfer(1.0, ChamferSide::Outside), &ctx(&s, &faces)).unwrap();
     assert_eq!(p.diagnostics.len(), 1, "{:?}", p.diagnostics);
     let d = &p.diagnostics[0];
     assert_eq!(d.code, code::FACES_DIFFER);
     assert_eq!(d.severity, Severity::Warning);
     assert_eq!(d.pointer, "/setups/0/operations/0/kind/chamfer/width");
     assert!(d.message.contains("2.000 mm wide"), "{}", d.message);
-    assert!(d.message.contains("the width is 3 mm"), "{}", d.message);
-    // It cuts 3 mm deep from the band's lower end.
-    let z = p.toolpath.chains[0].points[0].z;
-    assert!(near(z, 7.5 + WALL_MARGIN), "{z}");
-    assert_eq!(p.toolpath.chains[0].material_top, 11.0);
-    // Within the tolerance it agrees.
-    let p = plan(
-        &chamfer(2.0 + 0.5 * WIDTH_TOL, ChamferSide::Outside),
-        &ctx(&s, &faces),
-    )
-    .unwrap();
-    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
-    // The side.
-    let p = plan(&chamfer(2.0, ChamferSide::Inside), &ctx(&s, &faces)).unwrap();
-    let d = &p.diagnostics[0];
-    assert_eq!(d.code, code::FACES_DIFFER);
-    assert_eq!(d.pointer, "/setups/0/operations/0/kind/chamfer/side");
-    assert!(d.message.contains("lies outside"), "{}", d.message);
-    assert!(d.message.contains("`inside`"), "{}", d.message);
-    // The tool's angle: a 60° V-bit's half angle is 30°, the faces' 45°.
+    assert!(d.message.contains("leaves 1.000 mm"), "{}", d.message);
+    // The tip at the cut's lower end, 1 mm below the top, the flank on the face.
+    let chain = &p.toolpath.chains[0];
+    assert!(
+        near(chain.points[0].z, 9.0 + WALL_MARGIN),
+        "{:?}",
+        chain.points[0]
+    );
+    assert_eq!(chain.material_top, 10.0);
+    let into = into_plate(&p, &ctx(&s, &faces), 8.0, 10.0, 2.0);
+    assert!(into <= 1e-9 && into > -0.01, "{into}");
+    // Wider: an error naming the band's width.
+    let e = plan(&chamfer(3.0, ChamferSide::Outside), &ctx(&s, &faces)).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/kind/chamfer/width");
+    assert!(e.message.contains("2.000 mm wide"), "{e}");
+    assert!(e.message.contains("into the wall"), "{e}");
+    // Within the tolerance either way: the whole band, no warning.
+    for w in [2.0 + 0.5 * WIDTH_TOL, 2.0 - 0.5 * WIDTH_TOL] {
+        let p = plan(&chamfer(w, ChamferSide::Outside), &ctx(&s, &faces)).unwrap();
+        assert!(p.diagnostics.is_empty(), "{w}: {:?}", p.diagnostics);
+    }
+}
+
+/// D132, the tool's angle: a wider tool touches the band's top edge, a narrower one the cut's
+/// lower end, so neither flank crosses the face; a difference past the tolerance is a warning
+/// naming both angles, and a smaller one moves the tool as well, without a warning.
+#[test]
+fn a_flank_never_crosses_the_face_whatever_the_tools_angle() {
+    let s = plate();
+    let faces = [8, 9, 10, 11];
+    for (cutter, warns) in [
+        // 100°: 50° against the faces' 45°.
+        (vbit(100.0), Some(("50.0°", "top edge"))),
+        // 60°: 30°.
+        (vbit(60.0), Some(("30.0°", "lower end"))),
+        // 0.1° wider and narrower than the faces: within the tolerance.
+        (
+            Cutter::Chamfer {
+                d: 12.0,
+                angle: 90.2,
+                tip_d: 2.0,
+            },
+            None,
+        ),
+        (
+            Cutter::Chamfer {
+                d: 12.0,
+                angle: 89.8,
+                tip_d: 2.0,
+            },
+            None,
+        ),
+        (mill(), None),
+    ] {
+        let mut c = ctx(&s, &faces);
+        c.tool = tool(cutter);
+        let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
+        match warns {
+            Some((angle, touches)) => {
+                assert_eq!(p.diagnostics.len(), 1, "{:?}", p.diagnostics);
+                let d = &p.diagnostics[0];
+                assert_eq!(d.code, code::FACES_DIFFER);
+                assert_eq!(d.pointer, "/setups/0/operations/0/tool");
+                assert!(d.message.contains(angle), "{}", d.message);
+                assert!(d.message.contains("45.0°"), "{}", d.message);
+                assert!(d.message.contains(touches), "{}", d.message);
+            }
+            None => assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics),
+        }
+        let into = into_plate(&p, &c, 8.0, 10.0, 2.0);
+        assert!(into <= 1e-9, "{cutter:?}: {into}");
+    }
+}
+
+/// A band at another angle than 45°: 1 mm wide at 30° to the axis, √3 high, cut by a 60° V-bit
+/// whose flank lies on it, and warned of with the 90° mill.
+#[test]
+fn a_band_at_thirty_degrees_fits_a_sixty_degree_v_bit() {
+    let s = plate_at(1.0, 30.0);
+    let faces = [8, 9, 10, 11];
+    let dz = 3f64.sqrt();
     let mut c = ctx(&s, &faces);
-    c.tool = tool(Cutter::Vbit {
-        d: 12.0,
-        angle: 60.0,
-        tip_d: 0.0,
-    });
-    let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
+    c.tool = tool(vbit(60.0));
+    let p = plan(&chamfer(1.0, ChamferSide::Outside), &c).unwrap();
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    let chain = &p.toolpath.chains[0];
+    // The tip 0.5 below the band's lower end, the centre 0.5 · tan 30° off the wall.
+    assert!(
+        (chain.points[0].z - (10.0 - dz - 0.5 + WALL_MARGIN)).abs() < 1e-9,
+        "{:?}",
+        chain.points[0]
+    );
+    let off = 0.5 * m::tan(30f64.to_radians()) + WALL_MARGIN;
+    for q in dense(chain) {
+        if q.x.abs() <= 20.0 || q.y.abs() <= 20.0 {
+            let d = off_square(20.0, q.x, q.y);
+            assert!((d - off).abs() < 1e-6, "{q:?}: {d}");
+        }
+    }
+    assert!(into_plate(&p, &c, 10.0 - dz, 10.0, 1.0) <= 1e-9);
+    // The 90° mill: 45° against 30°, on the free side.
+    let c = ctx(&s, &faces);
+    let p = plan(&chamfer(1.0, ChamferSide::Outside), &c).unwrap();
     assert_eq!(p.diagnostics.len(), 1, "{:?}", p.diagnostics);
-    let d = &p.diagnostics[0];
-    assert_eq!(d.code, code::FACES_DIFFER);
-    assert_eq!(d.pointer, "/setups/0/operations/0/tool");
-    assert!(d.message.contains("30.0°"), "{}", d.message);
-    assert!(d.message.contains("45.0°"), "{}", d.message);
+    assert!(p.diagnostics[0].message.contains("45.0°"));
+    assert!(p.diagnostics[0].message.contains("30.0°"));
+    assert!(into_plate(&p, &c, 10.0 - dz, 10.0, 1.0) <= 1e-9);
+}
+
+/// Bands at several heights in one operation: each cut at its own, the narrower width cutting
+/// the whole of the smaller band and the top of the larger.
+#[test]
+fn bands_at_several_heights_are_cut_each_at_its_own() {
+    // The plate's 2 mm chamfer (faces 8–11) and a block 10 × 10 beside it with a 1 mm one
+    // (faces 108–111).
+    let block = solid(&[
+        ([35.0, 0.0, 35.0, 0.0], 0.0),
+        ([30.0, -5.0, 40.0, 5.0], 0.0),
+        ([30.0, -5.0, 40.0, 5.0], 9.0),
+        ([31.0, -4.0, 39.0, 4.0], 10.0),
+        ([35.0, 0.0, 35.0, 0.0], 10.0),
+    ]);
+    let s = merge(plate(), block);
+    let mut c = ctx(&s, &[8, 9, 10, 11, 108, 109, 110, 111]);
+    c.stock.max.x = 45.0;
+    let p = plan(&chamfer(1.0, ChamferSide::Outside), &c).unwrap();
+    // The plate's band is wider than the cut: a warning.
+    assert_eq!(p.diagnostics.len(), 1, "{:?}", p.diagnostics);
+    assert!(p.diagnostics[0].message.contains("faces 8, 9, 10, 11"));
+    let mut tips: Vec<f64> = p
+        .toolpath
+        .chains
+        .iter()
+        .map(|c| c.points[0].z - WALL_MARGIN)
+        .collect();
+    tips.sort_by(f64::total_cmp);
+    assert_eq!(tips.len(), 2, "{tips:?}");
+    // The block's whole band (the tip 0.5 below it), the plate's top 1 mm.
+    assert!(near(tips[0], 8.5) && near(tips[1], 9.0), "{tips:?}");
+}
+
+/// A slope that ends on a floor has no wall below it: the tip would run into the floor.
+#[test]
+fn a_slope_ending_on_a_floor_is_refused_with_the_place() {
+    // A pocket 18 × 18 whose walls are 1 mm × 45° slopes down to its floor at 9 (faces 12–15).
+    let s = solid(&[
+        square(0.0, 0.0),
+        square(20.0, 0.0),
+        square(20.0, 10.0),
+        square(9.0, 10.0),
+        square(8.0, 9.0),
+        square(0.0, 9.0),
+    ]);
+    let e = plan(
+        &chamfer(1.0, ChamferSide::Inside),
+        &ctx(&s, &[12, 13, 14, 15]),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.pointer.contains("/geometry/select/faces/"), "{e}");
+    assert!(e.message.contains("on a floor or a slope"), "{e}");
+    assert!(e.message.contains(" near ("), "{e}");
+}
+
+/// A band whose lower loop is not level is refused, naming the corner.
+#[test]
+fn a_lower_edge_that_is_not_level_is_refused_with_the_place() {
+    let lift = |mut l: Vec<Vec3>| {
+        l[1].z += 0.005;
+        l
+    };
+    let rect = |a: f64, z: f64| {
+        vec![
+            Vec3::new(-a, -a, z),
+            Vec3::new(a, -a, z),
+            Vec3::new(a, a, z),
+            Vec3::new(-a, a, z),
+        ]
+    };
+    let s = stack(
+        &[
+            vec![Vec3::new(0.0, 0.0, 0.0)],
+            rect(20.0, 0.0),
+            lift(rect(20.0, 8.0)),
+            rect(18.0, 10.0),
+            vec![Vec3::new(0.0, 0.0, 10.0)],
+        ],
+        false,
+        |k| k,
+        4,
+    );
+    let e = plan(
+        &chamfer(2.0, ChamferSide::Outside),
+        &ctx(&s, &[8, 9, 10, 11]),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.message.contains("not level"), "{e}");
+    assert!(e.message.contains("near (20, -20)"), "{e}");
+}
+
+/// Coarse cones are measured along their generators: a fillet of 6 facets per quarter and
+/// countersinks of 12 and 16 facets plan without a warning.
+#[test]
+fn coarse_cones_are_measured_on_their_surface() {
+    let s = l_plate_of(6);
+    let mut c = ctx(&s, &[14, 15, 16, 17, 18, 19, 20]);
+    c.stock.min = Vec3::new(0.0, 0.0, 0.0);
+    c.stock.max = Vec3::new(40.0, 40.0, 10.0);
+    let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    for n in [12, 16] {
+        let p = plan(
+            &chamfer(1.0, ChamferSide::Inside),
+            &ctx(&countersunk_of(n), &[3]),
+        )
+        .unwrap();
+        assert!(
+            p.diagnostics.iter().all(|d| d.code != code::FACES_DIFFER),
+            "{n}: {:?}",
+            p.diagnostics
+        );
+    }
 }
 
 /// A band whose faces are of two widths is an error at the wider face, naming both.
