@@ -1156,6 +1156,19 @@ impl View3d {
         focus
     }
 
+    /// A height `z` of the scene (its frame, `view.scene`'s `frame`) in the workpiece frame, as
+    /// the job's heights are given: unchanged in the workpiece frame, less the WCS origin's in
+    /// the job frame; `None` without a scene, or in the job frame without a WCS origin.
+    pub fn workpiece_z(&self, z: f64) -> Option<f64> {
+        let ViewState::Ready(l) = &self.state else {
+            return None;
+        };
+        match l.frame {
+            Frame::Workpiece => Some(z),
+            Frame::Job => l.wcs_origin.map(|o| z - o[2]),
+        }
+    }
+
     /// Fits the camera to the scene.
     pub fn fit(&mut self) {
         if let ViewState::Ready(l) = &self.state {

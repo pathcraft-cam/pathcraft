@@ -1,6 +1,6 @@
 # Nesting
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 Nesting packs copies of a setup's parts onto its stock: several parts, several copies of
 each, on one sheet. PathCraft places the copies, stores each copy's place in the job, and the
@@ -37,7 +37,7 @@ each of a DXF plate, an SVG tab and an STL block.
 
 Save this as `sheet.json`: a 160 × 110 × 6 mm sheet, two drawings from the built-in example,
 and a profile operation for each that cuts 4 mm deep around the part and inside its hole. Each
-part lies at the stock's corner for now.
+part lies at the stock's corner until it is nested.
 
 ```json file=sheet.json
 {

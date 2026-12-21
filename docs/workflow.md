@@ -1,6 +1,6 @@
 # Workflow procedures
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 The procedures that [AGENTS.md](../AGENTS.md) names but does not spell out. AGENTS.md holds the
 rules; this file says how to carry out the ones that need steps.
@@ -14,11 +14,16 @@ config: questions outside the repo, decisions in the docs.
 - **Adding a question:** take the next free ID `Dn`. IDs are never reused; the used ones are in
   `gh issue list --label owner-question --state all` and in the `Dn:` commits. Open the issue
   (`gh issue create --label owner-question`) with recommendation, alternatives and consequences
-  in the body. Mark the affected doc text **(proposed, open: Dn)**, add `Dn` to the "Blocked by"
-  line of the earliest milestone it blocks in `docs/roadmap.md` and to the same milestone's row
-  in `ROADMAP.md`, and list it under "Owner questions open" there; `cargo xtask docs` checks that
-  these agree. The commit that opens a question is a `chore:` commit, never `Dn:`. Without `gh`
-  access, put the drafted issue in your final message and stop; the owner files it.
+  in the body. The body opens with a short block the owner can answer from alone (D131): the
+  question in one line; two to four lettered options, each in one line, the recommended one
+  marked **(recommended)**; what it blocks; what waiting costs; whether the answer can be
+  undone later. The reasoning and details follow below it. A question that only asks for a
+  value or an approval stays that short. Mark the affected doc text **(proposed, open: Dn)**,
+  add `Dn` to the "Blocked by" line of the earliest milestone it blocks in `docs/roadmap.md`
+  and to the same milestone's row in `ROADMAP.md`, and list it under "Owner questions open"
+  there; `cargo xtask docs` checks that these agree. The commit that opens a question is a
+  `chore:` commit, never `Dn:`. Without `gh` access, put the drafted issue in your final message
+  and stop; the owner files it.
 - **Applying an answer** (one commit, subject `Dn: <summary>`): write the answer into the docs or
   config it governs; remove every marker, the "Blocked by" entries and the "Owner questions open"
   entry (`cargo xtask docs` fails while any is left after a `Dn:` commit exists); close the issue

@@ -1,6 +1,6 @@
 # Oracle (`oracle/`, crate `pathcraft-oracle`) **[ORACLE]**
 
-> **Last reviewed:** 2026-11-15 (review against the code after the M2e and M2f closes)
+> **Last reviewed:** 2026-12-18 (oracle review after the M2 and M3 close)
 
 This file belongs to the owner. Nothing in it changes without the owner's approval (AGENTS.md
 rule 1 and "Owner questions"); it is a separate file so that `CODEOWNERS` can protect it. The
@@ -24,7 +24,7 @@ intended leftover (§2 step 4); for that alone it may call `geom`'s offsetting (
 offsetting bug could at worst excuse leftover inside a tab-sized band, or change which parts the tab
 hold check judges (§2 step 4b, a `warn` finding), never a `block` finding.
 
-**Nested sheets (issue #305; proposed, open for the owner).** On a setup with nesting instances
+**Nested sheets (issue #305).** On a setup with nesting instances
 the derived part keeps every instance of every part standing against the other parts'
 operations (`reference::setup_standing`, `derive::derived_part_standing`): each cut records the
 part its operation works on, and a face inside another part's outline is not lowered by it, so a
@@ -59,6 +59,31 @@ against the derived part exactly as against their `carved_plate` models, which t
 must match within 0.002 mm, the owner's bound (issue #397, 2026-12-06: twice the facet
 tolerance; measured at most 0.000975 mm); a wall cut past the outline and a floor too deep caught at their lines).
 
+**Chamfers on picked edges (D137, M2j.15).** A chamfer that picks a STEP part's edges is judged
+against the part with the bevel it asks for taken off, which the reference derives from the job
+and the part alone (`reference::bevel`): the picked edges chained into closed loops where a
+vertical wall below meets a horizontal planar face above; the top lowered to
+`h − d·(1 − s/w)` within the operation's `width` `w` of the loop, `d = w / tan(α/2)` for the
+tool's included angle `α` (a mitre where the material turns in, an arc within the reference's
+`PATH_TOL` of the circle, its chords inside it, where it turns away); the walls clipped at
+`h − d`; the result checked closed. Anything else (a sloped top, a leaning wall, an open chain,
+a bevel deeper than its wall, bevels that meet or touch, a segment of no length across the tool
+axis, other part geometry in the wedge a bevel removes, a mesh part) is `unsupported`. The faces'
+directions are read within `bevel::FACE_ANGLE_TOL` and the loop's height within
+`bevel::HEIGHT_TOL` (D139's 0.01° and 1e-3 mm in a new use, approved by the owner on 2026-12-21).
+The surgery's work is held to the reference's `MAX_OWNER_WORK` and its output to
+`bevel::MAX_OUTPUT` vertices and triangles (the derived part's segment cap in a new use,
+approved by the owner on 2026-12-21), past either `too_large`. Bevels whose inner lines come
+within `bevel::MEET_TOL` (D139's 1e-3 mm reused as a distance, approved by the owner on
+2026-12-21) of each other or of another boundary of the top face are refused as meeting. Every triangle of the bevelled part keeps the
+face it came from, and each chamfer's bevels form a face after the part's, so the target faces
+(§2 step 4) are read over the bevelled part's own triangles: a face selection names the part's
+faces, a chamfer on edges its bevels (`faces::target_triangles_bevelled`). Tests:
+`crates/reference/src/bevel/tests.rs` (a straight-edged and a circular loop against the
+analytic bevel; the bevel no gouge, a cut `tol.gouge` + 0.002 mm past it a gouge, at an arc
+corner too, an uncut bevel and a cut 0.05 mm short of it leftover; each refusal) and the
+engine's `a_bevelled_part_takes_its_target_faces_over_its_own_triangles`.
+
 **Inlays (M5.39, D113).** An inlay plug's `inlay` link and a clearing pocket's `clears` link
 never reach the reference. Before it plans and before it calls the reference, the engine
 resolves them into a plain flat-bottom `vcarve` (the pocket's bit, `start_depth` S = Df −
@@ -78,9 +103,9 @@ generator code: its BVH queries and drop-cutter (`for_each_in_xy`, `triangles_in
 
 **Enforcement.** `.github/CODEOWNERS` names the owner for `oracle/`, this file,
 `crates/gcode/`, `crates/reference/`, `.github/CODEOWNERS` and
-`.github/workflows/owner-paths.yml`, and branch protection on `main` requires the owner's review for them. While the
-repository is private on GitHub's free plan neither is enforced. Until it is public, the rules
-in AGENTS.md guard these paths: agents write them only when the owner assigns the work, from a
+`.github/workflows/owner-paths.yml`. GitHub requires the owner's review for them only once
+branch protection on `main` asks for code-owner review, which is an open owner question (D15,
+[roadmap.md](roadmap.md), "Open"). Until then the rules in AGENTS.md guard these paths: agents write them only when the owner assigns the work, from a
 session that writes no generator code in that milestone, and the owner reviews every such change
 before it merges (AGENTS.md, "Parallel agents", D33). The `owner-paths` CI job lists every change
 to them in its run summary and fails a pull request that mixes them with other files, unless the
@@ -94,11 +119,12 @@ verify(gcode_text, VerifyInput {
     part: Mesh (in WCS),           stock: StockShape (in WCS),
     dialect: gcode::Profile,       # the target controller's parser profile
     fixtures: [KeepOut { name, min, max, frame: Workpiece | Machine }],
-    tools: BTreeMap<u32, tool::Tool>,      # by T number; data only (cutter, measured_d, flute_length, shank_d, max_ramp_angle, center_cutting)
+    tools: BTreeMap<u32, tool::Tool>,      # by T number; data only (cutter, measured_d, flute_length, shank_d, stickout, holder, max_ramp_angle, center_cutting)
     kinematics: kin::Chain,        # data only; the oracle has its own forward kinematics
     limits: Limits { axes: [AxisLimit { name, min: Option, max: Option, max_feed }] (linear and rotary), max_cut_feed, rpm_min, rpm_max, wcs_origin: Option<Vec3> },
     expect: Expectations { allowance_xy, allowance_z, scallop_max, rapid_policy, ignore_regions: [],
-                           clearance: Plane { z } | Cylinder { point, axis, radius } },
+                           clearance: Plane { z } | Cylinder { point, axis, radius, unit_body_in_fixtures },
+                           faces: Option<Vec<u32>>, target_triangles: Option<Vec<bool>> },
     resolution: Resolution { cell: 0.05 mm },   # from tolerances.json
     start: Vec3,                   # where the reader puts the tool tip before a file's first move (WCS): an
                                    # assumption, not a fact (§2 step 2, "Start position"); rotary axes start at 0
@@ -115,7 +141,7 @@ each operation wrote and, where the operation declares one, its engagement targe
 oracle measures the radial engagement (§2 step 3c) and reports it per operation name. Spans may
 share a name (they are one operation, and must agree on the target) and may not overlap;
 malformed spans are `invalid_input`. Without the list the report has no `engagement` section and
-is byte for byte what it was before the measurement existed.
+with it everything outside that section is the same byte for byte (`oracle/tests/engagement.rs`).
 
 **Tools** are read as data, without `pathcraft-tool`'s helpers: a flat, ball or bull-nose end
 mill becomes the oracle's own cutter shape, its measured diameter (`measured_d`) replacing the
@@ -125,8 +151,10 @@ the oracle's cone (`profile::cone_shape`): its tip flat (`tip_d`, an engraver's 
 included angle and its body diameter, checked by the oracle itself (angle above 0° and below
 180°, tip at least 0 and below the diameter, a finite cone height), else `invalid_input`. A
 measured diameter on a cone kind is `invalid_input` too: its cut width comes from its angle and
-tip, and the oracle cannot know which of them the measurement changed. Any other cutter kind
-(the drill, when it comes) is `invalid_input` until the oracle simulates it.
+tip, and the oracle cannot know which of them the measurement changed. A thread mill is read as
+§2c item 1 says. A cutter kind the tool crate gains later (a drill) is `invalid_input` until the
+oracle simulates it. A cutter whose shank is narrower than itself (a necked tool, a cone wider
+than its shank among them) is simulated with its neck (§2 step 3, "A necked cutter", #41).
 
 **The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
 `pathcraft-reference` derives, above), so strategies and oracle never judge different
@@ -304,8 +332,8 @@ pub trait HeightField: StockModel {
    interval ends. It holds box and cylinder stock (M6.7: each ray starts with its chord through
    the cylinder) and sweeps any fixed tool axis; tool axes that turn are M7.6
    (`unsupported_axis_mode`).
-   * Every cutter the heightmap sweeps is convex, and reaches upward without end as the
-     heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
+   * Every cutter the heightmap sweeps, but a necked one (below), is convex, and reaches
+     upward without end as the heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
      interval. A Z ray loses `[h, ∞)` with the heightmap's own `h`, so the Z rays hold the
      heightmap's heights exactly. An X or Y ray meets the cutter's section at its height, a
      disc whose radius is concave in the height above the tip, so the chord's ends are concave
@@ -313,6 +341,29 @@ pub trait HeightField: StockModel {
      plunges, golden section and bisection to 1e-7 mm of tip travel otherwise).
    * The order-dependent observations of a move (shank, start height, deepest, changed cells,
      contact) and the rapid contact are the heightmap's, taken on the Z rays.
+   * **A necked cutter** (#41; tests `oracle/tests/necked_tool.rs`, the necked cases of
+     `oracle/tests/tridexel.rs` and `oracle/tests/tridexel_tilted.rs`): a tool whose shank is
+     narrower than its cutter is two convex pieces, its flutes (the profile up to the flute
+     length, within the section there) and the shank's column from their top up, and removes
+     what the two sweep. The other cutters reach upward without end as above. On the heightmap
+     a column the flutes pass under is lowered as for any cutter when the shank passes over it
+     too or the flutes' highest top over the move reaches its top; else the flutes cut under
+     stock they do not reach the top of, and the column keeps its height, the true top, over
+     the hollow (a height per cell cannot hold it). The heightmap keeps the hollow's lowest floor
+     and its move per cell, and the cell gouge checks (§2 step 4, the main grid and the fine
+     engraving cells) judge that floor by the same rule as a column's height, so a cut into the
+     part under the kept top is a gouge whatever the flute length (the exact check's depth
+     search reaches only half of it). A thread's region, whose columns take the heightmap's
+     tops, refuses such a hollow (`unsupported`). That move's contact counts the hollow as cut
+     stock, and later moves see stock in it: the stock-presence checks (rapid, holder, shank,
+     engagement, spindle and ramp) read high there, on the safe side. On a part with an
+     overhang of its own the floor below the part's upper envelope can read as a gouge it is
+     not (§2 step 4 takes the part as its upper envelope). The tri-dexel's rays hold the hollow: a Z ray loses the
+     flutes' interval, X and Y rays the chords of both pieces (the cutter cut off at the flute
+     length keeps the convexity the searches need, at any fixed axis), so its tops lie at or
+     below the heightmap's and its contact at or below the heightmap's. The exact gouge check
+     (§2 step 3b) already takes the cutter up to its flute length. The rapid, fixture and
+     engagement checks take the cutter's radius above the flutes, on the safe side.
    * **Any fixed tool axis** `u` (M6.7, `oracle/src/tilted.rs`; tests
      `oracle/tests/tridexel_tilted.rs`). The cutter is convex and reaches without end along
      `u`, so for a ray `o + s·d` and a move `p(t)` the set `{(t, s) : o + s·d ∈ C + p(t)}` is an
@@ -398,7 +449,11 @@ pub trait HeightField: StockModel {
      reads it once; each call then costs the moves it runs. Memory is one stock model and the
      current file's events, plus, only inside a file whose reading fails after lines that cut,
      the stock from before that file, and, once a thread mill has cut and the region's stock is
-     asked for, the region's kept tiles (below).
+     asked for, the region's kept tiles (below). `memory_bytes()` says how much of it the stock
+     models hold, in the units the caps count (issue #44): the heightmap at 8 bytes a cell, a
+     rotary setup's tri-dexel at 8 bytes a ray entry or interval, and the region's move log and
+     kept tiles (48 bytes a tile cell, 16 an interval); the program's text and readings, shared
+     between clones, are not counted.
    * **The thread region's stock** (M5.48, D92): `region_snapshots` and `StockPlayer::region`
      give the region's tri-dexel columns (§2c item 2) at a point, bit for bit those of a run of
      the sequence cut off there, with the snapshot rules above; outside the region the stock is
@@ -457,7 +512,13 @@ pub trait HeightField: StockModel {
      independently ("dog-leg") rather than in a straight line. The tool is swept over the
      axis-aligned box spanned by start and end, at the *lower* of the two Z values, without
      removing stock. Stock reaching more than `height_noise_mm` (§3) into it is `rapid_contact`. The tool here, as in the shank and fixture checks, is the cylinder of the
-     cutter's radius from its tip, which holds a ball or bull-nose cutter: on the safe side.
+     cutter's radius from its tip, which holds a ball, bull-nose or cone cutter: on the safe side.
+     A rapid along the tool axis (the same XY, up or down) sweeps the cutter's own profile
+     instead (flat, ball, bull-nose, cone; `RapidSweep::ProfileAlongAxis`, owner decision, issue
+     #13): such a move sweeps exactly the profile at its lower end and the cylinder above it, so a
+     retract straight up out of a V-groove does not touch the walls the cone just cut. Every other
+     rapid keeps the cylinder, and so do the fixture check, the keep-down sweep and the rotary
+     setups' rapids.
      **Keep-down rapids** (M2h.15, `RapidPolicy::KeepDown { clearance: c }`): a rapid may
      travel below the clearance plane, and is held to `c` from the simulated stock instead.
      The same sweep runs with the cutter grown by `c` in every direction and its tip lowered by
@@ -470,7 +531,9 @@ pub trait HeightField: StockModel {
      does not narrow it for descents; linking keeps a setup's descents `c` clear instead. Vertical
      descents keep their standoff too. Fixtures keep the same clearance (D121, Q1 (a)): the
      fixture check runs with the tool grown by `c` and lowered by it, so a low rapid past a clamp
-     closer than `c` is `fixture_contact`; cutting moves and retract rapids keep their 0 mm rule.
+     closer than `c` is `fixture_contact`, in either fixture frame
+     (`oracle/tests/keep_down_machine_frame.rs`, #42); cutting moves and retract rapids keep their
+     0 mm rule.
      The plane check (a rapid across the work below the clearance plane) does not apply. Keep-down
      rapids on a rotary setup (the clearance cylinder) are `unsupported_axis_mode`. `c` is the
      job's stated clearance, bounded below by the owner's `rapid_keep_down_min_mm` (§3): a
@@ -716,8 +779,8 @@ pub trait HeightField: StockModel {
    * `part_h[q]`: the part's upper envelope at cell centre `q` (the max z of all triangles covering `q`,
      found by rasterising each triangle over the cells in its bbox). Cells outside the part get
      `−∞` (stock should be fully removed there, down to the setup's floor if any).
-   * The comparison below is defined on height fields. Tri-dexel models get their own
-     comparison in M6; the report format stays the same.
+   * The comparison below is defined on height fields. A rotary setup's tri-dexel stock has its
+     own comparison on the rays (step 4a, `compare_rotary`), with the same report format.
    * **Achievable surface** `ach[q]`: the best a 3-axis cutter can do. This is the morphological
      closing of the target (`part_h + allowance_z`, raised to the part dilated by
      `allowance_xy` where that is higher, and the stock bottom where there is no part; the
@@ -750,7 +813,7 @@ pub trait HeightField: StockModel {
      the grid would read as a full-depth gouge wherever a cell centre fell into it. The report
      gives location, depth, and the line of the move that caused it (the move that produced the
      cell's final height, step 3).
-   * **Engraving region** (`oracle::fine`, M5.2; proposed, open for the owner). Where a cone
+   * **Engraving region** (`oracle::fine`, M5.2). Where a cone
      cutter cuts, the same gouge rule runs again on `cell_vbit_engraver_mm` (0.01 mm) cells. The
      region is the tiles (squares of 256 × 256 fine cells on one global lattice, 2.56 mm at
      0.01 mm) whose centre lies within the cutter's radius plus half a tile's diagonal of one of
@@ -775,7 +838,7 @@ pub trait HeightField: StockModel {
      for a layer parallel to a plane and follows the scallop height of the literature (Choi
      and Jerard). Coverage and `scallop_mm` use the same measure; gouges and every safety check
      keep the heights along Z. The excess a finding reports (its value, `max_leftover_mm`)
-     stays the height along Z above its target (proposed to the owner). On a slope the
+     stays the height along Z above its target. On a slope the
      achievable surface, widened by `h` per cell (above), stands `h·tan θ` above a plane target,
      so it excuses up to `h·sin θ` normal to the surface beyond the limit (0.031 mm at 60°, at
      most `h` = 0.035 mm) (test `a_layer_just_past_the_limit_normal_to_the_surface_is_still_leftover`).
@@ -793,9 +856,18 @@ pub trait HeightField: StockModel {
      (`oracle/tests/ignore_regions.rs`). The tabs come from the verification reference
      (`reference::tabs`, D47), which rebuilds each profile's tool-centre loops from the job and
      the placement rule of architecture §3, and the engine passes them as `Tab` regions with
-     the tab's top.
+     the tab's top. A profile on picked walls of a 3D part (D134, M2j.3) runs on the walls' own
+     loops, which the reference reads from the part's triangles (`reference::walls`): the
+     bottom boundary of each band of picked faces joined by shared edges, projected along the
+     tool axis; a band with one boundary (an open chain) is an error naming its ends. Its side
+     is the operation's (D132), its bottom `heights.bottom` or else the walls' lowest point. A
+     profile with `select: all` on a 3D part (M2j.18) runs on the part's silhouette along the
+     tool axis, which the reference builds itself (`reference::silhouette`): the union of the
+     part's projected triangles as labelled faces of their arrangement, through-holes kept; its
+     bottom is `heights.bottom` or else the part's lowest point.
    * **Target faces** (M2h.13, `Expectations::target_triangles`): when the job finishes only
-     some faces of the part (a face-limited waterline, architecture §3 "Face selections"), the
+     some faces of the part (a face-limited waterline, architecture §3 "Face selections"; a
+     profile, pocket or chamfer on picked faces, D135), the
      mask over the part's triangles says which are the target. A cell that ignore regions do not
      excuse, with stock above its target by more than `scallop_max + tol.leftover`, is
      attributed to the part triangle nearest its stock top `(x, y, stock_h)`, the point the
@@ -807,8 +879,9 @@ pub trait HeightField: StockModel {
      coverage share, which then measures the target. Nothing else reads the mask: gouges, the
      exact part check and every safety check judge the whole part. The mask comes from the
      verification reference (`reference::faces::target_triangles`, D36), which reads the
-     selected faces from the job alone: the union over the setup's enabled 3D operations on
-     the part, the whole part as soon as one selects `all`. A STEP part's entries are face
+     selected faces from the job alone: the union over the setup's enabled operations on the
+     part (its 3D operations, and the profiles, pockets and chamfers that pick its faces), the
+     whole part as soon as one selects `all`. A STEP part's entries are face
      indices; an STL or 3MF part's are triangle indices, each naming the planar face holding it
      (`pathcraft_mesh::planar`, grouped from the mesh in the reference), where a triangle of no
      area or on a curved surface's facet, or two entries on one face, are errors at the entry. A mask that does not fit the part,
@@ -889,16 +962,16 @@ pub trait HeightField: StockModel {
 
    | Severity | Effect | Findings |
    |---|---|---|
-   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, or an arc for a controller that cuts arcs as line segments and a machine that states none, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
+   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `holder_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, or an arc for a controller that cuts arcs as line segments and a machine that states none, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code), `part_not_held` (step 4b), `unburnt` (laser, §2b) |
-   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_region`, with its area), `unselected_leftover` (leftover on faces the job does not ask to finish, step 4 "Target faces": its area and height), `coverage_by_face` (a rotary setup's coverage per face, step 4a), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
+   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_regions` entry, with its area), `unselected_leftover` (leftover on faces the job does not ask to finish, step 4 "Target faces": its area and height), `coverage_by_face` (a rotary setup's coverage per face, step 4a), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
    hits is a `rapid_contact`, `shank_contact` or `gouge`, because a split job is verified as one
    sequence (§1). A new check gets its severity when it is added; moving a finding to a weaker
    severity is an owner decision.
 
-## 2b. Laser programs (M5.11; proposed, open for the owner)
+## 2b. Laser programs (M5.11)
 
 A laser program is verified by its own entry point, `verify_laser(files, input, laser)`, so
 `VerifyInput` keeps its form. `LaserInput` holds the laser head's data (`pathcraft_tool::Laser`,
@@ -965,8 +1038,8 @@ The oracle builds its pieces from the raw fields, never from `Cutter::profile` o
 
 **The entry point.** A program that cuts threads is verified by
 `verify_threads(files, input, operations, threads, cancel)`, as §2b's laser entry is, so
-`VerifyInput` keeps its form. `threads` is each thread as data (item 4, D89): until M5.44 the
-tests construct it, and M5.44 fills it from the job's `thread` operation through
+`VerifyInput` keeps its form. `threads` is each thread as data (item 4, D89): the engine fills
+it from the job's `thread` operation through
 `pathcraft_reference::thread::setup_threads`, which reads the job alone (its `//!` docs give the
 circles, `z_lo` and the phase). A thread mill verified without threads is judged against the
 mesh alone, so a thread cut into a part that has none is a gouge.
@@ -1024,10 +1097,18 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
    the region; the rays judge them (item 5). A ray that would need more than
    `dexel_intervals_max` intervals is `unsupported`, never a coarser judgement.
 
-     nondecreasing in `ρ`. The upper end is `max_t z(t) + top(ρ_q(t))`, where `top` (the upper
-     surface) is concave and nonincreasing, so it is a 1-D concave maximisation. Both use golden
-     section to 1e-7 mm. A cylinder (neck, shank) is closed form: clip the segment to the disc,
-     then take the end heights.
+3. **The sweep on a Z ray** (`oracle::thread`). A piece's meridian half-section is two chains
+   over `ρ`, the distance from the tool axis: `bot`, its lower surface above the tip, convex and
+   nondecreasing in `ρ`, and `top`, its upper surface, concave and nonincreasing, with an
+   optional rounded crest that ends both at the piece's radius. Carried along a move with the
+   tip at height `z`, it reaches the column at `q` while `ρ_q ≤ R`, and over each connected
+   stretch of that window the intervals `[z + bot(ρ_q), z + top(ρ_q)]` vary continuously, so
+   their union is one interval: from the least lower end to the greatest upper end.
+   - **Lines.** With `t ∈ [0, 1]`, `ρ_q(t)²` is quadratic in `t` and `z(t)` linear. The
+     extremes lie at candidates: the move's ends and its closest approach; where `ρ_q` equals a
+     chain breakpoint or the piece's radius; and, on a straight segment of slope `b`, the
+     stationary points of `z + b·ρ_q`. Each is a root of a quadratic, so there is no search. A
+     cylinder (neck, shank) is the case without a slope.
    - **Arcs and helices.** These are not chorded in the region. Take the helix about a centre `c`
      at radius `e`, lead `k` per radian (`k = p / 2π` for one pitch `p` per turn, 0 for a plain
      arc). For a column at distance `d` from `c`, write `ψ` for the angle from the column's
@@ -1049,8 +1130,10 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
          upper end no lower.
 
      No chord error enters the region: flank pieces are exact, and a crest arc is certified
-     to 1e-7 mm, as the golden section is elsewhere. So the region adds nothing to
-     `sweep_error_mm`. An arc outside the region is chorded as in §2.
+     to 1e-7 mm, as the golden section is elsewhere. What the region adds to `sweep_error_mm`
+     is a spiral's drift: a G17 arc whose radius changes is swept at its mean radius with its
+     pieces grown by half the change, and `sweep_error_mm` is at least the largest such growth
+     (`thread_region.rs`). An arc outside the region is chorded as in §2.
 
    **3b. The sweep on an X or Y ray.** At each parameter `φ` of the path, the piece's section
    at the ray's height is a disc of radius `σ(h)`, `h` the height above the tip, about the
@@ -1071,16 +1154,39 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
 4. **The exact check, against an analytic thread (M5.42b: packages M5.50, the reference's
    threads; M5.51, this check; M5.52, the achievable surface).** The reference (`pathcraft-reference`) gives
    the oracle each thread as data:
-   - the axis, which must be parallel to +Z, else `unsupported_axis_mode`;
+   - the axis, which must be parallel to +Z, else `unsupported_axis_mode`; on a 3D part's faces
+     (D139, M5.55) the axis, the diameter in place of a drawn circle's and the default heights
+     come from the cylinder the reference fits to the named faces itself
+     (`pathcraft_mesh::cylinder::fit` on the part as `PartView::solid` gives it), and faces that
+     are not one cylinder, a `side` they contradict, heights outside them and a diameter that
+     does not fit the thread are errors;
    - the major diameter, the pitch and the hand;
    - the Z range, internal or external;
-   - the ISO 68-1 basic profile, from the formulas (`H = √3/2 · P`).
+   - the ISO 68-1 basic profile, from the formulas (`H = √3/2 · P`);
+   - the crest diameter `crest_d` (D116): the drawn circle's diameter, at most `D` around a
+     boss and at least `D₁` in a hole. The reference takes the minimum or maximum; the oracle
+     refuses a `crest_d` outside `[D₁, D]` as `invalid_input`;
+   - the root diameter `root_d` (D116 (c)): the deepest root the job allows, from the
+     reference's limits (`pathcraft_reference::thread::root_d`): a nut's root up to
+     `D + H/4`, where the flanks meet (ISO 965-1 sets no maximum for a nut's major diameter), a
+     bolt's down to `d₃ = D₁ − H/6`, the root of ISO 965-1's rounded design profile. The oracle
+     refuses a `root_d` outside the range from the basic root to the flanks' meeting point
+     (`D + H/4` inside, `D₁ − H/2` outside) as `invalid_input`.
 
    It does not tessellate the thread. The thread region's part is that analytic solid: in
    cylindrical coordinates about the axis, the thread wall is `r = W(s)`, where
-   `s = (z − hand · p·θ/2π) mod p` and `W` is the profile's polyline. The mesh supplies the plain
-   bore (or stud) at the minor (or major) diameter, and the thread grooves it within the thread's
-   Z range.
+   `s = (z − hand · p·θ/2π) mod p` and `W` is the profile's polyline, its crest cut off at
+   `crest_d/2` (`ThreadSpec::wall_radii`), its flanks run on past the basic root to its root at
+   `root_d/2`. A blank made to its tolerance class (an M10 6g bolt's major diameter is
+   9.732–9.968) is then no gouge, and a cut past the drawn crest still is
+   (`oracle/tests/thread_mill.rs`, `a_cut_past_the_drawn_crest_is_still_a_gouge`). A root cut
+   deeper than basic, within `root_d`, is no gouge either, and one past it is
+   (`a_root_deeper_than_basic_within_its_limit_is_no_gouge`,
+   `a_root_past_its_limit_is_still_a_gouge`). The **target** is the same profile with the
+   basic profile's roots (`ThreadSpec::target_radius`): leftover is measured to it, so a root
+   left at basic is no leftover. The thread decides its ring from `D₁/2` to `D/2`, widened to
+   the root (`ThreadSpec::ring_radii`). The mesh supplies the plain bore (or stud) at the drawn
+   diameter, and the thread grooves it within the thread's Z range.
 
    **Why this is exact.** The thread surface is invariant under the screw motion of lead `p`
    about its axis. So a tooth on a helix coaxial with the thread, at the thread's lead, stands
@@ -1121,6 +1227,30 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      0.003 mm at 3 decimals): such a helix is fitted to the screw, the coaxial helix through
      its tool positions by polar angle and height, and the depth grown by how far the tool
      strays from the fit, when that is at most `tol.gouge/4`.
+     - **Centred bounds** (#31). Near contact the tool's flank lies almost parallel to the
+       thread's flank, so a point's depth there barely changes along the wall, and a Lipschitz
+       bound needs cells too small for the budget when a move's deepest point lies just under
+       `tol.gouge + DIST_EPS`. The plain wall search (a move off the thread's screw, on the
+       wall itself) also bounds a cell and an interval of the move by a centred (mean value)
+       form, and keeps the smaller bound. The depth is at most `max(0, d)`, `d` the distance
+       to any one element of the tool's section, and for a segment `d ≤ |ℓ| + x`: `ℓ` the
+       signed distance to its line, `x` how far the foot lies past its ends. Both are linear in
+       the meridian point `(ρ, h)`, so each is bounded by its value at the box's centre plus
+       enclosures of its derivatives in `θ`, `z` and the move's `u`, times the half-widths. The
+       derivatives of `ρ` and `h` are enclosed over the whole box (the profile is linear
+       between its breaks; the direction from the tool's axis turns by at most `2δ/ρ`). The
+       bound is used where the centre lies in the tool, and where it is not lower the
+       Lipschitz one decides. A cell too small to split is searched over the move by the
+       Lipschitz inner search alone, to its full precision
+       (`a_cell_too_small_to_split_is_searched_over_the_whole_move`). A round crest's arc has
+       no centred bound, and its cells are bounded by Lipschitz alone. It changes no tolerance or budget, and nothing is decided on a
+       weaker guarantee: a gouge past `tol.gouge + DIST_EPS` is still never missed
+       (`the_centred_bound_holds_over_its_box`,
+       `the_centred_enclosures_hold_the_difference_quotients`,
+       `a_lead_in_just_under_the_limit_is_decided_within_the_budget`,
+       `a_lead_in_just_past_the_limit_is_a_gouge`). The witness's certificate searches the
+       offset wall, which the tool must not reach, so its points lie outside the tool and
+       are bounded by Lipschitz alone.
      - **The witness** (issues #494, #512). A drilled bore a little inside an internal
        thread's minor diameter (outside an external one's major) leaves a skin the groove cuts
        through, and a bore point's depth in the tool overstates the gouge there. So a point of
@@ -1166,7 +1296,8 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
        `tol.gouge + DIST_EPS` is never missed by the depth's bound (a skin point's witness,
        sampled, may fall short of its chord's deepest point by under 0.0006 mm). A search
        that runs out of its budget, witness samples and the certificate included, is
-       `unsupported`: a finding, never a pass. The search stops at the first certain gouge,
+       `unsupported`: a finding, never a pass; the moves after it are still checked, so a
+       later gouge is named too (#31). The search stops at the first certain gouge,
        so the depth reported for a gouge only this check finds is a lower bound past
        `tol.gouge`, not the deepest.
      - It runs after the rays, on the moves they did not blame, and its gouges join
@@ -1218,13 +1349,14 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      does not depend on the threads.
    - **Leftover** (Z rays). Stock outside the part, beyond the allowance, is leftover when it
      lies more than `tol.leftover` from the target, measured in the thread's axial half-plane
-     times `cos λ₁`, never overstated. Where a thread decides, the target is its achievable
-     surface (M5.52, `oracle/src/thread_achievable.rs`): the groove the teeth of the program's
-     thread mills can reach, the morphological opening of the groove by each tooth's section
-     in the half-plane (erosion, then dilation). Stock in the root's corners that a crest
-     narrower or rounder than the ISO root cannot reach lies above it and is not leftover;
-     below it, leftover is measured to it, which is never more than the axial distance to the
-     wall. It is sampled at `P/2000` along the period, an error of at most 0.0004·P.
+     times `cos λ₁`, never overstated. Where a thread decides, stock on the target's material
+     side (between the basic root and a deeper one, item 4) is not leftover, and otherwise the
+     target is its achievable surface (M5.52, `oracle/src/thread_achievable.rs`): the groove
+     the teeth of the program's thread mills can reach, the morphological opening of the wall's
+     groove by each tooth's section in the half-plane (erosion, then dilation), cut down to the
+     target. Stock in the root's corners that a crest narrower or rounder than the ISO root
+     cannot reach lies above it and is not leftover; below it, leftover is measured to it,
+     which is never more than the axial distance to the target. It is sampled at `P/2000` along the period, an error of at most 0.0004·P.
    - **Runout bands** (D103). At a thread end that lies inside material, a disc tooth cannot
      finish the groove without cutting past the end. This covers the bottom of a blind thread,
      and a top below the part's top. So up to a pitch of partial groove stays there.
@@ -1289,7 +1421,7 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 |---|---|---|
 | Heightmap cell size | **0.05 mm** (corpus and default verify) | Below desktop-mill repeatability (~0.02–0.05 mm), so the simulation is not the weakest link. Memory: 100×100 mm stock → 4 M cells × 4 B = 16 MB; 300×300 mm → 36 M cells = 144 MB. |
 | Cell-count cap | 64 M cells; above this, cell becomes 0.1 then 0.2 mm, *and the report says so* | Keeps verify usable for full-bed jobs. The coarsening is deterministic. |
-| Cell size for V-bit / engraver moves | **0.01 mm**, on tiles covering only the engraving region (§2 step 4; tile size, piece log and bounds proposed in M5.2, open for the owner) | Brings the V-bit blind depth to ≈ 0.012 mm at β = 30°, close to `tol.gouge`. |
+| Cell size for V-bit / engraver moves | **0.01 mm**, on tiles covering only the engraving region (§2 step 4; tile size, piece log and bounds from M5.2) | Brings the V-bit blind depth to ≈ 0.012 mm at β = 30°, close to `tol.gouge`. |
 | Sweep accuracy | exact per cell (golden section to 1e-7 mm) | No sampling error term. |
 | Arc chordal error in sim | ≤ cell / 20 (0.0025 mm) from arc to chord, along every axis; the exact part, fixture and shank checks grow and lower the cutter by it; the holder pieces, whose sections have a finite top, are grown by it on every side instead (`Frustum::grown`) | The chord lies inside the arc, so growing the cutter keeps those checks on the safe side. Lowering a holder section would drop its top and narrow a flank that narrows upward. |
 | `tol.gouge` | **0.01 mm** | Gouges are the worst failure. At the corpus cell size this is the strictest value that still clears f32 noise and post rounding (0.001 mm). It holds everywhere, walls included, because the exact part check (§2, step 3b) does not depend on the grid. |
@@ -1298,16 +1430,16 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | `tol.rapid_contact` | **0** cells (stock reaching more than the height noise into the rapid's tool; any contact is an error) | Rapids must never touch stock. |
 | Fixture contact | **0 mm**: any overlap of the tool column with a `KeepOut` box below its top, decided exactly (no grid, no noise allowance) | A clamp hit is a crash. Tool data and fixtures are exact numbers, so no f32 noise arises. |
 | Height noise (`height_noise_mm`) | **0.0005 mm**: stock reaching at most this into a rapid is no contact, and a descent may stop this much short of the standoff | Half the post resolution: two programs closer than that cannot be told apart in the G-code, so they must not be judged apart. Far above the f32 rounding of stock heights (≈ 1e-5 mm at 100 mm), which would make a retract from a floor at −6.667 "touch" it. |
-| Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane; for a cylinder the tip at least `safe_r` above the rotary axis along the tool axis, at the lower end of a rapid that turns a rotary joint or comes over the part, §2 step 3, M6.6). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. Under the keep-down rapid policy (M2h.15, §2 step 3) a rapid may travel lower, held to the job's stated clearance from the stock in every direction, which may not be below `rapid_keep_down_min_mm` (**1.0 mm**, the owner's decision in M2h.15: equal to `rapid_standoff`, it covers stock-top, tool-length and Z-repeatability error). |
+| Rapid clearance | Rapids across the part stay on or outside the clearance surface (`z ≥ safe_z` for a plane; for a cylinder the tip at least `safe_r` above the rotary axis along the tool axis, at the lower end of a rapid that turns a rotary joint or comes over the part, §2 step 3, M6.6). Vertical G0 descents must stop ≥ **1.0 mm** above the simulated stock under the full tool footprint | "Rapid below safe Z" is an error, not a warning. Under the keep-down rapid policy (M2h.15, §2 step 3) a rapid may travel lower, held to the job's stated clearance from the stock in every direction, which may not be below `rapid_keep_down_min_mm` (**1.0 mm**, the owner's decision in M2h.15: equal to `rapid_standoff_mm`, it covers stock-top, tool-length and Z-repeatability error). |
 | Feed limits | exact (relative tolerance 1e-9 after unit conversion) | Hard machine limits. |
 | Ramp angle | exact, against the tool's `max_ramp_angle` | A tool data limit, like the feed limits. |
 | Engagement over target (`engagement_over_target_deg`) | **5°** above the operation's declared target (D71) | The M4 exit criterion's number. It has to hold the measurement's own excess (§2 step 3c): up to 1.3° for a 6 mm tool at 40 % stepover, up to 3.8° for a 2 mm tool. |
 | RPM limits | exact | Same. |
-| Envelope | exact (0 mm margin), tool tip position | Holder or stick-out envelope comes later with holder geometry. |
+| Envelope | exact (0 mm margin), tool tip position | The check covers the tip's axis values only. The holder is checked against the stock and the fixtures (`holder_contact`, §2 step 3), not against the axis travel. |
 | Post arc rounding | radius mismatch ≤ **0.001 mm** after rounding; IJK only, never R-format; ≤ 180° per block. A rule for the post, not checked by the oracle: its reader accepts the profile's arc tolerance (0.002 mm) and R-format arcs ([gcode.md](gcode.md) §5) | Beats the strictest *documented* controller limit (NIST RS274NGC / Mach3: 0.002 mm). GRBL's limit is not documented. See [gcode.md](gcode.md) §1. |
 | Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
-| Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes; the `e` term is proposed to the owner) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
-| Laser track (`laser_track_mm`) | **0.05 mm** (proposed in M5.11, open for the owner): how far the centre of a burning move may stray from the drawing (§2b) | About a quarter of a diode laser's spot (0.1–0.3 mm) and within desktop-machine repeatability; the sampling adds at most 0.0025 mm. |
+| Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
+| Laser track (`laser_track_mm`) | **0.05 mm** (M5.11): how far the centre of a burning move may stray from the drawing (§2b) | About a quarter of a diode laser's spot (0.1–0.3 mm) and within desktop-machine repeatability; the sampling adds at most 0.0025 mm. |
 | Tri-dexel cell and ray cap (`tridexel_rays_max`) | the heightmap's cell (**0.05 mm**), at most **16 M rays** in all three directions; above it the cell becomes 0.1 then 0.2 mm (D91) | The Z rays then sit on the heightmap's cell centres, so the two models can agree exactly. 12 B a ray plus the pool of further intervals: a 100 × 100 × 50 mm stock is 8.7 M rays (≈ 104 MB) at 0.05 mm; 300 × 300 × 50 mm needs 0.1 mm (12.4 M rays, ≈ 149 MB). |
 | Intervals per dexel (`dexel_intervals_max`) | **256** (D91) | Far above what a 3-axis program leaves on one ray; past it the run is `unsupported`, never truncated. |
 | Tri-dexel against the heightmap | on every M0–M3 corpus program: the same observations on every feed move and rapid, the same final heights (bit for bit), the three directions agreeing at every lattice point except within **1e-4 mm** of a ray's end, and each direction's removed volume within **2 %** of the heightmap's (D91) | Both models are exact at their sample points, so any difference beyond f32 ends and the 1e-7 mm searches is a defect. The X and Y volumes sample the same solid on other rays, so they differ from the Z volume by their own boundary cells. |
@@ -1319,10 +1451,13 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Analytic: hole position | centroid of removed cells within **0.25 × cell** of nominal (planned with the hole-position test, §4; not applied yet) | Digitised-disk centroid error is a small fraction of a cell. |
 
 The oracle reads `cell_mm`, the cap and coarsening, the arc chord fraction, `gouge_mm`,
-`leftover_mm`, the scallop default, the rapid values, `height_noise_mm`,
-`engagement_over_target_deg`, `feed_relative`, `cell_vbit_engraver_mm`, `laser_track_mm`,
-`volume_relative_max`, `cell_thread_mm`, and for `stock_agreement` and the thread region `tridexel_rays_max` and `dexel_intervals_max`
-from the file. The reference holds `curve_touch_mm` as a constant that a test keeps equal to the
+`leftover_mm`, the rapid values, `height_noise_mm`, `engagement_over_target_deg`,
+`feed_relative`, `cell_vbit_engraver_mm`, `laser_track_mm`, `cell_thread_mm`, and
+`tridexel_rays_max` and `dexel_intervals_max` (for `stock_agreement`, the thread region and a
+rotary setup's tri-dexel stock) from the file. The engine reads the scallop default
+(`scallop_max_default_mm`: the expectations' `scallop_max` is the larger of it and every
+enabled operation's declared scallop), and the engine's corpus tests read
+`volume_relative_max`. The reference holds `curve_touch_mm` as a constant that a test keeps equal to the
 file's. The search accuracy (1e-7 mm) is a constant in the code;
 the ramp, rpm and envelope checks are exact comparisons; `scallop_abs_mm` is used by the
 analytic tests. The file's fields for these, and for the post arc rounding and
@@ -1357,10 +1492,13 @@ result is known beforehand:
   `R − tol.gouge` (flat end mill) or `R` (ball, bull-nose), or whose top lies below the lowest
   tip height plus the profile at that distance, or, for a ball or bull-nose cutter, which stays
   farther than `ρ − tol.gouge` from the body the cutter's core sweeps along the move (the hull
-  of the core at its two ends; one distance query for the whole move). The reference computes a depth of at most
-  `tol.gouge` for such a triangle and discards it. For a ball or bull-nose cutter this rests
-  on the depth search (GJK, §2 step 3b) separating two bodies at least `tol.gouge` apart
-  before its steps run out, which the tests check on triangles around the cutter.
+  of the core at its two ends; one distance query for the whole move), or, for a cone cutter,
+  which misses the cone shrunk by `tol.gouge` at every position of the move (the hull of the
+  shrunk cone at its two ends; one GJK query for the whole move; `exact.rs`, `clear_of_sweep`).
+  The reference computes a depth of at most `tol.gouge` for such a triangle and discards it.
+  For a ball, bull-nose or cone cutter this rests on the depth search (GJK, §2 step 3b)
+  separating two bodies at least `tol.gouge` apart before its steps run out, which the tests
+  check on triangles around the cutter.
 
 **Cost of the achievable surface.** By brute force the closing (§2, step 4) costs about cells ×
 footprint per tool and pass: 100 × 100 mm at 0.05 mm with a 6 mm ball is 4 M × 11 k ≈ 10¹¹
@@ -1448,7 +1586,8 @@ before it left.
 ## 5. Reference corpus (`corpus/`)
 
 Each part directory holds `job.json`, the part (`part.stl`, `part.dxf` or `part.svg`; STEP
-files are not committed here: the NIST STEP corpus lives in `p3rd1x/pathcraft-corpus` (D50), and
+files are not committed here: the NIST STEP corpus lives in the private
+`pathcraft-cam/pathcraft-corpus` (D50), and
 `cargo xtask step-corpus` fetches it at a pinned commit, checks every file against that commit's
 checksums and imports it; [workflow.md](workflow.md#corpus-files-d50)), `expect.json` and `README.md` (what it tests). `expect.json` names the job
 and the applicable operations (descriptive; no code reads them), and holds the part's **floors**: `min_coverage_pct`,
@@ -1460,7 +1599,7 @@ and area) and `max_laser_off_track_mm` (`laser_off_track_mm`, the farthest any b
 from the drawing), with `max_warnings` as for every part. Planned, not built yet: a
 runtime floor (max runtime ×) and a floor on the area of declared `ignore_regions`.
 
-The corpus runs on every dialect of the build (M5.21), today GRBL 1.1 and LinuxCNC. `floors`
+The corpus runs on every dialect of the build (M5.21): GRBL 1.1, LinuxCNC and FluidNC. `floors`
 are those of the job's machine's own dialect. `dialects` holds, for every other dialect, either
 the floors of the same job on the same machine with that controller (`{ "floors": { … } }`,
 naming every metric) or why the job does not apply there (`{ "skip": "<reason>" }`), so no part
@@ -1474,8 +1613,14 @@ The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tool
 (profile, pocket and drill on DXF and SVG drawings; 15-plate-two-tools also faces);
 17-hemisphere-r25 (the steep-and-shallow finishing of D53 with a ball end mill: raster up to
 45°, waterline below), 18-stepped-bosses, 19-thin-wall (a wall of 0.8 mm) and 20-freeform
-(Z-level roughing; all four on meshes generated in code). Planned: a chamfered block, engraved text
-(single-line font) and a PCB isolation board (M5).
+(Z-level roughing; all four on meshes generated in code); 21-nest-sheet (a nested sheet);
+22-vcarve-letters, 30-vcarve-flat-letters, 31-vcarve-sharp-drawing and 32-vcarve-flat-drawing
+(V-carving, sharp and with a flat bottom); 23-adaptive-open, 24-adaptive-slot,
+25-adaptive-sharp and 26-adaptive-island (adaptive clearing); 27-rest-notch (rest machining);
+28-chamfered-block (a chamfer with a cone cutter); 29-engrave-plate, 33-engrave-barrel (onto a
+curved surface) and 36-engrave-text (single-line font); 34-pcb-isolation (isolation and
+cut-out); 35-laser-tag and 37-laser-dome (laser burning, flat and onto a curved surface).
+Each part's `README.md` says what it tests.
 
 `cargo xtask verify-corpus` takes every part's metrics from its committed verify reports
 (`tests/golden/<part>/[<dialect>/]expected.verify.json`), one per dialect it applies to, and

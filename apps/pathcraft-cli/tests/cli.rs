@@ -95,6 +95,27 @@ fn validate_import_and_generate() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// A drawing in inches is read in inches without `--inch`: the CLI leaves the units to the file
+/// when it is not told otherwise, as the app does.
+#[test]
+fn import_reads_a_file_in_the_units_it_states() {
+    let d = tempdir("inch-dxf");
+    let mut dxf = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n1\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
+         0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n",
+    );
+    for (x, y) in [(0, 0), (2, 0), (2, 1), (0, 1)] {
+        dxf += &format!("10\n{x}\n20\n{y}\n");
+    }
+    dxf += "0\nENDSEC\n0\nEOF\n";
+    std::fs::write(d.join("tag.dxf"), dxf).unwrap();
+    let (code, v) = run(&d, &["import", "tag.dxf"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["value"]["units_in_file"], json!("inch"), "{v}");
+    assert_eq!(v["value"]["bbox"]["size"], json!([50.8, 25.4, 0.0]), "{v}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 fn failures_are_json_with_exit_code_1_and_usage_errors_exit_2() {
     let d = tempdir("bad");

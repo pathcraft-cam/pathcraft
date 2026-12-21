@@ -14,6 +14,6 @@
   "spindle": { "control": "pwm", "min_rpm": 1000, "max_rpm": 12000, "directions": ["cw"], "spinup_s": 2.0 },
   "laser": { "s_full": 12000 },
   "tool_change": { "type": "manual", "procedure": "split_files" },
-  "controller": { "dialect": "grbl-1.1", "overrides": {} },
+  "controller": { "dialect": "grbl-1.1", "arc_tolerance_mm": 0.002, "overrides": {} },
   "wcs_hint": { "G54": [200, 200, -30] }
 }

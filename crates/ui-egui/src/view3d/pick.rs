@@ -190,6 +190,9 @@ struct Solid {
     face_of_set: Vec<Option<u32>>,
     /// The file the faces count in (`scene::Solid::faces_sha256`).
     faces_sha256: String,
+    /// Each face read against +Z (`scene::Solid::face_kinds`); empty when the scene does not
+    /// say.
+    face_kinds: Vec<super::scene::FaceKind>,
     /// Each face's boundary, worked out when it is first outlined.
     face_edges: Vec<OnceLock<Vec<[V3; 2]>>>,
 }
@@ -444,6 +447,7 @@ impl PickScene {
                     face_sets,
                     face_of_set,
                     faces_sha256: s.faces_sha256,
+                    face_kinds: s.face_kinds,
                 }
             })
             .collect();
@@ -755,6 +759,12 @@ impl PickScene {
         self.solid(part)
             .filter(|s| s.face_count() > 0)
             .map(|s| s.faces_sha256.as_str())
+    }
+
+    /// Face `face` of solid `part` read against +Z (`view.scene`'s `face_kinds`, M2j.8);
+    /// `None` for no such face and when the scene does not say.
+    pub fn face_kind(&self, part: &str, face: usize) -> Option<&super::scene::FaceKind> {
+        self.solid(part)?.face_kinds.get(face)
     }
 
     /// Whether a solid with this id is in the scene.

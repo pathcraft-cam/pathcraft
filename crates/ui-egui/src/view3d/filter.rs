@@ -176,10 +176,11 @@ impl PickKinds {
 /// pocket's, adaptive clearing's, chamfer's, engraving's and laser's are contours of a drawing; a
 /// drill's and a thread milling's are its full circles and its contours (it drills or threads
 /// the circles among them and says which others it leaves); a waterline's are the faces of a 3D
-/// part (M2h.11: the operations the job format lets select faces,
-/// `pathcraft_job::OpKind::reads_faces`); facing and the other 3D operations work on a whole
+/// part (M2h.11; of the operations the job format lets select faces,
+/// `pathcraft_job::OpKind::reads_faces`, those whose strategy cuts them,
+/// `pathcraft_strategy::cuts_faces`); facing and the other 3D operations work on a whole
 /// part. The 2D kinds and the kinds that read faces have a geometry choice in the 3D view
-/// (`crate::geometry_mode`).
+/// (`crate::geometry_mode`). A pocket on a 3D part picks faces instead ([`usable_on`]).
 pub fn usable_by(op_kind: &str) -> PickKinds {
     match op_kind {
         "waterline" => PickKinds::of(&[PickKind::Face]),
@@ -187,5 +188,15 @@ pub fn usable_by(op_kind: &str) -> PickKinds {
         "profile" | "pocket" | "adaptive" | "chamfer" | "engrave" | "vcarve" | "laser_line"
         | "laser_fill" => PickKinds::of(&[PickKind::Contour]),
         _ => PickKinds::of(&[PickKind::Part]),
+    }
+}
+
+/// What an operation of `op_kind` can use on its geometry part, `solid` when that is a 3D part:
+/// [`usable_by`], except that a pocket on a 3D part picks its floor and walls (M2j.9) where
+/// on a drawing it picks contours.
+pub fn usable_on(op_kind: &str, solid: bool) -> PickKinds {
+    match op_kind {
+        "pocket" if solid => PickKinds::of(&[PickKind::Face]),
+        _ => usable_by(op_kind),
     }
 }
