@@ -418,6 +418,36 @@ pub struct FeedContact {
     pub undercut: Option<[f64; 3]>,
 }
 
+/// How a rapid sweeps the cutter (oracle.md §2 step 3, "Rapids").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RapidSweep {
+    /// The cylinder of the cutter's radius from its tip, whatever the move.
+    Cylinder,
+    /// The cutter's own profile (flat, ball, bull-nose, cone) for a rapid along the tool axis
+    /// (start and end at the same XY), the cylinder for every other rapid (owner decision,
+    /// issue #13): a move along the axis sweeps exactly the profile at its lower end and the
+    /// cylinder above it, so the profile loses nothing there; a move across the axis keeps the
+    /// conservative dog-leg box.
+    ProfileAlongAxis,
+}
+
+impl RapidSweep {
+    /// The height above the rapid's lower tip of the cutter's bottom at the distance `d`
+    /// (`0 ≤ d ≤ radius`) from the rapid's XY box: the profile's lower envelope for a rapid
+    /// along the axis under [`RapidSweep::ProfileAlongAxis`], capped at the flute length (above
+    /// it the shank is judged on its own), else 0 (the cylinder).
+    pub fn floor(self, cutter: &CutterShape, a: Vec3, b: Vec3, d: f64) -> f64 {
+        let along = a.x == b.x && a.y == b.y;
+        match self {
+            RapidSweep::ProfileAlongAxis if along => crate::profile::height(cutter, d)
+                .unwrap_or(0.0)
+                .min(cutter.flute_length())
+                .max(0.0),
+            _ => 0.0,
+        }
+    }
+}
+
 /// Rapid contact over the conservative dog-leg box (oracle.md §2 step 3, "Rapids").
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct RapidContact {
@@ -905,12 +935,14 @@ impl Heightmap {
     }
 
     /// Rapid contact: the tool (cutter and shank) swept over the XY box spanned by start and end
-    /// at the lower of the two tip heights. Stock reaching at most `noise` into the tool is not
-    /// contact (f32 heights and post rounding). Does not change the stock.
+    /// at the lower of the two tip heights, the cutter's bottom as `sweep` sets it. Stock
+    /// reaching at most `noise` into the tool is not contact (f32 heights and post rounding).
+    /// Does not change the stock.
     pub fn rapid_contact(
         &self,
         cutter: &CutterShape,
         seg: &PoseSegment,
+        sweep: RapidSweep,
         noise: f64,
     ) -> Result<RapidContact, Unsupported> {
         require_z(seg)?;
@@ -940,8 +972,13 @@ impl Heightmap {
                     continue;
                 }
                 let d = box_dist(x, y, x0, x1, y0, y1);
-                let pen = if d <= r && h > zl + noise {
-                    h - zl
+                let floor = if d <= r {
+                    zl + sweep.floor(cutter, a, b, d)
+                } else {
+                    zl
+                };
+                let pen = if d <= r && h > floor + noise {
+                    h - floor
                 } else if d <= rs && h > zl + fl + noise {
                     h - zl - fl
                 } else {
