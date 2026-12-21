@@ -1093,7 +1093,12 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
 4. **The exact check, against an analytic thread (M5.42b: packages M5.50, the reference's
    threads; M5.51, this check; M5.52, the achievable surface).** The reference (`pathcraft-reference`) gives
    the oracle each thread as data:
-   - the axis, which must be parallel to +Z, else `unsupported_axis_mode`;
+   - the axis, which must be parallel to +Z, else `unsupported_axis_mode`; on a 3D part's faces
+     (D139, M5.55) the axis, the diameter in place of a drawn circle's and the default heights
+     come from the cylinder the reference fits to the named faces itself
+     (`pathcraft_mesh::cylinder::fit` on the part as `PartView::solid` gives it), and faces that
+     are not one cylinder, a `side` they contradict, heights outside them and a diameter that
+     does not fit the thread are errors;
    - the major diameter, the pitch and the hand;
    - the Z range, internal or external;
    - the ISO 68-1 basic profile, from the formulas (`H = √3/2 · P`);

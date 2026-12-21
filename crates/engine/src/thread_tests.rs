@@ -215,7 +215,7 @@ fn the_lowest_turn_is_cut_at_full_depth_from_the_anchor() {
     };
     let loaded = crate::load::load_job(&ctx, &source).unwrap();
     let g = pipeline::generate(&ctx, &loaded, None).unwrap();
-    let specs = pipeline::thread_specs(&loaded, g.setup_index, &g.context, &g.parts).unwrap();
+    let specs = pipeline::thread_specs(&ctx, &loaded, g.setup_index, &g.context, &g.parts).unwrap();
     assert_eq!(specs.len(), 1);
     let spec = &specs[0];
     // The example tool: a crest flat of 0.125 and 0.6 mm of tooth beyond the neck, so the
@@ -580,7 +580,8 @@ fn assert_readings_agree(
     };
     let loaded = crate::load::load_job(&ctx, &source).unwrap();
     let g = pipeline::generate(&ctx, &loaded, None).unwrap_or_else(|e| panic!("{e}"));
-    let mut specs = pipeline::thread_specs(&loaded, g.setup_index, &g.context, &g.parts).unwrap();
+    let mut specs =
+        pipeline::thread_specs(&ctx, &loaded, g.setup_index, &g.context, &g.parts).unwrap();
     let job = &loaded.job;
     let (j, op, t) = job.setups[0]
         .operations
