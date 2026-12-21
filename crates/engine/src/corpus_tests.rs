@@ -2472,13 +2472,13 @@ fn a_dialect_left_out_of_the_corpus_is_named() {
 fn ctx_on(dialect: Option<&str>) -> Ctx {
     let mut ctx = ctx();
     if let Some(d) = dialect {
-        // A controller that cuts arcs within a configured tolerance has it stated (D94): the
-        // corpus machines get the controller's default where they state none.
-        let arc = pathcraft_post::dialects::by_id(d).and_then(|d| d.arc_segments);
+        // A controller that cuts arcs within a configured tolerance has it stated (D94, D112):
+        // the corpus machines get the controller's default where they state none.
+        let arc = pathcraft_post::dialects::default_arc_tolerance_mm(d);
         for m in ctx.machines.values_mut() {
             m.controller.dialect = d.to_owned();
             if let Some(a) = arc {
-                m.controller.arc_tolerance_mm.get_or_insert(a.default_mm);
+                m.controller.arc_tolerance_mm.get_or_insert(a);
             }
         }
     }

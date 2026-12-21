@@ -1551,7 +1551,7 @@ fn machines_on(root: &Path, dialect: &str) -> Result<PathBuf, String> {
     if !corpus::is_dialect_id(dialect) {
         return Err(format!("`{dialect}` is not a dialect id"));
     }
-    let arc = pathcraft_post::dialects::by_id(dialect).and_then(|d| d.arc_segments);
+    let arc = pathcraft_post::dialects::default_arc_tolerance_mm(dialect);
     let src = root.join("machines");
     let dir = root
         .join("target")
@@ -1575,14 +1575,12 @@ fn machines_on(root: &Path, dialect: &str) -> Result<PathBuf, String> {
             .ok_or_else(|| format!("{}: no `controller` object", path.display()))?;
         controller.insert("dialect".to_owned(), Value::String(dialect.to_owned()));
         // As the engine's corpus tests do (`ctx_on`): a controller that cuts arcs within a
-        // configured tolerance has it stated (D94), its default where the machine states none.
+        // configured tolerance has it stated (D94, D112), its default where the machine states
+        // none.
         if let Some(a) = arc
             && !controller.contains_key("arc_tolerance_mm")
         {
-            controller.insert(
-                "arc_tolerance_mm".to_owned(),
-                serde_json::json!(a.default_mm),
-            );
+            controller.insert("arc_tolerance_mm".to_owned(), serde_json::json!(a));
         }
         let text = serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?;
         let out = dir.join(path.file_name().unwrap_or_default());
