@@ -430,6 +430,18 @@ fn m6_mill() -> pathcraft_oracle::thread::MillShape {
 /// blame to the exact check's, and on this block they take minutes where the exact check
 /// takes seconds.
 fn skin_case(bore: f64, widen: f64, off: f64, lead_in: bool, turns: u32) -> (Vec<u32>, bool) {
+    skin_case_leads(bore, widen, widen, off, lead_in, turns)
+}
+
+/// [`skin_case`] with the lead-in widened by `widen_in` and the full turns by `widen`.
+fn skin_case_leads(
+    bore: f64,
+    widen_in: f64,
+    widen: f64,
+    off: f64,
+    lead_in: bool,
+    turns: u32,
+) -> (Vec<u32>, bool) {
     let tol = tolerances();
     let mills = BTreeMap::from([(2, m6_mill())]);
     let (e0, z_start, _) = correct();
@@ -442,7 +454,7 @@ fn skin_case(bore: f64, widen: f64, off: f64, lead_in: bool, turns: u32) -> (Vec
     if lead_in {
         // From the axis to (CX, CY + e) at 90°, over half a turn of radius e/2 about
         // (CX, CY + e/2), rising P/4: the helix's slope P/(2π e) over the arc's length π e/2.
-        let r = 0.5 * e;
+        let r = 0.5 * (e0 + widen_in);
         let rise = 0.25;
         z -= rise;
         for q in 0..2 {
@@ -983,15 +995,16 @@ fn m10_climb(part: &Mesh) -> pathcraft_oracle::thread_exact::ExactResult {
     .unwrap()
 }
 
-/// A move past the exact check's budget is named (#539, rule 2's locations): the widened
-/// lead-in arcs of #508, which still run out of it, leave the first arc's tag on the result.
+/// A move past the exact check's budget is named (#539, rule 2's locations): the lead-in arcs
+/// of #508 widened 0.006 mm, whose witness certificate (the offset wall just outside the tool)
+/// still runs out of it, leave the first arc's tag on the result.
 #[test]
 fn a_move_past_the_budget_is_named() {
     let r1 = 0.5 * m6().minor_d();
     let tol = tolerances();
     let mills = BTreeMap::from([(2, m6_mill())]);
     let (e0, z_start, _) = correct();
-    let e = e0 + 0.0068;
+    let e = e0 + 0.006;
     let r = 0.5 * e;
     let rise = 0.25;
     let mut z = z_start;
@@ -1035,13 +1048,35 @@ fn a_move_past_the_budget_is_named() {
     );
 }
 
-/// #31: a move past its budget does not end the check. The widened lead-in of #447 (its deepest
-/// point 0.00977 mm, under the limit by less than the search can settle in its budget) is
-/// `unsupported`, and the full turn after it, a flank gouge of 0.0106 mm, is still named.
+/// #31: a move past its budget does not end the check. The lead-in of #447 widened 0.006 mm
+/// (its witness certificate runs out of the budget) is `unsupported`, and the full turn after
+/// it, widened 0.0068 mm (0.0008 mm past the lead-in's end), a flank gouge of 0.0106 mm, is
+/// still named.
 #[test]
 fn a_gouge_after_a_move_past_its_budget_is_still_named() {
     let r1 = 0.5 * m6().minor_d();
-    let (exact, ok) = skin_case(r1, 0.0068, 0.0, true, 1);
+    let (exact, ok) = skin_case_leads(r1, 0.006, 0.0068, 0.0, true, 1);
     assert!(!ok, "the lead-in passes its budget");
     assert_eq!(exact, vec![3], "the full turn's gouge");
+}
+
+/// #31: the lead-in arcs of #508 widened 0.0068 mm reach 0.00977 mm deep at most, 0.33 µm
+/// under `tol.gouge + DIST_EPS`. With Lipschitz bounds alone their search ran out of its budget;
+/// the centred bounds decide it within the budget, with no gouge.
+#[test]
+fn a_lead_in_just_under_the_limit_is_decided_within_the_budget() {
+    let r1 = 0.5 * m6().minor_d();
+    let (exact, ok) = skin_case(r1, 0.0068, 0.0, true, 0);
+    assert!(ok, "passed its budget");
+    assert!(exact.is_empty(), "{exact:?}");
+}
+
+/// #31: the same lead-in widened 0.0076 mm cuts the flank about 0.0102 mm deep, past
+/// `tol.gouge + DIST_EPS`: the centred bounds still report its second arc as a gouge.
+#[test]
+fn a_lead_in_just_past_the_limit_is_a_gouge() {
+    let r1 = 0.5 * m6().minor_d();
+    let (exact, ok) = skin_case(r1, 0.0076, 0.0, true, 0);
+    assert!(ok, "passed its budget");
+    assert_eq!(exact, vec![2]);
 }
