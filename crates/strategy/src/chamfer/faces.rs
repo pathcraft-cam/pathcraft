@@ -70,8 +70,8 @@ use pathcraft_geom::m;
 use pathcraft_job::Chamfer;
 use pathcraft_job::ChamferSide;
 use pathcraft_mesh::Mesh;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::collections::HashMap;
 
 /// A band's width (mm) the operation's `width` may differ from without a warning, and that the
 /// widths of one band's faces may spread over (decided by the owner, 2026-12-20).
@@ -350,11 +350,11 @@ fn check_level(
 }
 
 /// Each directed edge of the mesh, by its corners' positions, with its triangle.
-struct EdgeMap(HashMap<([u64; 3], [u64; 3]), usize>);
+struct EdgeMap(BTreeMap<([u64; 3], [u64; 3]), usize>);
 
 impl EdgeMap {
     fn of(mesh: &Mesh) -> Self {
-        let mut map = HashMap::new();
+        let mut map = BTreeMap::new();
         for t in 0..mesh.triangle_count() {
             let Some(p) = mesh.triangle(t) else {
                 continue;
