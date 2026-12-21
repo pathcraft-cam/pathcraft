@@ -753,9 +753,9 @@ fn profile_tabs(op: &pathcraft_job::Operation) -> bool {
 }
 
 /// M2j.3: `picked_solids` reads a part's solid, with the faces `target_triangles` reads, only
-/// for an enabled profile with tabs that picks the part's faces or follows its silhouette, moved into the workpiece frame;
-/// without tabs, disabled, or picking no faces, nothing; a part it cannot read is an error.
-
+/// for an enabled profile with tabs that picks the part's faces or follows its silhouette, moved
+/// into the workpiece frame; without tabs, disabled, or picking no faces, nothing; a part it
+/// cannot read is an error.
 #[test]
 fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
     let stl = box_stl();
@@ -913,7 +913,8 @@ fn a_chamfer_on_picked_edges_gets_its_part_with_the_bevel_off() {
     };
     let out = pathcraft_reference::bevel::bevelled_part(&loaded.job, 0, "block", &view)
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .mesh;
     let vol = |m: &pathcraft_mesh::Mesh| {
         m.iter_triangles()
             .map(|[a, b, c]| a.dot(b.cross(c)))
@@ -926,4 +927,121 @@ fn a_chamfer_on_picked_edges_gets_its_part_with_the_bevel_off() {
         "{}",
         vol(mesh) - vol(&out)
     );
+}
+
+/// Review of #107, B1: a chamfer on a STEP box's top edges and a waterline on its +x wall in one
+/// setup. The oracle's part is the bevelled one, so the target mask counts the bevelled part's
+/// own triangles: as many as it has, marking exactly the clipped +x wall's and the chamfer's
+/// bevels (its selection).
+#[cfg(feature = "step")]
+#[test]
+fn a_bevelled_part_takes_its_target_faces_over_its_own_triangles() {
+    let step = step_box();
+    let hash = sha256::hex(&step);
+    let mut job = waterline_job("box.step", "step", &step, json!({}));
+    let ctx = ctx_with(&[("box.step", step.clone())]);
+    let probe = crate::load::load_job(
+        &ctx,
+        &crate::load::JobSource {
+            path: None,
+            job: Some(job.clone()),
+            session: false,
+        },
+    )
+    .unwrap();
+    let part = probe.job.parts[0].clone();
+    let read = crate::load::load_part_with_faces(&ctx, &probe, 0, &part, true).unwrap();
+    let crate::PartGeom::Solid(m) = &read.geom else {
+        panic!("a solid")
+    };
+    let top = m.bbox().max.z;
+    let picked: Vec<usize> = read
+        .faces
+        .edges()
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            e.vertices
+                .iter()
+                .all(|&v| m.vertices()[v as usize].z == top)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let normal = |[a, b, c]: [pathcraft_geom::Vec3; 3]| {
+        let n = (b - a).cross(c - a);
+        n * (1.0 / n.length())
+    };
+    // The +x wall: the face whose triangles all face +x.
+    let runs = read.faces.runs();
+    let mut start = 0;
+    let mut wall = None;
+    for (f, &n) in runs.iter().enumerate() {
+        let tris: Vec<_> = m.iter_triangles().skip(start).take(n).collect();
+        if tris.iter().all(|&t| normal(t).x > 0.99) {
+            wall = Some(f);
+        }
+        start += n;
+    }
+    let wall = wall.expect("a +x wall");
+    job["tools"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "vee", "tool": {
+            "number": 3, "name": "chamfer", "cutter": { "kind": "chamfer", "d": 12, "angle": 90,
+                "tip_d": 0 },
+            "flute_length": 10, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+            "flutes": 2, "center_cutting": true } }));
+    let finish = job["setups"][0]["operations"][0].clone();
+    let mut on_wall = finish;
+    on_wall["geometry"] = json!({ "select": { "faces": [wall] }, "faces_sha256": hash });
+    job["setups"][0]["operations"] = json!([on_wall, {
+        "id": "bevel", "tool": "vee", "kind": { "chamfer": { "width": 1 } },
+        "geometry": { "select": { "edges": picked }, "faces_sha256": hash },
+        "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 }
+    }]);
+    let loaded = crate::load::load_job(
+        &ctx,
+        &crate::load::JobSource {
+            path: None,
+            job: Some(job),
+            session: false,
+        },
+    )
+    .unwrap();
+    let mut diagnostics = Vec::new();
+    let parts = crate::pipeline::setup_parts(&ctx, &loaded, 0, &mut diagnostics).unwrap();
+    let machine = crate::pipeline::machine(&ctx, &loaded).unwrap();
+    let context = crate::pipeline::setup_context(&loaded, Some(machine), 0, &parts).unwrap();
+    let start = pathcraft_geom::Pose::new(
+        pathcraft_geom::Vec3::new(0.0, 0.0, context.safe_z),
+        pathcraft_geom::UnitVec3::Z,
+    );
+    let (input, _) =
+        crate::pipeline::verify_input_for(&ctx, &loaded, machine, 0, &context, &parts, start)
+            .unwrap();
+    let mask = input.expect.target_triangles.expect("a target");
+    assert_eq!(mask.len(), input.part.triangle_count());
+    // The bevelled part has more triangles than the box's 12.
+    assert!(mask.len() > 12, "{}", mask.len());
+    let marked: Vec<_> = input
+        .part
+        .iter_triangles()
+        .zip(&mask)
+        .filter(|(_, m)| **m)
+        .map(|(t, _)| t)
+        .collect();
+    // The +x wall's triangles, clipped below the bevel's foot, and the chamfer's bevels (its
+    // own face, 45° here), nothing else.
+    let bevel = |t: [pathcraft_geom::Vec3; 3]| (normal(t).z - 0.5f64.sqrt()).abs() < 1e-6;
+    for t in &marked {
+        assert!(normal(*t).x > 0.99 || bevel(*t), "{t:?}");
+    }
+    let facing_x = input
+        .part
+        .iter_triangles()
+        .filter(|&t| normal(t).x > 0.99)
+        .count();
+    let bevels = input.part.iter_triangles().filter(|&t| bevel(t)).count();
+    assert!(facing_x >= 2 && bevels >= 4, "{facing_x} {bevels}");
+    assert_eq!(marked.len(), facing_x + bevels);
 }

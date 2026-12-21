@@ -1754,8 +1754,11 @@ pub(crate) fn verify_input_for(
 ) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
     let (mut input, note, part_id) =
         verify_input_part(Some(ctx), loaded, machine, setup, context, parts, start)?;
-    if let Some(id) = part_id {
-        input.expect.target_triangles = target_triangles(ctx, loaded, setup, &id)?;
+    if let Some(VerifiedPart { id, bevelled }) = part_id {
+        // A bevelled part (M2j.15) counts its faces over its own triangles: the reference's
+        // runs, in the part's face order.
+        input.expect.target_triangles =
+            target_triangles(ctx, loaded, setup, &id, bevelled.as_ref())?;
     }
     Ok((input, note))
 }
@@ -1766,6 +1769,7 @@ fn target_triangles(
     loaded: &Loaded,
     setup: usize,
     id: &str,
+    bevelled: Option<&pathcraft_reference::bevel::Bevelled>,
 ) -> Result<Option<Vec<bool>>, CommandError> {
     let job = &loaded.job;
     // No operation of the setup selects faces: the whole part, without reading its faces.
@@ -1779,6 +1783,22 @@ fn target_triangles(
     };
     if !selects_faces {
         return Ok(None);
+    }
+    if let Some(b) = bevelled {
+        let faces = pathcraft_reference::faces::PartFaces::Step {
+            face_runs: &b.face_runs,
+            triangles: b.mesh.triangle_count(),
+        };
+        return pathcraft_reference::faces::target_triangles_bevelled(
+            job, setup, id, faces, &b.bevels,
+        )
+        .map_err(|e| {
+            CommandError::new(
+                e.code,
+                format!("the faces to verify the program against: {}", e.message),
+            )
+            .at(loaded.locate(&e.pointer))
+        });
     }
     let read = crate::load::load_part_with_faces(ctx, loaded, index, part, true)?;
     let PartGeom::Solid(mesh) = &read.geom else {
@@ -1804,8 +1824,15 @@ fn target_triangles(
     })
 }
 
-/// The oracle's plain inputs for one setup and the id of the part it verifies against (`None`
-/// for a laser setup).
+/// The part a setup is verified against: its id and, for a part with bevels taken off
+/// (M2j.15), the reference's face runs over the bevelled triangles.
+struct VerifiedPart {
+    id: String,
+    bevelled: Option<pathcraft_reference::bevel::Bevelled>,
+}
+
+/// The oracle's plain inputs for one setup and the part it verifies against (`None` for a
+/// laser setup).
 fn verify_input_part(
     ctx: Option<&Ctx>,
     loaded: &Loaded,
@@ -1814,7 +1841,14 @@ fn verify_input_part(
     context: &SetupContext,
     parts: &BTreeMap<String, PartGeom>,
     start: Pose,
-) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic, Option<String>), CommandError> {
+) -> Result<
+    (
+        pathcraft_oracle::VerifyInput,
+        Diagnostic,
+        Option<VerifiedPart>,
+    ),
+    CommandError,
+> {
     let job = &loaded.job;
     let s = job
         .setups
@@ -1831,6 +1865,7 @@ fn verify_input_part(
     };
     // A chamfer on picked edges (D137, M2j.15): the part with the bevels the job asks for taken
     // off, derived by the reference from the job and the part alone.
+    let mut bevelled_runs = None;
     let part = match (ctx, laser, part_id.as_deref()) {
         (Some(_), false, Some(id)) => {
             let solids = picked_solids(ctx, loaded, setup, parts, context.wcs_origin, &|op| {
@@ -1844,9 +1879,16 @@ fn verify_input_part(
                     solid: solids.get(p).map(solid_view),
                 })
             };
-            pathcraft_reference::bevel::bevelled_part(job, setup, id, &view)
+            match pathcraft_reference::bevel::bevelled_part(job, setup, id, &view)
                 .map_err(|e| CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer)))?
-                .unwrap_or(part)
+            {
+                Some(b) => {
+                    let mesh = b.mesh.clone();
+                    bevelled_runs = Some(b);
+                    mesh
+                }
+                None => part,
+            }
         }
         _ => part,
     };
@@ -1990,7 +2032,11 @@ fn verify_input_part(
         tessellation_tol,
         fixtures,
     };
-    Ok((input, note, part_id))
+    let verified = part_id.map(|id| VerifiedPart {
+        id,
+        bevelled: bevelled_runs,
+    });
+    Ok((input, note, verified))
 }
 
 /// The oracle's fixtures of setup `s` (in the WCS where they turn with the part, machine
