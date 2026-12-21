@@ -559,3 +559,26 @@ fn a_cut_that_fails_partway_still_marks_its_rays_changed() {
     let files = [file("comb", &rotary_program(&body))];
     assert!(box_holds_changes("comb", &files, &inp) > 0, "the comb cuts");
 }
+
+/// Issue #44: on a rotary setup `StockPlayer::memory_bytes` counts the tri-dexel, 8 bytes per
+/// ray entry and interval (the unit `MAX_SNAPSHOT_CELLS` counts), and grows as the faces split
+/// rays.
+#[test]
+fn memory_bytes_counts_the_tri_dexel() {
+    let inp = bar();
+    let files = [file(
+        "faces",
+        &rotary_program(&faces(&[(0.0, 8.0), (90.0, 8.0), (180.0, 8.0)])),
+    )];
+    let mut p = StockPlayer::new(&files, &inp);
+    let t0 = p.tri_dexel().expect("a tri-dexel").intervals() as usize * 8;
+    assert!(p.memory_bytes() >= t0 && t0 > 0);
+    p.advance_to(SnapshotAt {
+        file: 0,
+        line: usize::MAX,
+    })
+    .unwrap();
+    let t1 = p.tri_dexel().expect("a tri-dexel").intervals() as usize * 8;
+    assert!(p.memory_bytes() >= t1, "{} {t1}", p.memory_bytes());
+    assert_eq!(p.tri_dexel().map(|t| t.memory_bytes()), Some(t1));
+}

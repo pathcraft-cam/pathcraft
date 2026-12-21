@@ -33,8 +33,8 @@ use serde_json::json;
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
 const POCKET_JOB: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/job.json");
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
-const PART: &str = "/w/plate.dxf";
-const JOB: &str = "/w/07/job.json";
+const PART: &str = crate::abs!("/w/plate.dxf");
+const JOB: &str = crate::abs!("/w/07/job.json");
 
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
@@ -51,9 +51,9 @@ impl Fx {
     fn new() -> Fx {
         let files = SharedHost::with(&[
             (JOB, POCKET_JOB),
-            ("/w/07/part.dxf", POCKET_DXF),
+            (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
             (PART, POCKET_DXF),
-            ("/w/block.stl", BLOCK_STL),
+            (crate::abs!("/w/block.stl"), BLOCK_STL),
         ]);
         let dialog = FakeDialog::default();
         let settings = MemSettings::over(&files);
@@ -157,12 +157,15 @@ fn ctrl_shortcuts_run_the_file_and_history_actions() {
     let mut f = Fx::new();
     f.pocket();
     // Ctrl+S on a job without a file: Save as…, through the dialog.
-    f.dialog.pick("/w/a.json");
+    f.dialog.pick(crate::abs!("/w/a.json"));
     let from = f.log_len();
     f.key(CTRL, Key::S);
     assert_eq!(
         f.calls(from),
-        [("job.save".into(), json!({ "path": "/w/a.json" }))]
+        [(
+            "job.save".into(),
+            json!({ "path": crate::abs!("/w/a.json") })
+        )]
     );
     assert!(!f.modified());
     // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z: undo and redo, each naming its step.
@@ -188,14 +191,17 @@ fn ctrl_shortcuts_run_the_file_and_history_actions() {
     f.key(CTRL, Key::S);
     assert_eq!(f.calls(from), [("job.save".into(), json!({}))]);
     // Ctrl+Shift+S: Save as…
-    f.dialog.pick("/w/b.json");
+    f.dialog.pick(crate::abs!("/w/b.json"));
     let from = f.log_len();
     f.key(CTRL_SHIFT, Key::S);
     assert_eq!(
         f.calls(from),
-        [("job.save".into(), json!({ "path": "/w/b.json" }))]
+        [(
+            "job.save".into(),
+            json!({ "path": crate::abs!("/w/b.json") })
+        )]
     );
-    assert!(f.files.files().contains_key("/w/b.json"));
+    assert!(f.files.files().contains_key(crate::abs!("/w/b.json")));
     // Ctrl+O: Open…, through the dialog; nothing is unsaved, so it opens at once.
     f.dialog.pick(JOB);
     let from = f.log_len();
@@ -343,7 +349,7 @@ fn shortcuts_do_not_fire_while_typing_except_enter_and_save() {
     assert!(f.shell().view().playback().is_none());
     assert_eq!(f.shell().selection(), &Selection::Op("pocket".into()));
     // Ctrl+S saves while typing (the job as it is, not the field's text).
-    f.dialog.pick("/w/a.json");
+    f.dialog.pick(crate::abs!("/w/a.json"));
     let from = f.log_len();
     f.key(CTRL, Key::S);
     assert_eq!(f.ran(from), ["job.save"]);
@@ -415,10 +421,13 @@ impl Path {
             Path::Recent => {
                 f.click("Job");
                 f.click("Open recent");
-                f.click("Recent job: job.json in /w/07");
+                f.click(&format!(
+                    "Recent job: job.json in {}/w/07",
+                    crate::harness::DRIVE
+                ));
             }
             Path::Drop => {
-                Script::new(&mut f.h).drop_files("drop", &[JOB, "/w/block.stl"]);
+                Script::new(&mut f.h).drop_files("drop", &[JOB, crate::abs!("/w/block.stl")]);
             }
             Path::CloseJob => {
                 f.click("Job");
@@ -455,7 +464,9 @@ impl Path {
     fn replace(self) -> Replace {
         match self {
             Path::NewJob | Path::CtrlN => Replace::NewJob,
-            Path::Drop => Replace::Drop(vec![Ok(JOB.into()), Ok("/w/block.stl".into())]),
+            Path::Drop => {
+                Replace::Drop(vec![Ok(JOB.into()), Ok(crate::abs!("/w/block.stl").into())])
+            }
             Path::CloseJob | Path::CtrlW => Replace::CloseJob,
             Path::Close => Replace::Close,
             _ => Replace::Open(JOB.into()),
@@ -622,10 +633,14 @@ fn save_changes_without_a_file_asks_where() {
     assert!(f.modified());
     // Picked: saved there, then the new job.
     f.click("New job");
-    f.dialog.pick("/w/pocket");
+    f.dialog.pick(crate::abs!("/w/pocket"));
     f.click(SAVE_CHANGES);
     assert_eq!(f.ran(from), ["job.save", "job.new"]);
-    assert!(f.files.files().contains_key("/w/pocket.pcjob.json"));
+    assert!(
+        f.files
+            .files()
+            .contains_key(crate::abs!("/w/pocket.pcjob.json"))
+    );
 }
 
 /// Undo and redo say what they took back or made again, in a note over the 3D view, with the
@@ -712,7 +727,7 @@ fn the_window_title_names_the_job_and_its_unsaved_edits() {
         f.shell().sent_title(),
         Some("plate (not saved yet) • — PathCraft")
     );
-    f.dialog.pick("/w/plate.pcjob.json");
+    f.dialog.pick(crate::abs!("/w/plate.pcjob.json"));
     f.h.get_by_label("Save as…").click();
     f.h.step();
     let title = ViewportCommand::Title("plate.pcjob.json — PathCraft".into());

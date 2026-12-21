@@ -232,7 +232,7 @@ pub fn machine_files(dir: &Path) -> (Vec<(String, Machine)>, Vec<String>) {
     }
     let mut out: Vec<(String, Machine)> = Vec::new();
     for p in paths {
-        let shown = p.display().to_string();
+        let shown = shown_in(dir, &p);
         match read_capped(&p).and_then(|b| parse_machine(&b)) {
             Ok(m) => match out.iter().find(|(_, o)| o.id == m.id) {
                 Some((first, _)) => problems.push(format!(
@@ -245,6 +245,21 @@ pub fn machine_files(dir: &Path) -> (Vec<(String, Machine)>, Vec<String>) {
         }
     }
     (out, problems)
+}
+
+/// How a machine file `path` of the library directory `dir` is named in `source`, `shadows` and
+/// the problems: `dir` as it was given, then `/` and the file name, so that the same command
+/// names the same file on every platform (`machines/my-router.json`, not `machines\my-router.json`
+/// on Windows, where a `/` separates directories as well).
+fn shown_in(dir: &Path, path: &Path) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy());
+    match name {
+        Some(name) => {
+            let dir = dir.display().to_string();
+            format!("{}/{name}", dir.trim_end_matches(['/', '\\']))
+        }
+        None => path.display().to_string(),
+    }
 }
 
 /// The machine library in the lookup order of the module docs. `given` is `--machines`; `get`

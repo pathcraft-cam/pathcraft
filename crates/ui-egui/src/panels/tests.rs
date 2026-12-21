@@ -13,8 +13,8 @@ use egui::Modifiers;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const BLOCK_STL: &[u8] = include_bytes!("../../../../corpus/01-block/part.stl");
-const PART_PATH: &str = "/w/plate.dxf";
-const BLOCK_PATH: &str = "/w/block.stl";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
+const BLOCK_PATH: &str = crate::abs!("/w/block.stl");
 const WINDOW: [f32; 2] = [1280.0, 800.0];
 
 fn host() -> MemHost {
@@ -146,7 +146,7 @@ fn a_new_error_opens_the_bottom_panel_on_messages() {
     s.click("New job");
     s.click(COLLAPSE_BOTTOM);
     s.click("Geometry");
-    s.pick_file("Import part…", "/w/missing.stl");
+    s.pick_file("Import part…", crate::abs!("/w/missing.stl"));
     assert!(s.shell().messages().newest_error().is_some());
     assert!(!s.shell().is_collapsed(Pane::Bottom));
     assert_eq!(s.shell().bottom_tab(), BottomTab::Messages);

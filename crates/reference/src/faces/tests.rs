@@ -17,8 +17,13 @@ fn job_as(format: &str, ops: &[&str]) -> Job {
         .iter()
         .enumerate()
         .map(|(i, o)| {
+            let tool = if o.contains(r#""chamfer""#) {
+                "vee"
+            } else {
+                "ball"
+            };
             format!(
-                r#"{{ "id": "op-{i}", "tool": "ball", {o},
+                r#"{{ "id": "op-{i}", "tool": "{tool}", {o},
                 "feeds": {{ "rpm": 18000, "cut": 600, "plunge": 150 }}, "heights": {{}} }}"#
             )
         })
@@ -30,6 +35,11 @@ fn job_as(format: &str, ops: &[&str]) -> Job {
         "machine": {{ "ref": {{ "id": "generic-grbl-300x300" }} }},
         "tools": [{{ "id": "ball", "tool": {{
             "number": 1, "name": "ball", "cutter": {{ "kind": "ball", "d": 6 }},
+            "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+            "flutes": 2, "center_cutting": true }} }},
+            {{ "id": "vee", "tool": {{
+            "number": 2, "name": "vee", "cutter": {{ "kind": "chamfer", "d": 12, "angle": 90,
+                "tip_d": 2 }},
             "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
             "flutes": 2, "center_cutting": true }} }}],
         "parts": [{{ "id": "block",
@@ -71,6 +81,40 @@ const RUNS: [usize; 4] = [2, 0, 3, 1];
 
 fn mask(on: &[usize]) -> Vec<bool> {
     (0..6).map(|t| on.contains(&t)).collect()
+}
+
+/// A 2.5D operation of kind `kind` (a JSON object) that picks faces `list` of the part (M2j).
+fn picked(kind: &str, list: &str) -> String {
+    format!(
+        r#""kind": {kind},
+        "geometry": {{ "select": {{ "faces": {list} }}, "faces_sha256": "{}" }}"#,
+        "a".repeat(64)
+    )
+}
+
+/// D135: a profile's, a pocket's and a chamfer's picked faces of a 3D part are the target, as a
+/// waterline's are, and join the union; with an operation on the whole part the whole part is
+/// the target.
+#[test]
+fn picked_faces_of_profile_pocket_and_chamfer_are_the_target() {
+    for kind in [
+        r#"{ "profile": { "side": "outside" } }"#,
+        r#"{ "pocket": {} }"#,
+        r#"{ "chamfer": { "width": 1 } }"#,
+    ] {
+        let j = job(&[&picked(kind, "[2]")]);
+        let m = target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap();
+        assert_eq!(m, Some(mask(&[2, 3, 4])), "{kind}");
+        let j = job(&[&picked(kind, "[3]"), &faces("[0]")]);
+        let m = target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap();
+        assert_eq!(m, Some(mask(&[0, 1, 5])), "{kind}");
+        let j = job(&[&picked(kind, "[3]"), ALL]);
+        assert_eq!(
+            target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap(),
+            None,
+            "{kind}"
+        );
+    }
 }
 
 #[test]
@@ -280,4 +324,31 @@ fn a_facet_of_a_curved_surface_is_no_face() {
         .unwrap()
         .unwrap();
     assert_eq!(m.iter().filter(|&&t| t).count(), n);
+}
+
+/// Review of #107, B1: over a bevelled part (M2j.15) a chamfer on picked edges selects its
+/// bevels' face, after the part's own; a face selection names the part's faces only, never a
+/// bevel's. Without the bevel's face the chamfer is refused as before.
+#[test]
+fn a_chamfer_on_edges_selects_its_bevels_over_a_bevelled_part() {
+    let edges = format!(
+        r#""kind": {{ "chamfer": {{ "width": 1 }} }},
+        "geometry": {{ "select": {{ "edges": [0, 1] }}, "faces_sha256": "{}" }}"#,
+        "a".repeat(64)
+    );
+    let j = job(&[&faces("[0]"), &edges]);
+    // The part's faces (RUNS: 2, 0, 3, 1) and the chamfer's bevels as a fifth face of 2.
+    let runs = [2, 0, 3, 1, 2];
+    let m = target_triangles_bevelled(&j, 0, "block", step(&runs, 8), &[(1, 4)]).unwrap();
+    let want: Vec<bool> = (0..8).map(|t| !(2..6).contains(&t)).collect();
+    assert_eq!(m, Some(want));
+    // A face selection cannot name the bevels' face.
+    let j = job(&[&faces("[4]"), &edges]);
+    let e = target_triangles_bevelled(&j, 0, "block", step(&runs, 8), &[(1, 4)]).unwrap_err();
+    assert_eq!(e.code, code::INVALID_JOB, "{e:?}");
+    assert!(e.message.contains("has 4 faces"), "{}", e.message);
+    // Over the part itself the chamfer on edges is still refused.
+    let j = job(&[&faces("[0]"), &edges]);
+    let e = target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
 }

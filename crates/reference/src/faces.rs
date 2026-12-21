@@ -8,8 +8,12 @@
 //!   triangle ([`pathcraft_mesh::planar`], read here from the mesh alone). The facets of a curved
 //!   surface are no face, and a selection names each face once.
 //!
-//! The target is the union of the faces the setup's enabled 3D operations on the part
-//! select. One such operation on the whole part (`select: all`) makes the whole part the target.
+//! The target is the union of the faces the setup's enabled operations on the part select: its
+//! 3D operations, and the 2.5D operations that take their contours from picked faces
+//! (`profile`, `pocket` and `chamfer`, M2j; D135: their target is their picked faces, as the
+//! waterline's). One such operation on the whole part (`select: all`) makes the whole part the
+//! target. Leftover on the other faces is `unselected_leftover`; gouges are judged against the
+//! whole part.
 //! Nothing here reads a toolpath or the engine's own reading of the selection
 //! (`engine::faces`), so a selection bug there cannot move the target with the cut (D36).
 //!
@@ -54,6 +58,45 @@ pub fn target_triangles(
     part: &str,
     faces: PartFaces<'_>,
 ) -> Result<Option<Vec<bool>>, Error> {
+    triangles_of(job, setup, part, faces, None, &[])
+}
+
+/// [`target_triangles`] over a part with bevels taken off (M2j.15, [`crate::bevel::Bevelled`]):
+/// its faces are the part's, then one per chamfer on picked edges, `bevels` naming each such
+/// operation's index in the setup and its face. Such a chamfer selects its bevel's face; a face
+/// selection names the part's faces only.
+pub fn target_triangles_bevelled(
+    job: &Job,
+    setup: usize,
+    part: &str,
+    faces: PartFaces<'_>,
+    bevels: &[(usize, usize)],
+) -> Result<Option<Vec<bool>>, Error> {
+    triangles_of(job, setup, part, faces, None, bevels)
+}
+
+/// The triangles operation `op` of setup `setup` picks on part `part`, as
+/// [`target_triangles`] reads them for it alone: `None` when it selects the whole part or does
+/// not work on the part's faces (M2j.3: a profile's walls for its tabs).
+pub fn op_triangles(
+    job: &Job,
+    setup: usize,
+    op: usize,
+    part: &str,
+    faces: PartFaces<'_>,
+) -> Result<Option<Vec<bool>>, Error> {
+    triangles_of(job, setup, part, faces, Some(op), &[])
+}
+
+/// [`target_triangles`] over every operation, or over operation `only` alone.
+fn triangles_of(
+    job: &Job,
+    setup: usize,
+    part: &str,
+    faces: PartFaces<'_>,
+    only: Option<usize>,
+    bevels: &[(usize, usize)],
+) -> Result<Option<Vec<bool>>, Error> {
     let at_setup = format!("/setups/{setup}");
     let s = job.setups.get(setup).ok_or_else(|| {
         Error::new(
@@ -93,13 +136,25 @@ pub fn target_triangles(
     let mut planar: Option<PlanarFaces> = None;
     let mut mask: Option<Vec<bool>> = None;
     for (j, op) in s.operations.iter().enumerate() {
-        if !op.enabled || !op.kind.needs_solid() || op_part(job, op) != Some(part) {
+        let on_solid = op.kind.needs_solid() || op.kind.reads_faces();
+        if !op.enabled
+            || !on_solid
+            || op_part(job, op) != Some(part)
+            || only.is_some_and(|o| o != j)
+        {
             continue;
         }
         let at = format!("{at_setup}/operations/{j}/geometry/select");
-        let selected = match &op.geometry.select {
-            Selection::All => return Ok(None),
-            Selection::Faces(f) => f,
+        // A chamfer on picked edges selects the face of its bevel, where the part has one.
+        let bevel = bevels.iter().find(|&&(o, _)| o == j).map(|&(_, f)| f);
+        let bevel_face;
+        let selected = match (&op.geometry.select, bevel) {
+            (Selection::All, _) => return Ok(None),
+            (Selection::Faces(f), _) => f,
+            (Selection::Edges(_), Some(f)) => {
+                bevel_face = [u32::try_from(f).unwrap_or(u32::MAX)];
+                &bevel_face[..]
+            }
             _ => {
                 return Err(Error::new(
                     code::UNSUPPORTED,
@@ -149,9 +204,13 @@ pub fn target_triangles(
             }
         };
         let ends = runs_end(face_runs, triangles, &at)?;
+        // A face selection names the part's own faces, never a bevel's.
+        let own = ends.len().saturating_sub(bevels.len());
+        let named = if bevel.is_some() { ends.len() } else { own };
         for (i, &face) in selected.iter().enumerate() {
             let range = usize::try_from(face)
                 .ok()
+                .filter(|&f| f < named)
                 .and_then(|f| {
                     let end = *ends.get(f)?;
                     let start = match f.checked_sub(1) {
@@ -165,9 +224,8 @@ pub fn target_triangles(
                         code::INVALID_JOB,
                         format!("{at}/faces/{i}"),
                         format!(
-                            "operation {} selects face {face}, but part `{part}` has {} faces",
+                            "operation {} selects face {face}, but part `{part}` has {own} faces",
                             op.id,
-                            ends.len()
                         ),
                     )
                 })?;

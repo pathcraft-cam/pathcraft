@@ -11,6 +11,7 @@
 )]
 
 pub mod bvh;
+pub mod cylinder;
 pub mod dropcutter;
 pub mod hull;
 pub mod lay;

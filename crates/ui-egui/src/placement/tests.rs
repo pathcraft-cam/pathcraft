@@ -16,8 +16,8 @@ use serde_json::json;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const BLOCK_STL: &[u8] = include_bytes!("../../../../corpus/01-block/part.stl");
-const PART_PATH: &str = "/w/plate.dxf";
-const BLOCK_PATH: &str = "/w/block.stl";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
+const BLOCK_PATH: &str = crate::abs!("/w/block.stl");
 
 /// The identities used for an absent transform or orientation are the job format's.
 #[test]

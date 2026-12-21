@@ -583,6 +583,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Tick 'Enabled' in the operation's editor to include it.",
     ),
     e(
+        "face_kinds",
+        "Faces not classified",
+        "A rotary setup's operations each machine along an axis of their own, so the part's \
+         faces are not marked as floors, walls or slopes for any one axis.",
+        "Pick faces in a setup on the table, or choose the operation's geometry without picking \
+         faces.",
+    ),
+    e(
         "job_frame",
         "Shown in the job's frame",
         "The job has no setup yet, so there is no stock and no workpiece frame; the parts are \
@@ -823,6 +831,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          than the tool. This region has other regions on every side, so no path runs along it \
          and it gets no tab; only the uncut material between the regions holds it.",
         "Move the parts at least a tool diameter apart, or hold this part another way.",
+    ),
+    e(
+        "faces_differ",
+        "Value differs from the picked faces",
+        "The operation's own value (its side, width or bottom) is not the one the faces you \
+         picked on the part give. The operation runs with its own value, and the message names \
+         the faces' value.",
+        "Keep your value if you meant it, or set the field to the faces' value.",
     ),
     e(
         "tab_not_bridged",
@@ -1334,6 +1350,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Arc without centre",
         "An arc (G2/G3) has no in-plane centre offset (I, J or K).",
         "Give the arc's centre offsets.",
+    ),
+    e(
+        "E-ARC-OFFPLANE",
+        "Arc offset off its plane",
+        "The arc has a centre offset along the axis normal to its plane (K with G17, J with \
+         G18, I with G19); the controller refuses the program.",
+        "Remove the offset word, or select the plane the arc lies in.",
     ),
     e(
         "E-ARC-RADIUS",

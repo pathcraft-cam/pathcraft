@@ -1,6 +1,6 @@
 # Agent tutorial: from a part to verified G-code over MCP
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 This tutorial takes an agent from a part to a verified G-code file through PathCraft's MCP
 server, `pathcraft-cli mcp`. It uses a built-in example (a 60 × 40 mm pocket in an aluminium
@@ -437,8 +437,9 @@ operation would do too: a smaller pocket, or another tool.) `job_edit` replaces 
 ## 7. Export the program and check the file
 
 With `output`, `job_run` writes the program once the oracle passes it, atomically, inside the
-workspace root. A machine without a tool changer gets one file per tool (`out.T1.nc`, …); this
-job has one tool, so one file. `report.pass` is true and `report.findings` lists what the oracle
+workspace root. The posts write one file per tool (`out.T1.nc`, …; [gcode.md](gcode.md) §1,
+"Tool changes"), and a program of one file goes to `output` itself; this job has one tool, so
+one file. `report.pass` is true and `report.findings` lists what the oracle
 reports below `block` (here nothing); `ops` gives each operation's lines and `cycle_time` the
 estimated run time in seconds.
 

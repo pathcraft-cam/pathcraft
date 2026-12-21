@@ -20,8 +20,8 @@ use crate::harness::harness_sized;
 use crate::harness::shell_with;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
-const OUTPUT: &str = "/w/out/07-pocket-rect.nc";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
+const OUTPUT: &str = crate::abs!("/w/out/07-pocket-rect.nc");
 
 /// Fails with every button found outside its home area in this frame.
 fn areas(h: &Harness<'_, Shell>, step: &str) -> Result<(), String> {

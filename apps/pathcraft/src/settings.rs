@@ -149,10 +149,24 @@ mod tests {
 
     #[test]
     fn the_config_directory_comes_from_the_environment() {
+        // Absolute on the platform the test runs on: Windows wants a drive or a share.
+        let abs = if cfg!(windows) { r"C:\c" } else { "/c" };
         assert_eq!(
-            config_dir_from(&env(&[("PATHCRAFT_CONFIG_DIR", "/c"), ("HOME", "/h")])),
-            Ok(PathBuf::from("/c"))
+            config_dir_from(&env(&[("PATHCRAFT_CONFIG_DIR", abs), ("HOME", "/h")])),
+            Ok(PathBuf::from(abs))
         );
+        if cfg!(windows) {
+            // A root-relative path depends on the current drive, so it is no absolute path.
+            assert!(
+                config_dir_from(&env(&[("PATHCRAFT_CONFIG_DIR", "/c")]))
+                    .unwrap_err()
+                    .contains("not an absolute path")
+            );
+            assert_eq!(
+                config_dir_from(&env(&[("APPDATA", r"C:\a")])),
+                Ok(PathBuf::from(r"C:\a").join("pathcraft"))
+            );
+        }
         assert!(
             config_dir_from(&env(&[("PATHCRAFT_CONFIG_DIR", "c")]))
                 .unwrap_err()

@@ -149,6 +149,8 @@ fn thread_mill_neck(number: u32, neck_d: f64) -> Tool {
 
 fn m6() -> ThreadSpec {
     ThreadSpec {
+        crest_d: pathcraft_oracle::thread::basic_crest_d(6.0, 1.0, ThreadKind::Internal),
+        root_d: pathcraft_oracle::thread::basic_root_d(6.0, 1.0, ThreadKind::Internal),
         axis_point: [CX, CY, 0.0],
         axis_dir: [0.0, 0.0, 1.0],
         major_d: 6.0,
@@ -864,7 +866,47 @@ fn mill(d: f64, flat: f64, neck_d: f64, shank_d: f64) -> Tool {
 /// on the root's middle (phase `P/2` inside, 0 outside) at angle 0, moved `deeper` mm into the
 /// wall.
 fn thread_case(major: f64, p: f64, kind: ThreadKind, tool: Tool, deeper: f64) -> Report {
+    let crest = pathcraft_oracle::thread::basic_crest_d(major, p, kind);
+    let (drawn, blank) = match kind {
+        ThreadKind::Internal => (0.5 * crest, 0.5 * crest),
+        ThreadKind::External => (0.5 * crest, 0.5 * crest + 0.003),
+    };
+    thread_case_blank(major, p, kind, tool, deeper, drawn, blank, crest)
+}
+
+/// [`thread_case`] on a blank drawn at radius `drawn` (the part's bore or stud), which T1 bores
+/// or turns to radius `blank`, the thread's crest at diameter `crest` (the reference's, D116).
+#[allow(clippy::too_many_arguments)]
+fn thread_case_blank(
+    major: f64,
+    p: f64,
+    kind: ThreadKind,
+    tool: Tool,
+    deeper: f64,
+    drawn: f64,
+    blank: f64,
+    crest: f64,
+) -> Report {
+    let root = pathcraft_oracle::thread::basic_root_d(major, p, kind);
+    thread_case_root(major, p, kind, tool, deeper, drawn, blank, crest, root)
+}
+
+/// [`thread_case_blank`] with the deepest root at diameter `root` (D116 (c)).
+#[allow(clippy::too_many_arguments)]
+fn thread_case_root(
+    major: f64,
+    p: f64,
+    kind: ThreadKind,
+    tool: Tool,
+    deeper: f64,
+    drawn: f64,
+    blank: f64,
+    crest: f64,
+    root: f64,
+) -> Report {
     let spec = ThreadSpec {
+        crest_d: crest,
+        root_d: root,
         major_d: major,
         pitch: p,
         kind,
@@ -892,15 +934,20 @@ fn thread_case(major: f64, p: f64, kind: ThreadKind, tool: Tool, deeper: f64) ->
     let c0 = e_crest + (big_r - 0.5 * neck_d) * t30;
     let (part, smin, smax, t1_prog, e, phase) = match kind {
         ThreadKind::Internal => (
-            block_with_hole(r1, depth()),
+            block_with_hole(drawn, depth()),
             Vec3::new(0.0, 0.0, -depth()),
             Vec3::new(20.0, 20.0, 0.0),
             program(&[
                 format!("G0 X{} Y{}", f(CX), f(CY)),
                 "G0 Z1".to_string(),
                 format!("G1 Z{} F300", f(-depth() - 0.5)),
-                format!("G1 X{} F300", f(CX + r1 - 1.0)),
-                format!("G3 X{} Y{} I{} J0", f(CX + r1 - 1.0), f(CY), f(1.0 - r1)),
+                format!("G1 X{} F300", f(CX + blank - 1.0)),
+                format!(
+                    "G3 X{} Y{} I{} J0",
+                    f(CX + blank - 1.0),
+                    f(CY),
+                    f(1.0 - blank)
+                ),
                 format!("G1 X{}", f(CX)),
                 "G0 Z5".to_string(),
             ]),
@@ -908,9 +955,9 @@ fn thread_case(major: f64, p: f64, kind: ThreadKind, tool: Tool, deeper: f64) ->
             0.5 * p,
         ),
         ThreadKind::External => {
-            let rc = r2 + 1.003;
+            let rc = blank + 1.0;
             (
-                stud(r2),
+                stud(drawn),
                 Vec3::new(CX - r2, CY - r2, -depth()),
                 Vec3::new(CX + r2, CY + r2, 0.0),
                 program(&[
@@ -983,6 +1030,154 @@ fn correct_m6_and_m3_threads_pass_inside_and_out() {
             r.findings
         );
         assert_eq!(r.metrics.coverage_pct, 100.0, "{name}");
+    }
+}
+
+/// The blanks of D116: an M6×1 hole drawn at 5.05 mm, above `D₁` = 4.917 (a 6H nut's minor
+/// diameter is 4.917–5.153), and a stud drawn at 5.90 mm, below `D` (a 6g bolt's major diameter
+/// is 5.794–5.974). Each with its tool from `correct_m6_and_m3_threads_pass_inside_and_out`,
+/// its drawn radius and the crest the reference derives: `max(D₁, drawn)` in the hole,
+/// `min(D, drawn)` around the stud.
+fn drawn_blanks() -> [(ThreadKind, Tool, f64, f64); 2] {
+    let d1 = pathcraft_oracle::thread::basic_crest_d(6.0, 1.0, ThreadKind::Internal);
+    [
+        (
+            ThreadKind::Internal,
+            mill(3.2, 0.125, 2.0, 4.0),
+            0.5 * 5.05,
+            5.05f64.max(d1),
+        ),
+        (
+            ThreadKind::External,
+            mill(3.2, 0.25, 2.0, 4.0),
+            0.5 * 5.90,
+            5.90f64.min(6.0),
+        ),
+    ]
+}
+
+/// D116: a blank made to its tolerance class is no gouge. The thread's crest ends at the drawn
+/// diameter, so a hole bored above `D₁` and a stud turned below `D`, then threaded, pass. With
+/// the crest at the basic profile's `D₁` or `D` instead, the same programs gouge it: the bore
+/// and the turning removed crest material the drawing does not have.
+#[test]
+fn a_blank_drawn_within_its_tolerance_class_is_no_gouge() {
+    for (kind, tool, drawn, crest) in drawn_blanks() {
+        let blank = match kind {
+            ThreadKind::Internal => drawn,
+            ThreadKind::External => drawn + 0.003,
+        };
+        let r = thread_case_blank(6.0, 1.0, kind, tool.clone(), 0.0, drawn, blank, crest);
+        assert!(r.pass, "{kind:?}: {:?}", blocks(&r));
+        assert_eq!(r.count(code::GOUGE), 0, "{kind:?}");
+        let basic = pathcraft_oracle::thread::basic_crest_d(6.0, 1.0, kind);
+        let r = thread_case_blank(6.0, 1.0, kind, tool, 0.0, drawn, blank, basic);
+        assert!(!r.pass, "{kind:?} with the basic crest");
+        assert!(
+            deepest(&r) > tolerances().gouge_mm,
+            "{kind:?}: {}",
+            deepest(&r)
+        );
+    }
+}
+
+/// D116 relaxes the crest only to the drawing: a bore or turning that cuts past the drawn crest
+/// by `tol.gouge` + 0.002 mm is still a gouge, reported above `tol.gouge` (a bore's arc, cut as
+/// chords, a little deeper); by half `tol.gouge` it is not (the arc's chord allowance, about
+/// 0.0025 mm on the bore, still keeps it under).
+#[test]
+fn a_cut_past_the_drawn_crest_is_still_a_gouge() {
+    let g = tolerances().gouge_mm;
+    for (kind, tool, drawn, crest) in drawn_blanks() {
+        let past = |by: f64| {
+            let blank = match kind {
+                ThreadKind::Internal => drawn + by,
+                ThreadKind::External => drawn - by,
+            };
+            thread_case_blank(6.0, 1.0, kind, tool.clone(), 0.0, drawn, blank, crest)
+        };
+        let r = past(g + 0.002);
+        assert!(!r.pass, "{kind:?}");
+        let d = deepest(&r);
+        assert!((g..2.0 * g).contains(&d), "{kind:?}: {d}: {:?}", blocks(&r));
+        let r = past(0.5 * g);
+        assert_eq!(r.count(code::GOUGE), 0, "{kind:?}: {:?}", blocks(&r));
+    }
+}
+
+/// The M6×1 limits proposed for D116 (c), as the reference states them: a nut's root up to
+/// `D + H/4`, where the flanks meet, and a bolt's down to `d₃ = D₁ − H/6`; on the radius `H/8`
+/// past `D/2` and `H/12` below `D₁/2`.
+fn root_limit(kind: ThreadKind) -> (f64, f64) {
+    let h = 0.75f64.sqrt();
+    let d1 = pathcraft_oracle::thread::basic_crest_d(6.0, 1.0, ThreadKind::Internal);
+    match kind {
+        ThreadKind::Internal => (6.0 + 0.25 * h, h / 8.0),
+        ThreadKind::External => (d1 - h / 6.0, h / 12.0),
+    }
+}
+
+/// M6×1 with a partial-profile mill whose flanks lie on the thread's flanks and whose crest
+/// stands `past` mm beyond the basic root (radially): its crest flat is the groove's width
+/// there, `P/8 − 2·past/√3` in a nut, `P/4 − 2·past/√3` on a bolt. Where that width would be
+/// below 0 the tooth is sharp, and its flanks stand past the thread's by the rest. Its neck,
+/// 1.6 mm, clears the crests that deep. The thread's deepest root is at diameter `root`.
+fn deep_root_case(kind: ThreadKind, past: f64, root: f64) -> Report {
+    let flat = match kind {
+        ThreadKind::Internal => 0.125,
+        ThreadKind::External => 0.25,
+    } - 2.0 * past / 3f64.sqrt();
+    let tool = mill(3.2, flat.max(0.0), 1.6, 4.0);
+    let crest = pathcraft_oracle::thread::basic_crest_d(6.0, 1.0, kind);
+    let (drawn, blank) = match kind {
+        ThreadKind::Internal => (0.5 * crest, 0.5 * crest),
+        ThreadKind::External => (0.5 * crest, 0.5 * crest + 0.003),
+    };
+    thread_case_root(6.0, 1.0, kind, tool, past, drawn, blank, crest, root)
+}
+
+/// D116 (c): a root cut deeper than basic, to within 0.002 mm of its limit, is no gouge and
+/// leaves no leftover, inside and out. With the basic root the same programs gouge it.
+#[test]
+fn a_root_deeper_than_basic_within_its_limit_is_no_gouge() {
+    for kind in [ThreadKind::Internal, ThreadKind::External] {
+        let (root, depth) = root_limit(kind);
+        let r = deep_root_case(kind, depth - 0.002, root);
+        assert!(r.pass, "{kind:?}: {:?}", blocks(&r));
+        assert_eq!(r.count(code::GOUGE), 0, "{kind:?}");
+        assert_eq!(
+            r.count(code::UNEXPECTED_LEFTOVER),
+            0,
+            "{kind:?}: {:?}",
+            r.findings
+        );
+        // Every column is covered, but `100·a/a` need not round to 100 exactly.
+        let cov = r.metrics.coverage_pct;
+        assert!((cov - 100.0).abs() < 1e-12, "{kind:?}: {cov}");
+        let basic = pathcraft_oracle::thread::basic_root_d(6.0, 1.0, kind);
+        let r = deep_root_case(kind, depth - 0.002, basic);
+        assert!(!r.pass, "{kind:?} with the basic root");
+        assert!(
+            deepest(&r) > tolerances().gouge_mm,
+            "{kind:?}: {}",
+            deepest(&r)
+        );
+    }
+}
+
+/// D116 (c) relaxes the root only to its limit. A root `tol.gouge` + 0.002 mm past it is a
+/// gouge of about that depth, reported above `tol.gouge`: a bolt's below `d₃`, and a nut's past
+/// the point where its flanks meet (a sharp tooth there; its flanks stand half that into the
+/// thread's).
+#[test]
+fn a_root_past_its_limit_is_still_a_gouge() {
+    let g = tolerances().gouge_mm;
+    for kind in [ThreadKind::External, ThreadKind::Internal] {
+        let (root, depth) = root_limit(kind);
+        let r = deep_root_case(kind, depth + g + 0.002, root);
+        assert!(!r.pass, "{kind:?}");
+        let d = deepest(&r);
+        assert!((g..2.0 * g).contains(&d), "{kind:?}: {d}: {:?}", blocks(&r));
     }
 }
 
