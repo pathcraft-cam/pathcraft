@@ -24,6 +24,12 @@
 //!   side must be the operation's, its axis +Z (`unsupported_axis_mode` otherwise), and its
 //!   extent along the axis gives `heights.bottom` and `heights.top` where the job gives none
 //!   (given ones outside it are an error). `diameters` filters a drawing's circles only.
+//! - **The root** may lie deeper than the basic profile's, its flanks run on (D116 (c)): a
+//!   nut's past `D` up to the fundamental triangle's tip, `D + H/4` ([`ROOT_PAST_D`]: ISO 965-1
+//!   sets no maximum for a nut's major diameter, and past the tip the flanks themselves would
+//!   be cut); a bolt's below `D₁` down to `d₃ = D₁ − H/6` ([`ROOT_BELOW_D1`]: the root of ISO
+//!   965-1's rounded design profile, `R = H/6`). The owner decided these values on 2026-12-20
+//!   (M5.58). A cut past the limit is a gouge.
 //! - **The axis** runs through the circle's centre along the operation's tool axis, which must
 //!   be +Z (`unsupported_axis_mode` otherwise, AGENTS.md rule 7).
 //! - **The Z range** runs from `z_lo`, half a pitch below the lowest tooth's centre plane with
@@ -69,6 +75,24 @@ const DIAMETER_SLACK: f64 = 1e-9;
 /// M6 hole drawn at 4.917 against `D₁ = 4.9175`. The job contract's window (architecture §3).
 pub const SIZE_FIT: f64 = 0.01;
 
+/// How far a nut's root may lie past `D`, on the radius, as a fraction of `H`: `H/8`, where
+/// the flanks meet (D116 (c); decided by the owner on 2026-12-20).
+pub const ROOT_PAST_D: f64 = 1.0 / 8.0;
+
+/// How far a bolt's root may lie below `D₁`, on the radius, as a fraction of `H`: `H/12`, down
+/// to `d₃ = D₁ − H/6` (D116 (c); decided by the owner on 2026-12-20).
+pub const ROOT_BELOW_D1: f64 = 1.0 / 12.0;
+
+/// The deepest root's diameter of a thread (D116 (c)): `D + 2·ROOT_PAST_D·H` for a nut,
+/// `D₁ − 2·ROOT_BELOW_D1·H` for a bolt.
+pub fn root_d(major_d: f64, pitch: f64, side: ThreadSide) -> f64 {
+    let h = 0.75f64.sqrt() * pitch;
+    match side {
+        ThreadSide::Internal => major_d + 2.0 * ROOT_PAST_D * h,
+        ThreadSide::External => minor_d(major_d, pitch) - 2.0 * ROOT_BELOW_D1 * h,
+    }
+}
+
 /// One thread as the oracle takes it (`pathcraft_oracle::thread::ThreadSpec`, field for
 /// field; this crate cannot name the oracle's type), in the setup's workpiece frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,8 +106,11 @@ pub struct Thread {
     /// Pitch `P` (mm).
     pub pitch: f64,
     /// The crest's diameter (mm): `min(D, drawn)` around a boss, `max(D₁, drawn)` in a hole
-    /// (D116). The basic profile is cut off there; its roots are unchanged.
+    /// (D116). The basic profile is cut off there.
     pub crest_d: f64,
+    /// The deepest root's diameter (mm), [`root_d`] (D116 (c)): a root between the basic one
+    /// and this is no gouge.
+    pub root_d: f64,
     pub hand: ThreadHand,
     pub side: ThreadSide,
     /// The thread runs from `z_lo` to `z_hi` along the axis (mm).
@@ -261,6 +288,7 @@ pub fn setup_threads<'p>(
                 major_d,
                 pitch,
                 crest_d,
+                root_d: root_d(major_d, pitch, t.side),
                 hand: t.hand,
                 side: t.side,
                 z_lo,

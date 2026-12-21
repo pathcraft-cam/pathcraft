@@ -21,6 +21,17 @@ pub(super) struct FaceMesh {
 pub(super) struct SolidMesh {
     /// Each face's mesh in shell order.
     pub faces: Vec<Option<FaceMesh>>,
+    /// Each B-rep edge's samples as both faces that use it take them, in the order the faces
+    /// first use the edges (shell order, each face's bounds and edges in order).
+    pub edges: Vec<EdgeLine>,
+}
+
+/// An edge's samples from its start to its end vertex in the file's units, and the faces
+/// (indices in the solid's shell order) whose bounds use it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct EdgeLine {
+    pub points: Vec<[f64; 3]>,
+    pub faces: Vec<usize>,
 }
 
 /// Reads the topology of every solid and tessellates its faces within `tolerance` (file units;
@@ -38,11 +49,12 @@ pub(super) fn solids(
     for solid in &part.solids {
         cancel.check().map_err(|_| StepError::Cancelled)?;
         let brep = Brep::read(index, solid)?;
-        let faces = mesher::solid(
+        let (faces, edges) = mesher::solid(
             index, &brep, part.angle, tolerance, scale, limits, &mut work,
         )?;
         out.push(SolidMesh {
             faces: faces.into_iter().map(Some).collect(),
+            edges,
         });
     }
     Ok((out, work.used()))
