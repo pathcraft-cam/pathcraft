@@ -1,0 +1,17 @@
+{
+  "dialects": {
+    "fluidnc": {
+      "floors": {}
+    },
+    "linuxcnc": {
+      "floors": {}
+    }
+  },
+  "floors": {},
+  "job": "job.json",
+  "operations": [
+    "outline",
+    "hole"
+  ],
+  "schema": "pathcraft.corpus-expect/1"
+}
