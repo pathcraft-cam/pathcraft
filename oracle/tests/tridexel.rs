@@ -405,7 +405,7 @@ fn in_necked(c: &CutterShape, a: Vec3, b: Vec3, x: f64, y: f64, z: f64) -> bool 
     (0..=n).any(|i| {
         let t = f64::from(i) / f64::from(n);
         let p = a + (b - a) * t;
-        let rho = ((x - p.x).powi(2) + (y - p.y).powi(2)).sqrt();
+        let rho = ((x - p.x) * (x - p.x) + (y - p.y) * (y - p.y)).sqrt();
         let up = z - p.z;
         let flutes = pathcraft_oracle::profile::height(c, rho).is_some_and(|h| h <= up && up <= fl);
         let shank = rho <= rs && up >= fl;

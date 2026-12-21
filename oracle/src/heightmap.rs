@@ -165,7 +165,8 @@ pub fn cutter_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> 
 /// reach that far. `None` for a cutter whose shank is at least as wide as itself.
 pub fn necked_radius(shape: &CutterShape) -> Option<f64> {
     let (r, rs) = (shape.radius(), shape.shank_radius());
-    if !(rs < r) {
+    // Only a shank narrower than the cutter is a neck (both are finite, from `from_tool`).
+    if rs.partial_cmp(&r) != Some(std::cmp::Ordering::Less) {
         return None;
     }
     let top = crate::tridexel::section_radius(shape, shape.flute_length()).unwrap_or(0.0);

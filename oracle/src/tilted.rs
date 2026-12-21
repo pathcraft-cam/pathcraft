@@ -272,6 +272,7 @@ fn lowest(c: &CutterShape, rad: f64) -> Option<f64> {
 /// holds the ray from `lowest(radial)` above the tip on, without end, `radial` the ray's
 /// distance from the cutter's axis. `radial` is convex along the move and `lowest` convex and
 /// nondecreasing, so the near end is convex along the move: one search, the far end the extent.
+#[allow(clippy::too_many_arguments)]
 fn along_axis(
     c: &CutterShape,
     u: Vec3,

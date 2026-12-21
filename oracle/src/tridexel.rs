@@ -1643,7 +1643,7 @@ fn necked_pieces_along(
     b: Vec3,
 ) -> Vec<(CutterShape, f64, Vec3, Vec3)> {
     let (rs, fl) = (cutter.shank_radius(), cutter.flute_length());
-    if !(rs < cutter.radius()) {
+    if rs.partial_cmp(&cutter.radius()) != Some(std::cmp::Ordering::Less) {
         return vec![(*cutter, f64::INFINITY, a, b)];
     }
     let shank = CutterShape::Flat {
