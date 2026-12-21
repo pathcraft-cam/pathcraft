@@ -128,7 +128,11 @@ included angle and its body diameter, checked by the oracle itself (angle above 
 measured diameter on a cone kind is `invalid_input` too: its cut width comes from its angle and
 tip, and the oracle cannot know which of them the measurement changed. A thread mill is read as
 §2c item 1 says. A cutter kind the tool crate gains later (a drill) is `invalid_input` until the
-oracle simulates it.
+oracle simulates it. A flat, ball or bull-nose end mill whose shank is narrower than its cutter
+(a necked end mill) is `unsupported`, naming the tool (#41): the stock models take a cutter as
+reaching up without end, so they would remove the stock above its flutes that nothing cuts. A
+cone cutter wider than its shank is judged as before, and its neck is left for the model that
+gives a neck its own radius (#41).
 
 **The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
 `pathcraft-reference` derives, above), so strategies and oracle never judge different
@@ -400,7 +404,11 @@ pub trait HeightField: StockModel {
      reads it once; each call then costs the moves it runs. Memory is one stock model and the
      current file's events, plus, only inside a file whose reading fails after lines that cut,
      the stock from before that file, and, once a thread mill has cut and the region's stock is
-     asked for, the region's kept tiles (below).
+     asked for, the region's kept tiles (below). `memory_bytes()` says how much of it the stock
+     models hold, in the units the caps count (issue #44): the heightmap at 8 bytes a cell, a
+     rotary setup's tri-dexel at 8 bytes a ray entry or interval, and the region's move log and
+     kept tiles (48 bytes a tile cell, 16 an interval); the program's text and readings, shared
+     between clones, are not counted.
    * **The thread region's stock** (M5.48, D92): `region_snapshots` and `StockPlayer::region`
      give the region's tri-dexel columns (§2c item 2) at a point, bit for bit those of a run of
      the sequence cut off there, with the snapshot rules above; outside the region the stock is
@@ -459,7 +467,13 @@ pub trait HeightField: StockModel {
      independently ("dog-leg") rather than in a straight line. The tool is swept over the
      axis-aligned box spanned by start and end, at the *lower* of the two Z values, without
      removing stock. Stock reaching more than `height_noise_mm` (§3) into it is `rapid_contact`. The tool here, as in the shank and fixture checks, is the cylinder of the
-     cutter's radius from its tip, which holds a ball or bull-nose cutter: on the safe side.
+     cutter's radius from its tip, which holds a ball, bull-nose or cone cutter: on the safe side.
+     A rapid along the tool axis (the same XY, up or down) sweeps the cutter's own profile
+     instead (flat, ball, bull-nose, cone; `RapidSweep::ProfileAlongAxis`, owner decision, issue
+     #13): such a move sweeps exactly the profile at its lower end and the cylinder above it, so a
+     retract straight up out of a V-groove does not touch the walls the cone just cut. Every other
+     rapid keeps the cylinder, and so do the fixture check, the keep-down sweep and the rotary
+     setups' rapids.
      **Keep-down rapids** (M2h.15, `RapidPolicy::KeepDown { clearance: c }`): a rapid may
      travel below the clearance plane, and is held to `c` from the simulated stock instead.
      The same sweep runs with the cutter grown by `c` in every direction and its tip lowered by
@@ -472,7 +486,9 @@ pub trait HeightField: StockModel {
      does not narrow it for descents; linking keeps a setup's descents `c` clear instead. Vertical
      descents keep their standoff too. Fixtures keep the same clearance (D121, Q1 (a)): the
      fixture check runs with the tool grown by `c` and lowered by it, so a low rapid past a clamp
-     closer than `c` is `fixture_contact`; cutting moves and retract rapids keep their 0 mm rule.
+     closer than `c` is `fixture_contact`, in either fixture frame
+     (`oracle/tests/keep_down_machine_frame.rs`, #42); cutting moves and retract rapids keep their
+     0 mm rule.
      The plane check (a rapid across the work below the clearance plane) does not apply. Keep-down
      rapids on a rotary setup (the clearance cylinder) are `unsupported_axis_mode`. `c` is the
      job's stated clearance, bounded below by the owner's `rapid_keep_down_min_mm` (§3): a
@@ -799,7 +815,11 @@ pub trait HeightField: StockModel {
      loops, which the reference reads from the part's triangles (`reference::walls`): the
      bottom boundary of each band of picked faces joined by shared edges, projected along the
      tool axis; a band with one boundary (an open chain) is an error naming its ends. Its side
-     is the operation's (D132), its bottom `heights.bottom` or else the walls' lowest point.
+     is the operation's (D132), its bottom `heights.bottom` or else the walls' lowest point. A
+     profile with `select: all` on a 3D part (M2j.18) runs on the part's silhouette along the
+     tool axis, which the reference builds itself (`reference::silhouette`): the union of the
+     part's projected triangles as labelled faces of their arrangement, through-holes kept; its
+     bottom is `heights.bottom` or else the part's lowest point.
    * **Target faces** (M2h.13, `Expectations::target_triangles`): when the job finishes only
      some faces of the part (a face-limited waterline, architecture §3 "Face selections"; a
      profile, pocket or chamfer on picked faces, D135), the
@@ -1089,7 +1109,12 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
 4. **The exact check, against an analytic thread (M5.42b: packages M5.50, the reference's
    threads; M5.51, this check; M5.52, the achievable surface).** The reference (`pathcraft-reference`) gives
    the oracle each thread as data:
-   - the axis, which must be parallel to +Z, else `unsupported_axis_mode`;
+   - the axis, which must be parallel to +Z, else `unsupported_axis_mode`; on a 3D part's faces
+     (D139, M5.55) the axis, the diameter in place of a drawn circle's and the default heights
+     come from the cylinder the reference fits to the named faces itself
+     (`pathcraft_mesh::cylinder::fit` on the part as `PartView::solid` gives it), and faces that
+     are not one cylinder, a `side` they contradict, heights outside them and a diameter that
+     does not fit the thread are errors;
    - the major diameter, the pitch and the hand;
    - the Z range, internal or external;
    - the ISO 68-1 basic profile, from the formulas (`H = √3/2 · P`);
@@ -1202,7 +1227,8 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
        `tol.gouge + DIST_EPS` is never missed by the depth's bound (a skin point's witness,
        sampled, may fall short of its chord's deepest point by under 0.0006 mm). A search
        that runs out of its budget, witness samples and the certificate included, is
-       `unsupported`: a finding, never a pass. The search stops at the first certain gouge,
+       `unsupported`: a finding, never a pass; the moves after it are still checked, so a
+       later gouge is named too (#31). The search stops at the first certain gouge,
        so the depth reported for a gouge only this check finds is a lower bound past
        `tol.gouge`, not the deepest.
      - It runs after the rays, on the moves they did not blame, and its gouges join
