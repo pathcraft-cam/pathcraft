@@ -188,14 +188,27 @@ fn a_side_other_than_the_walls_is_named_and_the_material_there_refused() {
 }
 
 #[test]
-fn a_silhouette_side_other_than_outside_is_a_warning() {
+fn a_silhouette_side_other_than_outside_is_a_warning_and_an_error() {
     let part = lathe(4, PLATE, true);
-    let kind = profile(ProfileSide::On, CutDirection::Climb);
-    let p = plan(&kind, &on_part(&part, None)).unwrap();
-    let d = differ(&p);
-    assert_eq!(d.len(), 1, "{:?}", p.diagnostics);
-    assert_eq!(d[0].pointer, "/setups/0/operations/0/kind/profile/side");
-    assert!(d[0].message.contains("`outside`"), "{}", d[0].message);
+    for side in [ProfileSide::On, ProfileSide::Inside] {
+        let kind = profile(side, CutDirection::Climb);
+        let ctx = on_part(&part, None);
+        // The warning names the silhouette's side (D132)...
+        let OpKind::Profile(p) = &kind else {
+            continue;
+        };
+        let f = walls::read(p, &ctx).unwrap().unwrap();
+        let d = f.differences(p, None, "/setups/0/operations/0");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].code, code::FACES_DIFFER);
+        assert_eq!(d[0].pointer, "/setups/0/operations/0/kind/profile/side");
+        assert!(d[0].message.contains("`outside`"), "{}", d[0].message);
+        // ...and the plan is refused: inside or on the silhouette is the part.
+        let e = plan(&kind, &ctx).unwrap_err();
+        assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+        assert_eq!(e.pointer, "/setups/0/operations/0/kind/profile/side");
+        assert!(e.message.contains("would cut into the part"), "{e}");
+    }
 }
 
 #[test]

@@ -18,7 +18,9 @@
 //! nesting, that is the profile's side: an outer loop round material, and the loops of the
 //! cavities inside it, are `outside`; an outer loop round a cavity, and the islands in it, are
 //! `inside`. The silhouette is `outside`. A `side` other than the faces' is a `faces_differ`
-//! warning naming the faces' side, and the profile runs with the operation's (D132).
+//! warning naming the faces' side, and the profile runs with the operation's (D132), unless
+//! that puts the tool on the part: for walls the material check below refuses it, naming both
+//! sides; on the silhouette, any side but `outside` cuts into the part and is an error.
 //!
 //! **Bottom.** The walls' lowest point, or the part's for the silhouette, is the profile's
 //! bottom when `heights.bottom` is unset. A bottom set above it leaves the walls' foot uncut:
@@ -286,8 +288,8 @@ impl FromPart<'_> {
     }
 
     /// The error for part material on the tool's side of a picked wall loop, within `reach`
-    /// (mm) of it, above `bottom`, where the tool would cut it; nothing for the silhouette,
-    /// which has no material outside.
+    /// (mm) of it, above `bottom`, where the tool would cut it. The silhouette has no material
+    /// outside it and only material inside: any side but `outside` is an error.
     pub fn check_beside(
         &self,
         side: ProfileSide,
@@ -297,6 +299,18 @@ impl FromPart<'_> {
     ) -> Result<(), StrategyError> {
         let op = ctx.op_pointer.as_str();
         let Some((picked, loops)) = &self.walls else {
+            // The silhouette is the part's outline: inside it, or on it, is the part.
+            if side != ProfileSide::Outside {
+                return Err(StrategyError::new(
+                    code::INVALID_VALUE,
+                    format!("{op}/kind/profile/side"),
+                    format!(
+                        "the part's silhouette gives the side `outside`; a profile `{}` it \
+                         would cut into the part",
+                        side_name(side)
+                    ),
+                ));
+            }
             return Ok(());
         };
         let Some(mesh) = ctx.solid.as_deref() else {
