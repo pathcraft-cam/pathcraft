@@ -18,6 +18,7 @@ use crate::heightmap::CellRect;
 use crate::heightmap::FeedContact;
 use crate::heightmap::Heightmap;
 use crate::heightmap::RapidContact;
+use crate::heightmap::RapidSweep;
 use crate::heightmap::StockModel;
 use crate::heightmap::Unsupported;
 use crate::heightmap::part_surface;
@@ -401,12 +402,19 @@ impl TriRun {
         }
     }
 
-    fn rapid(&mut self, cutter: &CutterShape, s: &PoseSegment, noise: f64, r: &RapidContact) {
+    fn rapid(
+        &mut self,
+        cutter: &CutterShape,
+        s: &PoseSegment,
+        sweep: RapidSweep,
+        noise: f64,
+        r: &RapidContact,
+    ) {
         if self.agree.error.is_some() {
             return;
         }
         self.agree.rapids += 1;
-        match self.model.rapid_contact(cutter, s, noise) {
+        match self.model.rapid_contact(cutter, s, sweep, noise) {
             Ok(t) => {
                 if t != *r {
                     self.agree.rapid_mismatches += 1;
@@ -4125,7 +4133,9 @@ impl<'a> Run<'a> {
             self.holder_table_rapid(tool, a, b, out);
         }
         let Some(hm) = &self.hm else { return false };
-        let (shape, swept) = match keep_down {
+        // A rapid along the tool axis sweeps the cutter's own profile (owner decision, issue
+        // #13); a keep-down rapid keeps the grown cylinder, its clearance in every direction.
+        let (shape, swept, sweep) = match keep_down {
             Some(c) => {
                 let down = Vec3::new(0.0, 0.0, c);
                 (
@@ -4134,13 +4144,14 @@ impl<'a> Run<'a> {
                         from: Pose::new(s.from.p - down, s.from.axis),
                         to: Pose::new(s.to.p - down, s.to.axis),
                     },
+                    RapidSweep::Cylinder,
                 )
             }
-            None => (tool.shape, *s),
+            None => (tool.shape, *s, RapidSweep::ProfileAlongAxis),
         };
-        let rc = hm.rapid_contact(&shape, &swept, self.tol.height_noise_mm);
+        let rc = hm.rapid_contact(&shape, &swept, sweep, self.tol.height_noise_mm);
         if let (Some(t), Ok(r)) = (&mut self.tri, &rc) {
-            t.rapid(&shape, &swept, self.tol.height_noise_mm, r);
+            t.rapid(&shape, &swept, sweep, self.tol.height_noise_mm, r);
         }
         match rc {
             Err(u) => {
