@@ -472,7 +472,9 @@ pub trait HeightField: StockModel {
      does not narrow it for descents; linking keeps a setup's descents `c` clear instead. Vertical
      descents keep their standoff too. Fixtures keep the same clearance (D121, Q1 (a)): the
      fixture check runs with the tool grown by `c` and lowered by it, so a low rapid past a clamp
-     closer than `c` is `fixture_contact`; cutting moves and retract rapids keep their 0 mm rule.
+     closer than `c` is `fixture_contact`, in either fixture frame
+     (`oracle/tests/keep_down_machine_frame.rs`, #42); cutting moves and retract rapids keep their
+     0 mm rule.
      The plane check (a rapid across the work below the clearance plane) does not apply. Keep-down
      rapids on a rotary setup (the clearance cylinder) are `unsupported_axis_mode`. `c` is the
      job's stated clearance, bounded below by the owner's `rapid_keep_down_min_mm` (§3): a
