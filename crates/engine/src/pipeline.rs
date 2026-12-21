@@ -1590,25 +1590,19 @@ pub(crate) fn tab_regions(
 ) -> Result<Vec<pathcraft_oracle::IgnoreRegion>, CommandError> {
     let origin = context.wcs_origin;
     let drawings = drawings(parts, origin)?;
-    let solids = picked_solids(ctx, loaded, setup, parts, origin)?;
+    let solids = picked_solids(ctx, loaded, setup, parts, origin, &|op| {
+        matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
+            && matches!(
+                op.geometry.select,
+                pathcraft_job::Selection::Faces(_) | pathcraft_job::Selection::All
+            )
+    })?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
-            solid: solids
-                .get(id)
-                .map(|(mesh, runs, step)| pathcraft_reference::SolidView {
-                    mesh,
-                    faces: if *step {
-                        pathcraft_reference::faces::PartFaces::Step {
-                            face_runs: runs,
-                            triangles: mesh.triangle_count(),
-                        }
-                    } else {
-                        pathcraft_reference::faces::PartFaces::Mesh(mesh)
-                    },
-                }),
+            solid: solids.get(id).map(solid_view),
         })
     };
     let tabs = pathcraft_reference::tabs::setup_tabs(&loaded.job, setup, &view)
@@ -1625,11 +1619,28 @@ pub(crate) fn tab_regions(
         .collect())
 }
 
+/// The reference's view of a solid [`picked_solids`] read.
+fn solid_view(s: &PickedSolid) -> pathcraft_reference::SolidView<'_> {
+    let (mesh, runs, step) = s;
+    pathcraft_reference::SolidView {
+        mesh,
+        faces: if *step {
+            pathcraft_reference::faces::PartFaces::Step {
+                face_runs: runs,
+                triangles: mesh.triangle_count(),
+            }
+        } else {
+            pathcraft_reference::faces::PartFaces::Mesh(mesh)
+        },
+    }
+}
+
 /// A 3D part for the reference's reading of its picked faces: its mesh in the workpiece frame,
 /// its face runs and whether it is a STEP part ([`picked_solids`]).
 type PickedSolid = (Mesh, Vec<usize>, bool);
 
-/// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, each in the
+/// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, or whose
+/// silhouette it follows (`select: all`, M2j.18), each in the
 /// workpiece frame with its face runs and whether it is a STEP part (M2j.3): read with its
 /// faces as `target_triangles` reads them, only with `ctx` and only for such a part.
 pub(crate) fn picked_solids(
@@ -1638,15 +1649,14 @@ pub(crate) fn picked_solids(
     setup: usize,
     parts: &BTreeMap<String, PartGeom>,
     origin: Vec3,
+    wants: &dyn Fn(&pathcraft_job::Operation) -> bool,
 ) -> Result<BTreeMap<String, PickedSolid>, CommandError> {
     let mut out = BTreeMap::new();
     let (Some(ctx), Some(s)) = (ctx, loaded.job.setups.get(setup)) else {
         return Ok(out);
     };
     for op in &s.operations {
-        let picks = op.enabled
-            && matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
-            && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_));
+        let picks = op.enabled && wants(op);
         let id = match (&op.geometry.part, loaded.job.parts.as_slice()) {
             (Some(id), _) => id.as_str(),
             (None, [only]) => only.id.as_str(),
@@ -2222,6 +2232,7 @@ pub(crate) fn cycle_time(
 /// of architecture §3 `thread` (D33), never from the strategy or the toolpaths. Empty for a
 /// setup without threads.
 pub(crate) fn thread_specs(
+    ctx: &Ctx,
     loaded: &Loaded,
     setup: usize,
     context: &SetupContext,
@@ -2231,12 +2242,17 @@ pub(crate) fn thread_specs(
     use pathcraft_oracle::thread::ThreadKind;
     let origin = context.wcs_origin;
     let drawings = drawings(parts, origin)?;
+    // A thread on a 3D part's faces (D139, M5.55): the part read with its faces.
+    let solids = picked_solids(Some(ctx), loaded, setup, parts, origin, &|op| {
+        matches!(op.kind, pathcraft_job::OpKind::Thread(_))
+            && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_))
+    })?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
-            solid: None,
+            solid: solids.get(id).map(solid_view),
         })
     };
     let threads =
@@ -2303,7 +2319,7 @@ pub(crate) fn check_setup(
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
         Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
         None => {
-            let threads = thread_specs(loaded, g.setup_index, &g.context, &g.parts)?;
+            let threads = thread_specs(ctx, loaded, g.setup_index, &g.context, &g.parts)?;
             crate::verified::judge_threads(files, &input, &spans, &threads, &ctx.cancel)?
         }
     };

@@ -1904,6 +1904,19 @@ impl<'a> Run<'a> {
         self.hm.as_ref()
     }
 
+    /// The bytes the run's stock models hold ([`crate::StockPlayer::memory_bytes`]): the
+    /// heightmap, the tri-dexel (a rotary setup's, or the agreement check's), and the thread
+    /// region's log and kept tiles.
+    pub(crate) fn memory_bytes(&self) -> usize {
+        let hm = self.hm.as_ref().map_or(0, Heightmap::memory_bytes);
+        let rot = self.rotary.as_ref().map_or(0, |r| r.tdx.memory_bytes());
+        let tri = self.tri.as_ref().map_or(0, |t| t.model.memory_bytes());
+        let region = self.region.as_ref().map_or(0, RegionLog::memory_bytes);
+        hm.saturating_add(rot)
+            .saturating_add(tri)
+            .saturating_add(region)
+    }
+
     /// The thread region's stock after the moves run so far ([`RegionLog::stock`]); `None`
     /// when no thread mill has cut.
     pub(crate) fn region_stock(

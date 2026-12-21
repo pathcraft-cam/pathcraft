@@ -444,3 +444,205 @@ fn a_threads_faces_are_a_3d_parts() {
     v["setups"][0]["operations"][0]["heights"] = json!({ "bottom": -5 });
     assert_eq!(errors(&v), one("unsupported", "/part"));
 }
+
+/// A chamfer on the STEP part with `geometry`, with a chamfer mill (D137, M2j.14).
+fn chamfer(geometry: Value) -> Value {
+    let mut v = job(json!({ "chamfer": { "width": 1 } }), geometry);
+    v["tools"][0]["tool"]["cutter"] =
+        json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 });
+    v["tools"][0]["tool"]["center_cutting"] = json!(false);
+    v
+}
+
+fn edges(e: Value, sha: Value) -> Value {
+    chamfer(json!({ "select": { "edges": e }, "faces_sha256": sha }))
+}
+
+/// The kinds that read edges are the chamfer alone (D137); a kind added to the format is
+/// decided here.
+#[test]
+fn only_the_chamfer_reads_edges() {
+    for (kind, reads) in [
+        (json!({ "chamfer": { "width": 1 } }), true),
+        (json!({ "profile": {} }), false),
+        (json!({ "pocket": {} }), false),
+        (json!({ "waterline": {} }), false),
+        (json!({ "thread": { "major_d": 6, "pitch": 1 } }), false),
+        (json!({ "drill": {} }), false),
+        (json!({ "facing": {} }), false),
+    ] {
+        let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
+        assert_eq!(k.reads_edges(), reads, "{kind}");
+    }
+}
+
+/// A chamfer takes edges of a STEP part with the file they count in, and the job writes both
+/// back as it read them, the indices in their order.
+#[test]
+fn a_chamfer_takes_edges_and_the_job_round_trips_them() {
+    let v = edges(json!([7, 2, 11]), json!(sha('a')));
+    assert_eq!(errors(&v), vec![]);
+    let j = Job::from_json(&v.to_string(), &machines()).unwrap();
+    let g = &j.setups[0].operations[0].geometry;
+    assert_eq!(g.select, Selection::Edges(vec![7, 2, 11]));
+    let written: Value = serde_json::from_str(&j.to_json()).unwrap();
+    assert_eq!(
+        written["setups"][0]["operations"][0]["geometry"],
+        json!({ "select": { "edges": [7, 2, 11] }, "faces_sha256": sha('a') })
+    );
+    let again = Job::from_json(&j.to_json(), &machines()).unwrap();
+    assert_eq!(again, j);
+    assert_eq!(again.to_json(), j.to_json());
+}
+
+/// An edge selection keeps a face selection's rules: the check value is required and current,
+/// at least one edge, none twice, at most the bound; an index is a u32.
+#[test]
+fn an_edge_selection_keeps_the_rules_of_faces() {
+    assert_eq!(
+        errors(&chamfer(json!({ "select": { "edges": [0] } }))),
+        one("invalid_value", "/faces_sha256")
+    );
+    assert_eq!(
+        errors(&edges(json!([0]), json!(sha('b')))),
+        one("selection_stale", "/select/edges")
+    );
+    assert_eq!(
+        errors(&edges(json!([]), json!(sha('a')))),
+        one("invalid_value", "/select/edges")
+    );
+    let e = Job::from_json(
+        &edges(json!([4, 1, 4]), json!(sha('a'))).to_string(),
+        &machines(),
+    )
+    .unwrap_err();
+    assert_eq!(e.len(), 1);
+    assert!(e[0].message.contains("edge 4 is named twice"), "{}", e[0]);
+    let many: Vec<u32> = (0..=MAX_SELECTED_FACES as u32).collect();
+    assert_eq!(
+        errors(&edges(json!(many), json!(sha('a')))),
+        one("too_large", "/select/edges")
+    );
+    for bad in [
+        json!([-1]),
+        json!([1.5]),
+        json!([4294967296u64]),
+        json!(["0"]),
+    ] {
+        assert_eq!(
+            errors(&edges(bad.clone(), json!(sha('a'))))[0].0,
+            "parse",
+            "{bad}"
+        );
+    }
+}
+
+/// Edges of a mesh part, edges for any other operation and edges of a drawing stay
+/// `unsupported` at the selection, each naming why.
+#[test]
+fn edges_of_a_mesh_or_for_another_operation_are_unsupported() {
+    let select = one("unsupported", "/select");
+    let mut v = edges(json!([0]), json!(sha('a')));
+    v["parts"][0]["source"]["format"] = json!("stl");
+    v["parts"][0]["source"]["path"] = json!("block.stl");
+    let e = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+    assert_eq!((e[0].code, e[0].location.to_string()), select[0].clone());
+    assert!(e[0].message.contains("no edges"), "{}", e[0].message);
+    let mut v = edges(json!([0]), json!(sha('a')));
+    v["setups"][0]["operations"][0]["kind"] = json!({ "profile": {} });
+    v["setups"][0]["operations"][0]["tool"] = json!("ball");
+    v["tools"][0]["tool"]["cutter"] = json!({ "kind": "flat", "d": 6 });
+    v["tools"][0]["tool"]["center_cutting"] = json!(true);
+    let e = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+    let refusal = e
+        .iter()
+        .find(|x| (x.code, x.location.to_string()) == select[0])
+        .unwrap_or_else(|| panic!("{e:?}"));
+    assert!(refusal.message.contains("profile"), "{}", refusal.message);
+    for (kind, name) in [
+        (json!({ "waterline": {} }), "waterline"),
+        (json!({ "zlevel": {} }), "zlevel"),
+    ] {
+        let mut v = job(
+            kind,
+            json!({ "select": { "edges": [0] }, "faces_sha256": sha('a') }),
+        );
+        v["setups"][0]["operations"][0]["kind"] = v["setups"][0]["operations"][0]["kind"].clone();
+        let e = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+        assert!(
+            e.iter()
+                .any(|x| x.code == "unsupported" && x.location.to_string() == select[0].1),
+            "{name}: {e:?}"
+        );
+    }
+    let mut v = edges(json!([0]), json!(sha('a')));
+    v["parts"][0]["source"]["format"] = json!("dxf");
+    v["parts"][0]["source"]["path"] = json!("plate.dxf");
+    let e = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+    assert!(
+        e.iter()
+            .any(|x| x.code == "unsupported" && x.location.to_string() == select[0].1),
+        "{e:?}"
+    );
+}
+
+/// D27 (M2j.14): every corpus job, written before edge selections, reads and writes back as a
+/// fixed point, each operation's geometry as it was: no `edges` and no check value appear.
+#[test]
+fn corpus_jobs_from_before_edges_read_and_write_unchanged() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let machines: BTreeMap<String, Machine> = std::fs::read_dir(root.join("machines"))
+        .unwrap()
+        .filter_map(|d| {
+            let p = d.ok()?.path();
+            (p.extension()? == "json").then(|| std::fs::read_to_string(p).ok())?
+        })
+        .filter_map(|t| Machine::from_json(&t).ok())
+        .map(|m| (m.id.clone(), m))
+        .collect();
+    let mut dirs: Vec<_> = std::fs::read_dir(root.join("corpus"))
+        .unwrap()
+        .map(|d| d.unwrap().path())
+        .collect();
+    dirs.sort();
+    let mut read = 0;
+    for dir in dirs {
+        let path = dir.join("job.json");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        assert!(!text.contains("\"edges\""), "{}", path.display());
+        let j = Job::from_json(&text, &machines)
+            .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+        let written = j.to_json();
+        let again = Job::from_json(&written, &machines).unwrap();
+        assert_eq!(again, j, "{}", path.display());
+        assert_eq!(again.to_json(), written, "{}", path.display());
+        assert!(!written.contains("\"edges\""), "{}", path.display());
+        let before: Value = serde_json::from_str(&text).unwrap();
+        let after: Value = serde_json::from_str(&written).unwrap();
+        for (s, setup) in before["setups"].as_array().unwrap().iter().enumerate() {
+            for (o, op) in setup["operations"].as_array().unwrap().iter().enumerate() {
+                let geometry = |v: &Value| {
+                    let g = &v["setups"][s]["operations"][o]["geometry"];
+                    (g["select"].clone(), g["faces_sha256"].clone())
+                };
+                let (sel, sha) = geometry(&after);
+                let (sel0, sha0) = (
+                    op["geometry"]["select"].clone(),
+                    op["geometry"]["faces_sha256"].clone(),
+                );
+                // `select: all` is the default and may be left out either way.
+                let all = |v: &Value| v.is_null() || *v == json!("all");
+                assert!(
+                    (all(&sel) && all(&sel0)) || sel == sel0,
+                    "{}: {sel0} became {sel}",
+                    path.display()
+                );
+                assert_eq!(sha, sha0, "{}", path.display());
+            }
+        }
+        read += 1;
+    }
+    assert!(read >= 30, "{read} corpus jobs");
+}

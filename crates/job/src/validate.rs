@@ -1748,9 +1748,38 @@ impl Job {
                 Selection::Faces(f) if op.kind.reads_faces() => Some(f),
                 _ => None,
             };
+            // Picked edges of a STEP part (D137, M2j.14): only an operation that reads edges.
+            let edges = match &op.geometry.select {
+                Selection::Edges(x) => Some(x),
+                _ => None,
+            };
             match (solid_part, faces) {
                 (Some(p), Some(f)) => {
                     check_faces(e, &geo, f, op.geometry.faces_sha256.as_deref(), Some(p));
+                }
+                (Some(p), None) if edges.is_some() => {
+                    if !op.kind.reads_edges() {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&geo, "select"),
+                            format!(
+                                "{} does not read edges; only a chamfer bevels picked edges",
+                                op.kind.name()
+                            ),
+                        );
+                    } else if p.source.format != PartFormat::Step {
+                        e.push(
+                            code::UNSUPPORTED,
+                            ptr(&geo, "select"),
+                            format!(
+                                "part `{}` is a mesh (STL or 3MF), which has no edges to pick; \
+                                 pick its faces, or read the part from a STEP file",
+                                p.id
+                            ),
+                        );
+                    } else if let Some(x) = edges {
+                        check_edges(e, &geo, x, op.geometry.faces_sha256.as_deref(), Some(p));
+                    }
                 }
                 (Some(p), None) => e.push(
                     code::UNSUPPORTED,
@@ -1850,12 +1879,17 @@ impl Job {
             );
         }
 
-        // The check value belongs to a `faces` selection; beside anything else it says nothing.
-        if op.geometry.faces_sha256.is_some() && !matches!(op.geometry.select, Selection::Faces(_))
+        // The check value belongs to a `faces` or `edges` selection; beside anything else it
+        // says nothing.
+        if op.geometry.faces_sha256.is_some()
+            && !matches!(
+                op.geometry.select,
+                Selection::Faces(_) | Selection::Edges(_)
+            )
         {
             e.invalid(
                 ptr(&geo, "faces_sha256"),
-                "only a `faces` selection has it; remove it",
+                "only a `faces` or `edges` selection has it; remove it",
             );
         }
 
@@ -2158,29 +2192,78 @@ fn check_faces(
     sha256: Option<&str>,
     part: Option<&Part>,
 ) {
-    let at = ptr(&ptr(geo, "select"), "faces");
-    if faces.is_empty() {
-        e.invalid(at.clone(), "names no face; `all` takes the whole part");
-    } else if faces.len() > MAX_SELECTED_FACES {
+    check_indexed(e, geo, Indexed::Faces, faces, sha256, part);
+}
+
+/// What an index selection of a 3D part names: faces, or a STEP part's edges (D137, M2j.14).
+#[derive(Clone, Copy)]
+enum Indexed {
+    Faces,
+    Edges,
+}
+
+impl Indexed {
+    /// The selection's key and one of its entries, for pointers and messages.
+    fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Indexed::Faces => ("faces", "face"),
+            Indexed::Edges => ("edges", "edge"),
+        }
+    }
+}
+
+/// An `edges` selection of an operation that reads edges (D137, M2j.14): the rules of a
+/// `faces` selection ([`check_faces`]), its entries edges of a STEP part by the import's index,
+/// with the file they count in. Whether the part has the edges is the engine's to say.
+fn check_edges(
+    e: &mut Errors,
+    geo: &str,
+    edges: &[u32],
+    sha256: Option<&str>,
+    part: Option<&Part>,
+) {
+    check_indexed(e, geo, Indexed::Edges, edges, sha256, part);
+}
+
+/// [`check_faces`] and [`check_edges`]: at least one entry, none twice, at most
+/// [`MAX_SELECTED_FACES`], and the check value of the part's file.
+fn check_indexed(
+    e: &mut Errors,
+    geo: &str,
+    what: Indexed,
+    entries: &[u32],
+    sha256: Option<&str>,
+    part: Option<&Part>,
+) {
+    let (key, one) = what.words();
+    let at = ptr(&ptr(geo, "select"), key);
+    if entries.is_empty() {
+        e.invalid(
+            at.clone(),
+            format!("names no {one}; `all` takes the whole part"),
+        );
+    } else if entries.len() > MAX_SELECTED_FACES {
         e.push(
             code::TOO_LARGE,
             at.clone(),
-            format!("{} faces, more than {MAX_SELECTED_FACES}", faces.len()),
+            format!("{} {key}, more than {MAX_SELECTED_FACES}", entries.len()),
         );
     } else {
-        let mut sorted = faces.to_vec();
+        let mut sorted = entries.to_vec();
         sorted.sort_unstable();
         if let Some(w) = sorted.windows(2).find(|w| w.first() == w.get(1)) {
             let twice = w.first().copied().unwrap_or_default();
-            e.invalid(at.clone(), format!("face {twice} is named twice"));
+            e.invalid(at.clone(), format!("{one} {twice} is named twice"));
         }
     }
     let sha_at = ptr(geo, "faces_sha256");
     let Some(sha256) = sha256 else {
         e.invalid(
             sha_at,
-            "required with a `faces` selection: the sha256 of the part file the faces were \
-             chosen in (the part's `source.sha256` then), so that a changed file is noticed",
+            format!(
+                "required with a `{key}` selection: the sha256 of the part file the {key} were \
+                 chosen in (the part's `source.sha256` then), so that a changed file is noticed"
+            ),
         );
         return;
     };
@@ -2197,11 +2280,17 @@ fn check_faces(
             code::SELECTION_STALE,
             at,
             format!(
-                "these faces were chosen in another file than part `{}` reads now (the \
-                 selection's file has sha256 {sha256}, the part's {}); a face is known by its \
-                 index in its file, so choose the faces again in the part as it is, or select \
+                "these {key} were chosen in another file than part `{}` reads now (the \
+                 selection's file has sha256 {sha256}, the part's {}); {} is known by its \
+                 index in its file, so choose the {key} again in the part as it is, or select \
                  `all`",
-                p.id, p.source.sha256
+                p.id,
+                p.source.sha256,
+                if matches!(what, Indexed::Faces) {
+                    "a face"
+                } else {
+                    "an edge"
+                }
             ),
         );
     }

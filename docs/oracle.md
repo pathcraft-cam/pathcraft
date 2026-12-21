@@ -400,7 +400,11 @@ pub trait HeightField: StockModel {
      reads it once; each call then costs the moves it runs. Memory is one stock model and the
      current file's events, plus, only inside a file whose reading fails after lines that cut,
      the stock from before that file, and, once a thread mill has cut and the region's stock is
-     asked for, the region's kept tiles (below).
+     asked for, the region's kept tiles (below). `memory_bytes()` says how much of it the stock
+     models hold, in the units the caps count (issue #44): the heightmap at 8 bytes a cell, a
+     rotary setup's tri-dexel at 8 bytes a ray entry or interval, and the region's move log and
+     kept tiles (48 bytes a tile cell, 16 an interval); the program's text and readings, shared
+     between clones, are not counted.
    * **The thread region's stock** (M5.48, D92): `region_snapshots` and `StockPlayer::region`
      give the region's tri-dexel columns (§2c item 2) at a point, bit for bit those of a run of
      the sequence cut off there, with the snapshot rules above; outside the region the stock is
@@ -805,7 +809,11 @@ pub trait HeightField: StockModel {
      loops, which the reference reads from the part's triangles (`reference::walls`): the
      bottom boundary of each band of picked faces joined by shared edges, projected along the
      tool axis; a band with one boundary (an open chain) is an error naming its ends. Its side
-     is the operation's (D132), its bottom `heights.bottom` or else the walls' lowest point.
+     is the operation's (D132), its bottom `heights.bottom` or else the walls' lowest point. A
+     profile with `select: all` on a 3D part (M2j.18) runs on the part's silhouette along the
+     tool axis, which the reference builds itself (`reference::silhouette`): the union of the
+     part's projected triangles as labelled faces of their arrangement, through-holes kept; its
+     bottom is `heights.bottom` or else the part's lowest point.
    * **Target faces** (M2h.13, `Expectations::target_triangles`): when the job finishes only
      some faces of the part (a face-limited waterline, architecture §3 "Face selections"; a
      profile, pocket or chamfer on picked faces, D135), the
@@ -1095,7 +1103,12 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
 4. **The exact check, against an analytic thread (M5.42b: packages M5.50, the reference's
    threads; M5.51, this check; M5.52, the achievable surface).** The reference (`pathcraft-reference`) gives
    the oracle each thread as data:
-   - the axis, which must be parallel to +Z, else `unsupported_axis_mode`;
+   - the axis, which must be parallel to +Z, else `unsupported_axis_mode`; on a 3D part's faces
+     (D139, M5.55) the axis, the diameter in place of a drawn circle's and the default heights
+     come from the cylinder the reference fits to the named faces itself
+     (`pathcraft_mesh::cylinder::fit` on the part as `PartView::solid` gives it), and faces that
+     are not one cylinder, a `side` they contradict, heights outside them and a diameter that
+     does not fit the thread are errors;
    - the major diameter, the pitch and the hand;
    - the Z range, internal or external;
    - the ISO 68-1 basic profile, from the formulas (`H = √3/2 · P`);
@@ -1208,7 +1221,8 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
        `tol.gouge + DIST_EPS` is never missed by the depth's bound (a skin point's witness,
        sampled, may fall short of its chord's deepest point by under 0.0006 mm). A search
        that runs out of its budget, witness samples and the certificate included, is
-       `unsupported`: a finding, never a pass. The search stops at the first certain gouge,
+       `unsupported`: a finding, never a pass; the moves after it are still checked, so a
+       later gouge is named too (#31). The search stops at the first certain gouge,
        so the depth reported for a gouge only this check finds is a lower bound past
        `tol.gouge`, not the deepest.
      - It runs after the rays, on the moves they did not blame, and its gouges join

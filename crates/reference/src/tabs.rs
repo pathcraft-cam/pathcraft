@@ -113,7 +113,9 @@ pub struct TabRegion {
 /// [`crate::setup_cuts`]). Reads the job only, never a toolpath. A profile on picked walls of a
 /// 3D part (M2j.3, D134) runs on the walls' closed loops ([`crate::walls`]), read from the
 /// part's solid (`PartView::solid`), its side the operation's (D132: the user's value runs) and
-/// its bottom `heights.bottom`, or else the walls' lowest point.
+/// its bottom `heights.bottom`, or else the walls' lowest point. A profile with `select: all` on
+/// a 3D part (M2j.18) runs on the part's silhouette along the axis ([`crate::silhouette`]), its
+/// bottom `heights.bottom`, or else the part's lowest point.
 pub fn setup_tabs<'p>(
     job: &Job,
     setup: usize,
@@ -135,6 +137,15 @@ pub fn setup_tabs<'p>(
         let (curves, selection, walls_bottom) =
             if let pathcraft_job::Selection::Faces(_) = &op.geometry.select {
                 let (curves, low) = picked_walls(job, setup, j, op, parts, &at)?;
+                (curves, pathcraft_job::Selection::All, Some(low))
+            } else if let (pathcraft_job::Selection::All, Some(solid)) = (
+                &op.geometry.select,
+                crate::op_part(job, op)
+                    .and_then(parts)
+                    .filter(|v| v.curves.is_none())
+                    .and_then(|v| v.solid),
+            ) {
+                let (curves, low) = silhouette_curves(solid.mesh, &at)?;
                 (curves, pathcraft_job::Selection::All, Some(low))
             } else {
                 let curves = crate::op_part(job, op)
@@ -266,6 +277,35 @@ fn picked_walls<'p>(
         })?);
     }
     Ok((curves, low))
+}
+
+/// A 3D part's silhouette along the axis as closed curves (M2j.18, [`crate::silhouette`]), and
+/// the part's lowest point.
+fn silhouette_curves(mesh: &pathcraft_mesh::Mesh, at: &str) -> Result<(Vec<Polyline>, f64), Error> {
+    let at_geometry = format!("{at}/geometry");
+    let loops = crate::silhouette::silhouette(mesh, &at_geometry)?;
+    if loops.is_empty() {
+        return Err(Error::new(
+            code::NOTHING_TO_CUT,
+            at_geometry,
+            "the part has no outline seen along the tool axis",
+        ));
+    }
+    let mut curves = Vec::with_capacity(loops.len());
+    for (k, l) in loops.iter().enumerate() {
+        let verts = l
+            .iter()
+            .map(|&p| pathcraft_geom::Vertex { p, bulge: 0.0 })
+            .collect();
+        curves.push(Polyline::new(verts, true).map_err(|e| {
+            Error::new(
+                code::INVALID_VALUE,
+                at_geometry.clone(),
+                format!("loop {k} of the part's silhouette: {e}"),
+            )
+        })?);
+    }
+    Ok((curves, mesh.bbox().min.z))
 }
 
 /// The closed tool-centre loops of a profile, each starting in the middle of its longest edge

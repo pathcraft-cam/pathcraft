@@ -1273,7 +1273,39 @@ impl RegionCache {
     }
 }
 
+/// The bytes [`RegionLog::memory_bytes`] counts per cell of a kept tile and per interval of
+/// its columns ([`RegionBudget`]'s sizes).
+const TILE_CELL_BYTES: usize = 48;
+const INTERVAL_BYTES: usize = 16;
+
 impl RegionLog {
+    /// The bytes the log holds: its entries (the moves logged), the tile references that file
+    /// them, and the tiles kept between calls of [`RegionLog::stock`], each tile's cells at
+    /// [`TILE_CELL_BYTES`] and each interval at [`INTERVAL_BYTES`], as [`RegionBudget`] counts
+    /// them against [`crate::MAX_SNAPSHOT_CELLS`].
+    pub(crate) fn memory_bytes(&self) -> usize {
+        let log = self
+            .entries
+            .len()
+            .saturating_mul(std::mem::size_of::<Entry>())
+            .saturating_add(self.tile_refs.saturating_mul(std::mem::size_of::<usize>()));
+        let tiles = self.cache.as_ref().map_or(0usize, |c| {
+            c.tiles
+                .values()
+                .map(|t| {
+                    (TILE * TILE)
+                        .saturating_mul(TILE_CELL_BYTES)
+                        .saturating_add(
+                            usize::try_from(t.intervals())
+                                .unwrap_or(usize::MAX)
+                                .saturating_mul(INTERVAL_BYTES),
+                        )
+                })
+                .fold(0usize, usize::saturating_add)
+        });
+        log.saturating_add(tiles)
+    }
+
     /// The region's stock after the moves logged so far (`None` when no thread mill has cut):
     /// bit for bit a replay of every tile from the start, as the judgement replays them, from
     /// the tiles kept since the last call, stepped by the moves logged since (simulation
