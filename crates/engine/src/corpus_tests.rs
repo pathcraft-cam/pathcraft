@@ -134,6 +134,8 @@ enum Source {
     /// Several parts of a job, one file of each format at most (M5.20's nested sheet of a DXF,
     /// an SVG and an STL part): `part.dxf`, `part.svg`, `part.stl`.
     Sheet(&'static [Source]),
+    /// A STEP part, `part.step` (M2j.16: a chamfer on its picked edges).
+    Step(fn() -> String),
 }
 
 impl Source {
@@ -152,6 +154,7 @@ impl Source {
             Source::StlNamed(name, _) => name,
             Source::Dxf(_) => "part.dxf",
             Source::Svg(_) => "part.svg",
+            Source::Step(_) => "part.step",
             Source::Sheet(_) => "",
         }
     }
@@ -159,7 +162,7 @@ impl Source {
     fn bytes(&self) -> Vec<u8> {
         match self {
             Source::Stl(f) | Source::StlNamed(_, f) => pathcraft_mesh::stl::write_binary(&f()),
-            Source::Dxf(f) | Source::Svg(f) => f().into_bytes(),
+            Source::Dxf(f) | Source::Svg(f) | Source::Step(f) => f().into_bytes(),
             Source::Sheet(_) => Vec::new(),
         }
     }
@@ -1838,6 +1841,77 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_LASER_PROJECTED)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
+        .chain(ENTRIES_EDGES)
+}
+
+/// The edge-chamfer corpus (M2j.16, D137): a STEP block with rounded corners and a hole
+/// through it ([`edge_block`]), cut from a box by its drawn outline and hole (`part.dxf`), then
+/// its top outline chamfered outside and the hole's top edge inside, both picked as edges; the
+/// setup's `verify_part` is the block, which the reference bevels as the job says (M2j.15).
+#[cfg(feature = "step")]
+const ENTRIES_EDGES: &[Entry] = &[Entry {
+    name: "45-chamfer-edges",
+    part: Source::Sheet(&[
+        Source::Step(edge_block),
+        Source::Dxf(|| {
+            dxf(
+                4,
+                &[rounded_rect(0.0, 0.0, 60.0, 40.0, 6.0)],
+                &[(30.0, 20.0, 8.0)],
+            )
+        }),
+    ]),
+}];
+#[cfg(not(feature = "step"))]
+const ENTRIES_EDGES: &[Entry] = &[];
+
+/// The block of `45-chamfer-edges` (mm): 60 × 40 × 12, its vertical edges rounded to 6 mm, a
+/// hole of 8 mm radius through it at (30, 20). Its top outline is edges 2 to 9 of the import,
+/// the hole's top edge edge 1 ([`the_edge_corpus_picks_the_top_loops`]).
+#[cfg(feature = "step")]
+fn edge_block() -> String {
+    pathcraft_import::step::block_file([60.0, 40.0, 12.0], 6.0, &[[30.0, 20.0, 8.0]])
+}
+
+/// The edges `45-chamfer-edges` picks are the block's top outline and its hole's top edge.
+#[cfg(feature = "step")]
+#[test]
+fn the_edge_corpus_picks_the_top_loops() {
+    use pathcraft_geom::Vec2;
+    let text = edge_block();
+    let (m, report) = pathcraft_import::step::read(
+        text.as_bytes(),
+        pathcraft_mesh::stl::Units::Millimetres,
+        pathcraft_import::step::Limits::default(),
+    )
+    .unwrap();
+    let at = |i: usize| -> Vec<pathcraft_geom::Vec3> {
+        report.edges[i]
+            .vertices
+            .iter()
+            .map(|&v| m.vertices()[v as usize])
+            .collect()
+    };
+    let on_top = |i: usize| at(i).iter().all(|p| (p.z - 12.0).abs() < 1e-9);
+    let on_hole = |i: usize| {
+        at(i)
+            .iter()
+            .all(|p| (Vec2::new(p.x - 30.0, p.y - 20.0).length() - 8.0).abs() < 1e-6)
+    };
+    let top: Vec<usize> = (0..report.edges.len()).filter(|&i| on_top(i)).collect();
+    assert_eq!(top, (1..=9).collect::<Vec<_>>());
+    assert!(on_hole(1));
+    assert!((2..=9).all(|i| !on_hole(i)));
+    let job: Value = serde_json::from_slice(
+        &std::fs::read(root().join("corpus/45-chamfer-edges/job.json")).unwrap(),
+    )
+    .unwrap();
+    let ops = &job["setups"][0]["operations"];
+    assert_eq!(
+        ops[2]["geometry"]["select"]["edges"],
+        json!([2, 3, 4, 5, 6, 7, 8, 9])
+    );
+    assert_eq!(ops[3]["geometry"]["select"]["edges"], json!([1]));
 }
 
 /// The engraved-text corpus (M5.4, D78): a line of text in the corpus font (generated in code,

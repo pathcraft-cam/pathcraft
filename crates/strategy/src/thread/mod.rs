@@ -19,10 +19,14 @@
 //! c = D₁/2 − H/4 + e/t + R around the boss's. A crest whose flat or rounding is too wide for
 //! the pitch would stop short of the nut's root (e/t > H/8) or the bolt's (e/t > H/4) and leave
 //! material the mating part's crest needs: an error. One narrower than the root's flat (P/8 on
-//! a nut, P/4 on a bolt; e/t < H/8 or H/4) would reach past the root into the part: an error
-//! too, so a flat crest matches the root's flat. The neck, and a multi-form tool's roots
-//! between its teeth, must stay clear of the thread's crests on D₁ (nut) or D (bolt); a
-//! multi-form tool's teeth must stand one pitch apart.
+//! a nut, P/4 on a bolt; e/t < H/8 or H/4) reaches past the basic root, which is allowed down
+//! to the deepest root (D116 (c), [`deepest_root_d`]): a nut's root up to the fundamental
+//! triangle's tip H/8 past D (ISO 965-1 sets no maximum for D), so any crest; a bolt's down to
+//! d₃ = D₁ − H/6, the root of ISO 965-1's rounded design profile, so e/t ≥ H/6 (a flat crest
+//! of at least P/6). Past it the crest is an error at the tool. The neck, and a multi-form
+//! tool's roots between its teeth, must stay clear of the thread's crests on D₁ (nut) or D
+//! (bolt) and of a hole or boss drawn within the size fit beyond them; a multi-form tool's
+//! teeth must stand one pitch apart.
 //!
 //! **The helix.** Each radial pass is one helical cut on its circle c, one turn per pitch:
 //! right-handed when it turns counter-clockwise (seen from +Z) while rising. With the spindle
@@ -89,6 +93,27 @@ pub const SIZE_FIT: f64 = 0.01;
 /// How far (mm) below the stock top the thread's top may lie and still count as having air
 /// above it.
 const TOP_AIR: f64 = 1e-9;
+
+/// How far a nut's root may lie past the major diameter D, on the radius, as a fraction of H
+/// (D116 (c)): ISO 965-1 sets no maximum for a nut's major diameter, and the flanks, run on,
+/// meet at the fundamental triangle's tip H/8 past D; a cut past that tip would take the flanks
+/// themselves.
+pub const NUT_ROOT_PAST_D: f64 = 1.0 / 8.0;
+
+/// How far a bolt's root may lie below the minor diameter D₁, on the radius, as a fraction of H
+/// (D116 (c)): down to d₃ = D₁ − H/6, the root of ISO 965-1's design profile of a bolt with its
+/// root rounded, so H/12 on the radius.
+pub const BOLT_ROOT_BELOW_D1: f64 = 1.0 / 12.0;
+
+/// The deepest root a thread of `profile` may have on `side` (D116 (c)), as a diameter: past D
+/// by [`NUT_ROOT_PAST_D`]·H on the radius in a nut, below D₁ by [`BOLT_ROOT_BELOW_D1`]·H on a
+/// bolt.
+pub fn deepest_root_d(profile: &IsoProfile, side: ThreadSide) -> f64 {
+    match side {
+        ThreadSide::Internal => profile.major_d + 2.0 * NUT_ROOT_PAST_D * profile.h,
+        ThreadSide::External => profile.minor_d - 2.0 * BOLT_ROOT_BELOW_D1 * profile.h,
+    }
+}
 
 /// The room (mm) between the boss and the tool's crest where an outside lead starts.
 pub const LEAD_CLEARANCE: f64 = 0.5;
@@ -368,6 +393,8 @@ pub struct ThreadTarget {
     /// profile's; a blank made to its tolerance class ends the crest early, and the toolpath
     /// is the same (the passes already start at the drawn wall).
     pub crest_d: f64,
+    /// The deepest root's diameter (mm), [`deepest_root_d`] (D116 (c)).
+    pub root_d: f64,
     pub hand: ThreadHand,
     pub side: ThreadSide,
     pub z_lo: f64,
@@ -413,6 +440,7 @@ impl Targets for Thread {
                     ThreadSide::Internal => c.d.max(profile.minor_d),
                     ThreadSide::External => c.d.min(profile.major_d),
                 },
+                root_d: deepest_root_d(&profile, self.side),
                 hand: self.hand,
                 side: self.side,
                 z_lo: bottom + c0 - p / 2.0,
@@ -607,23 +635,26 @@ impl Strategy for Thread {
                 ),
             );
         }
-        // Nor may it reach past it: with its flanks on the thread's, a crest narrower than the
-        // mating root's flat (P/8 for a nut, P/4 for a bolt) or rounded tighter lies beyond the
-        // root and cuts into the part.
-        if mill.tip_beyond < reach - 1e-9 {
-            let flat = match side {
-                ThreadSide::Internal => p / 8.0,
-                ThreadSide::External => p / 4.0,
-            };
+        // Nor may it reach past the deepest root (D116 (c)): with its flanks on the thread's, a
+        // crest narrower than the mating root's flat (P/8 for a nut, P/4 for a bolt) or rounded
+        // tighter reaches past the basic root, which is allowed down to `deepest_root_d`.
+        let limit = match side {
+            ThreadSide::Internal => NUT_ROOT_PAST_D * profile.h,
+            ThreadSide::External => BOLT_ROOT_BELOW_D1 * profile.h,
+        };
+        let past = reach - mill.tip_beyond;
+        if past > limit + 1e-9 {
+            // The narrowest flat crest that stays within the limit: e/t ≥ reach − limit.
+            let narrowest = 2.0 * m::tan(std::f64::consts::PI / 6.0) * (reach - limit);
             return err(
                 code::INVALID_VALUE,
                 "/tool",
                 format!(
                     "the teeth of {} are too narrow at the crest for a pitch of {p} mm: with \
-                     their flanks on the thread's, the crest reaches {:.4} mm past {root_name}, \
-                     whose flat is {flat} mm wide; the crest must be at least as wide",
+                     their flanks on the thread's, the crest reaches {past:.4} mm past \
+                     {root_name}, more than the {limit:.4} mm the root may lie deeper (ISO \
+                     965-1, D116); a flat crest must be at least {narrowest:.4} mm wide",
                     tool_desc(),
-                    reach - mill.tip_beyond
                 ),
             );
         }
@@ -820,6 +851,41 @@ impl Strategy for Thread {
                     half + r
                 }
             };
+            // A hole drawn below D₁ (or a boss above D, within the size fit) stands nearer the
+            // neck than the crests do: the neck must clear the drawn wall too.
+            let wall_clear = match side {
+                ThreadSide::Internal => c_full + mill.root_r <= half + 1e-9,
+                ThreadSide::External => c_full - mill.root_r >= half - 1e-9,
+            };
+            if !wall_clear {
+                return err(
+                    code::INVALID_VALUE,
+                    "/geometry/select",
+                    format!(
+                        "curve {} is a {} of diameter {} mm at ({:.3}, {:.3}): at the thread's \
+                         full depth the neck of {} (radius {:.4} mm) would meet its wall; make it \
+                         {} {:.4} mm",
+                        circle.index,
+                        match side {
+                            ThreadSide::Internal => "hole",
+                            ThreadSide::External => "boss",
+                        },
+                        circle.d,
+                        at.0,
+                        at.1,
+                        tool_desc(),
+                        mill.root_r,
+                        match side {
+                            ThreadSide::Internal => "at least",
+                            ThreadSide::External => "at most",
+                        },
+                        match side {
+                            ThreadSide::Internal => 2.0 * (c_full + mill.root_r),
+                            ThreadSide::External => 2.0 * (c_full - mill.root_r),
+                        }
+                    ),
+                );
+            }
             // Deeper than the neck reaches, the shank passes the hole's wall or the boss.
             if material_top - bottom > mill.form.neck_top() {
                 let shank_clear = match side {

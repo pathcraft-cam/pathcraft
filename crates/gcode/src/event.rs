@@ -103,6 +103,11 @@ pub enum Mode {
     PathControl(PathControl),
     /// G40.
     CutterCompOff,
+    /// `G43 H<h>`, h the loaded tool (the only G43 the reader reads, and only with a tool
+    /// table): positions are the tool tip's as the controller's tool table measures it.
+    ToolLengthOffset {
+        h: u32,
+    },
     /// G49.
     ToolLengthOffsetOff,
     /// G80.
