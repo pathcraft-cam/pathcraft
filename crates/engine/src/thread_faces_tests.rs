@@ -538,7 +538,7 @@ fn the_reference_reads_a_thread_on_faces_as_the_engine_does() {
         matches!(op.kind, pathcraft_job::OpKind::Thread(_))
     })
     .unwrap();
-    let (mesh, runs, step) = solids.get("tapped").unwrap();
+    let (mesh, runs, step, edges) = solids.get("tapped").unwrap();
     assert!(runs.is_empty() && !step);
     let view = |_: &str| {
         Some(pathcraft_reference::PartView {
@@ -547,6 +547,7 @@ fn the_reference_reads_a_thread_on_faces_as_the_engine_does() {
             solid: Some(pathcraft_reference::SolidView {
                 mesh,
                 faces: pathcraft_reference::faces::PartFaces::Mesh(mesh),
+                edges,
             }),
         })
     };

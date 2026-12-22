@@ -371,3 +371,127 @@ fn tri_dexel_memory_and_time() {
         );
     }
 }
+
+/// Necked cutters (#41, oracle.md §2 step 3, "A necked cutter"): flutes 1 mm long on a neck
+/// narrower than the cutter. Each move's swept solid is its flutes' and its shank's, so the rays
+/// hold hollows under stock the flutes do not reach the top of.
+fn necked() -> Vec<CutterShape> {
+    vec![
+        CutterShape::Flat {
+            radius: 3.0,
+            flute_length: 1.0,
+            shank_radius: 1.0,
+        },
+        CutterShape::Ball {
+            radius: 2.0,
+            flute_length: 1.5,
+            shank_radius: 0.75,
+        },
+        CutterShape::Bull {
+            radius: 3.0,
+            corner: 1.0,
+            flute_length: 1.25,
+            shank_radius: 1.5,
+        },
+    ]
+}
+
+/// Whether `(x, y, z)` lies in the solid a necked cutter sweeps from `a` to `b`, by sampling the
+/// move: within its flutes (above the lower envelope, at most the flute length above the tip)
+/// or its shank (within the shank's radius, above the flutes). Independent of the chords.
+fn in_necked(c: &CutterShape, a: Vec3, b: Vec3, x: f64, y: f64, z: f64) -> bool {
+    let (fl, rs) = (c.flute_length(), c.shank_radius());
+    let n = 4000;
+    (0..=n).any(|i| {
+        let t = f64::from(i) / f64::from(n);
+        let p = a + (b - a) * t;
+        let rho = ((x - p.x) * (x - p.x) + (y - p.y) * (y - p.y)).sqrt();
+        let up = z - p.z;
+        let flutes = pathcraft_oracle::profile::height(c, rho).is_some_and(|h| h <= up && up <= fl);
+        let shank = rho <= rs && up >= fl;
+        flutes || shank
+    })
+}
+
+/// After every move of every necked cutter on one stock: every lattice point is material on
+/// its X, Y and Z rays alike, the Z rays' tops are at or below the heightmap's cells (the
+/// heightmap keeps a column's top over a hollow), and a point is cut exactly where it lies in a
+/// move's swept solid by the sampling test, away from the solids' boundaries. Some points under
+/// stock that stays are cut: the rays hold hollows.
+#[test]
+fn necked_cutters_leave_the_stock_above_their_flutes_in_every_direction() {
+    let cell = 0.1;
+    let mut hm = Heightmap::from_stock(&stock(), &res(cell), 3.0, u64::MAX, &[]).unwrap();
+    let mut td = TriDexel::from_stock(&stock(), &res(cell), 3.0, u64::MAX, &[]).unwrap();
+    let mut swept: Vec<(CutterShape, Vec3, Vec3)> = Vec::new();
+    for c in necked() {
+        for (a, b) in moves() {
+            let s = seg(a, b);
+            let h = hm.cut(&c, &s, 1, 0.0).unwrap();
+            let t = td.cut(&c, &s, 0.0).unwrap();
+            // The heightmap keeps a column's top over a hollow, so it may count stock that
+            // a hollow lacks when a later move cuts through: never less than the rays.
+            let what = format!("{c:?} {a}->{b}\n{h:?}\n{t:?}");
+            assert!(t.contact.cells <= h.contact.cells, "{what}");
+            assert!(
+                t.contact.removed_volume <= h.contact.removed_volume + 1e-9,
+                "{what}"
+            );
+            swept.push((c, a, b));
+        }
+    }
+    let g = td.grid;
+    for j in 0..g.ny {
+        for i in 0..g.nx {
+            let hz = hm
+                .cell(i, j)
+                .map(|c| c.0)
+                .filter(|h| f64::from(*h) > hm.bottom());
+            // At or below the heightmap's: it keeps a column's top over a hollow.
+            let tz = td.z_top(i, j).map_or(f64::NEG_INFINITY, f64::from);
+            let hz = hz.map_or(f64::NEG_INFINITY, f64::from);
+            assert!(tz <= hz, "cell {i} {j}: {tz} over {hz}");
+        }
+    }
+    let near = |iv: &[[f32; 2]], q: f64| {
+        iv.iter()
+            .any(|&[a, b]| (f64::from(a) - q).abs() < 1e-3 || (f64::from(b) - q).abs() < 1e-3)
+    };
+    let holds = |iv: &[[f32; 2]], q: f64| {
+        iv.iter()
+            .any(|&[a, b]| f64::from(a) <= q && q <= f64::from(b))
+    };
+    let (mut hollow, mut checked) = (0u64, 0u64);
+    // Every second lattice point, to keep the sampling test's cost down.
+    for k in (0..td.zl.nz).step_by(2) {
+        let z = td.cz(k);
+        for j in (0..g.ny).step_by(2) {
+            let xr = td.x_ray(j, k);
+            for i in (0..g.nx).step_by(2) {
+                let (x, y) = (g.cx(i), g.cy(j));
+                if !((0.0..=20.0).contains(&x) && (0.0..=20.0).contains(&y)) {
+                    continue;
+                }
+                let zr = td.z_ray(i, j);
+                let yr = td.y_ray(i, k);
+                if near(&xr, x) || near(&yr, y) || near(&zr, z) {
+                    continue;
+                }
+                let (inx, iny, inz) = (holds(&xr, x), holds(&yr, y), holds(&zr, z));
+                assert!(
+                    inx == inz && iny == inz,
+                    "point {x} {y} {z}: x {inx} y {iny} z {inz}"
+                );
+                let cut = swept.iter().any(|&(c, a, b)| in_necked(&c, a, b, x, y, z));
+                assert_eq!(inz, !cut, "point {x} {y} {z}");
+                checked += 1;
+                let top = hm.cell(i, j).map_or(f64::NEG_INFINITY, |c| f64::from(c.0));
+                if !inz && z < top {
+                    hollow += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 1000, "{checked}");
+    assert!(hollow > 0, "no point under the stock that stays was cut");
+}

@@ -11,7 +11,11 @@
 # exactly the tree the full gate passed. A push to main from a hand merge runs the full check and
 # cargo deny again as the fail-safe, unless the `gated` job finds that every merge since a batch's base
 # came from that one tested batch (`cargo xtask queue gated`); its decision and reason are in the
-# run summary. Contributors run
+# run summary. GitHub's own merge queue (D129) starts a `merge_group` run, which runs the
+# same parts of the full gate as queue.yml, selected the same way, on the merge group's commit
+# (the `group-*` jobs); the check `gate` is green only when every selected job passed, and on a
+# ready pull request when the quick check passed, so the merge queue can require it alone. The
+# label queue keeps working until the ruleset turns the merge queue on. Contributors run
 # `cargo xtask ci --quick` and the tests of the crates they changed locally before marking a pull
 # request ready; a red main is fixed before anything else. The corpus
 # (pathcraft-cam/pathcraft-corpus, private) is read with the read-only deploy key in the
@@ -32,6 +36,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # GitHub's merge queue (D129): the full gate on the merge group, reported as the check `gate`.
+  merge_group:
+    types: [checks_requested]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -40,7 +47,7 @@ permissions:
   contents: read
 
 # A new push to a pull request or to main cancels the run for the commit it replaces; the
-# nightly run and manual runs are never cancelled.
+# nightly run, manual runs and merge group runs are never cancelled.
 concurrency:
   group: ci-${{ github.event.pull_request.number
     || (github.event_name == 'push' && github.ref) || github.run_id }}
@@ -106,6 +113,7 @@ jobs:
     # Pull requests (quick), pushes to main that the queue did not gate, manual runs and the
     # nightly run when main moved (full). Never on drafts.
     if: ${{ !cancelled() && needs.gated.outputs.full != 'false'
+      && github.event_name != 'merge_group'
       && github.event.pull_request.draft != true }}
     name: gates (${{ matrix.os }})
     strategy:
@@ -232,7 +240,7 @@ jobs:
 
   # Tier 2: built and smoke-tested; main and nightly only.
   tier2:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
     name: tier 2 (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -247,7 +255,7 @@ jobs:
 
   wasm:
     name: wasm
-    if: github.event.pull_request.draft != true
+    if: github.event_name != 'merge_group' && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -260,7 +268,7 @@ jobs:
   # natively through `cargo xtask ci`).
   golden-wasip1:
     name: goldens (wasm32-wasip1)
-    if: github.event.pull_request.draft != true
+    if: github.event_name != 'merge_group' && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -269,12 +277,13 @@ jobs:
       - uses: bytecodealliance/actions/wasmtime/setup@v1
       - run: cargo xtask golden --wasi
 
-  # Part of the full gate (D80): it runs in the merge queue for pull requests, here on pushes to
-  # main that the queue did not gate, on manual runs and in the nightly run when main moved.
+  # Part of the full gate (D80): it runs in the merge queue for pull requests (`group-deny` on a
+  # merge group), here on pushes to main that the queue did not gate, on manual runs and in the
+  # nightly run when main moved.
   deny:
     needs: gated
     if: ${{ !cancelled() && needs.gated.outputs.full != 'false'
-      && github.event_name != 'pull_request' }}
+      && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -282,6 +291,200 @@ jobs:
         with:
           command: check
           arguments: --locked
+
+  # GitHub's merge queue (D129): on a `merge_group` event the full gate runs on the merge group's
+  # commit, which is exactly the commit GitHub lands, as the same parts the label queue
+  # (queue.yml) runs side by side (D96): `cargo xtask ci --no-deny --part` `checks`, `test-a`,
+  # `test-b`, `test-c`, `golden` and `corpus`, and cargo deny. Only the parts the group can
+  # affect run (D111.7): `cargo xtask affected` maps the files that differ between the group's
+  # base and its head, with the base's xtask, built in a worktree of the base as queue.yml does;
+  # `checks` always runs, deny only when everything is selected, and a failed selection selects
+  # everything. The notes stay in the summary, out of the job output.
+  group-select:
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      affected: ${{ steps.affected.outputs.affected }}
+      parts: ${{ steps.affected.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: what the merge group affects
+        id: affected
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          out="$RUNNER_TEMP/affected.json"
+          wt="$RUNNER_TEMP/base"
+          if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] \
+            || ! git worktree add --quiet --detach "$wt" "$BASE" \
+            || ! (cd "$wt" && rustup show active-toolchain > /dev/null \
+              && cargo xtask affected --base "$BASE" --head "$HEAD") > "$out" \
+            || ! jq -e '.jobs | type == "object"' "$out" > /dev/null; then
+            jq -cn '{all: true, reason: "the selection failed", packages: "", output: true,
+              docs_only: false, jobs: {checks: true, "test-a": true, "test-b": true,
+              "test-c": true, golden: true, corpus: true, deny: true}, notes: []}' > "$out"
+          fi
+          echo "affected=$(jq -c 'del(.notes)' "$out")" >> "$GITHUB_OUTPUT"
+          # The matrix of `group`: `checks` and every selected part, by these names only.
+          echo "parts=$(jq -c '.jobs as $j | ["checks"]
+            + [("test-a", "test-b", "test-c", "golden", "corpus") | select($j[.] == true)]' "$out")" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Merge group: what it affects"
+            jq -r 'if .all then "Everything: \(.reason)" elif .docs_only then "Documentation only"
+              else "Packages: \(.packages)" end' "$out"
+            jq -r '"Gate jobs: " + ([.jobs | to_entries[] | select(.value) | .key] | join(", "))' "$out"
+            jq -r '.notes[] | "- \(.)"' "$out" | head -50
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The selected parts side by side, one runner each, on the merge group's commit. Fail fast: the
+  # first failed part cancels the others, and `gate` reports at once.
+  group:
+    needs: group-select
+    if: ${{ github.event_name == 'merge_group' && needs.group-select.result == 'success' }}
+    name: group (${{ matrix.part }})
+    strategy:
+      fail-fast: true
+      matrix:
+        part: ${{ fromJSON(needs.group-select.outputs.parts) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.part == 'checks' && 45 || startsWith(matrix.part, 'test-') && 150 || 90 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # `xtask docs` reads the `Dn:` commits of the whole history.
+          fetch-depth: 0
+          persist-credentials: false
+      # As in `gates`: the full check's target directory outgrows a hosted runner's free disk.
+      - name: free disk space
+        if: matrix.part != 'checks'
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: group-${{ matrix.part }}
+      # Only the corpus part imports the STEP corpus, so only it reads the deploy key.
+      - name: corpus deploy key present?
+        if: matrix.part == 'corpus'
+        env:
+          KEY: ${{ secrets.CORPUS_DEPLOY_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::the CORPUS_DEPLOY_KEY secret is missing: the step-corpus gate cannot run (D80)"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        if: matrix.part == 'corpus'
+        with:
+          repository: pathcraft-cam/pathcraft-corpus
+          ssh-key: ${{ secrets.CORPUS_DEPLOY_KEY }}
+          persist-credentials: false
+          fetch-depth: 0
+          path: local/corpus
+      - name: fmt, clippy, layers, wasm-check, assets, attribution, docs, site
+        if: matrix.part == 'checks'
+        run: cargo xtask ci --no-deny --part checks
+      # A test part tests the selected packages and their dependents only, unless the group
+      # selects everything (D111.7).
+      - name: cargo test, ${{ matrix.part }}
+        if: startsWith(matrix.part, 'test-')
+        env:
+          PART: ${{ matrix.part }}
+          ALL: ${{ fromJSON(needs.group-select.outputs.affected).all }}
+          PACKAGES: ${{ fromJSON(needs.group-select.outputs.affected).packages }}
+        run: |
+          args=()
+          if [ "$ALL" != true ]; then
+            if ! [[ "$PACKAGES" =~ ^[A-Za-z0-9_,-]*$ ]]; then
+              echo "::error::the selection's package list is malformed"
+              exit 1
+            fi
+            args=(--packages "$PACKAGES")
+          fi
+          case "$PART" in
+            test-a) cargo xtask ci --no-deny --part test-a "${args[@]}" ;;
+            test-b) cargo xtask ci --no-deny --part test-b "${args[@]}" ;;
+            test-c) cargo xtask ci --no-deny --part test-c "${args[@]}" ;;
+            *) echo "::error::no test part $PART"; exit 1 ;;
+          esac
+      - name: golden
+        if: matrix.part == 'golden'
+        run: cargo xtask ci --no-deny --part golden
+      # The full gate must not skip the STEP corpus; a skipped gate is named in the output.
+      - name: floors, verify-corpus, step-corpus
+        if: matrix.part == 'corpus'
+        shell: bash
+        run: |
+          cargo xtask ci --no-deny --part corpus 2>&1 | tee ci.log
+          if grep -q '^step-corpus: not run' ci.log; then
+            echo "::error::step-corpus did not run (see the log above)"
+            exit 1
+          fi
+      - name: disk after the checks
+        if: always() && matrix.part != 'checks'
+        run: df -h / && du -sh target
+
+  # cargo deny on the merge group, when the group selects everything.
+  group-deny:
+    needs: group-select
+    if: ${{ github.event_name == 'merge_group' && needs.group-select.result == 'success'
+      && fromJSON(needs.group-select.outputs.affected).jobs.deny }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --locked
+
+  # The one check the merge queue requires (D129). On a merge group it is green only when the
+  # selection ran, every selected part passed and cargo deny passed or was not selected; a failed
+  # or cancelled job is red. A required check must also report on the pull request, or the pull
+  # request cannot be added to the queue: there it is green when the quick check (`gates`, every
+  # platform of its matrix) is. It runs on no draft, where `gates` runs nothing either, and on no
+  # push or nightly run, which no rule requires it for. It checks out and runs no repository code.
+  gate:
+    needs: [gates, group-select, group, group-deny]
+    if: ${{ always() && (github.event_name == 'merge_group'
+      || github.event_name == 'pull_request' && github.event.pull_request.draft != true) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every selected job passed?
+        env:
+          EVENT: ${{ github.event_name }}
+          GATES: ${{ needs.gates.result }}
+          SELECT: ${{ needs.group-select.result }}
+          GROUP: ${{ needs.group.result }}
+          DENY: ${{ needs.group-deny.result }}
+          DENY_SELECTED: ${{ needs.group-select.outputs.affected != ''
+            && fromJSON(needs.group-select.outputs.affected).jobs.deny }}
+        run: |
+          echo "event $EVENT: gates $GATES, group-select $SELECT, group $GROUP, group-deny $DENY (selected: $DENY_SELECTED)"
+          ok=false
+          if [ "$EVENT" = pull_request ]; then
+            [ "$GATES" = success ] && ok=true
+          elif [ "$EVENT" = merge_group ]; then
+            if [ "$SELECT" = success ] && [ "$GROUP" = success ]; then
+              if [ "$DENY_SELECTED" = true ]; then
+                [ "$DENY" = success ] && ok=true
+              else
+                [ "$DENY" = skipped ] && ok=true
+              fi
+            fi
+          fi
+          echo "## gate: $([ "$ok" = true ] && echo green || echo red)" >> "$GITHUB_STEP_SUMMARY"
+          [ "$ok" = true ]
 
   # The nightly full run is the safety net for what a batch's selection missed (D111.7). When it
   # is red it opens an issue, or comments on the one still open, so that it is seen. It checks

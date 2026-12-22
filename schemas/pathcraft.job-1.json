@@ -2367,7 +2367,7 @@
       ]
     },
     "Profile": {
-      "description": "Cuts along the selected curves of a 2D part: around regions (`outside`, `inside`) or on\nthe curves themselves (`on`).",
+      "description": "Cuts along the selected curves of a 2D part: around regions (`outside`, `inside`) or on\nthe curves themselves (`on`). On a 3D part it runs round the closed loops of its picked\nwalls (`faces`), or round its silhouette seen along the tool axis (`all`); the faces give the\nside and, when `heights.bottom` is unset, the bottom: the walls' lowest point, or the part's.",
       "type": "object",
       "properties": {
         "direction": {

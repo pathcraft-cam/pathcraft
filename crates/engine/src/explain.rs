@@ -818,6 +818,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Move the parts at least a tool diameter apart, or hold this part another way.",
     ),
     e(
+        "faces_differ",
+        "Value differs from the picked faces",
+        "The operation's own value (its side, width or bottom) is not the one the faces you \
+         picked on the part give. The operation runs with its own value, and the message names \
+         the faces' value.",
+        "Keep your value if you meant it, or set the field to the faces' value.",
+    ),
+    e(
         "tab_not_bridged",
         "Parts not joined to the stock",
         "At the top of the tabs, the named parts are not connected to the stock around the cut. \
@@ -1322,6 +1330,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Arc without centre",
         "An arc (G2/G3) has no in-plane centre offset (I, J or K).",
         "Give the arc's centre offsets.",
+    ),
+    e(
+        "E-ARC-OFFPLANE",
+        "Arc offset off its plane",
+        "The arc has a centre offset along the axis normal to its plane (K with G17, J with \
+         G18, I with G19); the controller refuses the program.",
+        "Remove the offset word, or select the plane the arc lies in.",
     ),
     e(
         "E-ARC-RADIUS",

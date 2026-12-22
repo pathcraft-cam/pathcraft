@@ -14,11 +14,16 @@ config: questions outside the repo, decisions in the docs.
 - **Adding a question:** take the next free ID `Dn`. IDs are never reused; the used ones are in
   `gh issue list --label owner-question --state all` and in the `Dn:` commits. Open the issue
   (`gh issue create --label owner-question`) with recommendation, alternatives and consequences
-  in the body. Mark the affected doc text **(proposed, open: Dn)**, add `Dn` to the "Blocked by"
-  line of the earliest milestone it blocks in `docs/roadmap.md` and to the same milestone's row
-  in `ROADMAP.md`, and list it under "Owner questions open" there; `cargo xtask docs` checks that
-  these agree. The commit that opens a question is a `chore:` commit, never `Dn:`. Without `gh`
-  access, put the drafted issue in your final message and stop; the owner files it.
+  in the body. The body opens with a short block the owner can answer from alone (D131): the
+  question in one line; two to four lettered options, each in one line, the recommended one
+  marked **(recommended)**; what it blocks; what waiting costs; whether the answer can be
+  undone later. The reasoning and details follow below it. A question that only asks for a
+  value or an approval stays that short. Mark the affected doc text **(proposed, open: Dn)**,
+  add `Dn` to the "Blocked by" line of the earliest milestone it blocks in `docs/roadmap.md`
+  and to the same milestone's row in `ROADMAP.md`, and list it under "Owner questions open"
+  there; `cargo xtask docs` checks that these agree. The commit that opens a question is a
+  `chore:` commit, never `Dn:`. Without `gh` access, put the drafted issue in your final message
+  and stop; the owner files it.
 - **Applying an answer** (one commit, subject `Dn: <summary>`): write the answer into the docs or
   config it governs; remove every marker, the "Blocked by" entries and the "Owner questions open"
   entry (`cargo xtask docs` fails while any is left after a `Dn:` commit exists); close the issue
@@ -161,7 +166,11 @@ reviews do not work when every pull request comes from the owner's account, and 
 merge queue is not set up for this repository yet (`docs/roadmap.md`, Open). A ruleset on `main`
 blocks force pushes and restricts deletion, with repository admins on its bypass list (D126); it
 requires no review, and `CODEOWNERS` stays advisory while `owner-paths` enforces the oracle split.
-Its labels:
+`ci.yml` also runs on GitHub's `merge_group` event: the same parts of the full gate, selected
+the same way (D111.7), on the merge group's commit, and the check `gate`, which is green only
+when every selected job passed and, on a ready pull request, when the quick check passed. It is
+the one check the merge queue will require once the ruleset turns it on; until then the label
+queue below gates and lands pull requests. Its labels:
 
 | Label | Set by | Meaning |
 |---|---|---|
