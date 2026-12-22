@@ -1770,26 +1770,34 @@ const ENTRIES_M4: &[Entry] = &[
 
 /// The cone-cutter corpus (M5.5): operations that cut with a chamfer mill or a V-bit, each
 /// verified against a mesh of its finished shape (a part derived from a drawing has no bevel).
-const ENTRIES_CONE: &[Entry] = &[Entry {
-    name: "28-chamfered-block",
-    part: Source::Sheet(&[
-        // The block's outline, 60 × 40 mm, sharp corners.
-        Source::Dxf(|| {
-            dxf(
-                4,
-                &[vec![
-                    (0.0, 0.0, 0.0),
-                    (60.0, 0.0, 0.0),
-                    (60.0, 40.0, 0.0),
-                    (0.0, 40.0, 0.0),
-                ]],
-                &[],
-            )
-        }),
-        // The finished shape: the block 12 mm high, its top edges bevelled 2 mm at 45°.
-        Source::Stl(|| chamfered_block(60.0, 40.0, 12.0, 2.0, 2.0)),
-    ]),
-}];
+const ENTRIES_CONE: &[Entry] = &[
+    Entry {
+        name: "28-chamfered-block",
+        part: Source::Sheet(&[
+            // The block's outline, 60 × 40 mm, sharp corners.
+            Source::Dxf(|| {
+                dxf(
+                    4,
+                    &[vec![
+                        (0.0, 0.0, 0.0),
+                        (60.0, 0.0, 0.0),
+                        (60.0, 40.0, 0.0),
+                        (0.0, 40.0, 0.0),
+                    ]],
+                    &[],
+                )
+            }),
+            // The finished shape: the block 12 mm high, its top edges bevelled 2 mm at 45°.
+            Source::Stl(|| chamfered_block(60.0, 40.0, 12.0, 2.0, 2.0)),
+        ]),
+    },
+    Entry {
+        // The same finished block, its bevel faces picked (M2j.6): the chamfer reads its edge,
+        // width and side from them.
+        name: "42-chamfer-picked-slopes",
+        part: Source::Stl(|| chamfered_block(60.0, 40.0, 12.0, 2.0, 2.0)),
+    },
+];
 
 /// A block `w` × `d` × `h` from the origin whose four top edges are bevelled `width` wide and
 /// `depth` deep, the corners mitred: a closed mesh of the bottom, the four walls up to

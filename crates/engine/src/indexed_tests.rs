@@ -742,3 +742,101 @@ fn a_rotary_setups_scene_leaves_the_face_kinds_out() {
         "{v:#}"
     );
 }
+
+/// A hex prism along X (apothem 10, 30 mm long, a flat face on top) as binary STL: its corners
+/// every 60° about X, one at +Y.
+fn hex_stl() -> (pathcraft_mesh::Mesh, Vec<u8>) {
+    let r = 10.0 / pathcraft_geom::m::sin(60f64.to_radians());
+    let mut vs = Vec::new();
+    for x in [0.0, 30.0] {
+        for k in 0..6 {
+            let t = (60.0 * f64::from(k)).to_radians();
+            vs.push(Vec3::new(
+                x,
+                r * pathcraft_geom::m::cos(t),
+                r * pathcraft_geom::m::sin(t),
+            ));
+        }
+    }
+    let mut ts = Vec::new();
+    for k in 0..6u32 {
+        let (a, b) = (k, (k + 1) % 6);
+        ts.push([a, b + 6, a + 6]);
+        ts.push([a, b, b + 6]);
+    }
+    for k in 1..5u32 {
+        ts.push([0, k + 1, k]);
+        ts.push([6, 6 + k, 6 + k + 1]);
+    }
+    let m = pathcraft_mesh::Mesh::new(vs, ts).unwrap();
+    let stl = pathcraft_mesh::stl::write_binary(&m);
+    (m, stl)
+}
+
+/// In a turned operation frame the part's top is that of its vertices turned there, not of its
+/// turned bounding box: a hex bar faced at A = 60° has its top at the apothem (10), where the
+/// box's corner would put it at 15. Each facing, without a `bottom`, goes down to the part's
+/// top in its frame from the round stock (radius 12), at every 60° index: to 10, within the
+/// STL's f32 precision, never to 15 (which would leave the stock round).
+#[test]
+fn a_turned_parts_top_is_its_vertices_not_its_box() {
+    let (mesh, stl) = hex_stl();
+    let feeds = json!({ "rpm": 18000, "cut": 1000, "plunge": 300 });
+    let face = |a: i32| {
+        json!({ "id": format!("a{a}"), "tool": "t", "kind": { "facing": {} }, "feeds": feeds,
+                "tool_axis": { "indexed": { "joints": { "A": a } } } })
+    };
+    let job = json!({
+        "schema": "pathcraft.job/1",
+        "machine": { "inline": router_4() },
+        "tools": [{ "id": "t", "tool": {
+            "number": 1, "name": "flat", "cutter": { "kind": "flat", "d": 6 }, "flute_length": 30,
+            "shank_d": 6, "stickout": 40, "gauge_length": 80, "flutes": 2, "center_cutting": true } }],
+        "parts": [{ "id": "p", "source": { "path": "part.stl", "sha256": sha256::hex(&stl), "format": "stl" } }],
+        "setups": [{
+            "id": "hex",
+            "stock": { "shape": { "cylinder": { "axis": [1, 0, 0], "center": [15, 0, 0], "radius": 12, "length": 30 } }, "material": "aluminium" },
+            "wcs": { "register": "G54", "origin": { "explicit": [0, 0, 0] } },
+            "workholding": { "rotary": { "joint": "A" } },
+            "clearance": { "cylinder": {} },
+            "verify_part": "p",
+            "operations": (0..6).map(|k| face(60 * k)).collect::<Vec<_>>()
+        }]
+    });
+    let f = vec![
+        ("w/part.stl", stl),
+        ("w/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ];
+    // The context at A = 60°: the exact top from the vertices, the box's from the box alone.
+    let job: pathcraft_job::Job = serde_json::from_slice(&f[1].1).unwrap();
+    let m = pathcraft_job::Machine::from_json(&router_4().to_string()).unwrap();
+    let b = mesh.bbox();
+    let bbox = |_: &str| Some(b);
+    let top_by =
+        |_: &str, h: &dyn Fn(Vec3) -> f64| mesh.vertices().iter().map(|&v| h(v)).reduce(f64::max);
+    let exact = pathcraft_strategy::Context::from_job_parts(&job, Some(&m), 0, 1, &bbox, &top_by)
+        .unwrap()
+        .part_top
+        .unwrap();
+    assert!((exact - 10.0).abs() < 1e-5, "{exact}");
+    let boxed = pathcraft_strategy::Context::from_job_on(&job, Some(&m), 0, 1, &bbox)
+        .unwrap()
+        .part_top
+        .unwrap();
+    assert!((boxed - 15.0).abs() < 1e-5, "{boxed}");
+    // At A = 0 (the workpiece frame turned by nothing about Y and Z) both are the box's top.
+    let at0 = pathcraft_strategy::Context::from_job_parts(&job, Some(&m), 0, 0, &bbox, &top_by)
+        .unwrap()
+        .part_top
+        .unwrap();
+    assert!((at0 - b.max.z).abs() < 1e-9, "{at0}");
+    // The job plans: every facing goes down to 10 in its frame.
+    let g = generated(&f).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(g.summaries.len(), 6);
+    for k in 0..6 {
+        let c = pathcraft_strategy::Context::from_job_parts(&job, Some(&m), 0, k, &bbox, &top_by)
+            .unwrap();
+        let top = c.part_top.unwrap();
+        assert!((top - 10.0).abs() < 1e-5, "A = {}: {top}", 60 * k);
+    }
+}

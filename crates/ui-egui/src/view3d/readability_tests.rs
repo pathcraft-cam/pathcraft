@@ -74,6 +74,8 @@ fn two_op_scene() -> Scene {
     .to_vec();
     Scene {
         instances: vec![],
+        operation: None,
+        rotary: None,
         setup: "top".into(),
         frame: Frame::Workpiece,
         wcs_origin: None,
