@@ -3,7 +3,7 @@
   "schema": "pathcraft.job/1",
   "meta": {
     "name": "49-hex-bar",
-    "notes": "A hex bar 8 mm across flats and 12 mm long, faced from round stock 10 mm in diameter at six index positions 60 degrees apart on the A axis, each facing down to the part's face in its frame."
+    "notes": "A hex bar 6 mm across flats and 8 mm long, faced from round stock 8 mm in diameter at six index positions 60 degrees apart on the A axis, each facing down to the part's face in its frame."
   },
   "machine": {
     "ref": {
@@ -51,12 +51,12 @@
               0
             ],
             "center": [
-              6,
+              4,
               0,
               0
             ],
-            "radius": 5,
-            "length": 12
+            "radius": 4,
+            "length": 8
           }
         },
         "material": "aluminium"

@@ -9,7 +9,6 @@
 
 use crate::load;
 use crate::pipeline;
-use crate::*;
 use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::Report;
 use pathcraft_oracle::VerifyInput;
@@ -95,7 +94,7 @@ fn first_rotation(lines: &[String]) -> (usize, f64) {
 }
 
 /// The exit criterion's first fault: the tool lowered into the clearance cylinder (between the
-/// round stock's radius, 5 mm, and the cylinder's tangent height) before the bar turns from
+/// round stock's radius, 4 mm, and the cylinder's tangent height) before the bar turns from
 /// 0° to 60° is `rapid_clearance` at the rotation's line, and nowhere else; at the tangent
 /// height the same prefix passes. The lowering itself, an approach along the tool axis above
 /// the stock, is no fault.
@@ -107,7 +106,7 @@ fn a_rotation_below_the_clearance_cylinder_is_blocked_at_its_line() {
     let (i, safe) = first_rotation(&lines);
     let ok = verify(&file, cut_after(&lines, i), &input);
     assert!(ok.pass, "{:?}", blocks(&ok));
-    let low = (5.0 + safe) / 2.0;
+    let low = (4.0 + safe) / 2.0;
     let mut faulty = lines.clone();
     faulty.insert(
         i,
