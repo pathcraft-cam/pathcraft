@@ -7,7 +7,13 @@
       "skip": "a rotary setup: this dialect's post writes no rotary words (only LinuxCNC's does, M6.13), so the job stops at its post"
     }
   },
-  "floors": {},
+  "floors": {
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 0.0,
+    "max_warnings": 0.0,
+    "min_coverage_pct": 100.0,
+    "min_face_coverage_pct": 100.0
+  },
   "job": "job.json",
   "operations": [
     "facing"

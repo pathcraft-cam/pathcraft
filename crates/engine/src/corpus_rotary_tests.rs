@@ -156,3 +156,34 @@ fn a_outside_its_range_is_envelope_at_its_line() {
     assert!(found[0].message.contains('A'), "{}", found[0].message);
     assert!(found[0].message.contains("420"), "{}", found[0].message);
 }
+
+/// The rotary parts' skip reason holds: on the corpus's other dialects (GRBL 1.1, FluidNC) the
+/// hex bar's job stops at the post, whose dialect writes no rotary words, and writes nothing.
+#[test]
+fn a_rotary_part_stops_at_a_post_without_rotary_words() {
+    for dialect in ["grbl-1.1", "fluidnc"] {
+        let mut ctx = crate::corpus_tests::ctx();
+        if let Some(m) = ctx.machines.get_mut(MACHINE) {
+            // As the corpus moves a machine onto another dialect (`corpus_tests::ctx_on`).
+            m.controller.dialect = dialect.to_owned();
+            if let Some(a) = pathcraft_post::dialects::default_arc_tolerance_mm(dialect) {
+                m.controller.arc_tolerance_mm.get_or_insert(a);
+            }
+        }
+        let loaded = load::load_job(
+            &ctx,
+            &load::JobSource {
+                path: Some("corpus/49-hex-bar/job.json".to_owned()),
+                job: None,
+                session: false,
+            },
+        )
+        .unwrap();
+        let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+        let machine = pipeline::machine(&ctx, &loaded).unwrap().clone();
+        let e = pipeline::post_mapped(&loaded, &machine, &g)
+            .err()
+            .unwrap_or_else(|| panic!("{dialect}: posted"));
+        assert_eq!(e.code, crate::code::UNSUPPORTED, "{dialect}: {e:?}");
+    }
+}
