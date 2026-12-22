@@ -148,7 +148,7 @@ else against a part derived from the drawing and the operations (D30), built by
 | M1.14 | Corpus to 15 parts, goldens, injected faults | 8 | ✓ #14 |
 | M1.16 | Derived verification part (D30) | 12 | ✓ #14 |
 | M1.17 | `pathcraft-reference` crate (D36) | 8 | ✓ #20 (0.4 h) |
-| M1.18 | Smoothieware post: the stock `smoothieware` dialect from documentation, arcs off, not accepted on hardware (D100); no end word (D101), no G40 or G80 in the preamble (D102) | 2 | |
+| M1.18 | Smoothieware post: the stock `smoothieware` dialect from documentation, arcs off, not accepted on hardware (D100); no end word (D101), no G40 or G80 in the preamble (D102); goldens for the five corpus parts that cover the dialect, the others `golden: false` and checked by `verify-corpus` (D128) | 2 | |
 | M1.19 | Oracle: the reader profiles of `smoothieware` and `makera` (owner paths, D33: the oracle-only session the owner assigns; lands before M1.18 and M1.20) | 4 | |
 | M1.20 | Makera dialect on the shared Smoothieware table, machine definitions `makera-z1` and `makera-z1-pro`, goldens; after the owner's kit results (architecture §6) | 4 | |
 | M1.15 | M1 oracle (owner, D28, D33): arcs and helices, `KeepOut`, achievable surface, G61 | 16 | ✓ #20 (0.7 h) |
@@ -993,6 +993,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   V-bit's isolation, engraving or V-carving): its engagement model takes a flat end mill's
   depth of cut, which a cone's has none of. What it should report for a cone is oracle-path
   work the owner assigns.
+- The oracle's radial engagement on rotary setups (oracle session): it is measured on the
+  heightmap, and a rotary setup is judged on the tri-dexel stock (D68), so the oracle refuses
+  operation spans there and no M6 or M7 package measures it. `job.run` passes none for a rotary
+  setup and warns `engagement_not_measured` at each operation that declares a target (M6.14).
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
@@ -1068,6 +1072,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Move from the label-driven queue to GitHub's own merge queue (`merge_group` event, one required
   aggregate check, the owner enqueues), which the organisation's repository offers; an owner
   question with its D number. It brings stage 2 of the protection of `main` (D126, above).
+- D124's spindle-nose mark: an optional `holder_top_is_spindle_nose` on the tool (additive,
+  D27), so that complete holder data ends the body at its top; adding a field to `Tool` or
+  `HolderSection` touches the struct literals in oracle tests and `crates/reference`, so it needs
+  `Default`-based literals there first (an oracle-only change) or an `oracle-mixed` pull request
+  the owner labels.
 
 **Dependencies and releases**
 

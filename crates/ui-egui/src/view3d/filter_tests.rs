@@ -124,6 +124,7 @@ fn choosing(usable: PickKinds, kinds: PickKinds) -> Choosing {
         part: "outline".into(),
         chosen: Vec::new(),
         current: None,
+        picking: crate::view3d::groups::Picking::Faces,
     }
 }
 

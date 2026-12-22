@@ -880,11 +880,13 @@ pub trait HeightField: StockModel {
      exact part check and every safety check judge the whole part. The mask comes from the
      verification reference (`reference::faces::target_triangles`, D36), which reads the
      selected faces from the job alone: the union over the setup's enabled operations on the
-     part (its 3D operations, and the profiles, pockets and chamfers that pick its faces), the
-     whole part as soon as one selects `all`. A STEP part's entries are face
+     part (its 3D operations, and the profiles, pockets, chamfers and threads that pick its
+     faces), the whole part as soon as one selects `all`. A STEP part's entries are face
      indices; an STL or 3MF part's are triangle indices, each naming the planar face holding it
      (`pathcraft_mesh::planar`, grouped from the mesh in the reference), where a triangle of no
-     area or on a curved surface's facet, or two entries on one face, are errors at the entry. A mask that does not fit the part,
+     area or on a curved surface's facet, or two entries on one face, are errors at the entry.
+     A thread's entry on a curved surface's facet instead names the whole smooth surface the
+     facet lies on (`PlanarFaces::surfaces`, D139), as `reference::thread` reads it (issue #120). A mask that does not fit the part,
      or names no triangle, is `invalid_input` (`oracle/tests/target_faces.rs`).
 4a. **On the tri-dexel rays** (a rotary setup, M6.8, D68; `oracle/src/ray_judge.rs`, tests
    `oracle/tests/rotary_judging.rs`). Every ray of the three directions knows the material it

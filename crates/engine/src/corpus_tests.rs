@@ -2480,13 +2480,13 @@ fn a_dialect_left_out_of_the_corpus_is_named() {
 fn ctx_on(dialect: Option<&str>) -> Ctx {
     let mut ctx = ctx();
     if let Some(d) = dialect {
-        // A controller that cuts arcs within a configured tolerance has it stated (D94): the
-        // corpus machines get the controller's default where they state none.
-        let arc = pathcraft_post::dialects::by_id(d).and_then(|d| d.arc_segments);
+        // A controller that cuts arcs within a configured tolerance has it stated (D94, D112):
+        // the corpus machines get the controller's default where they state none.
+        let arc = pathcraft_post::dialects::default_arc_tolerance_mm(d);
         for m in ctx.machines.values_mut() {
             m.controller.dialect = d.to_owned();
             if let Some(a) = arc {
-                m.controller.arc_tolerance_mm.get_or_insert(a.default_mm);
+                m.controller.arc_tolerance_mm.get_or_insert(a);
             }
         }
     }
@@ -2530,7 +2530,8 @@ fn the_verifier_judges_the_machines_arc_tolerance() {
 
 /// One `job.run` of a corpus job, with every machine's controller set to `dialect` (`None`: as
 /// the library has it): the posted files `(tool, text)` and the report as JSON.
-fn run_entry(e: &Entry, dialect: Option<&str>) -> (Vec<(u64, String)>, Value) {
+/// The run's program files, its verify report (without `runtime_ms`) and its diagnostics.
+fn run_entry(e: &Entry, dialect: Option<&str>) -> (Vec<(u64, String)>, Value, Vec<Value>) {
     let mut ctx = ctx_on(dialect);
     let v = match Registry::new().invoke(&mut ctx, "job.run", json!({ "path": job_path(e) })) {
         Ok(v) => v,
@@ -2560,7 +2561,8 @@ fn run_entry(e: &Entry, dialect: Option<&str>) -> (Vec<(u64, String)>, Value) {
     if let Some(m) = report["metrics"].as_object_mut() {
         m.remove("runtime_ms");
     }
-    (files, report)
+    let diagnostics = v["diagnostics"].as_array().cloned().unwrap_or_default();
+    (files, report, diagnostics)
 }
 
 /// The golden files of a run, by file name.
@@ -2723,9 +2725,21 @@ fn goldens_match() {
         others.insert(e.name, run_on);
     }
     let results = par_items(&runs, |(e, d)| run_entry(e, d.as_deref()));
-    for ((e, d), (files, report)) in runs.iter().zip(results) {
+    for ((e, d), (files, report, diagnostics)) in runs.iter().zip(results) {
         let on = d.as_deref().map_or(String::new(), |d| format!(" on {d}"));
         assert_eq!(report["pass"], json!(true), "{}{on}", e.name);
+        // D115: verify-corpus reads the committed report, which holds no diagnostics, so this
+        // run is where no error diagnostic is checked.
+        let errors: Vec<&Value> = diagnostics
+            .iter()
+            .filter(|d| d["severity"] == json!("error"))
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "{}{on}: error diagnostic(s): {}",
+            e.name,
+            serde_json::to_string_pretty(&errors).unwrap()
+        );
         let mut dir = root().join("tests/golden").join(e.name);
         let mut label = format!("tests/golden/{}", e.name);
         if let Some(d) = d {
