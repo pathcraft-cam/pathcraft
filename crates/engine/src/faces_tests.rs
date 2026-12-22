@@ -809,10 +809,9 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
 /// M2j.12's star plate (`pathcraft_import::step::star_plate_file`, the measured tealight star):
 /// `view.scene` reads its faces against +Z as a pocket, a profile and chamfers pick them: the
 /// top and the pocket's floor are floors, the walls and the corners' and pocket's cylinders
-/// walls, the chamfer's planar strips 45° slopes, the bottom turned away. The corners' and the
-/// pocket's 45° cones are `curved`: a slope is planar (`pathcraft_strategy::picked`). The chamfer
-/// reads cones at one angle itself (M2j.6); reporting them as slopes here, so a front end offers
-/// them as a chamfer's band, is M2j.11's, which changes this count.
+/// walls, the chamfer's planar strips and the corners' and pocket's cones 45° slopes (a cone at
+/// one angle is a slope, M2j.11, so a front end offers it in a chamfer's band), the bottom
+/// turned away.
 #[cfg(feature = "step")]
 #[test]
 fn view_scene_reads_the_star_plates_faces() {
@@ -846,7 +845,7 @@ fn view_scene_reads_the_star_plates_faces() {
             of("curved"),
             of("turned_away")
         ),
-        (2, 16, 10, 6, 1),
+        (2, 16, 16, 0, 1),
         "{:?}",
         kinds.iter().map(|f| &f["kind"]).collect::<Vec<_>>()
     );
