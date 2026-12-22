@@ -2375,16 +2375,17 @@ fn own_dialect(e: &Entry) -> String {
     ctx().machines[id].controller.dialect.clone()
 }
 
-/// The other dialects of an `expect.json` whose programs the golden test stores: those it runs
-/// on, less those marked `"golden": false` (`cargo xtask verify-corpus` still checks their
-/// floors).
-fn golden_dialects(expect: &Value) -> Vec<String> {
+/// The other dialects an `expect.json` runs on (those it does not skip), each with whether the
+/// golden test stores its programs: not where the entry says `"golden": false`, which keeps
+/// only the verify report, the one `cargo xtask verify-corpus` checks the floors against (D115,
+/// D128).
+fn golden_dialects(expect: &Value) -> Vec<(String, bool)> {
     let Some(d) = expect.get("dialects").and_then(Value::as_object) else {
         return Vec::new();
     };
     d.iter()
-        .filter(|(_, on)| on.get("skip").is_none() && on.get("golden") != Some(&json!(false)))
-        .map(|(id, _)| id.clone())
+        .filter(|(_, on)| on.get("skip").is_none())
+        .map(|(id, on)| (id.clone(), on.get("golden") != Some(&json!(false))))
         .collect()
 }
 
@@ -2515,12 +2516,19 @@ fn a_dialect_left_out_of_the_corpus_is_named() {
         "linuxcnc": { "floors": {}, "golden": false }, "smoothie": { "floors": {} }
     } });
     assert!(check(no_golden.clone()).is_empty());
-    // Only the dialects whose programs are stored have a golden directory.
-    assert_eq!(golden_dialects(&no_golden), ["smoothie"]);
+    // Every dialect a part runs on has a golden directory; one marked `"golden": false` keeps
+    // its report and no program.
+    assert_eq!(
+        golden_dialects(&no_golden),
+        [
+            ("linuxcnc".to_owned(), false),
+            ("smoothie".to_owned(), true)
+        ]
+    );
     let skipped = json!({ "dialects": {
         "linuxcnc": { "skip": "why" }, "smoothie": { "floors": {} }
     } });
-    assert_eq!(golden_dialects(&skipped), ["smoothie"]);
+    assert_eq!(golden_dialects(&skipped), [("smoothie".to_owned(), true)]);
 }
 
 /// The machine library with every controller set to `dialect` (the machine's own for `None`):
@@ -2750,8 +2758,9 @@ fn par_items<I: Sync, T: Send>(items: &[I], f: impl Fn(&I) -> T + Sync) -> Vec<T
 
 /// Goldens: the posted G-code and the verify report of every corpus job, byte for byte, on its
 /// machine's own dialect in `tests/golden/<part>/` and on every other dialect it is not skipped
-/// on (`expect.json` `dialects`) in `tests/golden/<part>/<dialect>/` (M5.21), except where the
-/// entry says `"golden": false`: there only `cargo xtask verify-corpus` runs it. A subdirectory
+/// on (`expect.json` `dialects`) in `tests/golden/<part>/<dialect>/` (M5.21). Where the entry
+/// says `"golden": false` the directory holds the verify report alone, no program: `cargo xtask
+/// verify-corpus` checks its floors against it (D115, D128). A subdirectory
 /// keeps another dialect's programs apart from the `expected*.nc` beside them, which the
 /// oracle's tests read as the job's own program. Every run is independent (its own context),
 /// so they run on several threads ([`par_items`]); they are compared in order.
@@ -2762,16 +2771,22 @@ fn goldens_match() {
     } else {
         dialect_entry_problems()
     };
-    let mut runs: Vec<(&Entry, Option<String>)> = Vec::new();
+    // Each run: the entry, the other dialect (`None`: the machine's own) and whether its
+    // programs are stored (`"golden": false`: the report alone).
+    let mut runs: Vec<(&Entry, Option<String>, bool)> = Vec::new();
     let mut others: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for e in all_entries() {
-        runs.push((e, None));
+        runs.push((e, None, true));
         let run_on = golden_dialects(&expect_json(e));
-        runs.extend(run_on.iter().map(|d| (e, Some(d.clone()))));
-        others.insert(e.name, run_on);
+        runs.extend(
+            run_on
+                .iter()
+                .map(|(d, programs)| (e, Some(d.clone()), *programs)),
+        );
+        others.insert(e.name, run_on.into_iter().map(|(d, _)| d).collect());
     }
-    let results = par_items(&runs, |(e, d)| run_entry(e, d.as_deref()));
-    for ((e, d), (files, report, diagnostics)) in runs.iter().zip(results) {
+    let results = par_items(&runs, |(e, d, _)| run_entry(e, d.as_deref()));
+    for ((e, d, programs), (files, report, diagnostics)) in runs.iter().zip(results) {
         let on = d.as_deref().map_or(String::new(), |d| format!(" on {d}"));
         assert_eq!(report["pass"], json!(true), "{}{on}", e.name);
         // D115: verify-corpus reads the committed report, which holds no diagnostics, so this
@@ -2792,7 +2807,11 @@ fn goldens_match() {
             dir = dir.join(d);
             label = format!("{label}/{d}");
         }
-        compare_goldens(&dir, &label, &golden_files(&files, &report), &mut diffs);
+        let mut want = golden_files(&files, &report);
+        if !programs {
+            want.retain(|name, _| name == "expected.verify.json");
+        }
+        compare_goldens(&dir, &label, &want, &mut diffs);
     }
     // Only the dialects a part runs on have a golden directory.
     for (name, run_on) in others {

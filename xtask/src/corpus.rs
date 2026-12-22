@@ -17,8 +17,9 @@
 //! job on the same machine with that controller (`{ "floors": { ... } }`) or why the job does
 //! not apply there (`{ "skip": "<reason>" }`), so no part is dropped silently. A floors entry
 //! may add `"golden": false`: the job still runs there and meets its floors here, but the
-//! engine's golden test stores no program for it (M1.18: a dialect's goldens on a few parts
-//! only, where the rest would repeat what other dialects' goldens test). The engine's
+//! engine's golden test stores only its verify report, the one `verify-corpus` reads, and no
+//! program (M1.18, D128: a dialect's programs on a few parts only, where the rest would repeat
+//! what other dialects' goldens test). The engine's
 //! `corpus_tests::every_part_names_every_other_dialect` checks the entries against the posts of
 //! the build; a dialect's floors name every metric, and `floors --raise` sets a missing one to
 //! the measured value (a dialect that is new to the corpus starts from `{ "floors": {} }`).
