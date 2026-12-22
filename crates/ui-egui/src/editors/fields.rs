@@ -2002,9 +2002,8 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
             "Flat end mill: facing, profile, pocket and drill take these. Ball end mill: a \
              hemisphere at the tip. Bull-nose end mill: a flat end with rounded corners. Ball \
              and bull-nose cut the 3D operations. V-bit, chamfer mill and engraver: a cone from \
-             a tip flat to the body. Engraving takes V-bits and engravers (and end mills); \
-             chamfering and V-carving are not in this version, and no operation takes a \
-             chamfer mill yet. Thread mill: form teeth on a neck narrower than them; thread \
+             a tip flat to the body. Engraving takes V-bits and engravers (and end mills), \
+             V-carving takes V-bits, and chamfering takes chamfer mills and V-bits. Thread mill: form teeth on a neck narrower than them; thread \
              milling takes it, and only it.",
         ),
     ];
