@@ -11533,6 +11533,246 @@
                   },
                   "parts": [
                     {
+                      "id": "design",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    },
+                    {
+                      "id": "design-mirrored",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      },
+                      "transform": [
+                        [
+                          -1,
+                          0,
+                          0,
+                          40
+                        ],
+                        [
+                          0,
+                          1,
+                          0,
+                          0
+                        ],
+                        [
+                          0,
+                          0,
+                          1,
+                          0
+                        ]
+                      ]
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "pocket-board",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "pocket-clear",
+                          "kind": {
+                            "pocket": {
+                              "clears": "pocket"
+                            }
+                          },
+                          "tool": "flat3"
+                        },
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "design"
+                          },
+                          "heights": {
+                            "bottom": -2
+                          },
+                          "id": "pocket",
+                          "kind": {
+                            "vcarve": {
+                              "flat_bottom": true
+                            }
+                          },
+                          "tool": "v60"
+                        }
+                      ],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    },
+                    {
+                      "id": "plug-board",
+                      "operations": [],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat3",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 3,
+                          "kind": "flat"
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 50,
+                        "name": "3 mm flat",
+                        "number": 1,
+                        "shank_d": 3,
+                        "stickout": 20
+                      }
+                    },
+                    {
+                      "id": "v60",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "angle": 60,
+                          "d": 12,
+                          "kind": "vbit",
+                          "tip_d": 0
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 55,
+                        "name": "60 degree V-bit",
+                        "number": 2,
+                        "shank_d": 6,
+                        "stickout": 25
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/setups/1/operations"
+              ],
+              "modified": true,
+              "op_id": "plug",
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "op": {
+              "feeds": {
+                "cut": 600,
+                "plunge": 300,
+                "rpm": 18000
+              },
+              "geometry": {
+                "part": "design-mirrored"
+              },
+              "id": "plug",
+              "kind": {
+                "vcarve": {
+                  "inlay": {
+                    "depth": 2.5,
+                    "glue_gap": 0.5,
+                    "margin": 3,
+                    "of": "pocket"
+                  }
+                }
+              },
+              "tool": "v60"
+            },
+            "setup": "plug-board"
+          },
+          "title": "Add the plug of an inlay (D79): it takes the regions, V-bit and depths from its pocket `pocket` on the other board"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
                       "id": "block",
                       "source": {
                         "format": "stl",
@@ -14072,6 +14312,523 @@
             "id": "carve"
           },
           "title": "A V-carving whose walls meet the outline 1.5 mm below the stock top (an inlay's plug)"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "design",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    },
+                    {
+                      "id": "design-mirrored",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      },
+                      "transform": [
+                        [
+                          -1,
+                          0,
+                          0,
+                          40
+                        ],
+                        [
+                          0,
+                          1,
+                          0,
+                          0
+                        ],
+                        [
+                          0,
+                          0,
+                          1,
+                          0
+                        ]
+                      ]
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "pocket-board",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "pocket-clear",
+                          "kind": {
+                            "pocket": {
+                              "clears": "pocket"
+                            }
+                          },
+                          "tool": "flat3"
+                        },
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "design"
+                          },
+                          "heights": {
+                            "bottom": -2
+                          },
+                          "id": "pocket",
+                          "kind": {
+                            "vcarve": {
+                              "flat_bottom": true
+                            }
+                          },
+                          "tool": "v60"
+                        }
+                      ],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    },
+                    {
+                      "id": "plug-board",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "plug-clear",
+                          "kind": {
+                            "pocket": {
+                              "clears": "plug"
+                            }
+                          },
+                          "tool": "flat3"
+                        },
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "design-mirrored"
+                          },
+                          "id": "plug",
+                          "kind": {
+                            "vcarve": {
+                              "inlay": {
+                                "depth": 2.5,
+                                "glue_gap": 0.5,
+                                "margin": 3,
+                                "of": "pocket"
+                              }
+                            }
+                          },
+                          "tool": "v60"
+                        }
+                      ],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat3",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 3,
+                          "kind": "flat"
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 50,
+                        "name": "3 mm flat",
+                        "number": 1,
+                        "shank_d": 3,
+                        "stickout": 20
+                      }
+                    },
+                    {
+                      "id": "v60",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "angle": 60,
+                          "d": 12,
+                          "kind": "vbit",
+                          "tip_d": 0
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 55,
+                        "name": "60 degree V-bit",
+                        "number": 2,
+                        "shank_d": 6,
+                        "stickout": 25
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/setups/1/operations/1/kind/vcarve/inlay/glue_gap"
+              ],
+              "modified": true,
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "changes": {
+              "kind": {
+                "vcarve": {
+                  "inlay": {
+                    "glue_gap": 0.3
+                  }
+                }
+              }
+            },
+            "id": "plug"
+          },
+          "title": "A wider glue gap for an inlay's plug"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "design",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    },
+                    {
+                      "id": "design-mirrored",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      },
+                      "transform": [
+                        [
+                          -1,
+                          0,
+                          0,
+                          40
+                        ],
+                        [
+                          0,
+                          1,
+                          0,
+                          0
+                        ],
+                        [
+                          0,
+                          0,
+                          1,
+                          0
+                        ]
+                      ]
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "pocket-board",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "pocket-clear",
+                          "kind": {
+                            "pocket": {
+                              "clears": "pocket"
+                            }
+                          },
+                          "tool": "flat3"
+                        },
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "design"
+                          },
+                          "heights": {
+                            "bottom": -2
+                          },
+                          "id": "pocket",
+                          "kind": {
+                            "vcarve": {
+                              "flat_bottom": true
+                            }
+                          },
+                          "tool": "v60"
+                        }
+                      ],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    },
+                    {
+                      "id": "plug-board",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "plug-clear",
+                          "kind": {
+                            "pocket": {
+                              "clears": "plug"
+                            }
+                          },
+                          "tool": "flat3"
+                        },
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "design-mirrored"
+                          },
+                          "id": "plug",
+                          "kind": {
+                            "vcarve": {
+                              "inlay": {
+                                "depth": 2.5,
+                                "glue_gap": 0.5,
+                                "margin": 3,
+                                "of": "pocket"
+                              }
+                            }
+                          },
+                          "tool": "v60"
+                        }
+                      ],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat3",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 3,
+                          "kind": "flat"
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 50,
+                        "name": "3 mm flat",
+                        "number": 1,
+                        "shank_d": 3,
+                        "stickout": 20
+                      }
+                    },
+                    {
+                      "id": "v60",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "angle": 60,
+                          "d": 12,
+                          "kind": "vbit",
+                          "tip_d": 0
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 55,
+                        "name": "60 degree V-bit",
+                        "number": 2,
+                        "shank_d": 6,
+                        "stickout": 25
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "changes": {
+              "kind": {
+                "vcarve": {
+                  "start_depth": 1.5
+                }
+              }
+            },
+            "id": "plug"
+          },
+          "title": "An inlay's plug may not set the start depth it takes from its pocket"
         },
         {
           "before": [
