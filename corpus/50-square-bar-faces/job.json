@@ -34,7 +34,7 @@
       "id": "faces",
       "source": {
         "path": "part.dxf",
-        "sha256": "6b01e0b8a38a0dfd4b59d1462a5f5c5e5b76270ba7a288cc4236556f40937c6a",
+        "sha256": "d536cf109dfa7ee9e055a5e7f9bdfbfc9ee84361fcd9c5e313e765e89c79779e",
         "format": "dxf"
       }
     },
@@ -42,7 +42,7 @@
       "id": "bar",
       "source": {
         "path": "part.stl",
-        "sha256": "600fdb1612cd4be36481b61a67cdcd528f1bd601626d7ac0341ebb5fe16a83c0",
+        "sha256": "8ee7bd946f70af90ab2252b370e25686979b7b648495317f769fde9c681ae85e",
         "format": "stl"
       }
     }

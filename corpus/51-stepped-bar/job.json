@@ -34,7 +34,7 @@
       "id": "bar",
       "source": {
         "path": "part.stl",
-        "sha256": "a2189569463ecbd11923161cb3917e985b2dafcd0295467412c32523e15176e9",
+        "sha256": "cd56a4348e000b047bb2acaab9e795ceed015ecca60d0e3aafb12cc7535b67a9",
         "format": "stl"
       }
     }

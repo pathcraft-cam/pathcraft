@@ -380,27 +380,22 @@ pub fn slabs(
     bld.mesh()
 }
 
-/// The bar of stepped bosses (51): 40 mm along X, 20 mm across, its axis the X axis; a body
-/// 12 mm thick (z ±6) with two bosses on top (to z 8 and 10) and a long one below (to z -8),
-/// each machined from the side it stands on: A = 0 and A = 180. The bosses are 6 mm wide, so
-/// the channels beside them (7 mm) take the 6 mm end mill; every level lies on a step of 2 mm
-/// down from the stock's faces at ±10.
+/// The bar of stepped ribs (51): 40 mm along X, 20 mm across, its axis the X axis; a body
+/// 12 mm thick (z ±6) with two ribs across its top (to z 8 and 10) and a long one across its
+/// bottom (to z -8), each machined from the side it stands on: A = 0 and A = 180. Every rib
+/// and slot is 8 mm long, longer than the 6 mm end mill is wide, and runs across the whole
+/// bar, so no corner of the stock is narrower than the tool; every level lies on a step of
+/// 2 mm down from the stock's faces at ±10.
 pub fn stepped_bar() -> Mesh {
-    let xs = [0.0, 6.0, 16.0, 24.0, 34.0, 40.0];
-    let ys = [-10.0, -3.0, 3.0, 10.0];
+    let xs = [0.0, 8.0, 16.0, 24.0, 32.0, 40.0];
+    let ys = [-10.0, 10.0];
     slabs(
         &xs,
         &ys,
-        |i, j| {
-            if j == 1 && (1..=3).contains(&i) {
-                -8.0
-            } else {
-                -6.0
-            }
-        },
-        |i, j| match (i, j) {
-            (1, 1) => 8.0,
-            (3, 1) => 10.0,
+        |i, _| if (1..=2).contains(&i) { -8.0 } else { -6.0 },
+        |i, _| match i {
+            1 => 8.0,
+            3 => 10.0,
             _ => 6.0,
         },
     )
@@ -451,7 +446,7 @@ mod tests {
 
         let stepped = stepped_bar();
         assert!(closed(&stepped));
-        let want = 40.0 * 20.0 * 12.0 + 10.0 * 6.0 * 2.0 + 10.0 * 6.0 * 4.0 + 28.0 * 6.0 * 2.0;
+        let want = 40.0 * 20.0 * 12.0 + 8.0 * 20.0 * 2.0 + 8.0 * 20.0 * 4.0 + 16.0 * 20.0 * 2.0;
         assert!(
             (volume(&stepped) - want).abs() < 1e-6,
             "{}",
