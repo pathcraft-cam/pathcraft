@@ -94,7 +94,7 @@ fn first_rotation(lines: &[String]) -> (usize, f64) {
 }
 
 /// The exit criterion's first fault: the tool lowered into the clearance cylinder (between the
-/// round stock's radius, 4 mm, and the cylinder's tangent height) before the bar turns from
+/// round stock's radius and the cylinder's tangent height) before the bar turns from
 /// 0° to 60° is `rapid_clearance` at the rotation's line, and nowhere else; at the tangent
 /// height the same prefix passes. The lowering itself, an approach along the tool axis above
 /// the stock, is no fault.
@@ -106,7 +106,16 @@ fn a_rotation_below_the_clearance_cylinder_is_blocked_at_its_line() {
     let (i, safe) = first_rotation(&lines);
     let ok = verify(&file, cut_after(&lines, i), &input);
     assert!(ok.pass, "{:?}", blocks(&ok));
-    let low = (4.0 + safe) / 2.0;
+    // The round stock's radius, from the job.
+    let job: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(crate::corpus_tests::root().join("corpus/49-hex-bar/job.json")).unwrap(),
+    )
+    .unwrap();
+    let radius = job["setups"][0]["stock"]["shape"]["cylinder"]["radius"]
+        .as_f64()
+        .unwrap();
+    assert!(radius < safe);
+    let low = (radius + safe) / 2.0;
     let mut faulty = lines.clone();
     faulty.insert(
         i,
@@ -146,68 +155,66 @@ fn a_outside_its_range_is_envelope_at_its_line() {
     faulty[i] = "G0 A420".to_owned();
     let r = verify(&file, cut_after(&faulty, i), &input);
     assert!(!r.pass);
-    let found: Vec<_> = r
-        .findings
-        .iter()
-        .filter(|f| f.code == pathcraft_oracle::code::ENVELOPE)
-        .collect();
+    let found: Vec<_> = r.blocking().collect();
     assert_eq!(found.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(found[0].code, pathcraft_oracle::code::ENVELOPE);
     assert_eq!(found[0].line, i + 1, "{:?}", blocks(&r));
     assert!(found[0].message.contains('A'), "{}", found[0].message);
     assert!(found[0].message.contains("420"), "{}", found[0].message);
 }
 
-/// The rotary parts' skip reason holds: on the corpus's other dialects (GRBL 1.1, FluidNC) the
-/// hex bar's job stops at the post, whose dialect writes no rotary words, and writes nothing.
+/// The rotary parts' skip reason holds: on the corpus's other dialects (GRBL 1.1, FluidNC)
+/// every rotary part's job stops at the post, whose dialect writes no rotary words, and writes
+/// nothing.
 #[test]
-fn a_rotary_part_stops_at_a_post_without_rotary_words() {
-    for dialect in ["grbl-1.1", "fluidnc"] {
-        let mut ctx = crate::corpus_tests::ctx();
-        if let Some(m) = ctx.machines.get_mut(MACHINE) {
-            // As the corpus moves a machine onto another dialect (`corpus_tests::ctx_on`).
-            m.controller.dialect = dialect.to_owned();
-            if let Some(a) = pathcraft_post::dialects::default_arc_tolerance_mm(dialect) {
-                m.controller.arc_tolerance_mm.get_or_insert(a);
+fn every_rotary_part_stops_at_a_post_without_rotary_words() {
+    let parts = crate::corpus_tests::rotary_entries();
+    assert!(parts.len() >= 2);
+    for (name, _) in parts {
+        for dialect in ["grbl-1.1", "fluidnc"] {
+            let mut ctx = crate::corpus_tests::ctx();
+            if let Some(m) = ctx.machines.get_mut(MACHINE) {
+                // As the corpus moves a machine onto another dialect (`corpus_tests::ctx_on`).
+                m.controller.dialect = dialect.to_owned();
+                if let Some(a) = pathcraft_post::dialects::default_arc_tolerance_mm(dialect) {
+                    m.controller.arc_tolerance_mm.get_or_insert(a);
+                }
             }
+            let loaded = load::load_job(
+                &ctx,
+                &load::JobSource {
+                    path: Some(format!("corpus/{name}/job.json")),
+                    job: None,
+                    session: false,
+                },
+            )
+            .unwrap();
+            let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+            let machine = pipeline::machine(&ctx, &loaded).unwrap().clone();
+            let e = pipeline::post_mapped(&loaded, &machine, &g)
+                .err()
+                .unwrap_or_else(|| panic!("{name} on {dialect}: posted"));
+            assert_eq!(
+                e.code,
+                crate::code::UNSUPPORTED,
+                "{name} on {dialect}: {e:?}"
+            );
         }
-        let loaded = load::load_job(
-            &ctx,
-            &load::JobSource {
-                path: Some("corpus/49-hex-bar/job.json".to_owned()),
-                job: None,
-                session: false,
-            },
-        )
-        .unwrap();
-        let g = pipeline::generate(&ctx, &loaded, None).unwrap();
-        let machine = pipeline::machine(&ctx, &loaded).unwrap().clone();
-        let e = pipeline::post_mapped(&loaded, &machine, &g)
-            .err()
-            .unwrap_or_else(|| panic!("{dialect}: posted"));
-        assert_eq!(e.code, crate::code::UNSUPPORTED, "{dialect}: {e:?}");
     }
 }
 
-/// M6's round-trip criterion over every rotary corpus program: each IR pose of the hex bar and
-/// the stepped bar, posted, read back and turned into a pose by the oracle's kinematics, agrees
-/// with the IR within the rounding of the written words (`rotary_tests::round_trip`, M6.14).
+/// M6's round trip over every rotary corpus program, in place of the shared read-back test
+/// (`corpus_tests::posted_programs_read_back_as_their_ir`, which reads 3 axes): each move and
+/// reorientation of the IR, posted, read back and turned into a pose by the oracle's
+/// kinematics, agrees with the IR within the rounding of the written words, is read back as
+/// the kind of move it is (a rapid and a reorientation as `G0`, a feed at its feed), and every
+/// one is matched or wrote no line (`rotary_tests::round_trip`, M6.14).
 #[test]
-fn every_rotary_corpus_pose_survives_the_round_trip() {
-    for part in ["49-hex-bar", "51-stepped-bar"] {
-        let read = |f: &str| {
-            std::fs::read(
-                crate::corpus_tests::root()
-                    .join("corpus")
-                    .join(part)
-                    .join(f),
-            )
-            .unwrap()
-        };
-        let files = vec![
-            ("w/job.json", read("job.json")),
-            ("w/part.stl", read("part.stl")),
-        ];
-        let poses = crate::rotary_tests::round_trip(&files);
-        assert!(poses > 10, "{part}: {poses} poses");
+fn every_rotary_corpus_program_reads_back_as_its_ir() {
+    let parts = crate::corpus_tests::rotary_entries();
+    assert!(parts.len() >= 2);
+    for (name, files) in parts {
+        let moves = crate::rotary_tests::round_trip(&files);
+        assert!(moves > 10, "{name}: {moves} moves");
     }
 }

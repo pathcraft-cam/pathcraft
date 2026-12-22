@@ -1,7 +1,7 @@
-//! The parts of the rotary corpus (M6.18), generated in code: a hex bar, a square bar with a
-//! pocket on each of its four long faces, a bar with stepped bosses above and below,
-//! and the drawings their 2D operations read. Every mesh is closed, its triangles facing out,
-//! with no T-junction.
+//! The parts of the rotary corpus (M6.18), generated in code: the hex bar (49), the bar of
+//! stepped ribs above and below (51), and the square bar with a pocket on each of its four long
+//! faces with the drawing its pockets read (50, kept for after oracle issue #140, out of the
+//! corpus list until then). Every mesh is closed, its triangles facing out, with no T-junction.
 //!
 //! Source: a prism's faces and an end cap fanned from a corner; a face of a box with holes by
 //! ear clipping (`pathcraft_geom::triangulate`); the boundary of a union of boxes on a grid,
