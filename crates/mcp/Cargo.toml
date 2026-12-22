@@ -15,7 +15,7 @@ pathcraft-job = { path = "../job" }
 serde_json.workspace = true
 # Inflating the built-in machine library and examples (M5.28), compressed by build.rs; the same
 # pure-Rust crate and features as pathcraft-import's 3MF reader.
-miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"] }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 
 [build-dependencies]
-miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"] }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
