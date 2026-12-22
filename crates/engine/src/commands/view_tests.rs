@@ -1,5 +1,5 @@
 //! `view.scene`'s `curve_circles` (M2c.12): which curves of a drawing are full circles, as
-//! drill recognises them.
+//! drill recognises them; and which operations' frames the faces' kinds are read in (M6.16).
 
 use super::circles_of;
 use crate::Registry;
@@ -137,4 +137,23 @@ fn view_scene_lists_no_circles_of_a_rectangle() {
         .invoke(&mut ctx, "view.scene", json!({ "path": "c/job.json" }))
         .unwrap();
     assert_eq!(v["value"]["parts"][0]["curve_circles"], json!([]));
+}
+
+/// The faces' kinds of a rotary setup's operation are read along +Z of its frame only where it
+/// machines along it (M6.16): at an index angle or with the fixed axis +Z; never for a tool axis
+/// that turns while it cuts or points another way (rule 7).
+#[test]
+fn only_an_operation_along_its_frames_z_has_face_kinds() {
+    use super::machines_along_frame_z as along;
+    use pathcraft_job::ToolAxis;
+    let indexed = ToolAxis::Indexed {
+        joints: [("A".to_owned(), 90.0)].into(),
+    };
+    assert!(along(&indexed));
+    assert!(along(&ToolAxis::Fixed([0.0, 0.0, 1.0])));
+    assert!(!along(&ToolAxis::Fixed([0.0, -1.0, 0.0])));
+    assert!(!along(&ToolAxis::Wrapped { joint: "A".into() }));
+    assert!(!along(&ToolAxis::Simultaneous {
+        policy: "lead".into()
+    }));
 }
