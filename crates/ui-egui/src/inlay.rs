@@ -18,7 +18,7 @@
 //!   so on a board of the same size the plug lands where the pocket is. The mirrored part keeps
 //!   that placement: a plug board made another size later does not move it;
 //! * the plug's setup (`<setup>-plug`): the pocket's setup with its stock, origin, workholding
-//!   and clearance, and as operations a copy of each pocket that clears the carving's floor
+//!   and clearance (not its nesting or its finished part, `verify_part`), and as operations a copy of each pocket that clears the carving's floor
 //!   (`pocket.clears`), clearing the plug's instead, then the plug: a `vcarve` with the pocket's
 //!   V-bit, feeds and step down, `inlay: { of, glue_gap, depth, margin }`, on the mirrored part.
 //!   What the format derives (the plug's start depth, floor and drawing, the clearing pockets'
@@ -27,8 +27,20 @@
 //!
 //! New ids are the base name, or with `-2`, `-3`, … when it is taken.
 
+use crate::form::Field;
+use crate::form::FormButton;
+use crate::form::Kind;
+use crate::icons::Icon;
 use serde_json::Value;
 use serde_json::json;
+
+/// The pocket's row in its carving's editor, and its button.
+pub(crate) const POCKET_ROW: &str = "Inlay";
+pub(crate) const MAKE_PLUG: &str = "Make an inlay plug…";
+/// The plug's row in its editor: what it shares with the pocket, and the button that shows
+/// the pocket.
+pub(crate) const PLUG_ROW: &str = "Shared with the pocket";
+pub(crate) const SHOW_POCKET: &str = "Show the pocket";
 
 /// The values the action asks for, mm.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -262,8 +274,10 @@ pub(crate) fn plan(job: &Value, pocket: &str, v: &Values) -> Result<Planned, Str
     }
     ops.push(plug);
     let mut new_setup = setup.clone();
+    // The pocket board's nesting and finished part are its own: the plug's board has neither.
     if let Some(o) = new_setup.as_object_mut() {
         o.remove("nesting");
+        o.remove("verify_part");
     }
     new_setup["id"] = json!(new_setup_id);
     let at = (
@@ -282,6 +296,77 @@ pub(crate) fn plan(job: &Value, pocket: &str, v: &Values) -> Result<Planned, Str
         plug: plug_id,
         at,
     })
+}
+
+/// The *Inlay* row of the carving `id`'s editor: its button, disabled with the reason while the
+/// carving cannot be a pocket ([`can_be_pocket`]).
+pub(crate) fn pocket_row(job: &Value, id: &str) -> Field {
+    let button = FormButton {
+        text: MAKE_PLUG.to_owned(),
+        name: MAKE_PLUG.to_owned(),
+        icon: Icon::Vcarve,
+        tooltip: "Opens the inlay form: the plug's glue gap, depth and margin. Its Add puts the \
+                  plug on a board of its own (a copy of this setup's stock), the design \
+                  mirrored, with copies of the pockets clearing this carving's floor, in one \
+                  undo step."
+            .to_owned(),
+        why_not: can_be_pocket(job, id).err(),
+    };
+    Field::new(POCKET_ROW, "", Kind::Buttons(vec![button]))
+        .hint("A plug of this carving, to be glued into it")
+        .tooltip(
+            "An inlay (D79): this carving is the pocket, and the plug, carved mirrored on \
+             another board, is turned over and glued into it",
+        )
+}
+
+/// The pocket of the plug `plug` (an operation's value) and what the plug shares with it; `None`
+/// for an operation that is no plug.
+pub(crate) fn plug_of(job: &Value, plug: &Value) -> Option<(String, Value)> {
+    let of = plug["kind"]["vcarve"]["inlay"]["of"].as_str()?.to_owned();
+    let pocket = find(job, &of).map(|(_, _, op)| op).unwrap_or(Value::Null);
+    Some((of, pocket))
+}
+
+/// The plug's row in its editor: the values it takes from its pocket, read here and set there,
+/// and the button that shows the pocket.
+pub(crate) fn plug_row(of: &str, pocket: &Value) -> Field {
+    let bit = pocket["tool"].as_str().unwrap_or("?");
+    let button = FormButton {
+        text: SHOW_POCKET.to_owned(),
+        name: SHOW_POCKET.to_owned(),
+        icon: Icon::Vcarve,
+        tooltip: format!("Selects the pocket {of}, whose editor sets these values"),
+        why_not: pocket
+            .is_null()
+            .then(|| format!("No operation {of} in the job")),
+    };
+    Field::new(PLUG_ROW, "", Kind::Buttons(vec![button]))
+        .hint(&format!("Set on the pocket {of}"))
+        .note(&format!(
+            "The V-bit {bit}, the start depth (the pocket's floor depth less the glue gap) and \
+             the design, mirrored: set on the pocket {of}"
+        ))
+        .tooltip(
+            "A plug takes these from its pocket (D79): change them there, and the plug \
+             follows when it is calculated",
+        )
+}
+
+/// The plug's own values, at its `inlay` (the operation's kind pointer `k`).
+pub(crate) fn plug_fields(k: &str) -> Vec<Field> {
+    let at = |f: &str| format!("{k}/inlay/{f}");
+    vec![
+        Field::req("Glue gap (mm)", &at("glue_gap"))
+            .hint("Room for glue between the plug's face and the pocket's floor")
+            .tooltip("Above 0 and below the pocket's floor depth"),
+        Field::req("Plug depth (mm)", &at("depth"))
+            .hint("The plug's flat floor below its board's top")
+            .tooltip("At least the glue gap deeper than the start depth"),
+        Field::req("Margin (mm)", &at("margin"))
+            .hint("How far round the design the plug's background is carved")
+            .tooltip("Above 0: the plug's regions are the design grown by this, less the design"),
+    ]
 }
 
 #[cfg(test)]

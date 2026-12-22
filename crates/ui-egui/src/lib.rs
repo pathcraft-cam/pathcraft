@@ -960,6 +960,8 @@ mod file_tests;
 #[cfg(test)]
 mod geometry_mode_tests;
 #[cfg(test)]
+mod inlay_tests;
+#[cfg(test)]
 mod move_turn_tests;
 #[cfg(test)]
 mod pcb_tests;

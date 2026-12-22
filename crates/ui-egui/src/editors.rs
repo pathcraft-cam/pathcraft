@@ -894,6 +894,18 @@ impl Shell {
         let Some((job, base)) = self.edited_job(place, value) else {
             return false;
         };
+        self.validated_in(key, fields, job, &base)
+    }
+
+    /// [`Self::validated`] for the whole job `job` an edit would leave, its form's value at the
+    /// pointer `base` (an edit that adds more than the form's item, M5.40's inlay).
+    pub(crate) fn validated_in(
+        &mut self,
+        key: &str,
+        fields: &[Field],
+        job: Value,
+        base: &str,
+    ) -> bool {
         let e = match self.call("job.validate", json!({ "job": job })) {
             Ok(_) => return true,
             Err(e) => e,
@@ -912,7 +924,7 @@ impl Shell {
         for d in diagnostics(&e) {
             let pointer = job_pointer(&d);
             let message = problem_text(&d);
-            let field = match pointer.as_deref().and_then(|p| inside(p, &base)) {
+            let field = match pointer.as_deref().and_then(|p| inside(p, base)) {
                 Some(rel) if form.mark(fields, rel, &message) => Some(rel.to_owned()),
                 _ => None,
             };
@@ -985,6 +997,7 @@ impl Shell {
                     Selection::Op(id) => self.op_editor(ui, &id),
                     Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
                     Selection::Nest(setup) => self.nest_editor(ui, &setup),
+                    Selection::NewInlay(pocket) => self.new_inlay_editor(ui, &pocket),
                     Selection::Program(id) => self.program_inspector(ui, &id),
                     // A placeholder of the tree (M2b.18): where its step is done.
                     Selection::Todo(t) => self.todo_inspector(ui, &t),
@@ -1159,6 +1172,21 @@ impl Shell {
         ctx.floor_clearing = floor
             .as_ref()
             .map(|f| floor_clearing::row(&job, s, o, f, self.units()));
+        // An inlay (M5.40): a plug's row of what it shares with its pocket, whose bit is its
+        // only tool; else a carving's *Inlay* row, the plug's form behind its button.
+        let plug = crate::inlay::plug_of(&job, &op);
+        if kind == "vcarve" {
+            match &plug {
+                Some((of, pocket)) => {
+                    ctx.plug = Some(crate::inlay::plug_row(of, pocket));
+                    if let Some(bit) = pocket["tool"].as_str() {
+                        ctx.tools = vec![bit.to_owned()];
+                        ctx.tool_texts.clear();
+                    }
+                }
+                None => ctx.inlay = Some(crate::inlay::pocket_row(&job, &id)),
+            }
+        }
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &shown, &fields, &place, "Apply operation");
@@ -1170,6 +1198,17 @@ impl Shell {
                     self.ws.forms.remove("new-op");
                     self.select(Selection::NewOp(preset.kind.clone()));
                     self.ws.new_op_preset = Some(preset);
+                }
+                return;
+            }
+            (Some(crate::inlay::MAKE_PLUG), _) => {
+                self.ws.forms.remove(inlay_form::KEY);
+                self.select(Selection::NewInlay(id.to_owned()));
+                return;
+            }
+            (Some(crate::inlay::SHOW_POCKET), _) => {
+                if let Some((of, _)) = plug {
+                    self.select(Selection::Op(of));
                 }
                 return;
             }
@@ -2407,6 +2446,7 @@ pub(crate) fn selection_header(ui: &mut Ui, icon: Icon, text: &str, about: Optio
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod inlay_form;
 mod library_feeds;
 mod library_ui;
 mod nodes;
