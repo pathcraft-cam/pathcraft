@@ -224,8 +224,8 @@ fn the_drawn_rotary_stock_is_the_oracles_tri_dexel_stock() {
 /// The part turns in playback: the path's `rotary` block names A, its axis through the WCS
 /// origin (no Y or Z) along the joint's direction (-X), and at the end of every step whose line
 /// writes an A word the angle is that word's value, in both files: the second file's reading
-/// starts from A = 0, and its `G0 A90` is 90 although the part stood at 270 (not 450, which an
-/// angle unwrapped along the path would give). Every point's angle turns its tool axis onto +Z.
+/// starts from A = 0, its first rapid commands A270 (where the part stands, M6.13), and its
+/// `G0 A90` is 90 (not 450, which an angle unwrapped along the path would give). Every point's angle turns its tool axis onto +Z.
 #[test]
 fn the_path_turns_the_part_by_the_programs_a_values() {
     let mut ctx = session();
@@ -281,7 +281,14 @@ fn the_path_turns_the_part_by_the_programs_a_values() {
     }
     assert_eq!(
         words,
-        [(0, 0.0), (0, 90.0), (0, 180.0), (0, 270.0), (1, 90.0)]
+        [
+            (0, 0.0),
+            (0, 90.0),
+            (0, 180.0),
+            (0, 270.0),
+            (1, 270.0),
+            (1, 90.0)
+        ]
     );
 }
 
