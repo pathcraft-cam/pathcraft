@@ -467,8 +467,11 @@ pub fn jobs(
     let mut jobs = BTreeMap::new();
     jobs.insert("checks".to_owned(), true);
     jobs.insert("deny".to_owned(), all);
-    jobs.insert("golden".to_owned(), all || sel.output);
-    jobs.insert("corpus".to_owned(), all || sel.output);
+    // One value for both (D115): verify-corpus in `corpus` reads the committed verify reports,
+    // which only `golden` proves equal to a fresh run, so neither is ever selected alone.
+    let output = all || sel.output;
+    jobs.insert("golden".to_owned(), output);
+    jobs.insert("corpus".to_owned(), output);
     for (i, (part, members)) in test_parts.iter().enumerate() {
         let rest = i.saturating_add(1) == test_parts.len();
         let needed = all
@@ -959,6 +962,43 @@ mod tests {
             "docs/agent-tutorial.md.bak"
         ));
         assert!(!covers("docs/guide", "docs/guidebook.md"));
+    }
+
+    /// D115: verify-corpus (the `corpus` job) checks the committed verify reports, which only
+    /// the `golden` job proves current, so every selection runs both or neither.
+    #[test]
+    fn golden_and_corpus_are_always_selected_together() {
+        let changes: &[&[&str]] = &[
+            &[],
+            &["crates/strategy/src/pocket.rs"],
+            &["crates/ui-egui/src/lib.rs"],
+            &["corpus/01-block/job.json"],
+            &["corpus/01-block/expect.json"],
+            &["tests/golden/01-block/expected.verify.json"],
+            &["tests/golden/01-block/fluidnc/expected.nc"],
+            &["machines/generic-grbl-300x300.json"],
+            &["oracle/src/lib.rs"],
+            &["apps/pathcraft-cli/src/main.rs"],
+            &["xtask/src/main.rs"],
+            &["docs/oracle.md"],
+            &["README.md"],
+            &["Cargo.lock"],
+            &[".github/workflows/queue.yml"],
+            &["corpus"],
+        ];
+        let mut seen = BTreeSet::new();
+        for files in changes {
+            let s = sel(files);
+            let j = jobs(&s, &ws(), PARTS);
+            assert_eq!(j["golden"], j["corpus"], "{files:?}");
+            seen.insert(j["golden"]);
+        }
+        // Both cases occur, so the check is not vacuous.
+        assert_eq!(seen, BTreeSet::from([false, true]));
+        let mut all = sel(&[]);
+        all.all = Some("everything".to_owned());
+        let j = jobs(&all, &ws(), PARTS);
+        assert!(j["golden"] && j["corpus"]);
     }
 
     #[test]
