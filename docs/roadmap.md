@@ -1447,6 +1447,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   spindle, such as the library's trim router, still gets an S word, which only names the speed to
   set), a spindle with discrete speeds (a trim router's dial) has no field, and a machine whose
   controller handles M6 (LinuxCNC) still gets one file per tool until a post writes M6.
+- *Select geometry* on a solid's faces drops the job's face entries the scene does not name
+  (`geometry_mode::start_of_faces`), and *Done* writes the list without them (rule 2). The edges
+  keep theirs with a banner note (M2j.17); the faces should do the same.
 
 **Nesting** (the job format of M5.17; architecture §3 "Nesting")
 

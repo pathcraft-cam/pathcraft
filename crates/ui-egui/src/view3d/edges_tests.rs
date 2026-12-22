@@ -45,22 +45,28 @@ fn edged() -> Scene {
     }
     assert_eq!(edges.len(), 12);
     solid.edges = edges;
-    solid.face_kinds = (0..6)
-        .map(|f| super::scene::FaceKind {
-            kind: if f == 1 {
-                super::scene::FaceKindName::Floor
-            } else {
-                super::scene::FaceKindName::Wall
-            },
-            height: None,
-            angle_deg: None,
-            low: None,
-            high: None,
-            normal: None,
-            neighbours: Vec::new(),
-        })
-        .collect();
+    solid.face_kinds = (0..6).map(kind).collect();
     s
+}
+
+/// The cube's face `f` as the scene reads it on the table: the bottom turned away, the top a
+/// floor at 10, the sides walls from 0 to 10.
+fn kind(f: usize) -> super::scene::FaceKind {
+    use super::scene::FaceKindName;
+    let (kind, height, low, high) = match f {
+        0 => (FaceKindName::TurnedAway, None, Some(0.0), Some(0.0)),
+        1 => (FaceKindName::Floor, Some(10.0), Some(10.0), Some(10.0)),
+        _ => (FaceKindName::Wall, None, Some(0.0), Some(10.0)),
+    };
+    super::scene::FaceKind {
+        kind,
+        height,
+        angle_deg: None,
+        low,
+        high,
+        normal: None,
+        neighbours: Vec::new(),
+    }
 }
 
 /// The edges of the cube's top (both corners at z = 10), by index.
@@ -172,6 +178,25 @@ fn an_edge_behind_a_face_is_not_picked() {
     assert_ne!(picked, edge(back_bottom));
 }
 
+/// Zoomed out, the pick radius in mm grows past the part's thickness: an edge behind a face
+/// stays hidden, since the ray's first hit is on a face that neither bounds it nor touches it
+/// (no depth slack that grows with the zoom). From the top, with only the bottom edges let
+/// through and a radius of 12 mm over the 10 mm cube, the front bottom edge (under the top
+/// face) is not picked; the front top edge is.
+#[test]
+fn an_edge_behind_a_face_stays_hidden_zoomed_out() {
+    let s = edged();
+    let (front_bottom, front_top) = (between(&s, 0, 2), between(&s, 1, 2));
+    let mut scene = PickScene::new(s);
+    let camera = top_camera();
+    let [x, y, _] = camera.project([5.0, 1.0, 10.0], 1.0);
+    let pick = |scene: &mut PickScene, only: usize| {
+        scene.pick_edge(&camera, 1.0, [x, y], 12.0, "cube", true, &[], |e| e == only)
+    };
+    assert_eq!(pick(&mut scene, front_bottom), None);
+    assert_eq!(pick(&mut scene, front_top), edge(front_top));
+}
+
 /// A click on a top edge picks the top's whole outline: the four edges of the floor face above
 /// it. An edge with no floor among its faces (a vertical one between two walls, a bottom one
 /// under a wall) picks nothing and says why; a scene without face kinds says that.
@@ -190,7 +215,10 @@ fn a_click_picks_the_chain_round_the_floor_above() {
     }
     for e in [vertical, bottom] {
         let why = scene.edge_chain("cube", e).unwrap_err();
-        assert!(why.contains("no flat face above it"), "{why}");
+        assert!(
+            why.contains("where a wall meets the flat face above it"),
+            "{why}"
+        );
     }
     assert!(scene.edge_chain("cube", 99).is_err());
     assert!(scene.edge_chain("nothing", 0).is_err());
@@ -198,6 +226,18 @@ fn a_click_picks_the_chain_round_the_floor_above() {
         .edge_chain("cube", top[0])
         .unwrap_err();
     assert!(why.contains("does not say which faces are flat"), "{why}");
+    // The cube's bottom read as a pocket's floor at 0, the sides rising from it: its edges
+    // are the walls' feet, concave, no chamfer's; the top still is.
+    let mut pocket = edged();
+    pocket.solids[0].face_kinds[0] = super::scene::FaceKind {
+        kind: super::scene::FaceKindName::Floor,
+        height: Some(0.0),
+        ..kind(0)
+    };
+    let pocket = PickScene::new(pocket);
+    let why = pocket.edge_chain("cube", bottom).unwrap_err();
+    assert!(why.contains("the foot of a wall"), "{why}");
+    assert_eq!(pocket.edge_chain("cube", top[0]), Ok(top.clone()));
 }
 
 /// An edge's outline is its chords; the counts and the file are the scene's.
@@ -308,4 +348,77 @@ fn the_scene_reads_a_solids_edges_or_refuses_them() {
         .remove("faces_sha256");
     let e = Scene::from_value(&v).unwrap_err();
     assert!(e.contains("no face_triangles"), "{e}");
+}
+
+/// A part's edges count their chords against the lines the scene has left (`MAX_LINES`, shared
+/// with drawings): past them only that part's edges are left out, with the note why, which is
+/// what the mode then says; a vertex index past 32 bits is an error, never dropped.
+#[test]
+fn edges_past_the_line_budget_are_left_out_with_a_note() {
+    let part = json!({ "edges": [{ "vertices": [0, 1, 2], "faces": [0] }] });
+    let mut budget = 2;
+    let (edges, note) = super::scene::edges(&part, "/parts/0", 3, 1, &mut budget).unwrap();
+    assert_eq!((edges.len(), note, budget), (1, None, 0));
+    let mut budget = 1;
+    let (edges, note) = super::scene::edges(&part, "/parts/0", 3, 1, &mut budget).unwrap();
+    assert!(edges.is_empty());
+    assert!(
+        note.as_deref()
+            .is_some_and(|n| n.contains("lines the 3D view has left"))
+    );
+    assert_eq!(budget, 1);
+    let wide = json!({ "edges": [{ "vertices": [0, 1u64 << 33], "faces": [0] }] });
+    let e = super::scene::edges(&wide, "/parts/0", usize::MAX, 1, &mut 10).unwrap_err();
+    assert!(
+        e.contains("edges/0/vertices/1: past the 32-bit range"),
+        "{e}"
+    );
+    // The mode names the cause: edges left out, a part placed several times, a mesh.
+    let mut s = edged();
+    s.solids[0].edges.clear();
+    s.solids[0].edges_note = note;
+    let why = PickScene::new(s.clone()).no_edges_why("cube");
+    assert!(why.contains("lines the 3D view has left"), "{why}");
+    s.solids[0].edges_note = None;
+    s.instances.push(super::scene::Instance {
+        part: "cube".into(),
+        id: "a".into(),
+        bounds: Bounds {
+            min: [0.0; 3],
+            max: [10.0; 3],
+        },
+        first: 0,
+        count: 12,
+    });
+    let why = PickScene::new(s.clone()).no_edges_why("cube");
+    assert!(why.contains("placed as several instances"), "{why}");
+    s.instances.clear();
+    s.solids[0].faces_sha256.clear();
+    let why = PickScene::new(s).no_edges_why("cube");
+    assert!(why.contains("it is a mesh (STL or 3MF)"), "{why}");
+}
+
+/// The hover over an edge: its chain in the contour painter's hover stroke, and a label that
+/// says what a click does or why it picks nothing.
+#[test]
+fn the_hover_shows_the_chain_and_what_a_click_does() {
+    assert_eq!(
+        super::edge_hover_stroke(),
+        egui::Stroke::new(super::HOVER_WIDTH, crate::theme::color::WARNING)
+    );
+    let h = Picked::Edge {
+        part: "cube".into(),
+        edge: 2,
+    };
+    let chain: Result<Vec<usize>, String> = Ok(vec![1, 2, 5, 7]);
+    let add = super::edge_label(&h, &[1], &chain);
+    assert!(add.starts_with(&h.describe()), "{add}");
+    assert!(add.ends_with("click to add its chain of 4"), "{add}");
+    let remove = super::edge_label(&h, &[1, 2, 5, 7], &chain);
+    assert!(
+        remove.ends_with("click to remove its chain of 4"),
+        "{remove}"
+    );
+    let none = super::edge_label(&h, &[], &Err("why".into()));
+    assert!(none.ends_with("not a chamfer's edge"), "{none}");
 }

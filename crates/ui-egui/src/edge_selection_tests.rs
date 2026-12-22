@@ -85,16 +85,25 @@ fn job() -> Value {
 }
 
 fn open() -> Harness<'static, Shell> {
+    open_with(job())
+}
+
+/// [`open`] with `job` for the job file; the view loaded unless `load` is false.
+fn host_with(job: &Value) -> MemHost {
     let mut host = MemHost::default();
     host.files.insert(
         crate::abs!("/w/job.json").into(),
-        serde_json::to_vec(&job()).unwrap(),
+        serde_json::to_vec(job).unwrap(),
     );
     host.files.insert(
         format!("{}/w/block.step", crate::harness::DRIVE),
         step_box(),
     );
-    let mut h = harness_sized(shell_with(host), TALL);
+    host
+}
+
+fn open_with(job: Value) -> Harness<'static, Shell> {
+    let mut h = harness_sized(shell_with(host_with(&job)), TALL);
     h.state_mut()
         .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
         .unwrap();
@@ -173,7 +182,7 @@ fn a_click_picks_the_chain_round_the_top() {
     let note = s.shell().geometry_mode().unwrap().refused.clone();
     assert!(
         note.as_deref()
-            .is_some_and(|n| n.contains("no flat face above it")),
+            .is_some_and(|n| n.contains("where a wall meets the flat face above it")),
         "{note:?}"
     );
     click_edge(&mut s, top[1]);
@@ -222,4 +231,41 @@ fn done_and_apply_store_the_edges_with_their_file() {
     assert!(v.is_ok(), "{v:?}");
     s.click(SELECT_GEOMETRY);
     assert_eq!(chosen(s.h), Some(top));
+}
+
+/// Edges of the job past the part's twelve are kept, never dropped (rule 2): the mode starts
+/// with them chosen, the banner names them, and Done writes them back for the engine to refuse.
+#[test]
+fn edges_past_the_parts_are_kept_and_named() {
+    let mut j = job();
+    j["setups"][0]["operations"][0]["geometry"]["select"]["edges"] = json!([bottom()[0], 40]);
+    let mut h = open_with(j);
+    let mut s = Script::new(&mut h);
+    s.click(SELECT_GEOMETRY);
+    let m = s.shell().geometry_mode().unwrap().clone();
+    assert_eq!(m.chosen, vec![bottom()[0], 40]);
+    let note = m.past.unwrap();
+    assert!(note.contains("edge 41 past the part's 12"), "{note}");
+    click_edge(&mut s, top()[0]);
+    s.click(DONE);
+    s.click("Apply operation");
+    let sent = edits(s.h);
+    let edges = &sent.last().unwrap().1["changes"]["geometry"]["select"]["edges"];
+    assert!(edges.as_array().unwrap().contains(&json!(40)), "{sent:?}");
+}
+
+/// While the 3D view has not loaded, a chamfer on the job's only part cannot tell edges from
+/// contours: *Select geometry* says the view is loading, not that the part is no drawing.
+#[test]
+fn select_geometry_waits_for_the_view() {
+    let j = job();
+    let mut h = harness_sized(shell_with(host_with(&j)), TALL);
+    h.state_mut()
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
+        .unwrap();
+    h.state_mut().refresh();
+    assert!(h.state().view().pick_scene().is_none());
+    let op = j["setups"][0]["operations"][0].clone();
+    let why = h.state().choose_why_not("op:bevel", &op).unwrap();
+    assert!(why.contains("still loading"), "{why}");
 }

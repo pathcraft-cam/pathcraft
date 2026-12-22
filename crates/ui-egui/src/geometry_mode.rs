@@ -93,9 +93,9 @@
 //! hovered edge's whole chain in the warning colour. A click on an edge picks its chain round
 //! the flat face above it (`PickScene::edge_chain`: the edges of that floor face joined end to
 //! end, the outline a chamfer bevels), or removes the chain when all of it is chosen; an edge
-//! with no flat face above it picks nothing and the banner says why (a chosen one, from a job
-//! file, is removed alone). An edge is picked where it is in front, within the pick radius on
-//! screen, and not behind the part's faces. *Done* writes the Selection *Edges* by index with
+//! that is no wall's top below a flat face (a vertical edge, a wall's foot) picks nothing and
+//! the banner says why (a chosen one, from a job file, is removed alone). An edge is picked
+//! where it is in front, within the pick radius on screen, and not behind the part's faces. *Done* writes the Selection *Edges* by index with
 //! the part file they count in (`geometry.faces_sha256`). The chamfer's width stays the
 //! editor's required field.
 //!
@@ -196,6 +196,9 @@ pub struct GeometryMode {
     /// Why the last click was refused (a pocket's face it cannot use, an edge with no flat face
     /// above it): the banner says it until the next click that picks.
     pub refused: Option<String>,
+    /// The job's edges past the part's, kept as they are ([`past_note`]): the banner says so
+    /// while the mode is on.
+    pub past: Option<String>,
 }
 
 impl GeometryMode {
@@ -519,17 +522,33 @@ impl Shell {
         crate::view3d::filter::usable_on(kind, solid)
     }
 
+    /// Whether choosing what `usable` offers on the part a form names (`part`) reads the
+    /// tool axis: faces always, edges on a solid (the floor above an edge is read against the
+    /// axis of the operation the view shows, M2j.17), contours never.
+    fn reads_the_axis(&self, usable: PickKinds, part: &str) -> bool {
+        usable.contains(PickKind::Face)
+            || (usable.contains(PickKind::Edge)
+                && self
+                    .resolve_part(part)
+                    .ok()
+                    .is_some_and(|p| self.view.pick_scene().is_some_and(|s| s.has_solid(&p))))
+    }
+
     /// [`Self::mode_part`] for a part resolved.
     fn part_count(&self, part: String, usable: PickKinds) -> Result<(String, usize, By), String> {
         let scene = self.view.pick_scene();
+        // Without a scene yet the part may be a solid: what the mode picks is not known.
+        if usable.contains(PickKind::Edge) && scene.is_none() {
+            return Err(format!(
+                "The 3D view is still loading: once it shows {part}, its edges or contours can \
+                 be chosen"
+            ));
+        }
         if usable.contains(PickKind::Edge) && scene.is_some_and(|s| s.has_solid(&part)) {
             let count = scene.map_or(0, |s| s.edge_count(&part));
-            return match count {
-                0 => Err(format!(
-                    "{part} has no edges to choose: it is a mesh (STL or 3MF), which states \
-                     none; a STEP file of the part has its edges"
-                )),
-                n => Ok((part, n, By::Edges)),
+            return match (count, scene) {
+                (0, Some(s)) => Err(s.no_edges_why(&part)),
+                (n, _) => Ok((part, n, By::Edges)),
             };
         }
         if usable.contains(PickKind::Face) {
@@ -579,8 +598,9 @@ impl Shell {
         }
         let part = self.form_part(key, source);
         let usable = self.usable_at(&crate::editors::op_kind(source), &part);
-        // On a rotary setup faces are read at the operation's index angle (M6.16).
-        if usable.contains(PickKind::Face)
+        // On a rotary setup faces, and the floors above edges, are read at the operation's
+        // index angle (M6.16).
+        if self.reads_the_axis(usable, &part)
             && let Some(why) = self.rotary_pick_why_not(key)
         {
             return Some(why);
@@ -598,7 +618,9 @@ impl Shell {
         let part = form.values.get(PART).map(|s| s.trim().to_owned());
         let kind = crate::editors::op_kind(&source);
         let usable = self.usable_at(&kind, part.as_deref().unwrap_or_default());
-        if usable.contains(PickKind::Face) && self.rotary_pick_why_not(key).is_some() {
+        if self.reads_the_axis(usable, part.as_deref().unwrap_or_default())
+            && self.rotary_pick_why_not(key).is_some()
+        {
             return;
         }
         let Ok((part, count, by)) = self.mode_part(part.as_deref().unwrap_or_default(), usable)
@@ -632,9 +654,9 @@ impl Shell {
             (By::Faces, Some(sha), Some(scene)) => {
                 start_of_faces(form, sha, Picks::FACES, |e| scene.face_named(&part, e))
             }
-            (By::Edges, Some(sha), Some(_)) => {
-                start_of_faces(form, sha, Picks::EDGES, |e| (e < count).then_some(e))
-            }
+            // Edges past the part's are kept, never dropped (rule 2): Done writes them back,
+            // the engine refuses them, and the banner names them.
+            (By::Edges, Some(sha), Some(_)) => start_of_faces(form, sha, Picks::EDGES, Some),
             (By::Contours, _, _) => start_of(form, count),
             _ => return,
         };
@@ -651,6 +673,7 @@ impl Shell {
             }
             _ => return,
         };
+        let past = past_note(&start, count);
         self.geometry_mode = Some(GeometryMode {
             form: key.to_owned(),
             op,
@@ -671,6 +694,7 @@ impl Shell {
             region_note: None,
             picking: Picking::of(&kind),
             refused: None,
+            past,
         });
         self.repaint = true;
     }
@@ -961,7 +985,12 @@ impl Shell {
         let (headline, status, empty) = (m.headline(), m.status(), m.chosen.is_empty());
         let (keys, (one, many)) = (m.keys(), m.nouns());
         let note = m.region_note.clone();
-        let refused = m.refused.clone();
+        let refused: Vec<String> = m
+            .refused
+            .clone()
+            .into_iter()
+            .chain(m.past.clone())
+            .collect();
         let floors = self
             .view
             .pick_scene()
@@ -1129,6 +1158,23 @@ fn start_of_faces(
     c.sort_unstable();
     c.dedup();
     (c, None)
+}
+
+/// The banner's note on the job's edges past the `count` the part has, in `chosen` (M2j.17):
+/// they are kept, and the engine refuses them; `None` without any.
+fn past_note(chosen: &[usize], count: usize) -> Option<String> {
+    let past: Vec<String> = chosen
+        .iter()
+        .filter(|&&e| e >= count)
+        .map(|e| e.saturating_add(1).to_string())
+        .collect();
+    (!past.is_empty()).then(|| {
+        format!(
+            "The job picks edge {} past the part's {count}: kept as it is, and the job is refused \
+             until it is removed (choose All of the part or Contours in the editor)",
+            past.join(", ")
+        )
+    })
 }
 
 /// The form keys of a selection of a solid's faces or edges: its choice, list and file.

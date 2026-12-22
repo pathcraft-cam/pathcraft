@@ -397,6 +397,7 @@ fn the_mode_state_stays_within_the_drawing() {
         region_note: None,
         picking: crate::view3d::groups::Picking::Faces,
         refused: None,
+        past: None,
     };
     m.toggle(7);
     m.toggle(usize::MAX);

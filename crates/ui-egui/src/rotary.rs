@@ -303,7 +303,7 @@ impl crate::Shell {
 }
 
 impl crate::Shell {
-    /// Why faces cannot be picked now for the operation of form `key` (`op:<id>`, `new-op`) on
+    /// Why faces or a solid's edges cannot be picked now for the operation of form `key` (`op:<id>`, `new-op`) on
     /// a setup held on a rotary axis (M6.16): they are read in the operation's frame at its
     /// index angle, so the 3D view must show that operation, loaded and up to date, at the angle
     /// the job has. `None` on the table, or when it does.
@@ -316,8 +316,8 @@ impl crate::Shell {
         let joint = setup_joint(j.setups().get(s)?)?;
         let Some(id) = id else {
             return Some(
-                "Add the operation first: on a rotary setup faces are picked with the part \
-                 turned to the operation's index angle, which the 3D view shows once the \
+                "Add the operation first: on a rotary setup faces and edges are picked with the \
+                 part turned to the operation's index angle, which the 3D view shows once the \
                  operation is in the job"
                     .to_owned(),
             );
@@ -328,7 +328,7 @@ impl crate::Shell {
             if typed != form.loaded.get(&at).map(|v| v.trim()) {
                 return Some(
                     "Apply the index angle first: the 3D view shows the part at the angle the \
-                     job has, and the faces are read there"
+                     job has, and the faces and edges are read there"
                         .to_owned(),
                 );
             }
