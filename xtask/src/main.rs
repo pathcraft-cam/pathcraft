@@ -51,9 +51,9 @@ commands:
   ci [--no-deny] [--quick] [--part checks|test|golden|corpus|test-a|test-b|test-c]
      [--packages <p>[,<p>...]] [--base <sha>] [--as-merged <Mn.k>]
                    run every gate below plus fmt, clippy, test and cargo deny; --quick
-                   leaves out `cargo test` and verify-corpus and runs golden with 8
-                   threads only (D111): CI's pull request check, while the merge queue
-                   runs the full set; --part runs
+                   runs only the job crate's integration tests of `cargo test` and runs
+                   golden with 8 threads only (D111): CI's pull request check, while the
+                   merge queue runs the full set; --part runs
                    one of four parts that together are every gate but cargo deny, for
                    parallel CI jobs (D96): checks (fmt, clippy, consistency, layers,
                    wasm-check, assets, attribution, docs, site --check), test, golden,
@@ -567,13 +567,37 @@ fn site(root: &Path, check_only: bool) -> Result<(), String> {
     }
 }
 
-/// Package ID → the pull requests merged for it on this branch's first-parent history, a
-/// shared change's only for a package that is one in the plan `detail` (`roadmap::Merged::
-/// counted`). A merge-queue merge is read from its pull request's own commits; one whose
+/// The last commit of `main` that HEAD contains (`git merge-base HEAD origin/main`), or `None`
+/// without an `origin/main` (a clone that fetched only the commit under test).
+fn main_base(root: &Path) -> Option<String> {
+    let mut cmd = Command::new("git");
+    cmd.args(["rev-parse", "--verify", "--quiet", "origin/main^{commit}"]);
+    output(root, cmd).ok()?;
+    let mut cmd = Command::new("git");
+    cmd.args(["merge-base", "HEAD", "origin/main"]);
+    let base = output(root, cmd).ok()?.trim().to_owned();
+    is_commit(&base).then_some(base)
+}
+
+/// Package ID → the pull requests merged for it in HEAD's history, a shared change's only for
+/// a package that is one in the plan `detail` (`roadmap::Merged::counted`). The history read is
+/// HEAD's first parents together with those of the last `main` commit HEAD contains
+/// ([`main_base`]): a feature branch that merged `main` with a merge commit holds main's pull
+/// request merges only on a second parent, yet they are in its tree. Nothing past that commit
+/// counts, so a branch behind `main` is judged by what it holds; on `main` itself the two are
+/// the same history. A merge-queue merge is read from its pull request's own commits; one whose
 /// commits a shallow clone lacks is named on stderr, as `docs` names its shallow history.
 fn merged_packages(root: &Path, detail: &str) -> Result<BTreeMap<String, Vec<u32>>, String> {
     let mut cmd = Command::new("git");
-    cmd.args(["log", "--first-parent", "--format=%H%x1f%s%x1f%b%x1e"]);
+    cmd.args([
+        "log",
+        "--first-parent",
+        "--format=%H%x1f%s%x1f%b%x1e",
+        "HEAD",
+    ]);
+    if let Some(base) = main_base(root) {
+        cmd.arg(base);
+    }
     let log = output(root, cmd)?;
     let pr_side = |hash: &str| -> Option<String> {
         if !is_commit(hash) {
@@ -1035,9 +1059,14 @@ fn ci_gates(
     let mut skipped = Vec::new();
     for gate in CI_GATES {
         let in_part = members.is_none_or(|m| m.contains(gate));
-        if (*gate == "test" || *gate == "verify-corpus") && quick {
-            if in_part {
-                skipped.push(format!("{gate} (--quick)"));
+        if *gate == "test" && quick {
+            // The quick check's test gate is the job crate's integration tests alone
+            // ([`QUICK_TEST_ARGS`]); a part of the full test gate has nothing left.
+            if part.is_none_or(|p| p == "test") {
+                run.push(*gate);
+                skipped.push("test beyond pathcraft-job's integration tests (--quick)".to_owned());
+            } else if in_part {
+                skipped.push("test (--quick)".to_owned());
             }
         } else if *gate == "deny" && (no_deny || part.is_some()) {
             if no_deny {
@@ -1060,7 +1089,8 @@ fn ci_gates(
 }
 
 /// The gates of [`ci_gates`] in order; runs them all and reports each failure, so one run shows
-/// everything. `quick` leaves out the full `cargo test` and names it as not run; `part` runs one
+/// everything. `quick` runs only the job crate's integration tests of `cargo test` and names
+/// the rest as not run; `part` runs one
 /// of [`CI_PARTS`].
 /// `cargo xtask ci` with its flags.
 fn ci_args(args: &[String]) -> Result<(), String> {
@@ -1139,7 +1169,11 @@ fn ci(
                 "warnings",
             ]),
             // Only a part of the gate needs the list of test targets.
-            "test" => (if part.is_none_or(|p| p == "test") {
+            "test" => (if quick {
+                Ok(vec![
+                    QUICK_TEST_ARGS.iter().map(|a| (*a).to_owned()).collect(),
+                ])
+            } else if part.is_none_or(|p| p == "test") {
                 test_commands(part, &[], &[])
             } else {
                 workspace_packages(&root).and_then(|ws| match (part, packages) {
@@ -1346,6 +1380,19 @@ const GOLDEN_TESTS: &[&str] = &[
 /// the golden tests, which the `golden` gate of the same run runs with 1 and with 8 threads.
 /// `--no-fail-fast` runs every test binary even when one fails, so that one run reports every
 /// failing binary (a platform's CI otherwise shows only the first).
+/// The quick check's test gate: the job crate's integration tests, which read every corpus job
+/// (format compatibility, D27) and so fail when a pull request's corpus job or job format change
+/// breaks an older file. They build and run in about 15 s from a cold job crate, so the quick
+/// check takes them rather than leaving the failure to a merge-queue batch (D111).
+const QUICK_TEST_ARGS: &[&str] = &[
+    "test",
+    "-p",
+    "pathcraft-job",
+    "--tests",
+    "--locked",
+    "--no-fail-fast",
+];
+
 fn full_test_args() -> Vec<String> {
     let mut args: Vec<String> = [
         "test",
@@ -2236,6 +2283,143 @@ mod tests {
         assert!(!errs.is_empty());
     }
 
+    /// A scratch git repository for the roadmap derivation, without the user's git config.
+    struct Repo(PathBuf);
+
+    impl Repo {
+        fn new(name: &str) -> Repo {
+            let dir = std::env::temp_dir().join(format!("pathcraft-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let repo = Repo(dir);
+            repo.git(&["init", "-q", "-b", "main"]);
+            repo.git(&["commit", "-q", "--allow-empty", "-m", "chore: start"]);
+            repo
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            let mut cmd = Command::new("git");
+            // A global config file that does not exist reads as empty, on every platform.
+            cmd.env("GIT_CONFIG_GLOBAL", self.0.join("no-global.gitconfig"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args);
+            output(&self.0, cmd).unwrap()
+        }
+
+        /// A pull request `#n` for `id`, merged into `main` with a merge commit.
+        fn merge_pr(&self, n: u32, id: &str) {
+            let branch = format!("{id}-x");
+            self.git(&["checkout", "-q", "-b", &branch, "main"]);
+            self.git(&["commit", "-q", "--allow-empty", "-m", &format!("{id}: x")]);
+            self.git(&["checkout", "-q", "main"]);
+            let msg = format!("Merge pull request #{n} from o/{branch}\n\n{id}: x");
+            self.git(&["merge", "-q", "--no-ff", "-m", &msg, &branch]);
+        }
+
+        /// The docs gate's milestone errors for ROADMAP.md claiming M1 `packages done`.
+        fn m1_done_errors(&self) -> Vec<String> {
+            let detail = "# PathCraft roadmap\n\n> **Last reviewed:** 2026-12-22 (test)\n\n\
+                ## M1 — Core (≈ 4 h)\n\nBlocked by: —\n\n| ID | Work package | h | Done |\n\
+                |---|---|---|---|\n| M1.1 | a | 2 | |\n| M1.2 | b | 2 | |\n";
+            let summary = "# PathCraft roadmap\n\n> **Last reviewed:** 2026-12-22 (test)\n\n\
+                | Number | Value |\n|---|---|\n| Owner questions open | **0** |\n\n\
+                | Milestone | Scope | State | Blocked by |\n|---|---|---|---|\n\
+                | M1 | core | packages done | — |\n";
+            let docs = vec![
+                ("ROADMAP.md".to_owned(), summary.to_owned()),
+                ("docs/roadmap.md".to_owned(), detail.to_owned()),
+            ];
+            docs::check(&docs::Inputs {
+                status_docs: &docs,
+                marked_docs: &docs,
+                summary,
+                detail,
+                answered: &BTreeSet::new(),
+                merged: &merged_packages(&self.0, detail).unwrap(),
+                own: None,
+            })
+        }
+    }
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A feature branch that merged `main` with a merge commit holds main's pull request merges
+    /// off its first parents; the roadmap counts them as `main` does, and no more than the
+    /// branch holds.
+    #[test]
+    fn a_branch_that_merged_main_counts_main_s_merges() {
+        let repo = Repo::new("roadmap-merged-main");
+        repo.git(&["checkout", "-q", "-b", "feature", "main"]);
+        repo.git(&["commit", "-q", "--allow-empty", "-m", "M2.1: own work"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.merge_pr(1, "M1.1");
+        repo.merge_pr(2, "M1.2");
+        // On main both are merged and M1 `packages done` passes.
+        assert_eq!(repo.m1_done_errors(), Vec::<String>::new());
+        // The feature branch merges main: its first parents alone miss #1 and #2.
+        repo.git(&["checkout", "-q", "feature"]);
+        repo.git(&[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Merge main into feature",
+            "main",
+        ]);
+        let first_parent = repo.git(&["log", "--first-parent", "--format=%s"]);
+        assert!(!first_parent.contains("#1"), "{first_parent}");
+        // Without an origin/main only HEAD's first parents count: the old false failure.
+        let errs = repo.m1_done_errors();
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("M1 is `packages done` but M1.1, M1.2 not done")),
+            "{errs:?}"
+        );
+        // With origin/main at main, the branch passes as on GitHub's trial merge.
+        let main = repo.git(&["rev-parse", "main"]);
+        repo.git(&["update-ref", "refs/remotes/origin/main", main.trim()]);
+        assert_eq!(repo.m1_done_errors(), Vec::<String>::new());
+        let merged = merged_packages(&repo.0, "").unwrap();
+        assert_eq!(merged.get("M1.1"), Some(&vec![1]));
+        assert_eq!(merged.get("M1.2"), Some(&vec![2]));
+    }
+
+    /// A branch whose ROADMAP.md claims more than it holds still fails, though origin/main holds
+    /// the missing merge: only main's history up to the branch's merge base counts.
+    #[test]
+    fn a_stale_roadmap_on_a_branch_still_fails() {
+        let repo = Repo::new("roadmap-stale");
+        repo.merge_pr(1, "M1.1");
+        repo.git(&["checkout", "-q", "-b", "feature", "main"]);
+        repo.git(&["commit", "-q", "--allow-empty", "-m", "M2.1: own work"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.merge_pr(2, "M1.2");
+        let main = repo.git(&["rev-parse", "main"]);
+        repo.git(&["update-ref", "refs/remotes/origin/main", main.trim()]);
+        repo.git(&["checkout", "-q", "feature"]);
+        let errs = repo.m1_done_errors();
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("M1 is `packages done` but M1.2 not done")),
+            "{errs:?}"
+        );
+        // Merged main, the claim holds.
+        repo.git(&[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Merge main into feature",
+            "main",
+        ]);
+        assert_eq!(repo.m1_done_errors(), Vec::<String>::new());
+    }
+
     /// verify-corpus on a small tree: a part on its own dialect and on another one passes from
     /// its committed reports alone (no CLI, no job), and fails once a report is missing.
     #[test]
@@ -2294,14 +2478,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// D111: the quick check compares the goldens with 8 threads only and leaves out
-    /// verify-corpus; the full gate keeps both thread counts and verify-corpus.
+    /// D111: the quick check compares the goldens with 8 threads only; the full gate keeps both
+    /// thread counts. Both run verify-corpus after golden: it reads only the committed reports
+    /// (D115) and takes seconds, and a part without a report failed a queue batch (#47) that the
+    /// quick check had passed.
     #[test]
-    fn the_quick_check_runs_golden_with_8_threads_and_no_verify_corpus() {
+    fn the_quick_check_runs_golden_with_8_threads_and_verify_corpus() {
         let (quick, skipped) = ci_gates(true, true, None).unwrap();
-        assert!(quick.contains(&"golden") && quick.contains(&"floors --check"));
-        assert!(!quick.contains(&"verify-corpus"));
-        assert!(skipped.iter().any(|s| s == "verify-corpus (--quick)"));
+        let at = |gate: &str| quick.iter().position(|g| *g == gate).unwrap();
+        assert!(at("golden") < at("floors --check") && at("golden") < at("verify-corpus"));
+        assert!(!skipped.iter().any(|s| s.contains("verify")));
         assert!(
             skipped
                 .iter()
@@ -2329,21 +2515,27 @@ mod tests {
         assert_eq!(all, CI_GATES);
         assert!(skipped.is_empty());
         let (quick, skipped) = ci_gates(true, true, None).unwrap();
-        assert!(!quick.contains(&"test") && !quick.contains(&"deny"));
-        assert_eq!(quick.len() + 3, CI_GATES.len());
+        assert!(quick.contains(&"test") && !quick.contains(&"deny"));
+        assert_eq!(quick.len() + 1, CI_GATES.len());
         assert_eq!(
             skipped,
             [
-                "test (--quick)",
+                "test beyond pathcraft-job's integration tests (--quick)",
                 "golden with 1 thread (--quick)",
-                "verify-corpus (--quick)",
                 "deny (--no-deny)"
             ]
         );
-        // The quick check of a part; the test part has nothing left.
+        // The quick check's tests are the job crate's integration tests, which read the corpus
+        // (#100 failed a queue batch on one of them).
+        assert_eq!(
+            QUICK_TEST_ARGS[..4],
+            ["test", "-p", "pathcraft-job", "--tests"]
+        );
+        // The quick check of a part; a part of the split test gate has nothing left.
         let (checks, _) = ci_gates(true, true, Some("checks")).unwrap();
         assert_eq!(checks.first(), Some(&"fmt"));
-        assert!(ci_gates(true, true, Some("test")).is_err());
+        assert_eq!(ci_gates(true, true, Some("test")).unwrap().0, ["test"]);
+        assert!(ci_gates(true, true, Some("test-a")).is_err());
         assert!(ci_gates(true, false, Some("tests")).is_err());
         assert!(ci_gates(true, false, Some("")).is_err());
     }

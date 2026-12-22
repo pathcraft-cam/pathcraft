@@ -870,6 +870,22 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Use a wider or blunter V-bit, or make the region narrower.",
     ),
     e(
+        "inlay_interference",
+        "Inlay plug does not fit its pocket",
+        "Turned over into its pocket, the plug's material stands past the pocket's walls by more \
+         than the verifier's gouge tolerance, so the two cannot be glued together. A V-bit with a \
+         flat tip causes this at the corners: it rounds the pocket's corners and leaves the \
+         plug's sharp.",
+        "Carve the pocket and the plug with a sharp V-bit, or round the design's corners.",
+    ),
+    e(
+        "inlay_fit",
+        "How the inlay plug fits",
+        "An inlay's plug fits its pocket: the message gives the smallest gap between their walls, \
+         and how far the plug's face and its board sit above the pocket's floor and board.",
+        "Nothing to do.",
+    ),
+    e(
         "deeper_than_flutes",
         "Walls deeper than the flutes",
         "The operation cuts deeper than the tool's flutes reach, so the shank runs below the \

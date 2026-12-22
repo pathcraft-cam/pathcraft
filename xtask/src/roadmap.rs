@@ -4,7 +4,8 @@
 //! - The plan is the package tables of `docs/roadmap.md`: under each `## Mn — title (≈ N h)`
 //!   heading, rows `| Mn.k | description | hours | done |`.
 //! - A package is done when its Done cell holds a ✓, or when a pull request for it is merged on
-//!   the current branch's first-parent history: a merge `Merge pull request #N from
+//!   the first-parent history of HEAD and of the last `main` commit HEAD contains (a feature
+//!   branch that merged `main` holds main's merges off its own first parents): a merge `Merge pull request #N from
 //!   <owner>/<ID>-<slug>` (the ID taken from the pull request's title, the merge's body, else
 //!   from the branch), a merge of the merge queue `Merge pull request #N (merge queue batch …)`
 //!   (no body: the ID taken from the pull request's own commits, the oldest `<ID>: …` subject

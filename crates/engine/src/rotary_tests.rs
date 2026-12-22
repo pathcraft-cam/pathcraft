@@ -583,6 +583,84 @@ fn the_scene_of_a_rotary_setup_turns_to_an_index_position() {
     assert_eq!(e.code, code::UNKNOWN_REFERENCE);
 }
 
+/// `view.scene`'s face kinds on a rotary setup (M6.16): absent in the workpiece frame, with an
+/// info; at an operation's index position read against its tool axis, +Z of its frame, so a
+/// side face of the bar that is a wall at A = 0 is a floor at A = 90.
+#[test]
+fn face_kinds_on_a_rotary_setup_are_read_in_the_operation_frame() {
+    let f = square_bar(|job| {
+        let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+        ops.truncate(2);
+    });
+    let (mut c, _) = ctx(&f);
+    let r = Registry::new();
+    let scene = |c: &mut Ctx, op: Option<&str>| {
+        let mut p = json!({ "path": "w/job.json" });
+        if let Some(op) = op {
+            p["op"] = json!(op);
+        }
+        r.invoke(c, "view.scene", p).unwrap()
+    };
+    let infos = |out: &Value| {
+        out["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "face_kinds")
+            .count()
+    };
+    let w = scene(&mut c, None);
+    assert!(w["value"]["parts"][0]["planar_faces"].is_array(), "{w:#}");
+    assert!(w["value"]["parts"][0]["face_kinds"].is_null());
+    assert_eq!(infos(&w), 1);
+    // The face of the bar's side at y = -12: its outward normal is -Y in the workpiece frame.
+    let side = |v: &Value, want: [f64; 3]| {
+        let kinds = v["parts"][0]["face_kinds"].as_array().unwrap();
+        kinds
+            .iter()
+            .position(|k| {
+                let n: Vec<f64> = serde_json::from_value(k["normal"].clone()).unwrap();
+                n.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9)
+            })
+            .unwrap()
+    };
+    let a0 = scene(&mut c, Some("a0"));
+    assert_eq!(infos(&a0), 0, "{a0:#}");
+    let p0 = &a0["value"]["parts"][0];
+    assert_eq!(p0["face_frame"], "operation");
+    assert_eq!(p0["face_axis"], json!([0.0, 0.0, 1.0]));
+    let k = side(&a0["value"], [0.0, -1.0, 0.0]);
+    assert_eq!(p0["face_kinds"][k]["kind"], "wall");
+    // At A = 90 the part stands turned by -90° about +X: -Y goes to +Z, and the same face (the
+    // same index) is a floor 12 mm above the axis.
+    let a90 = scene(&mut c, Some("a90"));
+    let f90 = &a90["value"]["parts"][0]["face_kinds"][k];
+    assert_eq!(f90["kind"], "floor", "{f90:#}");
+    assert!(
+        (f90["height"].as_f64().unwrap() - 12.0).abs() < 1e-9,
+        "{f90:#}"
+    );
+    assert_eq!(side(&a90["value"], [0.0, 0.0, 1.0]), k);
+}
+
+/// `machine.list` gives a rotary axis's range, whether it turns the part and whether it is a
+/// removable unit (M6.16): the setup editor offers the joints a setup can hold its part on.
+#[test]
+fn machine_list_describes_the_rotary_axis() {
+    let (mut c, _) = ctx(&[]);
+    let v = Registry::new()
+        .invoke(&mut c, "machine.list", json!({}))
+        .unwrap();
+    let axes = v["value"][0]["axes"].as_array().unwrap();
+    let a = axes.iter().find(|a| a["name"] == "A").unwrap();
+    assert_eq!(a["kind"], "rotary");
+    assert_eq!(a["continuous"], true);
+    assert_eq!(a["part_side"], true);
+    assert!(a["range_deg"].is_null() && a["removable"].is_null() && a["min"].is_null());
+    let x = axes.iter().find(|a| a["name"] == "X").unwrap();
+    assert!(x["part_side"].is_null() && x["continuous"].is_null());
+}
+
 /// The explanations of what a rotary setup reports speak of it (M6.14): indexed work is
 /// machined, a turn inside the clearance cylinder and a rotary axis past its range are named,
 /// and a mounted unit's body is a fixture.

@@ -1,0 +1,109 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "42-chamfer-picked-slopes",
+    "notes": "The chamfered block of 28 (60 x 40 x 12 mm, its top edges bevelled 2 mm at 45 degrees) as a 3D part, its four bevel faces picked: the chamfer reads the edge, width and side from them and bevels them with a 90 degree chamfer mill in two passes, the tip 0.5 mm below the bevel."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "chamfer12",
+      "tool": {
+        "number": 1,
+        "name": "12 mm 90 degree chamfer mill",
+        "cutter": {
+          "kind": "chamfer",
+          "d": 12,
+          "angle": 90,
+          "tip_d": 2
+        },
+        "flute_length": 6,
+        "shank_d": 12,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 4,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "finished",
+      "source": {
+        "path": "part.stl",
+        "sha256": "62c1c57a1b9137f9723365af7d8913fb67e9a1250d25138125714eecf56a5345",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              60,
+              40,
+              12
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "finished",
+      "operations": [
+        {
+          "id": "chamfer",
+          "tool": "chamfer12",
+          "kind": {
+            "chamfer": {
+              "width": 2,
+              "tip_offset": 0.5
+            }
+          },
+          "geometry": {
+            "part": "finished",
+            "select": {
+              "faces": [
+                12,
+                14,
+                16,
+                18
+              ]
+            },
+            "faces_sha256": "62c1c57a1b9137f9723365af7d8913fb67e9a1250d25138125714eecf56a5345"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 800,
+            "plunge": 300
+          },
+          "heights": {
+            "step_down": 1
+          }
+        }
+      ]
+    }
+  ]
+}
