@@ -224,7 +224,7 @@ fn circles(t: &Thread, ctx: &Context) -> Result<(Vec<Circle>, Vec<Diagnostic>), 
     let op = ctx.op_pointer.as_str();
     // On a 3D part's faces (D139): the one cylinder they lie on, as a circle at its axis (curve
     // index 0: the selection's one target), which must be +Z (rule 7; the engine refuses any
-    // other first). `diameters` applies as to a drawing's circles.
+    // other first). A `diameters` range that excludes it is an error.
     if let Some(f) = &ctx.thread_faces {
         let c = f.cylinder;
         let axis = c.axis.get();
@@ -240,10 +240,19 @@ fn circles(t: &Thread, ctx: &Context) -> Result<(Vec<Circle>, Vec<Diagnostic>), 
             ));
         }
         let d = c.diameter;
+        // The faces name one cylinder: a range that excludes it contradicts the selection, so
+        // it is an error, not an empty plan.
         if let Some([lo, hi]) = t.diameters
             && (d < lo - 1e-9 || d > hi + 1e-9)
         {
-            return Ok((Vec::new(), Vec::new()));
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{op}/kind/thread/diameters"),
+                format!(
+                    "the selected faces' cylinder has diameter {d:.4} mm, outside `diameters` \
+                     [{lo}, {hi}] mm; widen the range or remove it"
+                ),
+            ));
         }
         return Ok((
             vec![Circle {

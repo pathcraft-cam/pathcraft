@@ -851,7 +851,7 @@ fn a_thread_on_faces_is_cut_as_on_its_circle() {
 }
 
 /// The strategy never treats a tilted cylinder as +Z (rule 7), even if handed one; a cylinder
-/// outside `diameters` leaves nothing to cut; a hole too small is named as the faces'.
+/// outside `diameters` is an error naming its diameter and the range; a hole too small is named as the faces'.
 #[test]
 fn a_thread_on_faces_refuses_what_it_cannot_cut() {
     let tilted = faces_ctx(ThreadSide::Internal, 5.1, Vec3::new(0.0, 0.6, 0.8));
@@ -860,7 +860,16 @@ fn a_thread_on_faces_refuses_what_it_cannot_cut() {
     let mut t = m6(ThreadSide::Internal);
     t.diameters = Some([5.5, 5.9]);
     let c = faces_ctx(ThreadSide::Internal, 5.1, Vec3::new(0.0, 0.0, 1.0));
-    assert_eq!(run(&t, &c).unwrap_err().code, "nothing_to_cut");
+    let e = run(&t, &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert_eq!(
+        e.pointer, "/setups/0/operations/0/kind/thread/diameters",
+        "{e}"
+    );
+    assert!(
+        e.message.contains("diameter 5.1000 mm") && e.message.contains("[5.5, 5.9]"),
+        "{e}"
+    );
     let small = faces_ctx(ThreadSide::Internal, 4.5, Vec3::new(0.0, 0.0, 1.0));
     let e = run(&m6(ThreadSide::Internal), &small).unwrap_err();
     assert!(e.message.contains("the selected faces' cylinder"), "{e}");
