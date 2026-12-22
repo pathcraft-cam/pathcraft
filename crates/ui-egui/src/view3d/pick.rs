@@ -863,7 +863,8 @@ impl PickScene {
                  edges of a part placed once, so no edges can be picked on it"
             );
         }
-        if s.is_some_and(|s| !s.faces_sha256.is_empty()) {
+        // A STEP part's B-rep faces (a mesh's planar faces are `face_sets`).
+        if s.is_some_and(|s| !s.face_ends.is_empty()) {
             return format!("The 3D view gives no edges of {part}");
         }
         format!(

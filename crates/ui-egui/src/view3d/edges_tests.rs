@@ -393,7 +393,9 @@ fn edges_past_the_line_budget_are_left_out_with_a_note() {
     let why = PickScene::new(s.clone()).no_edges_why("cube");
     assert!(why.contains("placed as several instances"), "{why}");
     s.instances.clear();
-    s.solids[0].faces_sha256.clear();
+    let why = PickScene::new(s.clone()).no_edges_why("cube");
+    assert!(why.contains("gives no edges of cube"), "{why}");
+    s.solids[0].faces.clear();
     let why = PickScene::new(s).no_edges_why("cube");
     assert!(why.contains("it is a mesh (STL or 3MF)"), "{why}");
 }
