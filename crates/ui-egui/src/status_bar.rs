@@ -361,7 +361,7 @@ impl Shell {
                 let op = l.operation.clone().unwrap_or_default();
                 let at = l.rotary.as_ref().and_then(|r| {
                     let (_, deg) = r.operations.iter().find(|(o, _)| *o == op)?;
-                    Some(format!(" ({} {}°)", r.joint, mm(*deg)))
+                    Some(format!(" ({} {}°)", r.joint, crate::rotary::deg(*deg)))
                 });
                 format!(" at {op}{}", at.unwrap_or_default())
             }

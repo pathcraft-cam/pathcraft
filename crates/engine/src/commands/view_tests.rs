@@ -157,3 +157,27 @@ fn only_an_operation_along_its_frames_z_has_face_kinds() {
         policy: "lead".into()
     }));
 }
+
+/// The `face_kinds` info of a rotary setup (M6.16): without `op` it says why; for an
+/// operation at an index angle there is none (the kinds are read); for an operation whose tool
+/// axis turns while it cuts it names the operation. The job validator refuses such operations
+/// before `view.scene` reads the scene, so this is the one place the info for them is tested.
+#[test]
+fn the_face_kinds_info_names_why_they_are_left_out() {
+    use super::face_kinds_left_out as why;
+    let op = |axis: serde_json::Value| -> pathcraft_job::Operation {
+        serde_json::from_value(json!({
+            "id": "o", "tool": "t", "tool_axis": axis, "kind": { "facing": {} },
+            "feeds": { "rpm": 18000, "cut": 1000, "plunge": 300 }
+        }))
+        .unwrap()
+    };
+    assert!(why(None).unwrap().contains("without `op`"));
+    assert_eq!(
+        why(Some(&op(json!({ "indexed": { "joints": { "A": 90 } } })))),
+        None
+    );
+    let wrapped = why(Some(&op(json!({ "wrapped": { "joint": "A" } })))).unwrap();
+    assert!(wrapped.contains("operation `o`"), "{wrapped}");
+    assert!(why(Some(&op(json!({ "simultaneous": { "policy": "lead" } })))).is_some());
+}

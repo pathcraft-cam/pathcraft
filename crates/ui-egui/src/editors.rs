@@ -1028,6 +1028,7 @@ impl Shell {
                     .unwrap_or(crate::rotary::RotaryJoint {
                         name: name.to_owned(),
                         range_deg: None,
+                        continuous: false,
                     })
             });
         OpContext {

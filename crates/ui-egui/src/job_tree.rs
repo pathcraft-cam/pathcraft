@@ -871,13 +871,27 @@ fn op_value(job: &Value, op: &Value, id: &str, kind: &str, u: Units) -> String {
     if !id.eq_ignore_ascii_case(kind) && !id.eq_ignore_ascii_case(&words) {
         parts.push(words);
     }
-    // The index angle of an operation on a rotary setup (M6.16): "A 90°".
+    // The index angle of an operation on a rotary setup (M6.16): "A 90°", and "A 0°" for the
+    // fixed +Z there, as its editor shows it.
     if let Some(joints) = op["tool_axis"]["indexed"]["joints"].as_object() {
         for (joint, deg) in joints {
             if let Some(d) = deg.as_f64() {
-                parts.push(format!("{joint} {}°", crate::status_bar::mm(d)));
+                parts.push(format!("{joint} {}°", crate::rotary::deg(d)));
             }
         }
+    } else if let Some(joint) = job["setups"]
+        .as_array()
+        .and_then(|s| {
+            s.iter().find(|s| {
+                s["operations"]
+                    .as_array()
+                    .is_some_and(|o| o.iter().any(|o| o["id"] == id))
+            })
+        })
+        .and_then(crate::rotary::setup_joint)
+        && crate::rotary::index_editable(op, joint)
+    {
+        parts.push(format!("{joint} 0°"));
     }
     // The slope range a raster or waterline is limited to (M2g.8): "steeper than 45°".
     if let Some(range) = labels::slope_range(op) {

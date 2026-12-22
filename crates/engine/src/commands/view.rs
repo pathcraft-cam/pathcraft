@@ -439,6 +439,25 @@ pub struct SceneView {
     pub rotary: Option<RotaryView>,
 }
 
+/// Why a rotary setup's faces' kinds are left out of `view.scene` (the `face_kinds` info) for
+/// operation `op` (the one `op` names, `None` without it); `None` when they are read, in its
+/// frame along its tool axis.
+pub(crate) fn face_kinds_left_out(op: Option<&pathcraft_job::Operation>) -> Option<String> {
+    match op {
+        None => Some(
+            "the faces' kinds are left out on a rotary setup without `op`: its operations \
+             machine along axes of their own, not along one axis of the view"
+                .to_owned(),
+        ),
+        Some(o) if machines_along_frame_z(&o.tool_axis) => None,
+        Some(o) => Some(format!(
+            "the faces' kinds are left out: operation `{}` has no one tool axis along +Z of its \
+             frame (its tool axis turns while it cuts, or points another way)",
+            o.id
+        )),
+    }
+}
+
 /// Whether an operation with tool axis `axis` machines along +Z of its operation frame, where
 /// `view.scene` reads the faces' kinds: at an index angle, or with the fixed axis +Z. A tool
 /// axis that turns while it cuts (wrapped, simultaneous) or points another way does not (rule
@@ -952,23 +971,10 @@ impl Command for Scene {
                     let op = turn
                         .as_ref()
                         .and_then(|(id, _)| s.operations.iter().find(|o| &o.id == id));
-                    let along_z = op.map(|o| machines_along_frame_z(&o.tool_axis));
-                    match (op, along_z) {
-                        (Some(_), Some(true)) => Some(Frame::Operation),
-                        (op, _) => {
+                    match face_kinds_left_out(op) {
+                        None => Some(Frame::Operation),
+                        Some(why) => {
                             if !faces.is_empty() {
-                                let why = match op {
-                                    None => "the faces' kinds are left out on a rotary setup \
-                                             without `op`: its operations machine along axes \
-                                             of their own, not along one axis of the view"
-                                        .to_owned(),
-                                    Some(o) => format!(
-                                        "the faces' kinds are left out: operation `{}` has no \
-                                         one tool axis along +Z of its frame (its tool axis \
-                                         turns while it cuts, or points another way)",
-                                        o.id
-                                    ),
-                                };
                                 diagnostics.push(Diagnostic::new(
                                     Severity::Info,
                                     "face_kinds",

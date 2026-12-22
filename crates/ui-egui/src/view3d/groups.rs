@@ -47,8 +47,9 @@ impl Picking {
         let shown = face.saturating_add(1);
         let Some(k) = scene.face_kind(part, face) else {
             return Err(format!(
-                "Face {shown} cannot be read against the tool axis here: {} picks its faces in \
-                 a setup on the table, along +Z",
+                "Face {shown} cannot be read against the tool axis here: {} picks its faces \
+                 where the 3D view reads them along the tool axis, in a setup on the table or, \
+                 on a rotary setup, with the operation's part turned to its index angle",
                 self.article()
             ));
         };

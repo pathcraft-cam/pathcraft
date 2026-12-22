@@ -17,6 +17,11 @@
 //! - **3D view.** The shell asks `view.scene` for the selected operation's frame on a rotary
 //!   setup (`op`), so the part, the stock and the toolpath stand as they do at its index angle,
 //!   and draws the rotary axis and the clearance cylinder (`crate::view3d`).
+//! - **Picking faces.** On a rotary setup faces are read in the operation's frame at its index
+//!   angle, so *Select geometry* picks them only while the 3D view shows that operation, up to
+//!   date, at the angle the job has (`Shell::rotary_pick_why_not`): an angle typed and
+//!   not applied, a new operation (not in the job yet) or a view still loading is refused with
+//!   the reason.
 //!
 //! Every edit goes through the editors' one `job.edit` or `op.update` (architecture §9.1).
 
@@ -29,8 +34,11 @@ use serde_json::json;
 pub struct RotaryJoint {
     /// Its letter (A, B, C).
     pub name: String,
-    /// Its range in degrees, `None` when it turns without limit.
+    /// Its range in degrees; `None` when it turns without limit or the machine does not say.
     pub range_deg: Option<[f64; 2]>,
+    /// It turns without limit (the job validator still caps an index angle, and marks one
+    /// past its cap beside the field).
+    pub continuous: bool,
 }
 
 /// The rotary axes of the job's machine that a setup can hold its part on.
@@ -58,6 +66,7 @@ impl RotaryAxes {
                 out.joints.push(RotaryJoint {
                     name: name.to_owned(),
                     range_deg: pair(&a["range_deg"]),
+                    continuous: a["continuous"].as_bool().unwrap_or(false),
                 });
             }
         }
@@ -87,6 +96,7 @@ impl RotaryAxes {
                         .as_f64()
                         .zip(r["max"].as_f64())
                         .map(|(lo, hi)| [lo, hi]),
+                    continuous: r == "continuous",
                 });
             }
         }
@@ -238,13 +248,18 @@ pub fn keep_axis(old: &Value, new: &mut Value, joint: &str) {
 
 /// The operation editor's index-angle field for `joint` (M6.16).
 pub(crate) fn index_field(joint: &RotaryJoint) -> crate::form::Field {
-    let range = match joint.range_deg {
-        Some([lo, hi]) => format!("from {lo}° to {hi}°"),
-        None => "any angle (it turns without limit)".to_owned(),
+    let range = match (joint.range_deg, joint.continuous) {
+        (Some([lo, hi]), _) => format!("from {}° to {}°", deg(lo), deg(hi)),
+        (None, true) => {
+            "any angle the job format takes (it turns without limit; the field marks an \
+             angle past the format's cap)"
+                .to_owned()
+        }
+        (None, false) => "the angles the machine gives it".to_owned(),
     };
     crate::form::Field::req(
         "Index angle (deg)",
-        &format!("/tool_axis/indexed/joints/{}", joint.name),
+        &format!("/tool_axis/indexed/joints/{}", escape(&joint.name)),
     )
     .hint(&format!(
         "The angle of {} the part is turned to for this operation",
@@ -256,6 +271,16 @@ pub(crate) fn index_field(joint: &RotaryJoint) -> crate::form::Field {
          part turns on the clearance cylinder between operations. {} takes {range}.",
         joint.name, joint.name
     ))
+}
+
+/// `name` as one JSON Pointer token (RFC 6901: `~` as `~0`, `/` as `~1`).
+fn escape(name: &str) -> String {
+    name.replace('~', "~0").replace('/', "~1")
+}
+
+/// An angle in degrees as the UI writes it ("90", "-22.5"), without the degree sign.
+pub fn deg(x: f64) -> String {
+    crate::status_bar::mm(x)
 }
 
 impl crate::Shell {
@@ -274,5 +299,49 @@ impl crate::Shell {
         }
         setup_joint(setup)?;
         Some(id.clone())
+    }
+}
+
+impl crate::Shell {
+    /// Why faces cannot be picked now for the operation of form `key` (`op:<id>`, `new-op`) on
+    /// a setup held on a rotary axis (M6.16): they are read in the operation's frame at its
+    /// index angle, so the 3D view must show that operation, loaded and up to date, at the angle
+    /// the job has. `None` on the table, or when it does.
+    pub(crate) fn rotary_pick_why_not(&self, key: &str) -> Option<String> {
+        let j = self.ws.job.as_ref()?;
+        let (s, id) = match key.strip_prefix("op:") {
+            Some(id) => (j.find_op(id)?.0, Some(id)),
+            None => (self.setup_index()?, None),
+        };
+        let joint = setup_joint(j.setups().get(s)?)?;
+        let Some(id) = id else {
+            return Some(
+                "Add the operation first: on a rotary setup faces are picked with the part \
+                 turned to the operation's index angle, which the 3D view shows once the \
+                 operation is in the job"
+                    .to_owned(),
+            );
+        };
+        if let Some(form) = self.ws.forms.get(key) {
+            let at = format!("/tool_axis/indexed/joints/{}", escape(joint));
+            let typed = form.values.get(&at).map(|v| v.trim());
+            if typed != form.loaded.get(&at).map(|v| v.trim()) {
+                return Some(
+                    "Apply the index angle first: the 3D view shows the part at the angle the \
+                     job has, and the faces are read there"
+                        .to_owned(),
+                );
+            }
+        }
+        let shown = match self.view.state() {
+            crate::view3d::ViewState::Ready(l) => l.operation.as_deref() == Some(id),
+            _ => false,
+        };
+        if !shown || self.view_stale || self.busy() || self.view_op.as_deref() != Some(id) {
+            return Some(format!(
+                "The 3D view does not show {id} at its index angle yet: wait until it has loaded"
+            ));
+        }
+        None
     }
 }

@@ -501,6 +501,10 @@ impl Shell {
         let faces = self
             .usable_at(&crate::editors::op_kind(source), &part)
             .contains(PickKind::Face);
+        // On a rotary setup faces are read at the operation's index angle (M6.16).
+        if faces && let Some(why) = self.rotary_pick_why_not(key) {
+            return Some(why);
+        }
         self.mode_part(&part, faces).err()
     }
 
@@ -515,6 +519,9 @@ impl Shell {
         let kind = crate::editors::op_kind(&source);
         let usable = self.usable_at(&kind, part.as_deref().unwrap_or_default());
         let by_face = usable.contains(PickKind::Face);
+        if by_face && self.rotary_pick_why_not(key).is_some() {
+            return;
+        }
         let Ok((part, count)) = self.mode_part(part.as_deref().unwrap_or_default(), by_face) else {
             return;
         };

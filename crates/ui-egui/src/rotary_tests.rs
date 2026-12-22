@@ -163,7 +163,8 @@ fn the_machines_rotary_axes_come_from_the_library_or_the_inline_machine() {
         r.joints,
         vec![RotaryJoint {
             name: "A".into(),
-            range_deg: Some([-120.0, 120.0])
+            range_deg: Some([-120.0, 120.0]),
+            continuous: false,
         }]
     );
     assert!(r.removable);
@@ -229,7 +230,7 @@ fn the_clearance_follows_the_workholding_in_one_edit() {
 }
 
 /// A radius the user typed is never replaced: the clearance stays the cylinder, and the
-/// validator marks the pairing.
+/// validator marks the pairing on Apply, nothing sent.
 #[test]
 fn a_typed_radius_keeps_the_cylinder() {
     let mut h = bar(|job| {
@@ -247,6 +248,105 @@ fn a_typed_radius_keeps_the_cylinder() {
         h.get_by_label("Clearance").value().as_deref(),
         Some("Cylinder (about the rotary axis)")
     );
+    let before = edits(&h).len();
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
+    assert_eq!(edits(&h).len(), before);
+    h.get_by_label_contains("a cylindrical clearance surface goes with rotary workholding");
+}
+
+/// A plane height the user typed is never replaced either: choosing the rotary workholding
+/// keeps the plane, and the validator marks the pairing.
+#[test]
+fn a_typed_plane_height_keeps_the_plane() {
+    let mut h = bar(|job| {
+        let s = &mut job["setups"][0];
+        s["workholding"] = json!("table");
+        s["clearance"] = json!({ "plane": { "safe_z": 30 } });
+        let ops = s["operations"].as_array_mut().unwrap();
+        ops.retain(|o| o["id"] == "plain");
+    });
+    click(&mut h, "Properties of bar");
+    click(&mut h, "Advanced setup fields");
+    choose(&mut h, "Workholding", "On a rotary axis");
+    choose(&mut h, "Rotary joint", "A");
+    h.run();
+    assert_eq!(
+        h.get_by_label("Clearance").value().as_deref(),
+        Some("Plane (safe height)")
+    );
+    assert_eq!(h.get_by_label("Safe Z (mm)").value().as_deref(), Some("30"));
+    let before = edits(&h).len();
+    click(&mut h, crate::editors::APPLY_PROPERTIES);
+    assert_eq!(edits(&h).len(), before);
+    h.get_by_label_contains("rotary workholding needs a cylindrical clearance surface");
+}
+
+/// An index angle outside a limited joint's range is marked beside the field as the validator
+/// words it, and nothing is sent: never clamped. The tooltip gives the range.
+#[test]
+fn an_angle_out_of_range_is_marked_not_clamped() {
+    let mut h = bar(|job| {
+        let mut m: Value = serde_json::from_str(ROTARY_MACHINE).unwrap();
+        let a = m["axes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|a| a["name"] == "A")
+            .unwrap();
+        a["range"] = json!({ "min": -90, "max": 90 });
+        job["machine"] = json!({ "inline": m });
+        let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+        ops.retain(|o| o["id"] != "plain");
+    });
+    click(&mut h, "Operation a90");
+    let joint = h.state().rotary_axes().joint("A").cloned().unwrap();
+    assert_eq!(joint.range_deg, Some([-90.0, 90.0]));
+    let tip = crate::rotary::index_field(&joint)
+        .tooltip
+        .unwrap_or_default();
+    assert!(tip.contains("from -90° to 90°"), "{tip}");
+    let before = edits(&h).len();
+    type_into(&mut h, "Index angle (deg)", "120");
+    click(&mut h, "Apply operation");
+    assert_eq!(edits(&h).len(), before);
+    h.get_by_label_contains("120° is outside the range of `A`, -90° to 90°");
+    assert_eq!(
+        crate::rotary::index_deg(&setup(&h)["operations"][1], "A"),
+        Some(90.0)
+    );
+}
+
+/// Faces on a rotary setup are picked only where the 3D view shows the operation at the
+/// angle the job has (M6.16): not with an index angle typed and not applied, not for a new
+/// operation (not in the job yet), and not while the view is elsewhere.
+#[test]
+fn faces_are_picked_only_at_the_shown_index() {
+    let mut h = bar(|_| {});
+    click(&mut h, "Operation a90");
+    h.run();
+    assert_eq!(h.state().rotary_pick_why_not("op:a90"), None);
+    // Another operation's form while the view shows a90.
+    assert!(
+        h.state()
+            .rotary_pick_why_not("op:a0")
+            .unwrap()
+            .contains("does not show a0")
+    );
+    type_into(&mut h, "Index angle (deg)", "180");
+    assert!(
+        h.state()
+            .rotary_pick_why_not("op:a90")
+            .unwrap()
+            .starts_with("Apply the index angle first")
+    );
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add facing");
+    assert!(
+        h.state()
+            .rotary_pick_why_not("new-op")
+            .unwrap()
+            .starts_with("Add the operation first")
+    );
 }
 
 /// A removable rotary unit (D44) adds the mounting switch, on where the file leaves it out.
@@ -256,6 +356,7 @@ fn a_removable_unit_has_a_mounting_switch() {
         joints: vec![RotaryJoint {
             name: "A".into(),
             range_deg: None,
+            continuous: true,
         }],
         removable: true,
     };
@@ -397,7 +498,8 @@ fn the_job_tree_names_the_joint_and_the_index() {
     let mut h = bar(|_| {});
     let value = |h: &Harness<'_, Shell>, label: &str| h.get_by_label(label).value().unwrap();
     assert!(value(&h, "Operation a90").contains("A 90°"));
-    assert!(!value(&h, "Operation plain").contains('°'));
+    // The fixed +Z stands at 0° there, as its editor shows it.
+    assert!(value(&h, "Operation plain").contains("A 0°"));
     click(&mut h, "Unfold Properties of bar");
     assert!(value(&h, "Workholding of bar").ends_with("On rotary axis A"));
 }
