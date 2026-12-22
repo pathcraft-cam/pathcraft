@@ -1,0 +1,17 @@
+{
+  "dialects": {
+    "fluidnc": {
+      "skip": "a rotary setup: this dialect's post writes no rotary words (only LinuxCNC's does, M6.13), so the job stops at its post"
+    },
+    "grbl-1.1": {
+      "skip": "a rotary setup: this dialect's post writes no rotary words (only LinuxCNC's does, M6.13), so the job stops at its post"
+    }
+  },
+  "floors": {},
+  "job": "job.json",
+  "operations": [
+    "pocket",
+    "drill"
+  ],
+  "schema": "pathcraft.corpus-expect/1"
+}

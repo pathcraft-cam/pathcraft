@@ -1,0 +1,17 @@
+{
+  "dialects": {
+    "fluidnc": {
+      "floors": {}
+    },
+    "grbl-1.1": {
+      "floors": {}
+    }
+  },
+  "floors": {},
+  "job": "job.json",
+  "operations": [
+    "pocket",
+    "profile"
+  ],
+  "schema": "pathcraft.corpus-expect/1"
+}

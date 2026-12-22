@@ -202,7 +202,7 @@ fn quarter() -> f64 {
 }
 
 /// A counter-clockwise rectangle from (x, y), w × h, with corner radius r (0: sharp).
-fn rounded_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<(f64, f64, f64)> {
+pub(crate) fn rounded_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<(f64, f64, f64)> {
     if r == 0.0 {
         return vec![
             (x, y, 0.0),
@@ -1845,7 +1845,44 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
         .chain(ENTRIES_FACES)
+        .chain(ENTRIES_ROTARY)
 }
+
+/// The rotary corpus (M6.18, architecture §12.1): parts turned on the A axis of the library's
+/// 4-axis LinuxCNC mill and cut at index positions, judged on the oracle's tri-dexel stock
+/// against their `verify_part`, and a table job on that machine with its unit mounted. The
+/// meshes are generated in `crate::corpus_rotary`.
+const ENTRIES_ROTARY: &[Entry] = &[
+    Entry {
+        name: "49-hex-bar",
+        part: Source::Stl(crate::corpus_rotary::hex_bar),
+    },
+    Entry {
+        name: "50-square-bar-faces",
+        part: Source::Sheet(&[
+            Source::Dxf(crate::corpus_rotary::featured_bar_dxf),
+            Source::Stl(crate::corpus_rotary::featured_bar),
+        ]),
+    },
+    Entry {
+        name: "51-stepped-bar",
+        part: Source::Stl(crate::corpus_rotary::stepped_bar),
+    },
+    Entry {
+        // The plate of 16-linuxcnc-plate.
+        name: "52-mounted-plate",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[
+                    rounded_rect(0.0, 0.0, 80.0, 50.0, 6.0),
+                    rounded_rect(20.0, 15.0, 40.0, 20.0, 4.0),
+                ],
+                &[],
+            )
+        }),
+    },
+];
 
 /// Operations on picked faces of a 3D part (M2j): the part is the finished shape, which the
 /// oracle judges against.
@@ -4299,4 +4336,44 @@ fn c36_engrave_text_faults_are_gouges() {
         "the stroke 0.05 mm too deep",
         &first_stroke(&program(&good)).replace("G1 Z-0.2 ", "G1 Z-0.25 "),
     );
+}
+
+#[test]
+fn zz_probe_rotary() {
+    let only = std::env::var("PROBE").unwrap_or_default();
+    for e in ENTRIES_ROTARY.iter().filter(|e| e.name.contains(&only)) {
+        let t = std::time::Instant::now();
+        let mut ctx = ctx_on(None);
+        match Registry::new().invoke(&mut ctx, "job.run", json!({ "path": job_path(e) })) {
+            Ok(v) => {
+                let r = &v["value"]["report"];
+                eprintln!(
+                    "== {} {:?}s pass={} metrics={}\nfindings={}\ndiag={}",
+                    e.name,
+                    t.elapsed().as_secs_f64(),
+                    r["pass"],
+                    serde_json::to_string(&r["metrics"]).unwrap(),
+                    serde_json::to_string(&r["findings"])
+                        .unwrap()
+                        .chars()
+                        .take(3000)
+                        .collect::<String>(),
+                    serde_json::to_string(&v["diagnostics"])
+                        .unwrap()
+                        .chars()
+                        .take(2000)
+                        .collect::<String>()
+                );
+            }
+            Err(err) => eprintln!(
+                "== {} ERR {err}\n{}",
+                e.name,
+                serde_json::to_string(&err.diagnostics)
+                    .unwrap()
+                    .chars()
+                    .take(2000)
+                    .collect::<String>()
+            ),
+        }
+    }
 }
