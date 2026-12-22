@@ -1264,3 +1264,45 @@ fn a_rim_chamfer_leaves_only_the_pockets_corners() {
         assert!(in_corner(at[0], at[1]), "{f:?}");
     }
 }
+
+/// M2j.11: a chamfer on the star plate's outline band (its ten planar strips and the five
+/// corner cones, which read as slopes now that a cone at one angle is one) plans, posts and
+/// passes the oracle with no gouge: 4 mm wide with a 90° chamfer mill, from the stock top at
+/// the star's top.
+#[cfg(feature = "step")]
+#[test]
+fn a_chamfer_on_the_star_plates_band_with_its_cones_passes_the_oracle() {
+    use pathcraft_import::step::StarPlate;
+    let star = StarPlate {
+        tips: 5,
+        tip_r: 65.0,
+        inner_r: 36.0,
+        fillet: 5.0,
+        height: 18.0,
+        chamfer: 4.0,
+        pocket_r: 30.0,
+        pocket_depth: 15.0,
+        pocket_chamfer: 1.0,
+    };
+    let step = pathcraft_import::step::star_plate_file(&star).into_bytes();
+    // Faces: the bottom, then per inner corner its two walls, its cylinder, the two chamfer
+    // strips over the walls and the cone round the corner; then the top and the pocket's.
+    let band: Vec<usize> = (0..5)
+        .flat_map(|k| [4 + 6 * k, 5 + 6 * k, 6 + 6 * k])
+        .collect();
+    let mut job = crate::zlevel_tests::mesh_job(
+        &step,
+        [-66.0, -66.0, 0.0],
+        [66.0, 66.0, 18.0],
+        json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 }),
+        json!([{
+            "id": "chamfer", "tool": "finisher",
+            "kind": { "chamfer": { "width": 4, "side": "outside" } },
+            "geometry": { "select": { "faces": band }, "faces_sha256": sha256::hex(&step) },
+            "feeds": { "rpm": 18000, "cut": 800, "plunge": 300 }
+        }]),
+    );
+    job["parts"][0]["source"]["format"] = json!("step");
+    let checked = crate::zlevel_tests::check(step, job);
+    crate::zlevel_tests::assert_passes(checked.judged.report());
+}
