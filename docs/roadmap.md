@@ -1547,6 +1547,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - M6.18: part 50's holes on four faces, after #140 (on the tri-dexel stock a rapid retract
   out of a hole the size of the tool, and a re-entry tangent to a wall, are blocked as contact;
   the part's pockets are cut in one level until then).
+- M6.18: part 51's bosses narrower than the bar, after #140 (the retract from a clean-up pass
+  beside such a boss is blocked as contact on the tri-dexel stock; the part has ribs across
+  the whole bar until then).
 
 **Code structure** (tech-debt review of `main` at #286, 2026-11-18)
 
