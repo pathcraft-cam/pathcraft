@@ -24473,7 +24473,7 @@
   },
   {
     "docs": {
-      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). A part with instances in the setup (`nesting`) is drawn at every placement, its instances' triangles or curves one after another, and `instances` says which run is which instance's, with its box. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`).",
+      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). A part with instances in the setup (`nesting`) is drawn at every placement, its instances' triangles or curves one after another, and `instances` says which run is which instance's, with its box. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). A setup that turns the part on a rotary axis also gets `rotary`: the axis through the WCS origin, the clearance cylinder's radii and each operation's index angle with the motion into its frame; `op` gives the whole scene in that operation's frame (`frame: operation`), the 3D part, the stock's box and the toolpath's tips and tool axes turned as they stand at its angle, a drawing as it is (D65). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`), or `op` on a job without a setup; `unknown_reference` when `op` names no operation of the setup.",
       "examples": [
         {
           "expect": {
@@ -24683,6 +24683,24 @@
             "session": true
           },
           "title": "A setup without operations: its stock in the workpiece frame, the origin at the stock's top front left corner"
+        },
+        {
+          "before": [
+            {
+              "command": "job.new",
+              "params": {
+                "machine": "generic-grbl-300x300"
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "op": "op-1",
+            "session": true
+          },
+          "title": "An operation's frame asked of a job without a setup"
         },
         {
           "expect": {
@@ -24955,6 +24973,11 @@
               "const": "job",
               "description": "The job frame: the job has no setup yet.",
               "type": "string"
+            },
+            {
+              "const": "operation",
+              "description": "The frame of operation `operation` (`op`): the workpiece frame turned to its index\nposition, the tool axis +Z; the workpiece frame for an operation with a fixed axis.",
+              "type": "string"
             }
           ]
         },
@@ -24976,6 +24999,40 @@
           "required": [
             "lines_u32",
             "files"
+          ],
+          "type": "object"
+        },
+        "IndexView": {
+          "description": "An operation's index position on a rotary setup.",
+          "properties": {
+            "deg": {
+              "description": "The joint's angle, degrees: the operation's `indexed` angle, 0 for a fixed axis.",
+              "format": "double",
+              "type": "number"
+            },
+            "op": {
+              "type": "string"
+            },
+            "to_operation": {
+              "description": "The motion from the workpiece frame into the operation's frame (`kin::part_motion`):\nthree rows `[r0, r1, r2, t]`, a point `p` going to `R·p + t`. The part stands there as it\nstands under the tool at that angle.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "deg",
+            "to_operation"
           ],
           "type": "object"
         },
@@ -25391,17 +25448,90 @@
           ],
           "type": "object"
         },
+        "RotaryView": {
+          "description": "A rotary setup's axis, clearance cylinder and index positions (architecture §12.1).",
+          "properties": {
+            "axis_dir": {
+              "description": "The joint's direction (unit; positive turns by the right-hand rule), in the scene's\nframe. The turn to an index position leaves the axis where it is.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "axis_point": {
+              "description": "A point of the joint's axis, in the scene's frame: the WCS origin (D63).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "clearance_r": {
+              "description": "The radius links stay outside of (`clearance_r`, D64), mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "joint": {
+              "description": "The rotary joint that turns the part (its G-code letter).",
+              "type": "string"
+            },
+            "operations": {
+              "description": "Each operation of the setup, in the job's order, at its index position.",
+              "items": {
+                "$ref": "#/$defs/IndexView"
+              },
+              "type": "array"
+            },
+            "safe_r": {
+              "description": "The clearance cylinder's radius about the axis (`safe_r`, D64), mm.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "joint",
+            "axis_point",
+            "axis_dir",
+            "safe_r",
+            "clearance_r",
+            "operations"
+          ],
+          "type": "object"
+        },
         "SceneView": {
           "properties": {
             "frame": {
               "$ref": "#/$defs/Frame",
               "description": "Coordinates are in mm, in this frame."
             },
+            "operation": {
+              "description": "With frame `operation`: the operation whose frame it is.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "parts": {
               "items": {
                 "$ref": "#/$defs/PartView"
               },
               "type": "array"
+            },
+            "rotary": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RotaryView"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A setup that turns the part on a rotary axis: the axis, the clearance cylinder and the\nindex position of each operation."
             },
             "setup": {
               "description": "The setup shown; empty when the job has no setup (its parts alone, in the job frame).",
@@ -25589,6 +25719,14 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "op": {
+          "default": null,
+          "description": "An operation id of the setup: the scene in that operation's frame (its index position\non a rotary setup, where the tool axis is +Z). Default: the workpiece frame.",
+          "type": [
+            "string",
             "null"
           ]
         },

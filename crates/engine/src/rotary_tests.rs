@@ -471,6 +471,132 @@ fn a_thread_on_a_rotary_setup_is_unsupported_axis_mode() {
     );
 }
 
+/// The scene's points: tip and axis per point, from `points_f32`.
+fn scene_points(toolpath: &Value) -> Vec<[f32; 6]> {
+    let bytes = crate::base64::decode(toolpath["points_f32"].as_str().unwrap()).unwrap();
+    let (chunks, _) = bytes.as_chunks::<24>();
+    chunks
+        .iter()
+        .map(|c| {
+            let f =
+                |i: usize| f32::from_le_bytes([c[4 * i], c[4 * i + 1], c[4 * i + 2], c[4 * i + 3]]);
+            [f(0), f(1), f(2), f(3), f(4), f(5)]
+        })
+        .collect()
+}
+
+/// `view.scene` of a rotary setup: the axis (A turns about -X through the WCS origin), its
+/// clearance cylinder and each operation's index position with the motion into its frame; with
+/// `op` the scene in that frame, where the operation's tool axis is +Z and its poses, part and
+/// stock stand as they do under the tool.
+#[test]
+fn the_scene_of_a_rotary_setup_turns_to_an_index_position() {
+    let f = square_bar(|job| {
+        // Two index positions: A = 0 and A = 90.
+        let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+        ops.truncate(2);
+    });
+    let (mut c, _) = ctx(&f);
+    let r = Registry::new();
+    let scene = |c: &mut Ctx, op: Option<&str>| {
+        let mut p = json!({ "path": "w/job.json" });
+        if let Some(op) = op {
+            p["op"] = json!(op);
+        }
+        r.invoke(c, "view.scene", p).unwrap()["value"].clone()
+    };
+    let v = scene(&mut c, None);
+    assert_eq!(v["frame"], "workpiece");
+    let rot = &v["rotary"];
+    assert_eq!(rot["joint"], "A");
+    assert_eq!(rot["axis_point"], json!([0.0, 0.0, 0.0]));
+    assert_eq!(rot["axis_dir"], json!([-1.0, 0.0, 0.0]));
+    // safe_r (D64): the farthest of the block's corners (sqrt(15² + 15²) from the axis) and the
+    // top corners of the motor head's body (60 mm beside and 20 mm above the axis), plus 5 mm.
+    let safe_r = rot["safe_r"].as_f64().unwrap();
+    assert!((safe_r - (4000.0_f64.sqrt() + 5.0)).abs() < 1e-9, "{rot:#}");
+    assert_eq!(rot["clearance_r"].as_f64(), Some(safe_r));
+    let ops = rot["operations"].as_array().unwrap();
+    assert_eq!(ops.len(), 2);
+    assert_eq!(
+        (ops[0]["op"].clone(), ops[0]["deg"].clone()),
+        (json!("a0"), json!(0.0))
+    );
+    assert_eq!(
+        (ops[1]["op"].clone(), ops[1]["deg"].clone()),
+        (json!("a90"), json!(90.0))
+    );
+    // At A = 90 the part turns by -90° about +X: (x, y, z) goes to (x, z, -y), so the tool
+    // axis there, workpiece -Y, is +Z.
+    let m: Vec<Vec<f64>> = serde_json::from_value(ops[1]["to_operation"].clone()).unwrap();
+    let want = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, -1.0, 0.0, 0.0],
+    ];
+    for (row, w) in m.iter().zip(want) {
+        for (a, b) in row.iter().zip(w) {
+            assert!((a - b).abs() < 1e-12, "{m:?}");
+        }
+    }
+
+    // With the program generated: in the workpiece frame the second operation's poses point
+    // along -Y; in its own frame along +Z, and the first operation's along -Y there.
+    r.invoke(&mut c, "toolpath.generate", json!({ "path": "w/job.json" }))
+        .unwrap();
+    let axes_of = |v: &Value, block: usize| {
+        let b = &v["toolpath"]["blocks"][block];
+        let (first, count) = (
+            b["first"].as_u64().unwrap() as usize,
+            b["count"].as_u64().unwrap() as usize,
+        );
+        let pts = scene_points(&v["toolpath"]);
+        pts[first + 1..=first + count]
+            .iter()
+            .map(|q| [q[3], q[4], q[5]])
+            .collect::<Vec<_>>()
+    };
+    let close = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6);
+    let w = scene(&mut c, None);
+    assert!(axes_of(&w, 1).iter().all(|a| close(*a, [0.0, -1.0, 0.0])));
+    let at = scene(&mut c, Some("a90"));
+    assert_eq!(at["frame"], "operation");
+    assert_eq!(at["operation"], "a90");
+    assert!(axes_of(&at, 1).iter().all(|a| close(*a, [0.0, 0.0, 1.0])));
+    assert!(axes_of(&at, 0).iter().all(|a| close(*a, [0.0, 1.0, 0.0])));
+    // The stock's box turned with it: the bar's square section stays a square.
+    let lo: Vec<f64> = serde_json::from_value(at["stock"]["min"].clone()).unwrap();
+    assert!(
+        lo.iter()
+            .zip([0.0, -15.0, -15.0])
+            .all(|(a, b)| (a - b).abs() < 1e-9),
+        "{lo:?}"
+    );
+    // An operation the setup lacks is an error at `op`.
+    let e = r
+        .invoke(
+            &mut c,
+            "view.scene",
+            json!({ "path": "w/job.json", "op": "nope" }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, code::UNKNOWN_REFERENCE);
+}
+
+/// The explanations of what a rotary setup reports speak of it (M6.14): indexed work is
+/// machined, a turn inside the clearance cylinder and a rotary axis past its range are named,
+/// and a mounted unit's body is a fixture.
+#[test]
+fn the_explanations_speak_of_rotary_setups() {
+    let meaning = |c: &str| crate::explain::explain(c).unwrap().meaning;
+    assert!(meaning(code::UNSUPPORTED_AXIS_MODE).contains("fixed index angles"));
+    assert!(meaning("rapid_clearance").contains("clearance cylinder"));
+    assert!(meaning("envelope").contains("rotary axis past its range"));
+    assert!(meaning("fixture_contact").contains("rotary unit"));
+    assert!(meaning(code::ENGAGEMENT_NOT_MEASURED).contains("rotary axis"));
+    assert!(meaning("playback_by_feed").contains("feed move that turns a rotary axis"));
+}
+
 /// A chamfer on picked edges (M2j.15) on a rotary setup is `unsupported`: the oracle's part is
 /// then the bevelled one, whose triangles are not the part file's, and the rotary coverage per
 /// face (M6.8) reads the faces of the file's triangles. Before the merge of M2j.15 and M6.14
