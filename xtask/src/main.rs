@@ -685,10 +685,11 @@ const CI_PARTS: &[(&str, &[&str])] = &[
 /// The `test` gate in three parts by test binary (`ci --part test-a|test-b|test-c`), which CI
 /// runs as parallel jobs because `cargo test` runs the binaries one after another. A part runs
 /// the same binaries with the same arguments as the whole gate, so the results are the same.
-/// `test-a` and `test-b` name the long integration tests, grouped to about equal run times;
-/// `test-c` runs every other integration test, every unit test of a library, binary or example
-/// that has tests, and every doctest, and builds the examples as the whole gate does. A test
-/// binary nobody names here is therefore run by `test-c`.
+/// `test-a` and `test-b` name the long integration tests, grouped to about equal run times, and
+/// run the shares of [`TEST_LIB_SHARES`]; `test-c` runs every other integration test, every
+/// other unit test of a library, binary or example that has tests, and every doctest, and builds
+/// the examples as the whole gate does. A test binary or test nobody names here is therefore run
+/// by `test-c`.
 const TEST_PARTS: &[(&str, &[&str])] = &[
     (
         "test-a",
@@ -708,6 +709,73 @@ const TEST_PARTS: &[(&str, &[&str])] = &[
 ];
 /// The part of [`TEST_PARTS`] that runs whatever the others do not name.
 const TEST_REST: &str = "test-c";
+
+/// The unit tests of a library that run outside [`TEST_REST`], by name: `(part, package,
+/// filters)`. The part runs the library's unit tests with the filters, the same arguments as the
+/// whole gate otherwise; [`TEST_REST`] runs them with a `--skip` for each filter. libtest matches
+/// both by substring, so a test runs in exactly one part as long as no test name outside the
+/// library contains a filter and no name contains filters of two parts; each filter is a
+/// top-level module of the library, `<module>::`, whose name no other module of the workspace
+/// ends with (a test checks it). A test in no filtered module runs in [`TEST_REST`].
+/// The engine's unit tests are one test binary of about 45 minutes on the CI runner, more than
+/// the rest of [`TEST_REST`]; the shares are grouped by the time each module took there.
+const TEST_LIB_SHARES: &[(&str, &str, &[&str])] = &[
+    (
+        "test-a",
+        "pathcraft-engine",
+        &[
+            "adaptive_level_tests::",
+            "feed_tests::",
+            "hemisphere_offset_tests::",
+            "indexed_tests::",
+            "minimum_tests::",
+            "text_tests::",
+            "vcarve_tests::",
+        ],
+    ),
+    (
+        "test-b",
+        "pathcraft-engine",
+        &[
+            "adaptive_tests::",
+            "chamfer_tests::",
+            "corpus_3d_tests::",
+            "corpus_tests::",
+            "dropcutter_oracle_tests::",
+            "machine_library_tests::",
+            "pose_tests::",
+            "sim_region_tests::",
+            "waterline_tests::",
+            "zlevel_morph_tests::",
+            "zlevel_tests::",
+        ],
+    ),
+];
+
+/// The `cargo test` arguments that run `filters` of the unit tests of `package`'s library: the
+/// whole gate's arguments with `-p package --lib` for `--workspace`, and the filters after the
+/// gate's own test arguments.
+fn lib_share_args(package: &str, filters: &[&str]) -> Vec<String> {
+    let mut args = full_test_args();
+    if let Some(ws) = args.iter().position(|a| a == "--workspace") {
+        args.splice(ws..=ws, ["-p".to_owned(), package.to_owned()]);
+    }
+    let at = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    args.insert(at, "--lib".to_owned());
+    args.extend(filters.iter().map(|f| (*f).to_owned()));
+    args
+}
+
+/// The `--skip` arguments that leave out of [`TEST_REST`] what the shares of `packages`' unit
+/// tests run elsewhere (every share without `packages`).
+fn lib_share_skips(packages: Option<&BTreeSet<String>>) -> Vec<String> {
+    TEST_LIB_SHARES
+        .iter()
+        .filter(|(_, pkg, _)| packages.is_none_or(|sel| sel.contains(*pkg)))
+        .flat_map(|(_, _, filters)| filters.iter())
+        .flat_map(|f| ["--skip".to_owned(), (*f).to_owned()])
+        .collect()
+}
 
 /// The `cargo test` argument lists of the `test` gate: all of it (`part` is `None` or `test`), or
 /// one of [`TEST_PARTS`]. `tests` are the names of the workspace's integration test targets and
@@ -745,7 +813,14 @@ fn test_commands(
         }
     }
     if part != TEST_REST {
-        return Ok(vec![command(&named(own))]);
+        let mut commands = vec![command(&named(own))];
+        commands.extend(
+            TEST_LIB_SHARES
+                .iter()
+                .filter(|(p, _, filters)| *p == part && !filters.is_empty())
+                .map(|(_, pkg, filters)| lib_share_args(pkg, filters)),
+        );
+        return Ok(commands);
     }
     let elsewhere: Vec<&str> = TEST_PARTS
         .iter()
@@ -776,11 +851,10 @@ fn test_commands(
     .iter()
     .map(|s| (*s).to_owned())
     .collect();
-    Ok(vec![
-        command(&targets),
-        command(&["--doc".to_owned()]),
-        build_examples,
-    ])
+    // The unit tests that the other parts run are skipped here; doctests are none of them.
+    let mut units = command(&targets);
+    units.extend(lib_share_skips(None));
+    Ok(vec![units, command(&["--doc".to_owned()]), build_examples])
 }
 
 /// The workspace's packages, from `cargo metadata --no-deps`.
@@ -871,10 +945,23 @@ fn restricted_test_commands(
                 owners.extend(mine.into_iter().cloned());
             }
         }
-        if tests.is_empty() {
-            return Ok(Vec::new());
+        let mut commands = Vec::new();
+        if !tests.is_empty() {
+            commands.push(with("test", &owners, named(&tests), true));
         }
-        return Ok(vec![with("test", &owners, named(&tests), true)]);
+        // Without filters a share would run every unit test of the library.
+        let shares = TEST_LIB_SHARES
+            .iter()
+            .filter(|(p, _, filters)| *p == part && !filters.is_empty());
+        for (_, pkg, filters) in shares {
+            if selected.iter().any(|p| p.name == *pkg && p.has_lib) {
+                let one = BTreeSet::from([(*pkg).to_owned()]);
+                let mut c = with("test", &one, vec!["--lib".to_owned()], true);
+                c.extend(filters.iter().map(|f| (*f).to_owned()));
+                commands.push(c);
+            }
+        }
+        return Ok(commands);
     }
     if selected.is_empty() {
         return Ok(Vec::new());
@@ -909,7 +996,9 @@ fn restricted_test_commands(
     targets.extend(named(&rest));
     let mut commands = Vec::new();
     if !targets.is_empty() {
-        commands.push(with("test", sel, targets, true));
+        let mut units = with("test", sel, targets, true);
+        units.extend(lib_share_skips(Some(sel)));
+        commands.push(units);
     }
     // Doctests run only without another target selection, and only for libraries.
     let libs: BTreeSet<String> = selected
@@ -1027,7 +1116,10 @@ fn affected_cmd(root: &Path, args: &[String]) -> Result<(), String> {
     let sel = affected::select(&ws, &readers, &files);
     println!(
         "{}",
-        affected::to_json(&sel, &affected::jobs(&sel, &ws, TEST_PARTS))
+        affected::to_json(
+            &sel,
+            &affected::jobs(&sel, &ws, TEST_PARTS, TEST_LIB_SHARES)
+        )
     );
     Ok(())
 }
@@ -2651,19 +2743,36 @@ mod tests {
                     ]
                 );
             } else {
-                assert_eq!(cmds.len(), 1);
+                // The named tests, then the shares of libraries' unit tests.
+                let shares: Vec<_> = TEST_LIB_SHARES
+                    .iter()
+                    .filter(|(p, _, _)| p == part)
+                    .collect();
+                assert_eq!(cmds.len(), 1 + shares.len(), "{part}");
+                for (c, (_, pkg, filters)) in cmds[1..].iter().zip(shares) {
+                    assert_eq!(*c, lib_share_args(pkg, filters), "{part}");
+                }
                 let (t, f) = targets(&cmds[0]);
                 assert_eq!(t, *members, "{part}");
                 assert!(f.is_empty(), "{part}: {f:?}");
             }
             commands.push((*part, cmds));
         }
+        let skips = lib_share_skips(None);
         for (part, cmds) in &commands {
-            for c in cmds.iter().filter(|c| c[0] == "test") {
-                // The same run as the whole gate, but for the targets.
+            for c in cmds
+                .iter()
+                .filter(|c| c[0] == "test" && c.contains(&"--workspace".to_owned()))
+            {
+                // The same run as the whole gate, but for the targets, and in the rest part
+                // without the unit tests the shares run.
                 let own = c.iter().position(|a| a == "--").unwrap();
                 assert_eq!(c[..6], full[..6], "{part}");
-                assert_eq!(c[own..], full[6..], "{part}");
+                let end = own + full.len() - 6;
+                assert_eq!(c[own..end], full[6..], "{part}");
+                let with_libs = c.contains(&"--lib".to_owned());
+                let tail: &[String] = if with_libs { &skips } else { &[] };
+                assert_eq!(c[end..], *tail, "{part}");
                 let (t, f) = targets(c);
                 seen.extend(t);
                 if *part == TEST_REST {
@@ -2696,6 +2805,134 @@ mod tests {
             rest_tests,
             ["a_new_slow_oracle_test", "laser", "user_guide"]
         );
+    }
+
+    /// Whether libtest runs the test `name` of the library `package` for the `cargo test`
+    /// command `c`: the command selects the library (with `--workspace` or `-p`, and `--lib`),
+    /// then the name must contain one of the filters, if there are any, and none of the skips.
+    fn runs_unit_test(c: &[String], package: &str, name: &str) -> bool {
+        let Some(own) = c.iter().position(|a| a == "--") else {
+            return false;
+        };
+        let cargo = &c[..own];
+        let has = |a: &str| cargo.iter().any(|x| x == a);
+        let picked =
+            has("--workspace") || cargo.windows(2).any(|w| w[0] == "-p" && w[1] == package);
+        if c[0] != "test" || !picked || !has("--lib") {
+            return false;
+        }
+        let mut filters = Vec::new();
+        let mut skips = Vec::new();
+        let mut it = c[own + 1..].iter();
+        while let Some(a) = it.next() {
+            if a == "--skip" {
+                skips.push(it.next().unwrap().as_str());
+            } else {
+                assert!(!a.starts_with('-'), "an unknown test argument {a}");
+                filters.push(a.as_str());
+            }
+        }
+        (filters.is_empty() || filters.iter().any(|f| name.contains(f)))
+            && !skips.iter().any(|s| name.contains(s))
+    }
+
+    /// Every unit test of a library with shares runs in exactly one part: a test of a filtered
+    /// module in its share's part, any other test, of a new module too, in the rest part, and
+    /// the golden tests in none (the golden gate runs them).
+    #[test]
+    fn every_unit_test_of_a_shared_library_runs_in_exactly_one_part() {
+        let tests = names(&named_tests());
+        let commands: Vec<(&str, Vec<Vec<String>>)> = TEST_PARTS
+            .iter()
+            .map(|(part, _)| (*part, test_commands(Some(part), &tests, &[]).unwrap()))
+            .collect();
+        let parts_running = |package: &str, name: &str| -> Vec<&str> {
+            commands
+                .iter()
+                .filter(|(_, cmds)| cmds.iter().any(|c| runs_unit_test(c, package, name)))
+                .map(|(p, _)| *p)
+                .collect()
+        };
+        for (part, package, filters) in TEST_LIB_SHARES {
+            assert!(
+                !filters.is_empty(),
+                "{part}: {package} has a share without filters"
+            );
+            for f in *filters {
+                let name = format!("{f}a_test_of_it");
+                assert_eq!(parts_running(package, &name), [*part], "{name}");
+            }
+            for name in [
+                "a_new_module_tests::its_first_test",
+                "tests::a_test_at_the_root",
+            ] {
+                assert_eq!(parts_running(package, name), [TEST_REST], "{name}");
+            }
+            for golden in GOLDEN_TESTS {
+                assert!(parts_running(package, golden).is_empty(), "{golden}");
+            }
+        }
+    }
+
+    /// The filters of [`TEST_LIB_SHARES`] are distinct top-level modules of their library, and no
+    /// other module of the workspace has a name that ends with one, so that no test name outside
+    /// the module contains it (libtest matches by substring).
+    #[test]
+    fn the_share_filters_are_modules_no_other_module_name_ends_with() {
+        let root = workspace_root().unwrap();
+        let ws = workspace_packages(&root).unwrap();
+        // Every `mod <name>` of the workspace's Rust sources, with its file.
+        let mut mods: Vec<(String, std::path::PathBuf)> = Vec::new();
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if path.is_dir() {
+                    if name != "target" && !name.starts_with('.') {
+                        stack.push(path);
+                    }
+                } else if name.ends_with(".rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let words: Vec<&str> = text
+                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .filter(|w| !w.is_empty())
+                        .collect();
+                    for w in words.windows(2).filter(|w| w[0] == "mod") {
+                        mods.push((w[1].to_owned(), path.clone()));
+                    }
+                }
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for (part, package, filters) in TEST_LIB_SHARES {
+            let lib = ws
+                .iter()
+                .find(|p| p.name == *package && p.has_lib)
+                .unwrap_or_else(|| panic!("{part}: {package} is no library of the workspace"));
+            let lib_rs = root.join(&lib.dir).join("src/lib.rs");
+            for f in *filters {
+                assert!(seen.insert(*f), "{f} is in two shares");
+                let m = f
+                    .strip_suffix("::")
+                    .unwrap_or_else(|| panic!("{f} ends in ::"));
+                assert!(
+                    !m.is_empty() && m.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                    "{f} is one module"
+                );
+                let ending: Vec<_> = mods.iter().filter(|(n, _)| n.ends_with(m)).collect();
+                assert_eq!(
+                    ending.len(),
+                    1,
+                    "{f}: the modules whose names end with it: {ending:?}"
+                );
+                assert_eq!(ending[0].0, m, "{f}");
+                assert_eq!(
+                    ending[0].1, lib_rs,
+                    "{f} is a top-level module of {package}"
+                );
+            }
+        }
     }
 
     fn pkg(name: &str, deps: &[&str], lib: bool, bins: bool, tests: &[&str]) -> affected::Package {
@@ -2809,6 +3046,51 @@ mod tests {
         assert!(restricted_test_commands("test-d", &ws, &sel).is_err());
     }
 
+    /// D111.7 with shares: a part limited to a selection with the shared library runs its share
+    /// with `-p` and the filters, and the rest part skips them; without the library neither.
+    #[test]
+    fn a_selected_test_part_runs_its_share_of_a_selected_library() {
+        let mut ws = small_ws();
+        let shared: BTreeSet<&str> = TEST_LIB_SHARES.iter().map(|(_, p, _)| *p).collect();
+        for p in &shared {
+            ws.push(pkg(p, &["pathcraft-nest"], true, false, &[]));
+        }
+        let with_libs = picked(&shared.iter().copied().collect::<Vec<_>>());
+        for (part, package, filters) in TEST_LIB_SHARES {
+            let cmds = restricted_test_commands(part, &ws, &with_libs).unwrap();
+            assert!(
+                cmds.iter().any(|c| {
+                    c.windows(2).any(|w| w[0] == "-p" && w[1] == *package)
+                        && c.contains(&"--lib".to_owned())
+                        && c.ends_with(&names(filters))
+                }),
+                "{part}: {cmds:?}"
+            );
+            for f in *filters {
+                let name = format!("{f}a_test_of_it");
+                let rest = restricted_test_commands(TEST_REST, &ws, &with_libs).unwrap();
+                assert!(!rest.iter().any(|c| runs_unit_test(c, package, &name)));
+                assert!(cmds.iter().any(|c| runs_unit_test(c, package, &name)));
+            }
+        }
+        // A selection without the shared libraries: no share runs, the rest skips nothing.
+        let other = picked(&["geom"]);
+        for (part, _, _) in TEST_LIB_SHARES {
+            assert!(
+                restricted_test_commands(part, &ws, &other)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let rest = restricted_test_commands(TEST_REST, &ws, &other).unwrap();
+        assert!(rest.iter().all(|c| {
+            !TEST_LIB_SHARES
+                .iter()
+                .flat_map(|(_, _, f)| f.iter())
+                .any(|f| c.contains(&(*f).to_owned()))
+        }));
+    }
+
     /// Every package-restricted command cargo is given over the real tree accepts its packages
     /// and features: the first restricted batch (48580101659, #510) selected pathcraft,
     /// pathcraft-strategy and pathcraft-ui-egui for the examples build, and cargo refused
@@ -2904,7 +3186,7 @@ mod tests {
         assert!(s.all.is_none() && s.packages.contains("pathcraft-engine"));
         let s = select("apps/pathcraft/src/main.rs");
         assert!(s.packages.contains("pathcraft-cli"));
-        let j = affected::jobs(&s, &ws, TEST_PARTS);
+        let j = affected::jobs(&s, &ws, TEST_PARTS, TEST_LIB_SHARES);
         assert!(j["test-c"]);
         assert!(select("docs/workflow.md").docs_only);
         // Data no test reads selects every package's tests, Markdown excepted.
