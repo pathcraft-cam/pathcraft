@@ -1404,6 +1404,8 @@ impl View3d {
             self.aspect = aspect;
         }
         self.rect = Some(rect);
+        // Playback of a rotary setup turns the scene with the part (M6.17).
+        self.camera.turn = self.playback().and_then(|p| p.scene_turn());
         self.step_cube_move(ui.ctx());
         // A handle held (M2e.7) takes the drag: the camera stays.
         let held = self.moving_input(ui, &response, rect);
@@ -1429,7 +1431,7 @@ impl View3d {
         }
         #[cfg(feature = "wgpu")]
         {
-            let (_, _, d) = self.camera.basis();
+            let (_, _, d, _) = self.camera.view_basis();
             let lod = l.buffers.pick_lod(
                 2.0 * self.camera.half_height
                     / f64::from(rect.height() * ui.ctx().pixels_per_point()).max(1.0),

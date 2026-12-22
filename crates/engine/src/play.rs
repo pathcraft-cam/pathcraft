@@ -35,6 +35,11 @@
 //!   before it can have made the region (any tool's moves are replayed into its tiles; the
 //!   reach is the widest of every tool's cutter, shank and holder, plus 1 mm, and an arc
 //!   counts where it runs, not where its chords do). Both depend only on the timeline.
+//! * A rotary setup (M6.17): the player's stock is the oracle's tri-dexel one
+//!   (`StockPlayer::tri_dexel`), the stock it is judged on; a keyframe costs that stock's bytes
+//!   as the oracle counts them (`TriDexel::memory_bytes`), and what changed is the box the
+//!   changed rays pass through (`StockPlayer::take_changed_tri_dexel`), gathered over the
+//!   moves of a call ([`Play::tri_dexel_changed`]).
 //! * A cancel (the command's token, which the oracle's player checks between the lines it
 //!   runs) returns `cancelled`. The player may then have stopped between two steps, so it goes
 //!   back to a fresh one at step 0; the keyframes, each taken at its step, stay. The next call
@@ -45,6 +50,7 @@ use crate::CommandError;
 use crate::code;
 use crate::sim::Simulation;
 use crate::sim::snapshot_at;
+use pathcraft_geom::Vec3;
 use pathcraft_oracle::ProgramFile;
 use pathcraft_oracle::RegionStock;
 use pathcraft_oracle::SnapshotAt;
@@ -52,6 +58,7 @@ use pathcraft_oracle::StockPlayer;
 use pathcraft_oracle::VerifyInput;
 use pathcraft_oracle::heightmap::CellRect;
 use pathcraft_oracle::heightmap::Heightmap;
+use pathcraft_oracle::tridexel::TriDexel;
 use std::sync::Arc;
 
 /// The memory the keyframes of one playback may take, bytes (128 MiB): 11 keyframes of the
@@ -126,6 +133,9 @@ pub struct Play {
     span: Option<(usize, usize)>,
     /// Why the region could not be followed at the last baseline (its budget, a tile cap).
     region_failed: Option<String>,
+    /// A rotary setup's tri-dexel stock (M6.17): a box every ray changed since the last read
+    /// passes through (`StockPlayer::take_changed_tri_dexel`), gathered while it advances.
+    tri_changed: Option<(Vec3, Vec3)>,
 }
 
 /// What [`Play::region`] says of the thread region after a call.
@@ -185,12 +195,12 @@ impl Play {
             _ => SnapshotAt { file: 0, line: 0 },
         });
         let player = StockPlayer::shared(Arc::clone(&files), Arc::clone(&input));
-        let cells = player.stock().map_or(0, |s| s.grid.cells());
+        let each = model_bytes(&player);
         let mills = mill_steps(sim, t);
         let reach = sim.input.tools.values().map(tool_reach).fold(0.0, f64::max);
         let g = step_geometry(t, &mills, reach, region_tile_mm(), cancel)?;
         Ok(Play {
-            cap: keyframe_cap(cells),
+            cap: keyframe_cap_bytes(each),
             files,
             input,
             points,
@@ -210,6 +220,7 @@ impl Play {
             intervals: 0,
             span: None,
             region_failed: None,
+            tri_changed: None,
         })
     }
 
@@ -337,9 +348,23 @@ impl Play {
         self.at
     }
 
-    /// The stock after [`Play::at`] steps; `None` where the oracle has no stock model.
+    /// The stock after [`Play::at`] steps; `None` where the oracle has no stock model, and on
+    /// a rotary setup ([`Play::tri_dexel`]).
     pub fn stock(&self) -> Option<&Heightmap> {
         self.player.stock()
+    }
+
+    /// A rotary setup's tri-dexel stock after [`Play::at`] steps (M6.17); `None` on a table
+    /// setup.
+    pub fn tri_dexel(&self) -> Option<&TriDexel> {
+        self.player.tri_dexel()
+    }
+
+    /// A box, in the workpiece frame, every tri-dexel ray that changed in the last
+    /// [`Play::serve`] passes through; `None` when none did or after a whole grid
+    /// ([`Change::Full`]). Rays through it may be unchanged.
+    pub fn tri_dexel_changed(&self) -> Option<(Vec3, Vec3)> {
+        self.tri_changed
     }
 
     /// The most keyframes for this grid ([`keyframe_cap`]).
@@ -356,11 +381,9 @@ impl Play {
     /// the thread region's tiles the players carry (the last region's entries, as the oracle
     /// counts them).
     pub fn keyframe_bytes(&self) -> usize {
-        let cells = self.stock().map_or(0, |s| s.grid.cells());
-        let grid = cells.saturating_mul(KEYFRAME_BYTES_PER_CELL);
         self.keyframes
             .iter()
-            .map(|kf| grid.saturating_add(self.region_cost(kf.0)))
+            .map(|kf| model_bytes(&kf.1).saturating_add(self.region_cost(kf.0)))
             .fold(0usize, usize::saturating_add)
     }
 
@@ -396,6 +419,7 @@ impl Play {
                 if self.at == f {
                     // Changes left from before `from` are not this call's.
                     self.player.take_changed();
+                    self.player.take_changed_tri_dexel();
                 } else {
                     self.seek_checked(f, cancel)?;
                 }
@@ -407,12 +431,14 @@ impl Play {
                         self.region_failed = Some(why);
                     }
                 }
+                self.tri_changed = None;
                 let changed = self.advance(reached, cancel)?;
                 self.span = Some((f, reached));
                 Ok((reached, Change::Cells(changed)))
             }
             _ => {
                 self.seek_checked(to, cancel)?;
+                self.tri_changed = None;
                 self.span = None;
                 self.region_failed = None;
                 Ok((to, Change::Full))
@@ -455,6 +481,7 @@ impl Play {
         }
         self.advance(k, cancel)?;
         self.player.take_changed();
+        self.tri_changed = None;
         Ok(())
     }
 
@@ -471,9 +498,15 @@ impl Play {
                 let p = *self.points.get(target).ok_or_else(|| {
                     CommandError::new(code::INVALID_PARAMS, format!("no step {target}"))
                 })?;
-                self.player
-                    .advance_to_cancellable(p, cancel)
-                    .map_err(oracle_error)?;
+                let ran = self.player.advance_to_cancellable(p, cancel);
+                // What changed before a cancel is still this call's (the player stays there).
+                if let Some((lo, hi)) = self.player.take_changed_tri_dexel() {
+                    self.tri_changed = Some(match self.tri_changed {
+                        Some((a, b)) => (a.min(lo), b.max(hi)),
+                        None => (lo, hi),
+                    });
+                }
+                ran.map_err(oracle_error)?;
             }
             self.at = target;
             if target == next {
@@ -486,7 +519,7 @@ impl Play {
     /// Keeps the player as the keyframe at step `k` unless there is one, then thins the
     /// keyframes to the cap.
     fn keep(&mut self, k: usize) {
-        if self.cap == 0 || self.stock().is_none() {
+        if self.cap == 0 || (self.stock().is_none() && self.tri_dexel().is_none()) {
             return;
         }
         let i = self.keyframes.partition_point(|kf| kf.0 < k);
@@ -783,8 +816,25 @@ fn mill_steps(sim: &Simulation, t: &crate::sim::Timeline) -> Vec<Option<f64>> {
 /// The most keyframes for a grid of `cells` oracle cells: as many as fit
 /// [`KEYFRAME_BUDGET`], at most [`MAX_KEYFRAMES`] (none for a grid above the budget).
 pub fn keyframe_cap(cells: usize) -> usize {
-    let each = cells.saturating_mul(KEYFRAME_BYTES_PER_CELL).max(1);
-    (KEYFRAME_BUDGET / each).min(MAX_KEYFRAMES)
+    keyframe_cap_bytes(cells.saturating_mul(KEYFRAME_BYTES_PER_CELL))
+}
+
+/// The most keyframes of `each` bytes within the budget.
+pub fn keyframe_cap_bytes(each: usize) -> usize {
+    (KEYFRAME_BUDGET / each.max(1)).min(MAX_KEYFRAMES)
+}
+
+/// The bytes of the stock model `player` holds: a rotary setup's tri-dexel stock
+/// (`TriDexel::memory_bytes`, its rays' intervals as the oracle counts them), else
+/// [`KEYFRAME_BYTES_PER_CELL`] per cell of the heightmap.
+fn model_bytes(player: &StockPlayer) -> usize {
+    match player.tri_dexel() {
+        Some(t) => t.memory_bytes(),
+        None => player
+            .stock()
+            .map_or(0, |s| s.grid.cells())
+            .saturating_mul(KEYFRAME_BYTES_PER_CELL),
+    }
 }
 
 #[cfg(test)]

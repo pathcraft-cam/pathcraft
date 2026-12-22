@@ -137,11 +137,7 @@ pub fn hillshade(
     region: Option<&pathcraft_oracle::RegionStock>,
 ) -> Image {
     let g = hm.grid;
-    let size = size.clamp(1, MAX_SIZE);
-    let long = g.nx.max(g.ny).max(1);
-    let (w, h) = (pixels(g.nx, long, size), pixels(g.ny, long, size));
     let bottom = hm.bottom();
-    let span = (top - bottom).max(1e-9);
     // The thread region's column under a heightmap cell's centre, if any: its top and
     // whether it is cut (`None` inside: no material).
     let region_at = |i: usize, j: usize| -> Option<Option<(f64, bool)>> {
@@ -154,16 +150,54 @@ pub fn hillshade(
                 .map(|&(_, hi)| (hi.max(bottom), iv.len() > 1 || hi < top)),
         )
     };
-    // Height of a cell for shading: through-cuts sit at the bottom; no stock is `None`.
-    let at = |i: i64, j: i64| -> Option<f64> {
-        let (i, j) = (usize::try_from(i).ok()?, usize::try_from(j).ok()?);
+    // A region column is cut by what its shape says; elsewhere the blame tag does. Through-cuts
+    // sit at the bottom; no stock is `None`.
+    let look = |i: usize, j: usize| -> Option<(f64, u32)> {
         if let Some(col) = region_at(i, j) {
-            return col.map(|(z, _)| z);
+            return col.map(|(z, cut)| (z, u32::from(cut)));
         }
-        let (z, _) = hm.cell(i, j)?;
+        let (z, tag) = hm.cell(i, j)?;
         let z = f64::from(z);
-        z.is_finite().then(|| z.max(bottom))
+        z.is_finite().then(|| (z.max(bottom), tag))
     };
+    shade(g, bottom, top, size, &look)
+}
+
+/// Hillshade of a rotary setup's tri-dexel stock seen from above (M6.17): each Z ray's top,
+/// cut where the ray's material differs from `initial`'s (the stock before the program), the
+/// background where it holds none. As [`hillshade`] otherwise.
+pub fn hillshade_tri_dexel(
+    t: &pathcraft_oracle::tridexel::TriDexel,
+    initial: &pathcraft_oracle::tridexel::TriDexel,
+    size: u32,
+) -> Image {
+    let bottom = t.bottom();
+    let look = |i: usize, j: usize| -> Option<(f64, u32)> {
+        let z = f64::from(t.z_top(i, j)?);
+        let cut = t.z_ray(i, j) != initial.z_ray(i, j);
+        z.is_finite().then(|| (z.max(bottom), u32::from(cut)))
+    };
+    shade(t.grid, bottom, t.stock_top(), size, &look)
+}
+
+/// The hillshade of the heights `look` gives each cell of `g` (its height, at least `bottom`,
+/// and a tag, 0 for uncut; `None` for no material), at most `size` pixels on the longer side
+/// and never more pixels than cells.
+fn shade(
+    g: pathcraft_oracle::heightmap::Grid,
+    bottom: f64,
+    top: f64,
+    size: u32,
+    look: &dyn Fn(usize, usize) -> Option<(f64, u32)>,
+) -> Image {
+    let size = size.clamp(1, MAX_SIZE);
+    let long = g.nx.max(g.ny).max(1);
+    let (w, h) = (pixels(g.nx, long, size), pixels(g.ny, long, size));
+    let span = (top - bottom).max(1e-9);
+    let cell = |i: i64, j: i64| -> Option<(f64, u32)> {
+        look(usize::try_from(i).ok()?, usize::try_from(j).ok()?)
+    };
+    let at = |i: i64, j: i64| -> Option<f64> { cell(i, j).map(|c| c.0) };
     // Neighbour distance: one pixel's worth of cells, so slopes match the image scale.
     let step = (g.nx / (w as usize).max(1)).max(1) as i64;
     let run = 8.0 * step as f64 * g.cell;
@@ -173,13 +207,8 @@ pub fn hillshade(
         let j = (g.ny.saturating_sub(1)).saturating_sub(py * g.ny / h as usize) as i64;
         for px in 0..w as usize {
             let i = (px * g.nx / w as usize) as i64;
-            // A region column is cut by what its shape says; elsewhere the blame tag does.
-            let tag = match region_at(i as usize, j as usize) {
-                Some(col) => col.map(|(_, cut)| u32::from(cut)),
-                None => hm.cell(i as usize, j as usize).map(|(_, tag)| tag),
-            };
-            let colour = match (at(i, j), tag) {
-                (Some(z), Some(tag)) => {
+            let colour = match cell(i, j) {
+                Some((z, tag)) => {
                     let n = |di: i64, dj: i64| at(i + di * step, j + dj * step).unwrap_or(z);
                     let dzdx = ((n(1, 1) + 2.0 * n(1, 0) + n(1, -1))
                         - (n(-1, 1) + 2.0 * n(-1, 0) + n(-1, -1)))
@@ -198,7 +227,7 @@ pub fn hillshade(
                     };
                     base.map(|c| c * light)
                 }
-                _ => BACKGROUND,
+                None => BACKGROUND,
             };
             rgb.extend(colour.map(|c| c.round().clamp(0.0, 255.0) as u8));
         }
@@ -243,7 +272,10 @@ impl Command for RenderPng {
                    `pass` and the report say whether it did. No G-code is written. The bytes \
                    depend only on the inputs. Call it after `job.run` fails, to see where the \
                    findings are; it returns the failing run's `ops` too, which name the \
-                   operation of each line. Over MCP the PNG comes as image content.\n\n\
+                   operation of each line. On a setup that turns the part on a rotary axis it \
+                   draws the oracle's tri-dexel stock from above instead, the top of each Z ray, \
+                   cut where the ray's material is not the stock's before the program. Over MCP \
+                   the PNG comes as image content.\n\n\
                    Errors: `io` when a part or G-code file cannot be read, or the PNG cannot be \
                    written; `invalid_params` for a parameter out of range (`size`) or without \
                    exactly one of `path`, `session: true` and `job`."
@@ -286,7 +318,7 @@ impl Command for RenderPng {
             },
         )?;
         let cancel = ctx.cancel.clone();
-        let (shape, report, stock, mut diagnostics, ops, region) = if p.gcode.is_empty() {
+        let (shape, report, stock, mut diagnostics, ops, region, rotary) = if p.gcode.is_empty() {
             if !p.tools.is_empty() {
                 return Err(CommandError::new(
                     code::INVALID_PARAMS,
@@ -311,6 +343,7 @@ impl Command for RenderPng {
             );
             let (files, _, _) = c.judged.playback_parts();
             let region = crate::sim_region::final_region(&files, &c.input, &cancel)?;
+            let rotary = rotary_picture(&files, &c.input, size, &cancel)?;
             (
                 c.input.stock,
                 report,
@@ -318,11 +351,13 @@ impl Command for RenderPng {
                 d,
                 ops,
                 region,
+                rotary,
             )
         } else {
             let c = pipeline::check_files(ctx, &loaded, p.setup.as_deref(), &p.gcode, &p.tools)?;
             let report = (c.report.pass, pipeline::report_value(&c.report));
             let region = crate::sim_region::final_region(&c.files, &c.input, &cancel)?;
+            let rotary = rotary_picture(&c.files, &c.input, size, &cancel)?;
             (
                 c.input.stock,
                 report,
@@ -330,8 +365,25 @@ impl Command for RenderPng {
                 c.diagnostics,
                 c.ops,
                 region,
+                rotary,
             )
         };
+        // A rotary setup's stock is the oracle's tri-dexel one (M6.17), seen from above.
+        let picture = match rotary {
+            Some(Some(p)) => Some(p),
+            Some(None) => {
+                let mut e = CommandError::new(
+                    NO_STOCK_MODEL,
+                    "the oracle could not model the stock, so there is nothing to draw",
+                );
+                e.diagnostics = diagnostics;
+                return Err(e);
+            }
+            None => None,
+        };
+        if let Some((img, cell, nx)) = picture {
+            return finish(ctx, &p.output, img, cell, nx, report, ops, diagnostics);
+        }
         let Some(hm) = stock else {
             let mut e = CommandError::new(
                 NO_STOCK_MODEL,
@@ -363,34 +415,101 @@ impl Command for RenderPng {
             }
         };
         let img = hillshade(&hm, top, size, region.as_ref());
-        let bytes = encode_png(&img)
-            .map_err(|e| CommandError::new(code::INVALID_PARAMS, format!("PNG encoding: {e}")))?;
-        if let Some(path) = &p.output {
-            ctx.host.write(path, &bytes).map_err(|e| {
-                CommandError::new(code::IO, e).at(Location::File {
-                    path: path.clone(),
-                    pointer: None,
-                    line: None,
-                    column: None,
-                })
-            })?;
-        }
-        Ok(Output {
-            value: RenderResult {
-                width: img.width,
-                height: img.height,
-                cell_mm: hm.grid.cell,
-                cells_per_pixel: hm.grid.nx as f64 / f64::from(img.width.max(1)),
-                pass: report.0,
-                sha256: sha256::hex(&bytes),
-                png_base64: p.output.is_none().then(|| base64::encode(&bytes)),
-                path: p.output,
-                report: report.1,
-                ops,
-            },
+        finish(
+            ctx,
+            &p.output,
+            img,
+            hm.grid.cell,
+            hm.grid.nx,
+            report,
+            ops,
             diagnostics,
-        })
+        )
     }
+}
+
+/// The picture of a rotary setup's final tri-dexel stock (M6.17, [`hillshade_tri_dexel`]) with
+/// its cell size and its cells along X; `None` on a table setup, `Some(None)` where the oracle
+/// has no tri-dexel stock. `cancelled` once `cancel` is set.
+#[allow(clippy::type_complexity)]
+fn rotary_picture(
+    files: &[pathcraft_oracle::ProgramFile],
+    input: &pathcraft_oracle::VerifyInput,
+    size: u32,
+    cancel: &crate::Cancel,
+) -> Result<Option<Option<(Image, f64, usize)>>, CommandError> {
+    if !crate::sim_rotary::is_rotary(input) {
+        return Ok(None);
+    }
+    let Some(last) = files.len().checked_sub(1) else {
+        return Ok(Some(None));
+    };
+    let points = [
+        pathcraft_oracle::SnapshotAt { file: 0, line: 0 },
+        pathcraft_oracle::SnapshotAt {
+            file: last,
+            line: usize::MAX,
+        },
+    ];
+    let snaps =
+        pathcraft_oracle::tri_dexel_snapshots(files, input, &points, cancel).map_err(|e| {
+            if e.code == code::CANCELLED {
+                return crate::cancelled();
+            }
+            CommandError::new(
+                NO_STOCK_MODEL,
+                format!("the oracle's tri-dexel stock: {} ({})", e.message, e.code),
+            )
+        })?;
+    Ok(Some(match (snaps.first(), snaps.get(1)) {
+        (Some(Some(start)), Some(Some(end))) => Some((
+            hillshade_tri_dexel(end, start, size),
+            end.grid.cell,
+            end.grid.nx,
+        )),
+        _ => None,
+    }))
+}
+
+/// Writes or returns the PNG of `img` (`output`) with the result's fields.
+#[allow(clippy::too_many_arguments)]
+fn finish(
+    ctx: &mut Ctx,
+    output: &Option<String>,
+    img: Image,
+    cell: f64,
+    nx: usize,
+    report: (bool, Value),
+    ops: Vec<pipeline::OpLines>,
+    diagnostics: Vec<Diagnostic>,
+) -> Result<Output<RenderResult>, CommandError> {
+    let bytes = encode_png(&img)
+        .map_err(|e| CommandError::new(code::INVALID_PARAMS, format!("PNG encoding: {e}")))?;
+    if let Some(path) = output {
+        ctx.host.write(path, &bytes).map_err(|e| {
+            CommandError::new(code::IO, e).at(Location::File {
+                path: path.clone(),
+                pointer: None,
+                line: None,
+                column: None,
+            })
+        })?;
+    }
+    Ok(Output {
+        value: RenderResult {
+            width: img.width,
+            height: img.height,
+            cell_mm: cell,
+            cells_per_pixel: nx as f64 / f64::from(img.width.max(1)),
+            pass: report.0,
+            sha256: sha256::hex(&bytes),
+            png_base64: output.is_none().then(|| base64::encode(&bytes)),
+            path: output.clone(),
+            report: report.1,
+            ops,
+        },
+        diagnostics,
+    })
 }
 
 #[cfg(test)]
