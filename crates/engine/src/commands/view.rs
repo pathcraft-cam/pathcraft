@@ -201,12 +201,19 @@ pub struct PartView {
     /// a whole loop of walls or a chamfer's band from it, and says why a face is not offered,
     /// never guessing a kind of its own. Given for a setup on the table, whose operations
     /// machine along the workpiece frame's +Z; absent without a setup and for a rotary setup,
-    /// whose operations each have their own axis (a `face_kinds` info says so).
+    /// whose operations each have their own axis (a `face_kinds` info says so), unless `op`
+    /// names an operation of it at an index angle: then they are read against that
+    /// operation's tool axis, +Z of its frame (`face_frame: operation`). An operation whose
+    /// tool axis turns while it cuts (wrapped, simultaneous) or points another way has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub face_kinds: Option<Vec<FaceKindView>>,
     /// With `face_kinds`: the tool axis they are read against, in the view frame.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub face_axis: Option<[f64; 3]>,
+    /// With `face_kinds`: the frame they are read in, the scene's `frame` (`workpiece` on a
+    /// table setup, `operation` at an index position).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_frame: Option<Frame>,
     /// The part's instances in the setup (`setups[].nesting.instances`, M5.20), in the order
     /// their triangles or curves follow each other in this part: instance `k` is the run of
     /// `triangles` (a solid) or `curves` (a drawing, counted as `curve_lines` counts them)
@@ -432,6 +439,39 @@ pub struct SceneView {
     pub rotary: Option<RotaryView>,
 }
 
+/// Why a rotary setup's faces' kinds are left out of `view.scene` (the `face_kinds` info) for
+/// operation `op` (the one `op` names, `None` without it); `None` when they are read, in its
+/// frame along its tool axis.
+pub(crate) fn face_kinds_left_out(op: Option<&pathcraft_job::Operation>) -> Option<String> {
+    match op {
+        None => Some(
+            "the faces' kinds are left out on a rotary setup without `op`: its operations \
+             machine along axes of their own, not along one axis of the view"
+                .to_owned(),
+        ),
+        Some(o) if machines_along_frame_z(&o.tool_axis) => None,
+        Some(o) => Some(format!(
+            "the faces' kinds are left out: operation `{}` has no one tool axis along +Z of its \
+             frame (its tool axis turns while it cuts, or points another way)",
+            o.id
+        )),
+    }
+}
+
+/// Whether an operation with tool axis `axis` machines along +Z of its operation frame, where
+/// `view.scene` reads the faces' kinds: at an index angle, or with the fixed axis +Z. A tool
+/// axis that turns while it cuts (wrapped, simultaneous) or points another way does not (rule
+/// 7: never read as +Z).
+pub(crate) fn machines_along_frame_z(axis: &pathcraft_job::ToolAxis) -> bool {
+    match axis {
+        pathcraft_job::ToolAxis::Indexed { .. } => true,
+        pathcraft_job::ToolAxis::Fixed(v) => *v == [0.0, 0.0, 1.0],
+        pathcraft_job::ToolAxis::Wrapped { .. } | pathcraft_job::ToolAxis::Simultaneous { .. } => {
+            false
+        }
+    }
+}
+
 /// An `Iso3` as `IndexView::to_operation` writes it.
 fn rows(m: &Iso3) -> [[f64; 4]; 3] {
     let r = m.rot.0;
@@ -603,6 +643,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 edges: None,
                 face_kinds: None,
                 face_axis: None,
+                face_frame: None,
                 instances: None,
             })
         }
@@ -642,6 +683,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 edges: None,
                 face_kinds: None,
                 face_axis: None,
+                face_frame: None,
                 instances: None,
             })
         }
@@ -919,25 +961,33 @@ impl Command for Scene {
             _ => parts,
         };
         // Face kinds are read against the tool axis (rule 7): +Z of the workpiece frame for a
-        // setup on the table; a rotary setup's operations each have their own axis, and the job
-        // frame has none.
-        let kinds_axis_z = match setup {
+        // setup on the table; on a rotary setup +Z of an operation's frame, where an operation
+        // at an index angle (or with the fixed axis +Z) machines along it; the job frame has
+        // none.
+        let kinds_frame = match setup {
             Some((i, s)) => match &s.workholding {
-                pathcraft_job::Workholding::Table => true,
+                pathcraft_job::Workholding::Table => Some(frame),
                 pathcraft_job::Workholding::Rotary { .. } => {
-                    if !faces.is_empty() {
-                        diagnostics.push(Diagnostic::new(
-                            Severity::Info,
-                            "face_kinds",
-                            "the faces' kinds are left out on a rotary setup: its operations \
-                             machine along axes of their own, not along one axis of the view",
-                            Some(loaded.locate(&format!("/setups/{i}"))),
-                        ));
+                    let op = turn
+                        .as_ref()
+                        .and_then(|(id, _)| s.operations.iter().find(|o| &o.id == id));
+                    match face_kinds_left_out(op) {
+                        None => Some(Frame::Operation),
+                        Some(why) => {
+                            if !faces.is_empty() {
+                                diagnostics.push(Diagnostic::new(
+                                    Severity::Info,
+                                    "face_kinds",
+                                    why,
+                                    Some(loaded.locate(&format!("/setups/{i}"))),
+                                ));
+                            }
+                            None
+                        }
                     }
-                    false
                 }
             },
-            None => false,
+            None => None,
         };
         let part_views = parts
             .iter()
@@ -969,10 +1019,11 @@ impl Command for Scene {
                     }
                     view.faces_sha256 = Some(sha256.clone());
                     if let PartGeom::Solid(mesh) = part
-                        && kinds_axis_z
+                        && let Some(kf) = kinds_frame
                     {
                         view.face_kinds = Some(face_kinds(mesh, f, origin.z));
                         view.face_axis = Some([0.0, 0.0, 1.0]);
+                        view.face_frame = Some(kf);
                     }
                 }
                 if let Some(list) = spans.get(id) {

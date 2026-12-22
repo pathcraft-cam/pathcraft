@@ -125,6 +125,10 @@ pub struct PartEdge {
     pub faces: Vec<usize>,
 }
 
+/// `(part, height)` → the largest `height` of the part's vertices (job frame), `None` for a part
+/// without vertices ([`Context::from_job_parts`]).
+pub type PartTopBy<'a> = dyn Fn(&str, &dyn Fn(Vec3) -> f64) -> Option<f64> + 'a;
+
 impl Context {
     /// Resolves operation `op` of setup `setup` without the machine: [`Self::from_job_on`]
     /// with none, so a rotary setup (its clearance cylinder and the operation frame need the
@@ -142,14 +146,31 @@ impl Context {
     /// frame ([`operation_motion`]; the workpiece frame for a fixed axis). `part_bbox` gives
     /// each part's bounding box in the job frame (after import, unit conversion and the part
     /// transform). The job must have passed `Job::validate`; checks repeated here keep a bad
-    /// call from producing a toolpath. In an operation frame the part's top is that of its
-    /// bounding box turned there, an upper bound.
+    /// call from producing a toolpath. In a turned operation frame the part's top is that of its
+    /// bounding box turned there, an upper bound; [`Self::from_job_parts`] gives the exact one.
     pub fn from_job_on(
         job: &Job,
         machine: Option<&Machine>,
         setup: usize,
         op: usize,
         part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
+    ) -> Result<Context, StrategyError> {
+        Self::from_job_parts(job, machine, setup, op, part_bbox, &|_, _| None)
+    }
+
+    /// [`Self::from_job_on`] with the part's exact top in a turned operation frame:
+    /// `part_top_by(part, height)` gives the largest `height` of the part's vertices (job
+    /// frame), `None` for a part without them (a drawing, which a 2D operation reads in its
+    /// operation frame unturned, D65) or one it does not know. A turned box's top over-estimates
+    /// a part that is not a box (a hex bar at 60°: its box's corner); a fixed axis, whose frame
+    /// is the workpiece frame, keeps the box's top, which is exact there.
+    pub fn from_job_parts(
+        job: &Job,
+        machine: Option<&Machine>,
+        setup: usize,
+        op: usize,
+        part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
+        part_top_by: &PartTopBy<'_>,
     ) -> Result<Context, StrategyError> {
         let setup_pointer = format!("/setups/{setup}");
         let s = job.setups.get(setup).ok_or_else(|| {
@@ -230,7 +251,20 @@ impl Context {
         // Engraved text (D78) reads no part.
         let part = job.operation_part(o).map(str::to_owned);
         let part_top = match &part {
-            Some(p) => Some(to_wp(bbox(p, format!("{op_pointer}/geometry/part"))?).max.z),
+            Some(p) => {
+                let boxed = to_wp(bbox(p, format!("{op_pointer}/geometry/part"))?).max.z;
+                if motion == Iso3::IDENTITY {
+                    Some(boxed)
+                } else {
+                    // The vertices turned into the frame: never above the box's top.
+                    let height = |q: Vec3| motion.point(q - origin).z;
+                    Some(
+                        part_top_by(p, &height)
+                            .filter(|t| t.is_finite())
+                            .map_or(boxed, |t| t.min(boxed)),
+                    )
+                }
+            }
             None => None,
         };
 

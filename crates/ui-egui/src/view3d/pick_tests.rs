@@ -57,6 +57,8 @@ pub(super) fn scene() -> Scene {
     Scene {
         wcs_origin: None,
         instances: vec![],
+        operation: None,
+        rotary: None,
         setup: "top".into(),
         frame: Frame::Workpiece,
         stock: None,
@@ -346,6 +348,8 @@ fn empty_scenes_and_hostile_queries_pick_nothing() {
     let c = top_camera();
     let mut empty = PickScene::new(Scene {
         instances: vec![],
+        operation: None,
+        rotary: None,
         setup: "top".into(),
         frame: Frame::Job,
         wcs_origin: None,

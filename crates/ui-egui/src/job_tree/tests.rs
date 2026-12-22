@@ -490,7 +490,7 @@ fn texts_name_the_stock_origin_workholding_and_clearance() {
     assert_eq!(origin(json!({ "register": "G54" })), "not chosen · G54");
     assert_eq!(
         workholding_text(&json!({ "workholding": { "rotary": { "joint": "A" } } })),
-        "On a rotary axis"
+        "On rotary axis A"
     );
     assert_eq!(workholding_text(&json!({})), "On the table");
     assert_eq!(
@@ -505,7 +505,7 @@ fn texts_name_the_stock_origin_workholding_and_clearance() {
             &json!({ "clearance": { "cylinder": { "clearance_r": 40 } } }),
             crate::units::Units::Mm
         ),
-        "Cylinder (rotary work)"
+        "Cylinder (about the rotary axis)"
     );
 }
 

@@ -1,5 +1,5 @@
 //! `view.scene`'s `curve_circles` (M2c.12): which curves of a drawing are full circles, as
-//! drill recognises them.
+//! drill recognises them; and which operations' frames the faces' kinds are read in (M6.16).
 
 use super::circles_of;
 use crate::Registry;
@@ -137,4 +137,47 @@ fn view_scene_lists_no_circles_of_a_rectangle() {
         .invoke(&mut ctx, "view.scene", json!({ "path": "c/job.json" }))
         .unwrap();
     assert_eq!(v["value"]["parts"][0]["curve_circles"], json!([]));
+}
+
+/// The faces' kinds of a rotary setup's operation are read along +Z of its frame only where it
+/// machines along it (M6.16): at an index angle or with the fixed axis +Z; never for a tool axis
+/// that turns while it cuts or points another way (rule 7).
+#[test]
+fn only_an_operation_along_its_frames_z_has_face_kinds() {
+    use super::machines_along_frame_z as along;
+    use pathcraft_job::ToolAxis;
+    let indexed = ToolAxis::Indexed {
+        joints: [("A".to_owned(), 90.0)].into(),
+    };
+    assert!(along(&indexed));
+    assert!(along(&ToolAxis::Fixed([0.0, 0.0, 1.0])));
+    assert!(!along(&ToolAxis::Fixed([0.0, -1.0, 0.0])));
+    assert!(!along(&ToolAxis::Wrapped { joint: "A".into() }));
+    assert!(!along(&ToolAxis::Simultaneous {
+        policy: "lead".into()
+    }));
+}
+
+/// The `face_kinds` info of a rotary setup (M6.16): without `op` it says why; for an
+/// operation at an index angle there is none (the kinds are read); for an operation whose tool
+/// axis turns while it cuts it names the operation. The job validator refuses such operations
+/// before `view.scene` reads the scene, so this is the one place the info for them is tested.
+#[test]
+fn the_face_kinds_info_names_why_they_are_left_out() {
+    use super::face_kinds_left_out as why;
+    let op = |axis: serde_json::Value| -> pathcraft_job::Operation {
+        serde_json::from_value(json!({
+            "id": "o", "tool": "t", "tool_axis": axis, "kind": { "facing": {} },
+            "feeds": { "rpm": 18000, "cut": 1000, "plunge": 300 }
+        }))
+        .unwrap()
+    };
+    assert!(why(None).unwrap().contains("without `op`"));
+    assert_eq!(
+        why(Some(&op(json!({ "indexed": { "joints": { "A": 90 } } })))),
+        None
+    );
+    let wrapped = why(Some(&op(json!({ "wrapped": { "joint": "A" } })))).unwrap();
+    assert!(wrapped.contains("operation `o`"), "{wrapped}");
+    assert!(why(Some(&op(json!({ "simultaneous": { "policy": "lead" } })))).is_some());
 }

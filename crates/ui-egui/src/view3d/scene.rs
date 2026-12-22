@@ -71,6 +71,28 @@ impl Bounds {
 pub enum Frame {
     Workpiece,
     Job,
+    /// The frame of an operation of a rotary setup at its index angle (`op`, M6.16): the
+    /// workpiece frame turned as the part stands under the tool, the tool axis +Z.
+    Operation,
+}
+
+/// Most operations a rotary setup's view lists (a setup's operations; more is a bad result).
+pub const MAX_INDEX_POSITIONS: usize = 100_000;
+
+/// A setup that turns the part on a rotary axis (`view.scene`'s `rotary`, M6.16): the axis
+/// and its clearance cylinder in the scene's frame, and each operation's index angle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rotary {
+    /// The joint's letter.
+    pub joint: String,
+    /// A point of the axis and its direction (unit), in the scene's frame.
+    pub axis_point: [f64; 3],
+    pub axis_dir: [f64; 3],
+    /// The clearance cylinder's radii about the axis, mm (D64).
+    pub safe_r: f64,
+    pub clearance_r: f64,
+    /// Each operation's id and index angle (degrees), in the job's order.
+    pub operations: Vec<(String, f64)>,
 }
 
 /// A 3D part: an indexed triangle mesh.
@@ -293,6 +315,10 @@ pub struct Scene {
     /// The parts' placed instances, part after part, each part's in order (M5.20); empty when no
     /// part has instances.
     pub instances: Vec<Instance>,
+    /// With frame `operation`: the operation whose frame it is.
+    pub operation: Option<String>,
+    /// A setup held on a rotary axis: the axis, the clearance cylinder and the index angles.
+    pub rotary: Option<Rotary>,
 }
 
 /// One part's bounding box in the scene's frame (M2b.16: placement and its notices).
@@ -351,9 +377,103 @@ impl Scene {
         if let Some(t) = &self.toolpath {
             all.extend(Bounds::of(t.points.iter().map(|p| f(&p.tip))));
         }
-        all.into_iter().reduce(Bounds::union)
+        let base = all.into_iter().reduce(Bounds::union)?;
+        // The rotary axis and its clearance cylinder are part of what is shown (M6.16).
+        let wire = Bounds::of(self.rotary_lines_in(base).into_iter().flatten());
+        Some(wire.map_or(base, |w| base.union(w)))
+    }
+
+    /// The rotary axis and its clearance cylinder as lines (M6.16), in the scene's frame: the
+    /// axis through the stock's length along it, and the cylinder of radius `safe_r` over the
+    /// same length (its two end circles and [`CYLINDER_SIDES`] lines along it), with the end
+    /// circles of `clearance_r` where it differs. Empty without `rotary`.
+    pub fn rotary_lines(&self) -> Vec<[[f64; 3]; 2]> {
+        let f = |p: &[f32; 3]| p.map(f64::from);
+        let base = self.stock.or_else(|| {
+            self.solids
+                .iter()
+                .filter_map(|s| Bounds::of(s.vertices.iter().map(f)))
+                .reduce(Bounds::union)
+        });
+        match base {
+            Some(b) => self.rotary_lines_in(b),
+            None => Vec::new(),
+        }
+    }
+
+    /// [`Scene::rotary_lines`] over the length of box `b` along the axis.
+    fn rotary_lines_in(&self, b: Bounds) -> Vec<[[f64; 3]; 2]> {
+        let Some(r) = &self.rotary else {
+            return Vec::new();
+        };
+        let (p, d) = (r.axis_point, r.axis_dir);
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        // The box's extent along the axis, from its corners, with a margin of a tenth of the
+        // safe radius at each end.
+        let along = (0..8).map(|k| {
+            let c = [0, 1, 2].map(|i| if k >> i & 1 == 1 { b.max[i] } else { b.min[i] });
+            dot([0, 1, 2].map(|i| c[i] - p[i]), d)
+        });
+        let (lo, hi) = along.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
+            (lo.min(t), hi.max(t))
+        });
+        if !(lo.is_finite() && hi.is_finite()) {
+            return Vec::new();
+        }
+        let margin = r.safe_r * 0.1;
+        let (lo, hi) = (lo - margin, hi + margin);
+        // Two unit vectors across the axis.
+        let helper = if d[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let cross = |a: [f64; 3], b: [f64; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let u = cross(d, helper);
+        let ul = dot(u, u).sqrt();
+        if ul <= 0.0 {
+            return Vec::new();
+        }
+        let u = u.map(|x| x / ul);
+        let v = cross(d, u);
+        let at = |t: f64, radius: f64, a: f64| {
+            [0, 1, 2].map(|i| {
+                p[i] + d[i] * t
+                    + radius * (u[i] * pathcraft_geom::m::cos(a) + v[i] * pathcraft_geom::m::sin(a))
+            })
+        };
+        let step = std::f64::consts::TAU / CIRCLE_SEGMENTS as f64;
+        let mut out = vec![[at(lo, 0.0, 0.0), at(hi, 0.0, 0.0)]];
+        let mut radii = vec![r.safe_r];
+        if r.clearance_r > r.safe_r {
+            radii.push(r.clearance_r);
+        }
+        for &radius in &radii {
+            for t in [lo, hi] {
+                for k in 0..CIRCLE_SEGMENTS {
+                    let a = k as f64 * step;
+                    out.push([at(t, radius, a), at(t, radius, a + step)]);
+                }
+            }
+        }
+        for k in 0..CYLINDER_SIDES {
+            let a = k as f64 * std::f64::consts::TAU / CYLINDER_SIDES as f64;
+            out.push([at(lo, r.safe_r, a), at(hi, r.safe_r, a)]);
+        }
+        out
     }
 }
+
+/// Chords of each end circle of the clearance cylinder in the 3D view.
+pub const CIRCLE_SEGMENTS: usize = 48;
+/// Lines along the clearance cylinder in the 3D view.
+pub const CYLINDER_SIDES: usize = 8;
 
 pub(super) fn field<'a>(v: &'a Value, path: &str, key: &str) -> Result<&'a Value, String> {
     v.get(key).ok_or_else(|| format!("{path}/{key} is missing"))
@@ -422,6 +542,55 @@ fn point(v: &Value, path: &str, key: &str) -> Result<[f64; 3], String> {
             .ok_or_else(|| format!("{path}/{key} holds a non-finite number"))?;
     }
     Ok(p)
+}
+
+/// A rotary setup's view (`rotary`): finite numbers, a unit axis direction, radii above 0 with
+/// the clearance radius not inside the safe one, at most [`MAX_INDEX_POSITIONS`] operations.
+fn rotary(v: &Value, path: &str) -> Result<Rotary, String> {
+    let axis_point = point(v, path, "axis_point")?;
+    let axis_dir = point(v, path, "axis_dir")?;
+    let len = axis_dir.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if (len - 1.0).abs() > 1e-6 {
+        return Err(format!("{path}/axis_dir is not a unit vector"));
+    }
+    let radius = |key: &str| {
+        field(v, path, key)?
+            .as_f64()
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .ok_or_else(|| format!("{path}/{key} is not a radius above 0"))
+    };
+    let (safe_r, clearance_r) = (radius("safe_r")?, radius("clearance_r")?);
+    if clearance_r < safe_r {
+        return Err(format!("{path}/clearance_r lies inside safe_r"));
+    }
+    let list = field(v, path, "operations")?
+        .as_array()
+        .ok_or_else(|| format!("{path}/operations is not a list"))?;
+    if list.len() > MAX_INDEX_POSITIONS {
+        return Err(format!(
+            "{path}/operations: more than {MAX_INDEX_POSITIONS}"
+        ));
+    }
+    let operations = list
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let at = format!("{path}/operations/{i}");
+            let deg = field(o, &at, "deg")?
+                .as_f64()
+                .filter(|d| d.is_finite())
+                .ok_or_else(|| format!("{at}/deg is not an angle"))?;
+            Ok((text(o, &at, "op")?.to_owned(), deg))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(Rotary {
+        joint: text(v, path, "joint")?.to_owned(),
+        axis_point,
+        axis_dir,
+        safe_r,
+        clearance_r,
+        operations,
+    })
 }
 
 fn bounds(v: &Value, path: &str) -> Result<Bounds, String> {
@@ -939,7 +1108,19 @@ impl Scene {
         let frame = match text(v, "", "frame")? {
             "workpiece" => Frame::Workpiece,
             "job" => Frame::Job,
+            "operation" => Frame::Operation,
             other => return Err(format!("/frame: unknown frame `{other}`")),
+        };
+        let operation = match v.get("operation") {
+            Some(_) => Some(text(v, "", "operation")?.to_owned()),
+            None => None,
+        };
+        if (frame == Frame::Operation) != operation.is_some() {
+            return Err("/operation: given with the operation frame alone".to_owned());
+        }
+        let rotary = match v.get("rotary") {
+            Some(r) => Some(rotary(r, "/rotary")?),
+            None => None,
         };
         let stock = match v.get("stock") {
             Some(s) => Some(bounds(s, "/stock")?),
@@ -1012,6 +1193,8 @@ impl Scene {
             drawings,
             toolpath,
             instances,
+            operation,
+            rotary,
         })
     }
 

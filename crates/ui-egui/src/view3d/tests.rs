@@ -353,6 +353,8 @@ fn an_empty_scene_is_an_error_not_a_panic() {
         frame: Frame::Job,
         wcs_origin: None,
         instances: vec![],
+        operation: None,
+        rotary: None,
         stock: None,
         solids: vec![],
         drawings: vec![],
@@ -514,6 +516,8 @@ pub(crate) fn synthetic(n: usize) -> Scene {
     }
     Scene {
         instances: vec![],
+        operation: None,
+        rotary: None,
         setup: "top".into(),
         frame: Frame::Workpiece,
         wcs_origin: None,
