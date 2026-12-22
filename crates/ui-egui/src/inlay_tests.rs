@@ -103,7 +103,19 @@ fn the_carving_opens_the_inlay_form() {
         .count()
             > 0
     };
-    assert!(said("From the pocket: the V-bit v90"));
+    assert!(said("From the pocket: the V-bit v90, its floor depth 2"));
+    s.type_into("Glue gap (mm)", "0.5");
+    let said = |t: &str| {
+        use crate::harness::egui_kittest::kittest::by;
+        s.h.query_all(by().predicate(|n| {
+            n.label().is_some_and(|l| l.contains(t)) || n.value().is_some_and(|l| l.contains(t))
+        }))
+        .count()
+            > 0
+    };
+    assert!(said("less the glue gap 0.5"), "the start depth");
+    assert!(said("= 1.5"), "the start depth");
+    assert!(said("nesting and its finished part"));
     assert!(said("mirrored about the stock's middle across x"));
     assert!(said("does not move it"));
     assert!(edits(s.h).is_empty(), "opening runs nothing");
@@ -174,6 +186,18 @@ fn the_plugs_editor_shows_what_it_shares() {
     s.click(inlay::MAKE_PLUG);
     add_plug(&mut s, "0.5", "4", "5");
     s.h.get_by_label(inlay::SHOW_POCKET);
+    {
+        use crate::harness::egui_kittest::kittest::by;
+        let shows = |t: &str| {
+            s.h.query_all(by().predicate(|n| {
+                n.label().is_some_and(|l| l.contains(t)) || n.value().is_some_and(|l| l.contains(t))
+            }))
+            .count()
+                > 0
+        };
+        assert!(shows("The V-bit v90, the start depth 1.5"));
+        assert!(shows("floor depth 2"));
+    }
     for label in ["Glue gap (mm)", "Plug depth (mm)", "Margin (mm)"] {
         s.h.get_by_label(label);
     }
@@ -216,9 +240,6 @@ fn the_button_says_why_it_cannot_be_used() {
 }
 
 /// The plug the action adds plans: the engine resolves the link and generates the plug's board.
-/// (With a margin of 5 the clearing pocket's 3 mm end mill fits nowhere: the margin less the
-/// design, kept the wall allowance (4 − 1.5) · tan 45° off the walls, is the engine's
-/// `nothing_to_cut`.)
 #[test]
 fn the_plug_plans() {
     let mut h = carving();
@@ -230,4 +251,86 @@ fn the_plug_plans() {
         json!({ "session": true, "setup": "top-plug" }),
     );
     assert!(v.is_ok(), "{v:?}");
+}
+
+/// A glue gap at or past the pocket's floor depth (2 mm here), or a plug floor past the V-bit's
+/// reach (its cone, 6.35 mm), is the engine's own bound: marked at its field before anything
+/// is sent.
+#[test]
+fn the_form_checks_the_engines_bounds() {
+    let mut h = carving();
+    let mut s = Script::new(&mut h);
+    s.click(inlay::MAKE_PLUG);
+    add_plug(&mut s, "5", "8", "12");
+    assert!(edits(s.h).is_empty(), "{:?}", edits(s.h));
+    let form = s.shell().ws.forms.get(inlay_form::KEY).cloned().unwrap();
+    assert!(
+        form.errors
+            .get("/glue_gap")
+            .is_some_and(|e| e.contains("floor depth 2")),
+        "{:?}",
+        form.errors
+    );
+    add_plug(&mut s, "0.5", "7", "12");
+    assert!(edits(s.h).is_empty(), "{:?}", edits(s.h));
+    let form = s.shell().ws.forms.get(inlay_form::KEY).cloned().unwrap();
+    assert!(
+        form.errors
+            .get("/depth")
+            .is_some_and(|e| e.contains("cutting depth 6.35")),
+        "{:?}",
+        form.errors
+    );
+    assert!(!form.errors.contains_key("/glue_gap"), "{:?}", form.errors);
+}
+
+/// A new V-bit on the pocket is its plug's too: one `job.edit`, one undo step.
+#[test]
+fn the_pockets_new_bit_is_its_plugs() {
+    let mut h = carving_with(|j| {
+        let mut v60 = j["tools"][0].clone();
+        v60["id"] = json!("v60");
+        v60["tool"]["number"] = json!(4);
+        v60["tool"]["name"] = json!("60 degree V-bit");
+        v60["tool"]["cutter"]["angle"] = json!(60);
+        j["tools"].as_array_mut().unwrap().push(v60);
+    });
+    let mut s = Script::new(&mut h);
+    s.click(inlay::MAKE_PLUG);
+    add_plug(&mut s, "0.5", "4", "12");
+    let added = job(s.h);
+    s.click(inlay::SHOW_POCKET);
+    s.choose("Tool", "v60");
+    s.click("Apply operation");
+    assert_eq!(edits(s.h), ["job.edit", "job.edit"]);
+    let after = job(s.h);
+    assert_eq!(after["setups"][0]["operations"][1]["tool"], "v60");
+    assert_eq!(after["setups"][1]["operations"][1]["tool"], "v60");
+    assert!(
+        s.h.state_mut()
+            .call("job.validate", json!({ "session": true }))
+            .is_ok()
+    );
+    s.h.state_mut().call("job.undo", json!({})).unwrap();
+    s.h.state_mut().refresh();
+    assert_eq!(job(s.h), added);
+}
+
+/// With a margin of 5 the clearing pocket's 3 mm end mill fits nowhere on the plug's board:
+/// the engine says so (`nothing_to_cut`), it does not drop the pocket silently.
+#[test]
+fn a_margin_too_narrow_for_the_clearing_pocket_is_said() {
+    let mut h = carving();
+    let mut s = Script::new(&mut h);
+    s.click(inlay::MAKE_PLUG);
+    add_plug(&mut s, "0.5", "4", "5");
+    let v = s.h.state_mut().call(
+        "toolpath.generate",
+        json!({ "session": true, "setup": "top-plug" }),
+    );
+    let e = v.unwrap_err();
+    assert_eq!(e.code, "nothing_to_cut", "{e:?}");
+    // At the clearing pocket's copy, the plug board's first operation.
+    let text = format!("{:?}", e.location);
+    assert!(text.contains("/setups/1/operations/0/"), "{text}");
 }

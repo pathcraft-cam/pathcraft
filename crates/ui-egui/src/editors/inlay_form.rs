@@ -1,11 +1,12 @@
 //! The inlay form (M5.40, `crate::inlay`): *Make an inlay plug…* in a flat-bottom V-carving's
 //! editor opens it in the inspector. It asks for the glue gap, the plug's floor depth and the
 //! margin round the design, with no defaults, says what the plug takes from the pocket (its
-//! V-bit and the start depth `Df − glue_gap`, from the pocket's floor depth `Df` where the 3D
-//! view shows the setup), and *Add the plug* sends one `job.edit`: the mirrored part, the
+//! V-bit and the start depth `Df − glue_gap`, from the pocket's floor depth `Df`), and *Add the plug* sends one `job.edit`: the mirrored part, the
 //! plug's setup with its clearing pockets, and the plug, one undo step. The job as it would be
-//! is checked by `job.validate` first, as any editor's apply is; a problem at one of the
-//! plug's three values is marked beside its field.
+//! is checked first: the glue gap, depth and the V-bit's reach against the pocket's floor depth
+//! by the engine's own rule (`pathcraft_engine::plug_bounds`) where the job gives that depth
+//! (`crate::inlay::floor_depth`), then the whole job by `job.validate`, as any editor's apply is; a problem at one of
+//! the plug's three values is marked beside its field and nothing is sent.
 
 use super::editor_heading_about;
 use crate::Shell;
@@ -75,10 +76,7 @@ impl Shell {
         }
         // What the plug takes from the pocket, and where it lands.
         let bit = op["tool"].as_str().unwrap_or_default().to_owned();
-        let top = self.op_context(s, &bit).stock_top;
-        let df = top
-            .zip(op["heights"]["bottom"].as_f64())
-            .map(|(t, b)| t - b);
+        let df = crate::inlay::floor_depth(&job, pocket);
         let gap = self
             .ws
             .forms
@@ -97,9 +95,7 @@ impl Shell {
                 "; the plug's start depth: {} less the glue gap",
                 units.len(df)
             ),
-            _ => "; the start depth is its floor depth less the glue gap (show the setup in the \
-                  3D view to see it)"
-                .to_owned(),
+            _ => "; the start depth is its floor depth less the glue gap".to_owned(),
         };
         theme::hint(
             ui,
@@ -113,7 +109,8 @@ impl Shell {
             "The plug's board is a copy of this setup's stock, and the design is placed on it \
              mirrored about the stock's middle across x, so the plug lands where the pocket is. \
              The mirrored part keeps that placement: a plug board made another size later does \
-             not move it.",
+             not move it. The board's nesting and its finished part (Verify against) are left \
+             out of the plug's setup: they are this board's.",
         );
         let fields = fields();
         let source = json!({});
@@ -138,6 +135,32 @@ impl Shell {
             depth: num("depth"),
             margin: num("margin"),
         };
+        // The bounds that need the pocket's stock, as the engine checks them, where the job gives
+        // the floor depth: a value past them is marked at its field and nothing is sent.
+        if let Some(df) = df {
+            let reach = job["tools"]
+                .as_array()
+                .and_then(|t| t.iter().find(|t| t["id"] == bit.as_str()))
+                .and_then(|t| {
+                    serde_json::from_value::<pathcraft_tool::Tool>(t["tool"].clone()).ok()
+                })
+                .and_then(|t| pathcraft_engine::bit_reach(&t));
+            let bounds =
+                pathcraft_engine::plug_bounds(df, v.glue_gap, v.depth, reach, pocket, &bit);
+            if let Err((field, why)) = bounds {
+                if let Some(form) = self.ws.forms.get_mut(KEY) {
+                    form.mark(&fields, &format!("/{field}"), &why);
+                }
+                self.msgs.push(
+                    pathcraft_engine::Severity::Error,
+                    crate::messages::code::INVALID_FIELD,
+                    format!("{why}; nothing was sent (see the marked field)"),
+                    None,
+                    None,
+                );
+                return;
+            }
+        }
         let planned = match crate::inlay::plan(&job, pocket, &v) {
             Ok(p) => p,
             Err(why) => {

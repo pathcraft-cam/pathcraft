@@ -1178,7 +1178,8 @@ impl Shell {
         if kind == "vcarve" {
             match &plug {
                 Some((of, pocket)) => {
-                    ctx.plug = Some(crate::inlay::plug_row(of, pocket));
+                    let depths = self.plug_depths(&job, of, &op);
+                    ctx.plug = Some(crate::inlay::plug_row(of, pocket, depths));
                     if let Some(bit) = pocket["tool"].as_str() {
                         ctx.tools = vec![bit.to_owned()];
                         ctx.tool_texts.clear();
@@ -1221,6 +1222,16 @@ impl Shell {
         if let Some(jn) = &joint {
             crate::rotary::keep_axis(&op, &mut new, jn);
         }
+        // A pocket's plugs cut with its V-bit (M5.40): a new bit is theirs too, in the same
+        // edit.
+        let plugs = match plug {
+            None if kind == "vcarve" => crate::inlay::plug_tools(&job, id),
+            _ => Vec::new(),
+        };
+        if new["tool"] != op["tool"] && !plugs.is_empty() {
+            self.apply_with_plugs(&key, &fields, &place, &op, &new, &plugs);
+            return;
+        }
         // A tool of the library: copied into the job with the change, in one edit (M2b.18).
         if tool_choice::library_id(new["tool"].as_str().unwrap_or_default()).is_some() {
             if !self.validated(&key, &fields, &place, &new) {
@@ -1258,6 +1269,77 @@ impl Shell {
             }
             None => self.nothing_changed(&key, &fields, &shown),
         }
+    }
+
+    /// The floor depth of the inlay pocket `of` and the start depth of its plug `plug`, as
+    /// text, where the job gives them.
+    fn plug_depths(&self, job: &Value, of: &str, plug: &Value) -> Option<(String, String)> {
+        let df = crate::inlay::floor_depth(job, of)?;
+        let gap = plug["kind"]["vcarve"]["inlay"]["glue_gap"].as_f64()?;
+        let units = self.units();
+        Some((units.len(df), units.len(df - gap)))
+    }
+
+    /// The change of the inlay pocket `op` to `new`, whose V-bit differs, applied with its
+    /// plugs' `tool` (the pointers `plugs`) set to the new bit, in one `job.edit`: one undo
+    /// step, checked as a whole by `job.validate` first. A tool of the library is copied in
+    /// (M2b.18) and a new Name renames what names the pocket, as the other applies do.
+    fn apply_with_plugs(
+        &mut self,
+        key: &str,
+        fields: &[Field],
+        place: &Place,
+        op: &Value,
+        new: &Value,
+        plugs: &[String],
+    ) {
+        let Place::At(ptr) = place else { return };
+        let Some((mut after, base)) = self.edited_job(place, new) else {
+            return;
+        };
+        let bit = after
+            .pointer(&format!("{base}/tool"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        for p in plugs {
+            if let Some(slot) = after.pointer_mut(p) {
+                *slot = bit.clone();
+            }
+        }
+        if !self.validated_in(key, fields, after, &base) {
+            return;
+        }
+        let mut patch = Vec::new();
+        let mut changed = new.clone();
+        if tool_choice::library_id(new["tool"].as_str().unwrap_or_default()).is_some() {
+            let Some((c, entry, _)) = self.library_tool_of(new) else {
+                return;
+            };
+            changed = c;
+            let named = self.names_library_of(&entry);
+            patch.push(json!({ "op": "add", "path": "/tools/-", "value": entry }));
+            patch.extend(named);
+        }
+        let rename = self.rename_of(place, &changed);
+        if let Some(r) = &rename {
+            for p in self.references(r) {
+                patch.push(json!({ "op": "replace", "path": p, "value": r.to }));
+            }
+        }
+        patch.extend(json_patch(ptr, op, &changed));
+        for p in plugs {
+            patch.push(json!({ "op": "replace", "path": p, "value": changed["tool"] }));
+        }
+        let id = op["id"].as_str().unwrap_or_default();
+        let summary = match plugs.len() {
+            1 => format!("change {id}, with its plug's V-bit"),
+            n => format!("change {id}, with its {n} plugs' V-bit"),
+        };
+        self.edit_renaming(
+            "job.edit",
+            json!({ "patch": patch, "summary": summary }),
+            rename,
+        );
     }
 
     /// The floor pocket of the flat-bottom carving `op` (operation `o` of setup `s` of `job`)

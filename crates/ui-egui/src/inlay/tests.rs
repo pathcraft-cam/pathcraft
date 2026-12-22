@@ -214,3 +214,128 @@ fn a_carving_that_cannot_be_a_pocket_says_why() {
     assert!(can_be_pocket(&j, "pocket").unwrap_err().contains("no box"));
     assert!(can_be_pocket(&job(), "clear").is_err());
 }
+
+/// The rest of what cannot be a pocket: a missing Bottom, a part placed by nesting, a missing
+/// part, a tool axis other than +Z, a turned workpiece frame, rotary workholding (rule 7), and
+/// an origin at a point of another part.
+#[test]
+fn a_pocket_off_the_plain_three_axis_case_says_why() {
+    let why = |edit: &dyn Fn(&mut Value)| {
+        let mut j = job();
+        edit(&mut j);
+        can_be_pocket(&j, "pocket").unwrap_err()
+    };
+    let op = "/setups/0/operations/1";
+    let at = |j: &mut Value, p: &str| j.pointer_mut(&format!("{op}{p}")).unwrap().take();
+    assert!(why(&|j| drop(at(j, "/heights/bottom"))).contains("Bottom"));
+    assert!(
+        why(&|j| j["setups"][0]["nesting"] = json!({ "instances": [
+            { "part": "design", "at": [0, 0], "rotation": 0 } ] }))
+        .contains("nested instances")
+    );
+    assert!(why(&|j| j["parts"][0]["id"] = json!("other")).contains("No part design"));
+    assert!(
+        why(&|j| j["setups"][0]["operations"][1]["tool_axis"] = json!({ "fixed": [1, 0, 0] }))
+            .contains("tool axis is not +Z")
+    );
+    assert!(
+        why(&|j| j["setups"][0]["operations"][1]["tool_axis"] =
+            json!({ "indexed": { "joints": { "A": 90 } } }))
+        .contains("tool axis is not +Z")
+    );
+    assert!(
+        why(&|j| j["setups"][0]["wcs"]["orientation"] = json!([[0, -1, 0], [1, 0, 0], [0, 0, 1]]))
+            .contains("turned")
+    );
+    assert!(
+        why(&|j| j["setups"][0]["workholding"] = json!({ "rotary": { "joint": "A" } }))
+            .contains("rotary axis")
+    );
+    assert!(
+        why(&|j| j["setups"][0]["wcs"]["origin"] =
+            json!({ "part_point": { "part": "fixture", "point": [1, 2, 3] } }))
+        .contains("a point of the part fixture")
+    );
+    // The format's spellings of the plain case are fine: +Z and the identity, written out.
+    let mut j = job();
+    j["setups"][0]["operations"][1]["tool_axis"] = json!({ "fixed": [0, 0, 1] });
+    j["setups"][0]["wcs"]["orientation"] = json!([[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+    j["setups"][0]["workholding"] = json!("table");
+    assert_eq!(can_be_pocket(&j, "pocket"), Ok(()));
+}
+
+/// An origin at a point of its own goes with the mirrored design: given coordinates are
+/// mirrored, a point of the pocket's part becomes the mirrored part's, mirrored.
+#[test]
+fn an_origin_at_a_point_is_mirrored_with_the_part() {
+    let origin_after = |origin: Value| {
+        let mut j = job();
+        j["setups"][0]["wcs"]["origin"] = origin;
+        let p = plan(&j, "pocket", &VALUES).unwrap();
+        let after = applied(&j, &p);
+        parses(&after).unwrap();
+        after["setups"][1]["wcs"]["origin"].clone()
+    };
+    assert_eq!(
+        origin_after(json!({ "explicit": [30, 5, 20] })),
+        json!({ "explicit": [70.0, 5, 20] })
+    );
+    assert_eq!(
+        origin_after(json!({ "part_point": { "part": "design", "point": [10, 5, 20] } })),
+        json!({ "part_point": { "part": "design-mirrored", "point": [90.0, 5, 20] } })
+    );
+    assert_eq!(
+        origin_after(json!("stock_top_center")),
+        json!("stock_top_center")
+    );
+}
+
+/// New ids stay within the format's 64 characters, however long the pocket's.
+#[test]
+fn long_ids_stay_within_64_characters() {
+    let mut j = job();
+    let long = "p".repeat(64);
+    j["setups"][0]["operations"][1]["id"] = json!(long);
+    j["setups"][0]["operations"][0]["kind"]["pocket"]["clears"] = json!(long);
+    j["setups"][0]["id"] = json!("b".repeat(64));
+    j["parts"][0]["id"] = json!("d".repeat(64));
+    j["setups"][0]["operations"][1]["geometry"]["part"] = json!("d".repeat(64));
+    let p = plan(&j, &long, &VALUES).unwrap();
+    for id in [&p.part, &p.setup, &p.plug] {
+        assert!(id.chars().count() <= 64, "{id}");
+    }
+    parses(&applied(&j, &p)).unwrap();
+}
+
+/// The identities this module writes are the format's.
+#[test]
+fn the_identities_are_the_formats() {
+    assert_eq!(IDENTITY, pathcraft_job::IDENTITY);
+    assert_eq!(ROT_IDENTITY, pathcraft_job::ROT_IDENTITY);
+}
+
+/// The stock top read from the job alone is the job model's, for each kind of origin; the
+/// pocket's floor depth is that less its Bottom.
+#[test]
+fn the_stock_top_is_the_job_models() {
+    assert_eq!(floor_depth(&job(), "pocket"), Some(3.0));
+    let m = Machine::from_json(include_str!(
+        "../../../../machines/generic-grbl-300x300.json"
+    ))
+    .unwrap();
+    let library = BTreeMap::from([(m.id.clone(), m)]);
+    for origin in [
+        json!({ "stock_corner": { "x": "min", "y": "min", "z": "top" } }),
+        json!({ "stock_corner": { "x": "max", "y": "min", "z": "bottom" } }),
+        json!("stock_top_center"),
+        json!({ "explicit": [1, 2, 7.5] }),
+        json!({ "part_point": { "part": "design", "point": [1, 2, -4] } }),
+    ] {
+        let mut j = job();
+        j["setups"][0]["wcs"]["origin"] = origin.clone();
+        let model = Job::from_json(&j.to_string(), &library).unwrap();
+        let expected = model.setups[0].stock_top_in_workpiece();
+        assert!(expected.is_some(), "{origin}");
+        assert_eq!(stock_top(&j["setups"][0]), expected, "{origin}");
+    }
+}
