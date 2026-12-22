@@ -2585,8 +2585,8 @@ impl Form {
             });
             theme::hint(
                 ui,
-                "Round stock along another axis needs rotary work (roadmap M6). It stays as the \
-                 file has it; choose another stock shape to change it.",
+                "Round stock along an axis other than X, Y or Z is kept as the file has it; \
+                 choose another stock shape to change it.",
             );
             return;
         }

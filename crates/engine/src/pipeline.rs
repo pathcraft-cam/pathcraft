@@ -239,6 +239,19 @@ pub(crate) fn load_parts_with_faces(
     Ok((parts, faces))
 }
 
+/// The largest `height` of part `id`'s vertices (job frame), for its exact top in a turned
+/// operation frame (`Context::from_job_parts`); `None` for a drawing or an unknown part.
+pub(crate) fn part_top_by(
+    parts: &BTreeMap<String, PartGeom>,
+    id: &str,
+    height: &dyn Fn(Vec3) -> f64,
+) -> Option<f64> {
+    match parts.get(id)? {
+        PartGeom::Solid(m) => m.vertices().iter().map(|&v| height(v)).reduce(f64::max),
+        PartGeom::Drawing { .. } => None,
+    }
+}
+
 /// The parts of setup `setup` as it machines them, in the job frame: every part of the job,
 /// a part with instances in the setup as all of them, each on the stock (the cheap check,
 /// first), their layout checked (`crate::nesting`).
@@ -300,9 +313,16 @@ pub(crate) fn generate(
     loaded: &Loaded,
     setup: Option<&str>,
 ) -> Result<Generated, CommandError> {
+    // An inlay's links resolved into plain operations (D79, `crate::inlay`).
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let job = &loaded.job;
     let mut diagnostics = Vec::new();
     let setup_index = setup_index(loaded, setup)?;
+    // A plug's bounds and fit (an error stops its setup; the fit is an info).
+    if let Some(inlays) = &loaded.inlays {
+        diagnostics.extend(inlays.of_setup(setup_index)?);
+    }
     let setup = job
         .setups
         .get(setup_index)
@@ -311,6 +331,7 @@ pub(crate) fn generate(
     let machine = job.resolve_machine(&ctx.machines);
     let first = setup_context(loaded, machine, setup_index, &parts)?;
     let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
+    let top_by = |id: &str, h: &dyn Fn(Vec3) -> f64| part_top_by(&parts, id, h);
     // A rotary setup's operations are planned and linked in their operation frames, under the
     // clearance cylinder's tangent height there, and written in the workpiece frame as Indexed
     // blocks with a reorientation between index positions (architecture §12.1). Rotary
@@ -451,7 +472,8 @@ pub(crate) fn generate(
             None => None,
         };
         let fail = |e: StrategyError| strategy_error(loaded, e);
-        let mut c = Context::from_job_on(job, machine, setup_index, j, &bbox).map_err(fail)?;
+        let mut c =
+            Context::from_job_parts(job, machine, setup_index, j, &bbox, &top_by).map_err(fail)?;
         let motion =
             pathcraft_strategy::operation_motion(job, machine, setup_index, j).map_err(fail)?;
         let frame = frame_key(&op.tool_axis);
@@ -1257,6 +1279,8 @@ pub(crate) fn plan_states(
     loaded: &Loaded,
     setup: Option<&str>,
 ) -> Result<(String, Vec<(String, PlanState)>), CommandError> {
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let job = &loaded.job;
     let mut diagnostics = Vec::new();
     let setup_index = setup_index(loaded, setup)?;
@@ -1268,6 +1292,7 @@ pub(crate) fn plan_states(
     let machine = job.resolve_machine(&ctx.machines);
     setup_context(loaded, machine, setup_index, &parts)?;
     let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
+    let top_by = |id: &str, h: &dyn Fn(Vec3) -> f64| part_top_by(&parts, id, h);
     let mut keys = Vec::new();
     let mut out = Vec::with_capacity(setup.operations.len());
     for (j, op) in setup.operations.iter().enumerate() {
@@ -1281,7 +1306,7 @@ pub(crate) fn plan_states(
             out.push((op.id.clone(), PlanState::ToPlan));
             continue;
         }
-        let mut c = Context::from_job_on(job, machine, setup_index, j, &bbox)
+        let mut c = Context::from_job_parts(job, machine, setup_index, j, &bbox, &top_by)
             .map_err(|e| strategy_error(loaded, e))?;
         c.feed_cap = feed_cap(machine, op);
         // Engraved text's font as `generate` keys it; one that does not read keys as none, so
@@ -2540,6 +2565,9 @@ pub(crate) fn check_setup(
     loaded: &Loaded,
     setup: Option<&str>,
 ) -> Result<Checked, CommandError> {
+    // Resolved once for the plan and its verification alike (D79, `crate::inlay`).
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let mut g = generate(ctx, loaded, setup)?;
     let machine = machine(ctx, loaded)?;
     let (
@@ -2679,6 +2707,8 @@ pub(crate) fn check_files(
             ),
         );
     }
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let setup_id = setup;
     let setup = setup_index(loaded, setup_id)?;
