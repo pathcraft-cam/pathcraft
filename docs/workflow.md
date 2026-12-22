@@ -166,7 +166,11 @@ reviews do not work when every pull request comes from the owner's account, and 
 merge queue is not set up for this repository yet (`docs/roadmap.md`, Open). A ruleset on `main`
 blocks force pushes and restricts deletion, with repository admins on its bypass list (D126); it
 requires no review, and `CODEOWNERS` stays advisory while `owner-paths` enforces the oracle split.
-Its labels:
+`ci.yml` also runs on GitHub's `merge_group` event: the same parts of the full gate, selected
+the same way (D111.7), on the merge group's commit, and the check `gate`, which is green only
+when every selected job passed and, on a ready pull request, when the quick check passed. It is
+the one check the merge queue will require once the ruleset turns it on; until then the label
+queue below gates and lands pull requests. Its labels:
 
 | Label | Set by | Meaning |
 |---|---|---|
