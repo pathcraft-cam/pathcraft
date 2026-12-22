@@ -380,23 +380,23 @@ pub fn slabs(
     bld.mesh()
 }
 
-/// The bar of stepped ribs (51): 40 mm along X, 20 mm across, its axis the X axis; a body
-/// 12 mm thick (z ±6) with two ribs across its top (to z 8 and 10) and a long one across its
-/// bottom (to z -8), each machined from the side it stands on: A = 0 and A = 180. Every rib
+/// The bar of stepped ribs (51): 32 mm along X, 16 mm across, its axis the X axis; a body
+/// 8 mm thick (z ±4) with two ribs across its top (to z 6 and 8) and a long one across its
+/// bottom (to z -6), each machined from the side it stands on: A = 0 and A = 180. Every rib
 /// and slot is 8 mm long, longer than the 6 mm end mill is wide, and runs across the whole
 /// bar, so no corner of the stock is narrower than the tool; every level lies on a step of
-/// 2 mm down from the stock's faces at ±10.
+/// 2 mm down from the stock's faces at ±8.
 pub fn stepped_bar() -> Mesh {
-    let xs = [0.0, 8.0, 16.0, 24.0, 32.0, 40.0];
-    let ys = [-10.0, 10.0];
+    let xs = [0.0, 8.0, 16.0, 24.0, 32.0];
+    let ys = [-8.0, 8.0];
     slabs(
         &xs,
         &ys,
-        |i, _| if (1..=2).contains(&i) { -8.0 } else { -6.0 },
+        |i, _| if (1..=2).contains(&i) { -6.0 } else { -4.0 },
         |i, _| match i {
-            1 => 8.0,
-            3 => 10.0,
-            _ => 6.0,
+            1 => 6.0,
+            3 => 8.0,
+            _ => 4.0,
         },
     )
 }
@@ -446,7 +446,7 @@ mod tests {
 
         let stepped = stepped_bar();
         assert!(closed(&stepped));
-        let want = 40.0 * 20.0 * 12.0 + 8.0 * 20.0 * 2.0 + 8.0 * 20.0 * 4.0 + 16.0 * 20.0 * 2.0;
+        let want = 32.0 * 16.0 * 8.0 + 8.0 * 16.0 * 2.0 + 8.0 * 16.0 * 4.0 + 16.0 * 16.0 * 2.0;
         assert!(
             (volume(&stepped) - want).abs() < 1e-6,
             "{}",
