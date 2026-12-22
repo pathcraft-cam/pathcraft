@@ -300,9 +300,16 @@ pub(crate) fn generate(
     loaded: &Loaded,
     setup: Option<&str>,
 ) -> Result<Generated, CommandError> {
+    // An inlay's links resolved into plain operations (D79, `crate::inlay`).
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let job = &loaded.job;
     let mut diagnostics = Vec::new();
     let setup_index = setup_index(loaded, setup)?;
+    // A plug's bounds and fit (an error stops its setup; the fit is an info).
+    if let Some(inlays) = &loaded.inlays {
+        diagnostics.extend(inlays.of_setup(setup_index)?);
+    }
     let setup = job
         .setups
         .get(setup_index)
@@ -1257,6 +1264,8 @@ pub(crate) fn plan_states(
     loaded: &Loaded,
     setup: Option<&str>,
 ) -> Result<(String, Vec<(String, PlanState)>), CommandError> {
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let job = &loaded.job;
     let mut diagnostics = Vec::new();
     let setup_index = setup_index(loaded, setup)?;
@@ -2543,6 +2552,9 @@ pub(crate) fn check_setup(
     loaded: &Loaded,
     setup: Option<&str>,
 ) -> Result<Checked, CommandError> {
+    // Resolved once for the plan and its verification alike (D79, `crate::inlay`).
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let mut g = generate(ctx, loaded, setup)?;
     let machine = machine(ctx, loaded)?;
     let (
@@ -2682,6 +2694,8 @@ pub(crate) fn check_files(
             ),
         );
     }
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let setup_id = setup;
     let setup = setup_index(loaded, setup_id)?;
