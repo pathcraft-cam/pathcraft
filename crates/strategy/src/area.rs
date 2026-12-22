@@ -13,7 +13,9 @@
 //! the band's two boundaries become regions by even-odd nesting (`geom::regions_from_loops`).
 //! The band of an open curve is the offset of the closed curve that runs along it and back,
 //! whose raw offsets lie on both sides with half circles at its two ends. Drilling cuts the
-//! tool's disc at the centre of every selected circle (`drill::holes`).
+//! tool's disc at the centre of every selected circle (`drill::holes`). Thread milling cuts the
+//! ring between each selected circle and the thread's major diameter (a hole) or minor
+//! diameter (a boss), the ISO 68-1 basic profile's (`thread::rings`).
 
 use crate::Context;
 use crate::Diagnostic;
@@ -63,13 +65,15 @@ pub fn cut_area(kind: &OpKind, ctx: &Context) -> Result<CutArea, StrategyError> 
         OpKind::Pocket(_) | OpKind::Adaptive(_) | OpKind::Profile(_) | OpKind::Drill(_) => {
             flat_end_mill(ctx, name)?
         }
+        // The thread mill's crest diameter; the tool itself is checked by its plan.
+        OpKind::Thread(_) => ctx.tool.cutter.diameter(),
         _ => {
             return Err(StrategyError::new(
                 code::UNSUPPORTED,
                 format!("{op}/kind"),
                 format!(
-                    "the cut area is shown for profile, pocket, adaptive clearing and drilling, \
-                     not for {name}"
+                    "the cut area is shown for profile, pocket, adaptive clearing, drilling and \
+                     thread milling, not for {name}"
                 ),
             ));
         }
@@ -173,6 +177,27 @@ pub fn cut_area(kind: &OpKind, ctx: &Context) -> Result<CutArea, StrategyError> 
                 .into_iter()
                 .map(|(i, p, dia)| (i, Vec2::new(p.x, p.y), dia))
                 .collect();
+        }
+        OpKind::Thread(t) => {
+            let (rings, diagnostics) = crate::thread::rings(t, ctx)?;
+            out.diagnostics.extend(diagnostics);
+            for (x, y, lo, hi) in rings {
+                let c = Vec2::new(x, y);
+                let circle = |r: f64| {
+                    Polyline::new(
+                        vec![
+                            Vertex::arc(c + Vec2::new(r, 0.0), 1.0),
+                            Vertex::arc(c - Vec2::new(r, 0.0), 1.0),
+                        ],
+                        true,
+                    )
+                };
+                let ring = circle(hi)
+                    .and_then(|outer| Ok(vec![outer, circle(lo)?]))
+                    .and_then(|loops| regions_from_loops(&loops))
+                    .map_err(|e| geo(format!("the thread at ({x}, {y})"), e))?;
+                out.regions.extend(ring);
+            }
         }
         _ => {}
     }

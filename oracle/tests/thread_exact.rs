@@ -234,6 +234,8 @@ const DEPTH: f64 = 3.0;
 
 fn m6() -> ThreadSpec {
     ThreadSpec {
+        crest_d: pathcraft_oracle::thread::basic_crest_d(6.0, 1.0, ThreadKind::Internal),
+        root_d: pathcraft_oracle::thread::basic_root_d(6.0, 1.0, ThreadKind::Internal),
         axis_point: [CX, CY, 0.0],
         axis_dir: [0.0, 0.0, 1.0],
         major_d: 6.0,
@@ -428,6 +430,18 @@ fn m6_mill() -> pathcraft_oracle::thread::MillShape {
 /// blame to the exact check's, and on this block they take minutes where the exact check
 /// takes seconds.
 fn skin_case(bore: f64, widen: f64, off: f64, lead_in: bool, turns: u32) -> (Vec<u32>, bool) {
+    skin_case_leads(bore, widen, widen, off, lead_in, turns)
+}
+
+/// [`skin_case`] with the lead-in widened by `widen_in` and the full turns by `widen`.
+fn skin_case_leads(
+    bore: f64,
+    widen_in: f64,
+    widen: f64,
+    off: f64,
+    lead_in: bool,
+    turns: u32,
+) -> (Vec<u32>, bool) {
     let tol = tolerances();
     let mills = BTreeMap::from([(2, m6_mill())]);
     let (e0, z_start, _) = correct();
@@ -440,7 +454,7 @@ fn skin_case(bore: f64, widen: f64, off: f64, lead_in: bool, turns: u32) -> (Vec
     if lead_in {
         // From the axis to (CX, CY + e) at 90°, over half a turn of radius e/2 about
         // (CX, CY + e/2), rising P/4: the helix's slope P/(2π e) over the arc's length π e/2.
-        let r = 0.5 * e;
+        let r = 0.5 * (e0 + widen_in);
         let rise = 0.25;
         z -= rise;
         for q in 0..2 {
@@ -683,12 +697,21 @@ fn a_removal_under_the_thread_end_over_the_skin_band_is_judged_by_the_rays() {
 
 /// A boss of radius `r` about the axis, from −DEPTH to 0 (a circumscribed 256-gon).
 fn boss(r: f64) -> Mesh {
-    let n = 256usize;
-    let rc = r / m::cos(PI / n as f64);
+    let rc = r / m::cos(PI / BOSS_N as f64);
+    boss_with(|_| rc)
+}
+
+/// The sides of [`boss`]: a 256-gon prism whose `k`-th vertical edge, at angle `2πk/256`,
+/// lies `radius(k)` from the axis.
+const BOSS_N: usize = 256;
+
+fn boss_with(radius: impl Fn(usize) -> f64) -> Mesh {
+    let n = BOSS_N;
     let mut verts = Vec::new();
     for z in [0.0, -DEPTH] {
         for k in 0..n {
             let th = TAU * k as f64 / n as f64;
+            let rc = radius(k);
             verts.push(Vec3::new(CX + rc * m::cos(th), CY + rc * m::sin(th), z));
         }
     }
@@ -713,6 +736,16 @@ fn boss(r: f64) -> Mesh {
 fn on_boss(tool: pathcraft_oracle::thread::MillShape, paths: &[MillPath]) -> (Vec<u32>, bool) {
     let tol = tolerances();
     let ext = ThreadSpec {
+        crest_d: pathcraft_oracle::thread::basic_crest_d(
+            m6().major_d,
+            m6().pitch,
+            ThreadKind::External,
+        ),
+        root_d: pathcraft_oracle::thread::basic_root_d(
+            m6().major_d,
+            m6().pitch,
+            ThreadKind::External,
+        ),
         kind: ThreadKind::External,
         ..m6()
     };
@@ -793,4 +826,257 @@ fn the_external_skin_is_judged_as_the_internal_one() {
     let (exact, ok) = on_boss(m6_mill(), &[helix]);
     assert!(ok, "passed its budget");
     assert!(exact.is_empty(), "{exact:?}");
+}
+
+/// The external M10×1.5 thread of #539: a boss whose facets touch the major cylinder along
+/// their middles (its mesh at the major diameter), cut by an 8 mm thread mill with a P/4
+/// crest flat on a descending climb helix posted with 3 decimals (its centre 0.001 mm off the
+/// axis), as M5.46's part 39 is. Each facet runs from the thread's ring, whose points are not
+/// kept, into the skin band outside it; a cell across that line is capped as a skin cell, so
+/// the move is judged within its budget, with no gouge.
+#[test]
+fn a_boss_at_the_major_diameter_is_judged_within_the_budget() {
+    let exact = m10_climb(&boss(5.0));
+    assert!(exact.unsupported.is_none(), "{:?}", exact.unsupported);
+    assert!(exact.gouges.is_empty(), "{:?}", exact.gouges);
+}
+
+/// The cap of a skin cell that runs into the ring (#539) still finds a gouge in its skin part:
+/// on the boss above, one edge where the tooth passes stands `g` outside the major radius and
+/// the next one 1 µm inside it, so the facet between them runs from the ring into the skin. At
+/// `g` = the gouge limit + 1 µm, past the skin band (as wide as the limit), the move is
+/// reported at a point of that facet past the band; at the limit − 1 µm, the facet's outer
+/// part all skin, it is not.
+#[test]
+fn a_gouge_in_the_skin_part_of_a_facet_into_the_ring_is_reported() {
+    let limit = tolerances().gouge_mm;
+    let rc = 5.0 / m::cos(PI / BOSS_N as f64);
+    // The tooth's crest is at angle π − 0.75 halfway through the move.
+    let k0 = ((PI - 0.75) / TAU * BOSS_N as f64).round() as usize;
+    for (g, reported) in [(limit + 1e-3, true), (limit - 1e-3, false)] {
+        let part = boss_with(|k| match k {
+            _ if k == k0 => 5.0 + g,
+            _ if k == k0 + 1 => 5.0 - 1e-3,
+            _ => rc,
+        });
+        let exact = m10_climb(&part);
+        assert!(exact.unsupported.is_none(), "{g}: {:?}", exact.unsupported);
+        assert_eq!(
+            exact.gouges.contains_key(&1),
+            reported,
+            "{g}: {:?}",
+            exact.gouges
+        );
+        // Past the band the facet is no skin: its point counts its whole depth in the tool.
+        if let Some((d, p)) = exact.gouges.get(&1) {
+            let (dx, dy) = (p[0] - CX, p[1] - CY);
+            let r = (dx * dx + dy * dy).sqrt();
+            assert!(
+                *d > limit && r > 5.0 + limit && r <= 5.0 + g,
+                "{g}: {d} at r {r}"
+            );
+        }
+    }
+}
+
+/// The geometry of #538: the correct helix's last turn crosses the part's top, over the skin
+/// a drilled bore 0.0087 mm inside the minor radius leaves, while another thread ending at the
+/// same height is listed first. The groove opens through the top over the skin, the thread's
+/// end face, which is the rays'; the exact check reports no gouge there whichever thread comes
+/// first in the list.
+#[test]
+fn the_top_over_a_skin_is_the_end_face_of_its_own_thread() {
+    let tol = tolerances();
+    let r1 = 0.5 * m6().minor_d();
+    let (e, z_start, _) = correct();
+    let other = ThreadSpec {
+        axis_point: [CX + 30.0, CY, 0.0],
+        ..m6()
+    };
+    // The turn whose tooth centre runs from −0.5 to 0.5: it crosses the top at θ = π.
+    let path = MillPath::Helix(
+        Helix {
+            cx: CX,
+            cy: CY,
+            e,
+            alpha0: 0.0,
+            sweep: TAU,
+            z0: z_start + DEPTH,
+            k: 1.0 / TAU,
+        },
+        0.0,
+    );
+    let mills = BTreeMap::from([(2, m6_mill())]);
+    let moves = [MillMove {
+        tool: 2,
+        path,
+        tag: 1,
+    }];
+    let bvh = Bvh::new(&block_with_hole(r1 - 0.0087));
+    for threads in [vec![m6()], vec![other, m6()]] {
+        let exact = exact_gouges(
+            &mills,
+            &moves,
+            &BTreeSet::new(),
+            &threads,
+            &bvh,
+            tol.gouge_mm,
+            &Cancel::never(),
+        )
+        .unwrap();
+        assert!(exact.unsupported.is_none(), "{:?}", exact.unsupported);
+        assert!(
+            exact.gouges.is_empty(),
+            "{} threads: {:?}",
+            threads.len(),
+            exact.gouges
+        );
+    }
+}
+
+/// The external M10×1.5 climb of [`a_boss_at_the_major_diameter_is_judged_within_the_budget`]
+/// (move tag 1) against `part`.
+fn m10_climb(part: &Mesh) -> pathcraft_oracle::thread_exact::ExactResult {
+    let tol = tolerances();
+    let m10 = ThreadSpec {
+        crest_d: pathcraft_oracle::thread::basic_crest_d(10.0, 1.5, ThreadKind::External),
+        root_d: pathcraft_oracle::thread::basic_root_d(10.0, 1.5, ThreadKind::External),
+        major_d: 10.0,
+        pitch: 1.5,
+        kind: ThreadKind::External,
+        ..m6()
+    };
+    let mill = MillData {
+        d: 8.0,
+        form_angle: 60.0,
+        crest_flat: Some(0.375),
+        crest_r: None,
+        teeth: 1,
+        pitch: None,
+        neck_d: 4.0,
+        neck_len: 8.0,
+        shank_d: 6.0,
+    }
+    .shape()
+    .unwrap();
+    let r1 = 0.5 * m10.minor_d();
+    let c0 = 0.1875 + 2.0 * m::tan(PI / 6.0);
+    // From θ = π (the tooth's centre on the root's middle there, z = −0.75), a quarter turn
+    // and a bit clockwise, down the right-hand screw.
+    let rise = 1.5 / TAU;
+    let path = MillPath::Helix(
+        Helix {
+            cx: CX - 0.001,
+            cy: CY,
+            e: r1 + 4.0,
+            alpha0: PI,
+            sweep: -1.5,
+            z0: -0.75 - c0,
+            // Turning clockwise, the tip falls: k is the rise per radian turned.
+            k: -rise,
+        },
+        0.0,
+    );
+    let mills = BTreeMap::from([(2, mill)]);
+    let moves = [MillMove {
+        tool: 2,
+        path,
+        tag: 1,
+    }];
+    exact_gouges(
+        &mills,
+        &moves,
+        &BTreeSet::new(),
+        &[m10],
+        &Bvh::new(part),
+        tol.gouge_mm,
+        &Cancel::never(),
+    )
+    .unwrap()
+}
+
+/// A move past the exact check's budget is named (#539, rule 2's locations): the lead-in arcs
+/// of #508 widened 0.006 mm, whose witness certificate (the offset wall just outside the tool)
+/// still runs out of it, leave the first arc's tag on the result.
+#[test]
+fn a_move_past_the_budget_is_named() {
+    let r1 = 0.5 * m6().minor_d();
+    let tol = tolerances();
+    let mills = BTreeMap::from([(2, m6_mill())]);
+    let (e0, z_start, _) = correct();
+    let e = e0 + 0.006;
+    let r = 0.5 * e;
+    let rise = 0.25;
+    let mut z = z_start;
+    let mut moves = Vec::new();
+    for q in 0..2 {
+        let a0 = -0.5 * PI + f64::from(q) * 0.5 * PI;
+        moves.push(MillMove {
+            tool: 2,
+            path: MillPath::Helix(
+                Helix {
+                    cx: CX,
+                    cy: CY + r,
+                    e: r,
+                    alpha0: a0,
+                    sweep: 0.5 * PI,
+                    z0: z,
+                    k: rise / PI,
+                },
+                0.0,
+            ),
+            tag: q + 1,
+        });
+        z += 0.5 * rise;
+    }
+    let bvh = Bvh::new(&block_with_hole(r1));
+    let exact = exact_gouges(
+        &mills,
+        &moves,
+        &BTreeSet::new(),
+        &[m6()],
+        &bvh,
+        tol.gouge_mm,
+        &Cancel::never(),
+    )
+    .unwrap();
+    assert!(exact.unsupported.is_some(), "{:?}", exact.gouges);
+    assert!(
+        matches!(exact.unsupported_tag, Some(1 | 2)),
+        "{:?}",
+        exact.unsupported_tag
+    );
+}
+
+/// #31: a move past its budget does not end the check. The lead-in of #447 widened 0.006 mm
+/// (its witness certificate runs out of the budget) is `unsupported`, and the full turn after
+/// it, widened 0.0068 mm (0.0008 mm past the lead-in's end), a flank gouge of 0.0106 mm, is
+/// still named.
+#[test]
+fn a_gouge_after_a_move_past_its_budget_is_still_named() {
+    let r1 = 0.5 * m6().minor_d();
+    let (exact, ok) = skin_case_leads(r1, 0.006, 0.0068, 0.0, true, 1);
+    assert!(!ok, "the lead-in passes its budget");
+    assert_eq!(exact, vec![3], "the full turn's gouge");
+}
+
+/// #31: the lead-in arcs of #508 widened 0.0068 mm reach 0.00977 mm deep at most, 0.33 µm
+/// under `tol.gouge + DIST_EPS`. With Lipschitz bounds alone their search ran out of its budget;
+/// the centred bounds decide it within the budget, with no gouge.
+#[test]
+fn a_lead_in_just_under_the_limit_is_decided_within_the_budget() {
+    let r1 = 0.5 * m6().minor_d();
+    let (exact, ok) = skin_case(r1, 0.0068, 0.0, true, 0);
+    assert!(ok, "passed its budget");
+    assert!(exact.is_empty(), "{exact:?}");
+}
+
+/// #31: the same lead-in widened 0.0076 mm cuts the flank about 0.0102 mm deep, past
+/// `tol.gouge + DIST_EPS`: the centred bounds still report its second arc as a gouge.
+#[test]
+fn a_lead_in_just_past_the_limit_is_a_gouge() {
+    let r1 = 0.5 * m6().minor_d();
+    let (exact, ok) = skin_case(r1, 0.0076, 0.0, true, 0);
+    assert!(ok, "passed its budget");
+    assert_eq!(exact, vec![2]);
 }

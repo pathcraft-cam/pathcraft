@@ -94,9 +94,14 @@ pub fn packages(meta: &Value, root: &Path) -> Result<Vec<Package>, String> {
         let manifest = p["manifest_path"]
             .as_str()
             .ok_or_else(|| format!("{WHAT}: {name} has no manifest_path"))?;
+        // Both sides canonical: on Windows `canonicalize` gives the root a `\\?\` prefix that
+        // cargo's manifest paths lack, and a symlinked checkout differs the same way.
         let dir = Path::new(manifest)
             .parent()
-            .and_then(|d| d.strip_prefix(&root).ok())
+            .and_then(|d| {
+                let d = d.canonicalize().unwrap_or_else(|_| d.to_path_buf());
+                d.strip_prefix(&root).ok().map(Path::to_path_buf)
+            })
             .ok_or_else(|| format!("{WHAT}: {name} is outside the workspace"))?;
         let dir = dir
             .components()
@@ -462,8 +467,11 @@ pub fn jobs(
     let mut jobs = BTreeMap::new();
     jobs.insert("checks".to_owned(), true);
     jobs.insert("deny".to_owned(), all);
-    jobs.insert("golden".to_owned(), all || sel.output);
-    jobs.insert("corpus".to_owned(), all || sel.output);
+    // One value for both (D115): verify-corpus in `corpus` reads the committed verify reports,
+    // which only `golden` proves equal to a fresh run, so neither is ever selected alone.
+    let output = all || sel.output;
+    jobs.insert("golden".to_owned(), output);
+    jobs.insert("corpus".to_owned(), output);
     for (i, (part, members)) in test_parts.iter().enumerate() {
         let rest = i.saturating_add(1) == test_parts.len();
         let needed = all
@@ -562,6 +570,35 @@ mod tests {
             tested_examples: Vec::new(),
             examples: Vec::new(),
         }
+    }
+
+    /// A manifest path that is not canonical (Windows' paths without the `\\?\` prefix that
+    /// `canonicalize` adds to the root; here a symlinked checkout) is still inside the
+    /// workspace. Before the fix: "cargo metadata: pathcraft-engine is outside the workspace".
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_path_that_is_not_canonical_is_inside_the_workspace() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap();
+        let link_dir = std::env::temp_dir().join("pathcraft-affected-symlink");
+        let _ = std::fs::remove_dir_all(&link_dir);
+        std::fs::create_dir_all(&link_dir).unwrap();
+        let link = link_dir.join("checkout");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let manifest = link.join("crates/engine/Cargo.toml");
+        let meta = json!({ "packages": [{
+            "name": "pathcraft-engine",
+            "manifest_path": manifest.to_str().unwrap(),
+            "dependencies": [],
+            "targets": [],
+        }]});
+        let pkgs = packages(&meta, &root).unwrap();
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!(pkgs[0].dir, "crates/engine");
+        let _ = std::fs::remove_dir_all(&link_dir);
     }
 
     /// A small copy of the workspace's shape.
@@ -925,6 +962,43 @@ mod tests {
             "docs/agent-tutorial.md.bak"
         ));
         assert!(!covers("docs/guide", "docs/guidebook.md"));
+    }
+
+    /// D115: verify-corpus (the `corpus` job) checks the committed verify reports, which only
+    /// the `golden` job proves current, so every selection runs both or neither.
+    #[test]
+    fn golden_and_corpus_are_always_selected_together() {
+        let changes: &[&[&str]] = &[
+            &[],
+            &["crates/strategy/src/pocket.rs"],
+            &["crates/ui-egui/src/lib.rs"],
+            &["corpus/01-block/job.json"],
+            &["corpus/01-block/expect.json"],
+            &["tests/golden/01-block/expected.verify.json"],
+            &["tests/golden/01-block/fluidnc/expected.nc"],
+            &["machines/generic-grbl-300x300.json"],
+            &["oracle/src/lib.rs"],
+            &["apps/pathcraft-cli/src/main.rs"],
+            &["xtask/src/main.rs"],
+            &["docs/oracle.md"],
+            &["README.md"],
+            &["Cargo.lock"],
+            &[".github/workflows/queue.yml"],
+            &["corpus"],
+        ];
+        let mut seen = BTreeSet::new();
+        for files in changes {
+            let s = sel(files);
+            let j = jobs(&s, &ws(), PARTS);
+            assert_eq!(j["golden"], j["corpus"], "{files:?}");
+            seen.insert(j["golden"]);
+        }
+        // Both cases occur, so the check is not vacuous.
+        assert_eq!(seen, BTreeSet::from([false, true]));
+        let mut all = sel(&[]);
+        all.all = Some("everything".to_owned());
+        let j = jobs(&all, &ws(), PARTS);
+        assert!(j["golden"] && j["corpus"]);
     }
 
     #[test]

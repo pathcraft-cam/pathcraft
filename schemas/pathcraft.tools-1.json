@@ -18,6 +18,13 @@
         "$ref": "#/$defs/LibraryLaser"
       }
     },
+    "name": {
+      "description": "The library's name, as the user sees it and a job's `libraries` and a job tool's\n`library` name it (D119). Default: none.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "schema": {
       "description": "Always `pathcraft.tools/1`.",
       "type": "string"
@@ -282,7 +289,15 @@
           "type": "boolean"
         },
         "material": {
-          "$ref": "#/$defs/Material"
+          "description": "The stock material these feeds are for. Default: none, the tool's default preset (M2h.1),\nfor a material no other preset of the tool names; a tool has at most one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Material"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "plunge": {
           "description": "mm/min.",
@@ -306,7 +321,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "material",
         "rpm",
         "cut",
         "plunge",
@@ -412,6 +426,13 @@
           "description": "Demo data: a tool PathCraft ships for trying it out, not a product's data. Its\ndimensions are an example; measure your own tool. Default: false.",
           "type": "boolean"
         },
+        "group": {
+          "description": "The user's folder for the tool under its kind (D119), such as \"roughing\". Default: none,\nthe kind itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "description": "Unique in the library; the tool keeps it in a job when no job tool has it yet.",
           "type": "string"
@@ -447,19 +468,20 @@
           ]
         },
         {
+          "description": "A plastic; `kind` names which (PMMA, POM). Default: none, any plastic (M2h.1).",
           "type": "object",
           "properties": {
             "plastic": {
               "type": "object",
               "properties": {
                 "kind": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "kind"
-              ]
+              "additionalProperties": false
             }
           },
           "additionalProperties": false,
@@ -468,19 +490,20 @@
           ]
         },
         {
+          "description": "A wood; `kind` names which (oak, MDF). Default: none, any wood (M2h.1).",
           "type": "object",
           "properties": {
             "wood": {
               "type": "object",
               "properties": {
                 "kind": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "kind"
-              ]
+              "additionalProperties": false
             }
           },
           "additionalProperties": false,

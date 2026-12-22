@@ -188,6 +188,73 @@ pub struct SimGrid {
     pub heights_f32: String,
     /// Cells with material above the bottom.
     pub material_cells: usize,
+    /// The thread region's stock (D92), where the oracle judged a thread mill's moves on its
+    /// tri-dexel columns: draw it instead of the grid over its cells. Absent without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<SimRegion>,
+}
+
+/// The thread region's stock (D92, M5.48): its tri-dexel columns, each the material along Z
+/// over one cell of the region's lattice, in the workpiece frame. Outside the region the stock
+/// is the grid's; over the region's cells it is these columns. Draw them as the boundary of
+/// their boxes (each interval of a column a box over its cell): `engine::sim_region`'s
+/// `RegionColumns::from_flat` and `mesh` build that mesh, which a vertical line through a cell
+/// meets exactly at the column's interval ends.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SimRegion {
+    /// The region's cell, mm: column `(i, j)` stands over `[i·cell_mm, (i+1)·cell_mm] ×
+    /// [j·cell_mm, (j+1)·cell_mm]` of the workpiece frame.
+    pub cell_mm: f64,
+    pub columns: usize,
+    pub intervals: usize,
+    /// Base64 of little-endian `i32`, three per column, rows (`j` rising) then `i` rising:
+    /// `i`, `j` and the column's number of intervals.
+    pub columns_i32: String,
+    /// Base64 of little-endian `f32`, two per interval in the columns' order: its bottom and
+    /// top, mm, rising within a column.
+    pub intervals_f32: String,
+    /// Why the oracle could not follow the region, or could not give it (its snapshot
+    /// budget, a cap). It then has no columns: `cell_mm` 0, `columns` and `intervals` 0, and
+    /// both data strings empty; the stock is the grid's there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsupported: Option<String>,
+}
+
+impl SimRegion {
+    /// A region the oracle could not give (its snapshot budget, a cap): no columns, and why.
+    /// The stock comes as before; only the region is missing.
+    pub(crate) fn failed(why: String) -> SimRegion {
+        SimRegion {
+            cell_mm: 0.0,
+            columns: 0,
+            intervals: 0,
+            columns_i32: String::new(),
+            intervals_f32: String::new(),
+            unsupported: Some(why),
+        }
+    }
+
+    /// [`SimRegion::of`], or the region as failed with its reason.
+    pub(crate) fn of_or_failed(r: &pathcraft_oracle::RegionStock) -> SimRegion {
+        SimRegion::of(r).unwrap_or_else(|e| SimRegion::failed(e.message))
+    }
+
+    pub(crate) fn of(r: &pathcraft_oracle::RegionStock) -> Result<SimRegion, CommandError> {
+        let c = crate::sim_region::RegionColumns::of(r);
+        let (cols, ivs) = c
+            .to_flat()
+            .map_err(|e| CommandError::new(code::INVALID_PARAMS, format!("the region: {e}")))?;
+        let cb: Vec<u8> = cols.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let ib: Vec<u8> = ivs.iter().flat_map(|v| v.to_le_bytes()).collect();
+        Ok(SimRegion {
+            cell_mm: c.cell,
+            columns: c.columns.len(),
+            intervals: c.intervals(),
+            columns_i32: base64::encode(&cb),
+            intervals_f32: base64::encode(&ib),
+            unsupported: c.unsupported,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -520,8 +587,12 @@ impl Command for Stock {
             Ok(s) => s,
             Err(e) => return Err(forget_if_cancelled(ctx, &key, made, e)),
         };
+        let regions = match sim::regions_after(sim, &timeline.steps, &asked, &cancel) {
+            Ok(r) => r,
+            Err(e) => return Err(forget_if_cancelled(ctx, &key, made, e)),
+        };
         let mut grids = Vec::with_capacity(asked.len());
-        for (k, hm) in asked.iter().zip(stocks) {
+        for ((k, hm), region) in asked.iter().zip(stocks).zip(regions) {
             let hm = hm.ok_or_else(no_model)?;
             let g = sim::reduce(&hm, &sim.input.stock, stride)?;
             let heights: Vec<u8> = g.heights.iter().flat_map(|h| h.to_le_bytes()).collect();
@@ -541,6 +612,10 @@ impl Command for Stock {
                     top: g.top,
                     heights_f32: base64::encode(&heights),
                     material_cells: g.material_cells,
+                    region: match region {
+                        Ok(r) => r.as_ref().map(SimRegion::of_or_failed),
+                        Err(why) => Some(SimRegion::failed(why)),
+                    },
                 },
             });
         }
@@ -730,6 +805,11 @@ pub struct SimAdvance {
     /// Base64 of little-endian `f32`, the rectangle's heights row-major (`j · nx + i` within
     /// it), each in `[bottom, top]`; `bottom` where no material is left.
     pub heights_f32: String,
+    /// The thread region's stock at `at` (D92), as `sim.stock` gives it. With `full` it is the
+    /// region, and absent when there is none. Otherwise it comes only when a column of the
+    /// region changed from the stock after `from`; absent, the caller's region still holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<SimRegion>,
 }
 
 impl Command for Advance {
@@ -835,7 +915,7 @@ impl Command for Advance {
             // The steps do not depend on the chord tolerance (a step is a line with a move), so
             // the coarsest makes the fewest segments.
             let t = sim::timeline(sim, 10.0, crate::preview::MAX_SEGMENTS)?;
-            sim.play = Some(Box::new(crate::play::Play::new(sim, &t.steps)));
+            sim.play = Some(Box::new(crate::play::Play::new(sim, &t, &cancel)?));
         }
         let setup = sim.setup.clone();
         let shape = sim.input.stock;
@@ -863,6 +943,18 @@ impl Command for Advance {
             Ok(s) => s,
             Err(e) => return Err(forget_if_cancelled(ctx, &key, made, e)),
         };
+        let region = match play.region(&change, &cancel) {
+            Ok(crate::play::RegionNews::Unchanged | crate::play::RegionNews::Region(None)) => None,
+            Ok(crate::play::RegionNews::Region(Some(r))) => Some(SimRegion::of_or_failed(&r)),
+            Ok(crate::play::RegionNews::Failed(why)) => Some(SimRegion::failed(why)),
+            Err(e) => return Err(forget_if_cancelled(ctx, &key, made, e)),
+        };
+        let play = ctx
+            .session
+            .simulations
+            .get_mut(&key)
+            .and_then(|s| s.play.as_deref_mut())
+            .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no playback"))?;
         let point = play.point(at);
         let hm = play.stock().ok_or_else(|| no_model(&diagnostics))?;
         let (full, rect) = match change {
@@ -917,6 +1009,7 @@ impl Command for Advance {
                     ny: rect.ny,
                 },
                 heights_f32: base64::encode(&bytes),
+                region,
             },
             diagnostics,
         })

@@ -27,6 +27,9 @@ mod tab_tests;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod walls;
+#[cfg(test)]
+mod walls_tests;
 
 use crate::Chain;
 use crate::Context;
@@ -380,6 +383,39 @@ struct Piece {
     part: bool,
 }
 
+/// The regions the profile runs round: the 3D part's (`walls`) or the drawing's selection.
+fn selected_regions(
+    ctx: &Context,
+    from_part: Option<&walls::FromPart<'_>>,
+) -> Result<Vec<Region>, StrategyError> {
+    match from_part {
+        Some(f) => Ok(f.regions.clone()),
+        None => planar::selected_regions(ctx, &ctx.select),
+    }
+}
+
+/// The curves a profile `on` them follows, with their indices: the boundaries of the 3D part's
+/// regions, or the drawing's selected curves.
+fn selected_curves<'a>(
+    ctx: &'a Context,
+    from_part: Option<&walls::FromPart<'_>>,
+) -> Result<Vec<(usize, std::borrow::Cow<'a, Polyline>)>, StrategyError> {
+    match from_part {
+        Some(f) => Ok(f
+            .regions
+            .iter()
+            .flat_map(|r| std::iter::once(r.outer()).chain(r.holes()))
+            .cloned()
+            .map(std::borrow::Cow::Owned)
+            .enumerate()
+            .collect()),
+        None => Ok(planar::selected_curves(ctx, &ctx.select)?
+            .into_iter()
+            .map(|(i, c)| (i, std::borrow::Cow::Borrowed(c)))
+            .collect()),
+    }
+}
+
 /// The regions that share a loop: each one's selection index and its outline's edges.
 type Owners = Vec<(usize, Vec<(Vec2, Vec2)>)>;
 
@@ -392,7 +428,10 @@ impl Strategy for Profile {
         };
         let h = ctx.heights;
         let top = h.top.unwrap_or(ctx.stock.max.z);
-        let Some(bottom) = h.bottom else {
+        // A 3D part's picked walls or silhouette (M2j.5): the contours, and the bottom where
+        // the operation sets none (D132, D134).
+        let from_part = walls::read(self, ctx)?;
+        let Some(bottom) = h.bottom.or(from_part.as_ref().map(|f| f.bottom)) else {
             return err(
                 code::INVALID_VALUE,
                 "/heights/bottom",
@@ -407,18 +446,9 @@ impl Strategy for Profile {
                 format!("{bottom} (with allowance_z) is not below the top {top}"),
             );
         }
-        if top - bottom > ctx.tool.flute_length {
-            // Deeper than the flutes, the shank would rub the wall it just cut.
-            return err(
-                code::INVALID_VALUE,
-                "/heights/bottom",
-                format!(
-                    "the profile is {} mm deep, more than the flute length {} mm",
-                    top - bottom,
-                    ctx.tool.flute_length
-                ),
-            );
-        }
+        // Deeper than the flutes, a shank as wide as the cut would rub the wall it just cut.
+        let flute_note =
+            crate::flute_depth(ctx, "the profile", top - bottom, crate::Walls::Vertical)?;
         // The cut's width: a flat end mill's diameter, or with isolation passes (M5.9) the
         // tool's width at the depth, which is also a V-bit's or an engraver's.
         let isolation = isolation::Passes::of(
@@ -499,6 +529,13 @@ impl Strategy for Profile {
 
         // The paths of the tool centre, oriented for the cut direction.
         let mut diagnostics = Vec::new();
+        if let Some(f) = &from_part {
+            diagnostics.extend(f.differences(self, h.bottom, op));
+            // The tool reaches its diameter and the allowance beyond the walls.
+            let reach = d + h.allowance_xy.unwrap_or(0.0).max(0.0) + crate::WALL_MARGIN;
+            f.check_beside(self.side, bottom, reach, ctx)?;
+        }
+        diagnostics.extend(flute_note);
         if let Some(p) = &isolation {
             diagnostics.push(p.diagnostic(ctx, top - bottom));
         }
@@ -531,7 +568,7 @@ impl Strategy for Profile {
         let keep = Some(if climb { Side::Right } else { Side::Left });
         match self.side {
             ProfileSide::Outside => {
-                outside_parts = distinct(planar::selected_regions(ctx, &ctx.select)?);
+                outside_parts = distinct(selected_regions(ctx, from_part.as_ref())?);
                 let areas = outside_area(ctx, &outside_parts, d)?;
                 // What the round tool leaves when it works around the regions: their inside
                 // corners, the holes it does not fit into and the gaps between regions it
@@ -632,7 +669,7 @@ impl Strategy for Profile {
                 }
             }
             ProfileSide::Inside => {
-                let regions = planar::selected_regions(ctx, &ctx.select)?;
+                let regions = selected_regions(ctx, from_part.as_ref())?;
                 for (ri, r) in regions.iter().enumerate() {
                     let grown = centre_area(ctx, r, ri, false, d)?;
                     if grown.is_empty() {
@@ -696,7 +733,8 @@ impl Strategy for Profile {
                 }
             }
             ProfileSide::On => {
-                for (ci, c) in planar::selected_curves(ctx, &ctx.select)? {
+                for (ci, c) in selected_curves(ctx, from_part.as_ref())? {
+                    let c: &Polyline = &c;
                     if self.tabs.is_some() && !c.is_closed() {
                         return err(
                             code::UNSUPPORTED,

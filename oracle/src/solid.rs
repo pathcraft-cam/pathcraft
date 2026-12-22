@@ -113,7 +113,12 @@ fn box_dist2(min: Vec3, max: Vec3, p: Vec3) -> f64 {
 
 impl Bvh {
     pub fn new(mesh: &Mesh) -> Bvh {
-        let mut tris: Vec<[Vec3; 3]> = mesh.iter_triangles().collect();
+        Bvh::from_triangles(mesh.iter_triangles().collect())
+    }
+
+    /// The tree over `tris`, which need not form a closed surface (for distance queries; the
+    /// inside test needs a closed one).
+    pub fn from_triangles(mut tris: Vec<[Vec3; 3]>) -> Bvh {
         let mut nodes = vec![Node {
             min: Vec3::ZERO,
             max: Vec3::ZERO,
@@ -230,6 +235,35 @@ impl Bvh {
                 for t in self.leaf(n) {
                     let q = closest_on_triangle(p, t);
                     best2 = best2.min((q - p).dot(q - p));
+                }
+            } else {
+                stack.push(n.first as usize + 1);
+                stack.push(n.first as usize);
+            }
+        }
+        best2.sqrt()
+    }
+
+    /// An upper bound of the distance to the surface over the segment `a b`: the smallest, over
+    /// the triangles, of the larger of its distances from `a` and from `b`. The distance to one
+    /// triangle is convex along a segment, so its largest value there is at an end; the distance
+    /// to the surface is the smallest of them, so its largest value over the segment is at most
+    /// this. Over one triangle parallel to the segment it is exact (review of #604, B2); a search
+    /// that splits the segment reaches that on every face.
+    pub fn segment_bound(&self, a: Vec3, b: Vec3) -> f64 {
+        let mut best2 = f64::INFINITY;
+        let mut stack = vec![0usize];
+        while let Some(i) = stack.pop() {
+            let Some(n) = self.nodes.get(i) else { continue };
+            // Every triangle in the box is at least this far from one of the ends.
+            if box_dist2(n.min, n.max, a).max(box_dist2(n.min, n.max, b)) >= best2 {
+                continue;
+            }
+            if n.count > 0 {
+                for t in self.leaf(n) {
+                    let (qa, qb) = (closest_on_triangle(a, t), closest_on_triangle(b, t));
+                    let d2 = (qa - a).dot(qa - a).max((qb - b).dot(qb - b));
+                    best2 = best2.min(d2);
                 }
             } else {
                 stack.push(n.first as usize + 1);

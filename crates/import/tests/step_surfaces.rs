@@ -11,6 +11,7 @@ use pathcraft_import::step::Limits;
 use pathcraft_import::step::StepError;
 use pathcraft_import::step::TOLERANCE_MM;
 use pathcraft_import::step::block_file;
+use pathcraft_import::step::box_file;
 use pathcraft_import::step::bspline_top_file;
 use pathcraft_import::step::cone_file;
 use pathcraft_import::step::cylinder_file;
@@ -378,4 +379,197 @@ fn mutated_solids_never_panic() {
             let _ = read(&bytes, MM, Limits::default());
         }
     }
+}
+
+/// The triangles of face `k` of an import: the run `face_triangles[k]` after the runs before it.
+fn face_run(m: &Mesh, runs: &[usize], k: usize) -> Vec<[Vec3; 3]> {
+    let first: usize = runs[..k].iter().sum();
+    (first..first + runs[k])
+        .map(|i| m.triangle(i).unwrap())
+        .collect()
+}
+
+/// M2h.11: the import says which of the mesh's triangles each B-rep face gave, in the shell's
+/// order. A box's six faces are two triangles each, every one on its face's plane and facing
+/// its way, in the order the file lists the faces: -Z, +Z, -Y, +Y, -X, +X.
+#[test]
+fn a_boxs_faces_are_runs_of_its_triangles_in_shell_order() {
+    let (m, report) = read(
+        box_file([30.0, 20.0, 10.0], false).as_bytes(),
+        MM,
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(report.faces, 6);
+    assert_eq!(report.face_triangles, vec![2; 6]);
+    assert_eq!(
+        report.face_triangles.iter().sum::<usize>(),
+        m.triangle_count()
+    );
+    let normals = [
+        Vec3::new(0.0, 0.0, -1.0),
+        Vec3::new(0.0, 0.0, 1.0),
+        Vec3::new(0.0, -1.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(-1.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+    ];
+    let size = Vec3::new(30.0, 20.0, 10.0);
+    for (k, n) in normals.iter().enumerate() {
+        // The plane's offset: 0 for a face through the origin, else the box's size along it.
+        let d = n.dot(size).max(0.0);
+        for [a, b, c] in face_run(&m, &report.face_triangles, k) {
+            let normal = (b - a).cross(c - a);
+            assert!(normal.dot(*n) > 0.0, "face {k}");
+            for p in [a, b, c] {
+                assert!((p.dot(*n) - d).abs() < 1e-9, "face {k}: {p}");
+            }
+        }
+    }
+}
+
+/// The runs cover the mesh on curved solids too, one entry per face and none empty, and the
+/// same bytes give the same runs: a cylinder's three faces (seamless) and a torus.
+#[test]
+fn every_faces_run_is_stated_and_the_same_for_the_same_bytes() {
+    for text in [
+        cylinder_file(5.0, 7.0, false),
+        cylinder_file(5.0, 7.0, true),
+        torus_file(10.0, 3.0),
+        block_file([40.0, 30.0, 12.0], 3.0, &[[12.0, 15.0, 2.5]]),
+    ] {
+        let (m, r) = read(text.as_bytes(), MM, Limits::default()).unwrap();
+        assert_eq!(r.face_triangles.len(), r.faces);
+        assert!(r.face_triangles.iter().all(|&n| n > 0));
+        assert_eq!(r.face_triangles.iter().sum::<usize>(), m.triangle_count());
+        let (_, again) = read(text.as_bytes(), MM, Limits::default()).unwrap();
+        assert_eq!(again.face_triangles, r.face_triangles);
+    }
+}
+
+/// The face of every triangle of an import (`face_triangles`' runs).
+fn face_of_triangles(runs: &[usize]) -> Vec<usize> {
+    runs.iter()
+        .enumerate()
+        .flat_map(|(k, &n)| std::iter::repeat_n(k, n))
+        .collect()
+}
+
+/// Checks every edge of an import against its mesh (M2j.13): its chain of vertices runs along
+/// edges of the mesh, each of them an edge of a triangle of each of the edge's faces, and every
+/// mesh edge between triangles of two different faces lies on some B-rep edge. Returns the
+/// edges' face pairs.
+fn check_edges(m: &Mesh, report: &pathcraft_import::step::StepReport) -> Vec<Vec<usize>> {
+    use std::collections::BTreeMap;
+    use std::collections::BTreeSet;
+    let face_of = face_of_triangles(&report.face_triangles);
+    // Undirected mesh edge -> the faces of the triangles using it.
+    let mut by_edge: BTreeMap<(u32, u32), BTreeSet<usize>> = BTreeMap::new();
+    for (t, tri) in m.triangles().iter().enumerate() {
+        for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+            by_edge
+                .entry((a.min(b), a.max(b)))
+                .or_default()
+                .insert(face_of[t]);
+        }
+    }
+    let mut covered: BTreeSet<(u32, u32)> = BTreeSet::new();
+    for (i, e) in report.edges.iter().enumerate() {
+        assert!(e.vertices.len() >= 2, "edge {i}: {e:?}");
+        assert!(!e.faces.is_empty() && e.faces.len() <= 2, "edge {i}: {e:?}");
+        for w in e.vertices.windows(2) {
+            let key = (w[0].min(w[1]), w[0].max(w[1]));
+            let faces = by_edge
+                .get(&key)
+                .unwrap_or_else(|| panic!("edge {i}: {key:?} is no edge of the mesh"));
+            for f in &e.faces {
+                assert!(faces.contains(f), "edge {i}: face {f} does not use {key:?}");
+            }
+            covered.insert(key);
+        }
+    }
+    for (key, faces) in &by_edge {
+        if faces.len() > 1 {
+            assert!(
+                covered.contains(key),
+                "{key:?} between faces {faces:?} is on no edge"
+            );
+        }
+    }
+    report.edges.iter().map(|e| e.faces.clone()).collect()
+}
+
+/// M2j.13: a box's 12 edges, each between two of its faces, from corner to corner, in the
+/// order the faces first use them; the same for the same bytes.
+#[test]
+fn a_boxs_edges_join_its_faces_corner_to_corner() {
+    let text = box_file([30.0, 20.0, 10.0], false);
+    let (m, report) = read(text.as_bytes(), MM, Limits::default()).unwrap();
+    assert_eq!(report.edges.len(), 12);
+    let pairs = check_edges(&m, &report);
+    assert!(pairs.iter().all(|f| f.len() == 2), "{pairs:?}");
+    // Every pair of adjacent faces once: the box has 12 such pairs.
+    let mut sorted = pairs.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), 12);
+    // The first face (-Z, face 0) uses the first four edges.
+    assert!(pairs[..4].iter().all(|f| f[0] == 0), "{pairs:?}");
+    for e in &report.edges {
+        for v in [e.vertices[0], *e.vertices.last().unwrap()] {
+            let p = m.vertices()[v as usize];
+            for (c, s) in [(p.x, 30.0), (p.y, 20.0), (p.z, 10.0)] {
+                assert!(c == 0.0 || c == s, "{p}");
+            }
+        }
+    }
+    let (_, again) = read(text.as_bytes(), MM, Limits::default()).unwrap();
+    assert_eq!(again.edges, report.edges);
+}
+
+/// A cylinder's circles are closed edges between its side and its caps; with a seam, the seam
+/// line is an edge that the side meets itself along (one face).
+#[test]
+fn a_cylinders_edges_are_its_circles_and_its_seam() {
+    for seam in [false, true] {
+        let (m, report) = read(
+            cylinder_file(12.5, 30.0, seam).as_bytes(),
+            MM,
+            Limits::default(),
+        )
+        .unwrap();
+        check_edges(&m, &report);
+        let closed: Vec<_> = report
+            .edges
+            .iter()
+            .filter(|e| e.vertices.first() == e.vertices.last())
+            .collect();
+        assert_eq!(closed.len(), 2, "seam {seam}: {:?}", report.edges);
+        for c in &closed {
+            assert_eq!(c.faces.len(), 2, "seam {seam}");
+            assert!(
+                c.vertices.len() > 8,
+                "a circle in chords: {}",
+                c.vertices.len()
+            );
+        }
+        let open = report.edges.len() - closed.len();
+        if seam {
+            assert!(open >= 1, "{:?}", report.edges);
+        }
+    }
+}
+
+/// A block with rounded corners and holes: every edge lies on the mesh between its faces, and
+/// every meeting of two faces in the mesh lies on an edge.
+#[test]
+fn a_blocks_edges_cover_every_meeting_of_its_faces() {
+    let text = block_file(
+        [60.0, 40.0, 12.0],
+        6.0,
+        &[[20.0, 20.0, 5.0], [42.0, 15.0, 3.0]],
+    );
+    let (m, report) = read(text.as_bytes(), MM, Limits::default()).unwrap();
+    let pairs = check_edges(&m, &report);
+    assert!(!pairs.is_empty());
 }

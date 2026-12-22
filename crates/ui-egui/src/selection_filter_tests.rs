@@ -32,11 +32,15 @@ const CIRCLE: PickKind = PickKind::Circle;
 /// A corpus job open (its part file `part`), laid out tall.
 fn open(job: &[u8], part: (&str, &[u8])) -> Harness<'static, Shell> {
     let mut host = MemHost::default();
-    host.files.insert("/w/job.json".into(), job.to_vec());
-    host.files.insert(format!("/w/{}", part.0), part.1.to_vec());
+    host.files
+        .insert(crate::abs!("/w/job.json").into(), job.to_vec());
+    host.files.insert(
+        format!("{}/w/{}", crate::harness::DRIVE, part.0),
+        part.1.to_vec(),
+    );
     let mut h = harness_sized(shell_with(host), TALL);
     h.state_mut()
-        .call("job.open", json!({ "path": "/w/job.json" }))
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
         .unwrap();
     h.state_mut().refresh();
     h.run();

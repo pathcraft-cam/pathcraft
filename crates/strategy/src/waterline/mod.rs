@@ -43,6 +43,7 @@
 //! passes inside the boundary (the chord across an inside corner of the free space), until
 //! every move's middle lies within `tighten::TIGHT` of it, and names the moves that stay slack.
 
+mod faces;
 mod narrow;
 mod net;
 mod refine;
@@ -50,6 +51,8 @@ mod refine;
 mod tests;
 #[cfg(test)]
 mod tests_corners;
+#[cfg(test)]
+mod tests_faces;
 mod tighten;
 
 use crate::Chain;
@@ -76,12 +79,14 @@ use pathcraft_geom::Vec3;
 use pathcraft_job::CutDirection;
 use pathcraft_job::Selection;
 use pathcraft_job::Slope;
+use pathcraft_job::WaterlineOrder;
 use pathcraft_mesh::Bvh;
 use pathcraft_mesh::DropCutter;
 use pathcraft_mesh::DropError;
 use pathcraft_mesh::Mesh;
 use pathcraft_tool::Cutter;
 use refine::Probe;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use tighten::Around;
 use tighten::Slack;
@@ -105,7 +110,7 @@ const SAME_LEVEL: f64 = 1e-6;
 /// Unresolved features closer than this many tool radii are one place.
 const SAME_PLACE: f64 = 1.0;
 /// At most this many places are reported one by one; the rest are counted.
-const MAX_REPORTED: usize = 20;
+pub(crate) const MAX_REPORTED: usize = 20;
 
 /// The parameters of a waterline operation. Heights (`top`, `bottom`, `step_down`,
 /// `allowance_xy`, `allowance_z`) come from the operation's `heights`.
@@ -120,6 +125,8 @@ pub struct Waterline {
     /// (D53, [`crate::slope`]): a loop is kept where its vertices lie in the region, as open
     /// pieces where it leaves it; `None`: every loop whole.
     pub slope: Option<Slope>,
+    /// The order of the loops (M2h.14): level by level, or stack by stack ([`region_order`]).
+    pub order: WaterlineOrder,
 }
 
 impl Default for Waterline {
@@ -128,6 +135,7 @@ impl Default for Waterline {
             direction: CutDirection::default(),
             flat_levels: true,
             slope: None,
+            order: WaterlineOrder::default(),
         }
     }
 }
@@ -139,6 +147,7 @@ impl Waterline {
             direction: w.direction,
             flat_levels: w.flat_levels,
             slope: w.slope,
+            order: w.order,
         }
     }
 }
@@ -193,6 +202,8 @@ struct LevelLoops {
     stopped: Option<Vec2>,
     unreached: Vec<(Vec2, f64)>,
     slack: Vec<Slack>,
+    /// The selected faces the kept loops come within the band of (M2h.12).
+    touched: BTreeSet<u32>,
 }
 
 /// A place on a level a diagnostic is about, with a size (an area, or 0).
@@ -243,21 +254,32 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     let a_xy = allowance(h.allowance_xy, "allowance_xy")?;
     let a_z = allowance(h.allowance_z, "allowance_z")?;
 
-    let select = match &ctx.select {
+    // A `faces` selection limits the loops to the faces (M2h.12, `faces`); the other kinds
+    // name 2D geometry a waterline does not read.
+    let select_at = format!("{op}/geometry/select/faces");
+    let selected = match &ctx.select {
         Selection::All => None,
-        Selection::Faces(_) => Some("faces"),
-        Selection::Edges(_) => Some("edges"),
-        Selection::Curves(_) => Some("curves"),
-        Selection::Regions(_) => Some("regions"),
+        Selection::Faces(entries) => Some(faces::Selected::new(
+            part,
+            ctx.faces.as_ref(),
+            entries,
+            &select_at,
+        )?),
+        Selection::Edges(_) | Selection::Curves(_) | Selection::Regions(_) => {
+            let kind = match &ctx.select {
+                Selection::Edges(_) => "edges",
+                Selection::Curves(_) => "curves",
+                _ => "regions",
+            };
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{op}/geometry/select/{kind}"),
+                "waterline finishes the whole part (`all`) or its selected faces (`faces`); \
+                 selecting other parts of it is not implemented"
+                    .to_owned(),
+            ));
+        }
     };
-    if let Some(kind) = select {
-        return Err(StrategyError::new(
-            code::UNSUPPORTED,
-            format!("{op}/geometry/select/{kind}"),
-            "waterline finishes the whole part (`all`); selecting parts of it is not \
-             implemented yet",
-        ));
-    }
     if part.triangle_count() == part.degenerate_count() {
         return err(
             code::INVALID_VALUE,
@@ -373,16 +395,51 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     };
     let (base, vertex, check, arc) = (new(&base_c)?, new(&vertex_c)?, new(&check_c)?, new(&arc_c)?);
     let needle = new(&shape(0.5 * narrow::NEEDLE_D, 0.0))?;
+    // The slope region's reach is the footprint of the cutter whose boundary the loops lie on,
+    // and one margin more for rounding: beside a vertical wall (90°, in every range that reaches
+    // 90°) the contact lies on the footprint's rim, and the loop two margins outside the base
+    // cutter's contour (the module note), so a reach of the base radius alone held no loop
+    // around a vertical wall.
     let region = match &w.slope {
         Some(s) => Some(SlopeRegion::new(
             part,
             s,
-            base_r,
+            base_r + 3.0 * margin,
             &format!("{op}/kind/waterline/slope"),
         )?),
         None => None,
     };
-
+    // The selected faces' test (M2h.12, `faces`): the vertex cutter grown by the band.
+    let band = faces::band(step, radius);
+    // Faces all turned down: no loop can reach them, each is said, and nothing is cut.
+    if let Some(sel) = selected.as_ref().filter(|s| s.untouchable()) {
+        let reach = faces::Reach {
+            top,
+            bottom,
+            d: band,
+            r: base_r + 2.0 * margin,
+            corner,
+            axis,
+            stock: (stock.min.xy(), stock.max.xy()),
+            radius,
+            kept: &[],
+            at: &select_at,
+        };
+        let mut notes = Vec::new();
+        faces::unreached(
+            sel,
+            &BTreeSet::new(),
+            &reach,
+            &|| ctx.checkpoint(),
+            &mut notes,
+        )?;
+        let why: Vec<&str> = notes.iter().map(|d| d.message.as_str()).collect();
+        return err(
+            code::NOTHING_TO_CUT,
+            "/geometry/select/faces",
+            format!("no selected face can get a loop: {}", why.join("; ")),
+        );
+    }
     // The net over the stock, wide enough that every loop around material the tool can reach
     // lies inside it.
     let (smin, smax) = (stock.min.xy(), stock.max.xy());
@@ -492,6 +549,27 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             .contours(&probe.cut, limit, &ctx.cancel)
             .map_err(place_err(z))?;
         let mut out = LevelLoops::default();
+        // The selected surface up to the band above the level, and the test over it (M2h.12,
+        // `faces`).
+        let surface = match &selected {
+            Some(s) => Some(s.below(limit + band, &select_at)?),
+            None => None,
+        };
+        let touch = match &surface {
+            Some(b) => Some(
+                faces::Touch::new(b, base_r + 2.0 * margin, corner, band, axis)
+                    .map_err(drop_err)?,
+            ),
+            None => None,
+        };
+        // Where a loop is kept (`pieces`): in the slope region and on the selected faces. A
+        // loop vertex on a face counts the face as reached (`faces::unreached`); the space
+        // between the nodes is searched where the tool would be on the faces, without counting.
+        let tally = faces::Tally::new(touch.as_ref(), limit);
+        let on_faces = |p: Vec2, count: bool| tally.on_faces(p, count);
+        let in_slope = |p: Vec2| region.as_ref().is_none_or(|r| r.contains(p));
+        // With `count`, a kept loop's vertex: it counts its face as reached.
+        let keep = |p: Vec2, count: bool| in_slope(p) && on_faces(p, count);
         // The cells of the net the loops pass through.
         let mut looped: BTreeSet<(usize, usize)> = BTreeSet::new();
         for ring in found {
@@ -509,11 +587,8 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                     return Ok(Some(out));
                 }
             };
-            out.slack.extend(
-                slack
-                    .into_iter()
-                    .filter(|s| region.as_ref().is_none_or(|r| r.contains(s.at))),
-            );
+            out.slack
+                .extend(slack.into_iter().filter(|s| keep(s.at, false)));
             for (k, &a) in ring.iter().enumerate() {
                 let b = ring.get((k + 1) % ring.len()).copied().unwrap_or(a);
                 let steps = ((b - a).length() / (0.5 * spacing)).ceil().clamp(1.0, 1e6) as usize;
@@ -529,19 +604,19 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             if reverse {
                 ring.reverse();
             }
-            // Closed loops, and open pieces of loops where they leave the slope region.
-            let kept = match &region {
-                None => vec![(ring, true)],
-                Some(region) => {
-                    let inside: Vec<bool> = ring.iter().map(|&p| region.contains(p)).collect();
-                    pieces(&ring, &inside)
-                }
+            // Closed loops, and open pieces of loops where they leave the slope region or the
+            // selected faces.
+            let kept = if region.is_none() && selected.is_none() {
+                vec![(ring, true)]
+            } else {
+                let inside: Vec<bool> = ring.iter().map(|&p| keep(p, true)).collect();
+                pieces(&ring, &inside)
             };
             out.rings.push((points, kept));
         }
         // The space between the net's nodes: room for the tool there gets loops from a finer
         // net of its own, or is reported; so is the space no tool position reaches.
-        let in_region = |p: Vec2| region.as_ref().is_none_or(|r| r.contains(p));
+        let in_region = |p: Vec2| in_slope(p) && on_faces(p, false);
         let near_stock = |p: Vec2| rect_dist(p, smin, smax) < radius && in_region(p);
         let rooms = finder
             .rooms(&probe.cut, limit, &looped, &near_stock, &ctx.cancel)
@@ -554,7 +629,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 probe: &probe,
                 limit,
                 reverse,
-                region: region.as_ref(),
+                keep: &keep,
                 stock: (smin, smax),
                 radius,
             };
@@ -589,6 +664,11 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 });
             }
         }
+        let (touched, failed) = tally.finish();
+        if let Some(e) = failed {
+            out.failed = Some(drop_err(e));
+        }
+        out.touched = touched;
         Ok(Some(out))
     };
     let done = crate::par::map_until(&levels, level_work, |r| match r {
@@ -614,8 +694,13 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     let mut missed: Vec<Missed> = Vec::new();
     let (mut untraced, mut stopped, mut unreached) = (Vec::new(), Vec::new(), Vec::new());
     let mut slack: Vec<Spot> = Vec::new();
+    // The selected faces reached, and every kept vertex with its limit (M2h.12).
+    let mut touched: BTreeSet<u32> = BTreeSet::new();
+    let mut kept: Vec<(Vec2, f64)> = Vec::new();
     let mut at: Option<Vec2> = None;
     let mut budget = MAX_POINTS;
+    // Each level's loops (index in `levels`, height, limit, pieces), in level order.
+    let mut per_level: Vec<(usize, f64, f64, Vec<Piece>)> = Vec::new();
     for (li, (level, done)) in levels.iter().zip(done).enumerate() {
         let (z, limit) = *level;
         let found = match done {
@@ -639,6 +724,10 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         if let Some(e) = found.failed {
             return Err(e);
         }
+        if selected.is_some() {
+            touched.extend(found.touched.iter().copied());
+            kept.extend(loops.iter().flat_map(|l| l.0.iter().map(|&p| (p, limit))));
+        }
         missed.extend(found.worst);
         let spot = |at: Vec2, size: f64| Spot { at, z, size };
         untraced.extend(found.untraced.iter().map(|&p| spot(p, 0.0)));
@@ -652,52 +741,52 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 .map(|&(p, area)| spot(p, area)),
         );
 
-        // Nearest first from where the previous loop ended, each entered at its vertex nearest
-        // to there.
-        ctx.checkpoint()?;
-        let mut left = loops;
-        while !left.is_empty() {
-            // A closed loop is entered at its nearest vertex, an open piece at its start.
-            let dist = |(ring, closed): &(Vec<Vec2>, bool)| {
-                at.map_or(0.0, |p| {
-                    let pts = if *closed {
-                        ring.as_slice()
-                    } else {
-                        ring.get(..1).unwrap_or(&[])
-                    };
-                    pts.iter()
-                        .map(|&q| (q - p).length())
-                        .fold(f64::INFINITY, f64::min)
-                })
-            };
-            let pick = left
+        per_level.push((li, z, limit, loops));
+    }
+
+    // The order of the loops: level by level (the default), or stack by stack (M2h.14). Either
+    // way each is entered at its vertex nearest to where the one before it ended.
+    ctx.checkpoint()?;
+    let order: Vec<(usize, usize)> = match w.order {
+        WaterlineOrder::Level => level_order(&per_level),
+        WaterlineOrder::Region => region_order(&per_level, &|| ctx.checkpoint())?,
+    };
+    let mut taken: Vec<Vec<Option<Piece>>> = per_level
+        .iter_mut()
+        .map(|l| std::mem::take(&mut l.3).into_iter().map(Some).collect())
+        .collect();
+    for (k, i) in order {
+        let Some((li, z, limit, _)) = per_level.get(k) else {
+            continue;
+        };
+        let (li, z, limit) = (*li, *z, *limit);
+        let Some((mut ring, closed)) = taken
+            .get_mut(k)
+            .and_then(|l| l.get_mut(i))
+            .and_then(Option::take)
+        else {
+            continue;
+        };
+        if closed && let Some(p) = at {
+            let k = ring
                 .iter()
                 .enumerate()
-                .map(|(i, r)| (i, dist(r)))
+                .map(|(i, &q)| (i, (q - p).length()))
                 .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
                 .map_or(0, |(i, _)| i);
-            let (mut ring, closed) = left.remove(pick.min(left.len() - 1));
-            if closed && let Some(p) = at {
-                let k = ring
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &q)| (i, (q - p).length()))
-                    .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
-                    .map_or(0, |(i, _)| i);
-                ring.rotate_left(k);
-            }
-            let (Some(&start), Some(&end)) = (ring.first(), ring.last()) else {
-                continue;
-            };
-            at = Some(if closed { start } else { end });
-            chains.push(
-                chain(
-                    &probe, &ring, closed, z, limit, li, side, ctx, smin, smax, radius,
-                )
-                .map_err(drop_err)?,
-            );
-            chain_levels.push((li, z, limit));
+            ring.rotate_left(k);
         }
+        let (Some(&start), Some(&end)) = (ring.first(), ring.last()) else {
+            continue;
+        };
+        at = Some(if closed { start } else { end });
+        chains.push(
+            chain(
+                &probe, &ring, closed, z, limit, li, side, ctx, smin, smax, radius,
+            )
+            .map_err(drop_err)?,
+        );
+        chain_levels.push((li, z, limit));
     }
 
     diagnostics.extend(report(&missed, radius, spacing, &format!("{op}/geometry")));
@@ -749,6 +838,38 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         },
         &|n| format!("at {n} more places the search for narrow space stopped"),
     ));
+    // The selected faces no loop reaches, each said with why; none reached is nothing to cut.
+    if let Some(sel) = &selected {
+        let reach = faces::Reach {
+            top,
+            bottom,
+            d: band,
+            r: base_r + 2.0 * margin,
+            corner,
+            axis,
+            stock: (smin, smax),
+            radius,
+            kept: &kept,
+            at: &select_at,
+        };
+        if faces::unreached(
+            sel,
+            &touched,
+            &reach,
+            &|| ctx.checkpoint(),
+            &mut diagnostics,
+        )? {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/geometry/select/faces",
+                format!(
+                    "no level has a loop within {} mm of a selected face where the tool meets \
+                     the stock",
+                    num(band)
+                ),
+            );
+        }
+    }
     if chains.is_empty() {
         let finer = match missed.first() {
             Some(m) => format!(
@@ -820,6 +941,208 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     })
 }
 
+/// How far the tool travels from `at` into `piece`: to a closed loop's nearest vertex, to an open
+/// piece's start (0 with no `at`).
+fn entry_dist(piece: &Piece, at: Option<Vec2>) -> f64 {
+    let (ring, closed) = piece;
+    at.map_or(0.0, |p| {
+        let pts = if *closed {
+            ring.as_slice()
+        } else {
+            ring.get(..1).unwrap_or(&[])
+        };
+        pts.iter()
+            .map(|&q| (q - p).length())
+            .fold(f64::INFINITY, f64::min)
+    })
+}
+
+/// Where the tool leaves `piece` entered from `at`: a closed loop where it was entered (its vertex
+/// nearest to `at`, the first such; its first without `at`), an open piece at its end. `None`
+/// for an empty piece.
+fn leaves(piece: &Piece, at: Option<Vec2>) -> Option<Vec2> {
+    let (ring, closed) = piece;
+    if !*closed {
+        return ring.last().copied();
+    }
+    let p = match at {
+        Some(p) => p,
+        None => return ring.first().copied(),
+    };
+    ring.iter()
+        .enumerate()
+        .map(|(i, &q)| (i, (q - p).length()))
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+        .and_then(|(i, _)| ring.get(i).copied())
+}
+
+/// Level by level, top first; each level's pieces nearest first from where the one before
+/// ended (ties by index). By (position in `levels`, index among its pieces).
+fn level_order(levels: &[(usize, f64, f64, Vec<Piece>)]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut at: Option<Vec2> = None;
+    for (k, level) in levels.iter().enumerate() {
+        let pieces = &level.3;
+        let mut left: Vec<usize> = (0..pieces.len()).collect();
+        while !left.is_empty() {
+            let pick = left
+                .iter()
+                .enumerate()
+                .map(|(pos, &i)| {
+                    (
+                        pos,
+                        pieces.get(i).map_or(f64::INFINITY, |p| entry_dist(p, at)),
+                    )
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+                .map_or(0, |(pos, _)| pos);
+            let i = left.remove(pick.min(left.len() - 1));
+            if let Some(next) = pieces.get(i).and_then(|p| leaves(p, at)) {
+                at = Some(next);
+            }
+            out.push((k, i));
+        }
+    }
+    out
+}
+
+/// The signed area of a closed ring (positive counter-clockwise).
+fn signed_area(ring: &[Vec2]) -> f64 {
+    let n = ring.len();
+    (0..n)
+        .filter_map(|k| {
+            let (a, b) = (ring.get(k)?, ring.get((k + 1) % n)?);
+            Some(a.x * b.y - b.x * a.y)
+        })
+        .sum::<f64>()
+        / 2.0
+}
+
+/// Stack by stack (M2h.14): a closed loop's parents are the closed loops of the level above that
+/// run the same way round (both around material, or both inside a hollow) and that it lies in or
+/// that lie in it, a stack of loops nested level to level; an open piece's (a slope limit's) are
+/// all the pieces of the level above, so open pieces keep level first. A piece is ready once its
+/// parents are cut. After each piece the nearest ready piece below it in its stack (one whose
+/// parents include it) comes next, so a stack is cut down to its bottom; when there is none, the
+/// nearest ready piece of the highest level left starts the next stack. Ties by index; each
+/// closed loop entered at its vertex nearest to where the one before ended.
+fn region_order(
+    levels: &[(usize, f64, f64, Vec<Piece>)],
+    checkpoint: &dyn Fn() -> Result<(), StrategyError>,
+) -> Result<Vec<(usize, usize)>, StrategyError> {
+    type Node = (usize, usize);
+    let bbox = |ring: &[Vec2]| {
+        ring.iter().fold(
+            (
+                Vec2::new(f64::INFINITY, f64::INFINITY),
+                Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+            ),
+            |(lo, hi), p| {
+                (
+                    Vec2::new(lo.x.min(p.x), lo.y.min(p.y)),
+                    Vec2::new(hi.x.max(p.x), hi.y.max(p.y)),
+                )
+            },
+        )
+    };
+    let within = |a: (Vec2, Vec2), b: (Vec2, Vec2)| {
+        a.0.x >= b.0.x && a.0.y >= b.0.y && a.1.x <= b.1.x && a.1.y <= b.1.y
+    };
+    let inside = |ring: &Vec<Vec2>, p: Vec2| slice::inside_even_odd(std::slice::from_ref(ring), p);
+    // Each piece's box and orientation, once: the pairing below compares boxes only and runs
+    // the point-in-polygon test where they nest.
+    let shapes: Vec<Vec<((Vec2, Vec2), bool)>> = levels
+        .iter()
+        .map(|l| {
+            l.3.iter()
+                .map(|(ring, _)| (bbox(ring), signed_area(ring) > 0.0))
+                .collect()
+        })
+        .collect();
+    let shape = |k: usize, i: usize| shapes.get(k).and_then(|l| l.get(i)).copied();
+    let mut parents: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
+    let mut children: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
+    for k in 1..levels.len() {
+        checkpoint()?;
+        let (Some(upper), Some(lower)) = (levels.get(k - 1), levels.get(k)) else {
+            continue;
+        };
+        for (i, (ring, closed)) in lower.3.iter().enumerate() {
+            let mut ps = Vec::new();
+            for (j, (up, up_closed)) in upper.3.iter().enumerate() {
+                let nested = if *closed && *up_closed {
+                    let (Some((b, way)), Some((ub, up_way))) = (shape(k, i), shape(k - 1, j))
+                    else {
+                        continue;
+                    };
+                    way == up_way
+                        && ((within(b, ub) && ring.first().is_some_and(|&p| inside(up, p)))
+                            || (within(ub, b) && up.first().is_some_and(|&p| inside(ring, p))))
+                } else {
+                    // An open piece on either side: level first.
+                    !*closed || !*up_closed
+                };
+                if nested {
+                    ps.push((k - 1, j));
+                }
+            }
+            for &p in &ps {
+                children.entry(p).or_default().push((k, i));
+            }
+            parents.insert((k, i), ps);
+        }
+    }
+    let mut waiting: BTreeMap<Node, usize> = parents.iter().map(|(n, ps)| (*n, ps.len())).collect();
+    let mut ready: BTreeSet<Node> = BTreeSet::new();
+    for (k, level) in levels.iter().enumerate() {
+        for i in 0..level.3.len() {
+            if waiting.get(&(k, i)).is_none_or(|w| *w == 0) {
+                ready.insert((k, i));
+            }
+        }
+    }
+    let piece = |n: Node| levels.get(n.0).and_then(|l| l.3.get(n.1));
+    let nearest = |cands: &mut dyn Iterator<Item = Node>, at: Option<Vec2>| {
+        cands
+            .map(|n| (n, piece(n).map_or(f64::INFINITY, |p| entry_dist(p, at))))
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+            .map(|(n, _)| n)
+    };
+    let mut out = Vec::new();
+    let mut at: Option<Vec2> = None;
+    let mut last: Option<Node> = None;
+    while !ready.is_empty() {
+        // Each pick looks over the ready loops: a cancel is honoured between picks.
+        if out.len() % 256 == 255 {
+            checkpoint()?;
+        }
+        let below = last.and_then(|l| {
+            let kids = children.get(&l)?;
+            nearest(&mut kids.iter().copied().filter(|n| ready.contains(n)), at)
+        });
+        let next = below.or_else(|| {
+            let top = ready.iter().next()?.0;
+            nearest(&mut ready.iter().copied().filter(|n| n.0 == top), at)
+        });
+        let Some(n) = next else { break };
+        ready.remove(&n);
+        if let Some(next_at) = piece(n).and_then(|p| leaves(p, at)) {
+            at = Some(next_at);
+        }
+        out.push(n);
+        last = Some(n);
+        for c in children.get(&n).into_iter().flatten() {
+            if let Some(w) = waiting.get_mut(c) {
+                *w = w.saturating_sub(1);
+                if *w == 0 {
+                    ready.insert(*c);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Loops (each with its point count and its pieces), the rooms that got none, and the moves
 /// of the kept pieces that stay inside the level's boundary.
 type Traced = (Vec<(usize, Vec<Piece>)>, Vec<Room>, Vec<Slack>);
@@ -830,7 +1153,10 @@ struct Fine<'a> {
     probe: &'a Probe<'a>,
     limit: f64,
     reverse: bool,
-    region: Option<&'a SlopeRegion>,
+    /// Where a loop is kept: in the slope region and on the selected faces.
+    /// With `true`, a kept loop's vertex, which counts its face as reached (`faces::Tally`);
+    /// a slack move's place is tested with `false`.
+    keep: &'a dyn Fn(Vec2, bool) -> bool,
     stock: (Vec2, Vec2),
     radius: f64,
 }
@@ -913,11 +1239,15 @@ impl Fine<'_> {
                 ring.reverse();
             }
             let wanted = |p: Vec2| {
-                net.cell_of(p).is_some_and(|c| patch.keep.contains(&c))
-                    && self.region.is_none_or(|r| r.contains(p))
+                net.cell_of(p).is_some_and(|c| patch.keep.contains(&c)) && (self.keep)(p, true)
             };
             let inside: Vec<bool> = ring.iter().map(|&p| wanted(p)).collect();
-            slacks.extend(slack.into_iter().filter(|s| wanted(s.at)));
+            let in_patch = |p: Vec2| net.cell_of(p).is_some_and(|c| patch.keep.contains(&c));
+            slacks.extend(
+                slack
+                    .into_iter()
+                    .filter(|s| in_patch(s.at) && (self.keep)(s.at, false)),
+            );
             let kept = pieces(&ring, &inside);
             for (piece, _) in &kept {
                 cut_cells.extend(piece.iter().filter_map(|&p| net.cell_of(p)));

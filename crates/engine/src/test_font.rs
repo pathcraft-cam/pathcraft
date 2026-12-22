@@ -78,12 +78,88 @@ pub fn write_corpus_font(root: &std::path::Path) -> std::io::Result<std::path::P
     if std::fs::read(&path).is_ok_and(|b| b == font.as_bytes()) {
         return Ok(dir);
     }
-    let tmp = dir.join(format!(
-        "{CORPUS_FONT_STEM}.svg.{}.{:?}.tmp",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    std::fs::write(&tmp, font)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(dir)
+    let (tmp, mut file) = claim_temporary(&dir)?;
+    let filled = std::io::Write::write_all(&mut file, font.as_bytes());
+    // Closed before the rename, which Windows refuses on an open file.
+    drop(file);
+    let written = filled.and_then(|()| std::fs::rename(&tmp, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written.map(|()| dir)
+}
+
+/// How many temporary names [`claim_temporary`] tries before it gives up.
+const TEMPORARY_NAMES: u32 = 64;
+
+/// Creates a temporary file beside the font that no other writer holds: the first of
+/// [`TEMPORARY_NAMES`] numbered names that does not exist yet, created with `create_new`, so
+/// the file system, not a process or thread id, keeps concurrent writers apart. It needs no
+/// process id, which panics on WASI (the golden run under wasmtime, `cargo xtask golden --wasi`).
+fn claim_temporary(dir: &std::path::Path) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
+    for n in 0..TEMPORARY_NAMES {
+        let tmp = dir.join(format!("{CORPUS_FONT_STEM}.svg.{n}.tmp"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!(
+            "{} temporary font files {CORPUS_FONT_STEM}.svg.*.tmp exist in {}; remove them",
+            TEMPORARY_NAMES,
+            dir.display()
+        ),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A writer whose first temporary names are taken (another writer's, or left by a crash)
+    /// still writes the font, and leaves the other names alone.
+    #[test]
+    fn a_taken_temporary_name_is_skipped() {
+        let root = std::env::temp_dir().join(concat!(
+            "pathcraft-test-font-taken-",
+            env!("CARGO_CRATE_NAME")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join(CORPUS_FONTS_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let taken = dir.join(format!("{CORPUS_FONT_STEM}.svg.0.tmp"));
+        std::fs::write(&taken, "another writer").unwrap();
+        assert_eq!(write_corpus_font(&root).unwrap(), dir);
+        let font = std::fs::read_to_string(dir.join(format!("{CORPUS_FONT_STEM}.svg"))).unwrap();
+        assert_eq!(font, corpus_font());
+        assert_eq!(std::fs::read_to_string(&taken).unwrap(), "another writer");
+        assert!(!dir.join(format!("{CORPUS_FONT_STEM}.svg.1.tmp")).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every name taken: an error that says what to remove, never a panic or a partial font.
+    #[test]
+    fn every_temporary_name_taken_is_an_error() {
+        let root = std::env::temp_dir().join(concat!(
+            "pathcraft-test-font-all-taken-",
+            env!("CARGO_CRATE_NAME")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join(CORPUS_FONTS_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in 0..TEMPORARY_NAMES {
+            std::fs::write(dir.join(format!("{CORPUS_FONT_STEM}.svg.{n}.tmp")), "x").unwrap();
+        }
+        let e = write_corpus_font(&root).unwrap_err();
+        assert!(e.to_string().contains("remove them"), "{e}");
+        assert!(!dir.join(format!("{CORPUS_FONT_STEM}.svg")).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

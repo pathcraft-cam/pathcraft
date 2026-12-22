@@ -6,6 +6,7 @@ use crate::Diagnostic;
 use crate::Location;
 use crate::Severity;
 use crate::code;
+use crate::faces::Faces;
 use crate::sha256;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Polyline;
@@ -155,17 +156,25 @@ pub(crate) fn is_absolute(path: &str) -> bool {
     path.starts_with('/') || path.starts_with('\\') || path.get(1..2) == Some(":")
 }
 
-/// `rel` resolved against the directory of `base` (a file path); absolute paths stay.
+/// `rel` resolved against the directory of `base` (a file path); absolute paths stay. Under a
+/// Windows verbatim directory (`\\?\…`, what `canonicalize` returns there) the separators of
+/// `rel` become `\`, because Windows takes a verbatim path literally and refuses a `/` in it.
 pub(crate) fn sibling(base: Option<&str>, rel: &str) -> String {
     let absolute = is_absolute(rel);
     match base.and_then(|b| {
         b.rfind(['/', '\\'])
             .map(|i| b.get(..=i).unwrap_or_default())
     }) {
+        Some(dir) if !absolute && dir.starts_with(VERBATIM) => {
+            format!("{dir}{}", rel.replace('/', "\\"))
+        }
         Some(dir) if !absolute => format!("{dir}{rel}"),
         _ => rel.to_owned(),
     }
 }
+
+/// The prefix of a Windows verbatim path.
+const VERBATIM: &str = r"\\?\";
 
 /// Imports a part of a loaded job and moves it into the job frame. `strict` makes a changed file
 /// an error (running a job) instead of a warning (reading one), as architecture §3 requires.
@@ -176,6 +185,28 @@ pub(crate) fn load_part(
     part: &Part,
     strict: bool,
 ) -> Result<(PartGeom, Vec<Diagnostic>), CommandError> {
+    load_part_with_faces(ctx, loaded, index, part, strict).map(|p| (p.geom, p.diagnostics))
+}
+
+/// A part as [`load_part_with_faces`] read it.
+pub(crate) struct LoadedPart {
+    pub geom: PartGeom,
+    /// The faces of a solid (`crate::faces`): a STEP part's B-rep faces; none for a mesh or a
+    /// drawing.
+    pub faces: Arc<Faces>,
+    /// The SHA-256 of the file as just read: the file the faces' indices count in.
+    pub sha256: String,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// [`load_part`], with the part's faces and the hash of the file read.
+pub(crate) fn load_part_with_faces(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    index: usize,
+    part: &Part,
+    strict: bool,
+) -> Result<LoadedPart, CommandError> {
     let path = sibling(loaded.path.as_deref(), &part.source.path);
     let at = format!("/parts/{index}/source");
     let bytes = ctx.read(&path)?;
@@ -199,15 +230,22 @@ pub(crate) fn load_part(
     }
     // A part already imported from the same bytes the same way is not imported again (M2e.11).
     let key = crate::parts_cache::Key::of(&path, &hash, part);
-    if let Some((geom, d)) = ctx.session.part_cache.get(&key) {
+    if let Some((geom, faces, d)) = ctx.session.part_cache.get(&key) {
         diags.extend(d);
-        return Ok((geom, diags));
+        return Ok(LoadedPart {
+            geom,
+            faces,
+            sha256: hash,
+            diagnostics: diags,
+        });
     }
     let own = diags.len();
-    let imported = match part.source.format {
+    let mut faces = Faces::default();
+    let imported: Result<(PartGeom, Vec<Diagnostic>), CommandError> = match part.source.format {
         PartFormat::Stl => {
             let (mesh, d) = import_stl(&path, &bytes, part.units_in_file)?;
             diags.extend(d);
+            faces = crate::faces::mesh_faces(&mesh);
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
         PartFormat::Dxf | PartFormat::Svg => {
@@ -222,22 +260,35 @@ pub(crate) fn load_part(
         }
         PartFormat::Step => {
             let units = UnitsIn::Given(part.units_in_file);
-            let (mesh, d, _) = import_step(&path, &bytes, units, &ctx.cancel)
-                .map_err(|e| unsupported_here(e, loaded.locate(&format!("{at}/format"))))?;
+            let (mesh, d, _, runs, edges) =
+                import_step_with_faces(&path, &bytes, units, &ctx.cancel)
+                    .map_err(|e| unsupported_here(e, loaded.locate(&format!("{at}/format"))))?;
             diags.extend(d);
+            faces = Faces::from_runs(&runs, mesh.triangle_count())
+                .and_then(|f| f.with_edges(edges, mesh.vertices().len()))
+                .map_err(|m| {
+                    CommandError::new(code::IMPORT_FAILED, format!("{path}: {m}"))
+                        .at(loaded.locate(&format!("{at}/path")))
+                })?;
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
         PartFormat::ThreeMf => {
             let (mesh, d, _) = import_3mf(&path, &bytes, UnitsIn::Given(part.units_in_file))?;
             diags.extend(d);
+            faces = crate::faces::mesh_faces(&mesh);
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
     };
-    if let Ok((geom, d)) = &imported {
-        let own = d.get(own..).unwrap_or_default();
-        ctx.session.part_cache.insert(key, geom, own);
-    }
-    imported
+    let (geom, diagnostics) = imported?;
+    let faces = Arc::new(faces);
+    let kept = diagnostics.get(own..).unwrap_or_default();
+    ctx.session.part_cache.insert(key, &geom, &faces, kept);
+    Ok(LoadedPart {
+        geom,
+        faces,
+        sha256: hash,
+        diagnostics,
+    })
 }
 
 /// A part as imported, in the job frame: a solid, or the curves of a 2D drawing lying in the
@@ -512,13 +563,33 @@ fn unsupported_here(e: CommandError, at: Location) -> CommandError {
 
 /// Reads a STEP file's solid as a validated mesh (architecture §3, "STEP import"); the report
 /// becomes the bounding-box diagnostic plus import warnings.
-#[cfg(feature = "step")]
 pub(crate) fn import_step(
     path: &str,
     bytes: &[u8],
     units: UnitsIn,
     cancel: &crate::Cancel,
 ) -> Result<(Mesh, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
+    import_step_with_faces(path, bytes, units, cancel).map(|(m, d, u, _, _)| (m, d, u))
+}
+
+/// A STEP import with the runs of its faces and its edges.
+type StepImport = (
+    Mesh,
+    Vec<Diagnostic>,
+    pathcraft_job::Units,
+    Vec<usize>,
+    Vec<crate::faces::PartEdge>,
+);
+
+/// [`import_step`], with how many of the mesh's triangles each B-rep face gave, in the faces'
+/// order (`pathcraft_import::step::StepReport::face_triangles`).
+#[cfg(feature = "step")]
+pub(crate) fn import_step_with_faces(
+    path: &str,
+    bytes: &[u8],
+    units: UnitsIn,
+    cancel: &crate::Cancel,
+) -> Result<StepImport, CommandError> {
     use pathcraft_import::step;
     let at_line = |line: Option<usize>| Location::File {
         path: path.to_owned(),
@@ -555,7 +626,15 @@ pub(crate) fn import_step(
             Some(at_line(w.line)),
         ));
     }
-    Ok((mesh, diags, read))
+    let edges = report
+        .edges
+        .into_iter()
+        .map(|e| crate::faces::PartEdge {
+            vertices: e.vertices,
+            faces: e.faces,
+        })
+        .collect();
+    Ok((mesh, diags, read, report.face_triangles, edges))
 }
 
 /// The tessellation tolerance (mm) of a part read from `format`, when it is a tessellation of a
@@ -571,12 +650,12 @@ pub(crate) fn tessellation_tolerance(format: PartFormat) -> Option<f64> {
 
 /// This build reads no STEP (`pathcraft-engine` built without its default `step` feature).
 #[cfg(not(feature = "step"))]
-pub(crate) fn import_step(
+pub(crate) fn import_step_with_faces(
     path: &str,
     _bytes: &[u8],
     _units: UnitsIn,
     _cancel: &crate::Cancel,
-) -> Result<(Mesh, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
+) -> Result<StepImport, CommandError> {
     Err(CommandError::new(
         code::UNSUPPORTED,
         format!(
@@ -795,5 +874,24 @@ mod tests {
         assert_eq!(sibling(Some("a/job.json"), "/abs/p.stl"), "/abs/p.stl");
         assert_eq!(sibling(Some("a/job.json"), "C:\\p.stl"), "C:\\p.stl");
         assert_eq!(sibling(None, "p.stl"), "p.stl");
+    }
+
+    /// A job under a Windows verbatim path (`\\?\D:\…`, from `canonicalize`) with a part in a
+    /// subdirectory: a `/` in a verbatim path is an invalid file name there (os error 123).
+    #[test]
+    fn a_sibling_of_a_verbatim_path_has_no_forward_slash() {
+        assert_eq!(
+            sibling(Some(r"\\?\D:\w\job.json"), "parts/p.dxf"),
+            r"\\?\D:\w\parts\p.dxf"
+        );
+        assert_eq!(
+            sibling(Some(r"\\?\D:\w\job.json"), "p.dxf"),
+            r"\\?\D:\w\p.dxf"
+        );
+        // Elsewhere the part's path is kept as written.
+        assert_eq!(
+            sibling(Some(r"D:\w\job.json"), "parts/p.dxf"),
+            r"D:\w\parts/p.dxf"
+        );
     }
 }

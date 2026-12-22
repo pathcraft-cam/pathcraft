@@ -40,6 +40,7 @@ use pathcraft_engine::sim::seg;
 use pathcraft_geom::Vec3;
 use pathcraft_mesh::Bvh;
 use pathcraft_mesh::Mesh;
+use std::sync::OnceLock;
 
 /// The pick radius around the pointer, in points.
 pub const PICK_RADIUS: f64 = 6.0;
@@ -98,6 +99,13 @@ pub enum Picked {
         curve: usize,
     },
     Segment(SegmentPick),
+    /// Face `face` (a `geometry.select.faces` index) of the solid `part` (M2h.11): picked only
+    /// while an operation that reads faces chooses its geometry ([`super::Choosing`]); the
+    /// view's own pick takes the part.
+    Face {
+        part: String,
+        face: usize,
+    },
     /// Instance `instance` of part `part` (M5.20, `view.scene`'s `instances`): a solid's or a
     /// drawing's copy placed on the stock by nesting.
     Instance {
@@ -117,6 +125,10 @@ impl Picked {
                 "Contour {} of {part}",
                 crate::labels::contour_number(*curve)
             ),
+            // Numbered from 1 as contours are; the job file counts from 0.
+            Picked::Face { part, face } => {
+                format!("Face {} of {part}", crate::labels::contour_number(*face))
+            }
             Picked::Segment(s) => {
                 let mut t = format!("Segment {}", s.index);
                 match (s.class, s.step) {
@@ -167,6 +179,22 @@ struct Solid {
     bvh: Option<Result<Bvh, String>>,
     /// Built when the part is first outlined (M2g.6).
     edges: Option<super::outline::Edges>,
+    /// The index after each face's last triangle (`scene::Solid::faces` summed up): face `k`
+    /// is the triangles `face_ends[k-1]..face_ends[k]`. Empty for a mesh part and a part
+    /// without faces.
+    face_ends: Vec<usize>,
+    /// A mesh part's planar faces (`scene::Solid::planar_faces`): face `k` is the triangles
+    /// `face_sets[k]`, and a selection names it by its first triangle. Empty for a STEP part.
+    face_sets: Vec<Vec<u32>>,
+    /// With `face_sets`: each triangle's face, `None` for a triangle on no planar face.
+    face_of_set: Vec<Option<u32>>,
+    /// The file the faces count in (`scene::Solid::faces_sha256`).
+    faces_sha256: String,
+    /// Each face read against +Z (`scene::Solid::face_kinds`); empty when the scene does not
+    /// say.
+    face_kinds: Vec<super::scene::FaceKind>,
+    /// Each face's boundary, worked out when it is first outlined.
+    face_edges: Vec<OnceLock<Vec<[V3; 2]>>>,
 }
 
 /// What can be picked in a loaded scene: its solids (with their BVHs, built when first
@@ -371,12 +399,55 @@ impl PickScene {
                     .iter()
                     .map(|v| Vec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2])))
                     .collect();
+                let mesh = Mesh::new(vertices, s.triangles).ok();
+                // The decoded scene's runs add up to the triangles; a mesh that does not
+                // index has no faces to pick either.
+                let face_ends: Vec<usize> = match &mesh {
+                    Some(_) => s
+                        .faces
+                        .iter()
+                        .scan(0usize, |end, &n| {
+                            *end = end.saturating_add(n);
+                            Some(*end)
+                        })
+                        .collect(),
+                    None => Vec::new(),
+                };
+                let face_sets = if mesh.is_some() {
+                    s.planar_faces
+                } else {
+                    Vec::new()
+                };
+                let mut face_of_set = vec![
+                    None;
+                    if face_sets.is_empty() {
+                        0
+                    } else {
+                        mesh.as_ref().map_or(0, Mesh::triangle_count)
+                    }
+                ];
+                for (k, set) in face_sets.iter().enumerate() {
+                    for &t in set {
+                        if let (Some(slot), Ok(k)) =
+                            (face_of_set.get_mut(t as usize), u32::try_from(k))
+                        {
+                            *slot = Some(k);
+                        }
+                    }
+                }
+                let count = face_ends.len().max(face_sets.len());
                 Solid {
                     id: s.id,
                     bounds,
-                    mesh: Mesh::new(vertices, s.triangles).ok(),
+                    mesh,
                     bvh: None,
                     edges: None,
+                    face_edges: (0..count).map(|_| OnceLock::new()).collect(),
+                    face_ends,
+                    face_sets,
+                    face_of_set,
+                    faces_sha256: s.faces_sha256,
+                    face_kinds: s.face_kinds,
                 }
             })
             .collect();
@@ -663,6 +734,90 @@ impl PickScene {
         }
     }
 
+    /// How many faces the solid `part` has (M2h.11): 0 for a part without faces (a mesh), a
+    /// drawing or no such part.
+    pub fn face_count(&self, part: &str) -> usize {
+        self.solid(part).map_or(0, Solid::face_count)
+    }
+
+    /// What a `geometry.select.faces` selection records for face `face` of solid `part`: the
+    /// face's index for a STEP part, its first triangle for a mesh part (M2h.11); `None` for no
+    /// such face.
+    pub fn face_entry(&self, part: &str, face: usize) -> Option<usize> {
+        self.solid(part)?.face_entry(face)
+    }
+
+    /// The face of solid `part` that the selection entry `entry` names (see
+    /// [`Self::face_entry`]): any triangle of a mesh part's face names it.
+    pub fn face_named(&self, part: &str, entry: usize) -> Option<usize> {
+        self.solid(part)?.face_named(entry)
+    }
+
+    /// The SHA-256 of the part file the faces of solid `part` count in; `None` for a part
+    /// without faces.
+    pub fn faces_sha256(&self, part: &str) -> Option<&str> {
+        self.solid(part)
+            .filter(|s| s.face_count() > 0)
+            .map(|s| s.faces_sha256.as_str())
+    }
+
+    /// Face `face` of solid `part` read against +Z (`view.scene`'s `face_kinds`, M2j.8);
+    /// `None` for no such face and when the scene does not say.
+    pub fn face_kind(&self, part: &str, face: usize) -> Option<&super::scene::FaceKind> {
+        self.solid(part)?.face_kinds.get(face)
+    }
+
+    /// Whether a solid with this id is in the scene.
+    pub fn has_solid(&self, id: &str) -> bool {
+        self.solid(id).is_some()
+    }
+
+    fn solid(&self, id: &str) -> Option<&Solid> {
+        self.solids.iter().find(|s| s.id == id)
+    }
+
+    /// The corners of the triangles of face `face` of solid `part` (scene frame, mm); empty
+    /// for no such face.
+    pub fn face_triangles(&self, part: &str, face: usize) -> impl Iterator<Item = [V3; 3]> + '_ {
+        let solid = self.solid(part);
+        let run = solid.map(|s| s.face_tris(face)).unwrap_or_default();
+        let mesh = solid.and_then(|s| s.mesh.as_ref());
+        run.into_iter()
+            .filter_map(move |t| mesh?.triangle(t))
+            .map(|c| c.map(|v| [v.x, v.y, v.z]))
+    }
+
+    /// The face of solid `part` under normalised device point `ndc` (M2h.11): the face of the
+    /// triangle the ray through the pointer meets first, when that triangle is `part`'s and
+    /// `allow` lets its face through. A face behind another solid, behind a nearer face of
+    /// the part or of a part without faces is not picked; nor is anything while solids are
+    /// not drawn (`solids`) or `part` is hidden. What a click and the hover pick while an
+    /// operation's faces are chosen ([`super::Choosing`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn pick_face(
+        &mut self,
+        camera: &Camera,
+        aspect: f64,
+        ndc: [f64; 2],
+        part: &str,
+        solids: bool,
+        hidden: &[String],
+        allow: impl Fn(usize) -> bool,
+    ) -> Option<Picked> {
+        if !solids {
+            return None;
+        }
+        let hit = self.solid_at(camera, aspect, ndc, hidden)?;
+        if hit.part != part {
+            return None;
+        }
+        let face = self.solid(part)?.face_of(hit.triangle)?;
+        allow(face).then(|| Picked::Face {
+            part: part.to_owned(),
+            face,
+        })
+    }
+
     /// The contour of drawing `part` under normalised device point `ndc`, as [`PickScene::pick`]
     /// finds lines, looking at that drawing alone and at its curves that `allow` lets through:
     /// no solid, no toolpath, no other drawing and no curve left out is picked or hides it.
@@ -758,6 +913,17 @@ impl PickScene {
                     .collect()
             }
             Picked::Segment(s) => vec![[s.from, s.to]],
+            Picked::Face { part, face } => {
+                let Some(s) = self.solid(part) else {
+                    return Vec::new();
+                };
+                let Some(cell) = s.face_edges.get(*face) else {
+                    return Vec::new();
+                };
+                let edges = cell.get_or_init(|| s.face_boundary(*face));
+                let step = edges.len().div_ceil(MAX_OUTLINE).max(1);
+                edges.iter().step_by(step).copied().collect()
+            }
             Picked::Instance { part, instance } => self
                 .instances
                 .iter()
@@ -765,6 +931,88 @@ impl PickScene {
                 .map(|i| box_edges(&i.bounds))
                 .unwrap_or_default(),
         }
+    }
+}
+
+impl Solid {
+    fn face_count(&self) -> usize {
+        self.face_ends.len().max(self.face_sets.len())
+    }
+
+    /// The triangles of face `face`; empty for no such face.
+    fn face_tris(&self, face: usize) -> Vec<usize> {
+        if !self.face_sets.is_empty() {
+            return self
+                .face_sets
+                .get(face)
+                .map(|set| set.iter().map(|&t| t as usize).collect())
+                .unwrap_or_default();
+        }
+        let Some(&end) = self.face_ends.get(face) else {
+            return Vec::new();
+        };
+        let start = match face.checked_sub(1) {
+            Some(before) => self.face_ends.get(before).copied().unwrap_or(end),
+            None => 0,
+        };
+        (start..end).collect()
+    }
+
+    /// The face that holds triangle `triangle`.
+    fn face_of(&self, triangle: usize) -> Option<usize> {
+        if !self.face_sets.is_empty() {
+            return self
+                .face_of_set
+                .get(triangle)
+                .copied()
+                .flatten()
+                .map(|k| k as usize);
+        }
+        let face = self.face_ends.partition_point(|&end| end <= triangle);
+        (face < self.face_ends.len()).then_some(face)
+    }
+
+    /// What a selection records for face `face`: its index (a STEP part), or its first
+    /// triangle (a mesh part).
+    fn face_entry(&self, face: usize) -> Option<usize> {
+        if self.face_sets.is_empty() {
+            return (face < self.face_ends.len()).then_some(face);
+        }
+        self.face_sets.get(face)?.first().map(|&t| t as usize)
+    }
+
+    /// The face a selection's entry `entry` names: face `entry` (a STEP part), or the face that
+    /// holds triangle `entry` (a mesh part).
+    fn face_named(&self, entry: usize) -> Option<usize> {
+        if self.face_sets.is_empty() {
+            return (entry < self.face_ends.len()).then_some(entry);
+        }
+        self.face_of(entry)
+    }
+
+    /// The boundary of face `face`: the edges that exactly one of its triangles has (an edge
+    /// two of them share lies inside the face).
+    fn face_boundary(&self, face: usize) -> Vec<[V3; 2]> {
+        let Some(mesh) = &self.mesh else {
+            return Vec::new();
+        };
+        let mut edges: Vec<(u32, u32)> = self
+            .face_tris(face)
+            .into_iter()
+            .filter_map(|t| mesh.triangles().get(t).copied())
+            .flat_map(|[a, b, c]| [(a, b), (b, c), (c, a)])
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .collect();
+        edges.sort_unstable();
+        let corner = |i: u32| mesh.vertices().get(i as usize).map(|v| [v.x, v.y, v.z]);
+        edges
+            .chunk_by(|a, b| a == b)
+            .filter(|same| same.len() == 1)
+            .filter_map(|same| {
+                let &(a, b) = same.first()?;
+                Some([corner(a)?, corner(b)?])
+            })
+            .collect()
     }
 }
 

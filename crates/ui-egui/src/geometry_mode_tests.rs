@@ -29,11 +29,13 @@ const NESTED_DXF: &[u8] = include_bytes!("../../../corpus/12-nested-pockets/part
 
 fn nested_with(job: &[u8]) -> Harness<'static, Shell> {
     let mut host = MemHost::default();
-    host.files.insert("/w/job.json".into(), job.to_vec());
-    host.files.insert("/w/part.dxf".into(), NESTED_DXF.to_vec());
+    host.files
+        .insert(crate::abs!("/w/job.json").into(), job.to_vec());
+    host.files
+        .insert(crate::abs!("/w/part.dxf").into(), NESTED_DXF.to_vec());
     let mut h = harness_sized(shell_with(host), TALL);
     h.state_mut()
-        .call("job.open", json!({ "path": "/w/job.json" }))
+        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
         .unwrap();
     h.state_mut().refresh();
     h.run();
@@ -381,6 +383,7 @@ fn the_mode_state_stays_within_the_drawing() {
         source: json!({}),
         part: "p".into(),
         count: 3,
+        faces: None,
         start: vec![],
         chosen: vec![],
         current: None,
@@ -391,6 +394,8 @@ fn the_mode_state_stays_within_the_drawing() {
         banner: None,
         asked: None,
         region_note: None,
+        pocket: false,
+        refused: None,
     };
     m.toggle(7);
     m.toggle(usize::MAX);
@@ -422,11 +427,13 @@ fn the_mode_state_stays_within_the_drawing() {
 fn the_banner_leaves_the_corner_triad_free() {
     for size in [[800.0, 600.0], [1280.0, 800.0], [1920.0, 1080.0]] {
         let mut host = MemHost::default();
-        host.files.insert("/w/job.json".into(), NESTED_JOB.to_vec());
-        host.files.insert("/w/part.dxf".into(), NESTED_DXF.to_vec());
+        host.files
+            .insert(crate::abs!("/w/job.json").into(), NESTED_JOB.to_vec());
+        host.files
+            .insert(crate::abs!("/w/part.dxf").into(), NESTED_DXF.to_vec());
         let mut h = harness_sized(shell_with(host), size);
         h.state_mut()
-            .call("job.open", json!({ "path": "/w/job.json" }))
+            .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
             .unwrap();
         h.state_mut().refresh();
         h.run();

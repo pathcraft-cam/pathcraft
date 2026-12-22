@@ -24,6 +24,9 @@ use crate::host::MAX_READ_BYTES;
 use crate::host::read_capped;
 use pathcraft_engine::Host;
 use pathcraft_engine::MachineSource;
+use pathcraft_engine::libraries;
+use pathcraft_engine::libraries::LibraryFile;
+use pathcraft_engine::libraries::LibrarySet;
 use pathcraft_job::Machine;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -229,7 +232,7 @@ pub fn machine_files(dir: &Path) -> (Vec<(String, Machine)>, Vec<String>) {
     }
     let mut out: Vec<(String, Machine)> = Vec::new();
     for p in paths {
-        let shown = p.display().to_string();
+        let shown = shown_in(dir, &p);
         match read_capped(&p).and_then(|b| parse_machine(&b)) {
             Ok(m) => match out.iter().find(|(_, o)| o.id == m.id) {
                 Some((first, _)) => problems.push(format!(
@@ -242,6 +245,21 @@ pub fn machine_files(dir: &Path) -> (Vec<(String, Machine)>, Vec<String>) {
         }
     }
     (out, problems)
+}
+
+/// How a machine file `path` of the library directory `dir` is named in `source`, `shadows` and
+/// the problems: `dir` as it was given, then `/` and the file name, so that the same command
+/// names the same file on every platform (`machines/my-router.json`, not `machines\my-router.json`
+/// on Windows, where a `/` separates directories as well).
+fn shown_in(dir: &Path, path: &Path) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy());
+    match name {
+        Some(name) => {
+            let dir = dir.display().to_string();
+            format!("{}/{name}", dir.trim_end_matches(['/', '\\']))
+        }
+        None => path.display().to_string(),
+    }
 }
 
 /// The machine library in the lookup order of the module docs. `given` is `--machines`; `get`
@@ -267,6 +285,84 @@ pub fn load_library(given: Option<String>, get: &dyn Fn(&str) -> Option<String>)
         lib.layer(mine);
     }
     lib
+}
+
+/// The user's tool libraries (D119, architecture §9.1) for the CLI and the MCP server, which
+/// only read them: the `.json` files of `tool-libraries/` in the configuration directory
+/// ([`config_dir_from`]), decided on by the engine (`pathcraft_engine::libraries::assemble`:
+/// names, their uniqueness, the files that are no library). A `tools.json` beside the folder
+/// that the desktop app has not copied into it yet (no `tools.json.copied` beside it) is read
+/// where it is as one more library, "My tools" unless it has a name; nothing here writes.
+/// Without a configuration directory, or with neither, there are no libraries. The notices
+/// name each file not used.
+pub fn load_tool_libraries(get: &dyn Fn(&str) -> Option<String>) -> LibrarySet {
+    match config_dir_from(get) {
+        Ok(dir) => tool_libraries_in(&dir),
+        Err(_) => LibrarySet::default(),
+    }
+}
+
+/// [`load_tool_libraries`] for the configuration directory `config`.
+pub fn tool_libraries_in(config: &Path) -> LibrarySet {
+    let file = |p: &Path| LibraryFile {
+        source: p.display().to_string(),
+        bytes: read_capped(p),
+    };
+    let dir = config.join(libraries::LIBRARY_DIR);
+    let mut set = if dir.exists() {
+        folder_libraries(&dir, &file)
+    } else {
+        LibrarySet::default()
+    };
+    let old = config.join(libraries::LEGACY_FILE);
+    let copied = config.join(libraries::LEGACY_MARKER);
+    if !crate::host::absent(&old) && crate::host::absent(&copied) {
+        match libraries::legacy(file(&old)) {
+            Ok(lib) => set = libraries::with_legacy(set, lib),
+            Err(why) => set
+                .notices
+                .push(format!("{why}; the file is left as it is and not used")),
+        }
+    }
+    set
+}
+
+/// The libraries among the `.json` files of the folder `dir`.
+fn folder_libraries(dir: &Path, file: &dyn Fn(&Path) -> LibraryFile) -> LibrarySet {
+    let mut paths: Vec<PathBuf> = match std::fs::read_dir(dir) {
+        Ok(rd) => rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_file())
+            .filter(|p| {
+                p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            })
+            .collect(),
+        Err(e) => {
+            return LibrarySet {
+                libraries: Vec::new(),
+                notices: vec![format!("tool libraries {}: {e}", dir.display())],
+            };
+        }
+    };
+    // In the order the engine reads them, so that no file past its cap is opened; the engine
+    // says how many there are.
+    paths.sort_by_cached_key(|p| p.display().to_string());
+    let files: Vec<LibraryFile> = paths
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if i < libraries::MAX_LIBRARY_FILES {
+                file(p)
+            } else {
+                LibraryFile {
+                    source: p.display().to_string(),
+                    bytes: Err("not read".to_owned()),
+                }
+            }
+        })
+        .collect();
+    libraries::assemble(files)
 }
 
 /// One example: a job and what it shows.

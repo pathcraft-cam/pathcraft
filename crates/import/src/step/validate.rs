@@ -78,24 +78,29 @@ impl Weld {
 }
 
 /// Checks the face counts, merges each shell's vertices ([`Weld`]), checks that every shell is
-/// closed and outward, and returns the mesh in millimetres (`scale`: mm per file unit).
+/// closed and outward, and returns the mesh in millimetres (`scale`: mm per file unit) with
+/// the number of its triangles each face gave, in the faces' order (solids in entity order,
+/// faces in shell order): the faces' triangles follow each other in the mesh in that order.
 pub(super) fn build(
     part: &Part,
     solids: &[SolidMesh],
     scale: f64,
     limits: &Limits,
     cancel: &pathcraft_geom::Cancel,
-) -> Result<Mesh, StepError> {
+) -> Result<(Mesh, Vec<usize>, Vec<super::StepEdge>), StepError> {
     let stop = || cancel.check().map_err(|_| StepError::Cancelled);
     check_faces(part, solids)?;
     let mut vertices: Vec<Vec3> = Vec::new();
     let mut triangles: Vec<[u32; 3]> = Vec::new();
+    let mut face_triangles: Vec<usize> = Vec::with_capacity(part.face_count());
+    let mut edges: Vec<super::StepEdge> = Vec::new();
     for (solid, meshed) in part.solids.iter().zip(solids) {
         let first_vertex = vertices.len();
         let first_triangle = triangles.len();
         let mut weld = Weld::new();
         for face in meshed.faces.iter().flatten() {
             stop()?;
+            let face_first = triangles.len();
             let mut local = Vec::with_capacity(face.positions.len());
             for p in &face.positions {
                 let v = Vec3::new(p[0], p[1], p[2]) * scale;
@@ -128,6 +133,35 @@ pub(super) fn build(
                 }
                 triangles.push([a, b, c]);
             }
+            face_triangles.push(triangles.len().saturating_sub(face_first));
+        }
+        // The solid's edges: their samples are points of its faces, which the weld knows (a
+        // sample no face used would add a vertex no triangle uses, which `check_closed` does
+        // not see; it is kept, harmless, and the edge still names it).
+        let face_offset = face_triangles
+            .len()
+            .saturating_sub(meshed.faces.iter().flatten().count());
+        for e in &meshed.edges {
+            stop()?;
+            let mut chain: Vec<u32> = Vec::with_capacity(e.points.len());
+            for p in &e.points {
+                let v = Vec3::new(p[0], p[1], p[2]) * scale;
+                let i = weld.insert(&mut vertices, v)?;
+                if chain.last() != Some(&i) {
+                    chain.push(i);
+                }
+            }
+            let mut faces: Vec<usize> = e
+                .faces
+                .iter()
+                .map(|&f| face_offset.saturating_add(f))
+                .collect();
+            faces.sort_unstable();
+            faces.dedup();
+            edges.push(super::StepEdge {
+                vertices: chain,
+                faces,
+            });
         }
         let origin = vertices.get(first_vertex).copied();
         let shell_triangles = triangles.get(first_triangle..).unwrap_or_default();
@@ -139,10 +173,11 @@ pub(super) fn build(
         }
     }
     stop()?;
-    Mesh::new(vertices, triangles).map_err(|e| StepError::Malformed {
+    let mesh = Mesh::new(vertices, triangles).map_err(|e| StepError::Malformed {
         id: None,
         message: format!("the tessellation is not a valid mesh: {e}"),
-    })
+    })?;
+    Ok((mesh, face_triangles, edges))
 }
 
 /// Every declared face was meshed with at least one triangle.

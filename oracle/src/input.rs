@@ -41,8 +41,8 @@ pub struct VerifyInput {
 pub enum StockShape {
     /// An axis-aligned box.
     Box { min: Vec3, max: Vec3 },
-    /// A cylinder (rotary stock, M6): `base` is the centre of one end face. Not supported by the
-    /// heightmap; a job with it gets an `unsupported_axis_mode` finding.
+    /// A cylinder (rotary stock, M6): `base` is the centre of one end face. Held by the
+    /// tri-dexel model of a rotary setup; the heightmap refuses it (`unsupported_axis_mode`).
     Cylinder {
         base: Vec3,
         axis: UnitVec3,
@@ -90,6 +90,16 @@ pub struct Expectations {
     pub rapid_policy: RapidPolicy,
     /// Regions whose leftover the job declares acceptable; reported as metrics, never hidden.
     pub ignore_regions: Vec<IgnoreRegion>,
+    /// The face of each of `part`'s triangles (M6.8): a rotary setup's coverage and leftover
+    /// are reported per face (oracle.md §2 step 4, "On the tri-dexel rays"). `None`: the part is
+    /// one face.
+    pub faces: Option<Vec<u32>>,
+    /// The part's triangles the program is to finish, as a mask over `part`'s triangles
+    /// (`true`: target), from the faces the job selects (M2h.13, oracle.md §2 step 4;
+    /// `pathcraft_reference::faces::target_triangles`). Leftover whose nearest part point lies
+    /// on another triangle is `unselected_leftover`, a metric; every safety check, the gouge
+    /// included, stays on the whole part. `None`: the whole part is the target.
+    pub target_triangles: Option<Vec<bool>>,
 }
 
 /// The clearance surface (architecture §12).
@@ -97,11 +107,19 @@ pub struct Expectations {
 pub enum Clearance {
     /// `z ≥ z` in the WCS.
     Plane { z: f64 },
-    /// `r ≥ radius` around a line (rotary work, M6): unsupported in M0.
+    /// `r ≥ radius` around a line (rotary work, M6): the line of the chain's one part-side
+    /// rotary joint (architecture §12.1).
     Cylinder {
         point: Vec3,
         axis: UnitVec3,
         radius: f64,
+        /// The caller's statement that the rotary unit's body (D44: its housing and tailstock)
+        /// is among the machine-frame `fixtures`, or that the unit has none. A fail-closed
+        /// guard: the oracle cannot check the statement, only refuse without it. Without it the
+        /// oracle cannot tell a unit without a body from one whose body did not reach it, so it
+        /// verifies no rotary setup (`unsupported_axis_mode`). The engine sets it beside the code
+        /// that adds the body, with an end-to-end test (`engine::indexed_tests`).
+        unit_body_in_fixtures: bool,
     },
 }
 
@@ -110,8 +128,9 @@ pub enum Clearance {
 pub enum RapidPolicy {
     /// Rapids across the work stay on or outside the clearance surface.
     Retract,
-    /// Keep-down rapids with a stated clearance above the stock: a later, opt-in mode
-    /// (unsupported in M0).
+    /// Keep-down rapids (M2h.15): rapids may travel below the clearance plane, held to the
+    /// stated clearance from the stock (oracle.md §2 step 3); `unsupported_axis_mode` under the
+    /// clearance cylinder.
     KeepDown { clearance: f64 },
 }
 

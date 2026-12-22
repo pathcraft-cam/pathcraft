@@ -163,8 +163,9 @@ fn recent_files_persist_in_the_config_directory() {
         "/../../corpus/07-pocket-rect"
     ))
     .unwrap();
+    // `canonicalize` gives a verbatim `\\?\` path on Windows, which takes no `/`: join it.
+    let job = job_dir.join("job.json").to_str().unwrap().to_owned();
     let job_dir = job_dir.to_str().unwrap().to_owned();
-    let job = format!("{job_dir}/job.json");
     let machines = pathcraft_ui_egui::harness::library();
     let config = dir.join("pathcraft");
     let app = |dialog: &FakeDialog| {
@@ -183,7 +184,9 @@ fn recent_files_persist_in_the_config_directory() {
     h.run();
     assert!(h.state().job().is_some(), "{:?}", h.state().problem_lines());
     let stored = std::fs::read_to_string(config.join("recent.json")).unwrap();
-    assert!(stored.contains(&job), "{stored}");
+    // Read the list as JSON: a Windows path's backslashes are escaped in the file's text.
+    let list: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(list["files"][0]["path"], json!(job), "{stored}");
     drop(h);
 
     // The next start reads it and lists it on the start screen.
@@ -293,8 +296,11 @@ fn the_tool_library_persists_in_the_config_directory() {
     s.click("Tool flat6");
     s.click("Save to library");
     let log: Vec<&str> = h.state().log().iter().map(|r| r.id.as_str()).collect();
-    let stored = std::fs::read_to_string(config.join("tools.json"))
+    // The first change stores the demo tools as the library "My tools" in the folder.
+    let stored = std::fs::read_to_string(config.join("tool-libraries").join("my-tools.json"))
         .unwrap_or_else(|e| panic!("{e}: {log:?} {:?}", h.state().problem_lines()));
+    assert!(stored.contains("\"name\": \"My tools\""), "{stored}");
+    assert!(!config.join("tools.json").exists());
     assert!(
         stored.contains("\"schema\": \"pathcraft.tools/1\""),
         "{stored}"
@@ -305,6 +311,8 @@ fn the_tool_library_persists_in_the_config_directory() {
     let h = harness(app(&dialog));
     assert_eq!(h.state().tool_library().origin, Origin::Stored);
     assert!(h.state().tool_library().tool("flat6").is_some());
+    assert_eq!(h.state().libraries().len(), 1);
+    assert_eq!(h.state().libraries()[0].name, "My tools");
     drop(h);
     std::fs::remove_dir_all(&dir).unwrap();
 }

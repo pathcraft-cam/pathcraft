@@ -14,12 +14,13 @@ You keep the copyright to your contributions. The notices in `LICENSE-MIT` and `
 name "The PathCraft contributors" as the copyright holder. If you write code as part of your job,
 make sure your employer agrees to its release under these terms before you submit it.
 
-## No sign-off (D31)
+## No sign-off (D31, D127)
 
-Commits need no `Signed-off-by:` line; there is no Developer Certificate of Origin check. While
-the repository is private, every change comes from the owner or from agents working for the
-owner, and the licence grant above already applies without a sign-off. Whether outside
-contributions need the DCO is decided before the repository goes public (docs/roadmap.md, "Open").
+No commit needs a `Signed-off-by:` line, from the owner, an agent or an outside contributor alike;
+there is no Developer Certificate of Origin check. The licence grant above covers every
+contribution, so a sign-off would add nothing to it. An outside pull request states the
+clean-room statement below in its description, and the reviewer checks that it is there before
+approving the pull request.
 
 Commits written with an AI agent carry a `Co-Authored-By:` trailer for the agent. The human who
 submits the change is responsible for it, as for any other code they submit.

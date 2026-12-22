@@ -1,5 +1,6 @@
 //! M2c.4: the Preferences.
 
+use super::groups::Group;
 use super::*;
 use crate::harness::FakeDialog;
 use crate::harness::Harness;
@@ -17,7 +18,7 @@ use egui::Key;
 use egui::Modifiers;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 const LINUXCNC: &str = "generic-linuxcnc-400x300";
 const GRBL: &str = "generic-grbl-300x300";
 
@@ -27,9 +28,14 @@ fn every_pref() -> Prefs {
         hints: false,
         units: Units::Mm,
         machine: Some(LINUXCNC.to_owned()),
-        material: Some(StockMaterial::Wood("MDF".to_owned())),
-        jobs_folder: Some("/home/u/jobs".to_owned()),
-        parts_folder: Some("/home/u/parts".to_owned()),
+        material: Some(StockMaterial::Wood(Some("MDF".to_owned()))),
+        jobs_folder: Some(crate::abs!("/home/u/jobs").to_owned()),
+        parts_folder: Some(crate::abs!("/home/u/parts").to_owned()),
+        autosave_minutes: 10,
+        new_op: OpDefaults::default(),
+        library_order: vec!["Shop".to_owned(), "Bench".to_owned()],
+        libraries: vec!["Bench".to_owned()],
+        ..Prefs::default()
     }
 }
 
@@ -99,8 +105,14 @@ fn preferences_round_trip() {
             "schema": PREFS_SCHEMA,
             "tooltips": "long",
             "hints": false,
-            "new_job": { "machine": LINUXCNC, "material": { "wood": { "kind": "MDF" } } },
-            "folders": { "jobs": "/home/u/jobs", "parts": "/home/u/parts" },
+            "new_job": {
+                "machine": LINUXCNC,
+                "material": { "wood": { "kind": "MDF" } },
+                "libraries": ["Bench"],
+            },
+            "folders": { "jobs": crate::abs!("/home/u/jobs"), "parts": crate::abs!("/home/u/parts") },
+            "autosave_minutes": 10,
+            "tool_libraries": { "order": ["Shop", "Bench"] },
         })
     );
     // The defaults: no new job or folders section.
@@ -114,8 +126,8 @@ fn preferences_round_trip() {
     // Each material reads back as the job format writes it.
     for m in [
         StockMaterial::Aluminium,
-        StockMaterial::Plastic("PMMA".into()),
-        StockMaterial::Wood("oak".into()),
+        StockMaterial::Plastic(Some("PMMA".into())),
+        StockMaterial::Wood(Some("oak".into())),
         StockMaterial::Pcb,
         StockMaterial::Other("brass".into()),
     ] {
@@ -161,6 +173,9 @@ fn a_malformed_file_gives_the_defaults() {
 fn a_bad_value_is_left_at_its_default() {
     let long = "x".repeat(MAX_PATH_BYTES + 1);
     let long_name = "m".repeat(MAX_NAME_CHARS + 1);
+    let too_many: Vec<String> = (0..=pathcraft_engine::libraries::MAX_LIBRARY_FILES)
+        .map(|i| format!("L{i}"))
+        .collect();
     let cases: Vec<(Value, &str)> = vec![
         (json!({ "tooltips": "soon" }), "`tooltips`"),
         (json!({ "tooltips": 3 }), "`tooltips`"),
@@ -181,8 +196,14 @@ fn a_bad_value_is_left_at_its_default() {
             json!({ "new_job": { "material": "steel" } }),
             "default material",
         ),
+        // The autosave interval (M2i.10): whole minutes from 0 (off) to 60.
+        (json!({ "autosave_minutes": 61 }), "autosave interval"),
+        (json!({ "autosave_minutes": -1 }), "autosave interval"),
+        (json!({ "autosave_minutes": 1.5 }), "autosave interval"),
+        (json!({ "autosave_minutes": "5" }), "autosave interval"),
+        // A wood without a kind is any wood (M2h.2); a field other than `kind` is not.
         (
-            json!({ "new_job": { "material": { "wood": {} } } }),
+            json!({ "new_job": { "material": { "wood": { "grain": 1 } } } }),
             "default material",
         ),
         (
@@ -210,6 +231,45 @@ fn a_bad_value_is_left_at_its_default() {
             "parts folder",
         ),
         (json!({ "folders": { "parts": true } }), "parts folder"),
+        // The tool libraries' order and a new job's default libraries (M2i.9): lists of
+        // names a library can have, none twice, at most as many as a job lists.
+        (json!({ "tool_libraries": 5 }), "`tool_libraries`"),
+        (
+            json!({ "tool_libraries": { "order": "x" } }),
+            "order of the tool libraries",
+        ),
+        (
+            json!({ "tool_libraries": { "order": [1] } }),
+            "order of the tool libraries",
+        ),
+        (
+            json!({ "tool_libraries": { "order": ["A", "A"] } }),
+            "order of the tool libraries",
+        ),
+        (
+            json!({ "tool_libraries": { "order": [long_name] } }),
+            "order of the tool libraries",
+        ),
+        (
+            json!({ "tool_libraries": { "order": too_many } }),
+            "order of the tool libraries",
+        ),
+        (
+            json!({ "new_job": { "libraries": ["a\u{1}b"] } }),
+            "default tool libraries",
+        ),
+        (
+            json!({ "new_job": { "libraries": [""] } }),
+            "default tool libraries",
+        ),
+        (
+            json!({ "new_job": { "libraries": ["Shop", "Shop"] } }),
+            "default tool libraries",
+        ),
+        (
+            json!({ "new_job": { "libraries": "Shop" } }),
+            "default tool libraries",
+        ),
     ];
     for (mut v, says) in cases {
         v["schema"] = json!(PREFS_SCHEMA);
@@ -269,7 +329,13 @@ fn problems_with_the_stored_preferences_are_start_up_notices() {
 /// `job.edit`.
 #[test]
 fn new_job_uses_the_stored_defaults() {
-    let mut f = Fixture::new(Some(&every_pref().to_bytes()));
+    // No tool libraries in this store: no default libraries (prefs/groups/tests.rs has them).
+    let p = Prefs {
+        library_order: Vec::new(),
+        libraries: Vec::new(),
+        ..every_pref()
+    };
+    let mut f = Fixture::new(Some(&p.to_bytes()));
     assert!(
         f.h.state().notices().is_empty(),
         "{:?}",
@@ -320,7 +386,9 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
     let mut s = f.script();
     s.click(PREFERENCES);
     assert!(s.shell().prefs_open());
+    s.click(&groups::group_label(Group::Appearance));
     s.choose(TOOLTIPS, Tooltips::AtOnce.text());
+    s.click(&groups::group_label(Group::Machines));
     s.choose(MACHINE, LINUXCNC);
     s.click(CANCEL);
     assert!(!s.shell().prefs_open());
@@ -331,14 +399,19 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
         crate::harness::Queryable::query_by_label(&*s.h, MATERIAL_NAME).map(|_| ()),
         None
     );
+    s.click(&groups::group_label(Group::Appearance));
     s.choose(TOOLTIPS, Tooltips::AtOnce.text());
     s.click(HINTS);
+    s.click(&groups::group_label(Group::Machines));
     s.choose(MACHINE, LINUXCNC);
+    s.click(&groups::group_label(Group::NewJobs));
     s.choose(MATERIAL, "Plastic");
-    // A plastic needs its kind: Apply waits for it.
-    assert!(s.h.get_by_label(APPLY).accesskit_node().is_disabled());
+    // A plastic's kind is optional (M2h.2): Apply does not wait for it.
+    assert!(!s.h.get_by_label(APPLY).accesskit_node().is_disabled());
     s.type_into(MATERIAL_NAME, "PMMA");
     assert!(!s.h.get_by_label(APPLY).accesskit_node().is_disabled());
+    s.click(&groups::group_label(Group::General));
+    s.choose(AUTOSAVE, "Every 15 minutes");
     s.click(APPLY);
     assert!(!s.shell().prefs_open());
     let expect = Prefs {
@@ -346,9 +419,12 @@ fn the_dialog_applies_on_apply_and_drops_on_cancel() {
         hints: false,
         units: Units::Mm,
         machine: Some(LINUXCNC.to_owned()),
-        material: Some(StockMaterial::Plastic("PMMA".to_owned())),
+        material: Some(StockMaterial::Plastic(Some("PMMA".to_owned()))),
         jobs_folder: None,
         parts_folder: None,
+        autosave_minutes: 15,
+        new_op: OpDefaults::default(),
+        ..Prefs::default()
     };
     assert_eq!(s.shell().prefs(), &expect);
     assert_eq!(s.h.ctx.global_style().interaction.tooltip_delay, 0.0);
@@ -381,6 +457,7 @@ fn hidden_hints_leave_the_fields() {
     assert!(s.h.query_by_label(HINT).is_none(), "a hint under the field");
     assert!(crate::harness::description(s.h, FIELD).starts_with(HINT));
     s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::Appearance));
     s.click(HINTS);
     s.click(APPLY);
     assert!(!crate::harness::description(s.h, FIELD).contains(HINT));
@@ -396,12 +473,13 @@ fn the_folders_start_the_file_dialogs() {
     let dialog = f.dialog.clone();
     let mut s = f.script();
     s.click(PREFERENCES);
-    dialog.pick("/w/jobs");
+    s.click(&groups::group_label(Group::Files));
+    dialog.pick(crate::abs!("/w/jobs"));
     s.click(CHOOSE_JOBS);
     dialog.pick("relative/parts");
     s.click(CHOOSE_PARTS);
     s.h.get_by_label_contains("not absolute");
-    dialog.pick("/w/parts");
+    dialog.pick(crate::abs!("/w/parts"));
     s.click(CHOOSE_PARTS);
     s.click(APPLY);
     {
@@ -411,8 +489,14 @@ fn the_folders_start_the_file_dialogs() {
         assert_eq!(asked[0].directory, None);
         assert_eq!(asked[0].title, "Choose the jobs folder");
     }
-    assert_eq!(s.shell().prefs().jobs_folder.as_deref(), Some("/w/jobs"));
-    assert_eq!(s.shell().prefs().parts_folder.as_deref(), Some("/w/parts"));
+    assert_eq!(
+        s.shell().prefs().jobs_folder.as_deref(),
+        Some(crate::abs!("/w/jobs"))
+    );
+    assert_eq!(
+        s.shell().prefs().parts_folder.as_deref(),
+        Some(crate::abs!("/w/parts"))
+    );
 
     // The dialogs start there.
     s.click("Open…");
@@ -424,28 +508,45 @@ fn the_folders_start_the_file_dialogs() {
     {
         let asked = dialog.asked.borrow();
         let dirs: Vec<Option<&str>> = asked.iter().map(|(_, r)| r.directory.as_deref()).collect();
-        assert_eq!(dirs, [Some("/w/jobs"), Some("/w/parts"), Some("/w/jobs")]);
+        assert_eq!(
+            dirs,
+            [
+                Some(crate::abs!("/w/jobs")),
+                Some(crate::abs!("/w/parts")),
+                Some(crate::abs!("/w/jobs"))
+            ]
+        );
     }
     // Choose… starts in the folder set; Clear sets none.
     s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::Files));
     s.click(CHOOSE_PARTS);
     assert_eq!(
         dialog.folders_asked.borrow()[3].directory.as_deref(),
-        Some("/w/parts")
+        Some(crate::abs!("/w/parts"))
     );
     s.click(CLEAR_JOBS);
     s.click(APPLY);
     assert_eq!(s.shell().prefs().jobs_folder, None);
-    assert_eq!(s.shell().prefs().parts_folder.as_deref(), Some("/w/parts"));
+    assert_eq!(
+        s.shell().prefs().parts_folder.as_deref(),
+        Some(crate::abs!("/w/parts"))
+    );
     // A job saved to a file: Save as… starts beside it, Open… there too without a jobs folder.
-    dialog.pick("/w/saved/job.json");
+    dialog.pick(crate::abs!("/w/saved/job.json"));
     s.click("Save as…");
     s.click("Save as…");
     s.click("Open…");
     let asked = dialog.asked.borrow();
     let n = asked.len();
-    assert_eq!(asked[n - 2].1.directory.as_deref(), Some("/w/saved"));
-    assert_eq!(asked[n - 1].1.directory.as_deref(), Some("/w/saved"));
+    assert_eq!(
+        asked[n - 2].1.directory.as_deref(),
+        Some(crate::abs!("/w/saved"))
+    );
+    assert_eq!(
+        asked[n - 1].1.directory.as_deref(),
+        Some(crate::abs!("/w/saved"))
+    );
 }
 
 /// Ctrl+, opens the dialog, but not while typing in a field; no other key fires while it is
@@ -464,6 +565,7 @@ fn ctrl_comma_opens_the_dialog_when_not_typing() {
     assert!(s.shell().prefs_open());
     s.key("collapse", Modifiers::COMMAND, Key::B);
     assert!(!s.shell().is_collapsed(crate::panels::Pane::Tree));
+    s.click(&groups::group_label(Group::Appearance));
     s.choose(TOOLTIPS, Tooltips::Long.text());
     s.key("Escape", Modifiers::NONE, Key::Escape);
     assert!(!s.shell().prefs_open());
@@ -485,6 +587,7 @@ fn preferences_that_cannot_be_stored_are_a_warning() {
     *f.settings.fail.borrow_mut() = Some("disk full".to_owned());
     let mut s = f.script();
     s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::Appearance));
     s.choose(TOOLTIPS, Tooltips::Long.text());
     s.click(APPLY);
     assert_eq!(s.shell().prefs().tooltips, Tooltips::Long);
@@ -502,7 +605,9 @@ fn preferences_that_cannot_be_stored_are_a_warning() {
     s.click(PREFERENCES);
     s.h.get_by_label_contains("No settings store here");
     // Without a file dialog the folders cannot be chosen.
+    s.click(&groups::group_label(Group::Files));
     assert!(s.h.get_by_label(CHOOSE_JOBS).accesskit_node().is_disabled());
+    s.click(&groups::group_label(Group::Machines));
     s.choose(MACHINE, LINUXCNC);
     s.click(APPLY);
     s.click("New job");
@@ -559,12 +664,14 @@ fn unknown_display_units_are_reported() {
     assert_eq!(f.h.state().units(), Units::Mm);
     let mut s = f.script();
     s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::Units));
     s.h.get_by_label_contains("The stored display units value (`units`) is \"furlong\"");
     // Applied as they are (mm), the units are written over the unknown ones.
     s.click(APPLY);
     assert_eq!(f.stored().map(|p| p.units), Some(Units::Mm));
     let mut s = f.script();
     s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::Units));
     s.choose(UNITS, "Inches");
     s.click(APPLY);
     assert_eq!(s.shell().units(), Units::Inch);
@@ -575,4 +682,71 @@ fn unknown_display_units_are_reported() {
     );
     s.click(CANCEL);
     assert_eq!(f.stored().map(|p| p.units), Some(Units::Inch));
+}
+
+/// M2h.2: the default stock material's wood or plastic needs no kind: none reads and writes
+/// as `{}`, and an empty kind in the dialog is none; another material still needs its name.
+#[test]
+fn a_default_wood_or_plastic_needs_no_kind() {
+    use serde_json::json;
+    for (m, v) in [
+        (StockMaterial::Wood(None), json!({ "wood": {} })),
+        (StockMaterial::Plastic(None), json!({ "plastic": {} })),
+        (
+            StockMaterial::Wood(Some("oak".into())),
+            json!({ "wood": { "kind": "oak" } }),
+        ),
+    ] {
+        assert_eq!(m.to_value(), v);
+        assert_eq!(StockMaterial::from_value(&v), Some(m));
+    }
+    assert_eq!(
+        StockMaterial::of_choice("wood", " "),
+        Ok(StockMaterial::Wood(None))
+    );
+    assert_eq!(
+        StockMaterial::of_choice("plastic", "PMMA"),
+        Ok(StockMaterial::Plastic(Some("PMMA".into())))
+    );
+    assert!(StockMaterial::of_choice("other", "").is_err());
+    // An empty kind in a file is no valid name, as before.
+    assert_eq!(
+        StockMaterial::from_value(&json!({ "wood": { "kind": "" } })),
+        None
+    );
+}
+
+/// M2i.9 (the lead's B2 on #600): preferences with every value at its cap (both lists of
+/// library names full of the longest names, four-byte characters; the longest folders, of
+/// characters JSON escapes) are written under [`MAX_PREFS_BYTES`] and read back whole.
+#[test]
+fn preferences_at_every_cap_round_trip() {
+    let names = |c: char| -> Vec<String> {
+        (0..pathcraft_engine::libraries::MAX_LIBRARY_FILES)
+            .map(|i| {
+                let tag = i.to_string();
+                let fill: String = std::iter::repeat_n(c, MAX_NAME_CHARS - tag.len()).collect();
+                format!("{tag}{fill}")
+            })
+            .collect()
+    };
+    let folder = |c: char| -> String {
+        let mut f = crate::abs!("/").to_owned();
+        while f.len() + c.len_utf8() <= MAX_PATH_BYTES {
+            f.push(c);
+        }
+        f
+    };
+    let p = Prefs {
+        machine: Some("\u{1F527}".repeat(MAX_NAME_CHARS)),
+        material: Some(StockMaterial::Other("\u{1F333}".repeat(MAX_NAME_CHARS))),
+        jobs_folder: Some(folder('"')),
+        parts_folder: Some(folder('\\')),
+        library_order: names('\u{1F6E0}'),
+        libraries: names('\u{6F22}'),
+        ..every_pref()
+    };
+    let bytes = p.to_bytes();
+    assert!(bytes.len() <= MAX_PREFS_BYTES, "{} bytes", bytes.len());
+    assert_eq!(Prefs::parse(&bytes), (p, Vec::new()));
 }

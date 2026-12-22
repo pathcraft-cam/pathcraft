@@ -21,7 +21,11 @@ pub mod commands;
 pub mod cycle_time;
 pub mod edit;
 pub mod explain;
+pub mod faces;
+pub mod keep_down;
+mod keep_outs;
 mod laser;
+pub mod libraries;
 mod load;
 pub mod nesting;
 pub use load::PartGeom;
@@ -34,6 +38,7 @@ pub mod preview;
 pub mod reuse;
 pub mod sha256;
 pub mod sim;
+pub mod sim_region;
 mod text;
 pub mod transform;
 mod verified;
@@ -59,6 +64,15 @@ pub mod code {
     pub const INVALID_TOOL_LIBRARY: &str = "invalid_tool_library";
     /// No tool library was given: the demo tools of a fresh installation (an info).
     pub const DEMO_TOOLS: &str = "demo_tools";
+    /// `tools.sync` gave a job tool a value of its library tool (an info per value).
+    pub const TOOL_SYNCED: &str = "tool_synced";
+    /// A job tool's library is not at hand; the job keeps its copy (an info).
+    pub const LIBRARY_MISSING: &str = "library_missing";
+    /// A job tool's library has no tool of its id; the job keeps its copy (an info).
+    pub const LIBRARY_TOOL_MISSING: &str = "library_tool_missing";
+    /// The job would not be valid with a library tool, so `tools.sync` left the job's copy (a
+    /// warning).
+    pub const TOOL_NOT_SYNCED: &str = "tool_not_synced";
     pub const IMPORT_FAILED: &str = "import_failed";
     pub const IO: &str = "io";
     pub const PART_CHANGED: &str = "part_changed";
@@ -315,6 +329,10 @@ pub struct Ctx {
     pub machines: BTreeMap<String, Machine>,
     /// Where each machine of `machines` came from, by id, when the front end says (M5.28).
     pub machine_sources: BTreeMap<String, MachineSource>,
+    /// The user's tool libraries in use (loaded by the front end from the configuration
+    /// directory's `tool-libraries/`, D119): `tools.list` shows them, `tools.sync` refreshes
+    /// a job's linked tools from them. Default: none.
+    pub tool_libraries: Vec<libraries::LoadedLibrary>,
     /// The running command's cancellation token (M2e.9, `geom::cancel`): a front end that can
     /// cancel sets a fresh one before each command and may set it from another thread while the
     /// command runs. Never set by default. A command stopped by it returns `cancelled` and has
@@ -332,6 +350,7 @@ impl Ctx {
             host,
             machines,
             machine_sources: BTreeMap::new(),
+            tool_libraries: Vec::new(),
             cancel: Cancel::never(),
             fonts_dir: None,
         }
@@ -540,12 +559,18 @@ mod laser_post_tests;
 mod laser_ops_tests;
 
 #[cfg(test)]
+mod laser_projected_tests;
+
+#[cfg(test)]
 mod part_transform_tests;
 #[cfg(test)]
 mod pose_tests;
 
 #[cfg(test)]
 mod step_tests;
+
+#[cfg(test)]
+mod faces_tests;
 
 #[cfg(test)]
 mod threemf_tests;
@@ -575,7 +600,13 @@ mod chamfer_tests;
 #[cfg(test)]
 mod cleared_tests;
 #[cfg(test)]
+mod minimum_tests;
+#[cfg(test)]
 mod rest_tests;
+#[cfg(test)]
+mod sim_region_tests;
+#[cfg(test)]
+mod thread_faces_tests;
 #[cfg(test)]
 mod thread_tests;
 
@@ -591,6 +622,8 @@ mod engagement_tests;
 mod engrave_tests;
 #[cfg(test)]
 mod hemisphere_offset_tests;
+#[cfg(test)]
+mod indexed_tests;
 #[cfg(test)]
 mod isolation_tests;
 #[cfg(test)]

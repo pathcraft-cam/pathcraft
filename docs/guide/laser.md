@@ -1,11 +1,11 @@
 # Laser engraving and cutting
 
-> **Last reviewed:** 2026-12-06 (written in M5.13)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 A laser module on a router burns a drawing into a sheet: its curves as lines, its closed regions
 filled, or its outline cut through in several passes. The part is a **DXF or SVG drawing**, as
 for [2.5D machining](2d.md), and the beam is focused at a fixed height, the sheet's top unless
-you set another.
+you set another, or, for a laser line with `onto` (in a job file), on a 3D part's surface.
 
 | Operation | In the app | `kind` in a job file | What it burns |
 |---|---|---|---|
@@ -90,14 +90,14 @@ Open curves are not filled, and the run says how many.
 The program's header names the settings the controller needs:
 
 ```text
-(Laser mode: set $32=1 and $30=1000 before running)
+(Laser mode: set $32=1 and $30=12000 before running)
 (Fit the laser, then set Z zero at its focus before running)
 ```
 
 Set GRBL's laser mode (`$32=1`) and its full-power value (`$30`) to these before you run it, and
 back to `$32=0` before you mill again. Zero Z with the laser's focus on the sheet's top. The
-program uses dynamic power (`M4`), so the beam is dark wherever the machine stands still, writes
-the power as `S` on each burning move, turns the beam off with `S0` before every rapid and
+program uses dynamic power (`M4`), so the beam is dark wherever the machine stands still, sets
+the power with `S` where a burn starts or its power changes, turns the beam off with `S0` before every rapid and
 `M5` at the end, and has no spindle, coolant or tool-change words.
 
 The verifier judges the program as a laser's: the beam off on every rapid and at the end, every

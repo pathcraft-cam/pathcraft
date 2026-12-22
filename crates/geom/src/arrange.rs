@@ -9,10 +9,21 @@
 //! here by containment (the smallest enclosing counter-clockwise cycle of another component)
 //! instead of the book's sweep; pair intersections come from `isect` over a grid.
 //!
+//! Points within `POINT_EPS` of each other are one vertex, at the position of the first, so
+//! an edge is drawn up to that far from its segment, and a vertex that close to a segment may
+//! lie on either side of the edge as drawn: where it is the corner of a ring that ends just
+//! short of the segment, no crossing says so, and the edges into the corner would cross the
+//! drawn edge without a vertex. So every vertex within `POINT_EPS` of a segment that it is
+//! not an end of splits that segment as well, as snap rounding passes every segment that
+//! enters a vertex's tolerance square through the vertex (J. D. Hobby, "Practical segment
+//! intersection with finite precision output", Computational Geometry 13 (1999) 199–214, §2,
+//! hot pixels). No vertex is added by it, so one pass over the vertices is enough.
+//!
 //! [`arrange_cancellable`] is the same arrangement checking a command's cancellation token
 //! (`geom::cancel`) every `SEGMENTS_PER_CHECK` segments while it intersects them and while it
-//! merges their split points, the two steps that take long on large input; a check only reads
-//! the token, so the arrangement is the same with or without it.
+//! merges their split points, and every `SEGMENTS_PER_CHECK` vertices while it looks for the
+//! segments each lies on, the steps that take long on large input; a check only reads the
+//! token, so the arrangement is the same with or without it.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -53,8 +64,9 @@ pub struct Arrangement {
     pub faces: Vec<Face>,
 }
 
-/// Segments intersected, or whose split points are merged, between two checks of the
-/// cancellation token ([`arrange_cancellable`]).
+/// Segments intersected, or whose split points are merged, or vertices tried against the
+/// segments beside them, between two checks of the cancellation token
+/// ([`arrange_cancellable`]).
 const SEGMENTS_PER_CHECK: usize = 64;
 
 /// Why [`arrange_cancellable`] returned no arrangement.
@@ -190,7 +202,8 @@ pub fn arrange(rings: &[Vec<Vec2>], limit: usize) -> Result<Arrangement, GeomErr
 }
 
 /// [`arrange`], checking `cancel` every [`SEGMENTS_PER_CHECK`] segments while the segments are
-/// intersected and while their split points are merged, from the first.
+/// intersected and while their split points are merged, and every [`SEGMENTS_PER_CHECK`]
+/// vertices while the segments each lies on are looked for, from the first.
 pub fn arrange_cancellable(
     rings: &[Vec<Vec2>],
     limit: usize,
@@ -266,7 +279,40 @@ fn build<E: From<GeomError>>(
         }
     }
 
-    // 3. Vertices (merged) and undirected edges between consecutive split points.
+    // 3. The segments each vertex lies on without being an end of them or a crossing found on
+    // them (the module note). The vertices are numbered in the next step, in the order of the
+    // sorted split points; here only their places count.
+    let mut places = Points::new();
+    for sp in &splits {
+        for &(_, p) in sp {
+            places.id(p);
+        }
+    }
+    for (k, &p) in places.pts.iter().enumerate() {
+        if k.is_multiple_of(SEGMENTS_PER_CHECK) {
+            check()?;
+        }
+        // Padded like the intersection step's query, although the grid holds every box
+        // padded already: a point on a cell's edge finds the segments on either side.
+        for j in grid.query(Aabb2 {
+            min: p - pad,
+            max: p + pad,
+        }) {
+            let j = j as usize;
+            let Some(t) = segs.get(j) else { continue };
+            if (p - t.a).length() <= POINT_EPS
+                || (p - t.b).length() <= POINT_EPS
+                || t.distance(p) > POINT_EPS
+            {
+                continue;
+            }
+            if let (Some(u), Some(sp)) = (t.param(p), splits.get_mut(j)) {
+                sp.push((u, p));
+            }
+        }
+    }
+
+    // 4. Vertices (merged) and undirected edges between consecutive split points.
     let mut points = Points::new();
     let mut edge_set: BTreeSet<(u32, u32)> = BTreeSet::new();
     for (i, sp) in splits.iter_mut().enumerate() {
@@ -288,7 +334,7 @@ fn build<E: From<GeomError>>(
     let pts = points.pts;
     let nv = pts.len();
 
-    // 4. Prune dangling edges (vertices of degree 1), which bound no face.
+    // 5. Prune dangling edges (vertices of degree 1), which bound no face.
     let mut degree = vec![0u32; nv];
     for &(a, b) in &edge_set {
         for v in [a, b] {
@@ -321,7 +367,7 @@ fn build<E: From<GeomError>>(
     let edges: Vec<(u32, u32)> = edge_set.into_iter().collect();
     let ne = edges.len();
 
-    // 5. Outgoing half-edges around each vertex, counter-clockwise. Half-edge 2e runs a → b,
+    // 6. Outgoing half-edges around each vertex, counter-clockwise. Half-edge 2e runs a → b,
     // 2e + 1 runs b → a.
     let origin = |h: usize| -> u32 {
         let (a, b) = edges.get(h / 2).copied().unwrap_or((0, 0));
@@ -357,7 +403,7 @@ fn build<E: From<GeomError>>(
         list.get((k + n - 1) % n).copied()
     };
 
-    // 6. Boundary cycles.
+    // 7. Boundary cycles.
     let mut cycle_of = vec![usize::MAX; 2 * ne];
     let mut cycles: Vec<Vec<u32>> = Vec::new();
     for start in 0..2 * ne {
@@ -389,7 +435,7 @@ fn build<E: From<GeomError>>(
         cycles.push(ring);
     }
 
-    // 7. Components, faces, and the face each clockwise cycle lies in.
+    // 8. Components, faces, and the face each clockwise cycle lies in.
     let mut parent: Vec<u32> = (0..nv as u32).collect();
     for &(a, b) in &edges {
         let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));

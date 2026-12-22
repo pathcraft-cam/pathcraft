@@ -1,6 +1,6 @@
 # Choosing a machine and controller
 
-> **Last reviewed:** 2026-11-23 (written in M5.34)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 Every job names a machine. The machine definition tells PathCraft three things it cannot
 guess: how far each axis travels and how fast it may go, what the spindle can do, and which
@@ -90,9 +90,10 @@ pathcraft-cli run builtin:examples/16-linuxcnc-plate/job.json -o plate.ngc
 |---|---|---|
 | GRBL 1.1 | `grbl-1.1` | The firmware of most hobby routers. It has no tool change command, so a tool change is always a new file. |
 | LinuxCNC | `linuxcnc` | PC-based control for mills and routers. |
+| FluidNC | `fluidnc` | ESP32-based control. The machine file states the controller's arc tolerance (`controller.arc_tolerance_mm`), without which nothing is written; no laser programs. |
 
 The dialect pages of this site list what each one writes: units, decimals, arcs, comments and
-the longest line. A controller that is not in the list has no dialect yet; do not run a
+the longest line. A controller that is not in the list has no dialect; do not run a
 program written for another controller on it, because the verifier has checked the program as
 the named controller reads it.
 
@@ -107,7 +108,10 @@ give it an `id` and a `name` of its own and enter your machine's values. The fie
 - `feeds`: the highest cutting and plunging feed;
 - `spindle`: its speed range and whether the controller sets the speed (`pwm`) or only
   switches it (`on_off`);
-- `controller.dialect`: one of the dialect ids above.
+- `controller.dialect`: one of the dialect ids above;
+- `controller.arc_tolerance_mm` on GRBL: the arc tolerance `$12` of your controller (0.002 mm
+  unless you changed it). GRBL cuts an arc as short lines within it, which the program cannot
+  show, so the verifier blocks arcs on a GRBL machine that does not state it.
 
 Save this as `machines/my-router.json` in the directory you work in:
 
@@ -126,7 +130,7 @@ Save this as `machines/my-router.json` in the directory you work in:
   "feeds": { "max_cut": 3000, "max_plunge": 600, "rapid_estimate": 4000 },
   "spindle": { "control": "pwm", "min_rpm": 8000, "max_rpm": 24000, "directions": ["cw"], "spinup_s": 3.0 },
   "tool_change": { "type": "manual", "procedure": "split_files" },
-  "controller": { "dialect": "grbl-1.1", "overrides": {} }
+  "controller": { "dialect": "grbl-1.1", "arc_tolerance_mm": 0.002, "overrides": {} }
 }
 ```
 

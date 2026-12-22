@@ -14,6 +14,8 @@ pub const MAX_TRIANGLES: usize = 50_000_000;
 pub const MAX_LINES: usize = 16_000_000;
 /// Most curves of a drawing.
 pub const MAX_CURVES: usize = MAX_LINES;
+/// Most faces of one solid (`face_triangles`); the STEP import reads no more.
+pub const MAX_FACES: usize = 200_000;
 /// Most instances of a part: the job format's cap on a setup's (`pathcraft_job::MAX_INSTANCES`,
 /// M5.17; a test keeps them equal).
 pub const MAX_INSTANCES: usize = 4096;
@@ -77,6 +79,52 @@ pub struct Solid {
     pub id: String,
     pub vertices: Vec<[f32; 3]>,
     pub triangles: Vec<[u32; 3]>,
+    /// The triangles of each face of a STEP part, in face order (`face_triangles`, the
+    /// indices of `geometry.select.faces`); they add up to `triangles.len()`. Empty for a mesh
+    /// part, a part without faces and when the scene does not say.
+    pub faces: Vec<usize>,
+    /// The planar faces of a mesh part (`planar_faces`): each its triangles, ascending, the
+    /// faces in the order of their first triangles. A selection names a face by one of its
+    /// triangles; the view records the first. Empty for a STEP part and without faces.
+    pub planar_faces: Vec<Vec<u32>>,
+    /// The SHA-256 of the part file the faces count in (`faces_sha256`); empty without faces.
+    pub faces_sha256: String,
+    /// Each face read against the tool axis +Z (`face_kinds`, M2j.8), in face order; empty
+    /// when the scene does not say (no setup, a rotary setup).
+    pub face_kinds: Vec<FaceKind>,
+}
+
+/// What a face is against the tool axis +Z (`view.scene`'s `face_kinds`, from
+/// `pathcraft_strategy::picked`): what a pocket or a chamfer can pick it for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaceKindName {
+    /// Flat across +Z, facing up.
+    Floor,
+    /// Parallel to +Z.
+    Wall,
+    /// Facing up at one angle to +Z.
+    Slope,
+    /// With a triangle facing down.
+    TurnedAway,
+    /// None of these.
+    Curved,
+    /// No triangle with an area.
+    Empty,
+}
+
+/// One face as `view.scene` reads it (`face_kinds`): heights in the view frame (mm).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceKind {
+    pub kind: FaceKindName,
+    /// A floor's height.
+    pub height: Option<f64>,
+    /// A slope's angle to +Z (degrees).
+    pub angle_deg: Option<f64>,
+    /// The face's lowest and highest points along +Z.
+    pub low: Option<f64>,
+    pub high: Option<f64>,
+    /// The faces it shares an edge with, ascending.
+    pub neighbours: Vec<usize>,
 }
 
 /// A 2D drawing's curves as chords.
@@ -400,12 +448,187 @@ fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid,
             Ok(i)
         })
         .collect::<Result<Vec<u32>, String>>()?;
-    let triangles = indices.as_chunks::<3>().0.to_vec();
+    let triangles: Vec<[u32; 3]> = indices.as_chunks::<3>().0.to_vec();
+    let faces = face_triangles(v, path, triangles.len())?;
+    let planar_faces = planar_faces(v, path, triangles.len())?;
+    if !faces.is_empty() && !planar_faces.is_empty() {
+        return Err(format!(
+            "{path}: both face_triangles and planar_faces; a part has one kind of faces"
+        ));
+    }
+    let none = faces.is_empty() && planar_faces.is_empty();
+    let faces_sha256 = match v.get("faces_sha256") {
+        Some(_) if none => {
+            return Err(format!(
+                "{path}/faces_sha256: a file of faces, but no face_triangles or planar_faces"
+            ));
+        }
+        Some(_) => text(v, path, "faces_sha256")?.to_owned(),
+        None if none => String::new(),
+        None => {
+            return Err(format!(
+                "{path}: faces, but no faces_sha256 says which file they count in"
+            ));
+        }
+    };
+    let count = faces.len().max(planar_faces.len());
+    let face_kinds = face_kinds(v, path, count)?;
     Ok(Solid {
         id,
         vertices,
         triangles,
+        faces,
+        planar_faces,
+        faces_sha256,
+        face_kinds,
     })
+}
+
+/// A solid's `face_kinds` (absent: empty): one per face of its `count`, each a known kind, its
+/// numbers finite, its neighbours faces of the solid other than itself, ascending.
+fn face_kinds(p: &Value, path: &str, count: usize) -> Result<Vec<FaceKind>, String> {
+    let Some(list) = p.get("face_kinds") else {
+        return Ok(Vec::new());
+    };
+    let at = format!("{path}/face_kinds");
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    if list.len() != count {
+        return Err(format!(
+            "{at}: {} faces read, but the part has {count}",
+            list.len()
+        ));
+    }
+    list.iter()
+        .enumerate()
+        .map(|(k, f)| {
+            let at = format!("{at}/{k}");
+            let kind = match f.get("kind").and_then(Value::as_str) {
+                Some("floor") => FaceKindName::Floor,
+                Some("wall") => FaceKindName::Wall,
+                Some("slope") => FaceKindName::Slope,
+                Some("turned_away") => FaceKindName::TurnedAway,
+                Some("curved") => FaceKindName::Curved,
+                Some("empty") => FaceKindName::Empty,
+                _ => return Err(format!("{at}/kind is no kind of face")),
+            };
+            let number = |key: &str| -> Result<Option<f64>, String> {
+                match f.get(key) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(v) => v
+                        .as_f64()
+                        .filter(|x| x.is_finite())
+                        .map(Some)
+                        .ok_or_else(|| format!("{at}/{key} is not a finite number")),
+                }
+            };
+            let near = f
+                .get("neighbours")
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("{at}/neighbours is not a list"))?;
+            let mut neighbours: Vec<usize> = Vec::with_capacity(near.len().min(count));
+            for (i, n) in near.iter().enumerate() {
+                let n = n
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|&n| n < count && n != k && neighbours.last().is_none_or(|&l| l < n))
+                    .ok_or_else(|| {
+                        format!("{at}/neighbours/{i} is no other face of the {count}, ascending")
+                    })?;
+                neighbours.push(n);
+            }
+            Ok(FaceKind {
+                kind,
+                height: number("height")?,
+                angle_deg: number("angle_deg")?,
+                low: number("low")?,
+                high: number("high")?,
+                neighbours,
+            })
+        })
+        .collect()
+}
+
+/// A solid's `face_triangles` (absent: empty, a part without faces); they must add up to its
+/// triangles.
+fn face_triangles(p: &Value, path: &str, triangles: usize) -> Result<Vec<usize>, String> {
+    let Some(list) = p.get("face_triangles") else {
+        return Ok(Vec::new());
+    };
+    let at = format!("{path}/face_triangles");
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    if list.len() > MAX_FACES {
+        return Err(format!("{at}: more than {MAX_FACES} faces"));
+    }
+    let mut total = 0usize;
+    let mut out = Vec::with_capacity(list.len());
+    for (i, n) in list.iter().enumerate() {
+        let n = n
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| format!("{at}/{i} is not a count"))?;
+        total = total.saturating_add(n);
+        out.push(n);
+    }
+    if total != triangles {
+        return Err(format!(
+            "{at}: {total} triangles, but the part has {triangles}"
+        ));
+    }
+    Ok(out)
+}
+
+/// A mesh solid's `planar_faces` (absent: empty): lists of triangle indices, each ascending and
+/// below `triangles`, no triangle in two faces, the faces ordered by their first triangles.
+fn planar_faces(p: &Value, path: &str, triangles: usize) -> Result<Vec<Vec<u32>>, String> {
+    let Some(list) = p.get("planar_faces") else {
+        return Ok(Vec::new());
+    };
+    let at = format!("{path}/planar_faces");
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    if list.len() > MAX_FACES {
+        return Err(format!("{at}: more than {MAX_FACES} faces"));
+    }
+    let mut seen = vec![false; triangles];
+    let mut out: Vec<Vec<u32>> = Vec::with_capacity(list.len());
+    for (k, face) in list.iter().enumerate() {
+        let face = face
+            .as_array()
+            .ok_or_else(|| format!("{at}/{k} is not a list"))?;
+        let mut tris = Vec::with_capacity(face.len().min(triangles));
+        for (i, t) in face.iter().enumerate() {
+            let t = t
+                .as_u64()
+                .and_then(|t| u32::try_from(t).ok())
+                .filter(|&t| (t as usize) < triangles)
+                .ok_or_else(|| format!("{at}/{k}/{i} is no triangle of the {triangles}"))?;
+            let slot = seen
+                .get_mut(t as usize)
+                .ok_or_else(|| format!("{at}/{k}/{i} is no triangle of the {triangles}"))?;
+            if std::mem::replace(slot, true) || tris.last().is_some_and(|&l| l >= t) {
+                return Err(format!(
+                    "{at}/{k}/{i}: triangle {t} out of order or in two faces"
+                ));
+            }
+            tris.push(t);
+        }
+        match (tris.first(), out.last().and_then(|f| f.first())) {
+            (None, _) => return Err(format!("{at}/{k}: a face without triangles")),
+            (Some(a), Some(b)) if a <= b => {
+                return Err(format!(
+                    "{at}/{k}: the faces out of the order of their first triangles"
+                ));
+            }
+            _ => {}
+        }
+        out.push(tris);
+    }
+    Ok(out)
 }
 
 fn toolpath(v: &Value) -> Result<Toolpath, String> {

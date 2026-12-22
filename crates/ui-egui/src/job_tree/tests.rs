@@ -16,8 +16,8 @@ use serde_json::json;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const BLOCK_STL: &[u8] = include_bytes!("../../../../corpus/01-block/part.stl");
-const PART_PATH: &str = "/w/plate.dxf";
-const BLOCK_PATH: &str = "/w/block.stl";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
+const BLOCK_PATH: &str = crate::abs!("/w/block.stl");
 
 fn host() -> MemHost {
     let mut host = MemHost::default();
@@ -69,6 +69,8 @@ fn the_tree_shows_the_job_in_shop_order() {
             JOB,
             MACHINE,
             TOOLS,
+            // The job's tools by the library each comes from (M2i.8).
+            NOT_IN_A_LIBRARY,
             "Tool flat6",
             PARTS,
             "Part plate",
@@ -90,8 +92,9 @@ fn the_tree_shows_the_job_in_shop_order() {
             "Job, 07-pocket-rect",
             "Machine, generic-grbl-300x300",
             "Tools, 1 tool",
-            // The corpus job's flat6 is none of the demo library's (M2d.8).
-            "T1 flat6, 6 mm flat, not in the library",
+            // The corpus job's flat6 is the job's own.
+            "Not in a library, 1 tool",
+            "T1 flat6, 6 mm flat",
             "Parts, 1 part",
             "plate, DXF drawing · mm",
             "Properties, Aluminium · box 80 × 60 × 15 mm",
@@ -104,7 +107,7 @@ fn the_tree_shows_the_job_in_shop_order() {
     // The depths: the headings at the top level (the quiet setup's groups and program among
     // them), their nodes under them.
     let depths: Vec<u8> = h.state().tree_rows().iter().map(|r| r.depth).collect();
-    assert_eq!(depths, [0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1]);
+    assert_eq!(depths, [0, 0, 0, 1, 2, 0, 1, 0, 0, 1, 0, 1]);
     // Unfolded, the setup's properties with their values.
     click(&mut h, &format!("{UNFOLD}Properties of top"));
     let texts: Vec<String> = h

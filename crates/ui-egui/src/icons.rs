@@ -26,6 +26,8 @@ use std::f32::consts::PI;
 pub enum Icon {
     // Job and files.
     NewJob,
+    // Close job: a sheet with a cross on it.
+    CloseJob,
     Open,
     Save,
     SaveAs,
@@ -55,6 +57,8 @@ pub enum Icon {
     // Chamfer (M5.5): an edge's bevel and the cone whose flank cuts it.
     Chamfer,
     Drill,
+    // Thread milling (M5.45): a tapped hole, its thread's flanks, and the thread mill's tooth.
+    Thread,
     // Engraving (M5.3): a pointed cutter on the line it cuts.
     Engrave,
     // V-carving (M5.8): a V-bit over the V-groove it cuts in the stock's top.
@@ -137,8 +141,9 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 80] = [
+    pub const ALL: [Icon; 82] = [
         Icon::NewJob,
+        Icon::CloseJob,
         Icon::Open,
         Icon::Save,
         Icon::SaveAs,
@@ -162,6 +167,7 @@ impl Icon {
         Icon::Adaptive,
         Icon::Chamfer,
         Icon::Drill,
+        Icon::Thread,
         Icon::Engrave,
         Icon::Vcarve,
         Icon::LaserLine,
@@ -249,6 +255,11 @@ impl Icon {
             Icon::NewJob => {
                 g.page();
                 g.plus(8.0, 10.0, 2.5);
+            }
+            Icon::CloseJob => {
+                g.page();
+                g.line((5.5, 7.5), (10.5, 12.5));
+                g.line((10.5, 7.5), (5.5, 12.5));
             }
             Icon::Open => {
                 // A folder, its flap open towards the viewer.
@@ -428,6 +439,22 @@ impl Icon {
                 g.circle(8.0, 11.0, 3.5);
                 g.line((3.0, 11.0), (13.0, 11.0));
                 g.arrow_down(8.0, 1.0, 9.5);
+            }
+            Icon::Thread => {
+                // A hole's walls with the thread's flanks between them, and the thread mill's
+                // tooth on its neck reaching into them.
+                g.line((3.0, 2.0), (3.0, 14.0));
+                g.line((13.0, 2.0), (13.0, 14.0));
+                g.poly(&[(3.0, 4.0), (5.5, 5.5), (3.0, 7.0), (5.5, 8.5), (3.0, 10.0)]);
+                g.poly(&[
+                    (13.0, 5.5),
+                    (10.5, 7.0),
+                    (13.0, 8.5),
+                    (10.5, 10.0),
+                    (13.0, 11.5),
+                ]);
+                g.line((8.0, 1.0), (8.0, 8.0));
+                g.poly(&[(6.0, 8.0), (8.0, 9.5), (10.0, 8.0)]);
             }
             Icon::Engrave => {
                 // A pointed cutter standing on the curved line it engraves.

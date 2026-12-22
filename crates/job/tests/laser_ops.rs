@@ -92,7 +92,8 @@ fn laser_operations_parse_with_their_defaults_and_round_trip() {
         OpKind::LaserLine(LaserLine {
             power: 0.5,
             passes: 1,
-            focus_step: 0.0
+            focus_step: 0.0,
+            onto: None
         })
     );
     assert_eq!(
@@ -282,4 +283,97 @@ fn a_setup_works_with_one_head_and_one_laser() {
         1,
         "{errs:?}"
     );
+}
+
+/// A laser line projected onto a 3D part (M5.15): `kind.laser_line.onto` names the part and the
+/// focus tolerance; it round-trips with passes and a focus step, and a drawing, an unknown part,
+/// a tolerance not above 0, a `top` and an unknown field are refused at their fields. Renaming
+/// the part renames the reference.
+#[test]
+fn a_projected_laser_line_names_its_part_and_focus_tolerance() {
+    let with = |v: &mut Value, onto: Value| {
+        v["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": "dome", "source": { "path": "dome.stl", "sha256": "0".repeat(64), "format": "stl" } }));
+        for op in v["setups"][0]["operations"].as_array_mut().unwrap() {
+            op["geometry"] = json!({ "part": "sign" });
+        }
+        v["setups"][0]["operations"][0]["kind"] =
+            json!({ "laser_line": { "power": 0.5, "passes": 2, "focus_step": 0.1, "onto": onto } });
+    };
+    let mut v = job();
+    with(&mut v, json!({ "part": "dome", "focus_tolerance": 0.3 }));
+    let mut j = Job::from_json(&v.to_string(), &machines()).unwrap();
+    let want = LaserLine {
+        power: 0.5,
+        passes: 2,
+        focus_step: 0.1,
+        onto: Some(LaserOnto {
+            part: "dome".to_owned(),
+            focus_tolerance: 0.3,
+        }),
+    };
+    assert_eq!(
+        j.setups[0].operations[0].kind,
+        OpKind::LaserLine(want.clone())
+    );
+    let again = Job::from_json(&j.to_json(), &machines()).unwrap();
+    assert_eq!(again.setups[0].operations[0].kind, OpKind::LaserLine(want));
+
+    // Renaming the part renames `onto.part`, and `references` lists it.
+    assert!(
+        j.references(ItemKind::Part, "dome")
+            .contains(&"/setups/0/operations/0/kind/laser_line/onto/part".to_owned())
+    );
+    j.rename(ItemKind::Part, "dome", "bowl").unwrap();
+    assert_eq!(
+        j.setups[0].operations[0].kind.onto(),
+        Some(("bowl", "laser_line"))
+    );
+    assert!(Job::from_json(&j.to_json(), &machines()).is_ok());
+
+    let at = |f: &str| format!("/setups/0/operations/0{f}");
+    for (onto, top, want) in [
+        (
+            json!({ "part": "sign", "focus_tolerance": 0.3 }),
+            None,
+            (code::UNSUPPORTED, at("/kind/laser_line/onto/part")),
+        ),
+        (
+            json!({ "part": "nowhere", "focus_tolerance": 0.3 }),
+            None,
+            (code::UNKNOWN_REFERENCE, at("/kind/laser_line/onto/part")),
+        ),
+        (
+            json!({ "part": "dome", "focus_tolerance": 0 }),
+            None,
+            (
+                code::INVALID_VALUE,
+                at("/kind/laser_line/onto/focus_tolerance"),
+            ),
+        ),
+        (
+            json!({ "part": "dome", "focus_tolerance": 0.3 }),
+            Some(1.0),
+            (code::UNSUPPORTED, at("/heights/top")),
+        ),
+    ] {
+        assert_eq!(
+            errors(|v| {
+                with(v, onto.clone());
+                if let Some(t) = top {
+                    v["setups"][0]["operations"][0]["heights"] = json!({ "top": t });
+                }
+            }),
+            vec![want.clone()],
+            "{onto} {top:?}"
+        );
+    }
+    let mut v = job();
+    with(
+        &mut v,
+        json!({ "part": "dome", "focus_tolerance": 0.3, "depth": 1 }),
+    );
+    assert!(Job::from_json(&v.to_string(), &machines()).is_err());
 }

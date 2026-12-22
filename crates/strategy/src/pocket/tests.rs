@@ -78,11 +78,13 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         cancel: Default::default(),
         fixtures: Vec::new(),
         feed_cap: None,
+        faces: None,
     }
 }
 
 fn pocket(pattern: PocketPattern, stepover: f64) -> OpKind {
     OpKind::Pocket(Pocket {
+        clears: None,
         stepover,
         pattern,
         angle: 0.0,
@@ -326,6 +328,7 @@ fn zigzag_pockets_cover_and_never_gouge() {
     for curves in shapes() {
         for (stepover, angle) in [(0.4, 0.0), (0.6, 30.0)] {
             let k = OpKind::Pocket(Pocket {
+                clears: None,
                 stepover,
                 pattern: PocketPattern::Zigzag,
                 angle,
@@ -358,6 +361,7 @@ fn rings_link_outwards_in_one_chain_per_level() {
     assert!((wall - 3.0 - crate::WALL_MARGIN).abs() < 1e-9, "{last}");
     // Conventional runs the rings the other way.
     let mut k = Pocket {
+        clears: None,
         stepover: 0.4,
         pattern: PocketPattern::Offset,
         angle: 0.0,
@@ -430,6 +434,7 @@ fn errors_name_the_field() {
 fn zigzag_passes_get_room_for_a_helix() {
     for curves in shapes() {
         let k = OpKind::Pocket(Pocket {
+            clears: None,
             stepover: 0.5,
             pattern: PocketPattern::Zigzag,
             angle: 30.0,
@@ -475,6 +480,7 @@ fn ball_and_bull_nose_end_mills_are_refused() {
 
 fn modulated(pattern: PocketPattern, stepover: f64) -> OpKind {
     OpKind::Pocket(Pocket {
+        clears: None,
         stepover,
         pattern,
         angle: 0.0,
@@ -715,6 +721,7 @@ fn first_level_zigzags(p: &Plan) -> Vec<&crate::Chain> {
 
 fn zigzag(angle: f64, stepover: f64) -> OpKind {
     OpKind::Pocket(Pocket {
+        clears: None,
         stepover,
         pattern: PocketPattern::Zigzag,
         angle,
@@ -932,5 +939,25 @@ fn a_keep_down_link_never_crosses_an_island_or_a_wall() {
     assert!(
         !area.holds(v(17.0, 12.0), v(23.0, 18.0)),
         "inside the island"
+    );
+}
+
+/// A clearing pocket (D79) takes its regions, floor and allowance from the V-carving it serves
+/// (the engine resolves `clears`): one that reaches the strategy unresolved is refused at the
+/// link, never planned from its own values (golden rule 2).
+#[test]
+fn an_unresolved_clears_link_is_refused_at_the_link() {
+    let c = ctx(vec![rect(0.0, 0.0, 40.0, 30.0)]);
+    let kind = OpKind::Pocket(Pocket {
+        clears: Some("carve".into()),
+        ..Pocket::default()
+    });
+    let e = plan(&kind, &c).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (
+            crate::code::UNSUPPORTED,
+            format!("{}/kind/pocket/clears", c.op_pointer).as_str()
+        )
     );
 }

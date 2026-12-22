@@ -15,6 +15,15 @@
 //! outline ([`carve`]), never from the medial axis the strategy follows, and setups with one mesh
 //! through [`terrain`].
 //!
+//! A face selection of a 3D part is read as the oracle's target triangles
+//! ([`faces::target_triangles`]): what a face-limited waterline is to finish (M2h.13), and the
+//! faces a profile, pocket or chamfer picks (D135). A profile's picked walls are read as closed
+//! loops ([`walls::wall_loops`]) for its tabs (D134), and a profile on a 3D part's whole
+//! (`select: all`) follows the part's silhouette ([`silhouette::silhouette`], M2j.18).
+//!
+//! A chamfer on a STEP part's picked edges is judged against the part with its bevel taken
+//! off ([`bevel::bevelled_part`], D137).
+//!
 //! A `thread` operation is read as data ([`thread::setup_threads`]): each thread's axis, profile,
 //! Z range and phase, which the engine hands the oracle (docs/oracle.md §2c item 4).
 //!
@@ -30,14 +39,18 @@
     clippy::unimplemented
 )]
 
+pub mod bevel;
 pub mod carve;
 pub mod derive;
+pub mod faces;
 mod join;
 pub mod select;
+pub mod silhouette;
 mod sloped;
 pub mod tabs;
 pub mod terrain;
 pub mod thread;
+pub mod walls;
 
 use derive::Cut;
 use derive::Removal;
@@ -83,6 +96,19 @@ impl Error {
     }
 }
 
+/// A 3D part's solid as the reference sees it: its mesh in the setup's workpiece frame and its
+/// faces as a face selection counts them (STEP: runs over the same triangles; STL, 3MF: the
+/// mesh). For what the reference reads from picked faces: a profile's walls (M2j.3,
+/// [`tabs::setup_tabs`]), and any later reading of a 3D part's faces (a thread's, M5.55).
+#[derive(Debug, Clone, Copy)]
+pub struct SolidView<'a> {
+    pub mesh: &'a pathcraft_mesh::Mesh,
+    pub faces: faces::PartFaces<'a>,
+    /// A STEP part's B-rep edges (M2j.13), for a chamfer on picked edges ([`bevel`]); empty
+    /// for a mesh part.
+    pub edges: &'a [bevel::Edge],
+}
+
 /// A part as the reference sees it, in the setup's workpiece frame.
 #[derive(Debug, Clone, Copy)]
 pub struct PartView<'a> {
@@ -91,6 +117,9 @@ pub struct PartView<'a> {
     pub curves: Option<&'a [Polyline]>,
     /// The part's highest point along the tool axis.
     pub top: f64,
+    /// A 3D part's solid, where a reading needs its faces (a profile's picked walls, M2j.3;
+    /// `None` otherwise and for a drawing).
+    pub solid: Option<SolidView<'a>>,
 }
 
 /// The part an operation works on: its own, or the job's only part.

@@ -627,6 +627,8 @@ fn the_mesh_rewritten_around_a_change_equals_a_whole_rebuild() {
         bottom: -10.0,
         top: 0.0,
         heights: vec![0.0; nx * ny],
+        region: None,
+        drawn: None,
     };
     let origin = [1.0, 2.0, -3.0];
     let stock_box = Some(Bounds {
@@ -690,6 +692,7 @@ fn the_mesh_rewritten_around_a_change_equals_a_whole_rebuild() {
             full: false,
             rect: r,
             heights,
+            region: None,
         };
         let written = s.apply(&c).unwrap();
         let rows = update_field_mesh(&mut m, &s, written).unwrap();
@@ -748,6 +751,7 @@ fn the_gpu_rewrites_the_rows_changed_since_its_version() {
         layout: 1,
         version: 7,
         edits: vec![(5, 10..12), (6, 0..0), (7, 3..6)],
+        region: None,
     };
     assert_eq!(f.rows_since(7), Some(0..0));
     assert_eq!(f.rows_since(6), Some(3..6));
@@ -1357,4 +1361,159 @@ fn the_clock_waits_for_a_slow_stock_and_the_bar_says_so() {
     h.get_by_label("Pause").click();
     h.run();
     assert!(h.query_by_label_contains("(limited to ").is_none());
+}
+
+/// A `region` value (D92): columns `[i, j, intervals]` and their intervals, cells of `cell` mm.
+fn region_value(cols: &[[i32; 3]], ivs: &[f32], cell: f64) -> Value {
+    let c: Vec<u8> = cols
+        .iter()
+        .flatten()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    json!({
+        "cell_mm": cell, "columns": cols.len(), "intervals": ivs.len() / 2,
+        "columns_i32": base64::encode(&c), "intervals_f32": f32_b64(ivs)
+    })
+}
+
+/// M5.49: a stock with a thread region decodes its columns, the grid leaves the squares over
+/// them out (the region's mesh stands in, `tridexel`), and a change brings a new region, keeps
+/// the one shown, or (a whole grid without one) drops it. Region data that does not add up is
+/// an error, never a part of a region.
+#[test]
+fn the_thread_region_stands_in_for_the_grid_over_its_cells() {
+    // Four 0.5 mm columns over x 1 to 2, y 1 to 2: the square between the first four cell
+    // centres of the 1 mm grid (its centre (1, 1)).
+    let region = region_value(
+        &[[2, 2, 1], [3, 2, 2], [2, 3, 1], [3, 3, 1]],
+        &[-10.0, 0.0, -10.0, -6.0, -5.0, 0.0, -10.0, 0.0, -10.0, 0.0],
+        0.5,
+    );
+    let mut v = sim_value(3);
+    v["stock"]["region"] = region.clone();
+    let s = StockField::from_value(&v).unwrap();
+    let r = s.region.as_deref().unwrap();
+    assert_eq!((r.columns.len(), r.intervals()), (4, 5));
+    let plain = StockField::from_value(&sim_value(3)).unwrap();
+    let without = field_mesh(&plain, [0.0; 3], None).unwrap();
+    // A region whose mesh is not drawn hides nothing (golden rule 2: never a hole); a drawn
+    // one hides the square over its cells.
+    assert!(s.drawn.is_none());
+    assert_eq!(
+        triangles(&field_mesh(&s, [0.0; 3], None).unwrap()),
+        triangles(&without)
+    );
+    let mut shown = s.clone();
+    shown.drawn = shown.region.clone();
+    let with = field_mesh(&shown, [0.0; 3], None).unwrap();
+    assert_eq!(triangles(&with), triangles(&without) - 2);
+    // The region's own mesh: every face a quad of the stock's vertices.
+    let d = tridexel::region_draw(r, [0.0; 3], s.bottom, s.top);
+    assert!(d.note.is_none() && d.index_count > 0);
+    assert_eq!(d.vertices.len() % (4 * playback::STOCK_VERTEX_BYTES), 0);
+
+    // Changes: a step forward with a region replaces it, one without keeps it, a whole grid
+    // without one drops it.
+    let mut s = s;
+    let mut c = change_value(3, [0, 0, 0, 0], &[]);
+    c["region"] = region_value(&[[2, 2, 1]], &[-10.0, -1.0], 0.5);
+    s.apply(&StockChange::from_value(&c, &s).unwrap());
+    assert_eq!(s.region.as_deref().unwrap().columns.len(), 1);
+    s.apply(&StockChange::from_value(&change_value(3, [0, 0, 0, 0], &[]), &s).unwrap());
+    assert!(s.region.is_some());
+    s.apply(&StockChange::from_value(&change_value(3, [0, 0, 4, 3], &heights()), &s).unwrap());
+    assert!(s.region.is_none());
+
+    // Bad data: a count beyond the intervals given, a falling interval, a non-finite one.
+    let bad = |region: Value| {
+        let mut v = sim_value(3);
+        v["stock"]["region"] = region;
+        StockField::from_value(&v).unwrap_err()
+    };
+    assert!(bad(region_value(&[[0, 0, 3]], &[0.0, 1.0], 0.5)).contains("more intervals"));
+    assert!(bad(region_value(&[[0, 0, 1]], &[1.0, 0.0], 0.5)).contains("interval"));
+    assert!(bad(region_value(&[[0, 0, 1]], &[0.0, f32::NAN], 0.5)).contains("intervals_f32"));
+    assert!(bad(region_value(&[[0, 0, 1]], &[0.0, 1.0], 0.0)).contains("cell"));
+}
+
+/// M5.49 B1: the view builds the region's mesh (off the frame) and leaves the grid out over
+/// its cells only once the mesh is there; a region whose mesh is past the cap keeps the grid
+/// and says why in the bar, never a hole. Each mesh gets a version no other playback has.
+#[test]
+fn a_region_without_a_mesh_keeps_the_grid_and_says_why() {
+    let mut v = View3d::new();
+    v.load(Ok(scene_value("top")));
+    let mut value = sim_value(3);
+    value["stock"]["region"] = region_value(
+        &[[2, 2, 1], [3, 2, 2], [2, 3, 1], [3, 3, 1]],
+        &[-10.0, 0.0, -10.0, -6.0, -5.0, 0.0, -10.0, 0.0, -10.0, 0.0],
+        0.5,
+    );
+    let plain = {
+        let mut v2 = View3d::new();
+        v2.load(Ok(scene_value("top")));
+        v2.load_playback(Ok(json!({ "value": sim_value(3) })));
+        triangles(&v2.playback().unwrap().field)
+    };
+    // Past the cap: no mesh, the grid stays, the bar's note says why.
+    v.load_playback(Ok(json!({ "value": value.clone() })));
+    let p = v.playback_mut().unwrap();
+    p.region_cap = 3;
+    p.finish_region();
+    assert!(p.region.is_none() && p.stock.drawn.is_none());
+    assert!(
+        p.region_note
+            .as_deref()
+            .unwrap()
+            .contains("more than 3 triangles")
+    );
+    assert_eq!(triangles(&p.field), plain);
+    assert!(p.field_frame().region.is_none());
+    let capped_version = p.region_version;
+    // Within the cap: the mesh is drawn, the grid leaves out the square under it.
+    v.load_playback(Ok(json!({ "value": value })));
+    let p = v.playback_mut().unwrap();
+    p.finish_region();
+    assert!(p.region_note.is_none(), "{:?}", p.region_note);
+    assert!(p.stock.drawn.is_some());
+    assert_eq!(triangles(&p.field), plain - 2);
+    let (draw, version) = p.field_frame().region.unwrap();
+    assert!(draw.index_count > 0);
+    assert_ne!(version, capped_version);
+    // Review S3a: a new region keeps the mesh shown while the next one is built, and the bar
+    // says it is being built; then the new mesh replaces it.
+    let mut c = change_value(3, [0, 0, 0, 0], &[]);
+    c["region"] = region_value(&[[2, 2, 1]], &[-10.0, -1.0], 0.5);
+    p.take_stock(Ok(json!({ "value": c }))).unwrap();
+    // The frame starts the build and goes on (the job is only taken on a later frame).
+    p.flush_stock();
+    assert!(p.region_building());
+    assert!(
+        p.region.is_some(),
+        "the mesh shown went while the next was built"
+    );
+    assert_eq!(p.stock.drawn.as_ref().unwrap().columns.len(), 4);
+    assert_eq!(triangles(&p.field), plain - 2);
+    p.finish_region();
+    assert!(!p.region_building());
+    assert_eq!(p.stock.drawn.as_ref().unwrap().columns.len(), 1);
+    let (_, newer) = p.field_frame().region.unwrap();
+    assert_ne!(newer, version);
+    // A seek to before the thread (a whole grid without a region) while a mesh is being
+    // built: the mesh goes in that frame, and the one being built is never shown.
+    let mut c = change_value(3, [0, 0, 0, 0], &[]);
+    c["region"] = region_value(&[[3, 3, 1]], &[-10.0, -2.0], 0.5);
+    p.take_stock(Ok(json!({ "value": c }))).unwrap();
+    p.flush_stock();
+    assert!(p.region_building());
+    p.take_stock(Ok(
+        json!({ "value": change_value(3, [0, 0, 4, 3], &heights()) }),
+    ))
+    .unwrap();
+    p.flush_stock();
+    assert!(p.region.is_none() && p.stock.drawn.is_none());
+    assert_eq!(triangles(&p.field), plain);
+    p.finish_region();
+    assert!(p.region.is_none() && p.stock.drawn.is_none() && p.region_note.is_none());
+    assert!(p.field_frame().region.is_none());
 }

@@ -80,6 +80,7 @@
 //! its cutter (the model takes the cutter's radius above the flutes) or when a section cannot
 //! be read (an info each).
 
+mod faces;
 mod leftover;
 mod order;
 #[cfg(test)]
@@ -253,6 +254,17 @@ fn nearest(pts: &[Vec2], p: Vec2) -> Option<(f64, usize, Vec2)> {
 impl Strategy for Pocket {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
         let op = ctx.op_pointer.as_str();
+        // A clearing pocket takes its regions, floor and allowance from the V-carving it
+        // serves (`clears`, D79): the engine resolves the link before planning. One that reaches
+        // the strategy unresolved is refused, never planned from its own (unset) values.
+        if self.clears.is_some() {
+            return Err(StrategyError::new(
+                crate::code::UNSUPPORTED,
+                format!("{op}/kind/pocket/clears"),
+                "a clearing pocket is planned through its link to the V-carving (job.run); the \
+                 strategy alone cannot resolve it",
+            ));
+        }
         let axis = fixed_axis(&ctx.tool_axis, op)?;
         let d = flat_end_mill(ctx, "pocket")?;
         let err = |code, field: &str, msg: String| {
@@ -260,7 +272,12 @@ impl Strategy for Pocket {
         };
         let h = ctx.heights;
         let top = h.top.unwrap_or(ctx.stock.max.z);
-        let Some(bottom) = h.bottom else {
+        // Picked faces of a 3D part give the regions and the floor (M2j.4, `faces`).
+        let from_faces = match ctx.select {
+            pathcraft_job::Selection::Faces(_) => Some(faces::read(ctx)?),
+            _ => None,
+        };
+        let Some(bottom) = h.bottom.or(from_faces.as_ref().map(|f| f.floor)) else {
             return err(
                 code::INVALID_VALUE,
                 "/heights/bottom",
@@ -275,17 +292,8 @@ impl Strategy for Pocket {
                 format!("{bottom} (with allowance_z) is not below the top {top}"),
             );
         }
-        if top - bottom > ctx.tool.flute_length {
-            return err(
-                code::INVALID_VALUE,
-                "/heights/bottom",
-                format!(
-                    "the pocket is {} mm deep, more than the flute length {} mm",
-                    top - bottom,
-                    ctx.tool.flute_length
-                ),
-            );
-        }
+        let flute_note =
+            crate::flute_depth(ctx, "the pocket", top - bottom, crate::Walls::Vertical)?;
         let step = h.step_down.unwrap_or(DEFAULT_STEP_DOWN * d);
         let n = ((top - bottom) / step - EPS).ceil().max(1.0);
         if !(n.is_finite() && n <= MAX_LEVELS as f64) {
@@ -325,8 +333,16 @@ impl Strategy for Pocket {
                 .all(|c| c.tool.shank_d >= c.tool.effective_diameter())
         });
 
-        let regions = planar::selected_regions(ctx, &ctx.select)?;
         let mut diagnostics = Vec::new();
+        let regions = match from_faces {
+            Some(f) => {
+                diagnostics.extend(faces::bottom_note(ctx, f.floor)?);
+                diagnostics.extend(f.diagnostics);
+                f.regions
+            }
+            None => planar::selected_regions(ctx, &ctx.select)?,
+        };
+        diagnostics.extend(flute_note);
         // A plain pocket skips the top levels the setup's earlier operations cleared.
         let mut cleared = match regions
             .iter()

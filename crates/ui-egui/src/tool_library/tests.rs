@@ -18,7 +18,7 @@ use crate::harness::library;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const POCKET_JOB: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/job.json");
-const JOB: &str = "/w/07/job.json";
+const JOB: &str = crate::abs!("/w/07/job.json");
 /// The demo flat end mill's row in the tool library window (M2d.8).
 const FLAT: &str = "Library tool flat6.35";
 
@@ -31,7 +31,10 @@ impl Fixture {
     /// The shell over the corpus 07 files and a settings store holding `stored` as the tool
     /// library (or nothing); `None` for `settings` runs it without a store.
     fn new(stored: Option<&[u8]>) -> Fixture {
-        let files = SharedHost::with(&[(JOB, POCKET_JOB), ("/w/07/part.dxf", POCKET_DXF)]);
+        let files = SharedHost::with(&[
+            (JOB, POCKET_JOB),
+            (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
+        ]);
         let settings = MemSettings::over(&files);
         if let Some(b) = stored {
             settings
@@ -138,30 +141,27 @@ fn a_fresh_installation_shows_the_demo_tools() {
     f.h.get_by_label_contains("Demo tools: demo values: check against your tool maker's figures");
     f.click(FLAT);
     f.h.get_by_label("Demo tool: demo values: check against your tool maker's figures");
-    f.h.get_by_label("aluminium (demo values)");
-    f.h.get_by_label("plastic (acrylic) (demo values)");
+    f.h.get_by_label_contains("aluminium (demo values)");
+    f.h.get_by_label_contains("plastic (acrylic) (demo values)");
     // The 3 mm end mill says why it has no presets.
     f.click("Library tool flat3");
     f.h.get_by_label("None: the feeds are typed in each operation.");
     f.h.get_by_label_contains("cover end mills from 1/4 in");
-    // The cone kinds show their angle and tip, and say what they are for: the V-bit and the
-    // engraver engrave (M5.3), no operation takes the chamfer mill yet.
-    for (row, shape) in [
-        (
-            "vbit90",
-            "T5, 90° V-bit Ø 6.35 mm, tip 0 mm, 2 flutes, centre cutting",
-        ),
-        (
-            "chamfer90",
-            "T6, 90° chamfer mill Ø 12.7 mm, tip 1 mm, 2 flutes",
-        ),
-        (
-            "engraver30",
-            "T7, 30° engraver Ø 3.175 mm, tip 0.2 mm, 1 flute, centre cutting",
-        ),
+    // The cone kinds show their angle and tip as fields, and say what they are for: the V-bit
+    // and the engraver engrave (M5.3), no operation takes the chamfer mill yet.
+    for (row, angle, tip, tip_value) in [
+        ("vbit90", "90", "Tip diameter (mm)", "0"),
+        ("chamfer90", "90", "Tip diameter (mm)", "1"),
+        ("engraver30", "30", "Tip flat (mm)", "0.2"),
     ] {
         f.click(&format!("Library tool {row}"));
-        f.h.get_by_label(shape);
+        let value = |label: &str| f.h.get_by_label(label).value();
+        assert_eq!(
+            value("Included angle (deg)").as_deref(),
+            Some(angle),
+            "{row}"
+        );
+        assert_eq!(value(tip).as_deref(), Some(tip_value), "{row}");
         f.h.get_by_label_contains(if row == "chamfer90" {
             "every operation refuses it"
         } else {
@@ -186,15 +186,11 @@ fn without_a_store_the_library_is_not_kept() {
     Script::new(&mut h).click(OPEN);
     h.get_by_label_contains("the tool library cannot be kept");
     Script::new(&mut h).click(FLAT);
-    assert!(
-        h.get_by_label("Remove from library")
-            .accesskit_node()
-            .is_disabled()
-    );
+    assert!(h.get_by_label(edit::DELETE).accesskit_node().is_disabled());
 }
 
-/// The library round trip: a demo tool copied into the job (linked), the job's copy changed
-/// (changed) and saved back with *Update library tool* (linked again); the store holds a
+/// The library round trip: a demo tool copied into the job (from the library) and changed in
+/// the job's inspector, which changes the library tool; the store holds a
 /// pathcraft.tools/1 file, and a new shell over the same store reads the same library.
 #[test]
 fn the_library_is_kept_and_read_back() {
@@ -204,7 +200,7 @@ fn the_library_is_kept_and_read_back() {
     f.click(FLAT);
     f.click("Add to job");
     // The window stays open, and says the job holds the tool now.
-    f.h.get_by_label("In this job as T2 flat6.35: linked");
+    f.h.get_by_label("In this job as T2 flat6.35: from My tools");
     f.close();
     let job = f.job();
     let added = &job["tools"][1];
@@ -219,19 +215,22 @@ fn the_library_is_kept_and_read_back() {
         f.h.state().selection(),
         &crate::Selection::Tool("flat6.35".into())
     );
-    // Linked: nothing to save back, so no button offers it.
-    assert_eq!(f.h.state().tool_link("flat6.35"), Some(Link::Linked));
+    // From the library: nothing to save back, so no button offers it.
+    let mine = Link::From {
+        library: "My tools".to_owned(),
+    };
+    assert_eq!(f.h.state().tool_link("flat6.35"), Some(mine.clone()));
+    assert_eq!(added["library"], "My tools");
     assert!(f.h.query_by_label("Save to library").is_none());
-    assert!(f.h.query_by_label(UPDATE).is_none());
 
-    // Renamed in the job and saved: the library's tool is the user's now.
+    // Renamed in the job: the library's tool takes the name, and is the user's now (M2i.7).
     Script::new(&mut f.h).type_into("Tool description", "my 1/4 in end mill");
     f.click("Apply tool");
-    assert_eq!(f.h.state().tool_link("flat6.35"), Some(Link::Changed));
-    f.click(UPDATE);
-    f.click(CONFIRM_UPDATE);
-    assert_eq!(f.ran().last().map(String::as_str), Some("tools.check"));
-    assert_eq!(f.h.state().tool_link("flat6.35"), Some(Link::Linked));
+    assert_eq!(
+        f.ran()[f.ran().len() - 3..],
+        ["job.validate", "tools.check", "job.edit"]
+    );
+    assert_eq!(f.h.state().tool_link("flat6.35"), Some(mine));
     assert!(
         f.codes().contains(&code::LIBRARY_SAVED.to_owned()),
         "{:?}",
@@ -265,7 +264,9 @@ fn the_library_is_kept_and_read_back() {
     let again = Fixture::new(Some(&bytes));
     assert_eq!(again.lib().origin, Origin::Stored);
     assert_eq!(again.lib().tools, f.lib().tools);
-    assert_eq!(again.ran(), crate::actions::START);
+    // The stored files are read with the engine's library reader (`libraries.rs`); only a
+    // fresh installation asks `tools.load` for the demo tools.
+    assert_eq!(again.ran(), ["command.list", "machine.list"]);
 }
 
 /// A library tool copied into the job keeps M2b.4's defaults working: the job validates, and a
@@ -275,15 +276,21 @@ fn a_copied_tool_feeds_new_operations() {
     let mut f = Fixture::new(None);
     f.open_job();
     f.window();
-    // Twice: the second copy gets a free id and T number.
+    // Twice: the job holds the library tool after the first, so the second copies nothing
+    // and selects the copy (M2i.7).
     f.click(FLAT);
     f.click("Add to job");
+    let steps = f.undo_steps();
     f.click(FLAT);
     f.click("Add to job");
     f.close();
     let job = f.job();
-    assert_eq!(job["tools"][2]["id"], "flat6.35-2");
-    assert_eq!(job["tools"][2]["tool"]["number"], 3);
+    assert_eq!(f.tool_ids(), ["flat6", "flat6.35"]);
+    assert_eq!(f.undo_steps(), steps);
+    assert_eq!(
+        f.h.state().selection(),
+        &crate::Selection::Tool("flat6.35".into())
+    );
     let v = f.h.state_mut().call("job.validate", json!({ "job": job }));
     assert!(v.is_ok(), "{v:?}");
 
@@ -315,39 +322,35 @@ fn a_copied_tool_feeds_new_operations() {
     );
 }
 
-/// A library that is not one (not text, too large, not JSON, another schema, a bad tool) is a
-/// start-up notice and the library starts empty; nothing panics. The first save keeps the
-/// unreadable file as tools-unreadable.json.
+/// A library file that is not one (not text, too large, not JSON, another schema, a bad tool)
+/// is a start-up notice naming it and the library starts empty; nothing panics. The first save
+/// goes to a file of its own, and the unreadable file stays as it is.
 #[test]
 fn unreadable_libraries_are_notices() {
     let big = vec![b' '; MAX_LIBRARY_BYTES + 1];
     let bad_tool = br#"{"schema": "pathcraft.tools/1", "tools": [{"id": "x", "tool": {}}]}"#;
-    let cases: [(&[u8], &str, bool); 6] = [
-        (&[0xff, 0xfe, 0x00], "it is not text", false),
-        (&big, "larger than", false),
-        (b"{ not json", "parse", true),
-        (b"", "parse", true),
+    let cases: [(&[u8], &str); 6] = [
+        (&[0xff, 0xfe, 0x00], "it is not UTF-8 text"),
+        (&big, "limited to"),
+        (b"{ not json", "parse"),
+        (b"", "parse"),
         (
             br#"{"schema": "pathcraft.recent/1", "files": []}"#,
             "schema_version",
-            true,
         ),
-        (bad_tool, "parse", true),
+        (bad_tool, "parse"),
     ];
-    for (bytes, why, loaded) in cases {
+    for (bytes, why) in cases {
         let mut f = Fixture::new(Some(bytes));
         assert_eq!(f.lib().origin, Origin::Unreadable, "{why}");
         assert!(f.lib().tools.is_empty());
+        assert!(f.h.state().libraries().is_empty());
         let notice = f.h.state().notices().join("\n");
-        assert!(
-            notice.contains("the tool library (tools.json) cannot be read"),
-            "{notice}"
-        );
+        assert!(notice.contains(LIBRARY_NAME), "{notice}");
+        assert!(notice.contains("left as it is and not used"), "{notice}");
         assert!(notice.contains(why), "{why}: {notice}");
-        // Too large or not text: refused unread, no command.
-        assert_eq!(f.ran().contains(&"tools.load".to_owned()), loaded, "{why}");
 
-        // The first save keeps the unreadable file, then stores the new library.
+        // The first save goes to a new file; the unreadable one is not touched.
         f.open_job();
         f.window();
         f.h.get_by_label_contains("The stored library could not be read");
@@ -356,11 +359,17 @@ fn unreadable_libraries_are_notices() {
         f.click("Save to library");
         let store = f.settings.store.borrow().clone();
         assert_eq!(
-            store.get(UNREADABLE_NAME).map(Vec::as_slice),
+            store.get(LIBRARY_NAME).map(Vec::as_slice),
             Some(bytes),
             "{why}"
         );
-        let stored = f.stored().unwrap();
+        let stored: Value = serde_json::from_slice(
+            store
+                .get("tool-libraries/my-tools-2.json")
+                .unwrap_or_else(|| panic!("{why}: {:?}", store.keys())),
+        )
+        .unwrap();
+        assert_eq!(stored["name"], "My tools");
         assert_eq!(stored["tools"][0]["id"], "flat6");
         assert_eq!(f.lib().origin, Origin::Stored);
     }
@@ -389,27 +398,27 @@ fn copies_get_free_ids_and_numbers() {
                        "presets": [] });
     let job = json!({ "tools": [] });
     assert_eq!(
-        entry_for_job(&job, &tool),
-        json!({ "id": "t", "tool": { "number": 1 } })
+        entry_for_job(&job, "Shop", &tool),
+        json!({ "id": "t", "tool": { "number": 1 }, "library": "Shop" })
     );
     let job = json!({ "tools": [
         { "id": "t", "tool": { "number": 1 } },
         { "id": "t-2", "tool": { "number": 4 } }
     ] });
     assert_eq!(
-        entry_for_job(&job, &tool),
-        json!({ "id": "t-3", "tool": { "number": 5 } })
+        entry_for_job(&job, "Shop", &tool),
+        json!({ "id": "t-3", "tool": { "number": 5 }, "library": "Shop", "library_id": "t" })
     );
     // A long id stays within the format's 64 characters.
     let long = json!({ "id": "x".repeat(64), "tool": { "number": 1 } });
     let job = json!({ "tools": [{ "id": "x".repeat(64), "tool": { "number": 1 } }] });
-    let id = entry_for_job(&job, &long)["id"]
+    let id = entry_for_job(&job, "Shop", &long)["id"]
         .as_str()
         .unwrap()
         .to_owned();
     assert!(id.len() <= 64 && id.ends_with("-2"), "{id}");
     // Nonsense in, no panic out.
-    let _ = entry_for_job(&json!(null), &json!(7));
+    let _ = entry_for_job(&json!(null), "Shop", &json!(7));
 }
 
 #[test]
@@ -523,7 +532,7 @@ fn a_library_tool_comes_with_its_new_operation_in_one_undo_step() {
     let lib = f.lib().tool("flat6.35").unwrap().clone();
     assert_eq!(
         job["tools"][1],
-        entry_for_job(&json!({ "tools": [job["tools"][0]] }), &lib)
+        entry_for_job(&json!({ "tools": [job["tools"][0]] }), "My tools", &lib)
     );
     assert_eq!(
         f.h.state().selection(),
@@ -563,12 +572,15 @@ fn a_library_tool_whose_id_the_job_uses_is_copied_under_a_free_id() {
     f.click(FLAT);
     f.click("Add to job");
     f.close();
-    // The job's flat6.35, changed in the job: no longer the library's.
+    // The job's flat6.35, detached and changed in the job: no longer the library's.
     let mine = json!("my own 1/4 in end mill");
     f.h.state_mut()
         .call(
             "job.edit",
-            json!({ "patch": [{ "op": "replace", "path": "/tools/1/tool/name", "value": mine }] }),
+            json!({ "patch": [
+                { "op": "remove", "path": "/tools/1/library" },
+                { "op": "replace", "path": "/tools/1/tool/name", "value": mine }
+            ] }),
         )
         .unwrap();
     f.h.state_mut().refresh();

@@ -7,7 +7,9 @@
 //! `z(t)` is linear, so the lowest tip height over that interval is at one of its ends. The
 //! heightmap ("z-buffer") stock model is R. B. Jerard, R. L. Drysdale et al., "Methods for
 //! detecting errors in numerically controlled machining of sculptured surfaces", IEEE CG&A 9(1),
-//! 1989 (the "lawn mower" model); here it is sampled at cell centres without stamping.
+//! 1989 (the "lawn mower" model); here it is sampled at cell centres without stamping. A necked
+//! cutter (#41) lowers a column only where its flutes reach the column's top or its shank passes
+//! over it ([`neck`]); the hollow its flutes cut under stock is not recorded.
 
 use crate::fk::PoseSegment;
 use crate::input::Resolution;
@@ -155,7 +157,41 @@ const T_ACCURACY_MM: f64 = 1e-7;
 /// search on the clipped stretch finds its single minimum, to 1e-7 mm of tip travel; the ends
 /// of the stretch are candidates too.
 pub fn cutter_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> Option<f64> {
-    let r = shape.radius();
+    cutter_min_z_within(shape, qx, qy, a, b, shape.radius())
+}
+
+/// The radius within which a necked cutter's flutes reach (#41): its section at the flutes'
+/// top, at most its radius. Beyond it the profile stands higher than the flutes, which do not
+/// reach that far. `None` for a cutter whose shank is at least as wide as itself.
+pub fn necked_radius(shape: &CutterShape) -> Option<f64> {
+    let (r, rs) = (shape.radius(), shape.shank_radius());
+    // Only a shank narrower than the cutter is a neck (both are finite, from `from_tool`).
+    if rs.partial_cmp(&r) != Some(std::cmp::Ordering::Less) {
+        return None;
+    }
+    let top = crate::tridexel::section_radius(shape, shape.flute_length()).unwrap_or(0.0);
+    Some(r.min(top).max(rs))
+}
+
+/// The lowest height the tool's swept cutter reaches over `(qx, qy)`: [`cutter_min_z`], for a
+/// necked cutter within [`necked_radius`].
+pub fn sweep_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> Option<f64> {
+    match necked_radius(shape) {
+        Some(r) => cutter_min_z_within(shape, qx, qy, a, b, r),
+        None => cutter_min_z(shape, qx, qy, a, b),
+    }
+}
+
+/// [`cutter_min_z`] over the stretch of the move within `r` (at most the cutter's radius) of the
+/// cell centre.
+fn cutter_min_z_within(
+    shape: &CutterShape,
+    qx: f64,
+    qy: f64,
+    a: Vec3,
+    b: Vec3,
+    r: f64,
+) -> Option<f64> {
     if let CutterShape::Flat { .. } = shape {
         return flat_min_z(qx, qy, a, b, r);
     }
@@ -196,6 +232,45 @@ pub fn cutter_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> 
     }
     best = best.min(f1).min(f2).min(f(0.5 * (l + h)));
     Some(best)
+}
+
+/// How a necked cutter's sweep meets the column over the cell centre `(qx, qy)` with its top at
+/// `old` (#41, oracle.md §2 step 3, "A necked cutter"). The tool is its cutter, the profile up
+/// to `flute_length` above the tip, and above it the shank of `shank_radius`; a straight move
+/// sweeps each of the two convex pieces into a convex solid. The cutter's meets the column in
+/// one interval, from the lowest envelope height ([`sweep_min_z`]) up to the highest flute top
+/// over the stretch whose flutes are over the cell (within [`necked_radius`]), `top`. When the
+/// shank also passes over the cell, or the flutes reach the column's top, the column is lowered
+/// as for any cutter. Else the
+/// flutes cut under stock they do not reach the top of: the stock above `top` stays, and a
+/// height per cell cannot hold the hollow below it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Neck {
+    /// The column is lowered to the cutter's envelope, as for a cutter without a neck.
+    Lowers,
+    /// The flutes pass under the column's top, up to `top`: it keeps its height.
+    Undercuts { top: f64 },
+}
+
+/// [`Neck`] for `shape` over `(qx, qy)` while the tip moves from `a` to `b`. A cutter whose shank
+/// is at least as wide as itself always [`Neck::Lowers`].
+pub fn neck(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3, old: f64) -> Neck {
+    let Some(r) = necked_radius(shape) else {
+        return Neck::Lowers;
+    };
+    if flat_min_z(qx, qy, a, b, shape.shank_radius()).is_some() {
+        return Neck::Lowers;
+    }
+    let Some((lo, hi)) = disc_stretch(qx, qy, a, b, r) else {
+        return Neck::Lowers;
+    };
+    let z = |t: f64| a.z + t * (b.z - a.z);
+    let top = z(lo).max(z(hi)) + shape.flute_length();
+    if old <= top {
+        Neck::Lowers
+    } else {
+        Neck::Undercuts { top }
+    }
 }
 
 /// The parameter stretch `[lo, hi] ⊆ [0, 1]` of the move `a → b` whose XY lies within `r` of
@@ -338,6 +413,39 @@ pub struct FeedContact {
     pub shank: Option<[f64; 3]>,
     /// The smallest rectangle holding every cell the move lowered (`None`: it lowered none).
     pub changed: Option<CellRect>,
+    /// The first cell where a necked cutter's flutes cut under stock they do not reach the top
+    /// of (#41): `(x, y, lowest height)`.
+    pub undercut: Option<[f64; 3]>,
+}
+
+/// How a rapid sweeps the cutter (oracle.md §2 step 3, "Rapids").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RapidSweep {
+    /// The cylinder of the cutter's radius from its tip, whatever the move.
+    Cylinder,
+    /// The cutter's own profile (flat, ball, bull-nose, cone) for a rapid along the tool axis
+    /// (start and end at the same XY), the cylinder for every other rapid (owner decision,
+    /// issue #13): a move along the axis sweeps exactly the profile at its lower end and the
+    /// cylinder above it, so the profile loses nothing there; a move across the axis keeps the
+    /// conservative dog-leg box.
+    ProfileAlongAxis,
+}
+
+impl RapidSweep {
+    /// The height above the rapid's lower tip of the cutter's bottom at the distance `d`
+    /// (`0 ≤ d ≤ radius`) from the rapid's XY box: the profile's lower envelope for a rapid
+    /// along the axis under [`RapidSweep::ProfileAlongAxis`], capped at the flute length (above
+    /// it the shank is judged on its own), else 0 (the cylinder).
+    pub fn floor(self, cutter: &CutterShape, a: Vec3, b: Vec3, d: f64) -> f64 {
+        let along = a.x == b.x && a.y == b.y;
+        match self {
+            RapidSweep::ProfileAlongAxis if along => crate::profile::height(cutter, d)
+                .unwrap_or(0.0)
+                .min(cutter.flute_length())
+                .max(0.0),
+            _ => 0.0,
+        }
+    }
 }
 
 /// Rapid contact over the conservative dog-leg box (oracle.md §2 step 3, "Rapids").
@@ -360,6 +468,10 @@ pub struct Heightmap {
     /// Bottom of the stock (material exists in a cell while its height is above it).
     bottom: f64,
     pub coarsened: bool,
+    /// Per cell, once a necked cutter's flutes have cut under a column's top (#41): the lowest
+    /// height they reached there and the tag of the move, `(+∞, 0)` where none did. Empty until
+    /// the first such cut. The gouge checks read it, as the column's height cannot show it.
+    hollow: Vec<(f32, u32)>,
 }
 
 pub(crate) fn rows(shape: &StockShape) -> Result<(Vec3, Vec3), Unsupported> {
@@ -451,6 +563,7 @@ impl StockModel for Heightmap {
                 h,
                 bottom: min.z,
                 coarsened,
+                hollow: Vec::new(),
             });
         }
         Err(Unsupported {
@@ -495,6 +608,15 @@ pub fn require_z(seg: &PoseSegment) -> Result<(), Unsupported> {
 }
 
 impl Heightmap {
+    /// The bytes its cells hold: a height (`f32`) and a blame tag (`u32`) per cell, 8 in all,
+    /// as [`crate::MAX_SNAPSHOT_CELLS`] counts a snapshot's cells.
+    pub fn memory_bytes(&self) -> usize {
+        self.h
+            .len()
+            .saturating_mul(std::mem::size_of::<f32>())
+            .saturating_add(self.blame.len().saturating_mul(std::mem::size_of::<u32>()))
+    }
+
     /// The stock on the cells of `grid` alone: a tile of a finer lattice (the 0.01 mm tiles
     /// over an engraving region, oracle.md §3). Cells whose centre lies in the stock box start
     /// at its top, the others hold no stock.
@@ -520,11 +642,36 @@ impl Heightmap {
             h,
             bottom: min.z,
             coarsened: false,
+            hollow: Vec::new(),
         })
     }
 
     pub fn bottom(&self) -> f64 {
         self.bottom
+    }
+
+    /// The lowest height a necked cutter's flutes cut to under cell `(i, j)`'s kept top, and the
+    /// tag of that move (#41); `None` where they cut under none.
+    pub fn hollow(&self, i: usize, j: usize) -> Option<(f32, u32)> {
+        if i >= self.grid.nx {
+            return None;
+        }
+        let &(z, tag) = self
+            .hollow
+            .get(j.checked_mul(self.grid.nx)?.checked_add(i)?)?;
+        z.is_finite().then_some((z, tag))
+    }
+
+    /// Records a necked cutter's cut under cell `k`'s kept top down to `z` by move `tag`.
+    fn record_hollow(&mut self, k: usize, z: f32, tag: u32) {
+        if self.hollow.is_empty() {
+            self.hollow = vec![(f32::INFINITY, 0); self.h.len()];
+        }
+        if let Some(c) = self.hollow.get_mut(k)
+            && z < c.0
+        {
+            *c = (z, tag);
+        }
     }
 
     /// Height and blame tag of cell `(i, j)`.
@@ -638,7 +785,7 @@ impl Heightmap {
                         continue;
                     }
                 }
-                let Some(z) = cutter_min_z(cutter, x, y, a, b) else {
+                let Some(z) = sweep_min_z(cutter, x, y, a, b) else {
                     continue;
                 };
                 let new32 = z as f32;
@@ -646,7 +793,17 @@ impl Heightmap {
                     continue;
                 }
                 let new = new32 as f64;
-                let removed = old - new.max(self.bottom);
+                // A necked cutter's flutes under stock they do not reach the top of (#41): the
+                // column keeps its height, and the hollow's floor is kept for the gouge checks.
+                // The contact counts as if the hollow they cut were still stock.
+                let undercut = match neck(cutter, x, y, a, b, old) {
+                    Neck::Lowers => None,
+                    Neck::Undercuts { top } => Some(top),
+                };
+                let removed = match undercut {
+                    None => old - new.max(self.bottom),
+                    Some(top) => (top - new.max(self.bottom)).max(0.0),
+                };
                 out.contact.cells += 1;
                 out.contact.removed_volume += removed * area;
                 if removed > deepest {
@@ -655,6 +812,13 @@ impl Heightmap {
                 }
                 if new32 < a.z as f32 && out.below_start.is_none() {
                     out.below_start = Some([x, y, new]);
+                }
+                if undercut.is_some() {
+                    if out.undercut.is_none() {
+                        out.undercut = Some([x, y, new]);
+                    }
+                    self.record_hollow(k, new32, tag);
+                    continue;
                 }
                 if let Some(c) = self.h.get_mut(k) {
                     *c = new32;
@@ -722,7 +886,7 @@ impl Heightmap {
                     shank_excess = old - (zs + fl);
                     out.shank = Some([x, y, shank_excess]);
                 }
-                let Some(z) = cutter_min_z(cutter, x, y, a, b) else {
+                let Some(z) = sweep_min_z(cutter, x, y, a, b) else {
                     continue;
                 };
                 let new32 = z as f32;
@@ -730,7 +894,17 @@ impl Heightmap {
                     continue;
                 }
                 let new = new32 as f64;
-                let removed = old - new.max(self.bottom);
+                // A necked cutter's flutes under stock they do not reach the top of (#41): the
+                // column keeps its height, and the hollow's floor is kept for the gouge checks.
+                // The contact counts as if the hollow they cut were still stock.
+                let undercut = match neck(cutter, x, y, a, b, old) {
+                    Neck::Lowers => None,
+                    Neck::Undercuts { top } => Some(top),
+                };
+                let removed = match undercut {
+                    None => old - new.max(self.bottom),
+                    Some(top) => (top - new.max(self.bottom)).max(0.0),
+                };
                 out.contact.cells += 1;
                 out.contact.removed_volume += removed * area;
                 if removed > deepest {
@@ -739,6 +913,13 @@ impl Heightmap {
                 }
                 if new32 < a.z as f32 && out.below_start.is_none() {
                     out.below_start = Some([x, y, new]);
+                }
+                if undercut.is_some() {
+                    if out.undercut.is_none() {
+                        out.undercut = Some([x, y, new]);
+                    }
+                    self.record_hollow(k, new32, tag);
+                    continue;
                 }
                 if let Some(c) = self.h.get_mut(k) {
                     *c = new32;
@@ -754,12 +935,14 @@ impl Heightmap {
     }
 
     /// Rapid contact: the tool (cutter and shank) swept over the XY box spanned by start and end
-    /// at the lower of the two tip heights. Stock reaching at most `noise` into the tool is not
-    /// contact (f32 heights and post rounding). Does not change the stock.
+    /// at the lower of the two tip heights, the cutter's bottom as `sweep` sets it. Stock
+    /// reaching at most `noise` into the tool is not contact (f32 heights and post rounding).
+    /// Does not change the stock.
     pub fn rapid_contact(
         &self,
         cutter: &CutterShape,
         seg: &PoseSegment,
+        sweep: RapidSweep,
         noise: f64,
     ) -> Result<RapidContact, Unsupported> {
         require_z(seg)?;
@@ -789,8 +972,13 @@ impl Heightmap {
                     continue;
                 }
                 let d = box_dist(x, y, x0, x1, y0, y1);
-                let pen = if d <= r && h > zl + noise {
-                    h - zl
+                let floor = if d <= r {
+                    zl + sweep.floor(cutter, a, b, d)
+                } else {
+                    zl
+                };
+                let pen = if d <= r && h > floor + noise {
+                    h - floor
                 } else if d <= rs && h > zl + fl + noise {
                     h - zl - fl
                 } else {
@@ -804,6 +992,100 @@ impl Heightmap {
             }
         }
         Ok(out)
+    }
+
+    /// The deepest stock point inside one of `pieces` (M6.21, [`crate::holder`]: the holder
+    /// stack of a +Z tool) swept while the tip moves from `a` to `b`, more than `noise` deep:
+    /// `(depth, point, piece index)`. Each column within a piece's reach is the vertical segment
+    /// of its material, from the stock's bottom (or the piece's lowest reach) to its height,
+    /// judged with [`crate::holder::Frustum::segment_depth`], the code the tri-dexel and the
+    /// exact check use. A column whose height stays within `noise` of the piece's bottom at the
+    /// lowest tip is skipped without a search.
+    pub(crate) fn probe_pieces(
+        &self,
+        pieces: &[crate::holder::Frustum],
+        a: Vec3,
+        b: Vec3,
+        noise: f64,
+    ) -> Option<(f64, Vec3, usize)> {
+        let g = self.grid;
+        let u = Vec3::new(0.0, 0.0, 1.0);
+        let tmin = a.z.min(b.z);
+        let flat = |p: Vec3| Vec3::new(p.x, p.y, 0.0);
+        let mut best: Option<(f64, Vec3, usize)> = None;
+        for (k, f) in pieces.iter().enumerate() {
+            let r = f.rmax();
+            let low = tmin + f.z0;
+            let (i_lo, i_hi) = g.i_range(a.x.min(b.x) - r, a.x.max(b.x) + r);
+            let (j_lo, j_hi) = g.j_range(a.y.min(b.y) - r, a.y.max(b.y) + r);
+            for j in j_lo..j_hi {
+                for i in i_lo..i_hi {
+                    let Some(&h32) = self.h.get(j * g.nx + i) else {
+                        continue;
+                    };
+                    let h = f64::from(h32);
+                    if h <= self.bottom || h - low <= noise {
+                        continue;
+                    }
+                    let c = Vec3::new(g.cx(i), g.cy(j), 0.0);
+                    if crate::tilted::segment_distance(flat(a), flat(b), c, c) > r {
+                        continue;
+                    }
+                    let p = Vec3::new(c.x, c.y, self.bottom.max(low));
+                    let q = Vec3::new(c.x, c.y, h);
+                    let (d, at) = f.segment_depth(u, a, b, p, q);
+                    if d > noise && best.is_none_or(|w| d > w.0) {
+                        best = Some((d, at, k));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// [`Heightmap::probe_pieces`] for a rapid whose tip may be anywhere in the axis-aligned box
+    /// from `lo` to `hi` (the dog-leg box): each piece taken as the cylinder of its larger
+    /// radius from its bottom over the box's lowest point to its top over the highest, around
+    /// the box's rectangle. That holds the piece at every tip in the box, so it can only
+    /// over-report, by at most the piece's taper. The depth of a column point is its distance
+    /// to the nearest face of that solid, largest at the column's top or the solid's middle.
+    pub(crate) fn probe_pieces_box(
+        &self,
+        pieces: &[crate::holder::Frustum],
+        lo: Vec3,
+        hi: Vec3,
+        noise: f64,
+    ) -> Option<(f64, Vec3, usize)> {
+        let g = self.grid;
+        let mut best: Option<(f64, Vec3, usize)> = None;
+        for (k, f) in pieces.iter().enumerate() {
+            let r = f.rmax();
+            let (z0, z1) = (lo.z + f.z0, hi.z + f.z1);
+            let mid = 0.5 * (z0 + z1);
+            let (i_lo, i_hi) = g.i_range(lo.x - r, hi.x + r);
+            let (j_lo, j_hi) = g.j_range(lo.y - r, hi.y + r);
+            for j in j_lo..j_hi {
+                for i in i_lo..i_hi {
+                    let Some(&h32) = self.h.get(j * g.nx + i) else {
+                        continue;
+                    };
+                    let h = f64::from(h32);
+                    if h <= self.bottom || h - z0 <= noise {
+                        continue;
+                    }
+                    let (x, y) = (g.cx(i), g.cy(j));
+                    let dx = (lo.x - x).max(x - hi.x).max(0.0);
+                    let dy = (lo.y - y).max(y - hi.y).max(0.0);
+                    let across = r - (dx * dx + dy * dy).sqrt();
+                    let z = h.min(mid);
+                    let d = (z - z0).min(z1 - z).min(across);
+                    if d > noise && best.is_none_or(|w| d > w.0) {
+                        best = Some((d, Vec3::new(x, y, z), k));
+                    }
+                }
+            }
+        }
+        best
     }
 
     /// Highest stock under a disc of radius `r` around `(x, y)`, if any stock is there.

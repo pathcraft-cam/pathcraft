@@ -1,6 +1,6 @@
 # Workflow procedures
 
-> **Last reviewed:** 2026-11-15 (M2f close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 The procedures that [AGENTS.md](../AGENTS.md) names but does not spell out. AGENTS.md holds the
 rules; this file says how to carry out the ones that need steps.
@@ -14,11 +14,16 @@ config: questions outside the repo, decisions in the docs.
 - **Adding a question:** take the next free ID `Dn`. IDs are never reused; the used ones are in
   `gh issue list --label owner-question --state all` and in the `Dn:` commits. Open the issue
   (`gh issue create --label owner-question`) with recommendation, alternatives and consequences
-  in the body. Mark the affected doc text **(proposed, open: Dn)**, add `Dn` to the "Blocked by"
-  line of the earliest milestone it blocks in `docs/roadmap.md` and to the same milestone's row
-  in `ROADMAP.md`, and list it under "Owner questions open" there; `cargo xtask docs` checks that
-  these agree. The commit that opens a question is a `chore:` commit, never `Dn:`. Without `gh`
-  access, put the drafted issue in your final message and stop; the owner files it.
+  in the body. The body opens with a short block the owner can answer from alone (D131): the
+  question in one line; two to four lettered options, each in one line, the recommended one
+  marked **(recommended)**; what it blocks; what waiting costs; whether the answer can be
+  undone later. The reasoning and details follow below it. A question that only asks for a
+  value or an approval stays that short. Mark the affected doc text **(proposed, open: Dn)**,
+  add `Dn` to the "Blocked by" line of the earliest milestone it blocks in `docs/roadmap.md`
+  and to the same milestone's row in `ROADMAP.md`, and list it under "Owner questions open"
+  there; `cargo xtask docs` checks that these agree. The commit that opens a question is a
+  `chore:` commit, never `Dn:`. Without `gh` access, put the drafted issue in your final message
+  and stop; the owner files it.
 - **Applying an answer** (one commit, subject `Dn: <summary>`): write the answer into the docs or
   config it governs; remove every marker, the "Blocked by" entries and the "Owner questions open"
   entry (`cargo xtask docs` fails while any is left after a `Dn:` commit exists); close the issue
@@ -28,8 +33,8 @@ config: questions outside the repo, decisions in the docs.
   reasoning next to the rule in the doc, so nobody undoes it without seeing why.
 - **Oracle issues** (suspected oracle bugs, tolerances that look wrong) are issues labelled
   `oracle`, each with a reproducer (G-code, part, job, command). Only the owner acts on them.
-- The repository is private for now, so its issues are too. Before it goes public, the owner
-  reviews the open `owner-question` and `oracle` issues, because they become public with it.
+- The repository is public, and so are its issues, `owner-question` and `oracle` ones included;
+  an issue names no person and holds nothing from the private companion repositories.
 
 ## Companion repositories
 
@@ -43,10 +48,10 @@ worktree, the main checkout's `local/` is
 ### Research notes (D34)
 
 The research behind the design (algorithms and their sources, controller dialect facts such as
-`controller-dialects.md`, dependency licences) lives in **`p3rd1x/pathcraft-research`**:
+`controller-dialects.md`, dependency licences) lives in **`pathcraft-cam/pathcraft-research`**:
 
 ```sh
-git clone git@github.com:p3rd1x/pathcraft-research.git local/research
+git clone git@github.com:pathcraft-cam/pathcraft-research.git local/research
 ```
 
 - Cloud agents attach the repository to their session and clone it before work that needs it.
@@ -63,16 +68,18 @@ git clone git@github.com:p3rd1x/pathcraft-research.git local/research
 ### Corpus files (D50)
 
 Real CAD files that cannot be generated in code (the STEP files of M3) live in
-**`p3rd1x/pathcraft-corpus`**, never in this one:
+**`pathcraft-cam/pathcraft-corpus`**, never in this one:
 
 ```sh
-git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
+git clone git@github.com:pathcraft-cam/pathcraft-corpus.git local/corpus
 ```
 
 - It holds the STEP files of NIST's MBE PMI test cases CTC, FTC and STC (33 files, AP203 and
   AP242, exported by several CAD programs; NIST: "can be used without any restrictions", with an
   acknowledgement in its README). HTC and MTC are not included: NIST publishes no STEP files for
   them.
+- It also holds parts the owner made and released under CC0 (`step/owner/`), each as handed
+  over.
 - PathCraft uses it at the commit pinned in `xtask/src/step_corpus.rs` (`PIN`).
   `cargo xtask step-corpus` clones it into `local/corpus` when that is missing, fetches the
   pinned commit when the checkout lacks it, checks every file against the pinned commit's
@@ -88,7 +95,8 @@ git clone git@github.com:p3rd1x/pathcraft-corpus.git local/corpus
 ## Fuzzing
 
 `fuzz/` holds the `cargo fuzz` (libFuzzer) targets for everything that reads untrusted bytes
-(golden rule 3): the G-code reader, the STL, DXF, SVG, 3MF and STEP imports, and the job, machine
+(golden rule 3): the G-code reader, the STL, DXF, SVG, 3MF and STEP imports, the
+single-line font readers (SVG fonts and Hershey fonts, with the text layout), and the job, machine
 and tool library loaders. Each target calls the entry point the engine calls, with the default
 limits. The crate is not a workspace member: it needs a nightly toolchain and compiles libFuzzer
 (C++), so no build, test or release touches it and `cargo xtask ci` does not run it.
@@ -98,7 +106,7 @@ rustup toolchain install nightly --profile minimal
 cargo +nightly install cargo-fuzz --locked
 cargo xtask fuzz                      # every target, 15 minutes each, one per core
 cargo xtask fuzz --minutes 5 step     # one target
-cargo xtask fuzz --hours 24 --jobs 9  # the release run (M5 exit criterion): 24 h on every target
+cargo xtask fuzz --hours 24 --jobs 10 # the release run (M5 exit criterion): 24 h on every target
 ```
 
 - **Seeds** are checked in under `fuzz/seeds/<target>/`: copies of corpus parts, corpus jobs,
@@ -153,16 +161,22 @@ Pushing the tag and publishing the release are the owner's steps.
 
 The full gate runs once per batch of pull requests in `.github/workflows/queue.yml` (D80), not
 on each pull request; a ready pull request's own CI is the quick check. The owner's
-`merge-queue` label is the approval, and the queue merges a green batch itself (D83): GitHub's
-own merge queue and auto-merge need branch protection, which a private repository of a free
-personal account lacks, and approving reviews do not work when every pull request comes from
-the owner's account. Its labels:
+`merge-queue` label is the approval, and the queue merges a green batch itself (D83): approving
+reviews do not work when every pull request comes from the owner's account, and GitHub's own
+merge queue is not set up for this repository yet (`docs/roadmap.md`, Open). A ruleset on `main`
+blocks force pushes and restricts deletion, with repository admins on its bypass list (D126); it
+requires no review, and `CODEOWNERS` stays advisory while `owner-paths` enforces the oracle split.
+`ci.yml` also runs on GitHub's `merge_group` event: the same parts of the full gate, selected
+the same way (D111.7), on the merge group's commit, and the check `gate`, which is green only
+when every selected job passed and, on a ready pull request, when the quick check passed. It is
+the one check the merge queue will require once the ruleset turns it on; until then the label
+queue below gates and lands pull requests. Its labels:
 
 | Label | Set by | Meaning |
 |---|---|---|
 | `merge-queue` | the owner | approved: test it and merge it when its batch passes |
 | `queue-single` | the queue | it failed in a batch of several; it is tested alone next, before any batch |
-| `queue-passed` | the queue | its batch passed and the queue merged it |
+| `queue-passed` | the queue | its batch passed: the queue merged it, or the owner merges it by hand when it changes `.github/workflows/` |
 | `queue-failed` | the queue | tested alone, it failed the full gate |
 
 How the owner uses it:
@@ -218,7 +232,7 @@ since a batch's base came from that one tested batch (`cargo xtask queue gated`)
 outside the batch in between, a head pushed after testing, or a second batch on the same base
 runs the full gate again, and a partly merged batch still counts as gated.
 
-The queue starts when one of its labels is added, when the CI run of a labelled pull request ends
+The queue starts when `merge-queue` or `queue-single` is added, when the CI run of a labelled pull request ends
 with a green `gates (ubuntu-24.04)` (D96), and by hand (Actions → queue → Run workflow, on
 `main`). After reporting a batch, a run starts the next one, which takes the next batch while
 labels remain. A start while a batch runs waits for it; of several waiting starts GitHub keeps
@@ -246,6 +260,6 @@ Bring in the latest `main` before you finish.
   workflow, so an owner-assigned oracle session still works but no other session changes them
   unnoticed (AGENTS.md, "Parallel agents"), and before a force-push, a push to `main` and
   `cargo xtask golden --bless`;
-- a hook runs `cargo fmt` after every edit of a `.rs` file (`.claude/hooks/fmt.sh`).
+- a hook formats every edited `.rs` file with `rustfmt` (`.claude/hooks/fmt.sh`).
 
-Personal additions go in `.claude/settings.local.json` (gitignored by Claude Code).
+Personal additions go in `.claude/settings.local.json` (gitignored).

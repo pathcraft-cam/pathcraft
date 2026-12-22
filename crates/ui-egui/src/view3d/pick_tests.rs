@@ -64,6 +64,10 @@ pub(super) fn scene() -> Scene {
             id: "cube".into(),
             vertices,
             triangles,
+            faces: Vec::new(),
+            planar_faces: Vec::new(),
+            faces_sha256: String::new(),
+            face_kinds: Vec::new(),
         }],
         drawings: vec![Drawing {
             id: "outline".into(),

@@ -13,9 +13,13 @@
 //! stock part-way through a sequence: [`stock_snapshots`] at a set of points in one pass, and
 //! [`StockPlayer`] advanced forward on demand.
 //!
-//! Scope (roadmap M0.7, M1.15, M3.3): flat, ball and bull-nose cutters, 3-axis line, arc and
-//! helix moves, fixtures, and leftover judged against the achievable surface. Other cutter
-//! kinds and rotary motion are explicit `block` findings (`invalid_input`,
+//! Scope (docs/oracle.md §1–§2c): flat, ball, bull-nose and cone cutters (V-bit, chamfer mill,
+//! engraver) and thread mills ([`thread`]); line, arc and helix moves on a table setup (the
+//! [`heightmap`]) and at fixed tool axes on a rotary setup with one part-side rotary joint (the
+//! [`tridexel`] stock under the clearance cylinder); fixtures, shank and holder; leftover judged
+//! against the achievable surface; the radial engagement ([`engagement`]); laser programs
+//! ([`laser`]). What it does not simulate (a tool axis that turns during a move, the checks a
+//! rotary setup does not judge yet) is an explicit `block` finding (`invalid_input`,
 //! `unsupported_axis_mode`), never a silent pass.
 #![forbid(unsafe_code)]
 #![deny(
@@ -38,20 +42,26 @@ pub mod fixture;
 pub mod fk;
 pub mod heightmap;
 mod hold;
+mod holder;
 mod input;
 pub mod laser;
 pub mod par;
 mod play;
 pub mod profile;
+mod ray_judge;
 pub mod ray_sweep;
 mod report;
+mod rotary;
 pub mod solid;
+mod targets;
 pub mod thread;
 pub mod thread_achievable;
 pub mod thread_exact;
 pub mod thread_region;
+mod tilted;
 mod tolerances;
 pub mod tridexel;
+mod turned;
 mod verify;
 
 pub use engagement::EngagementAt;
@@ -80,15 +90,19 @@ pub use report::Metrics;
 pub use report::Report;
 pub use report::Severity;
 pub use report::code;
+pub use thread_region::RegionRect;
+pub use thread_region::RegionStock;
 pub use tolerances::Tolerances;
 pub use verify::MAX_SNAPSHOT_CELLS;
 pub use verify::SnapshotAt;
 pub use verify::StockAgreement;
 pub use verify::first_lines;
 pub use verify::prefix_files;
+pub use verify::region_snapshots;
 pub use verify::stock_agreement;
 pub use verify::stock_snapshots;
 pub use verify::stock_snapshots_cancellable;
+pub use verify::tri_dexel_snapshots;
 pub use verify::verify;
 pub use verify::verify_laser;
 pub use verify::verify_laser_cancellable;
@@ -97,4 +111,5 @@ pub use verify::verify_sequence;
 pub use verify::verify_sequence_cancellable;
 pub use verify::verify_sequence_with_profile_work;
 pub use verify::verify_sequence_with_stock;
+pub use verify::verify_sequence_with_tri_dexel;
 pub use verify::verify_threads;

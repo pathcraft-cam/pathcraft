@@ -27,7 +27,7 @@ use serde_json::json;
 
 const POCKET_JOB: &str = include_str!("../../../corpus/07-pocket-rect/job.json");
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 /// A tall window, so the long editors need little scrolling.
 fn ui(shell: Shell) -> Harness<'static, Shell> {
@@ -606,10 +606,13 @@ fn operations_are_ordered_and_removed_in_the_job_tree() {
 fn file_actions_report_their_errors() {
     let mut h = ui(shell_with(files()));
     click(&mut h, "Messages");
-    crate::harness::pick_file(&mut h, "Open…", "/w/missing.pcjob.json");
+    crate::harness::pick_file(&mut h, "Open…", crate::abs!("/w/missing.pcjob.json"));
     h.get_by_label("File cannot be opened or saved");
     crate::harness::open_message_details(&mut h);
-    h.get_by_label_contains("io: cannot read /w/missing.pcjob.json");
+    h.get_by_label_contains(&format!(
+        "io: cannot read {}/w/missing.pcjob.json",
+        crate::harness::DRIVE
+    ));
     click(&mut h, "New job");
     click(&mut h, "Add setup");
     crate::harness::fill_new_setup(&mut Script::new(&mut h), "s", [10, 10, 10]);
@@ -623,7 +626,7 @@ fn file_actions_report_their_errors() {
     click(&mut h, crate::basics::CANCEL);
     assert_eq!(h.state().unsaved_prompt(), None);
     assert_eq!(h.state().setups.len(), 1);
-    crate::harness::pick_file(&mut h, "Save as…", "/w/out.pcjob.json");
+    crate::harness::pick_file(&mut h, "Save as…", crate::abs!("/w/out.pcjob.json"));
     assert!(
         h.state().problem_lines().is_empty(),
         "{:?}",
@@ -633,7 +636,7 @@ fn file_actions_report_their_errors() {
     click(&mut h, "New job");
     assert_eq!(h.state().setups.len(), 0, "{:?}", h.state().problem_lines());
     // A new job is unsaved too, so opening over it asks; Don't save opens the file.
-    crate::harness::pick_file(&mut h, "Open…", "/w/out.pcjob.json");
+    crate::harness::pick_file(&mut h, "Open…", crate::abs!("/w/out.pcjob.json"));
     assert_eq!(h.state().setups.len(), 0);
     click(&mut h, crate::basics::DONT_SAVE);
     assert_eq!(h.state().setups, ["top"], "{:?}", h.state().problem_lines());
@@ -672,8 +675,8 @@ fn the_job_tree_picks_the_active_setup() {
     assert_eq!(h.state().selected_setup(), Some("second"));
 }
 
-/// Profile and drill editors write every field they show; a multi-axis value the build cannot
-/// machine is the engine's `unsupported_axis_mode`, shown, not hidden by the UI.
+/// Profile and drill editors write every field they show; a rotary setup the engine refuses
+/// (here: an axis the machine lacks) is the engine's error, shown, not hidden by the UI.
 #[test]
 fn profile_drill_and_rotary_values_go_through_the_engine() {
     let mut h = ui(shell_with(files()));
@@ -741,8 +744,9 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     click(&mut h, crate::editors::APPLY_PROPERTIES);
     assert_eq!(h.state().job().cloned(), before);
     let m = h.state().problem_lines();
+    // The 3-axis machine has no axis A (a rotary setup validates since M6.3).
     assert!(
-        m.iter().any(|l| l.contains("unsupported_axis_mode")),
+        m.iter().any(|l| l.contains("the machine has no axis A")),
         "{m:?}"
     );
 }
@@ -791,6 +795,90 @@ fn an_engraving_is_added_from_the_ribbon() {
     assert_eq!(op["heights"], json!({ "bottom": -0.3 }));
     assert_eq!(op["linking"]["entry"], json!({ "ramp": { "angle": 10.0 } }));
     assert!(h.state().tree_row("Operation lettering").is_some());
+}
+
+/// The Toolpaths tab adds a thread milling operation (M5.45): its editor shows the thread's
+/// size, side and hand, a required bottom and a top, the passes, direction and the circles'
+/// range, and none of what the validator refuses for a thread (a step down, allowances, an
+/// entry, leads, ramp and lead feeds); the operation it adds is a `thread` with the thread
+/// mill, and a thread the tool cannot cut is the validator's error, shown at its field.
+#[test]
+fn a_thread_milling_operation_is_added_from_the_ribbon() {
+    let mut h = ui(shell_with(files()));
+    let mut job = expected_pocket_job();
+    job["tools"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "tm6", "tool": {
+        "number": 2, "name": "M6 thread mill",
+        "cutter": { "kind": "thread_mill", "d": 4.8, "form_angle": 60, "crest_flat": 0.125,
+                    "teeth": 1, "neck_d": 3.4, "neck_len": 12 },
+        "flute_length": 1, "shank_d": 6, "stickout": 30, "gauge_length": 70, "flutes": 3,
+        "center_cutting": false } }));
+    let opened = h.state_mut().edit("job.open", json!({ "job": job }));
+    assert!(opened.is_some(), "{:?}", h.state().problem_lines());
+    h.run();
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add thread milling");
+    choose(&mut h, "Tool", "tm6");
+    for (label, text) in [
+        ("Operation name", "m6"),
+        ("Spindle (rpm)", "12000"),
+        ("Cut feed (mm/min)", "300"),
+        ("Plunge feed (mm/min)", "150"),
+        ("Major diameter (mm)", "6"),
+        ("Pitch (mm)", "1"),
+        ("Bottom (mm)", "-10"),
+    ] {
+        type_into(&mut h, label, text);
+    }
+    choose(&mut h, "Side", "Internal (a tapped hole)");
+    choose(&mut h, "Hand", "Left-hand");
+    if h.query_by_label("Retract").is_none() {
+        click(&mut h, "Advanced operation fields");
+    }
+    for shown in [
+        "Top (mm)",
+        "Passes",
+        "Direction",
+        "Hole diameters (mm) min",
+        "Retract",
+    ] {
+        assert!(h.query_by_label(shown).is_some(), "{shown}");
+    }
+    for absent in [
+        "Step down (mm)",
+        "Allowance XY (mm)",
+        "Allowance Z (mm)",
+        "Entry",
+        "Lead-in",
+        "Lead-out",
+        "Ramp feed (mm/min)",
+        "Lead feed (mm/min)",
+    ] {
+        assert!(h.query_by_label(absent).is_none(), "{absent}");
+    }
+    type_into(&mut h, "Passes", "2");
+    click(&mut h, "Add the operation");
+    let op = &h.state().job().unwrap()["setups"][0]["operations"][1];
+    assert_eq!(op["id"], "m6", "{:?}", h.state().problem_lines());
+    assert_eq!(op["tool"], "tm6");
+    assert_eq!(
+        op["kind"],
+        json!({ "thread": { "major_d": 6.0, "pitch": 1.0, "side": "internal", "hand": "left",
+                            "direction": "climb", "passes": 2 } })
+    );
+    assert_eq!(op["heights"], json!({ "bottom": -10.0 }));
+    assert!(h.state().tree_row("Operation m6").is_some());
+
+    // A pitch at the major diameter is the validator's error, at its field: nothing is sent
+    // and the job is unchanged.
+    let before = h.state().job().cloned();
+    type_into(&mut h, "Pitch (mm)", "6");
+    click(&mut h, "Apply operation");
+    let m = h.state().problem_lines();
+    assert!(m.iter().any(|l| l.contains("/kind/thread/pitch")), "{m:?}");
+    assert_eq!(h.state().job().cloned(), before);
 }
 
 /// The Toolpaths tab adds a laser line (M5.13) to a job with a laser on a machine with one: its
@@ -929,6 +1017,88 @@ fn a_variant_the_editor_does_not_offer_is_kept() {
     assert_eq!(f.build(&fields), Some(json!({ "select": "all" })));
 }
 
+/// M2h.11: a value kept with a variant (the file an operation's faces count in) is never
+/// shown, is written beside the value while its variant is chosen, goes when another variant
+/// is chosen, and is reset with the variant's field, so it never describes another list than
+/// the one it came with.
+#[test]
+fn a_kept_value_goes_with_its_variant() {
+    let fields = vec![Field::new(
+        "Selection",
+        "/geometry/select",
+        Kind::Variant {
+            absent: Absent::First,
+            variants: vec![
+                Variant::unit("all"),
+                Variant::with(
+                    "faces",
+                    vec![
+                        Field::new(
+                            "Faces",
+                            "",
+                            Kind::IntList {
+                                first: 1,
+                                one: "face",
+                                many: "faces",
+                            },
+                        ),
+                        Field::new(
+                            "",
+                            "#file",
+                            Kind::Kept {
+                                at: "/geometry/faces_sha256",
+                            },
+                        ),
+                    ],
+                ),
+            ],
+        },
+    )];
+    let v = json!({ "geometry": { "select": { "faces": [0, 4] }, "faces_sha256": "aa" } });
+    let mut f = Form::load(&fields, &v);
+    assert_eq!(f.values["/geometry/select/faces"], "1, 5");
+    assert_eq!(f.values["/geometry/select/faces#file"], "aa");
+    assert_eq!(f.build(&fields), Some(v.clone()));
+    assert!(!f.changed());
+    // Faces chosen again, in another file: both are written.
+    f.values.insert("/geometry/select/faces".into(), "2".into());
+    f.values
+        .insert("/geometry/select/faces#file".into(), "bb".into());
+    assert_eq!(
+        f.build(&fields),
+        Some(json!({ "geometry": { "select": { "faces": [1] }, "faces_sha256": "bb" } }))
+    );
+    // The Selection's reset brings the list back with its own file, not the new one.
+    f.reset_field(&fields[0], "/geometry/select");
+    assert_eq!(f.build(&fields), Some(v.clone()));
+    // All of the part: the file goes with the faces.
+    f.values.insert("/geometry/select#".into(), "all".into());
+    assert_eq!(
+        f.build(&fields),
+        Some(json!({ "geometry": { "select": "all" } }))
+    );
+    // From all, faces without a file are written without one (the job then asks for it).
+    let mut f = Form::load(&fields, &json!({ "geometry": {} }));
+    assert_eq!(f.values["/geometry/select/faces#file"], "");
+    f.values.insert("/geometry/select#".into(), "faces".into());
+    f.values.insert("/geometry/select/faces".into(), "3".into());
+    assert_eq!(
+        f.build(&fields),
+        Some(json!({ "geometry": { "select": { "faces": [2] } } }))
+    );
+    // A variant the editor does not offer keeps its file as the job has it.
+    let other = vec![Field::new(
+        "Selection",
+        "/geometry/select",
+        Kind::Variant {
+            absent: Absent::First,
+            variants: vec![Variant::unit("all")],
+        },
+    )];
+    let mut f = Form::load(&other, &v);
+    assert_eq!(f.build(&other), Some(v));
+}
+
 #[test]
 fn hostile_numbers_are_errors_not_panics() {
     let fields = vec![
@@ -1038,7 +1208,7 @@ const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
 fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     let mut host = MemHost::default();
     host.files
-        .insert("/w/part.stl".to_owned(), BLOCK_STL.to_vec());
+        .insert(crate::abs!("/w/part.stl").to_owned(), BLOCK_STL.to_vec());
     let mut h = ui(shell_with(host));
     let job = json!({
         "schema": "pathcraft.job/1",
@@ -1055,7 +1225,7 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
         "parts": [{
             "id": "block",
             "source": {
-                "path": "/w/part.stl",
+                "path": crate::abs!("/w/part.stl"),
                 "sha256": pathcraft_engine::sha256::hex(BLOCK_STL),
                 "format": "stl"
             }
@@ -1119,6 +1289,8 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     }
     advanced(&mut h, "Direction");
     choose(&mut h, "Direction", "Conventional");
+    // M2h.14: each region down to its bottom first.
+    choose(&mut h, "Order", "Region by region");
     type_into(&mut h, "Step down (mm)", "1");
     click(&mut h, "Slope limit");
     type_into(&mut h, "Least slope (deg)", "45");
@@ -1145,7 +1317,7 @@ fn the_3d_operation_editors_add_and_change_zlevel_raster_and_waterline() {
     assert_eq!(
         ops[2]["kind"],
         json!({ "waterline": { "direction": "conventional", "flat_levels": true,
-                               "slope": { "min_deg": 45.0 } } })
+                               "slope": { "min_deg": 45.0 }, "order": "region" } })
     );
     assert_eq!(ops[2]["heights"]["step_down"], json!(1.0));
     assert_eq!(
@@ -1299,7 +1471,7 @@ fn the_adaptive_editor_and_the_rest_and_feed_modulation_switches_reach_the_job()
 fn the_zlevel_editor_switches_adaptive_passes_on() {
     let mut host = MemHost::default();
     host.files
-        .insert("/w/part.stl".to_owned(), BLOCK_STL.to_vec());
+        .insert(crate::abs!("/w/part.stl").to_owned(), BLOCK_STL.to_vec());
     let mut h = ui(shell_with(host));
     let tool = |id: &str, n: u32, kind: &str| {
         json!({
@@ -1319,7 +1491,7 @@ fn the_zlevel_editor_switches_adaptive_passes_on() {
         "parts": [{
             "id": "block",
             "source": {
-                "path": "/w/part.stl",
+                "path": crate::abs!("/w/part.stl"),
                 "sha256": pathcraft_engine::sha256::hex(BLOCK_STL),
                 "format": "stl"
             }

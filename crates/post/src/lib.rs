@@ -14,7 +14,22 @@
 //! it is such a rapid, else a rapid to the XY the program believes the tool is at, written
 //! before the move. No descent and no cut comes before it. Every `G0` is then checked as it is
 //! written (`rapid_to`): one that would change XY and Z on one line, or change XY below the
-//! clearance height, is an `invalid_ir` error and writes nothing.
+//! clearance height, is an `invalid_ir` error and writes nothing. A setup under the keep-down
+//! policy (`retract: minimum`, D121) may change XY below the clearance height (`PostInput::
+//! keep_down`); linking keeps those rapids clear, and the oracle judges them.
+//!
+//! **Rotary setups (M6, architecture §12.1).** A setup held by rotary workholding needs a dialect
+//! with a verified `rotary` entry (`unsupported` otherwise) and a machine whose only rotary joint
+//! is that workholding's, on the part side. Joint values come from the setup's chain, with the
+//! joint turning about the WCS origin (D63), so X, Y and Z are the operation frame's coordinates
+//! and the clearance height `safe_z` is the clearance cylinder's tangent height along the tool
+//! axis. Every file writes the joint's angle in a `G0` of its own right after its retract, before
+//! any other motion (the joint may stand anywhere when a file starts, D66), and a `Reorient` is a
+//! `G0` with the rotary word alone; both happen only with Z at or above the clearance height,
+//! where the whole tool is outside the cylinder at every angle (D64). The word is the unwrapped
+//! angle in degrees with `decimals.deg` places, and an angle off that grid is an error naming
+//! the nearest ones: a rounded index would turn every cut after it. No other move turns the
+//! joint, and no rotary feed is written (D67). Laser work in a rotary setup is `unsupported`.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -52,6 +67,7 @@ use pathcraft_job::MachineLaser;
 use pathcraft_job::SpindleDir as MachineSpindleDir;
 use pathcraft_job::ToolChangeProcedure;
 use pathcraft_job::WcsRegister;
+use pathcraft_job::Workholding;
 use pathcraft_kin::Joints;
 use std::collections::BTreeMap;
 
@@ -110,12 +126,20 @@ pub struct PostInput<'a> {
     /// The retract height of the postamble, in the workpiece frame.
     pub safe_z: f64,
     pub machine: &'a Machine,
+    /// The setup's workholding: rotary workholding turns the setup's chain about the WCS origin
+    /// (D63) and asks for rotary output.
+    pub workholding: &'a Workholding,
     pub dialect: &'a Dialect,
     pub wcs: WcsRegister,
     /// For the header comment.
     pub job_name: &'a str,
     /// Tool names by T number, for the header comment.
     pub tool_names: &'a BTreeMap<u32, String>,
+    /// Whether the setup's rapids are judged under the keep-down policy (it uses `retract:
+    /// minimum`, M2h.16, D121): a `G0` may then move in XY below the clearance height, which
+    /// linking keeps clear of the material and fixtures; it still never moves in XY and along
+    /// Z on one line.
+    pub keep_down: bool,
 }
 
 /// One output file: with split-file tool changes, one per tool change, in the order to run
@@ -577,7 +601,15 @@ pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
 pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
     let d = input.dialect;
     let m = input.machine;
-    pathcraft_ir::validate(input.program, input.start).map_err(|errs| {
+    let rotary: Vec<&str> = m
+        .axes
+        .iter()
+        .filter_map(|a| match a {
+            pathcraft_job::Axis::Rotary { name, .. } => Some(name.as_str()),
+            pathcraft_job::Axis::Linear { .. } => None,
+        })
+        .collect();
+    pathcraft_ir::validate_with_joints(input.program, input.start, &rotary).map_err(|errs| {
         let e = errs.into_iter().next();
         PostError {
             code: e.as_ref().map_or(code::INVALID_IR, |e| e.code),
@@ -619,8 +651,9 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
 
     let origin = m.wcs_hint.get(&input.wcs).copied();
     let chain = m
-        .chain(origin)
+        .setup_chain(input.workholding, origin)
         .map_err(|e| err(code::MACHINE, e.to_string()))?;
+    let rotary = rotary_setup(input, &chain)?;
     let index = |n: &str| chain.index(n);
     let (ix, iy, iz) = match (index("X"), index("Y"), index("Z")) {
         (Some(x), Some(y), Some(z)) => (x, y, z),
@@ -645,7 +678,13 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
         dec,
         feed_dec,
         safe_z: input.safe_z,
+        keep_down: input.keep_down,
+        rotary,
     };
+    // A rotary setup measures heights in joint values: they start at the start pose's.
+    if mc.rotary.is_some() {
+        joints = mc.ik(input.start, &joints, &[])?;
+    }
 
     let mut files = Vec::new();
     let mut map = Vec::new();
@@ -695,6 +734,12 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
             let before = w.as_ref().map(|(_, out)| (files.len(), out.lines.len()));
             let result: Result<(), PostError> = (|| {
                 if let Item::Laser { tool, mode } = item {
+                    if mc.rotary.is_some() {
+                        return Err(err(
+                            code::UNSUPPORTED,
+                            "laser work in a rotary setup is not implemented",
+                        ));
+                    }
                     let (Some(lo), Some(ml)) = (d.laser.as_ref(), m.laser.as_ref()) else {
                         return Err(match d.laser {
                             None => no_laser(d),
@@ -737,11 +782,21 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                     if let Some(note) = &arc_note {
                         nw.comment(note)?;
                     }
+                    if let Some(r) = &mc.rotary {
+                        for note in &r.notes {
+                            nw.comment(note)?;
+                        }
+                    }
                     nw.preamble(input.wcs)?;
                     // The first move goes to the clearance surface along Z (architecture §5).
                     // X and Y stay unknown: the file's first motion writes both (`write_move`).
-                    let z = nw.axes(&[('Z', at.p.z)], true)?;
+                    let z = nw.axes(&[('Z', mc.height(at, &joints)?)], true)?;
                     nw.line(format!("G0{z}"))?;
+                    // A rotary joint may stand anywhere when the file starts: its angle comes
+                    // next, on the clearance surface, before any other motion (D66).
+                    if mc.rotary.is_some() {
+                        rotate_to(&mc, &mut nw, &joints, true, &|| Ok(()))?;
+                    }
                     w = Some((Head::Tool(*number), nw));
                     return Ok(());
                 }
@@ -835,10 +890,15 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                     Item::Cycle(_) => {
                         Err(err(code::UNSUPPORTED, "drill cycle expansion lands in M1"))
                     }
-                    Item::Reorient { .. } => Err(err(
-                        code::UNSUPPORTED_AXIS_MODE,
-                        "reorientation needs rotary output (M6)",
-                    )),
+                    Item::Reorient { axis, hint, to } => {
+                        if mc.rotary.is_none() {
+                            return Err(err(
+                                code::UNSUPPORTED_AXIS_MODE,
+                                "a reorientation needs a setup held by rotary workholding",
+                            ));
+                        }
+                        write_reorient(&mc, out, &mut joints, &mut at, *axis, hint, *to)
+                    }
                     Item::Laser { .. } => Ok(()),
                     Item::Move(mv) => {
                         if let MoveKind::Beam { power, .. } = mv.kind {
@@ -890,20 +950,197 @@ struct MoveCtx<'a> {
     k: f64,
     dec: usize,
     feed_dec: usize,
-    /// The clearance height (workpiece frame, mm): no rapid changes XY below it.
+    /// The clearance height (mm; along the tool axis in the operation frame of a rotary setup):
+    /// no rapid changes XY below it, unless `keep_down`.
     safe_z: f64,
+    /// The keep-down policy: XY rapids below `safe_z` are linking's to keep clear.
+    keep_down: bool,
+    /// The rotary joint of a rotary setup.
+    rotary: Option<RotarySetup>,
+}
+
+/// What a rotary setup writes for its joint.
+struct RotarySetup {
+    /// The joint's index in the chain and its word.
+    index: usize,
+    letter: char,
+    /// The header lines: where the WCS origin is (D63), and the controller setting the output
+    /// relies on.
+    notes: [String; 2],
+}
+
+/// A kinematics error as the post reports it.
+fn kin_error(e: pathcraft_kin::KinError) -> PostError {
+    match e {
+        pathcraft_kin::KinError::OutOfRange { .. } => err(code::ENVELOPE, e.to_string()),
+        pathcraft_kin::KinError::NeedsRotaryMotion
+        | pathcraft_kin::KinError::Unreachable
+        | pathcraft_kin::KinError::BadHint { .. } => {
+            err(code::UNSUPPORTED_AXIS_MODE, e.to_string())
+        }
+        _ => err(code::INVALID_IR, e.to_string()),
+    }
+}
+
+/// The rotary joint of a rotary setup, after checking that the dialect and the machine can
+/// write it; `None` for a table setup.
+fn rotary_setup(
+    input: &PostInput<'_>,
+    chain: &pathcraft_kin::Chain,
+) -> Result<Option<RotarySetup>, PostError> {
+    let Workholding::Rotary { joint, .. } = input.workholding else {
+        return Ok(None);
+    };
+    let d = input.dialect;
+    let Some(out) = d.rotary.as_ref() else {
+        return Err(err(
+            code::UNSUPPORTED,
+            format!(
+                "dialect {} has no verified rotary output: a setup held by rotary workholding \
+                 needs rotary words",
+                d.id
+            ),
+        ));
+    };
+    if out.wrap != dialects::Wrap::Continuous {
+        return Err(err(
+            code::UNSUPPORTED,
+            format!(
+                "dialect {} moves its rotary axes the {:?} way; the posts write for continuous \
+                 axes only (D66)",
+                d.id, out.wrap
+            ),
+        ));
+    }
+    let index = match (chain.single_part_rotary(), chain.index(joint)) {
+        (Some(r), Some(j)) if r == j => r,
+        _ => {
+            return Err(err(
+                code::UNSUPPORTED_AXIS_MODE,
+                format!(
+                    "rotary output needs a machine whose only rotary axis is {joint}, on the part \
+                     side"
+                ),
+            ));
+        }
+    };
+    // D64's argument needs the joint across the tool axis: a tool at the tangent height clears
+    // the cylinder at every angle only then. A joint along the tool axis (a rotary table) and an
+    // oblique one are not written; nor is a letter RS274 gives another axis (A about X, B about
+    // Y, C about Z; gcode.md §2 item 15).
+    let dir = chain
+        .joints()
+        .get(index)
+        .map(|j| j.dir.get())
+        .unwrap_or(Vec3::ZERO);
+    let tool_axis = Vec3::new(0.0, 0.0, 1.0);
+    if dir.dot(tool_axis).abs() > 1e-9 {
+        return Err(err(
+            code::UNSUPPORTED_AXIS_MODE,
+            format!(
+                "rotary axis {joint} is not across the tool axis: indexed output needs a joint \
+                 perpendicular to it (an A or B axis), which the clearance cylinder relies on"
+            ),
+        ));
+    }
+    let parallel_to = match joint.as_str() {
+        "A" => Some(Vec3::new(1.0, 0.0, 0.0)),
+        "B" => Some(Vec3::new(0.0, 1.0, 0.0)),
+        "C" => Some(tool_axis),
+        _ => None,
+    };
+    if let Some(p) = parallel_to
+        && (dir.dot(p).abs() - 1.0).abs() > 1e-9
+    {
+        return Err(err(
+            code::UNSUPPORTED_AXIS_MODE,
+            format!(
+                "rotary axis {joint} turns about ({}, {}, {}), not the machine axis RS274 gives \
+                 the letter {joint}",
+                dir.x, dir.y, dir.z
+            ),
+        ));
+    }
+    let mut letters = joint.chars();
+    let (Some(letter), None) = (letters.next(), letters.next()) else {
+        return Err(err(
+            code::UNSUPPORTED,
+            format!("rotary axis {joint} is not a single letter"),
+        ));
+    };
+    if !out.letters.contains(&joint.as_str()) {
+        return Err(err(
+            code::UNSUPPORTED,
+            format!("dialect {} has no rotary word {joint}", d.id),
+        ));
+    }
+    // The linear axes across the joint: the operator zeroes them on its centreline (D63).
+    let dir = chain
+        .joints()
+        .get(index)
+        .map(|j| j.dir.get())
+        .unwrap_or(Vec3::ZERO);
+    let across: Vec<&str> = chain
+        .joints()
+        .iter()
+        .filter(|j| !j.is_rotary() && j.dir.get().dot(dir).abs() <= 1e-9)
+        .map(|j| j.name.as_str())
+        .collect();
+    Ok(Some(RotarySetup {
+        index,
+        letter,
+        notes: [
+            format!(
+                "Origin on the {joint} axis: zero {} on its centreline",
+                across.join(" and ")
+            ),
+            format!(
+                "Controller config: {}",
+                out.config_note.replace("{axis}", joint)
+            ),
+        ],
+    }))
 }
 
 impl MoveCtx<'_> {
-    /// Joint values for a pose (inverse kinematics; the envelope is checked).
+    /// The height of a pose for the clearance rules and the retracts: its Z in the workpiece
+    /// frame for a table setup, the joint Z (along the tool axis in the operation frame) for a
+    /// rotary one.
+    fn height(&self, at: Pose, joints: &Joints) -> Result<f64, PostError> {
+        if self.rotary.is_none() {
+            return Ok(at.p.z);
+        }
+        Ok(self.xyz(&self.ik(at, joints, &[])?)[2])
+    }
+
+    /// Joint values for a pose (inverse kinematics; the envelope is checked). No move turns a
+    /// rotary joint: only a reorientation does (`write_reorient`).
     fn ik(&self, to: Pose, prev: &Joints, hints: &[(usize, f64)]) -> Result<Joints, PostError> {
-        pathcraft_kin::ik(self.chain, to, prev, hints).map_err(|e| match e {
-            pathcraft_kin::KinError::OutOfRange { .. } => err(code::ENVELOPE, e.to_string()),
-            pathcraft_kin::KinError::NeedsRotaryMotion => {
-                err(code::UNSUPPORTED_AXIS_MODE, e.to_string())
-            }
-            _ => err(code::INVALID_IR, e.to_string()),
-        })
+        let next = self.ik_turning(to, prev, hints)?;
+        let turns = self
+            .chain
+            .joints()
+            .iter()
+            .enumerate()
+            .any(|(i, j)| j.is_rotary() && next.0.get(i).copied() != prev.0.get(i).copied());
+        if turns {
+            return Err(err(
+                code::UNSUPPORTED_AXIS_MODE,
+                "the move turns a rotary joint; only a reorientation turns one (architecture \
+                 §12.1)",
+            ));
+        }
+        Ok(next)
+    }
+
+    /// Joint values for a pose, rotary joints free to turn.
+    fn ik_turning(
+        &self,
+        to: Pose,
+        prev: &Joints,
+        hints: &[(usize, f64)],
+    ) -> Result<Joints, PostError> {
+        pathcraft_kin::ik(self.chain, to, prev, hints).map_err(kin_error)
     }
 
     /// X, Y and Z of joint values.
@@ -991,21 +1228,7 @@ fn write_move(
     at: &mut Pose,
     mv: &Move,
 ) -> Result<(), PostError> {
-    let hints: Vec<(usize, f64)> = mv
-        .hint
-        .iter()
-        .map(|h| {
-            c.chain
-                .index(&h.joint)
-                .map(|j| (j, pathcraft_geom::m::deg_to_rad(h.deg)))
-        })
-        .collect::<Option<_>>()
-        .ok_or_else(|| {
-            err(
-                code::UNSUPPORTED_AXIS_MODE,
-                "a joint hint names an axis the machine does not have",
-            )
-        })?;
+    let hints = joint_hints(c, &mv.hint)?;
     let next = c.ik(mv.to, joints, &hints)?;
     let rapid_line = mv.kind == MoveKind::Rapid && matches!(mv.shape, Shape::Line);
     if !out.knows_xy() {
@@ -1016,14 +1239,19 @@ fn write_move(
         let own = rapid_line && out.same_as_written('Z', c.xyz(&next)[2])?;
         if !own {
             let here = c.ik(*at, joints, &[])?;
-            rapid_to(c, out, c.xyz(&here), at.p.z, true)?;
+            rapid_to(c, out, c.xyz(&here), c.height(*at, joints)?, true)?;
         }
     }
     match mv.shape {
         Shape::Line => match mv.kind {
             MoveKind::Rapid => {
                 let force = !out.knows_xy();
-                rapid_to(c, out, c.xyz(&next), at.p.z.min(mv.to.p.z), force)?;
+                let low = if c.rotary.is_some() {
+                    c.xyz(joints)[2].min(c.xyz(&next)[2])
+                } else {
+                    at.p.z.min(mv.to.p.z)
+                };
+                rapid_to(c, out, c.xyz(&next), low, force)?;
             }
             MoveKind::Feed { f, .. } | MoveKind::Beam { f, .. } => {
                 feed_to(c, out, f, c.xyz(&next))?
@@ -1060,6 +1288,176 @@ fn write_move(
     Ok(())
 }
 
+/// The IR's joint hints as (joint index, radians).
+fn joint_hints(
+    c: &MoveCtx<'_>,
+    hints: &[pathcraft_ir::JointHint],
+) -> Result<Vec<(usize, f64)>, PostError> {
+    hints
+        .iter()
+        .map(|h| {
+            c.chain
+                .index(&h.joint)
+                .map(|j| (j, pathcraft_geom::m::deg_to_rad(h.deg)))
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| {
+            err(
+                code::UNSUPPORTED_AXIS_MODE,
+                "a joint hint names an axis the machine does not have",
+            )
+        })
+}
+
+/// How far (mm) the IR's `to` may lie from the tip `kin::fk` gives for the joint values after a
+/// reorientation (the linear values kept, the joint turned): the round trip's agreement of
+/// `kin::fk` and the oracle's (architecture §12.1).
+const REORIENT_TOL: f64 = 1e-6;
+
+/// A reorientation (architecture §12.1): the rotary joint turns the part so the tool axis is
+/// `axis` in the workpiece frame, X, Y and Z stay, and the line is a `G0` with the rotary word
+/// alone, written with Z on the clearance surface. The tip that rotary-only move leaves, through
+/// the machine's kinematics, must be the IR's `to` within `REORIENT_TOL`, else the IR and the
+/// machine disagree and the post returns an error before writing the line; it never moves the
+/// linear axes to make up the difference. Nothing is written when the angle is the one the
+/// controller has.
+fn write_reorient(
+    c: &MoveCtx<'_>,
+    out: &mut Writer<'_>,
+    joints: &mut Joints,
+    at: &mut Pose,
+    axis: UnitVec3,
+    hint: &[pathcraft_ir::JointHint],
+    to: Vec3,
+) -> Result<(), PostError> {
+    let Some(r) = &c.rotary else {
+        return Err(err(
+            code::UNSUPPORTED_AXIS_MODE,
+            "a reorientation needs a setup held by rotary workholding",
+        ));
+    };
+    let hints = joint_hints(c, hint)?;
+    let disagree = |detail: String| {
+        err(
+            code::INVALID_IR,
+            format!(
+                "the reorientation to {to} {detail}; a rotation moves no linear axis, so the \
+                 program and the machine disagree"
+            ),
+        )
+    };
+    // The pose after the turn, solved through the machine's kinematics: its angle is the
+    // rotation's, its linear values must be the ones the controller keeps.
+    let solved = match pathcraft_kin::ik(c.chain, Pose::new(to, axis), joints, &hints) {
+        Ok(s) => s,
+        // The linear values stay within the travel, so one outside it is a different place.
+        Err(pathcraft_kin::KinError::OutOfRange { joint, .. })
+            if c.chain.index(&joint) != Some(r.index) =>
+        {
+            return Err(disagree(format!(
+                "needs joint {joint} outside its travel, where the linear axes are not"
+            )));
+        }
+        Err(e) => return Err(kin_error(e)),
+    };
+    let mut next = joints.clone();
+    match (next.0.get_mut(r.index), solved.0.get(r.index)) {
+        (Some(slot), Some(&angle)) => *slot = angle,
+        _ => return Err(err(code::INVALID_IR, "no value for the rotary joint")),
+    }
+    let pose =
+        pathcraft_kin::fk(c.chain, &next).map_err(|e| err(code::INVALID_IR, e.to_string()))?;
+    // After the rotation's own checks (the angle's grid, the clearance), before its line; also
+    // when the angle is the one written already, so no reorientation goes unchecked.
+    let reaches = || {
+        let off = (pose.p - to).length();
+        if off <= REORIENT_TOL {
+            return Ok(());
+        }
+        Err(disagree(format!(
+            "is {off} mm from the tip the rotary-only move leaves through the machine's \
+             kinematics ({})",
+            pose.p
+        )))
+    };
+    rotate_to(c, out, &next, false, &reaches)?;
+    *joints = next;
+    *at = pose;
+    Ok(())
+}
+
+/// A `G0` with the rotary joint's word alone, to its angle in `joints` (`force` writes it even
+/// when it is the word last written). The controller's Z must be at or above the clearance
+/// height, where the tool is outside the clearance cylinder at every angle (D64).
+fn rotate_to(
+    c: &MoveCtx<'_>,
+    out: &mut Writer<'_>,
+    joints: &Joints,
+    force: bool,
+    before_line: &dyn Fn() -> Result<(), PostError>,
+) -> Result<(), PostError> {
+    let Some(r) = &c.rotary else {
+        return Err(err(code::INVALID_IR, "a rotary word in a table setup"));
+    };
+    let angle = joints
+        .0
+        .get(r.index)
+        .copied()
+        .ok_or_else(|| err(code::INVALID_IR, "no value for the rotary joint"))?;
+    let word = angle_word(c.d, angle)?;
+    if !force && out.last.get(&r.letter) == Some(&word) {
+        // Nothing to write, but the caller's check still holds (the tip after a reorientation
+        // that keeps the angle).
+        return before_line();
+    }
+    let grid = |v: f64| rounded(v * c.k, c.dec);
+    let on_surface = match (out.written('Z'), grid(c.safe_z)) {
+        (Some(z), Some(safe)) => grid(z).is_some_and(|z| z >= safe),
+        _ => false,
+    };
+    if !on_surface {
+        return Err(err(
+            code::INVALID_IR,
+            format!(
+                "the rotary axis {} would turn with Z below the clearance height {}: a rotation \
+                 happens only on the clearance surface",
+                r.letter, c.safe_z
+            ),
+        ));
+    }
+    before_line()?;
+    out.last.insert(r.letter, word.clone());
+    out.line(format!("G0 {}{word}", r.letter))
+}
+
+/// The rotary word of an angle (radians) in degrees with `decimals.deg` places. An angle off that
+/// grid is an error naming the nearest angles on it: a rounded index angle would turn every cut
+/// of the operation (architecture §12.1, "Exact index angles").
+fn angle_word(d: &Dialect, angle: f64) -> Result<String, PostError> {
+    let deg = angle * 180.0 / pathcraft_geom::m::PI;
+    let dec = d.decimals.deg;
+    let s = fmt_fixed(deg, dec).ok_or_else(|| err(code::INVALID_IR, "angle is not finite"))?;
+    // 1e-7° covers the round-off of an exact degree value carried through radians and back
+    // (about 1e-14° for angles of a few turns), far below the 0.001° grid.
+    let on_grid = rounded(deg, dec).is_some_and(|r| (r - deg).abs() <= 1e-7);
+    if !on_grid {
+        let mut scale = 1.0;
+        for _ in 0..dec {
+            scale *= 10.0;
+        }
+        let below = fmt_fixed((deg * scale).floor() / scale, dec).unwrap_or_default();
+        let above = fmt_fixed((deg * scale).ceil() / scale, dec).unwrap_or_default();
+        return Err(err(
+            code::UNSUPPORTED,
+            format!(
+                "the index angle {deg}° is not a multiple of the controller's resolution; the \
+                 nearest angles it writes are {below}° and {above}°"
+            ),
+        ));
+    }
+    Ok(s)
+}
+
 /// A G0 to joint values `xyz`; nothing when it rounds to no change. `low_z` is the lower end of
 /// the move in the workpiece frame (mm); `force_xy` writes X and Y even when they are the last
 /// ones written (a file's first motion).
@@ -1075,7 +1473,9 @@ fn rapid_to(
     force_xy: bool,
 ) -> Result<(), PostError> {
     let [x, y, z] = xyz;
-    let moves_xy = force_xy || !out.same_as_written('X', x)? || !out.same_as_written('Y', y)?;
+    let moves_x = !out.same_as_written('X', x)?;
+    let moves_y = !out.same_as_written('Y', y)?;
+    let moves_xy = force_xy || moves_x || moves_y;
     let moves_z = !out.same_as_written('Z', z)?;
     if moves_xy && moves_z {
         return Err(err(
@@ -1084,20 +1484,30 @@ fn rapid_to(
              only in XY at the clearance height",
         ));
     }
-    if moves_xy {
-        let grid = |v: f64| rounded(v * c.k, c.dec);
-        match (grid(low_z), grid(c.safe_z)) {
-            (Some(low), Some(safe)) if low >= safe => {}
-            _ => {
-                return Err(err(
-                    code::INVALID_IR,
-                    format!(
-                        "a rapid would move in XY at Z {low_z}, below the clearance height {}",
-                        c.safe_z
-                    ),
-                ));
-            }
-        }
+    // A file's first XY move stays at the clearance height under any policy: where the
+    // machine stands before it is unknown. Below it, a keep-down rapid moves along one axis
+    // only (docs/gcode.md §1): the oracle sweeps it as its dog-leg box, which linking cleared
+    // one leg at a time.
+    let grid = |v: f64| rounded(v * c.k, c.dec);
+    let at_safe = matches!((grid(low_z), grid(c.safe_z)), (Some(low), Some(safe)) if low >= safe);
+    if moves_xy && !at_safe && (!c.keep_down || force_xy) {
+        return Err(err(
+            code::INVALID_IR,
+            format!(
+                "a rapid would move in XY at Z {low_z}, below the clearance height {}",
+                c.safe_z
+            ),
+        ));
+    }
+    if moves_x && moves_y && !at_safe {
+        return Err(err(
+            code::INVALID_IR,
+            format!(
+                "a rapid would move in X and Y at once at Z {low_z}, below the clearance height \
+                 {}; a keep-down rapid moves along one axis at a time",
+                c.safe_z
+            ),
+        ));
     }
     let mut words = out.axes(&[('X', x), ('Y', y)], force_xy)?;
     words.push_str(&out.axes(&[('Z', z)], false)?);

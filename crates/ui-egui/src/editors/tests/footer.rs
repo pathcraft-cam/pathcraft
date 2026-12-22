@@ -130,7 +130,8 @@ fn the_footer_shows_short_texts_under_specific_names() {
     h.get_by_label(SAVED);
     assert!(h.query_by_label(crate::editors::APPLY_JOB).is_none());
     assert!(h.query_by_label("Reset all: job").is_none());
-    assert!(h.query_by_label("Close job").is_none());
+    // The ribbon's *Close job* (M2i.1) is the one of that name: the editor has none.
+    assert_eq!(h.query_all_by_label("Close job").count(), 1);
     assert!(h.query_by_label_contains("Delete").is_none());
     type_into(&mut h, "Job name", "renamed");
     assert_eq!(shown_text(&h, crate::editors::APPLY_JOB), ["Apply"]);
@@ -140,7 +141,7 @@ fn the_footer_shows_short_texts_under_specific_names() {
 }
 
 const BLOCK_STL: &[u8] = include_bytes!("../../../../../corpus/01-block/part.stl");
-const BLOCK_PATH: &str = "/w/block.stl";
+const BLOCK_PATH: &str = crate::abs!("/w/block.stl");
 
 /// The pocket job with a part and a tool nothing names, which can be removed: the block
 /// imported, and a spare 3 mm tool.

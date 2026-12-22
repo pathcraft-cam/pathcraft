@@ -19,7 +19,7 @@ use serde_json::Value;
 use serde_json::json;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
-const PART_PATH: &str = "/w/plate.dxf";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
 
 fn files() -> MemHost {
     let mut host = MemHost::default();
@@ -43,6 +43,9 @@ fn set_units(h: &mut Harness<'_, Shell>, units: Units) {
     let mut s = Script::new(h);
     s.click("Job");
     s.click(crate::prefs::PREFERENCES);
+    s.click(&crate::prefs::groups::group_label(
+        crate::prefs::groups::Group::Units,
+    ));
     s.choose(crate::prefs::UNITS, units.text());
     s.click(crate::prefs::APPLY);
     assert_eq!(h.state().units(), units, "{:?}", h.state().problem_lines());
@@ -269,6 +272,9 @@ fn units_wait_for_unapplied_edits() {
     let mut s = Script::new(&mut h);
     s.click("Job");
     s.click(crate::prefs::PREFERENCES);
+    s.click(&crate::prefs::groups::group_label(
+        crate::prefs::groups::Group::Units,
+    ));
     s.choose(crate::prefs::UNITS, "Inches");
     assert!(
         h.get_by_label(crate::prefs::APPLY)

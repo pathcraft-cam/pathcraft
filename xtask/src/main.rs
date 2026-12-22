@@ -49,7 +49,7 @@ usage: cargo xtask <command>
 
 commands:
   ci [--no-deny] [--quick] [--part checks|test|golden|corpus|test-a|test-b|test-c]
-     [--packages <p>[,<p>...]] [--base <sha>]
+     [--packages <p>[,<p>...]] [--base <sha>] [--as-merged <Mn.k>]
                    run every gate below plus fmt, clippy, test and cargo deny; --quick
                    leaves out `cargo test` and verify-corpus and runs golden with 8
                    threads only (D111): CI's pull request check, while the merge queue
@@ -63,7 +63,7 @@ commands:
                    test-c everything else; --packages limits a test part to those packages'
                    tests (the queue passes the selection of `affected`); --base skips the
                    golden gate when nothing between <sha> and HEAD shapes output (the quick
-                   check)
+                   check); --as-merged goes to the docs gate
   affected --base <sha> [--head <sha>]
                    what a change can affect (D111.7), as JSON: the changed workspace packages
                    and their dependents, whether output-shaping code or data changed, and the
@@ -81,7 +81,11 @@ commands:
   attribution      every third-party crate that `cargo metadata` resolves for a release target
                    (the workspace with the gated features, and fuzz/) has a row in
                    ATTRIBUTION.md with the locked version (golden rule 5)
-  docs             status lines, open owner questions and milestone states agree (golden rule 6)
+  docs [--as-merged <Mn.k>]
+                   status lines, open owner questions and milestone states agree (golden
+                   rule 6); a milestone `not started` may have no package done, counting the
+                   pull request's own package as done: --as-merged names it, and on a
+                   GitHub pull request run it is read from the title in $GITHUB_EVENT_PATH
   site [--check]   the docs site from the repository (commands, formats, machines, dialects,
                    docs) written to target/site/; --check builds it in memory only: every
                    internal link and anchor resolves, every command, format, machine, dialect
@@ -107,10 +111,11 @@ commands:
                    texts in every package; each package read back and checked, its CLI and
                    app run, its files listed; written to <target>/package/out. macOS (app,
                    dmg) waits for the owner's licence review
-  verify-corpus    run every corpus job through pathcraft-cli, on its machine's dialect and
-                   on every other dialect of the build (or its listed skip): no error, every
-                   metric meets its floor, no floor lowered (oracle.md §5); writes
-                   target/corpus/report.json
+  verify-corpus    check every corpus part's committed verify report (tests/golden), on its
+                   machine's dialect and on every other dialect of the build (or its listed
+                   skip): present, passing, every metric meets its floor, no floor lowered
+                   (oracle.md §5, D115); runs no job, so it means something after `golden`,
+                   which proves the reports current; writes target/corpus/report.json
   acceptance       the controller acceptance sets (docs/gcode.md §9): per dialect, its corpus
                    parts posted and verified with pathcraft-cli, checked against their
                    goldens, written to target/acceptance/<dialect>/ with a manifest for the
@@ -120,7 +125,7 @@ commands:
                    checks that no floor is weaker than on main or HEAD; --raise writes the
                    measured values that are stricter, and missing ones (a floor is never
                    lowered)
-  step-corpus      the STEP corpus (p3rd1x/pathcraft-corpus in local/corpus, cloned when
+  step-corpus      the STEP corpus (pathcraft-cam/pathcraft-corpus in local/corpus, cloned when
                    missing) at its pinned commit: every file checked against its SHA256SUMS,
                    then every STEP file imported with pathcraft-cli: at least the floor
                    imported, every failure an import error (docs/workflow.md, \"Corpus files\");
@@ -157,7 +162,9 @@ fn main() -> ExitCode {
         Some("wasm-check") => workspace_root().and_then(|root| wasm_check(&root)),
         Some("assets") => workspace_root().and_then(|root| assets(&root)),
         Some("attribution") => workspace_root().and_then(|root| attribution(&root)),
-        Some("docs") => workspace_root().and_then(|root| docs(&root)),
+        Some("docs") => {
+            workspace_root().and_then(|root| docs(&root, own_package(&args)?.as_deref()))
+        }
         Some("roadmap") => workspace_root().and_then(|root| roadmap(&root)),
         Some("site") => workspace_root().and_then(|root| site(&root, has(&args, "--check"))),
         Some("golden") => workspace_root().and_then(|root| {
@@ -424,7 +431,35 @@ fn read(root: &Path, path: &str) -> Result<(String, String), String> {
         .map_err(|e| format!("cannot read {path}: {e}"))
 }
 
-fn docs(root: &Path) -> Result<(), String> {
+/// The package of the pull request under check, for the docs gate: `--as-merged <Mn.k>`, or on
+/// a GitHub `pull_request` run the package its title names (`Mn.k: …`, a shared change's too).
+/// `None` for a `chore:` or `Dn:` title, on `main` and in the nightly run (`push`, `schedule`),
+/// and in the merge queue: queue.yml runs on `pull_request_target`, `workflow_run` and
+/// `workflow_dispatch`, ci.yml on `merge_group` (D129), and the batch or merge group already
+/// holds the pull requests' merges, which `merged_packages` counts.
+fn own_package(args: &[String]) -> Result<Option<String>, String> {
+    if let Some(id) = flag_value(args, "--as-merged")? {
+        return match roadmap::package_id(id) {
+            Some((_, parsed, "")) if parsed == id => Ok(Some(parsed)),
+            _ => Err(format!("--as-merged {id:?} is no package ID (Mn.k)")),
+        };
+    }
+    if std::env::var("GITHUB_EVENT_NAME").ok().as_deref() != Some("pull_request") {
+        return Ok(None);
+    }
+    let path = std::env::var("GITHUB_EVENT_PATH")
+        .map_err(|_| "a pull_request run without $GITHUB_EVENT_PATH".to_owned())?;
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    Ok(event_package(&text))
+}
+
+/// The package a `pull_request` event's title names.
+fn event_package(event: &str) -> Option<String> {
+    let event: serde_json::Value = serde_json::from_str(event).ok()?;
+    roadmap::title_package(event.get("pull_request")?.get("title")?.as_str()?)
+}
+
+fn docs(root: &Path, own: Option<&str>) -> Result<(), String> {
     let mut names: Vec<String> = std::fs::read_dir(root.join("docs"))
         .map_err(|e| format!("cannot read docs/: {e}"))?
         .filter_map(Result::ok)
@@ -477,8 +512,12 @@ fn docs(root: &Path) -> Result<(), String> {
         summary,
         detail,
         answered: &answered,
-        merged: &merged_packages(root)?,
+        merged: &merged_packages(root, detail)?,
+        own,
     });
+    if let Some(id) = own {
+        println!("docs: this pull request's {id} counts as done for the milestone states");
+    }
     if errs.is_empty() {
         println!(
             "docs: {} docs, status lines, open questions and milestone states agree",
@@ -528,17 +567,49 @@ fn site(root: &Path, check_only: bool) -> Result<(), String> {
     }
 }
 
-/// Package ID → the pull requests merged for it on this branch's first-parent history.
-fn merged_packages(root: &Path) -> Result<BTreeMap<String, Vec<u32>>, String> {
+/// Package ID → the pull requests merged for it on this branch's first-parent history, a
+/// shared change's only for a package that is one in the plan `detail` (`roadmap::Merged::
+/// counted`). A merge-queue merge is read from its pull request's own commits; one whose
+/// commits a shallow clone lacks is named on stderr, as `docs` names its shallow history.
+fn merged_packages(root: &Path, detail: &str) -> Result<BTreeMap<String, Vec<u32>>, String> {
     let mut cmd = Command::new("git");
-    cmd.args(["log", "--first-parent", "--format=%s%x1f%b%x1e"]);
-    Ok(roadmap::merged(&output(root, cmd)?))
+    cmd.args(["log", "--first-parent", "--format=%H%x1f%s%x1f%b%x1e"]);
+    let log = output(root, cmd)?;
+    let pr_side = |hash: &str| -> Option<String> {
+        if !is_commit(hash) {
+            return None;
+        }
+        let mut cmd = Command::new("git");
+        cmd.args([
+            "log",
+            "--reverse",
+            "--no-merges",
+            "--format=%s%x1f%b%x1e",
+            &format!("{hash}^1..{hash}^2"),
+        ]);
+        output(root, cmd).ok()
+    };
+    let merged = roadmap::merged(&log, &pr_side);
+    if !merged.unread.is_empty() {
+        let prs: Vec<String> = merged.unread.iter().map(|n| format!("#{n}")).collect();
+        eprintln!(
+            "roadmap: shallow clone; the merge-queue merges of {} are not counted",
+            prs.join(", ")
+        );
+    }
+    // A plan that does not parse is the `docs` and `roadmap` errors' to report; here it only
+    // means no row is known as a shared change.
+    let milestones = roadmap::parse(detail).unwrap_or_default();
+    Ok(merged.counted(&milestones))
 }
 
 fn roadmap(root: &Path) -> Result<(), String> {
     let detail = read(root, "docs/roadmap.md")?.1;
     let milestones = roadmap::parse(&detail)?;
-    println!("{}", roadmap::report(&milestones, &merged_packages(root)?)?);
+    println!(
+        "{}",
+        roadmap::report(&milestones, &merged_packages(root, &detail)?)?
+    );
     Ok(())
 }
 
@@ -1015,6 +1086,7 @@ fn ci_args(args: &[String]) -> Result<(), String> {
         part,
         packages.as_ref(),
         base,
+        own_package(args)?.as_deref(),
     )
 }
 
@@ -1024,6 +1096,7 @@ fn ci(
     part: Option<&str>,
     packages: Option<&BTreeSet<String>>,
     base: Option<&str>,
+    own: Option<&str>,
 ) -> Result<(), String> {
     let (mut gates, mut skipped) = ci_gates(no_deny, quick, part)?;
     let root = workspace_root()?;
@@ -1104,7 +1177,7 @@ fn ci(
             "wasm-check" => wasm_check(&root),
             "assets" => assets(&root),
             "attribution" => attribution(&root),
-            "docs" => docs(&root),
+            "docs" => docs(&root, own),
             "site --check" => site(&root, true),
             "golden" => golden(&root, false, golden_threads(quick)),
             "floors --check" => floors(&root, true, false),
@@ -1271,6 +1344,8 @@ const GOLDEN_TESTS: &[&str] = &[
 
 /// The `cargo test` arguments of the `test` gate: the whole workspace with the gated features but
 /// the golden tests, which the `golden` gate of the same run runs with 1 and with 8 threads.
+/// `--no-fail-fast` runs every test binary even when one fails, so that one run reports every
+/// failing binary (a platform's CI otherwise shows only the first).
 fn full_test_args() -> Vec<String> {
     let mut args: Vec<String> = [
         "test",
@@ -1278,6 +1353,7 @@ fn full_test_args() -> Vec<String> {
         "--locked",
         "--features",
         GATED_FEATURES,
+        "--no-fail-fast",
         "--",
     ]
     .iter()
@@ -1385,7 +1461,6 @@ struct CorpusRun {
     expect: Value,
     result: Value,
     exit_ok: bool,
-    runtime_ms: f64,
 }
 
 impl CorpusRun {
@@ -1476,7 +1551,7 @@ fn machines_on(root: &Path, dialect: &str) -> Result<PathBuf, String> {
     if !corpus::is_dialect_id(dialect) {
         return Err(format!("`{dialect}` is not a dialect id"));
     }
-    let arc = pathcraft_post::dialects::by_id(dialect).and_then(|d| d.arc_segments);
+    let arc = pathcraft_post::dialects::default_arc_tolerance_mm(dialect);
     let src = root.join("machines");
     let dir = root
         .join("target")
@@ -1500,14 +1575,12 @@ fn machines_on(root: &Path, dialect: &str) -> Result<PathBuf, String> {
             .ok_or_else(|| format!("{}: no `controller` object", path.display()))?;
         controller.insert("dialect".to_owned(), Value::String(dialect.to_owned()));
         // As the engine's corpus tests do (`ctx_on`): a controller that cuts arcs within a
-        // configured tolerance has it stated (D94), its default where the machine states none.
+        // configured tolerance has it stated (D94, D112), its default where the machine states
+        // none.
         if let Some(a) = arc
             && !controller.contains_key("arc_tolerance_mm")
         {
-            controller.insert(
-                "arc_tolerance_mm".to_owned(),
-                serde_json::json!(a.default_mm),
-            );
+            controller.insert("arc_tolerance_mm".to_owned(), serde_json::json!(a));
         }
         let text = serde_json::to_string_pretty(&m).map_err(|e| e.to_string())?;
         let out = dir.join(path.file_name().unwrap_or_default());
@@ -1519,6 +1592,55 @@ fn machines_on(root: &Path, dialect: &str) -> Result<PathBuf, String> {
 /// How many corpus runs go at once: each run's strategies already use every core, so two keep
 /// the cores busy through the single-threaded post and oracle stages without crowding them.
 const CORPUS_WORKERS: usize = 2;
+
+/// A corpus part on one dialect it applies to: its machine's own (`dialect` `None`) or another
+/// one its `expect.json` gives floors for.
+struct Target {
+    name: String,
+    dialect: Option<String>,
+    expect_path: PathBuf,
+    expect: Value,
+    /// The job, relative to the root.
+    job: String,
+}
+
+/// Every corpus part on every dialect it applies to, in part, then dialect order, and the
+/// dialects it is skipped on (`expect.json` `dialects`).
+fn corpus_targets(root: &Path) -> Result<(Vec<Target>, Vec<Skipped>), String> {
+    let mut targets = Vec::new();
+    let mut skipped = Vec::new();
+    for name in corpus_dirs(root)? {
+        let expect_path = root.join("corpus").join(&name).join("expect.json");
+        let expect = read_json(&expect_path)?;
+        let job = expect["job"]
+            .as_str()
+            .ok_or_else(|| format!("corpus/{name}/expect.json: no `job`"))?;
+        let job = format!("corpus/{name}/{job}");
+        let others =
+            corpus::dialects(&expect).map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
+        let mut dialects = vec![None];
+        for (d, on) in others {
+            match on {
+                corpus::OnDialect::Floors(_) => dialects.push(Some(d)),
+                corpus::OnDialect::Skip(reason) => skipped.push(Skipped {
+                    name: name.clone(),
+                    dialect: d,
+                    reason,
+                }),
+            }
+        }
+        for dialect in dialects {
+            targets.push(Target {
+                name: name.clone(),
+                dialect,
+                expect_path: expect_path.clone(),
+                expect: expect.clone(),
+                job: job.clone(),
+            });
+        }
+    }
+    Ok((targets, skipped))
+}
 
 /// Builds the CLI and runs `pathcraft-cli run` on every corpus job, on its machine's own dialect
 /// and on every other dialect its `expect.json` gives floors for (nothing is written but the
@@ -1537,56 +1659,34 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
     // The font engraved text names in the corpus: generated, written under target/ and named
     // to the CLI by PATHCRAFT_FONTS_DIR, as the engine's corpus tests do.
     test_font::write_corpus_font(root).map_err(|e| format!("cannot write the corpus font: {e}"))?;
+    let (targets, skipped) = corpus_targets(root)?;
     let mut planned = Vec::new();
-    let mut skipped = Vec::new();
     let mut libraries: BTreeMap<String, PathBuf> = BTreeMap::new();
-    for name in corpus_dirs(root)? {
-        let expect_path = root.join("corpus").join(&name).join("expect.json");
-        let expect = read_json(&expect_path)?;
-        let job = expect["job"]
-            .as_str()
-            .ok_or_else(|| format!("corpus/{name}/expect.json: no `job`"))?;
-        let job = format!("corpus/{name}/{job}");
-        let others =
-            corpus::dialects(&expect).map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
-        let mut targets = vec![(None, root.join("machines"))];
-        for (d, on) in others {
-            match on {
-                corpus::OnDialect::Floors(_) => {
-                    let lib = match libraries.get(&d) {
-                        Some(lib) => lib.clone(),
-                        None => {
-                            let lib = machines_on(root, &d)?;
-                            libraries.insert(d.clone(), lib.clone());
-                            lib
-                        }
-                    };
-                    targets.push((Some(d), lib));
+    for t in targets {
+        let machines = match &t.dialect {
+            None => root.join("machines"),
+            Some(d) => match libraries.get(d) {
+                Some(lib) => lib.clone(),
+                None => {
+                    let lib = machines_on(root, d)?;
+                    libraries.insert(d.clone(), lib.clone());
+                    lib
                 }
-                corpus::OnDialect::Skip(reason) => skipped.push(Skipped {
-                    name: name.clone(),
-                    dialect: d,
-                    reason,
-                }),
-            }
-        }
-        for (dialect, machines) in targets {
-            planned.push(Planned {
-                name: name.clone(),
-                dialect,
-                expect_path: expect_path.clone(),
-                expect: expect.clone(),
-                job: job.clone(),
-                machines,
-            });
-        }
+            },
+        };
+        let job = t.job.clone();
+        planned.push(Planned {
+            name: t.name,
+            dialect: t.dialect,
+            expect_path: t.expect_path,
+            expect: t.expect,
+            job,
+            machines,
+        });
     }
-    /// A run's result JSON, whether the CLI exited with success, and its wall time in ms.
-    type Ran = (Value, bool, f64);
+    /// A run's result JSON and whether the CLI exited with success.
+    type Ran = (Value, bool);
     let run_one = |p: &Planned| -> Result<Ran, String> {
-        // Dev tool, not an output path: the runtime goes into target/corpus/report.json only.
-        #[allow(clippy::disallowed_methods)]
-        let t0 = std::time::Instant::now();
         let out = Command::new(&bin)
             .env("PATHCRAFT_FONTS_DIR", test_font::CORPUS_FONTS_DIR)
             .arg("--machines")
@@ -1595,7 +1695,6 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
             .current_dir(root)
             .output()
             .map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
-        let runtime_ms = t0.elapsed().as_secs_f64() * 1000.0;
         let result: Value = serde_json::from_slice(&out.stdout).map_err(|e| {
             format!(
                 "{}{}: the CLI printed no JSON ({e}): {}",
@@ -1606,7 +1705,7 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
                 String::from_utf8_lossy(&out.stderr)
             )
         })?;
-        Ok((result, out.status.success(), runtime_ms))
+        Ok((result, out.status.success()))
     };
     // Workers take the next run by index; each result goes to its run's slot, so the order
     // does not depend on which worker finished first.
@@ -1638,7 +1737,7 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
     })?;
     let mut runs = Vec::new();
     for (p, slot) in planned.into_iter().zip(slots) {
-        let (result, exit_ok, runtime_ms) = slot.ok_or_else(|| format!("{}: not run", p.job))??;
+        let (result, exit_ok) = slot.ok_or_else(|| format!("{}: not run", p.job))??;
         runs.push(CorpusRun {
             name: p.name,
             dialect: p.dialect,
@@ -1646,7 +1745,6 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
             expect: p.expect,
             result,
             exit_ok,
-            runtime_ms,
         });
     }
     Ok((runs, skipped))
@@ -1687,68 +1785,147 @@ fn check_floors_not_lowered(root: &Path) -> Result<Vec<String>, String> {
     Ok(errs)
 }
 
+/// The committed verify report of a corpus part on a dialect: `tests/golden/<part>/` on its
+/// machine's own dialect, `tests/golden/<part>/<dialect>/` on another one (as the engine's
+/// `corpus_tests::goldens_match` writes and checks them).
+fn golden_report_path(root: &Path, name: &str, dialect: Option<&str>) -> PathBuf {
+    let mut dir = root.join("tests").join("golden").join(name);
+    if let Some(d) = dialect {
+        dir = dir.join(d);
+    }
+    dir.join("expected.verify.json")
+}
+
+/// The dialect of the machine a corpus job names in the library (`machines/*.json`), for the
+/// logs and the report; `None` when the job's machine is not a library reference that resolves.
+fn own_dialect(root: &Path, job: &str) -> Option<String> {
+    let job = read_json(&root.join(job)).ok()?;
+    let id = job["machine"]["ref"]["id"].as_str()?;
+    let entries = std::fs::read_dir(root.join("machines")).ok()?;
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|e| read_json(&e.path()).ok())
+        .find(|m| m["id"].as_str() == Some(id))
+        .and_then(|m| m["controller"]["dialect"].as_str().map(str::to_owned))
+}
+
+/// What is wrong with a committed verify report against its floors (oracle.md §5, D115): a
+/// report that does not pass (any `block` finding), a metric it lacks, a floor that is missing
+/// or a metric worse than its floor; and the measured metrics. The report holds no engine
+/// diagnostics: that none is an error is asserted by `goldens_match` on the run that the
+/// report equals.
+fn report_problems(
+    report: &Value,
+    floors: &BTreeMap<String, f64>,
+) -> (corpus::Measured, Vec<String>) {
+    let mut errs = Vec::new();
+    if report["pass"] != Value::Bool(true) {
+        errs.push("the committed oracle report does not pass".to_owned());
+    }
+    let blocks = report["findings"]
+        .as_array()
+        .map_or(0, |f| f.iter().filter(|f| f["severity"] == "block").count());
+    if blocks > 0 && report["pass"] == Value::Bool(true) {
+        errs.push(format!(
+            "the committed oracle report passes with {blocks} block finding(s)"
+        ));
+    }
+    let measured = match corpus::measure(&serde_json::json!({ "value": { "report": report } })) {
+        Ok(m) => m,
+        Err(e) => {
+            errs.push(e);
+            corpus::Measured::new()
+        }
+    };
+    let missing = corpus::missing_metrics(floors, &measured);
+    if !missing.is_empty() {
+        errs.push(format!(
+            "no floor for {}; `cargo xtask floors --raise` sets it to the measured value",
+            missing.join(", ")
+        ));
+    }
+    errs.extend(corpus::check_metrics(floors, &measured));
+    (measured, errs)
+}
+
+/// `cargo xtask verify-corpus` (oracle.md §5, D115): every corpus part's metrics, on every
+/// dialect it applies to, from its committed verify report (`tests/golden/<part>/[<dialect>/]
+/// expected.verify.json`), checked against its floors; and no floor weaker than on `main` or
+/// `HEAD`. It runs no job: the `golden` gate's `goldens_match` has run each one and proved the
+/// committed report equal to that run, and the merge queue and the full `ci` always select the
+/// two together (`affected::jobs`). Writes `target/corpus/report.json`.
 fn verify_corpus(root: &Path) -> Result<(), String> {
     let mut errs = check_floors_not_lowered(root)?;
-    #[allow(clippy::disallowed_methods)]
-    let t0 = std::time::Instant::now();
-    let (runs, skipped) = run_corpus(root)?;
-    let wall_s = t0.elapsed().as_secs_f64();
+    let (targets, skipped) = corpus_targets(root)?;
     let mut parts = serde_json::Map::new();
-    for r in &runs {
-        let mut part_errs = Vec::new();
-        let report = &r.result["value"]["report"];
-        if !r.exit_ok || r.result["ok"] != Value::Bool(true) {
-            part_errs.push(format!(
-                "the run failed: {}",
-                r.result["error"]["message"]
-                    .as_str()
-                    .unwrap_or("(no message)")
-            ));
-        } else if report["pass"] != Value::Bool(true) {
-            part_errs.push("the oracle report does not pass".to_owned());
-        }
-        let errors = r.result["diagnostics"]
-            .as_array()
-            .map_or(0, |d| d.iter().filter(|d| d["severity"] == "error").count());
-        if errors > 0 {
-            part_errs.push(format!("{errors} error diagnostic(s)"));
-        }
-        let floors = r.floors()?;
-        let measured = corpus::measure(&r.result).unwrap_or_default();
-        let missing = corpus::missing_metrics(&floors, &measured);
-        if !missing.is_empty() {
-            part_errs.push(format!(
-                "no floor for {}; `cargo xtask floors --raise` sets it to the measured value",
-                missing.join(", ")
-            ));
-        }
-        part_errs.extend(corpus::check_metrics(&floors, &measured));
+    let mut own_dialects: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for t in &targets {
+        let label = match &t.dialect {
+            None => format!("corpus/{}", t.name),
+            Some(d) => format!("corpus/{} on {d}", t.name),
+        };
+        let at = |e: String| format!("{}: {e}", t.expect_path.display());
+        let floors = match &t.dialect {
+            None => corpus::floors(&t.expect).map_err(at)?,
+            Some(d) => match corpus::dialects(&t.expect).map_err(at)?.remove(d) {
+                Some(corpus::OnDialect::Floors(f)) => f,
+                _ => return Err(at(format!("`dialects.{d}` holds no floors"))),
+            },
+        };
+        let dialect = match &t.dialect {
+            Some(d) => Some(d.clone()),
+            None => own_dialects
+                .entry(t.name.clone())
+                .or_insert_with(|| own_dialect(root, &t.job))
+                .clone(),
+        };
+        let path = golden_report_path(root, &t.name, t.dialect.as_deref());
+        let shown = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let (measured, part_errs) = match std::fs::read_to_string(&path) {
+            Err(e) => (
+                corpus::Measured::new(),
+                vec![format!(
+                    "no committed report {shown} ({e}); `cargo xtask golden --bless` writes it"
+                )],
+            ),
+            Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Err(e) => (corpus::Measured::new(), vec![format!("{shown}: {e}")]),
+                Ok(report) => report_problems(&report, &floors),
+            },
+        };
+        let on = match &t.dialect {
+            Some(d) => d.clone(),
+            None => format!("{} (own)", dialect.as_deref().unwrap_or("?")),
+        };
         println!(
-            "verify-corpus: {:<18} {:<16} {:>8.0} ms  {}",
-            r.name,
-            r.on(),
-            r.runtime_ms,
+            "verify-corpus: {:<18} {:<16} {}",
+            t.name,
+            on,
             measured
                 .iter()
                 .map(|(k, v)| format!("{k} {v}"))
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        errs.extend(part_errs.iter().map(|e| format!("{}: {e}", r.label())));
+        errs.extend(part_errs.iter().map(|e| format!("{label}: {e}")));
         let entry = serde_json::json!({
             "pass": part_errs.is_empty(),
-            "dialect": r.result["value"]["dialect"],
+            "dialect": dialect,
+            "report": shown,
             "measured": measured,
             "floors": floors,
-            "runtime_ms": r.runtime_ms,
             "errors": part_errs,
         });
-        match &r.dialect {
+        match &t.dialect {
             None => {
-                parts.insert(r.name.clone(), entry);
+                parts.insert(t.name.clone(), entry);
             }
             Some(d) => {
-                if let Some(part) = parts.get_mut(&r.name).and_then(Value::as_object_mut) {
+                if let Some(part) = parts.get_mut(&t.name).and_then(Value::as_object_mut) {
                     let dialects = part
                         .entry("dialects")
                         .or_insert_with(|| Value::Object(serde_json::Map::new()));
@@ -1779,12 +1956,13 @@ fn verify_corpus(root: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     std::fs::write(dir.join("report.json"), report)
         .map_err(|e| format!("{}: {e}", dir.display()))?;
-    let dialect_runs = runs.iter().filter(|r| r.dialect.is_some()).count();
+    let dialect_runs = targets.iter().filter(|t| t.dialect.is_some()).count();
     if errs.is_empty() {
         println!(
-            "verify-corpus: {} parts pass on their machine's dialect, {} runs on other dialects \
-             pass, {} skipped; every floor met in {wall_s:.1} s (target/corpus/report.json)",
-            runs.len().saturating_sub(dialect_runs),
+            "verify-corpus: {} parts pass on their machine's dialect, {} reports on other \
+             dialects pass, {} skipped; every floor met by the committed reports \
+             (target/corpus/report.json)",
+            targets.len().saturating_sub(dialect_runs),
             dialect_runs,
             skipped.len(),
         );
@@ -1816,6 +1994,15 @@ fn floors(root: &Path, check_only: bool, raise: bool) -> Result<(), String> {
     // written once after its last run.
     let mut raised: BTreeMap<String, (PathBuf, Value, Vec<String>)> = BTreeMap::new();
     for r in &runs {
+        if !r.exit_ok || r.result["ok"] != Value::Bool(true) {
+            return Err(format!(
+                "floors: {}: the run failed: {}",
+                r.label(),
+                r.result["error"]["message"]
+                    .as_str()
+                    .unwrap_or("(no message)")
+            ));
+        }
         let measured = corpus::measure(&r.result).map_err(|e| format!("{}: {e}", r.label()))?;
         let floors = r.floors()?;
         let on = r.on();
@@ -1873,23 +2060,80 @@ fn floors(root: &Path, check_only: bool, raise: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    /// The docs gate reads the pull request's package from its `pull_request` event.
+    #[test]
+    fn a_pull_request_event_names_its_package() {
+        let event = |title: &str| {
+            serde_json::json!({"action": "synchronize", "pull_request": {"number": 7, "title": title}})
+                .to_string()
+        };
+        assert_eq!(
+            event_package(&event("M2h.11: mesh faces by seed triangle")).as_deref(),
+            Some("M2h.11")
+        );
+        assert_eq!(event_package(&event("M6.4: ik")).as_deref(), Some("M6.4"));
+        // A shared change may be its milestone's first pull request.
+        assert_eq!(
+            event_package(&event(
+                "M2h.14: the waterline's order field (shared change)"
+            ))
+            .as_deref(),
+            Some("M2h.14")
+        );
+        for title in [
+            "chore: roadmap",
+            "D117: round bar",
+            "M2h.14 without a colon",
+            "M2h.14x: not an ID",
+            " M2h.14: leading space",
+            "m2h.14: lower case",
+            "M2H.14: capital letter",
+            "M2hh.14: two letters",
+            "M2h.: no number",
+            "[M2h.14]: brackets",
+        ] {
+            assert_eq!(event_package(&event(title)), None, "{title}");
+        }
+        assert_eq!(event_package("{}"), None);
+        assert_eq!(event_package("not json"), None);
+        assert_eq!(event_package(r#"{"pull_request": {"title": 3}}"#), None);
+    }
+
+    #[test]
+    fn as_merged_takes_a_package_id_only() {
+        let args = |v: &[&str]| -> Vec<String> { v.iter().map(|s| (*s).to_owned()).collect() };
+        assert_eq!(
+            own_package(&args(&["docs", "--as-merged", "M2h.11"])),
+            Ok(Some("M2h.11".to_owned()))
+        );
+        for bad in ["M2h", "M2h.11:", "x", "M2h.11a"] {
+            assert!(
+                own_package(&args(&["docs", "--as-merged", bad])).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(own_package(&args(&["docs", "--as-merged"])).is_err());
+    }
 
     /// The `test` gate leaves out exactly the golden tests, which the `golden` gate runs.
     #[test]
     fn the_full_test_skips_exactly_the_golden_tests() {
         let args = full_test_args();
         assert_eq!(
-            args[..6],
+            args[..7],
             [
                 "test",
                 "--workspace",
                 "--locked",
                 "--features",
                 GATED_FEATURES,
+                "--no-fail-fast",
                 "--"
             ]
         );
-        let skipped: Vec<&str> = args[6..]
+        let skipped: Vec<&str> = args[7..]
             .chunks(2)
             .map(|c| {
                 assert_eq!(c[0], "--skip");
@@ -1929,6 +2173,125 @@ mod tests {
                     .contains(&"deny")
             );
         }
+    }
+
+    /// D115: the full `ci` runs `golden` before `verify-corpus`, which reads the reports that
+    /// `golden` proves current; every selection of the full gate that runs one runs the other.
+    #[test]
+    fn the_full_ci_runs_golden_before_verify_corpus() {
+        let at = |g: &str| CI_GATES.iter().position(|x| *x == g).unwrap();
+        assert!(at("golden") < at("verify-corpus"));
+        for no_deny in [false, true] {
+            let (gates, _) = ci_gates(no_deny, false, None).unwrap();
+            assert!(gates.contains(&"golden") && gates.contains(&"verify-corpus"));
+        }
+    }
+
+    fn report(pass: bool, coverage: f64, findings: Value, counts: Value) -> Value {
+        serde_json::json!({
+            "pass": pass,
+            "counts": counts,
+            "findings": findings,
+            "metrics": { "coverage_pct": coverage, "max_gouge_mm": 0.0, "max_leftover_mm": 0.0 },
+        })
+    }
+
+    fn floors_of(v: Value) -> BTreeMap<String, f64> {
+        corpus::floors(&serde_json::json!({ "floors": v })).unwrap()
+    }
+
+    #[test]
+    fn a_committed_report_is_checked_against_its_floors() {
+        let floors = floors_of(serde_json::json!({
+            "min_coverage_pct": 99.0, "max_gouge_mm": 0.0, "max_leftover_mm": 0.0,
+            "max_warnings": 0,
+        }));
+        let none = serde_json::json!([]);
+        let (m, errs) = report_problems(&report(true, 100.0, none.clone(), json!({})), &floors);
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(m["coverage_pct"], 100.0);
+        // Worse than its floor.
+        let (_, errs) = report_problems(&report(true, 98.0, none.clone(), json!({})), &floors);
+        assert!(errs.iter().any(|e| e.contains("coverage_pct")), "{errs:?}");
+        // A report that does not pass.
+        let block = json!([{ "code": "gouge", "severity": "block" }]);
+        let (_, errs) = report_problems(
+            &report(false, 100.0, block.clone(), json!({"gouge": 1})),
+            &floors,
+        );
+        assert!(errs.iter().any(|e| e.contains("does not pass")), "{errs:?}");
+        // A block finding in a report that claims to pass.
+        let (_, errs) = report_problems(&report(true, 100.0, block, json!({"gouge": 1})), &floors);
+        assert!(errs.iter().any(|e| e.contains("block finding")), "{errs:?}");
+        // A warning over `max_warnings`.
+        let warn = json!([{ "code": "slow", "severity": "warn" }]);
+        let (_, errs) = report_problems(&report(true, 100.0, warn, json!({"slow": 2})), &floors);
+        assert!(errs.iter().any(|e| e.contains("warnings")), "{errs:?}");
+        // A metric with no floor.
+        let partial = floors_of(serde_json::json!({ "min_coverage_pct": 99.0 }));
+        let (_, errs) = report_problems(&report(true, 100.0, none, json!({})), &partial);
+        assert!(errs.iter().any(|e| e.contains("no floor for")), "{errs:?}");
+        // Not a report.
+        let (_, errs) = report_problems(&json!({ "pass": true }), &floors);
+        assert!(!errs.is_empty());
+    }
+
+    /// verify-corpus on a small tree: a part on its own dialect and on another one passes from
+    /// its committed reports alone (no CLI, no job), and fails once a report is missing.
+    #[test]
+    fn verify_corpus_reads_the_committed_reports() {
+        let root =
+            std::env::temp_dir().join(format!("pathcraft-verify-corpus-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let floors = json!({
+            "min_coverage_pct": 100.0, "max_gouge_mm": 0.0, "max_leftover_mm": 0.0,
+            "max_warnings": 0,
+        });
+        let part = root.join("corpus/01-a");
+        std::fs::create_dir_all(&part).unwrap();
+        // The job is never read for a run: verify-corpus runs none.
+        std::fs::write(
+            part.join("expect.json"),
+            json!({
+                "job": "job.json",
+                "floors": floors,
+                "dialects": {
+                    "fluidnc": { "floors": floors },
+                    "linuxcnc": { "skip": "not this one" },
+                },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let golden = root.join("tests/golden/01-a");
+        std::fs::create_dir_all(golden.join("fluidnc")).unwrap();
+        let good = report(true, 100.0, json!([]), json!({})).to_string();
+        std::fs::write(golden.join("expected.verify.json"), &good).unwrap();
+        std::fs::write(golden.join("fluidnc/expected.verify.json"), &good).unwrap();
+        verify_corpus(&root).unwrap();
+        let written = read_json(&root.join("target/corpus/report.json")).unwrap();
+        assert_eq!(written["parts"]["01-a"]["pass"], json!(true));
+        assert_eq!(
+            written["parts"]["01-a"]["dialects"]["fluidnc"]["pass"],
+            json!(true)
+        );
+        assert_eq!(
+            written["parts"]["01-a"]["dialects"]["linuxcnc"]["skip"],
+            json!("not this one")
+        );
+        // A worse metric on the other dialect.
+        std::fs::write(
+            golden.join("fluidnc/expected.verify.json"),
+            report(true, 99.5, json!([]), json!({})).to_string(),
+        )
+        .unwrap();
+        let err = verify_corpus(&root).unwrap_err();
+        assert!(err.contains("corpus/01-a on fluidnc"), "{err}");
+        // A missing report.
+        std::fs::remove_file(golden.join("fluidnc/expected.verify.json")).unwrap();
+        let err = verify_corpus(&root).unwrap_err();
+        assert!(err.contains("no committed report"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// D111: the quick check compares the goldens with 8 threads only and leaves out
@@ -2048,7 +2411,7 @@ mod tests {
         let own = args.iter().position(|a| a == "--").unwrap();
         let mut tests = Vec::new();
         let mut flags = Vec::new();
-        let mut it = args[5..own].iter();
+        let mut it = args[6..own].iter();
         while let Some(a) = it.next() {
             if a == "--test" {
                 tests.push(it.next().unwrap().as_str());
@@ -2107,8 +2470,8 @@ mod tests {
             for c in cmds.iter().filter(|c| c[0] == "test") {
                 // The same run as the whole gate, but for the targets.
                 let own = c.iter().position(|a| a == "--").unwrap();
-                assert_eq!(c[..5], full[..5], "{part}");
-                assert_eq!(c[own..], full[5..], "{part}");
+                assert_eq!(c[..6], full[..6], "{part}");
+                assert_eq!(c[own..], full[6..], "{part}");
                 let (t, f) = targets(c);
                 seen.extend(t);
                 if *part == TEST_REST {
@@ -2193,7 +2556,7 @@ mod tests {
             let c = &cmds[0];
             assert_eq!(c[..4], ["test", "--locked", "-p", "oracle"], "{part}");
             assert!(!c.contains(&"--workspace".to_owned()));
-            assert_eq!(own(c), full[5..], "{part}");
+            assert_eq!(own(c), full[6..], "{part}");
             // The oracle does not depend on the gated crate: no feature named.
             assert!(!c.contains(&GATED_FEATURES.to_owned()), "{part}");
         }
@@ -2217,7 +2580,7 @@ mod tests {
         assert!(
             joined[0].starts_with("test --locked -p cli -p ui --lib --bins --test user_guide --")
         );
-        assert_eq!(own(&cmds[0]), full[5..]);
+        assert_eq!(own(&cmds[0]), full[6..]);
         assert!(joined[1].starts_with("test --locked -p ui --doc --"));
         assert_eq!(joined[2], "build --locked -p ui --examples");
         // With the engine, which depends on the gated crate, the commands that name the engine
@@ -2246,7 +2609,7 @@ mod tests {
             cmds[0].join(" "),
             format!(
                 "test --locked -p geom --lib --test geom_props -- {}",
-                full[6..].join(" ")
+                full[7..].join(" ")
             )
         );
         // Unknown names and parts are errors.
@@ -2465,5 +2828,69 @@ mod tests {
         assert!(job("corpus").contains("--part corpus"));
         assert!(job("golden").contains("--part golden"));
         assert!(!job("golden").contains("CORPUS_DEPLOY_KEY"));
+    }
+
+    /// GitHub's merge queue (D129): ci.yml's `merge_group` run runs the same parts as the label
+    /// queue, each once, selects every part but `checks` by name, gives the corpus deploy key
+    /// only to the corpus part's steps, and its check `gate` waits for every job it judges.
+    #[test]
+    fn the_merge_group_runs_every_part_and_gate_needs_them_all() {
+        let root = workspace_root().unwrap();
+        let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
+        assert!(ci.contains("\n  merge_group:\n    types: [checks_requested]\n"));
+        let job = |name: &str| -> String {
+            ci.lines()
+                .skip_while(|l| *l != format!("  {name}:"))
+                .enumerate()
+                .take_while(|(i, l)| {
+                    *i == 0 || !l.starts_with("  ") || l.starts_with("   ") || l.starts_with("  #")
+                })
+                .map(|(_, l)| l)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let group = job("group");
+        let select = job("group-select");
+        let parts: Vec<&str> = CI_PARTS
+            .iter()
+            .map(|(p, _)| *p)
+            .filter(|p| *p != "test")
+            .chain(TEST_PARTS.iter().map(|(p, _)| *p))
+            .collect();
+        for part in &parts {
+            assert!(
+                group.contains(&format!("cargo xtask ci --no-deny --part {part}\n"))
+                    || group.contains(&format!("cargo xtask ci --no-deny --part {part} ")),
+                "the merge group runs no --part {part}"
+            );
+            if *part != "checks" {
+                assert!(
+                    select.contains(&format!("\"{part}\"")),
+                    "{part} is never selected"
+                );
+            }
+        }
+        assert_eq!(
+            group.matches("cargo xtask ci --no-deny --part ").count(),
+            parts.len()
+        );
+        // A step of `group`: from its `      - ` line to the next one.
+        let steps: Vec<&str> = group.split("\n      - ").skip(1).collect();
+        assert!(steps.iter().any(|s| s.contains("CORPUS_DEPLOY_KEY")));
+        for step in steps.iter().filter(|s| s.contains("CORPUS_DEPLOY_KEY")) {
+            assert!(step.contains("if: matrix.part == 'corpus'"), "{step}");
+        }
+        assert!(group.contains("fail-fast: true"));
+        assert!(job("group-deny").contains("cargo-deny-action"));
+        let gate = job("gate");
+        assert!(gate.contains("    needs: [gates, group-select, group, group-deny]\n"));
+        assert!(gate.contains("always()"));
+        // No other job of ci.yml runs on a merge group.
+        for name in ["gates", "tier2", "wasm", "golden-wasip1", "deny"] {
+            assert!(
+                job(name).contains("github.event_name != 'merge_group'"),
+                "{name} runs on a merge group"
+            );
+        }
     }
 }

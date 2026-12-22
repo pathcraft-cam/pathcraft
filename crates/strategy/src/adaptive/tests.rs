@@ -69,6 +69,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         cancel: Default::default(),
         fixtures: Vec::new(),
         feed_cap: None,
+        faces: None,
     }
 }
 
@@ -165,6 +166,7 @@ fn length_time(plan: &Plan) -> (f64, f64) {
 fn offset_pocket(c: &Context, stepover: f64) -> Result<Plan, StrategyError> {
     crate::plan(
         &pathcraft_job::OpKind::Pocket(pathcraft_job::Pocket {
+            clears: None,
             stepover,
             pattern: pathcraft_job::PocketPattern::Offset,
             angle: 0.0,

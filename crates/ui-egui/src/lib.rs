@@ -24,8 +24,10 @@
 #![allow(clippy::result_large_err)]
 
 pub mod actions;
+pub mod align;
 pub mod anchor;
 pub mod arrange;
+pub mod autosave;
 pub mod basics;
 mod bottom_panel;
 pub mod busy;
@@ -48,6 +50,8 @@ pub mod icons;
 pub mod job_tree;
 mod labels;
 pub mod lay_flat;
+pub mod libraries;
+mod library_link;
 pub mod messages;
 pub mod move_turn;
 pub mod nest;
@@ -63,6 +67,7 @@ mod simulation;
 pub mod status_bar;
 mod stock_size;
 pub mod theme;
+pub mod tool_drawing;
 pub mod tool_library;
 pub mod units;
 pub mod view3d;
@@ -257,6 +262,17 @@ pub struct Shell {
     msgs: messages::Messages,
     /// The user's tool library (M2b.25).
     library: tool_library::ToolLibrary,
+    /// The user's tool libraries (M2i.6, `libraries.rs`); `library` shows the first.
+    libraries: Vec<libraries::LibraryView>,
+    /// The tools an operation's Tool choice offers (`library_link.rs`), worked out when the
+    /// libraries or the job change, not every frame.
+    offered: std::sync::Arc<Vec<serde_json::Value>>,
+    /// A library store under way whose values the action itself puts into the job
+    /// (`library_link.rs`): the refresh that follows a library's change is left out.
+    linking: bool,
+    /// The name of the library `library` shows: it stays the same one while it is there,
+    /// whatever libraries are added beside it.
+    library_shown: Option<String>,
     /// Where the 3D view was drawn last frame, for the toast over it.
     central: egui::Rect,
     /// Where each region of the layout was drawn last frame (the layout guard rails, M2b.8).
@@ -271,6 +287,7 @@ pub struct Shell {
     crossings: crossings::Crossings,
     /// The preferences and their dialog (M2c.4).
     prefs: prefs::PrefsState,
+    autosave: autosave::Autosave,
     /// An operation's contours being chosen in the 3D view (M2d.1).
     geometry_mode: Option<geometry_mode::GeometryMode>,
     /// A part being laid flat by a click on one of its faces (M2e.6).
@@ -346,6 +363,10 @@ impl Shell {
             files: files::Files::default(),
             msgs: messages::Messages::default(),
             library: tool_library::ToolLibrary::default(),
+            libraries: Vec::new(),
+            linking: false,
+            offered: std::sync::Arc::default(),
+            library_shown: None,
             central: egui::Rect::NOTHING,
             regions: Regions::default(),
             basics: basics::Basics::default(),
@@ -353,6 +374,7 @@ impl Shell {
             export_ui: export::ExportUi::default(),
             crossings: crossings::Crossings::default(),
             prefs: prefs::PrefsState::default(),
+            autosave: autosave::Autosave::default(),
             geometry_mode: None,
             lay_flat: None,
             anchors: anchor::Anchors::default(),
@@ -563,8 +585,15 @@ impl Shell {
         self.load_recent();
         // The panels as the user left them (M2b.9).
         self.load_layout();
-        // The user's tool library (M2b.25), or the demo tools of a fresh installation.
-        self.load_tool_library();
+        // The user's tool libraries (M2i.6), or the demo tools of a fresh installation.
+        self.reload_libraries();
+        // A default tool library of a new job that is not one here (M2i.9).
+        self.check_default_libraries();
+        // The jobs a PathCraft that did not close left written aside (M2i.10).
+        self.load_autosave();
+        // The last job, when the preferences ask for it (M2i.12), once the recovery offers
+        // are answered ([`Shell::open_last_job`]).
+        self.prefs.open_last_pending = self.prefs().open_last;
     }
 
     /// Draws the whole window into `ui` (the root `Ui` of the frame).
@@ -578,11 +607,16 @@ impl Shell {
         self.publish_busy(ui.ctx());
         // The tooltip delay and the hints the preferences ask for (M2c.4).
         self.apply_prefs(ui.ctx());
+        // The last job at start (M2i.12), after any recovery offer and before the files named
+        // on the command line, which go first.
+        self.open_last_job();
         // Files dropped onto the window (M2b.5), before anything shows the job.
         self.drop_files(ui.ctx());
         // The window's close button and the keyboard (M2b.14), before anything is drawn.
         self.close_request(ui.ctx());
         self.shortcuts(ui.ctx());
+        // The open job written aside while it has unsaved edits (M2i.10).
+        self.autosave_frame(ui.ctx());
         // Playback's clock and the stock at its step, before anything shows the step (M2e.2).
         // While a long command runs the clock waits: the stock could not follow it.
         if !self.busy() {
@@ -730,6 +764,10 @@ impl Shell {
                 // The selected part's anchor (D87, M2g.15): the view marks it.
                 self.sync_anchor_mark();
                 self.view.ui(ui);
+                // The colour key is the switch of the move classes drawn (M2i.2).
+                if let Some(c) = self.view.take_key_click() {
+                    self.toggle_class(c);
+                }
                 // The selected node's menu on a right click in the view (M2f.5), which first
                 // selected what it was on; none while an operation's contours are chosen.
                 if self.geometry_mode.is_none()
@@ -796,10 +834,12 @@ impl Shell {
         self.reselect_prompt_ui(ui.ctx());
         // The tool library window (M2d.8), then the prompts that open over it.
         self.library_window_ui(ui.ctx());
+        self.delete_prompt_ui(ui.ctx());
+        self.library_leave_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());
-        self.update_prompt_ui(ui.ctx());
         self.feeds_prompt_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
+        self.recovery_ui(ui.ctx());
         self.title_ui(ui.ctx());
         // The keyboard focus, visible on whatever widget has it (M2b.24).
         theme::focus_ring(ui.ctx());
@@ -860,6 +900,8 @@ mod a11y_tests;
 #[cfg(test)]
 mod action_tests;
 #[cfg(test)]
+mod align_tests;
+#[cfg(test)]
 mod anchor_tests;
 #[cfg(test)]
 mod area_tests;
@@ -884,6 +926,8 @@ mod empty_state_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]
+mod face_selection_tests;
+#[cfg(test)]
 mod failed_view_tests;
 #[cfg(test)]
 mod file_tests;
@@ -893,6 +937,8 @@ mod geometry_mode_tests;
 mod move_turn_tests;
 #[cfg(test)]
 mod pcb_tests;
+#[cfg(test)]
+mod pocket_picking_tests;
 #[cfg(test)]
 mod program_bar_tests;
 

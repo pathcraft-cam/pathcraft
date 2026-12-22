@@ -213,6 +213,8 @@ fn unknown_and_rejected_codes() {
         ("G21\nG41 D1\n", code::E_COMP),
         ("G21\nG42.1 D6\n", code::E_COMP),
         ("G21\nG43 H1\n", code::E_UNSUPPORTED),
+        ("G21\nG43.1 Z1\n", code::E_UNSUPPORTED),
+        ("G21\nG43.2 H1\n", code::E_UNSUPPORTED),
         ("G21\nG92 X0\n", code::E_UNSUPPORTED),
         ("G21\nG10 L2 P1 X0\n", code::E_UNSUPPORTED),
         ("G21\nG81 X0 Y0 Z-1 R1 F100\n", code::E_UNSUPPORTED),
@@ -350,9 +352,99 @@ fn arc_planes() {
     assert!(close(c, Vec3::ZERO));
     assert!(n.approx_eq(UnitVec3::X, 1e-12));
     assert!(!ccw);
-    // An offset normal to the plane is ignored with a warning.
-    let p = ok("G21 G17 G90 F100\nG0 X10 Y0 Z0\nG3 X0 Y10 I-10 K4\n");
+    // An offset normal to the plane is ignored with a warning where the profile allows it.
+    let p = run_with(
+        "G21 G17 G90 F100\nG0 X10 Y0 Z0\nG3 X0 Y10 I-10 K4\n",
+        &Profile::grbl_1_1(),
+        &machine(),
+    )
+    .unwrap();
     assert_eq!(warnings(&p), [code::W_ARC_OFFPLANE]);
+    assert_eq!(
+        p.warnings[0].message,
+        "K is not a centre word of G17 (its centre words are I and J); ignored"
+    );
+}
+
+fn message(text: &str, profile: &Profile) -> Diagnostic {
+    match run_with(text, profile, &machine()) {
+        Ok(p) => panic!("expected an error, got {:?}\n{text}", p.events),
+        Err(e) => e,
+    }
+}
+
+/// Issue #12, owner decision: on RS274NGC a centre word for the axis normal to the plane is an
+/// error, as LinuxCNC refuses it, and the message names the word and the plane's own words.
+#[test]
+fn offplane_centre_word_is_an_error_on_rs274ngc() {
+    let ngc = Profile::rs274ngc();
+    // The issue's reproducer: K on a G17 arc.
+    let text = "G21 G17 G90\nG0 X0 Y0 Z5\nG1 Z-1 F300\nG2 X10 Y0 I5 J0 K1 F600\nM2\n";
+    let e = message(text, &ngc);
+    assert_eq!((e.code, e.line, e.column), (code::E_ARC_OFFPLANE, 4, 17));
+    assert_eq!(
+        e.message,
+        "K is not a centre word of G17 (its centre words are I and J); rs274ngc refuses it"
+    );
+    // J on G18 and I on G19, with the R format too, and with a value of zero.
+    let e = message("G21 G18 G90 F100\nG0 X0 Z0\nG2 X10 Z0 I5 J0\n", &ngc);
+    assert_eq!((e.code, e.line), (code::E_ARC_OFFPLANE, 3));
+    assert!(
+        e.message
+            .starts_with("J is not a centre word of G18 (its centre words are I and K)")
+    );
+    let e = message("G21 G19 G90 F100\nG0 Y0 Z0\nG3 Y10 Z0 J5 I1\n", &ngc);
+    assert_eq!((e.code, e.line), (code::E_ARC_OFFPLANE, 3));
+    assert!(
+        e.message
+            .starts_with("I is not a centre word of G19 (its centre words are J and K)")
+    );
+    let e = message("G21 G17 G90 F100\nG0 X0 Y0\nG2 X10 Y0 R5 K0\n", &ngc);
+    assert_eq!(e.code, code::E_ARC_OFFPLANE);
+    // The lenient RS274NGC profile refuses it too (it is the controller's verdict).
+    assert_eq!(
+        fails_with(
+            "G21 G17 G90 F100\nG0 X10 Y0\nG3 X0 Y10 I-10 K4\n",
+            &ngc.lenient()
+        ),
+        (code::E_ARC_OFFPLANE, 3)
+    );
+    // The in-plane words of every plane stay accepted.
+    ok("G21 G17 G90 F100\nG0 X10 Y0 Z0\nG3 X0 Y10 I-10 J0\n");
+    ok("G21 G18 G90 F100\nG0 X0 Y0 Z10\nG3 X10 Z0 I0 K-10\n");
+    ok("G21 G19 G90 F100\nG0 X0 Y10 Z0\nG2 Y0 Z10 J-10 K0\n");
+}
+
+/// Issue #12: where the out-of-plane word is only a warning, an arc error it causes names it,
+/// instead of a bare "arc with zero radius".
+#[test]
+fn arc_error_after_an_ignored_offplane_word_names_it() {
+    let grbl = Profile::grbl_1_1();
+    // J is the only centre word given on G18 (I and K missing).
+    let e = message("G21 G18 G90 F100\nG0 X0 Z0\nG2 X10 Z0 J5\n", &grbl);
+    assert_eq!((e.code, e.line), (code::E_ARC_NOOFFSET, 3));
+    assert_eq!(
+        e.message,
+        "arc without in-plane centre offsets (J is not a centre word of G18 (its centre words \
+         are I and K))"
+    );
+    // The centre lands on the start point once the J word is dropped.
+    let e = message("G21 G18 G90 F100\nG0 X0 Z0\nG2 X0 Z0 I0 J5\n", &grbl);
+    assert_eq!((e.code, e.line), (code::E_ARC_RADIUS, 3));
+    assert!(
+        e.message
+            .starts_with("arc with zero radius (J is not a centre word of G18")
+    );
+    // The radii differ once the K word on G17 is dropped.
+    let e = message("G21 G17 G90 F100\nG0 X0 Y0\nG2 X10 Y0 I3 K5\n", &grbl);
+    assert_eq!(e.code, code::E_ARC_RADIUS);
+    assert!(
+        e.message
+            .ends_with("(K is not a centre word of G17 (its centre words are I and J))")
+    );
+    // Without an out-of-plane word the message is unchanged.
+    let e = message("G21 G17 G90 F100\nG0 X0 Y0\nG2 X0 Y0 I0 J0\n", &grbl);
+    assert_eq!(e.message, "arc with zero radius");
 }
 
 #[test]
@@ -676,7 +768,7 @@ fn every_warning_code() {
         [code::W_PCTCOMMENT]
     );
     assert_eq!(
-        w("G21 G90 F100\nG0 X1\nG2 X-1 I-1 K2\n", &ngc),
+        w("G21 G90 F100\nG0 X1\nG2 X-1 I-1 K2\n", &Profile::grbl_1_1()),
         [code::W_ARC_OFFPLANE]
     );
 }
@@ -1048,6 +1140,20 @@ fn axis_set_names_the_first_motion_that_sets_each_axis() {
     // An arc sets the axes of its end point.
     let p = ok("G21 G17 G90 G91.1\nG2 X2 Y0 I1 J0 F100\nM30\n");
     assert!(p.axis_set[0].is_some() && p.axis_set[1].is_some() && p.axis_set[2].is_none());
+}
+
+/// `Program::rotary_set`: the first motion that sets each rotary axis to a programmed angle
+/// (M6.6, D66); incremental words set nothing.
+#[test]
+fn rotary_set_names_the_first_motion_that_sets_each_rotary_axis() {
+    let mut m = machine();
+    m.start.a = Some(0.0);
+    let text = "G21 G17 G90\nG0 Z5\nG91\nG0 A10\nG90\nG0 X1\nG0 A0\nM30\n";
+    let p = run_with(text, &Profile::rs274ngc(), &m).unwrap();
+    let k = p.rotary_set[0].unwrap();
+    assert_eq!(p.events[k].line, 7);
+    assert_eq!((p.rotary_set[1], p.rotary_set[2]), (None, None));
+    assert_eq!(ok("G21 G17 G90\nG0 Z5\nM30\n").rotary_set, [None; 3]);
 }
 
 /// Laser mode (M5.11): S is the beam's power, M4 dynamic power, M5 off; the events stay
@@ -2002,5 +2108,118 @@ fn profiles_by_dialect_id() {
             assert_eq!((e.code, e.line), (code::E_UNSUPPORTED, 2), "{text}");
             assert!(e.message.contains(why) && e.message.contains(p.id), "{e}");
         }
+    }
+}
+
+/// Issue #12, owner decision: `G43 H<n>` is read on RS274NGC when the machine has a tool table
+/// and n is the loaded tool; every other H, and G43 without a tool table, is refused.
+#[test]
+fn g43_with_the_loaded_tool_and_a_tool_table() {
+    let tt = Profile::rs274ngc().with_tool_table(true);
+    let pre = "G21 G17 G90\nT1 M6\n";
+    let p = run_with(&format!("{pre}G43 H1\nG0 Z5\nG49\nM2\n"), &tt, &machine()).unwrap();
+    let modes: Vec<_> = p
+        .events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::Mode(m @ (Mode::ToolLengthOffset { .. } | Mode::ToolLengthOffsetOff)) => {
+                Some((*m, e.line))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        modes,
+        [
+            (Mode::ToolLengthOffset { h: 1 }, 3),
+            (Mode::ToolLengthOffsetOff, 5)
+        ]
+    );
+    assert!(p.warnings.is_empty());
+    // The same line as the tool change (M6 runs before G43), and a change of tool that states
+    // the new H or G49 on its own line.
+    run_with("G21\nT2 M6 G43 H2\nG0 Z5\n", &tt, &machine()).unwrap();
+    run_with(
+        &format!("{pre}G43 H1\nT2 M6 G43 H2\nT3 M6 G49\nG0 Z5\n"),
+        &tt,
+        &machine(),
+    )
+    .unwrap();
+    // A selected but not loaded tool is not the loaded one.
+    run_with(&format!("{pre}T2\nG43 H1\nG0 Z5\n"), &tt, &machine()).unwrap();
+}
+
+/// Every G43 the reader does not read stays refused, with a message saying why.
+#[test]
+fn g43_refusals() {
+    let tt = Profile::rs274ngc().with_tool_table(true);
+    let pre = "G21 G17 G90\nT1 M6\n";
+    let refused = |text: &str, p: &Profile| {
+        let e = match run_with(text, p, &machine()) {
+            Ok(prog) => panic!("expected an error, got {:?}\n{text}", prog.events),
+            Err(e) => e,
+        };
+        (e.code, e.line, e.message)
+    };
+    let cases: &[(&str, &str, usize, &str)] = &[
+        // Another tool's H.
+        (
+            "G43 H2\n",
+            code::E_UNSUPPORTED,
+            3,
+            "H2 is not the loaded tool (T1)",
+        ),
+        // H0: its meaning depends on the tool changer.
+        ("G43 H0\n", code::E_UNSUPPORTED, 3, "H0's meaning"),
+        // No H.
+        ("G43\n", code::E_UNSUPPORTED, 3, "without H"),
+        // H not an integer, negative.
+        ("G43 H1.5\n", code::E_VALUE, 3, "H must be"),
+        ("G43 H-1\n", code::E_VALUE, 3, "H must be"),
+        // A tool change under the offset without a new G43 or G49 on its line.
+        (
+            "G43 H1\nT2 M6\n",
+            code::E_UNSUPPORTED,
+            4,
+            "M6 loads tool 2 while G43 H1",
+        ),
+        // H without G43.
+        ("G0 X1 H1\n", code::E_WORD, 3, "H word has no effect"),
+    ];
+    for &(tail, c, line, msg) in cases {
+        let (code, l, m) = refused(&format!("{pre}{tail}"), &tt);
+        assert_eq!((code, l), (c, line), "{tail}");
+        assert!(m.contains(msg), "{tail}: {m}");
+    }
+    // Before any M6 the tool in the spindle is unknown (a T alone does not load it).
+    let (c, _, m) = refused("G21\nT1\nG43 H1\n", &tt);
+    assert_eq!(c, code::E_UNSUPPORTED);
+    assert!(m.contains("before any M6"), "{m}");
+    // Without a tool table, the loaded tool's H is refused too.
+    let (c, l, m) = refused(&format!("{pre}G43 H1\n"), &Profile::rs274ngc());
+    assert_eq!((c, l), (code::E_UNSUPPORTED, 3));
+    assert!(m.contains("no tool table"), "{m}");
+    // Other profiles refuse G43 even with a tool table (no G43 there, or not verified).
+    for p in [
+        Profile::grbl_1_1(),
+        Profile::fluidnc(),
+        Profile::smoothieware(),
+        Profile::makera(),
+    ] {
+        let p = p.with_tool_table(true);
+        assert_eq!(
+            fails_with("G21\nG43 H1\n", &p),
+            (code::E_UNSUPPORTED, 2),
+            "{}",
+            p.id
+        );
+    }
+    // G43.1 and G43.2 stay refused with a tool table.
+    for g in ["G43.1 Z1", "G43.2 H1"] {
+        assert_eq!(
+            fails_with(&format!("{pre}{g}\n"), &tt),
+            (code::E_UNSUPPORTED, 3),
+            "{g}"
+        );
     }
 }

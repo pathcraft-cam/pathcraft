@@ -62,7 +62,9 @@ commands (each is one registry command):
 A machine id is looked up in --machines <dir>, else $PATHCRAFT_MACHINES; then in machines/ of the
 configuration directory ($PATHCRAFT_CONFIG_DIR, else pathcraft under $XDG_CONFIG_HOME or
 ~/.config, ~/Library/Application Support or %APPDATA%); then in the built-in library, so the CLI
-runs from any directory. `call machine.list` names each machine's source. The built-in examples
+runs from any directory. `call machine.list` names each machine's source. The tool libraries are
+the files of tool-libraries/ in the configuration directory (`call tools.list`); `call tools.sync`
+refreshes a job's linked tools from them. The built-in examples
 are read-only jobs at builtin:examples/<name>/job.json (listed below).
 mcp reads and writes files only inside the --root directories; without one, file commands are
 refused. Engraved text reads its single-line font (<stem>.svg or <stem>.jhf) from
@@ -202,10 +204,15 @@ fn parse(
             "job.validate".to_owned(),
             json!({ "path": one("a job file")? }),
         ),
-        "import" => (
-            "part.import".to_owned(),
-            json!({ "path": one("a part file")?, "units_in_file": if inch { "inch" } else { "mm" } }),
-        ),
+        "import" => {
+            // Without `--inch` the file's own units hold: a DXF, SVG, STEP or 3MF file states
+            // them, and an STL is read as mm (`part.import`).
+            let mut p = json!({ "path": one("a part file")? });
+            if inch {
+                p["units_in_file"] = json!("inch");
+            }
+            ("part.import".to_owned(), p)
+        }
         "generate" => {
             let mut p = json!({ "path": one("a job file")? });
             if let Some(s) = setup.clone() {
@@ -362,6 +369,11 @@ fn context<H: pathcraft_engine::Host + 'static>(given: Option<String>, host: H) 
     }
     let mut ctx = Ctx::new(Box::new(WithBuiltins(host)), lib.machines);
     ctx.machine_sources = lib.sources;
+    let tools = pathcraft_mcp::library::load_tool_libraries(&pathcraft_mcp::library::process_env);
+    for n in &tools.notices {
+        eprintln!("pathcraft-cli: warning: {n}");
+    }
+    ctx.tool_libraries = tools.libraries;
     ctx.fonts_dir = fonts_dir();
     ctx
 }
@@ -592,6 +604,12 @@ mod tests {
         assert_eq!(
             p(&["import", "p.stl", "--inch"]).unwrap().params,
             json!({ "path": "p.stl", "units_in_file": "inch" })
+        );
+        // Without `--inch` the CLI names no units, so a STEP, 3MF, DXF or SVG file is read in
+        // the units it states.
+        assert_eq!(
+            p(&["import", "p.step"]).unwrap().params,
+            json!({ "path": "p.step" })
         );
         let c = p(&["--machines", "m", "generate", "j.json", "--setup", "top"]).unwrap();
         assert_eq!(

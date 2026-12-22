@@ -1,9 +1,9 @@
 //! The kinds of things the 3D view picks, and the selection filter of the geometry mode
 //! (M2c.12, architecture §9.1).
 //!
-//! The kinds are [`PickKind`]'s variants: parts, drawing contours, the full circles among them
-//! and toolpath segments today; STEP faces and edges, the stock, fixtures and keep-outs come as
-//! further variants, and [`PickKinds`] is a set of them, so nothing about the filter's shape
+//! The kinds are [`PickKind`]'s variants: parts, the faces of a 3D part (M2h.11), drawing
+//! contours, the full circles among them and toolpath segments today; edges, the stock,
+//! fixtures and keep-outs come as further variants, and [`PickKinds`] is a set of them, so nothing about the filter's shape
 //! changes when one is added.
 //!
 //! Outside the geometry mode there is no filter: the pick rules of M2b.6 (`super::pick`) decide
@@ -14,8 +14,8 @@
 //! and not remembered afterwards (`crate::geometry_mode`). A chip switched off leaves its kind
 //! out of the click and the hover: its contours are greyed in the view, and a click passes
 //! through them to the nearest contour of a kind still on. With one usable kind there is no
-//! chip. A circle is its own kind only for an operation that can use circles (drill); for the
-//! others it is a contour like any other.
+//! chip. A circle is its own kind only for an operation that can use circles (drill, thread
+//! milling); for the others it is a contour like any other.
 
 use super::pick::Picked;
 
@@ -31,12 +31,16 @@ pub enum PickKind {
     Circle,
     /// A segment of the toolpath (the preview's, or the playback's).
     Segment,
+    /// A face of a 3D part (M2h.11: a STEP part's B-rep face): picked while an operation that
+    /// reads faces chooses its geometry.
+    Face,
 }
 
 impl PickKind {
     /// Every kind, in the chips' order.
-    pub const ALL: [PickKind; 4] = [
+    pub const ALL: [PickKind; 5] = [
         PickKind::Part,
+        PickKind::Face,
         PickKind::Circle,
         PickKind::Contour,
         PickKind::Segment,
@@ -49,6 +53,7 @@ impl PickKind {
             // A copy of a part placed by nesting is a part (M5.20).
             Picked::Part { .. } | Picked::Instance { .. } => PickKind::Part,
             Picked::Contour { .. } => PickKind::Contour,
+            Picked::Face { .. } => PickKind::Face,
             Picked::Segment(_) => PickKind::Segment,
         }
     }
@@ -60,6 +65,7 @@ impl PickKind {
             PickKind::Contour => "Contours",
             PickKind::Circle => "Circles",
             PickKind::Segment => "Toolpath segments",
+            PickKind::Face => "Faces",
         }
     }
 
@@ -70,6 +76,7 @@ impl PickKind {
             PickKind::Contour => "Pick contours",
             PickKind::Circle => "Pick circles",
             PickKind::Segment => "Pick toolpath segments",
+            PickKind::Face => "Pick faces",
         }
     }
 
@@ -80,6 +87,7 @@ impl PickKind {
             PickKind::Contour => "contours",
             PickKind::Circle => "circles",
             PickKind::Segment => "toolpath segments",
+            PickKind::Face => "faces",
         }
     }
 
@@ -89,6 +97,7 @@ impl PickKind {
             PickKind::Contour => 1 << 1,
             PickKind::Segment => 1 << 2,
             PickKind::Circle => 1 << 3,
+            PickKind::Face => 1 << 4,
         }
     }
 }
@@ -165,14 +174,29 @@ impl PickKinds {
 
 /// What an operation's geometry choice can use, by its kind (`profile`, `drill`): a profile's,
 /// pocket's, adaptive clearing's, chamfer's, engraving's and laser's are contours of a drawing; a
-/// drill's are its full circles and its contours (it drills the circles among them and says
-/// which others it leaves); facing and the 3D operations work on a whole part. Only the 2D
-/// kinds have a geometry choice in the 3D view today (`crate::geometry_mode`).
+/// drill's and a thread milling's are its full circles and its contours (it drills or threads
+/// the circles among them and says which others it leaves); a waterline's are the faces of a 3D
+/// part (M2h.11; of the operations the job format lets select faces,
+/// `pathcraft_job::OpKind::reads_faces`, those whose strategy cuts them,
+/// `pathcraft_strategy::cuts_faces`); facing and the other 3D operations work on a whole
+/// part. The 2D kinds and the kinds that read faces have a geometry choice in the 3D view
+/// (`crate::geometry_mode`). A pocket on a 3D part picks faces instead ([`usable_on`]).
 pub fn usable_by(op_kind: &str) -> PickKinds {
     match op_kind {
-        "drill" => PickKinds::of(&[PickKind::Circle, PickKind::Contour]),
+        "waterline" => PickKinds::of(&[PickKind::Face]),
+        "drill" | "thread" => PickKinds::of(&[PickKind::Circle, PickKind::Contour]),
         "profile" | "pocket" | "adaptive" | "chamfer" | "engrave" | "vcarve" | "laser_line"
         | "laser_fill" => PickKinds::of(&[PickKind::Contour]),
         _ => PickKinds::of(&[PickKind::Part]),
+    }
+}
+
+/// What an operation of `op_kind` can use on its geometry part, `solid` when that is a 3D part:
+/// [`usable_by`], except that a pocket on a 3D part picks its floor and walls (M2j.9) where
+/// on a drawing it picks contours.
+pub fn usable_on(op_kind: &str, solid: bool) -> PickKinds {
+    match op_kind {
+        "pocket" if solid => PickKinds::of(&[PickKind::Face]),
+        _ => usable_by(op_kind),
     }
 }

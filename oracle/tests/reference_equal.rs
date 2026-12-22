@@ -74,6 +74,13 @@ fn cutters() -> Vec<CutterShape> {
             flute_length: 5.0,
             shank_radius: 2.0,
         },
+        // A necked flat end mill (#41): short flutes on a neck a third as wide, so its flutes
+        // cut under stock they do not reach the top of.
+        CutterShape::Flat {
+            radius: 3.0,
+            flute_length: 1.0,
+            shank_radius: 1.0,
+        },
         // Cone cutters (M5.2): a sharp 60° V-bit and a 90° chamfer mill with a tip flat.
         CutterShape::Cone {
             radius: 3.0,

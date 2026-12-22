@@ -71,6 +71,34 @@ pub struct Dialect {
     pub supports: Supports,
     /// How the controller runs a laser, if it does: `None` refuses laser work as `unsupported`.
     pub laser: Option<LaserOutput>,
+    /// How the controller takes rotary words, filled only once gcode.md verifies its facts
+    /// (architecture §12.1): `None` refuses a rotary setup and a reorientation as `unsupported`.
+    pub rotary: Option<RotaryOutput>,
+}
+
+/// How a controller moves a rotary axis to a word (architecture §6, §12.1; gcode.md §2 item 15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrap {
+    /// The word is the unwrapped angle and the axis moves linearly to it: A720 is two turns.
+    Continuous,
+    /// The axis takes the shorter way to the angle modulo 360°.
+    Shortest,
+    /// The word's magnitude is the angle modulo 360° and its sign the direction.
+    Signed,
+}
+
+/// A controller's rotary words (architecture §6). The posts write for `Wrap::Continuous` only
+/// (D66); M6 writes rotary motion in rapids only, so no rotary feed mode is used yet (D67).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RotaryOutput {
+    /// The axis letters the controller documents as rotary words.
+    pub letters: &'static [&'static str],
+    pub wrap: Wrap,
+    /// Whether inverse-time feed (`G93`) is verified (gcode.md §2 item 15), for M7's rotary feed.
+    pub inverse_time: bool,
+    /// The controller setting a rotary file's header names, with `{axis}` for the letter: what
+    /// the controller's configuration must hold for `wrap` to be true.
+    pub config_note: &'static str,
 }
 
 /// A controller that cuts an arc as line segments within a tolerance of its configuration
@@ -111,4 +139,28 @@ pub fn all() -> Vec<Dialect> {
 
 pub fn by_id(id: &str) -> Option<Dialect> {
     all().into_iter().find(|d| d.id == id)
+}
+
+/// GRBL 1.1's arc tolerance `$12` when its configuration does not set it (mm, GRBL's
+/// documented default; the owner's value in D112 (a)). GRBL cuts an arc as line segments within
+/// it, and the verifier blocks GRBL arcs on a machine that does not state it.
+pub const GRBL_ARC_TOLERANCE_MM: f64 = 0.002;
+
+/// The arc tolerance the controller of dialect `id` cuts arcs with when its configuration does
+/// not set it (mm), for a machine that is moved onto that controller without stating one (the
+/// corpus runs a part on every dialect): the [`ArcSegments`] default of a dialect that has them,
+/// [`GRBL_ARC_TOLERANCE_MM`] on GRBL 1.1, `None` for a controller that cuts arcs exactly or an
+/// unknown id.
+///
+/// Only for the corpus's runs of a part on other dialects (engine `corpus_tests::ctx_on`, xtask
+/// `machines_on`). It must never stand in for a user machine's missing
+/// `controller.arc_tolerance_mm`: that machine states the value of its own controller, or its
+/// arcs are blocked (D112 (a); assuming the default, D112 (b), was rejected).
+pub fn default_arc_tolerance_mm(id: &str) -> Option<f64> {
+    let d = by_id(id)?;
+    match d.arc_segments {
+        Some(a) => Some(a.default_mm),
+        None if d.id == "grbl-1.1" => Some(GRBL_ARC_TOLERANCE_MM),
+        None => None,
+    }
 }

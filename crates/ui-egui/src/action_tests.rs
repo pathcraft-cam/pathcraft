@@ -44,11 +44,11 @@ use std::rc::Rc;
 const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
 const POCKET_JOB: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/job.json");
-const PART_PATH: &str = "/w/plate.dxf";
-const BLOCK_PATH: &str = "/w/block.stl";
+const PART_PATH: &str = crate::abs!("/w/plate.dxf");
+const BLOCK_PATH: &str = crate::abs!("/w/block.stl");
 /// An example of the start screen (M2b.5): the corpus job with its drawing beside it.
-const EXAMPLE_JOB: &str = "/w/examples/07-pocket-rect/job.json";
-const EXAMPLE_PART: &str = "/w/examples/07-pocket-rect/part.dxf";
+const EXAMPLE_JOB: &str = crate::abs!("/w/examples/07-pocket-rect/job.json");
+const EXAMPLE_PART: &str = crate::abs!("/w/examples/07-pocket-rect/part.dxf");
 
 /// One command as the engine saw it: id, params and result.
 type Call = (String, Value, Result<Value, CommandError>);
@@ -143,32 +143,18 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         assert!(crate::harness::Queryable::query_by_label(&*s.h, "Apply operation").is_none());
     }
 
-    // The part's placement presets (M2b.16), on the picker (M2c.8) of the Geometry tab's Place
-    // group (M2g.14): each moves the drawing on the 80 × 60 × 15 mm stock, the last back to
-    // (10, 10, 15) where the pocket job has it.
+    // *Align with stock* (M2h.9): the drawing anchored at its front left, the Geometry tab's
+    // *Align* opens its inspector there, and the button puts it in the 80 × 60 × 15 mm stock's
+    // front left corner; anchored at its centre, back to (10, 10, 15) where the pocket job has
+    // it, and the anchor back to file zero.
     s.click("Part plate");
+    s.click(crate::anchor::GRID[0][0]);
     s.click("Geometry");
-    {
-        use crate::placement::*;
-        for label in [
-            BOTTOM,
-            BACK_RIGHT,
-            FRONT_LEFT,
-            CENTRE,
-            TOP,
-            BACK_LEFT,
-            FRONT_RIGHT,
-            BACK,
-            LEFT,
-            RIGHT,
-            FRONT,
-            MIDDLE,
-            ORIGIN,
-            CENTRE_ON_TOP,
-        ] {
-            s.click(label);
-        }
-    }
+    s.click(crate::align::ALIGN);
+    s.click(crate::align::ALIGN_WITH_STOCK);
+    s.click(crate::anchor::GRID[1][1]);
+    s.click(crate::align::ALIGN_WITH_STOCK);
+    s.click(crate::anchor::FILE_ZERO);
 
     // The job's tools in the job tree (M2b.17): the tool described and renamed, a second tool added and
     // removed (Delete in its editor's footer, M2d.6), a third one started and cancelled.
@@ -210,7 +196,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click(OPEN);
         s.click("Library tool flat6.35");
         s.click("Add to job");
-        s.click("Remove from library");
+        s.click(edit::DELETE);
+        s.click(edit::CONFIRM_DELETE);
         s.click(CLOSE);
         s.click("Tool flat6.35");
         s.click("Save to library");
@@ -238,17 +225,25 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
             s.click("Undo");
             s.click("Tool flat6.35");
         }
-        assert_eq!(s.shell().tool_link("flat6.35"), Some(Link::Changed));
-        s.click(RESET);
-        s.click("Undo");
-        s.click(UPDATE);
-        s.click(CANCEL_UPDATE);
-        s.click(UPDATE);
-        s.click(CONFIRM_UPDATE);
-        assert_eq!(s.shell().tool_link("flat6.35"), Some(Link::Linked));
+        let mine = || Link::From {
+            library: "My tools".to_owned(),
+        };
+        // The feeds saved to the library came into the job with the refresh that follows a
+        // library's change; that refresh was undone with the applies, so the copy differs
+        // from its library tool until the next refresh (M2i.7).
+        assert_eq!(
+            s.shell().tool_link("flat6.35"),
+            Some(Link::NotRefreshed {
+                library: "My tools".to_owned()
+            })
+        );
+        // A tool of the job's own saved to the library is from it afterwards; *Detach from
+        // library* makes it the job's alone again (M2i.7).
         s.click("Tool flat6");
         s.click("Save to library");
-        assert_eq!(s.shell().tool_link("flat6"), Some(Link::Linked));
+        assert_eq!(s.shell().tool_link("flat6"), Some(mine()));
+        s.click(DETACH);
+        assert_eq!(s.shell().tool_link("flat6"), Some(Link::NotInLibrary));
     }
     // Library files (M2d.7), in the window opened from the Job tab: the library exported;
     // imported with a tool removed (merged at once); with a tool's T number cleared or
@@ -257,31 +252,50 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     {
         use crate::tool_library::*;
         s.click("Job");
+        // Nothing selected: the window is not modal (M2i.5), and a job tool's editor beside
+        // it has fields of the same names.
+        crate::harness::click_tree_space(s);
         s.click(OPEN);
-        dialog.pick("/w/tools.json");
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(EXPORT);
         s.click("Library tool ball6.35");
-        s.click("Remove from library");
-        dialog.pick("/w/tools.json");
+        s.click(edit::DELETE);
+        s.click(edit::CONFIRM_DELETE);
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(IMPORT);
         s.click("Library tool flat3");
-        s.type_into(NUMBER_FIELD, "");
-        s.click(APPLY_NUMBER);
-        dialog.pick("/w/tools.json");
+        s.type_into("Tool number (T)", "");
+        s.click(edit::APPLY);
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(IMPORT);
         s.click(TAKE_THEIRS);
         s.click("Library tool flat3");
-        s.type_into(NUMBER_FIELD, "9");
-        s.click(APPLY_NUMBER);
+        s.type_into("Tool number (T)", "9");
+        s.click(edit::APPLY);
+        // The window's own actions (M2i.5): the tool duplicated; an edit of the copy left
+        // unapplied, which closing PathCraft asks about: kept open once, then applied.
+        s.click(edit::DUPLICATE);
+        s.type_into("Tool description", "a spare");
+        let close = |s: &mut Script<'_, '_>| {
+            if let Some(v) = s.h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT) {
+                v.events.push(egui::ViewportEvent::Close);
+            }
+            s.wait(2);
+        };
+        close(s);
+        s.click(edit::STAY_OPEN);
+        close(s);
+        s.click(edit::APPLY_EDITS);
         s.click("Library tool ball6.35");
-        s.click("Remove from library");
-        dialog.pick("/w/tools.json");
+        s.click(edit::DELETE);
+        s.click(edit::CONFIRM_DELETE);
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(IMPORT);
         s.click(KEEP_MINE);
-        dialog.pick("/w/tools.json");
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(IMPORT);
         s.click(KEEP_BOTH);
-        dialog.pick("/w/tools.json");
+        dialog.pick(crate::abs!("/w/tools.json"));
         s.click(IMPORT);
         s.click(crate::basics::CANCEL);
         s.click(CLOSE);
@@ -506,6 +520,15 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     .find_map(|n| crate::harness::face_pos(s.h.state_mut(), "block", n))
     .unwrap();
     s.click_at(crate::lay_flat::CLICK_FACE, face, egui::Modifiers::NONE);
+    // Lay flat again, by a row of the banner's list (M2h.8): one `part.transform`.
+    s.click(crate::arrange::LAY_FLAT);
+    let row =
+        s.h.state_mut()
+            .lay_flat_rows()
+            .first()
+            .map(|r| r.0.clone())
+            .unwrap();
+    s.click(&row);
     // Move / turn (M2e.7): the mode; a drag of the X arrow, which runs nothing; Done, one
     // `part.transform`; Escape and Cancel, which run nothing.
     s.click(crate::move_turn::MOVE_TURN);
@@ -566,12 +589,12 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Simulated stock");
     s.click("Close playback");
 
-    dialog.pick("/w/out.nc");
+    dialog.pick(crate::abs!("/w/out.nc"));
     s.click("Export G-code…");
     // The toast names the file written; *Show folder* asks the file manager (M2b.23).
     s.click(crate::export::SHOW_FOLDER);
     // A name without an extension gets .nc.
-    dialog.pick("/w/out2");
+    dialog.pick(crate::abs!("/w/out2"));
     s.click("Export G-code…");
     s.click(crate::export::DISMISS);
     // D61: an edit leaves the program out of date and Export asks first: *Cancel* exports
@@ -580,25 +603,28 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     edit_feed(s, "1100");
     s.click("Export G-code…");
     s.click(crate::export::CANCEL);
-    dialog.pick("/w/out4.nc");
+    dialog.pick(crate::abs!("/w/out4.nc"));
     s.click("Export G-code…");
     s.click(crate::export::RECALCULATE);
 
     // Save as, Save, Open: the native dialogs pick the paths (M2b.5).
     s.click("Job");
-    dialog.pick("/w/job.json");
+    dialog.pick(crate::abs!("/w/job.json"));
     s.click("Save as…");
     s.click("Save");
-    dialog.pick("/w/job.json");
+    dialog.pick(crate::abs!("/w/job.json"));
     s.click("Open…");
-    dialog.pick("/w/job2");
+    dialog.pick(crate::abs!("/w/job2"));
     s.click("Save as…");
-    dialog.pick("/w/job.json");
+    dialog.pick(crate::abs!("/w/job.json"));
     s.click("Open…");
     // The recent files, from the Job tab's menu: the job opens at once while nothing is
     // unsaved.
     s.click("Open recent");
-    s.click("Recent job: job.json in /w");
+    s.click(&format!(
+        "Recent job: job.json in {}/w",
+        crate::harness::DRIVE
+    ));
     s.click("Geometry");
     dialog.pick(PART_PATH);
     s.click("Import part…");
@@ -606,15 +632,21 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // discards the import; then the drawing is imported into the job again.
     s.click("Job");
     s.click("Open recent");
-    s.click("Recent job: job.json in /w");
+    s.click(&format!(
+        "Recent job: job.json in {}/w",
+        crate::harness::DRIVE
+    ));
     s.click(crate::basics::DONT_SAVE);
     // Dropped onto the window: a job file opens at once while nothing is unsaved.
-    s.drop_files("Drop a job file", &["/w/job.json"]);
+    s.drop_files("Drop a job file", &[crate::abs!("/w/job.json")]);
     s.click("Open recent");
-    s.click("Recent part: plate.dxf in /w");
+    s.click(&format!(
+        "Recent part: plate.dxf in {}/w",
+        crate::harness::DRIVE
+    ));
     // Over unsaved edits a dropped job file waits on the prompt with the parts dropped with
     // it; Don't save opens the job and imports the part into it.
-    s.drop_files("Drop a job file", &["/w/job.json", BLOCK_PATH]);
+    s.drop_files("Drop a job file", &[crate::abs!("/w/job.json"), BLOCK_PATH]);
     s.click(crate::basics::DONT_SAVE);
     // Save changes saves the job to its file, then starts the new job.
     s.click("New job");
@@ -627,8 +659,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // Save changes for a job without a file asks where (Save as…), then opens the dropped
     // job and imports the dropped part into it.
     s.drop_files("Drop a part file", &[PART_PATH]);
-    dialog.pick("/w/job3.json");
-    s.drop_files("Drop a job file", &["/w/job.json", PART_PATH]);
+    dialog.pick(crate::abs!("/w/job3.json"));
+    s.drop_files("Drop a job file", &[crate::abs!("/w/job.json"), PART_PATH]);
     s.click(crate::basics::SAVE_CHANGES);
 
     // The bottom panel's other tabs, for their buttons; they run nothing.
@@ -636,6 +668,25 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("G-code");
     s.click("Commands");
     s.click("Verify");
+
+    // *Close job* (M2i.1): over the unsaved import it waits on the prompt, whose Save changes
+    // saves the job to its file and closes it; a saved job closes at once; Don't save closes
+    // one with an unsaved import, its edits dropped.
+    s.click("Job");
+    s.click(crate::ribbon::CLOSE_JOB);
+    s.click(crate::basics::SAVE_CHANGES);
+    dialog.pick(crate::abs!("/w/job.json"));
+    s.click("Open…");
+    s.click(crate::ribbon::CLOSE_JOB);
+    dialog.pick(crate::abs!("/w/job.json"));
+    s.click("Open…");
+    s.drop_files("Drop a part file", &[BLOCK_PATH]);
+    s.click("Job");
+    s.click(crate::ribbon::CLOSE_JOB);
+    s.click(crate::basics::DONT_SAVE);
+    // A job open again, which the replay below compares with the shell's.
+    dialog.pick(crate::abs!("/w/job.json"));
+    s.click("Open…");
 }
 
 /// A button whose label is built from data: a row of a list (tools, parts, operations: they
@@ -669,6 +720,15 @@ struct Session {
 /// Runs `script` on a fresh shell over the recording engine, the input files, a fake dialog
 /// and a settings store holding `recent`.
 fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeDialog)) -> Session {
+    session_with(recent, None, script)
+}
+
+/// [`session`] with an autosave store (M2i.10).
+fn session_with(
+    recent: &RecentFiles,
+    autosave: Option<crate::harness::MemAutosave>,
+    script: impl FnOnce(&mut Script<'_, '_>, &FakeDialog),
+) -> Session {
     let files = input_files();
     let seen = Rc::new(RefCell::new(Vec::new()));
     let recorder = Recorder {
@@ -694,6 +754,10 @@ fn session(recent: &RecentFiles, script: impl FnOnce(&mut Script<'_, '_>, &FakeD
         .with_settings(Box::new(settings))
         .with_file_manager(Box::new(folders.clone()))
         .with_examples(vec![example], None);
+    let shell = match autosave {
+        Some(a) => shell.with_autosave(Box::new(a)),
+        None => shell,
+    };
     let mut h: Harness<'_, Shell> = harness_sized(shell, TALL);
     let start = h.state().log().len();
     let mut s = Script::new(&mut h);
@@ -736,7 +800,12 @@ const START_SCREEN: [StartScript; 10] = [
     },
     |s, _| s.click("Example: 07-pocket-rect"),
     |s, _| s.drop_files("Drop a part file", &[PART_PATH]),
-    |s, _| s.click("Recent part: plate.dxf in /w"),
+    |s, _| {
+        s.click(&format!(
+            "Recent part: plate.dxf in {}/w",
+            crate::harness::DRIVE
+        ))
+    },
     // The 3D view's empty states of a new job (M2b.10): the part from the dialog, a setup,
     // the way to the operations.
     |s, d| {
@@ -786,17 +855,47 @@ const START_SCREEN: [StartScript; 10] = [
         s.click(crate::prefs::PREFERENCES);
         s.click(crate::prefs::CANCEL);
         s.click(crate::prefs::PREFERENCES);
+        // The Tool libraries group's *Add library* runs tools.check on the new library's file.
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::ToolLibraries,
+        ));
+        s.type_into(crate::prefs::groups::NEW_LIBRARY, "Bench");
+        s.click(crate::prefs::groups::ADD_LIBRARY);
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::Machines,
+        ));
         s.choose(crate::prefs::MACHINE, PREFS_MACHINE);
-        d.pick("/w");
+        s.click(&crate::prefs::groups::group_label(
+            crate::prefs::groups::Group::Files,
+        ));
+        d.pick(crate::abs!("/w"));
         s.click(crate::prefs::CHOOSE_JOBS);
         s.click(crate::prefs::CLEAR_JOBS);
-        d.pick("/w");
+        d.pick(crate::abs!("/w"));
         s.click(crate::prefs::CHOOSE_PARTS);
         s.click(crate::prefs::CLEAR_PARTS);
         s.click(crate::prefs::APPLY);
         s.click("Start a new job");
     },
 ];
+
+/// Three autosave files of the example job left by PathCraft sessions that crashed (M2i.10),
+/// for the recovery prompt's buttons.
+fn left_after_crash() -> crate::harness::MemAutosave {
+    let store = crate::harness::MemAutosave::new();
+    let job: Value = serde_json::from_slice(POCKET_JOB).unwrap();
+    for (i, id) in ["a.json", "b.json", "c.json"].into_iter().enumerate() {
+        let snap = crate::autosave::Snapshot {
+            job: job.clone(),
+            path: Some(EXAMPLE_JOB.into()),
+        };
+        store
+            .files
+            .borrow_mut()
+            .insert(id.into(), snap.to_bytes(i as u64).unwrap());
+    }
+    store.next_session()
+}
 
 /// The default machine the Preferences session chooses ([`START_SCREEN`]).
 const PREFS_MACHINE: &str = "generic-linuxcnc-400x300";
@@ -817,6 +916,16 @@ fn every_ui_action_maps_to_a_registry_id() {
     for script in START_SCREEN {
         sessions.push(session(&recent, script));
     }
+    // The recovery prompt (M2i.10), second, so the start screen's last sessions stay last.
+    sessions.insert(
+        1,
+        session_with(&RecentFiles::default(), Some(left_after_crash()), |s, _| {
+            s.wait(1);
+            s.click(crate::autosave::DISCARD);
+            s.click(crate::autosave::LATER);
+            s.click(crate::autosave::RECOVER);
+        }),
+    );
     let mut ran: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut buttons: BTreeSet<String> = BTreeSet::new();
     for (i, run) in sessions.iter().enumerate() {
@@ -890,16 +999,16 @@ fn every_ui_action_maps_to_a_registry_id() {
     assert_eq!(codes, BTreeSet::from(["verification_failed"]), "{errors:?}");
     // A recalculation that failed verification wrote nothing (D61); *Show folder* showed the
     // folder of the files written, and ran no command (M2b.23).
-    assert!(!main.files.contains_key("/w/failed.nc"));
-    assert_eq!(main.folders, ["/w"]);
+    assert!(!main.files.contains_key(crate::abs!("/w/failed.nc")));
+    assert_eq!(main.folders, [crate::abs!("/w")]);
     for f in [
-        "/w/out.nc",
-        "/w/out2.nc",
-        "/w/out4.nc",
-        "/w/job.json",
-        "/w/job2.pcjob.json",
-        "/w/job3.json",
-        "/w/tools.json",
+        crate::abs!("/w/out.nc"),
+        crate::abs!("/w/out2.nc"),
+        crate::abs!("/w/out4.nc"),
+        crate::abs!("/w/job.json"),
+        crate::abs!("/w/job2.pcjob.json"),
+        crate::abs!("/w/job3.json"),
+        crate::abs!("/w/tools.json"),
     ] {
         assert!(main.files.contains_key(f), "{f}");
     }
@@ -1028,9 +1137,12 @@ fn check_session<'a>(
             let cut_region = id == crate::actions::CUT_REGION;
             // A part's editor reads where its anchor is (M2g.15), changing nothing.
             let pose = id == crate::anchor::POSE;
+            // A job opened or a library changed refreshes the job's linked tools (M2i.7).
+            let refresh = id == crate::actions::REFRESH;
             assert!(
                 READS.contains(&id)
                     || named
+                    || refresh
                     || follow
                     || on_leave
                     || references

@@ -11,9 +11,12 @@
 )]
 
 pub mod bvh;
+pub mod cylinder;
 pub mod dropcutter;
 pub mod hull;
+pub mod lay;
 mod mesh;
+pub mod planar;
 pub mod stl;
 
 pub use bvh::Bvh;
