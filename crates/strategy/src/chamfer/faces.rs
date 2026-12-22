@@ -64,6 +64,7 @@ use crate::Diagnostic;
 use crate::Severity;
 use crate::StrategyError;
 use crate::code;
+use crate::material;
 use crate::picked;
 use crate::picked::Band;
 use crate::picked::FaceKind;
@@ -73,8 +74,11 @@ use crate::picked::WallLoop;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
+use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
+use pathcraft_geom::Vertex;
+use pathcraft_geom::difference;
 use pathcraft_geom::m;
 use pathcraft_job::Chamfer;
 use pathcraft_job::ChamferSide;
@@ -132,14 +136,13 @@ pub(super) fn cuts(
     check_sides(op, ctx, &picked, &bands)?;
     let stock_top = ctx.stock.max.z;
     for band in &bands {
-        if (band.high - stock_top).abs() > TOP_TOL {
+        if band.high > stock_top + TOP_TOL {
             return Err(StrategyError::new(
-                code::UNSUPPORTED,
+                code::INVALID_VALUE,
                 picked.at(band.faces.first().copied().unwrap_or(0)),
                 format!(
-                    "the chamfer of faces {} ends at {:.3}, not at the stock top {stock_top}: \
-                     chamfer bevels edges at the stock top; an edge below it, after a facing, \
-                     is not implemented",
+                    "the chamfer of faces {} ends at {:.3}, above the stock top {stock_top}: \
+                     the stock does not hold the part there",
                     entries(&picked, &band.faces),
                     band.high
                 ),
@@ -225,6 +228,7 @@ pub(super) fn cuts(
         let at_foot = cone.a + (foot - tip) * t - (foot - low) * (narrowest / dz);
         let centre = at_top.max(at_foot);
         check_beside(ctx, &picked, &bvh, band, cone, tip, centre)?;
+        check_above(ctx, &picked, &bvh, band, cone, tip, centre)?;
         let alpha = m::atan(g).to_degrees();
         if (theta - alpha).abs() > ANGLE_TOL_DEG {
             let (touches, left) = if theta > alpha {
@@ -312,6 +316,164 @@ fn check_beside(
         ));
     }
     Ok(())
+}
+
+/// The error for the part or the in-process material standing above the band's top within the
+/// tool's reach of its path (module docs, D136): the tool's radius at each height above the top,
+/// the cone's up to its flank's top, the body's up to the flutes' end and the shank's up to the
+/// stickout (the holder above it is the verifier's), checked in slices from the band's top to
+/// the stock top, each with its largest radius. `tip` is the tip's height, `centre` the tool
+/// centre's distance from the lower loop on the tool's side.
+fn check_above(
+    ctx: &Context,
+    picked: &Picked,
+    bvh: &Bvh,
+    band: &Band,
+    cone: &Cone,
+    tip: f64,
+    centre: f64,
+) -> Result<(), StrategyError> {
+    let stock_top = ctx.stock.max.z;
+    let tool = &ctx.tool;
+    let flute = tool.flute_length.max(0.0);
+    let radius = |z: f64| -> f64 {
+        let h = z - tip;
+        if h <= flute {
+            (cone.a + h.max(0.0) * cone.t).min(cone.big_r)
+        } else {
+            (tool.shank_d / 2.0).max(0.0)
+        }
+    };
+    let end = stock_top.min(tip + tool.stickout.max(0.0));
+    let mut cuts: Vec<f64> = [band.high, tip + cone.h.min(flute), tip + flute, end]
+        .into_iter()
+        .filter(|z| z.is_finite() && *z >= band.high && *z <= end)
+        .collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() <= material::MIN_TOL);
+    let off = centre + ctx.heights.allowance_xy.unwrap_or(0.0).max(0.0) + crate::WALL_MARGIN;
+    let named = entries(picked, &band.faces);
+    let at = picked.at(band.faces.first().copied().unwrap_or(0));
+    for w in cuts.windows(2) {
+        ctx.checkpoint()?;
+        let (Some(&z0), Some(&z1)) = (w.first(), w.get(1)) else {
+            continue;
+        };
+        // Just above the slice's foot: a facing exactly to the band's top leaves nothing there.
+        let foot = z0 + material::MIN_TOL;
+        let r = radius(foot).max(radius(z1));
+        let strip = strip(picked, band, off, r)?;
+        if let Some(p) = strip
+            .iter()
+            .map(|reg| picked.material_over(bvh, reg, z0))
+            .find_map(|found| found.transpose())
+            .transpose()?
+        {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                format!(
+                    "the part stands above the chamfer of faces {named} near {p}, within the \
+                     tool's reach between {z0:.3} and {z1:.3}: the tool, {:.3} mm wide there, \
+                     would cut it",
+                    2.0 * r
+                ),
+            ));
+        }
+        let material = match ctx.material.as_deref() {
+            Some(ip) => ip.regions_at(UnitVec3::Z, foot, material::MIN_TOL)?,
+            // Without the material the stock stands whole.
+            None => {
+                let (lo, hi) = (ctx.stock.min, ctx.stock.max);
+                let outer = Polyline::new(
+                    [
+                        Vec2::new(lo.x, lo.y),
+                        Vec2::new(hi.x, lo.y),
+                        Vec2::new(hi.x, hi.y),
+                        Vec2::new(lo.x, hi.y),
+                    ]
+                    .into_iter()
+                    .map(Vertex::line)
+                    .collect(),
+                    true,
+                )
+                .and_then(|o| Region::new(o, Vec::new()))
+                .map_err(|e| geom_err(&at, e))?;
+                if foot < hi.z { vec![outer] } else { Vec::new() }
+            }
+        };
+        if material.is_empty() {
+            continue;
+        }
+        let shrunk: Vec<Region> = strip
+            .iter()
+            .map(|r| r.offset(-material::MIN_TOL, OffsetLimits::default()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| geom_err(&at, e))?
+            .into_iter()
+            .flatten()
+            .collect();
+        let outside = difference(&shrunk, &material, OffsetLimits::default())
+            .map_err(|e| geom_err(&at, e))?;
+        let inside =
+            difference(&shrunk, &outside, OffsetLimits::default()).map_err(|e| geom_err(&at, e))?;
+        if let Some(p) = inside
+            .first()
+            .and_then(|r| r.outer().vertices().first().map(|v| v.p))
+        {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                format!(
+                    "the stock stands above the chamfer of faces {named} near {p}, at {:.3} and \
+                     up to the stock top {stock_top}, within the tool's reach: cut it down to \
+                     the chamfer's top {:.3} first (a facing, a pocket), or chamfer from a stock \
+                     whose top is the chamfer's",
+                    foot, band.high
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The points within `r` across the axis of the tool's path, `off` from the band's lower loop
+/// on the tool's side.
+fn strip(picked: &Picked, band: &Band, off: f64, r: f64) -> Result<Vec<Region>, StrategyError> {
+    let at = picked.at(band.faces.first().copied().unwrap_or(0));
+    let area = band.lower.signed_area().ok_or_else(|| {
+        StrategyError::new(code::INVALID_VALUE, at.clone(), "the loop is not closed")
+    })?;
+    let ccw = if area >= 0.0 {
+        band.lower.clone()
+    } else {
+        band.lower.reversed()
+    };
+    let loop_region = Region::new(ccw, Vec::new()).map_err(|e| geom_err(&at, e))?;
+    // The area the loop bounds moved `d` towards the tool's side.
+    let moved = |d: f64| -> Result<Vec<Region>, StrategyError> {
+        let by = match band.side {
+            ToolSide::Outside => d,
+            ToolSide::Inside => -d,
+        };
+        loop_region
+            .offset(by, OffsetLimits::default())
+            .map_err(|e| geom_err(&at, e))
+    };
+    let (far, near) = (moved(off + r)?, moved(off - r)?);
+    let out = match band.side {
+        ToolSide::Outside => difference(&far, &near, OffsetLimits::default()),
+        ToolSide::Inside => difference(&near, &far, OffsetLimits::default()),
+    };
+    out.map_err(|e| geom_err(&at, e))
+}
+
+fn geom_err(at: &str, e: pathcraft_geom::GeomError) -> StrategyError {
+    StrategyError::new(
+        code::INVALID_VALUE,
+        at.to_owned(),
+        format!("the area the tool reaches above the chamfer: {e}"),
+    )
 }
 
 /// The area on the tool's side of wall loop `w` within `reach` of it: the loop's region grown

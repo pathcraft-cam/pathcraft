@@ -549,7 +549,8 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 /// Whether planning `kind` reads the in-process material (`Context::material`): every pocket
 /// (the top levels the earlier operations cleared, which it skips, its rest machining and its
 /// feed modulation), rest machining (`dropcutter`, `zlevel` with `rest`), the shank and holder of
-/// `dropcutter` and of an `engrave` projected onto a part, and adaptive
+/// `dropcutter` and of an `engrave` projected onto a part, every chamfer (the material above
+/// picked faces below the stock top), and adaptive
 /// clearing (the `adaptive` kind and `zlevel` with `adaptive`), whose loops and entries follow
 /// the material it meets. Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
@@ -560,10 +561,12 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
-        | OpKind::Chamfer(_)
         | OpKind::Thread(_)
         | OpKind::LaserLine(_)
         | OpKind::LaserFill(_) => false,
+        // A chamfer on picked faces below the stock top checks what stands above them
+        // (`chamfer::faces`, D136); the kind alone does not say whether faces are picked.
+        OpKind::Chamfer(_) => true,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
         // A plain pocket skips the top levels the earlier operations cleared.
