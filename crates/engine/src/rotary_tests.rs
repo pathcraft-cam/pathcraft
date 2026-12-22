@@ -152,7 +152,7 @@ fn loaded(c: &Ctx) -> load::Loaded {
 /// `kin::fk` of the joint values as written and `oracle::fk` of those the reader returns agree
 /// within 1e-6 mm, and the IR's pose differs from them by the rounding of the written words
 /// only (0.001 mm per linear word; index angles are exact).
-fn round_trip(files: &[(&'static str, Vec<u8>)]) -> usize {
+pub(crate) fn round_trip(files: &[(&'static str, Vec<u8>)]) -> usize {
     let (c, _) = ctx(files);
     let loaded = loaded(&c);
     let g = pipeline::generate(&c, &loaded, None).unwrap();

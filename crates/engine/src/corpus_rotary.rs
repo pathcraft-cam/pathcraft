@@ -443,7 +443,7 @@ mod tests {
         assert!(closed(&bar));
         // Its drawing: one closed polyline, the pocket's outline.
         assert_eq!(featured_bar_dxf().matches("LWPOLYLINE").count(), 1);
-        let full = (2.0 * BAR_HALF).powi(2) * BAR_LENGTH;
+        let full = (2.0 * BAR_HALF) * (2.0 * BAR_HALF) * BAR_LENGTH;
         let v = volume(&bar);
         assert!(v > 0.0 && v < full, "{v}");
 

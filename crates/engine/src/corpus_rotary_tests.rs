@@ -187,3 +187,27 @@ fn a_rotary_part_stops_at_a_post_without_rotary_words() {
         assert_eq!(e.code, crate::code::UNSUPPORTED, "{dialect}: {e:?}");
     }
 }
+
+/// M6's round-trip criterion over every rotary corpus program: each IR pose of the hex bar and
+/// the stepped bar, posted, read back and turned into a pose by the oracle's kinematics, agrees
+/// with the IR within the rounding of the written words (`rotary_tests::round_trip`, M6.14).
+#[test]
+fn every_rotary_corpus_pose_survives_the_round_trip() {
+    for part in ["49-hex-bar", "51-stepped-bar"] {
+        let read = |f: &str| {
+            std::fs::read(
+                crate::corpus_tests::root()
+                    .join("corpus")
+                    .join(part)
+                    .join(f),
+            )
+            .unwrap()
+        };
+        let files = vec![
+            ("w/job.json", read("job.json")),
+            ("w/part.stl", read("part.stl")),
+        ];
+        let poses = crate::rotary_tests::round_trip(&files);
+        assert!(poses > 10, "{part}: {poses} poses");
+    }
+}

@@ -3685,6 +3685,11 @@ fn posted_programs_read_back_as_their_ir() {
             },
         )
         .unwrap();
+        // A rotary part's poses are held by M6.14's round trip through the oracle's kinematics
+        // (`rotary_tests::every_pose_survives_the_round_trip_through_post_reader_and_oracle_fk`).
+        if pipeline::is_rotary(&loaded, 0) {
+            continue;
+        }
         let g = pipeline::generate(&ctx, &loaded, None).unwrap();
         let machine = pipeline::machine(&ctx, &loaded).unwrap();
         let (posted, dialect) = pipeline::post(&loaded, machine, &g).unwrap();
@@ -3885,6 +3890,10 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
             },
         )
         .unwrap();
+        // The reference derives parts for table setups only (D65); a rotary part has its `verify_part`.
+        if pipeline::is_rotary(&loaded, 0) {
+            continue;
+        }
         let mut d = Vec::new();
         let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
@@ -3982,6 +3991,10 @@ fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
             },
         )
         .unwrap();
+        // The reference derives parts for table setups only (D65); a rotary part has its `verify_part`.
+        if pipeline::is_rotary(&loaded, 0) {
+            continue;
+        }
         let mut d = Vec::new();
         let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
