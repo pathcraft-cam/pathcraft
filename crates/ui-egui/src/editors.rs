@@ -1184,7 +1184,7 @@ impl Shell {
                         ctx.tool_texts.clear();
                     }
                 }
-                None => ctx.inlay = Some(crate::inlay::pocket_row(&job, &id)),
+                None => ctx.inlay = Some(crate::inlay::pocket_row(&job, id)),
             }
         }
         let fields = op_fields(&kind, &ctx);

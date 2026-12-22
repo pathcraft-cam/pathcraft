@@ -337,6 +337,12 @@ pub const OPENERS: &[(&str, &str)] = &[
     // The Arrange group's *Move / turn* (M2e.7): the handles in the 3D view; *Done* applies
     // what they were dragged to.
     (crate::move_turn::MOVE_TURN, crate::move_turn::DONE),
+    // A flat-bottom V-carving's floor pockets (M5.8): the new pocket's editor, filled in.
+    (
+        crate::editors::floor_clearing::CLEARING,
+        "Add the operation",
+    ),
+    (crate::editors::floor_clearing::CORNERS, "Add the operation"),
     // A flat-bottom V-carving's *Make an inlay plug…* (M5.40): the inlay form.
     (crate::inlay::MAKE_PLUG, crate::editors::inlay_form::ADD),
     // The Nest group's *Nest parts…* (M5.20): the nesting editor in the inspector.
