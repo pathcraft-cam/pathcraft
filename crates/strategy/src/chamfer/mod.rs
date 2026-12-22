@@ -646,6 +646,8 @@ impl Strategy for Chamfer {
         } else if matches!(ctx.select, Selection::Edges(_)) {
             edges::edges(self, ctx, &cone, depth)?
                 .into_iter()
+                // The loop's own height, within `faces::TOP_TOL` of the stock top: the bevel
+                // follows the part's edge, not the stock's.
                 .map(|e| flat(e.regions, e.low + depth))
                 .collect()
         } else {

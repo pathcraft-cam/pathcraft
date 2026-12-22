@@ -409,3 +409,86 @@ fn an_edge_past_the_mesh_is_an_error() {
     assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select/edges/2");
     assert!(e.message.contains("face 99"), "{e:?}");
 }
+
+/// An inner line that touches or comes within `RADIAL_TOL` of another line meets it, as the
+/// reference's `MEET_TOL` reads it: two holes 2 (r + width) apart, whose inner circles are
+/// tangent, are refused like a crossing; lines 2 · `RADIAL_TOL` apart are not.
+#[test]
+fn lines_that_touch_or_nearly_touch_meet() {
+    use super::edges::near_or_crossing as meets;
+    use pathcraft_geom::Vec2;
+    use pathcraft_mesh::cylinder::RADIAL_TOL;
+    let v = Vec2::new;
+    // Crossing, and two tangent circles' facets touching at a point.
+    assert!(meets(v(0.0, -1.0), v(0.0, 1.0), v(-1.0, 0.0), v(1.0, 0.0)));
+    assert!(meets(v(0.0, -1.0), v(0.0, 1.0), v(0.0, 0.0), v(1.0, 0.0)));
+    // Collinear and overlapping, and parallel within the tolerance.
+    assert!(meets(v(0.0, 0.0), v(2.0, 0.0), v(1.0, 0.0), v(3.0, 0.0)));
+    assert!(meets(
+        v(0.0, 0.0),
+        v(2.0, 0.0),
+        v(0.0, RADIAL_TOL / 2.0),
+        v(2.0, RADIAL_TOL / 2.0)
+    ));
+    // Clear of each other.
+    assert!(!meets(
+        v(0.0, 0.0),
+        v(2.0, 0.0),
+        v(0.0, 2.0 * RADIAL_TOL),
+        v(2.0, 2.0 * RADIAL_TOL)
+    ));
+    assert!(!meets(v(0.0, 0.0), v(1.0, 0.0), v(2.0, -1.0), v(2.0, 1.0)));
+}
+
+/// A pocket 1 mm from the frame's outer edge: the inside bevel's inner line, 1 mm out from the
+/// pocket's top edge, lies on the outer edge of the top face (within `RADIAL_TOL`), which the
+/// reference refuses, so the strategy does too; 0.01 mm further in it plans.
+#[test]
+fn a_bevel_on_another_edge_of_the_top_face_is_unsupported() {
+    let pocket_top = |s: &Solid| -> Vec<u32> { (6..10).flat_map(|f| between(s, f, 5)).collect() };
+    for x in [1.0, 1.0005] {
+        let s = boss_in_pocket([x, x, 40.0 - x, 40.0 - x], 5.0, &[(0.0, 10.0), (0.0, 5.0)]);
+        refused(
+            &s,
+            &pocket_top(&s),
+            ChamferSide::Inside,
+            code::UNSUPPORTED,
+            "/geometry/select/edges",
+            &["the bevels meet each other or another edge of the top face"],
+        );
+    }
+    let s = boss_in_pocket([1.01, 1.01, 38.99, 38.99], 5.0, &[(0.0, 10.0), (0.0, 5.0)]);
+    let p = plan(&chamfer(ChamferSide::Inside), &ctx(&s, &pocket_top(&s)));
+    assert!(p.is_ok(), "{p:?}");
+}
+
+/// A closed picked edge whose seam another picked edge ends at is refused with that cause,
+/// never walked into the other edges.
+#[test]
+fn a_closed_edges_seam_shared_with_other_picked_edges_is_unsupported() {
+    let s = boss_in_pocket([5.0, 5.0, 35.0, 35.0], 5.0, &[(0.0, 10.0), (0.0, 5.0)]);
+    let top = boss_top(&s);
+    let mut edges = s.edges.clone();
+    // The boss's top as one closed edge, its seam where the first top edge starts.
+    let mut ring: Vec<u32> = Vec::new();
+    let seam = edges.edges[top[0] as usize].vertices[0];
+    for &t in &top {
+        ring.extend_from_slice(&edges.edges[t as usize].vertices);
+    }
+    ring.push(seam);
+    let faces = edges.edges[top[0] as usize].faces.clone();
+    edges.edges.push(crate::PartEdge {
+        vertices: vec![seam, ring[1], seam],
+        faces,
+    });
+    let closed = (edges.edges.len() - 1) as u32;
+    let mut c = ctx(&s, &[closed, top[0], top[1], top[2], top[3]]);
+    c.part_edges = Some(Arc::new(edges));
+    let e = plan(&chamfer(ChamferSide::Outside), &c).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
+    assert!(
+        e.message
+            .contains("a closed picked edge and other picked edges meet"),
+        "{e:?}"
+    );
+}

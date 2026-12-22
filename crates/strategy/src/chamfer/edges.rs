@@ -5,15 +5,17 @@
 //! shared end vertices and a face's boundary as its unpaired directed edges (a closed
 //! 2-manifold's faces and edges, de Berg et al., "Computational Geometry", 3rd ed., 2008, §2.2);
 //! the level sets of the distance to a loop by `geom::offset` (Liu et al. 2007) and segment
-//! crossing by orientation signs (de Berg et al., §2.1).
+//! crossing by orientation signs and point-to-segment distance (de Berg et al., §2.1).
 //!
 //! **The scope** is the reference's (`reference::bevel`, M2j.15), refused with its reasons, so
 //! that the strategy never cuts a bevel the oracle has no model for: the picked edges chain into
 //! closed loops (an open chain is `unsupported`, naming its ends; so is a vertex three picked
-//! edges meet); along each loop a vertical wall below meets one horizontal planar face above
-//! (normals within `mesh::cylinder::ANGLE_TOL` of across or along +Z, the owner's value of D139),
-//! the loop's points at one height (within `cylinder::RADIAL_TOL`); the bevel is no deeper than
-//! the wall below it; and the bevels meet neither each other nor another edge of the top face.
+//! edges meet, or a closed edge's seam another picked edge ends at); along each loop a vertical
+//! wall below meets one horizontal planar face above (normals within `mesh::cylinder::ANGLE_TOL`
+//! of across or along +Z, the owner's value of D139), the loop's points at one height (within
+//! `cylinder::RADIAL_TOL`); the bevel is no deeper than the wall below it; and no bevel's inner
+//! line crosses, touches or comes within `cylinder::RADIAL_TOL` (the reference's `MEET_TOL`) of
+//! another's or another edge of the top face.
 //! A loop whose top is not the stock top is `unsupported` for M2j.6's reason (an edge below it
 //! needs D136's reading of the cone against the part and the material; M2j.7).
 //!
@@ -42,6 +44,7 @@ use crate::PartEdge;
 use crate::StrategyError;
 use crate::WALL_MARGIN;
 use crate::code;
+use crate::dropcutter::body::MAX_GRID_WORK;
 use crate::picked::material_above;
 use crate::profile::LINEARIZE_TOL;
 use crate::profile::MAX_POINTS;
@@ -62,11 +65,13 @@ use pathcraft_mesh::cylinder::RADIAL_TOL;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-/// Most segment pairs the check that the bevels meet nothing compares (AGENTS.md rule 3).
-pub const MAX_MEET_WORK: u64 = 50_000_000;
+/// Most segment pairs the check that the bevels meet nothing compares (AGENTS.md rule 3): the
+/// strategy's cap on a part-sized loop of cheap steps, `dropcutter::body::MAX_GRID_WORK`.
+pub const MAX_MEET_WORK: u64 = MAX_GRID_WORK as u64;
 
-/// Most triangles the reading of the loops' faces looks at, each face once (AGENTS.md rule 3).
-pub const MAX_FACE_WORK: usize = 50_000_000;
+/// Most triangles the reading of the loops' faces looks at, each face once (AGENTS.md rule 3):
+/// the same cap.
+pub const MAX_FACE_WORK: usize = MAX_GRID_WORK;
 
 /// How a face lies: horizontal facing up, vertical, or otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,19 +121,24 @@ pub(super) fn edges(
         ));
     };
     // The face of each triangle, and each face's triangles.
+    // The runs must sum to the mesh's triangles before anything is allocated by them.
+    let covered = part
+        .face_runs
+        .iter()
+        .try_fold(0usize, |a, &n| a.checked_add(n));
+    if covered != Some(mesh.triangle_count()) {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            sel.clone(),
+            "the part's faces do not cover its mesh",
+        ));
+    }
     let mut face_tris: Vec<Vec<usize>> = Vec::with_capacity(part.face_runs.len());
     let mut start = 0usize;
     for &n in &part.face_runs {
         let end = start.saturating_add(n);
         face_tris.push((start..end).collect());
         start = end;
-    }
-    if start != mesh.triangle_count() {
-        return Err(StrategyError::new(
-            code::INVALID_VALUE,
-            sel.clone(),
-            "the part's faces do not cover its mesh",
-        ));
     }
     let mut picked: Vec<&PartEdge> = Vec::with_capacity(entries.len());
     let mut seen = BTreeMap::new();
@@ -380,6 +390,20 @@ fn chain(
             by_end.entry(a).or_default().push(k);
             by_end.entry(b).or_default().push(k);
         }
+    }
+    // A closed edge is a loop of its own: its seam must not be another picked edge's end, or the
+    // walk would run on into them.
+    if let Some(&v) = picked
+        .iter()
+        .filter(|e| e.vertices.len() > 1 && e.vertices.first() == e.vertices.last())
+        .filter_map(|e| e.vertices.first())
+        .find(|v| by_end.contains_key(v))
+    {
+        let p = pos(v)?;
+        return Err(unsupported(format!(
+            "a closed picked edge and other picked edges meet at {}; such a chain is not read",
+            at(p)
+        )));
     }
     if let Some((&v, _)) = by_end.iter().find(|(_, ks)| ks.len() > 2) {
         let p = pos(v)?;
@@ -741,7 +765,7 @@ fn meets(
         // Other bevels' inner lines.
         for theirs in inner.iter().skip(li + 1) {
             for &(a, b) in mine {
-                if theirs.iter().any(|&(c, d)| crosses(a, b, c, d)) {
+                if theirs.iter().any(|&(c, d)| near_or_crossing(a, b, c, d)) {
                     return Err(near(a));
                 }
             }
@@ -749,7 +773,7 @@ fn meets(
         // The top face's other edges: crossed by the inner line, or a corner within the band.
         let theirs = others.get(top).map(Vec::as_slice).unwrap_or(&[]);
         for &(a, b) in mine {
-            if theirs.iter().any(|&(c, d)| crosses(a, b, c, d)) {
+            if theirs.iter().any(|&(c, d)| near_or_crossing(a, b, c, d)) {
                 return Err(near(a));
             }
         }
@@ -783,13 +807,18 @@ fn distance(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     (p - (a + ab * t)).length()
 }
 
-/// Whether segments `ab` and `cd` cross or touch (sharing no end).
-fn crosses(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
-    if a == c || a == d || b == c || b == d {
-        return false;
-    }
+/// Whether segments `ab` and `cd` cross, touch or come within `RADIAL_TOL` of each other (the
+/// reference's `MEET_TOL`, the same owner's value): a strict crossing by orientation signs, else
+/// the least distance from an end of one to the other.
+pub(super) fn near_or_crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
     let o = |p: Vec2, q: Vec2, r: Vec2| (q - p).cross(r - p);
     let (d1, d2, d3, d4) = (o(c, d, a), o(c, d, b), o(a, b, c), o(a, b, d));
-    ((d1 > 0.0) != (d2 > 0.0) && d1 != 0.0 && d2 != 0.0)
-        && ((d3 > 0.0) != (d4 > 0.0) && d3 != 0.0 && d4 != 0.0)
+    let strict = ((d1 > 0.0) != (d2 > 0.0) && d1 != 0.0 && d2 != 0.0)
+        && ((d3 > 0.0) != (d4 > 0.0) && d3 != 0.0 && d4 != 0.0);
+    strict
+        || distance(a, c, d)
+            .min(distance(b, c, d))
+            .min(distance(c, a, b))
+            .min(distance(d, a, b))
+            < RADIAL_TOL
 }
