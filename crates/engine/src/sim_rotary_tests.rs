@@ -2,9 +2,11 @@
 //! `sim.render_png` show the oracle's tri-dexel stock, the stock a rotary setup is judged on.
 //! The mesh a front end draws from the returned columns (`sim_region::RegionColumns::mesh`) is
 //! the oracle's stock: a vertical line through each Z ray's cell crosses it exactly at the ray's
-//! interval ends (to f32). The path's `rotary` block turns each point's tool axis onto +Z, and
-//! at each index rotation the angle is the index angle. The job is M6.14's square bar on the
-//! library's 4-axis LinuxCNC mill, faced from A = 0, 90, 180 and 270.
+//! interval ends (to f32). The path's `rotary` block gives the program's own A values and turns
+//! each point's tool axis onto +Z; a rotary setup on a chain without a single part-side rotary
+//! joint is refused. The job is a small square bar on the library's 4-axis LinuxCNC mill, faced
+//! from A = 0, 90, 180 and 270 with T1 and again at A = 90 with T2, so its program is two files,
+//! the second read from A = 0 again while the part stands at 270.
 
 use crate::load;
 use crate::pipeline;
@@ -22,8 +24,7 @@ use std::sync::Arc;
 /// oracle's input for the setup as `job.run` keeps them, without the oracle's judgement, which
 /// playback does not read (the stock is the oracle's own snapshot pass).
 fn session() -> Ctx {
-    let files = crate::rotary_tests::square_bar(|_| {});
-    let (mut ctx, _) = crate::rotary_tests::ctx(&files);
+    let (mut ctx, _) = crate::rotary_tests::ctx(&bar_files());
     let loaded = load::load_job(
         &ctx,
         &load::JobSource {
@@ -72,6 +73,39 @@ fn session() -> Ctx {
         },
     );
     ctx
+}
+
+/// A 16 mm square bar 12 mm long on the A axis, faced to 14 mm from four sides with T1, then
+/// at A = 90 down to the 12 mm square part with T2 (module docs). Small, so a pass of the
+/// oracle's sweep stays short (D111).
+fn bar_files() -> Vec<(&'static str, Vec<u8>)> {
+    let stl = crate::tests::box_stl(Vec3::new(0.0, -6.0, -6.0), Vec3::new(12.0, 6.0, 6.0));
+    let hash = sha256::hex(&stl);
+    let mut files = crate::rotary_tests::square_bar(|job| {
+        let feeds = json!({ "rpm": 18000, "cut": 1000, "plunge": 300 });
+        let face = |id: &str, tool: &str, a: f64, bottom: f64| {
+            json!({ "id": id, "tool": tool, "kind": { "facing": {} }, "feeds": feeds,
+                    "tool_axis": { "indexed": { "joints": { "A": a } } },
+                    "heights": { "bottom": bottom } })
+        };
+        let mut t2 = job["tools"][0].clone();
+        t2["id"] = json!("t2");
+        t2["tool"]["number"] = json!(2);
+        job["tools"].as_array_mut().unwrap().push(t2);
+        job["parts"][0]["source"]["sha256"] = json!(hash);
+        let s = &mut job["setups"][0];
+        s["stock"]["shape"] = json!({ "box": { "min": [0, -8, -8], "max": [12, 8, 8] } });
+        s["operations"] = json!([
+            face("a0", "t", 0.0, 7.0),
+            face("a90", "t", 90.0, 7.0),
+            face("a180", "t", 180.0, 7.0),
+            face("a270", "t", 270.0, 7.0),
+            face("again", "t2", 90.0, 6.0)
+        ]);
+    });
+    files.retain(|f| f.0 != "w/bar.stl");
+    files.push(("w/bar.stl", stl));
+    files
 }
 
 /// The oracle's tri-dexel stock of the session's simulation after `k` steps.
@@ -144,7 +178,7 @@ fn turned(v: Vec3, d: Vec3, deg: f64) -> Vec3 {
 /// The comparison of M5.49 on a rotary setup: `sim.stock` draws the tri-dexel stock, before the
 /// first move and after the last, and its mesh is the oracle's stock (`tri_dexel_snapshots` on
 /// the simulation's own files and input), ray for ray; the grid holds each Z ray's top. The
-/// bar's 30 mm square is faced to 24 mm: its top drops from 15 to 12.
+/// bar's top drops from 8 to 7 (A = 0's facing; T2 faces the side at A = 90).
 #[test]
 fn the_drawn_rotary_stock_is_the_oracles_tri_dexel_stock() {
     let mut ctx = session();
@@ -179,7 +213,7 @@ fn the_drawn_rotary_stock_is_the_oracles_tri_dexel_stock() {
             }
         }
         let top = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        let want = if k == 0 { 15.0 } else { 12.0 };
+        let want = if k == 0 { 8.0 } else { 7.0 };
         assert!(
             (f64::from(top) - want).abs() < 0.05,
             "top {top} at step {k}"
@@ -188,11 +222,12 @@ fn the_drawn_rotary_stock_is_the_oracles_tri_dexel_stock() {
 }
 
 /// The part turns in playback: the path's `rotary` block names A, its axis through the WCS
-/// origin along the joint's direction (-X), and an angle per point that turns the point's tool
-/// axis onto +Z; after each index rotation the angle is the index angle (0, 90, 180, 270,
-/// continuous along the path).
+/// origin (no Y or Z) along the joint's direction (-X), and at the end of every step whose line
+/// writes an A word the angle is that word's value, in both files: the second file's reading
+/// starts from A = 0, and its `G0 A90` is 90 although the part stood at 270 (not 450, which an
+/// angle unwrapped along the path would give). Every point's angle turns its tool axis onto +Z.
 #[test]
-fn the_path_turns_the_part_to_each_index_angle() {
+fn the_path_turns_the_part_by_the_programs_a_values() {
     let mut ctx = session();
     let v = Registry::new()
         .invoke(
@@ -204,7 +239,6 @@ fn the_path_turns_the_part_to_each_index_angle() {
     let path = &v["value"]["path"];
     let rotary = &path["rotary"];
     assert_eq!(rotary["joint"], "A");
-    // The axis runs through the WCS origin (D63): its point has no Y or Z.
     assert_eq!(rotary["axis_point"][1], json!(0.0));
     assert_eq!(rotary["axis_point"][2], json!(0.0));
     assert_eq!(rotary["axis_dir"], json!([-1.0, 0.0, 0.0]));
@@ -220,24 +254,89 @@ fn the_path_turns_the_part_to_each_index_angle() {
             "point {k}: axis {axis:?} turned by {a} is {up:?}"
         );
     }
-    // The angle at the end of each step that turns A alone (`G0 A…`), in program order.
-    let text = {
+    // The A word of every step's line, against the angle at the step's end.
+    let texts: Vec<String> = {
         let sim = ctx.session.simulations.values().next().unwrap();
-        String::from_utf8(sim.files[0].text.clone()).unwrap()
+        sim.files
+            .iter()
+            .map(|f| String::from_utf8(f.text.clone()).unwrap())
+            .collect()
     };
-    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(texts.len(), 2, "one file per tool");
     let ends = u32s(&path["step_ends_u32"]);
-    let step_lines = u32s(&path["step_lines_u32"]);
-    let turns: Vec<f32> = step_lines
-        .iter()
-        .zip(&ends)
-        .filter(|(l, _)| {
-            let t = lines[**l as usize - 1].trim();
-            t.starts_with("G0 A")
-        })
-        .map(|(_, &e)| angles[e as usize])
-        .collect();
-    assert_eq!(turns, [0.0, 90.0, 180.0, 270.0]);
+    let files = u32s(&path["step_files_u32"]);
+    let lines = u32s(&path["step_lines_u32"]);
+    let mut words = Vec::new();
+    for ((&e, &f), &l) in ends.iter().zip(&files).zip(&lines) {
+        let line = texts[f as usize].lines().nth(l as usize - 1).unwrap();
+        let Some(a) = line
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix('A'))
+            .map(|a| a.parse::<f32>().unwrap())
+        else {
+            continue;
+        };
+        assert_eq!(angles[e as usize], a, "file {f} line {l}: {line}");
+        words.push((f, a));
+    }
+    assert_eq!(
+        words,
+        [(0, 0.0), (0, 90.0), (0, 180.0), (0, 270.0), (1, 90.0)]
+    );
+}
+
+/// A rotary setup whose chain has no single part-side rotary joint (here a second rotary joint
+/// on the tool side) is refused as `unsupported_axis_mode`, never played back without its
+/// turn; and the tri-dexel stock's Z rays, which go out whole as `region`, are bounded by
+/// `max_cells`.
+#[test]
+fn a_rotary_setup_playback_cannot_turn_or_hold_is_refused() {
+    let mut ctx = session();
+    let reg = Registry::new();
+    let e = reg
+        .invoke(
+            &mut ctx,
+            "sim.stock",
+            json!({ "path": "w/job.json", "include_path": false, "max_cells": 1000, "stride": 256 }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_PARAMS, "{e}");
+    assert!(
+        matches!(&e.location, Some(Location::Param { pointer }) if pointer == "/max_cells"),
+        "{e:?}"
+    );
+    let e = reg
+        .invoke(
+            &mut ctx,
+            "sim.advance",
+            json!({ "path": "w/job.json", "to": 0, "max_cells": 1000, "stride": 256 }),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&e.location, Some(Location::Param { pointer }) if pointer == "/max_cells"),
+        "{e:?}"
+    );
+    // A B axis on the tool side as well: two rotary joints.
+    let sim = ctx.session.simulations.values_mut().next().unwrap();
+    let chain = &sim.input.kinematics;
+    let mut joints = chain.joints().to_vec();
+    let mut b = joints.iter().find(|j| j.is_rotary()).unwrap().clone();
+    b.name = "B".into();
+    b.dir = pathcraft_geom::UnitVec3::Y;
+    joints.push(b);
+    let mut input = (*sim.input).clone();
+    input.kinematics = pathcraft_kin::Chain::new(joints, &["A"], &["X", "Y", "Z", "B"]).unwrap();
+    sim.input = Arc::new(input);
+    for (cmd, params) in [
+        (
+            "sim.stock",
+            json!({ "path": "w/job.json", "include_path": false }),
+        ),
+        ("sim.advance", json!({ "path": "w/job.json", "to": 0 })),
+    ] {
+        let e = reg.invoke(&mut ctx, cmd, params).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE, "{cmd}: {e}");
+    }
 }
 
 /// `sim.advance` gives the tri-dexel stock as `sim.stock` does: a caller that applies every

@@ -501,38 +501,39 @@ fn rotary_stocks(
     max_cells: usize,
     cancel: &crate::Cancel,
 ) -> Result<Option<(Vec<SimStockAt>, usize)>, CommandError> {
-    let tdx = crate::sim_rotary::tri_dexels_after(sim, &timeline.steps, asked, cancel)?;
-    // The lattice is the stock's, the same at every step.
-    let Some(first) = tdx.first().and_then(Option::as_ref) else {
+    // The lattice is the stock's, the same at every step: the stock before the first move
+    // (a fresh player, which runs nothing) sizes the call before the oracle's sweep.
+    let start = pathcraft_oracle::StockPlayer::shared(
+        std::sync::Arc::clone(&sim.files),
+        std::sync::Arc::clone(&sim.input),
+    );
+    let Some(first) = start.tri_dexel() else {
         return Ok(None);
     };
     let g = first.grid;
     let stride = sim::pick_stride(g.nx, g.ny, stride, max_cells)?;
+    let rays = rotary_rays(g, max_cells)?;
     let s = stride.max(1) as usize;
     let reported = g.nx.div_ceil(s).saturating_mul(g.ny.div_ceil(s)).max(1);
-    // The oracle's cap counts every ray and further interval of each snapshot.
-    let largest = tdx
-        .iter()
-        .flatten()
-        .map(|t| t.intervals())
-        .max()
-        .unwrap_or(1)
-        .max(1);
-    let max_stocks = usize::try_from(pathcraft_oracle::MAX_SNAPSHOT_CELLS / largest)
+    // The oracle's cap counts every ray and further interval of each snapshot; a cut that
+    // splits rays adds intervals, which the oracle's own cap then refuses.
+    let each = first.intervals().max(1);
+    let max_stocks = usize::try_from(pathcraft_oracle::MAX_SNAPSHOT_CELLS / each)
         .unwrap_or(usize::MAX)
-        .min(sim::MAX_CELLS / reported)
+        .min(sim::MAX_CELLS / reported.saturating_add(rays).max(1))
         .clamp(1, MAX_STOCKS);
     if asked.len() > max_stocks {
         return Err(param_error(
             "/at_many",
             format!(
-                "{} stocks asked; this tri-dexel stock ({} × {} Z rays, {largest} rays and intervals, {reported} cells returned at stride {stride}) allows {max_stocks} per call with `at`",
+                "{} stocks asked; this tri-dexel stock ({} × {} Z rays, {each} rays and intervals, {reported} cells returned at stride {stride}) allows {max_stocks} per call with `at`",
                 asked.len(),
                 g.nx,
                 g.ny
             ),
         ));
     }
+    let tdx = crate::sim_rotary::tri_dexels_after(sim, &timeline.steps, asked, cancel)?;
     let mut grids = Vec::with_capacity(asked.len());
     for (k, t) in asked.iter().zip(&tdx) {
         let Some(t) = t else {
@@ -542,6 +543,35 @@ fn rotary_stocks(
         grids.push(stock_at(timeline, *k, &grid, Some(region)));
     }
     Ok(Some((grids, max_stocks)))
+}
+
+/// The Z rays of a rotary setup's tri-dexel lattice `g`, which go out at full resolution as
+/// `region` (M5.49's columns, drawn exactly): more than `max_cells` of them is an error at
+/// `/max_cells`, never a region cut short.
+fn rotary_rays(
+    g: pathcraft_oracle::heightmap::Grid,
+    max_cells: usize,
+) -> Result<usize, CommandError> {
+    let rays = g.nx.saturating_mul(g.ny);
+    if rays > max_cells {
+        return Err(param_error(
+            "/max_cells",
+            format!(
+                "the tri-dexel stock has {rays} Z rays ({} × {}), which go out whole as `region`; that is more than max_cells {max_cells}: raise max_cells",
+                g.nx, g.ny
+            ),
+        ));
+    }
+    Ok(rays)
+}
+
+/// The Z rays of tri-dexel stock `t` as the region drawn in place of the grid, or the region
+/// as failed with the reason it cannot be given.
+fn rotary_region(t: &pathcraft_oracle::tridexel::TriDexel) -> SimRegion {
+    match crate::sim_rotary::columns(t) {
+        Ok(c) => SimRegion::of_columns(&c),
+        Err(why) => SimRegion::failed(why),
+    }
 }
 
 /// A rotary setup's tri-dexel stock `t` as `sim.stock` and `sim.advance` give it: its Z rays'
@@ -558,8 +588,7 @@ pub(crate) fn rotary_grid(
         top: t.stock_top(),
     };
     let grid = sim::reduce_heights(&h, stride);
-    let region = SimRegion::of_columns(&crate::sim_rotary::columns(t));
-    (grid, region)
+    (grid, rotary_region(t))
 }
 
 /// The stock after `k` steps of `timeline` as `sim.stock` returns it.
@@ -720,6 +749,8 @@ impl Command for Stock {
             .simulations
             .get(&key)
             .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no simulation"))?;
+        // A rotary setup plays back with its part turning, or not at all.
+        let turn = crate::sim_rotary::check(&sim.input)?;
         let include_path = p.include_path.unwrap_or(true);
         let timeline = if include_path {
             sim::timed_timeline(sim, tol, max_segments)?
@@ -838,20 +869,19 @@ impl Command for Stock {
                     .map(|&(segments, seconds)| SimWait { segments, seconds })
                     .collect(),
                 timing: timing(&timeline, &mut diagnostics),
-                rotary: crate::sim_rotary::turn_of(&sim.input)
-                    .filter(|_| crate::sim_rotary::is_rotary(&sim.input))
-                    .map(|turn| {
-                        let angles: Vec<u8> = crate::sim_rotary::angles(&turn, &timeline.points)
-                            .iter()
-                            .flat_map(|&a| (a as f32).to_le_bytes())
-                            .collect();
-                        SimRotary {
-                            joint: turn.joint,
-                            axis_point: [turn.point.x, turn.point.y, turn.point.z],
-                            axis_dir: [turn.dir.x, turn.dir.y, turn.dir.z],
-                            angles_f32: base64::encode(&angles),
-                        }
-                    }),
+                rotary: turn.map(|turn| {
+                    let angles: Vec<u8> = timeline
+                        .angles
+                        .iter()
+                        .flat_map(|&a| (a as f32).to_le_bytes())
+                        .collect();
+                    SimRotary {
+                        joint: turn.joint,
+                        axis_point: [turn.point.x, turn.point.y, turn.point.z],
+                        axis_dir: [turn.dir.x, turn.dir.y, turn.dir.z],
+                        angles_f32: base64::encode(&angles),
+                    }
+                }),
             })
         } else {
             None
@@ -1068,7 +1098,7 @@ impl Command for Advance {
         };
         // A rotary setup's stock is the oracle's tri-dexel one (M6.17), whose lattice the
         // player gives; a table setup's grid is its final stock's.
-        let rotary = crate::sim_rotary::is_rotary(&sim.input);
+        let rotary = crate::sim_rotary::check(&sim.input)?.is_some();
         let table_grid = sim.final_stock.as_ref().map(|s| s.grid);
         if !rotary && table_grid.is_none() {
             return Err(no_model(&diagnostics));
@@ -1093,6 +1123,9 @@ impl Command for Advance {
             return Err(no_model(&diagnostics));
         };
         let stride = sim::pick_stride(lattice.nx, lattice.ny, p.stride, max_cells)?;
+        if rotary {
+            rotary_rays(lattice, max_cells)?;
+        }
         let steps = play.steps();
         if p.to > steps {
             return Err(param_error(
@@ -1245,8 +1278,7 @@ fn rotary_advance(
     };
     let heights = sim::reduce_rect_of(&h, stride, rect);
     let bytes: Vec<u8> = heights.iter().flat_map(|h| h.to_le_bytes()).collect();
-    let region =
-        (full || changed.is_some()).then(|| SimRegion::of_columns(&crate::sim_rotary::columns(t)));
+    let region = (full || changed.is_some()).then(|| rotary_region(t));
     SimAdvance {
         setup: String::new(),
         steps: 0,

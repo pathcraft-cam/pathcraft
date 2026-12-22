@@ -12,18 +12,15 @@
 //!   cells, as for a thread's region; the grid beside it holds each Z ray's top ([`tops`]), so
 //!   its cells without material (`bottom`) draw nothing.
 //! * The part turning (`rotary` in `sim.stock`'s path, [`Turn`]): on a chain whose only rotary
-//!   joint turns the part, each point of the path gets the joint's angle, which turns the whole
+//!   joint turns the part (`Chain::single_part_rotary`), each point of the path gets the
+//!   joint's value as the program commands it (`sim::Timeline::angles`), which turns the whole
 //!   scene (part, stock, path and tool) about the joint's axis so that the tool stands as it
-//!   does on the machine. The angle comes from the point's tool axis: the turn about the joint's
-//!   axis that takes it to the tool side's +Z, unwrapped along the path from the reader's start
-//!   value (0), so it is the joint's value up to whole turns. The oracle's subdivision of a
-//!   rotary move (`fk::subdivide`) turns at most a quarter turn per piece, so the unwrapping
-//!   follows every move the way it turns.
+//!   does on the machine. A rotary setup on any other chain is `unsupported_axis_mode`
+//!   ([`check`]), never played back without its turn.
 //!
 //! Source: the oracle's tri-dexel stock and forward kinematics (docs/oracle.md §2 step 1b and
-//! step 3, "Snapshots" and "Playback"); the angle of a rotation about a unit axis that takes one
-//! vector onto another, from their components normal to the axis (`atan2` of the triple
-//! product and the dot product).
+//! step 3, "Snapshots" and "Playback"); the joint values of the program, a subdivided move's
+//! pieces solved by `kin::ik` (architecture §12.1).
 
 use crate::Cancel;
 use crate::CommandError;
@@ -32,7 +29,6 @@ use crate::sim::Simulation;
 use crate::sim::Step;
 use crate::sim::snapshot_at;
 use crate::sim_region::RegionColumns;
-use pathcraft_geom::Pose;
 use pathcraft_geom::Vec3;
 use pathcraft_oracle::Clearance;
 use pathcraft_oracle::SnapshotAt;
@@ -40,10 +36,28 @@ use pathcraft_oracle::VerifyInput;
 use pathcraft_oracle::tridexel::TriDexel;
 use std::collections::BTreeMap;
 
-/// Whether the oracle judges `input` on its tri-dexel stock: a rotary setup (a cylinder
-/// clearance, D68; the oracle's own rule).
+/// Whether the oracle judges `input` on its tri-dexel stock: a rotary setup, which has a
+/// cylinder clearance (D68), the oracle's own test for a program that is not a laser's (which
+/// `sim.*` never plays back on a stock).
 pub fn is_rotary(input: &VerifyInput) -> bool {
     matches!(input.expect.clearance, Clearance::Cylinder { .. })
+}
+
+/// The turn of a rotary setup ([`turn_of`]): `None` on a table setup, `unsupported_axis_mode`
+/// for a rotary setup whose chain has no single part-side rotary joint, which playback cannot
+/// turn the part by (rule 2: refused, never shown without the turn).
+pub fn check(input: &VerifyInput) -> Result<Option<Turn>, CommandError> {
+    if !is_rotary(input) {
+        return Ok(None);
+    }
+    turn_of(input).map(Some).ok_or_else(|| {
+        CommandError::new(
+            code::UNSUPPORTED_AXIS_MODE,
+            "this setup turns the part on a rotary axis, and its machine's chain has no single \
+             part-side rotary joint: playback turns the part by one such joint (M6), so it \
+             shows nothing here",
+        )
+    })
 }
 
 /// The point of the program the stock after the first `k` of `steps` stands for: as
@@ -117,8 +131,8 @@ pub fn tops(t: &TriDexel) -> Vec<f32> {
 
 /// Every Z ray of `t` that holds material as a column of M5.49's mesh (module docs): ray `(i,
 /// j)` of the grid is the column over lattice cell `(i0 + i, j0 + j)`, whose centre the ray
-/// runs through, with the ray's intervals.
-pub fn columns(t: &TriDexel) -> RegionColumns {
+/// runs through, with the ray's intervals. A cell index beyond 64 bits is an error.
+pub fn columns(t: &TriDexel) -> Result<RegionColumns, String> {
     let g = t.grid;
     let mut columns = BTreeMap::new();
     for j in 0..g.ny {
@@ -127,22 +141,25 @@ pub fn columns(t: &TriDexel) -> RegionColumns {
             if iv.is_empty() {
                 continue;
             }
-            let (Ok(di), Ok(dj)) = (i64::try_from(i), i64::try_from(j)) else {
-                continue;
+            let at = |k0: i64, k: usize| {
+                i64::try_from(k)
+                    .ok()
+                    .and_then(|k| k0.checked_add(k))
+                    .ok_or_else(|| format!("the Z ray ({i}, {j}) has no 64-bit cell index"))
             };
             columns.insert(
-                (g.i0.saturating_add(di), g.j0.saturating_add(dj)),
+                (at(g.i0, i)?, at(g.j0, j)?),
                 iv.iter()
                     .map(|&[lo, hi]| (f64::from(lo), f64::from(hi)))
                     .collect(),
             );
         }
     }
-    RegionColumns {
+    Ok(RegionColumns {
         cell: g.cell,
         columns,
         unsupported: None,
-    }
+    })
 }
 
 /// How the part turns in playback (module docs): the rotary joint that turns it and its axis
@@ -158,17 +175,12 @@ pub struct Turn {
     pub dir: Vec3,
 }
 
-/// The turn of `input`'s chain: its one rotary joint when that joint is part-side and every
-/// tool-side joint is linear (the indexed 4th axis, M6); `None` otherwise, among them a chain
-/// without a rotary joint.
+/// The turn of `input`'s chain: its one rotary joint when that joint is part-side
+/// (`Chain::single_part_rotary`, the indexed 4th axis of M6); `None` otherwise, among them a
+/// chain without a rotary joint.
 pub fn turn_of(input: &VerifyInput) -> Option<Turn> {
     let chain = &input.kinematics;
-    let joints = chain.joints();
-    let mut rotary = joints.iter().enumerate().filter(|(_, j)| j.is_rotary());
-    let (index, joint) = rotary.next()?;
-    if rotary.next().is_some() || !chain.part_side().contains(&index) {
-        return None;
-    }
+    let joint = chain.joints().get(chain.single_part_rotary()?)?;
     let pathcraft_kin::JointKind::Rotary { pivot, .. } = joint.kind else {
         return None;
     };
@@ -177,38 +189,4 @@ pub fn turn_of(input: &VerifyInput) -> Option<Turn> {
         point: pivot,
         dir: joint.dir.get(),
     })
-}
-
-/// The turn about `dir` (unit) that takes `a` onto `b` seen along `dir`, degrees in
-/// `(-180, 180]`; `None` when either lies along `dir`.
-pub fn angle_about(dir: Vec3, a: Vec3, b: Vec3) -> Option<f64> {
-    let a = a - dir * a.dot(dir);
-    let b = b - dir * b.dot(dir);
-    if a.length() < 1e-9 || b.length() < 1e-9 {
-        return None;
-    }
-    let deg = pathcraft_geom::m::atan2(dir.dot(a.cross(b)), a.dot(b)).to_degrees();
-    deg.is_finite().then_some(deg)
-}
-
-/// The joint's angle at each of `points` (module docs), degrees: the turn that takes the
-/// point's tool axis to +Z, unwrapped along the points from 0. A point whose axis lies along
-/// the joint's axis keeps the angle before it.
-pub fn angles(turn: &Turn, points: &[Pose]) -> Vec<f64> {
-    let z = Vec3::new(0.0, 0.0, 1.0);
-    let mut prev = 0.0f64;
-    points
-        .iter()
-        .map(|p| {
-            if let Some(a) = angle_about(turn.dir, p.axis.get(), z) {
-                // The whole turns that bring it nearest the angle before it.
-                let k = ((prev - a) / 360.0).round();
-                let unwrapped = a + 360.0 * k;
-                if unwrapped.is_finite() {
-                    prev = unwrapped;
-                }
-            }
-            prev
-        })
-        .collect()
 }

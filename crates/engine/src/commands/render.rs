@@ -438,13 +438,14 @@ fn rotary_picture(
     size: u32,
     cancel: &crate::Cancel,
 ) -> Result<Option<Option<(Image, f64, usize)>>, CommandError> {
-    if !crate::sim_rotary::is_rotary(input) {
+    if crate::sim_rotary::check(input)?.is_none() {
         return Ok(None);
     }
     let Some(last) = files.len().checked_sub(1) else {
         return Ok(Some(None));
     };
     let points = [
+        // Before the first line of the first file: the stock before the first move.
         pathcraft_oracle::SnapshotAt { file: 0, line: 0 },
         pathcraft_oracle::SnapshotAt {
             file: last,

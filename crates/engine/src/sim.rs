@@ -102,6 +102,10 @@ pub struct Step {
 #[derive(Debug, Clone, Default)]
 pub struct Timeline {
     pub points: Vec<Pose>,
+    /// On a chain whose only rotary joint turns the part (`Chain::single_part_rotary`, M6.17):
+    /// that joint's value at each point, degrees, as the program commands it (a piece of a
+    /// subdivided move by `kin::ik` nearest the piece before it); empty on any other chain.
+    pub angles: Vec<f64>,
     pub classes: Vec<u8>,
     pub steps: Vec<Step>,
     /// `(first step, T number)`: the tool from that step on.
@@ -211,6 +215,8 @@ fn kinematics_error(file: &str, line: usize, e: fk::FkError) -> CommandError {
 
 struct Builder<'a> {
     input: &'a VerifyInput,
+    /// The chain's single part-side rotary joint, whose value each point records.
+    rot: Option<usize>,
     max: usize,
     t: Timeline,
     clock: Option<Clock>,
@@ -219,25 +225,38 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    fn push(&mut self, to: Pose, class: u8) -> Result<(), CommandError> {
+    fn push(&mut self, to: Pose, class: u8, angle: f64) -> Result<(), CommandError> {
         if self.t.classes.len() >= self.max {
             return Err(too_many(self.max));
         }
         self.t.points.push(to);
         self.t.classes.push(class);
+        if self.rot.is_some() {
+            self.t.angles.push(angle);
+        }
         Ok(())
     }
 
-    /// Starts a segment chain at `from`: a jump when it is not where the last one ended.
-    fn start_at(&mut self, from: Pose) -> Result<(), CommandError> {
+    /// Starts a segment chain at `from` (the rotary joint at `angle`): a jump when it is not
+    /// where the last one ended.
+    fn start_at(&mut self, from: Pose, angle: f64) -> Result<(), CommandError> {
+        let same = |b: &Builder| b.rot.is_none() || b.t.angles.last() == Some(&angle);
         match self.t.points.last() {
             None => {
                 self.t.points.push(from);
+                if self.rot.is_some() {
+                    self.t.angles.push(angle);
+                }
                 Ok(())
             }
-            Some(last) if *last == from => Ok(()),
-            Some(_) => self.push(from, seg::JUMP),
+            Some(last) if *last == from && same(self) => Ok(()),
+            Some(_) => self.push(from, seg::JUMP, angle),
         }
+    }
+
+    /// The rotary joint's value among the joint values `v` (degrees); 0 without one.
+    fn angle_of(&self, v: &[f64]) -> f64 {
+        self.rot.and_then(|r| v.get(r).copied()).unwrap_or(0.0)
     }
 
     fn pose(&self, j: &gcode::Joints, file: &str, line: usize) -> Result<Pose, CommandError> {
@@ -259,13 +278,57 @@ impl Builder<'_> {
         let a = fk::values(chain, from).map_err(err)?;
         let b = fk::values(chain, to).map_err(err)?;
         let pieces = fk::subdivide(chain, &a, &b, tol).map_err(err)?;
+        let (a0, b0) = (self.angle_of(&a), self.angle_of(&b));
         if let Some(first) = pieces.first() {
-            self.start_at(first.from)?;
+            self.start_at(first.from, a0)?;
         }
-        for p in pieces {
-            self.push(p.to, class)?;
+        let n = pieces.len();
+        // Within a move that turns the joint, a piece's end is the solution nearest the piece
+        // before it (`kin::ik`; the oracle's pieces turn at most a quarter turn); the move's end
+        // is the program's own value.
+        let mut prev: Vec<f64> = a.clone();
+        for (k, p) in pieces.into_iter().enumerate() {
+            let angle = if k + 1 == n || a0 == b0 {
+                b0
+            } else {
+                let v = self.solve(p.to, &prev, file, line)?;
+                let angle = self.angle_of(&v);
+                prev = v;
+                angle
+            };
+            self.push(p.to, class, angle)?;
         }
         Ok(())
+    }
+
+    /// The joint values (degrees for a rotary joint) that put the tool at `pose`, nearest
+    /// `prev` (`kin::ik`).
+    fn solve(
+        &self,
+        pose: Pose,
+        prev: &[f64],
+        file: &str,
+        line: usize,
+    ) -> Result<Vec<f64>, CommandError> {
+        let chain = &self.input.kinematics;
+        let rad: Vec<f64> = chain
+            .joints()
+            .iter()
+            .zip(prev)
+            .map(|(j, &v)| if j.is_rotary() { v.to_radians() } else { v })
+            .collect();
+        let v = pathcraft_kin::ik(chain, pose, &pathcraft_kin::Joints(rad), &[]).map_err(|e| {
+            CommandError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                format!("{file} line {line}: a piece of a rotary move: {e:?}"),
+            )
+        })?;
+        Ok(chain
+            .joints()
+            .iter()
+            .zip(v.0)
+            .map(|(j, v)| if j.is_rotary() { v.to_degrees() } else { v })
+            .collect())
     }
 
     fn event(&mut self, ev: &gcode::Event, tol: f64, file: &str) -> Result<bool, CommandError> {
@@ -299,14 +362,18 @@ impl Builder<'_> {
                     return Err(too_many(self.max));
                 }
                 let fine = path.chord_count(self.fine_eps).unwrap_or(0);
-                self.start_at(self.pose(from, file, line)?)?;
+                let chain = &self.input.kinematics;
+                let angle = self.angle_of(
+                    &fk::values(chain, from).map_err(|e| kinematics_error(file, line, e))?,
+                );
+                self.start_at(self.pose(from, file, line)?, angle)?;
                 for theta in path.chord_angles(k).into_iter().skip(1) {
                     let j = gcode::Joints {
                         xyz: path.point(theta),
                         ..*from
                     };
                     let p = self.pose(&j, file, line)?;
-                    self.push(p, seg::FEED | ARC_FLAG)?;
+                    self.push(p, seg::FEED | ARC_FLAG, angle)?;
                 }
                 let circle = path
                     .z_helix()
@@ -486,6 +553,7 @@ fn build(
     let machine = reader_machine(input);
     let mut b = Builder {
         input,
+        rot: input.kinematics.single_part_rotary(),
         max: max_segments,
         t: Timeline {
             tol,
@@ -558,10 +626,15 @@ fn build(
         b.t.seconds.resize(n, 0.0);
     }
     if b.t.points.is_empty() {
+        let start_err =
+            |e| CommandError::new(code::UNSUPPORTED_AXIS_MODE, format!("the start pose: {e}"));
         b.t.points
-            .push(fk::pose_of(&input.kinematics, &machine.start).map_err(|e| {
-                CommandError::new(code::UNSUPPORTED_AXIS_MODE, format!("the start pose: {e}"))
-            })?);
+            .push(fk::pose_of(&input.kinematics, &machine.start).map_err(start_err)?);
+        if b.rot.is_some() {
+            let v = fk::values(&input.kinematics, &machine.start).map_err(start_err)?;
+            let angle = b.angle_of(&v);
+            b.t.angles.push(angle);
+        }
     }
     Ok(b.t)
 }
