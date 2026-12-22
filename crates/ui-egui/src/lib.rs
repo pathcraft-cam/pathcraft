@@ -61,6 +61,7 @@ pub mod placement;
 pub mod prefs;
 pub mod program_bar;
 mod ribbon;
+pub mod rotary;
 pub mod selection;
 mod shortcuts;
 mod simulation;
@@ -950,6 +951,8 @@ mod layout_tests;
 mod reuse_tests;
 #[cfg(test)]
 mod ribbon_tests;
+#[cfg(test)]
+mod rotary_tests;
 #[cfg(test)]
 mod selection_body_tests;
 #[cfg(test)]
