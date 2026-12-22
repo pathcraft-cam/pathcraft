@@ -17,8 +17,8 @@
 //! reaches upward without end (oracle.md §2 step 3), so the solid a straight move sweeps is the
 //! Minkowski sum of a convex solid and a segment, convex itself, and meets every line in one
 //! interval:
-//! - a Z ray at `(x, y)` loses `[h, ∞)`, `h` the heightmap's own [`cutter_min_z`], so the Z
-//!   rays carry the heightmap's heights exactly;
+//! - a Z ray at `(x, y)` loses `[h, ∞)`, `h` the heightmap's own
+//!   [`crate::heightmap::cutter_min_z`], so the Z rays carry the heightmap's heights exactly;
 //! - an X ray at `(y₀, z₀)` meets the cutter's section at height `z₀`, a disc of radius
 //!   `s(z₀ − z(t))` about the tip's `(x(t), y(t))`. The section radius `s` is concave and
 //!   nondecreasing in the height above the tip for every convex profile, so along the move
@@ -30,24 +30,34 @@
 //!   searches to `sweep_search_mm` of tip travel otherwise, as the heightmap's;
 //! - a Y ray likewise, with X and Y exchanged.
 //!
+//! A necked cutter (#41, its shank narrower than itself) is two convex pieces instead: its flutes,
+//! the cutter cut off at the flute length (a half-space, so still convex, and the stretch of the
+//! move within the cap below a line one interval), and the shank's column from their top up. A
+//! Z ray loses the flutes' interval where they pass under stock they do not reach the top of
+//! ([`crate::heightmap::neck`]); X and Y rays lose both pieces' chords.
+//!
 //! The order-dependent observations of a feed move (shank, start height, deepest, changed
 //! cells, contact) are the heightmap's, taken on the Z rays, so both models report the same
-//! (the corpus test holds them to it).
+//! (the corpus test holds them to it). After a necked cutter's hollow they may read lower: the
+//! heightmap keeps a column's top over the hollow and counts its stock again.
 
 use crate::fk::PoseSegment;
 use crate::heightmap::CellRect;
 use crate::heightmap::Contact;
 use crate::heightmap::FeedContact;
 use crate::heightmap::Grid;
+use crate::heightmap::Neck;
 use crate::heightmap::RapidContact;
+use crate::heightmap::RapidSweep;
 use crate::heightmap::Skips;
 use crate::heightmap::StockModel;
 use crate::heightmap::Unsupported;
 use crate::heightmap::box_dist;
-use crate::heightmap::cutter_min_z;
 use crate::heightmap::flat_min_z;
+use crate::heightmap::neck;
 use crate::heightmap::require_z;
 use crate::heightmap::rows;
+use crate::heightmap::sweep_min_z;
 use crate::heightmap::union_rect;
 use crate::input::Resolution;
 use crate::input::StockShape;
@@ -383,6 +393,9 @@ struct ZCell {
     i: usize,
     shank: Option<f64>,
     new: Option<f32>,
+    /// A necked cutter's flutes under stock they do not reach the top of (#41): their highest
+    /// top over the cell ([`Neck::Undercuts`]).
+    undercut: Option<f64>,
 }
 
 /// What removing `[lo, hi]` does to sorted disjoint intervals: the intervals it meets are
@@ -632,6 +645,14 @@ impl TriDexel {
             .sum()
     }
 
+    /// The bytes its rays hold: 8 per entry of [`TriDexel::intervals`] (an interval's two
+    /// `f32` ends), as [`crate::MAX_SNAPSHOT_CELLS`] counts a snapshot's entries.
+    pub fn memory_bytes(&self) -> usize {
+        usize::try_from(self.intervals())
+            .unwrap_or(usize::MAX)
+            .saturating_mul(8)
+    }
+
     /// The top of the material on the Z ray of cell `(i, j)`, if any.
     pub fn z_top(&self, i: usize, j: usize) -> Option<f32> {
         let k = j.checked_mul(self.grid.nx)?.checked_add(i)?;
@@ -682,8 +703,10 @@ impl TriDexel {
     /// skips only work whose result is known beforehand (M6.20, D93): on the Z rays the
     /// heightmap's skips (cells out of the tool's reach, the shank and the cutter where the
     /// stock stands too low for them), on the X and Y rays those without material within the
-    /// cutter's reach along them. The tests of the rays (heights, chords) read only the stock
-    /// before the move, each ray's own, so they run on several cores (`par`). The Z rays are
+    /// cutter's reach along them. A necked cutter (#41) undercuts Z rays and cuts each X and Y
+    /// ray with its two pieces as the reference does. The tests of the rays (heights, chords)
+    /// read only the stock before the move, each ray's own, so they run on several cores
+    /// (`par`). The Z rays are
     /// then cut on the calling thread in the reference's order, the X and Y rays one layer an
     /// item on several cores (each layer's rays are its own), the removed lengths summed in the
     /// reference's order; a move one of whose rays could pass `max_intervals` is cut on the
@@ -721,6 +744,7 @@ impl TriDexel {
         // measured on several cores and applied here in the heightmap's order (oracle.md §3,
         // "Several cores").
         let skips = Skips::new(cutter, seg, grow, reach, g.cell);
+        let max = self.max_intervals;
         let z = &self.z;
         let bottom = self.bottom;
         let rows = par::map(j_hi.saturating_sub(j_lo), ROWS_PER_ITEM, |n| {
@@ -744,14 +768,25 @@ impl TriDexel {
                     None
                 };
                 let new = if skips.cutter_may(cutter, x, y, old32) {
-                    cutter_min_z(cutter, x, y, a, b)
+                    sweep_min_z(cutter, x, y, a, b)
                         .map(|z| z as f32)
                         .filter(|&n| n < old32)
                 } else {
                     None
                 };
+                // Read on the stock before the move, as the reference reads it: only this
+                // cell's own cut changes its ray.
+                let undercut = match new.map(|_| neck(cutter, x, y, a, b, old)) {
+                    Some(Neck::Undercuts { top }) => Some(top),
+                    _ => None,
+                };
                 if shank.is_some() || new.is_some() {
-                    cells.push(ZCell { i, shank, new });
+                    cells.push(ZCell {
+                        i,
+                        shank,
+                        new,
+                        undercut,
+                    });
                 }
             }
             cells
@@ -759,7 +794,13 @@ impl TriDexel {
         for (n, cells) in rows.into_iter().enumerate() {
             let j = j_lo + n;
             let y = g.cy(j);
-            for ZCell { i, shank, new } in cells {
+            for ZCell {
+                i,
+                shank,
+                new,
+                undercut,
+            } in cells
+            {
                 let x = g.cx(i);
                 if let Some(e) = shank
                     && e > shank_excess
@@ -771,6 +812,27 @@ impl TriDexel {
                 let k = j * g.nx + i;
                 let old = self.z.top(k).map_or(f64::NEG_INFINITY, f64::from);
                 let new = f64::from(new32);
+                // A necked cutter's flutes under stock they do not reach the top of (#41), as
+                // in the reference: the ray loses what they sweep, up to their highest top.
+                if let Some(top) = undercut {
+                    if self.z.cut(k, new32, top as f32, max, &mut buf).is_err() {
+                        return Err(self.too_many());
+                    }
+                    let removed = (top - new.max(self.bottom)).max(0.0);
+                    out.contact.cells += 1;
+                    out.contact.removed_volume += removed * area;
+                    if removed > deepest {
+                        deepest = removed;
+                        out.deepest = Some([x, y, new]);
+                    }
+                    if new32 < a.z as f32 && out.below_start.is_none() {
+                        out.below_start = Some([x, y, new]);
+                    }
+                    if out.undercut.is_none() {
+                        out.undercut = Some([x, y, new]);
+                    }
+                    continue;
+                }
                 // A box's Z ray that is still one interval from its bottom loses `old − new`,
                 // as before (bit for bit). A cylinder's Z rays end at their chord, and a ray
                 // that a cut at another axis split (a tunnel) loses what the cut removes.
@@ -807,36 +869,60 @@ impl TriDexel {
         let (ii, ih) = g.i_range(x0, x1);
         let swap = |p: Vec3| Vec3::new(p.y, p.x, p.z);
         let (xr, yr) = (&self.x, &self.y);
-        let max = self.max_intervals;
+        // A necked cutter (#41) is two convex pieces, each cutting its own chord of a ray, the
+        // flutes' before the shank's, as in the reference; any other is one piece. A piece's
+        // chord lies within the cutter's reach (the shank is narrower), so the reach's filters
+        // hold for both.
+        let pieces = necked_pieces(cutter, a, b);
+        // Each piece's cut adds at most one interval to a ray.
+        let extra = pieces.len().saturating_sub(1);
         let layers = par::map(self.zl.nz.saturating_sub(ks), 1, |n| {
             let k = ks + n;
             let zk = self.cz(k);
-            // Only the rays a chord changes; whether one could pass `max` intervals.
+            // Only the chords that change a ray, tested on the stock before the move (a chord
+            // that misses it misses it after the earlier pieces' cuts too); whether a ray could
+            // pass `max` intervals.
             let mut risky = false;
             let mut keep = |rays: &Rays, n: usize, lo: f32, hi: f32| {
                 let (Some(&h), Some(m)) = (rays.head.get(n), rays.more.get(n)) else {
                     return false;
                 };
                 let hit = ray_hit(h, m, lo, hi);
-                risky |= hit && after_bound(h, m) > max;
+                risky |= hit && after_bound(h, m).saturating_add(extra) > max;
                 hit
             };
-            let xs: Vec<(usize, f32, f32)> = in_blocks(xr, k, ji, jh, x0, x1)
-                .filter(|&j| material_near(xr, k * g.ny + j, x0, x1))
-                .filter_map(|j| {
-                    line_chord(cutter, a, b, g.cy(j), zk)
-                        .map(|(lo, hi)| (k * g.ny + j, lo as f32, hi as f32))
-                })
-                .filter(|&(n, lo, hi)| keep(xr, n, lo, hi))
-                .collect();
-            let ys: Vec<(usize, f32, f32)> = in_blocks(yr, k, ii, ih, y0, y1)
-                .filter(|&i| material_near(yr, k * g.nx + i, y0, y1))
-                .filter_map(|i| {
-                    line_chord(cutter, swap(a), swap(b), g.cx(i), zk)
-                        .map(|(lo, hi)| (k * g.nx + i, lo as f32, hi as f32))
-                })
-                .filter(|&(n, lo, hi)| keep(yr, n, lo, hi))
-                .collect();
+            let mut xs: Vec<(usize, f32, f32)> = Vec::new();
+            for j in in_blocks(xr, k, ji, jh, x0, x1) {
+                let n = k * g.ny + j;
+                if !material_near(xr, n, x0, x1) {
+                    continue;
+                }
+                for (c, cap, pa, pb) in &pieces {
+                    if let Some((lo, hi)) = line_chord_capped(c, *pa, *pb, g.cy(j), zk, *cap) {
+                        let (lo, hi) = (lo as f32, hi as f32);
+                        if keep(xr, n, lo, hi) {
+                            xs.push((n, lo, hi));
+                        }
+                    }
+                }
+            }
+            let mut ys: Vec<(usize, f32, f32)> = Vec::new();
+            for i in in_blocks(yr, k, ii, ih, y0, y1) {
+                let n = k * g.nx + i;
+                if !material_near(yr, n, y0, y1) {
+                    continue;
+                }
+                for (c, cap, pa, pb) in &pieces {
+                    if let Some((lo, hi)) =
+                        line_chord_capped(c, swap(*pa), swap(*pb), g.cx(i), zk, *cap)
+                    {
+                        let (lo, hi) = (lo as f32, hi as f32);
+                        if keep(yr, n, lo, hi) {
+                            ys.push((n, lo, hi));
+                        }
+                    }
+                }
+            }
             (xs, ys, risky)
         });
         // A ray that might pass `max` intervals stops the reference at it with the rays before
@@ -1004,7 +1090,7 @@ impl TriDexel {
                     shank_excess = old - (zs + fl);
                     out.shank = Some([x, y, shank_excess]);
                 }
-                let Some(z) = cutter_min_z(cutter, x, y, a, b) else {
+                let Some(z) = sweep_min_z(cutter, x, y, a, b) else {
                     continue;
                 };
                 let new32 = z as f32;
@@ -1012,6 +1098,29 @@ impl TriDexel {
                     continue;
                 }
                 let new = f64::from(new32);
+                // A necked cutter's flutes under stock they do not reach the top of (#41): the
+                // ray loses what they sweep, up to their highest top, and keeps the stock above.
+                // The observations are the heightmap's, which keeps the column's height.
+                if let Neck::Undercuts { top } = neck(cutter, x, y, a, b, old) {
+                    let max = self.max_intervals;
+                    if self.z.cut(k, new32, top as f32, max, &mut buf).is_err() {
+                        return Err(self.too_many());
+                    }
+                    let removed = (top - new.max(self.bottom)).max(0.0);
+                    out.contact.cells += 1;
+                    out.contact.removed_volume += removed * area;
+                    if removed > deepest {
+                        deepest = removed;
+                        out.deepest = Some([x, y, new]);
+                    }
+                    if new32 < a.z as f32 && out.below_start.is_none() {
+                        out.below_start = Some([x, y, new]);
+                    }
+                    if out.undercut.is_none() {
+                        out.undercut = Some([x, y, new]);
+                    }
+                    continue;
+                }
                 // A box's Z ray that is still one interval from its bottom loses `old − new`,
                 // as before (bit for bit). A cylinder's Z rays end at their chord, and a ray
                 // that a cut at another axis split (a tunnel) loses what the cut removes.
@@ -1045,6 +1154,9 @@ impl TriDexel {
         let (ji, jh) = g.j_range(y0, y1);
         let (ii, ih) = g.i_range(x0, x1);
         let swap = |p: Vec3| Vec3::new(p.y, p.x, p.z);
+        // A necked cutter (#41) is two convex pieces: its flutes, cut off at their length, and
+        // the shank's column from their top up. Any other is one piece reaching up without end.
+        let pieces = necked_pieces(cutter, a, b);
         for k in ks..self.zl.nz {
             let zk = self.cz(k);
             for j in ji..jh {
@@ -1052,7 +1164,10 @@ impl TriDexel {
                 if !overlaps(&self.x, n, x0, x1) {
                     continue;
                 }
-                if let Some((lo, hi)) = line_chord(cutter, a, b, g.cy(j), zk) {
+                for (c, cap, pa, pb) in &pieces {
+                    let Some((lo, hi)) = line_chord_capped(c, *pa, *pb, g.cy(j), zk, *cap) else {
+                        continue;
+                    };
                     let max = self.max_intervals;
                     match self.x.cut(n, lo as f32, hi as f32, max, &mut buf) {
                         Ok(d) => self.side.x_mm3 += d * area,
@@ -1065,7 +1180,12 @@ impl TriDexel {
                 if !overlaps(&self.y, n, y0, y1) {
                     continue;
                 }
-                if let Some((lo, hi)) = line_chord(cutter, swap(a), swap(b), g.cx(i), zk) {
+                for (c, cap, pa, pb) in &pieces {
+                    let Some((lo, hi)) =
+                        line_chord_capped(c, swap(*pa), swap(*pb), g.cx(i), zk, *cap)
+                    else {
+                        continue;
+                    };
                     let max = self.max_intervals;
                     match self.y.cut(n, lo as f32, hi as f32, max, &mut buf) {
                         Ok(d) => self.side.y_mm3 += d * area,
@@ -1260,6 +1380,7 @@ impl TriDexel {
         let g = self.grid;
         let area = g.cell * g.cell;
         let (bl, bh) = self.reach(&[a, b], u, cut_radius(cutter, grow));
+        let pieces = necked_pieces_along(cutter, u, a, b);
         let mut out = FeedContact::default();
         let mut deepest = 0.0f64;
         let mut shank_excess = 0.0f64;
@@ -1291,43 +1412,52 @@ impl TriDexel {
                     }
                 }
             }
-            let Some((l, h)) = tilted::chord(cutter, u, a, b, &ray, T_ACCURACY_MM) else {
-                continue;
-            };
-            let du = ray.d.dot(u).abs();
-            for &[m0, m1] in &buf {
-                let (p, q) = (f64::from(m0).max(l), f64::from(m1).min(h));
-                if p >= q {
+            // A necked cutter (#41) is two convex pieces along u, as on the +Z path.
+            let mut removed = 0.0;
+            for (c, cap, pa, pb) in &pieces {
+                let Some((l, h)) = tilted::chord_capped(c, u, *pa, *pb, &ray, *cap, T_ACCURACY_MM)
+                else {
                     continue;
-                }
-                let low = if ray.at(p).dot(u) <= ray.at(q).dot(u) {
-                    p
-                } else {
-                    q
                 };
-                let lp = ray.at(low);
-                if (q - p) * du > deepest {
-                    deepest = (q - p) * du;
-                    out.deepest = Some([lp.x, lp.y, lp.z]);
+                let du = ray.d.dot(u).abs();
+                for &[m0, m1] in &buf {
+                    let (p, q) = (f64::from(m0).max(l), f64::from(m1).min(h));
+                    if p >= q {
+                        continue;
+                    }
+                    let low = if ray.at(p).dot(u) <= ray.at(q).dot(u) {
+                        p
+                    } else {
+                        q
+                    };
+                    let lp = ray.at(low);
+                    if (q - p) * du > deepest {
+                        deepest = (q - p) * du;
+                        out.deepest = Some([lp.x, lp.y, lp.z]);
+                    }
+                    if lp.dot(u) < start && out.below_start.is_none() {
+                        out.below_start = Some([lp.x, lp.y, lp.z]);
+                    }
                 }
-                if lp.dot(u) < start && out.below_start.is_none() {
-                    out.below_start = Some([lp.x, lp.y, lp.z]);
+                let rays = self.family(fam);
+                match rays.cut(n, l as f32, h as f32, max, &mut buf) {
+                    Ok(d) => removed += d,
+                    Err(()) => return Err(self.too_many()),
                 }
+                // The next piece sees the ray as this one left it.
+                self.family(fam).read(n, &mut buf);
             }
-            let rays = self.family(fam);
-            match rays.cut(n, l as f32, h as f32, max, &mut buf) {
-                Ok(d) if d > 0.0 => match fam {
+            if removed > 0.0 {
+                match fam {
                     0 => {
                         out.contact.cells += 1;
-                        out.contact.removed_volume += d * area;
+                        out.contact.removed_volume += removed * area;
                         let (i, j) = (n % g.nx, n / g.nx);
                         out.changed = union_rect(out.changed, Some(CellRect::cell(i, j)));
                     }
-                    1 => self.side.x_mm3 += d * area,
-                    _ => self.side.y_mm3 += d * area,
-                },
-                Ok(_) => {}
-                Err(()) => return Err(self.too_many()),
+                    1 => self.side.x_mm3 += removed * area,
+                    _ => self.side.y_mm3 += removed * area,
+                }
             }
         }
         out.contact.max_depth = deepest;
@@ -1645,6 +1775,7 @@ impl TriDexel {
         &self,
         cutter: &CutterShape,
         seg: &PoseSegment,
+        sweep: RapidSweep,
         noise: f64,
     ) -> Result<RapidContact, Unsupported> {
         require_z(seg)?;
@@ -1674,8 +1805,13 @@ impl TriDexel {
                     continue;
                 }
                 let d = box_dist(x, y, x0, x1, y0, y1);
-                let pen = if d <= r && h > zl + noise {
-                    h - zl
+                let floor = if d <= r {
+                    zl + sweep.floor(cutter, a, b, d)
+                } else {
+                    zl
+                };
+                let pen = if d <= r && h > floor + noise {
+                    h - floor
                 } else if d <= rs && h > zl + fl + noise {
                     h - zl - fl
                 } else {
@@ -1898,15 +2034,31 @@ pub fn section_radius(c: &CutterShape, h: f64) -> Option<f64> {
 /// The interval of `x` that the cutter, its tip moving from `a` to `b` with the axis +Z,
 /// sweeps on the line `y = y0, z = z0` (module docs), if it reaches the line.
 pub fn line_chord(c: &CutterShape, a: Vec3, b: Vec3, y0: f64, z0: f64) -> Option<(f64, f64)> {
+    line_chord_capped(c, a, b, y0, z0, f64::INFINITY)
+}
+
+/// [`line_chord`] for the cutter cut off `cap` above its tip (a necked tool's flutes, #41): the
+/// cutter and the half-space below its cap are both convex, so the move sweeps a convex solid
+/// still, and the stretch of the move whose tip lies within `cap` below the line is one
+/// interval. An infinite `cap` is [`line_chord`] itself.
+pub fn line_chord_capped(
+    c: &CutterShape,
+    a: Vec3,
+    b: Vec3,
+    y0: f64,
+    z0: f64,
+    cap: f64,
+) -> Option<(f64, f64)> {
     let (ex, ey, ez) = (b.x - a.x, b.y - a.y, b.z - a.z);
     let len = (ex * ex + ey * ey + ez * ez).sqrt();
     if !len.is_finite() {
         return None;
     }
-    // The stretch of the move with its tip at or below the line.
+    // The stretch of the move with its tip at or below the line, and no more than `cap`
+    // below it.
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     if ez == 0.0 {
-        if a.z > z0 {
+        if a.z > z0 || a.z < z0 - cap {
             return None;
         }
     } else {
@@ -1915,6 +2067,14 @@ pub fn line_chord(c: &CutterShape, a: Vec3, b: Vec3, y0: f64, z0: f64) -> Option
             t1 = t1.min(tz);
         } else {
             t0 = t0.max(tz);
+        }
+        if cap.is_finite() {
+            let tc = (z0 - cap - a.z) / ez;
+            if ez > 0.0 {
+                t0 = t0.max(tc);
+            } else {
+                t1 = t1.min(tc);
+            }
         }
         if t0 > t1 {
             return None;
@@ -2058,6 +2218,45 @@ fn bisect(out: f64, inn: f64, len: f64, inside: &dyn Fn(f64) -> bool) -> f64 {
     }
     // The outer end, so the chord is never short by the bracket.
     o
+}
+
+/// The chords of `x` that the tool sweeps on the line `y = y0, z = z0` while its tip moves
+/// from `a` to `b` at +Z: [`line_chord`] for a cutter reaching up without end, one chord per
+/// piece for a necked one (#41, [`necked_pieces`]).
+pub(crate) fn tool_chords(c: &CutterShape, a: Vec3, b: Vec3, y0: f64, z0: f64) -> Vec<(f64, f64)> {
+    necked_pieces(c, a, b)
+        .iter()
+        .filter_map(|(p, cap, pa, pb)| line_chord_capped(p, *pa, *pb, y0, z0, *cap))
+        .collect()
+}
+
+/// The convex pieces a feed move sweeps, as `(shape, cap above its tip, tip at the start, tip at
+/// the end)`: a cutter whose shank is at least as wide as itself is one piece reaching up without
+/// end (module docs); a necked one (#41) is its flutes, cut off at their length, and its shank,
+/// a flat column of the shank's radius from the flutes' top up.
+fn necked_pieces(cutter: &CutterShape, a: Vec3, b: Vec3) -> Vec<(CutterShape, f64, Vec3, Vec3)> {
+    necked_pieces_along(cutter, Vec3::new(0.0, 0.0, 1.0), a, b)
+}
+
+/// [`necked_pieces`] for the tool axis `u` (a unit vector): the shank's column starts
+/// `flute_length` along `u` from the tip.
+fn necked_pieces_along(
+    cutter: &CutterShape,
+    u: Vec3,
+    a: Vec3,
+    b: Vec3,
+) -> Vec<(CutterShape, f64, Vec3, Vec3)> {
+    let (rs, fl) = (cutter.shank_radius(), cutter.flute_length());
+    if rs.partial_cmp(&cutter.radius()) != Some(std::cmp::Ordering::Less) {
+        return vec![(*cutter, f64::INFINITY, a, b)];
+    }
+    let shank = CutterShape::Flat {
+        radius: rs,
+        flute_length: f64::INFINITY,
+        shank_radius: rs,
+    };
+    let up = u * fl;
+    vec![(*cutter, fl, a, b), (shank, f64::INFINITY, a + up, b + up)]
 }
 
 /// The radius across the tool axis within which a cut may change a ray: the cutter's, or the

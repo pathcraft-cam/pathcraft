@@ -16,6 +16,7 @@ use pathcraft_oracle::exact::ExactPart;
 use pathcraft_oracle::fk::PoseSegment;
 use pathcraft_oracle::heightmap::Grid;
 use pathcraft_oracle::heightmap::Heightmap;
+use pathcraft_oracle::heightmap::RapidSweep;
 use pathcraft_oracle::profile::CutterShape;
 use pathcraft_oracle::profile::ToolModel;
 use pathcraft_oracle::profile::height;
@@ -476,4 +477,138 @@ fn an_arc_engraved_with_a_v_bit_is_judged_with_its_chord_error() {
     // Above the part the arc touches nothing.
     let r = verify(&text(&arc(0.5)), &inp);
     assert_eq!(r.count(code::GOUGE), 0, "{:?}", blocks(&r));
+}
+
+/// A wider fine-cell tile (0.01 mm cells, 8 mm square) over a plate 4 mm either side of the
+/// origin.
+fn wide_tile() -> Heightmap {
+    let g = Grid {
+        cell: 0.01,
+        i0: -400,
+        j0: -400,
+        nx: 800,
+        ny: 800,
+    };
+    let stock = StockShape::Box {
+        min: v(-4.0, -4.0, -5.0),
+        max: v(4.0, 4.0, 0.0),
+    };
+    Heightmap::tile(&stock, g).unwrap()
+}
+
+/// Issue #13, owner decision: a rapid along the tool axis sweeps the cutter's own profile. A
+/// rapid straight up (or down) on the groove's line out of the groove the cutter just cut
+/// touches nothing; the cylinder of the full radius would have reached into both walls.
+#[test]
+fn a_rapid_along_the_axis_out_of_its_own_groove_touches_nothing() {
+    let noise = tolerances().height_noise_mm;
+    let ball = CutterShape::Ball {
+        radius: 3.0,
+        flute_length: 10.0,
+        shank_radius: 3.0,
+    };
+    let bull = CutterShape::Bull {
+        radius: 3.0,
+        corner: 1.0,
+        flute_length: 10.0,
+        shank_radius: 3.0,
+    };
+    for (s, d) in [
+        (shape(vbit(90.0, 0.0)), 2.6),
+        (shape(vbit(60.0, 0.2)), 1.0),
+        (ball, 1.5),
+        (bull, 1.5),
+    ] {
+        let mut hm = wide_tile();
+        // The groove ends off the cell centres: a cell exactly one radius from the end is the
+        // rim, which the cut and the sweep may round apart (as with the cylinder).
+        let (xe, yc) = (0.0123, 0.005);
+        hm.cut(&s, &seg(v(-3.5, yc, -d), v(xe, yc, -d)), 1, 0.0)
+            .unwrap();
+        let (low, high) = (v(xe, yc, -d), v(xe, yc, 5.0));
+        for (a, b) in [(low, high), (high, low)] {
+            let rc = hm
+                .rapid_contact(&s, &seg(a, b), RapidSweep::ProfileAlongAxis, noise)
+                .unwrap();
+            assert_eq!(rc.cells, 0, "{s:?} {a} -> {b}: {rc:?}");
+            // The cylinder of the full radius reaches into the walls: what the profile fixes.
+            let rc = hm
+                .rapid_contact(&s, &seg(a, b), RapidSweep::Cylinder, noise)
+                .unwrap();
+            assert!(rc.cells > 0, "{s:?}");
+        }
+    }
+}
+
+/// The counter-tests of issue #13 (AGENTS.md, a relaxed check): a rapid straight up whose cone
+/// grazes a wall just past the noise limit is still reported, one just inside it is not, and a
+/// rapid that is not along the tool axis keeps the cylinder and is reported.
+#[test]
+fn rapids_that_graze_a_wall_or_leave_the_axis_are_still_reported() {
+    let noise = tolerances().height_noise_mm;
+    let s = shape(vbit(90.0, 0.0));
+    let d = 1.0;
+    let yc = 0.005;
+    let mut hm = wide_tile();
+    hm.cut(&s, &seg(v(-3.5, yc, -d), v(3.5, yc, -d)), 1, 0.0)
+        .unwrap();
+    // The 90° cone moved sideways by `e` reaches `e` vertically into the far wall.
+    let up = |e: f64| {
+        hm.rapid_contact(
+            &s,
+            &seg(v(0.005, yc + e, -d), v(0.005, yc + e, 5.0)),
+            RapidSweep::ProfileAlongAxis,
+            noise,
+        )
+        .unwrap()
+    };
+    let past = up(noise + 0.0002);
+    assert!(past.cells > 0, "{past:?}");
+    let w = past.worst.unwrap();
+    assert!((w[2] - (noise + 0.0002)).abs() < 1e-5, "{w:?}");
+    assert!(w[1] > yc, "the far wall: {w:?}");
+    assert_eq!(up(noise - 0.0002).cells, 0);
+    // Not along the axis: the dog-leg box with the cylinder, from the groove's floor.
+    for b in [
+        v(0.5, yc, 5.0),
+        v(0.006, yc, 5.0),
+        v(0.005, yc + 0.001, 5.0),
+    ] {
+        let rc = hm
+            .rapid_contact(
+                &s,
+                &seg(v(0.005, yc, -d), b),
+                RapidSweep::ProfileAlongAxis,
+                noise,
+            )
+            .unwrap();
+        assert!(rc.cells > 0, "to {b}: {rc:?}");
+        // Up to the groove's depth into the walls, as the cylinder measures it.
+        assert!(rc.worst.unwrap()[2] > d - 0.02, "to {b}: {rc:?}");
+    }
+}
+
+/// End to end (the issue's sketch): a V-groove cut, the cutter back along it, and a G0 straight
+/// up out of it passes; the same retract with a small XY step is `rapid_contact`.
+#[test]
+fn a_g0_straight_up_out_of_a_v_groove_passes_and_a_slanted_one_does_not() {
+    let retract = |last: &str| {
+        program(&[
+            "G0 X-4 Y10".to_owned(),
+            "G0 Z1".to_owned(),
+            "G1 Z-0.5 F300".to_owned(),
+            "G1 X24 F1000".to_owned(),
+            "G1 X10".to_owned(),
+            last.to_owned(),
+        ])
+    };
+    let inp = groove_input(grooved_block(10.0, 0.5, 60.0), vbit(60.0, 0.0));
+    let r = verify(&text(&retract("G0 Z5")), &inp);
+    assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::RAPID_CONTACT), 0);
+    let lines = retract("G0 X10.5 Z5");
+    let r = verify(&text(&lines), &inp);
+    assert!(!r.pass);
+    let rc = r.with_code(code::RAPID_CONTACT).next().unwrap();
+    assert_eq!(rc.line, line_of(&lines, "G0 X10.5 Z5"));
 }

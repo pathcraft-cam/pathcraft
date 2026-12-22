@@ -228,6 +228,15 @@ impl StockPlayer {
         self.pos
     }
 
+    /// The bytes the player's stock models hold (issue #44): the heightmap (8 per cell), a
+    /// rotary setup's tri-dexel (8 per ray entry and interval), and the thread region's move
+    /// log and the tiles it keeps (48 per tile cell, 16 per interval), in the units
+    /// [`crate::MAX_SNAPSHOT_CELLS`] and the region's budget count them. The program's text and
+    /// its readings are shared between clones (`Arc`) and not counted. 0 without a stock model.
+    pub fn memory_bytes(&self) -> usize {
+        self.run.as_ref().map_or(0, |r| r.memory_bytes())
+    }
+
     /// The stock after the moves run so far; `None` where the oracle has no stock model, and
     /// on a rotary setup, whose judged stock is [`StockPlayer::tri_dexel`].
     pub fn stock(&self) -> Option<&Heightmap> {

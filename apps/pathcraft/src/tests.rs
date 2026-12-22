@@ -163,8 +163,9 @@ fn recent_files_persist_in_the_config_directory() {
         "/../../corpus/07-pocket-rect"
     ))
     .unwrap();
+    // `canonicalize` gives a verbatim `\\?\` path on Windows, which takes no `/`: join it.
+    let job = job_dir.join("job.json").to_str().unwrap().to_owned();
     let job_dir = job_dir.to_str().unwrap().to_owned();
-    let job = format!("{job_dir}/job.json");
     let machines = pathcraft_ui_egui::harness::library();
     let config = dir.join("pathcraft");
     let app = |dialog: &FakeDialog| {
@@ -183,7 +184,9 @@ fn recent_files_persist_in_the_config_directory() {
     h.run();
     assert!(h.state().job().is_some(), "{:?}", h.state().problem_lines());
     let stored = std::fs::read_to_string(config.join("recent.json")).unwrap();
-    assert!(stored.contains(&job), "{stored}");
+    // Read the list as JSON: a Windows path's backslashes are escaped in the file's text.
+    let list: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(list["files"][0]["path"], json!(job), "{stored}");
     drop(h);
 
     // The next start reads it and lists it on the start screen.

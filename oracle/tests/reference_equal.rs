@@ -77,6 +77,13 @@ fn cutters() -> Vec<CutterShape> {
             flute_length: 5.0,
             shank_radius: 2.0,
         },
+        // A necked flat end mill (#41): short flutes on a neck a third as wide, so its flutes
+        // cut under stock they do not reach the top of.
+        CutterShape::Flat {
+            radius: 3.0,
+            flute_length: 1.0,
+            shank_radius: 1.0,
+        },
         // Cone cutters (M5.2): a sharp 60° V-bit and a 90° chamfer mill with a tip flat.
         CutterShape::Cone {
             radius: 3.0,
@@ -234,6 +241,12 @@ fn the_tri_dexel_sweep_is_its_reference_bit_for_bit_on_one_and_four_threads() {
             // The moves did cut, along all three directions.
             let cut = want.iter().filter(|c| c.contact.cells > 0).count();
             assert!(cut > 30, "round {round}, cutter {n}: {cut} moves cut");
+            // A necked cutter's flutes cut under stock they do not reach the top of (#41), so
+            // the two-piece chords and the Z rays' hollows are held to the reference too.
+            if cutter.shank_radius() < cutter.radius() {
+                let under = want.iter().filter(|c| c.undercut.is_some()).count();
+                assert!(under > 10, "round {round}, cutter {n}: {under} undercuts");
+            }
             assert!(
                 plain.side.x_mm3 > 100.0 && plain.side.y_mm3 > 100.0,
                 "{:?}",

@@ -1,6 +1,6 @@
 # G-code output and input rules
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 The detailed rules for the G-code PathCraft writes and reads. The post-processor design is in
 [architecture §6](architecture.md#6-post-processor-design-pathcraft-post-l4) and the parser
@@ -56,7 +56,7 @@ behind it.
   stopping [V] GR-LASER. `S0` is written before every G0 although laser mode darkens G0 by
   itself: that depends on a setting the text does not show [J]. `M5` disarms. A laser file has
   no spindle start, coolant (air assist is not modelled), T or M6 words. Spindle files carry no
-  `$32` note yet ([roadmap](roadmap.md), "Open").
+  `$32` note ([roadmap](roadmap.md), "Open").
 - **Program.** M30 at the end. M0 (a pause) and M2 are in the subset and no post writes them: a
   program pause in the IR is an `unsupported` error.
 - **Tool changes.** Default: split files, one file per tool with the full preamble, and
@@ -94,15 +94,16 @@ behind it.
   documented on GRBL, grblHAL, LinuxCNC, Mach, UCCNC, Centroid and MASSO [V], not on Carbide
   Motion [V] C3D, and differs on Marlin and Smoothie; it is not emitted in v1 and could become a
   per-machine opt-in after the WCS retract.
-- **Rapids.** Every `G0` moves only along Z or only in XY at safe Z, never both (architecture §3,
-  "Rapid policy"; the rotary rapids of D64, architecture §12.1, come with the rotary output of
-  M6: a move that turns a rotary joint is an `unsupported_axis_mode` error), so a
+- **Rapids.** Every `G0` moves only along Z, only in XY at safe Z, or, in a rotary setup, only
+  the rotary axis with Z at or above the clearance height (architecture §3, "Rapid policy"; D64,
+  architecture §12.1: each file's own rotation right after its retract, and each reorientation;
+  any other move that turns a rotary joint is an `unsupported_axis_mode` error), so a
   controller that moves axes independently during G0 ([oracle.md](oracle.md) §2) cannot dog-leg
   into stock or fixtures. A setup that uses `retract: minimum` (architecture §3, D121) may also
   move in XY below safe Z, still along one axis per `G0`, linking keeping each such rapid's
   dog-leg box clear of the material and fixtures. A file assumes nothing
-  about where the machine stands in XY when it starts: after its retract along Z, its first
-  motion is a `G0` with both X and Y at that height, before any descent or cut. The post checks
+  about where the machine stands in XY when it starts: after its retract along Z (and, in a
+  rotary setup, its rotary `G0`), its first motion in XY is a `G0` with both X and Y at that height, before any descent or cut. The post checks
   every `G0` as it writes it, and one that breaks this rule is an error, never a line
   (`crates/post/src/lib.rs`).
 - **Motion words.** Repeat the motion word on every motion line. The modal form is legal per
@@ -158,7 +159,11 @@ is a documented divergence between controllers; a post that ignores one can cras
    IJK only.**
 9. **TLO.** M6 does not apply TLO in LinuxCNC [V]. Carbide Motion ignores G43 [V]. MASSO has no
    G43 [V]. GRBL has only G43.1 [V]. **Emit G43 Hn only for LinuxCNC, Mach3/4, Centroid, UCCNC
-   and PlanetCNC, and only when the user enables it.**
+   and PlanetCNC, and only when the user enables it.** LC-G: G43 without H uses the loaded
+   tool, `G43 Hn` tool n's offset, and H0 depends on the tool changer [V]. The RS274NGC reader
+   reads `G43 Hn` only when the machine has a tool table (`Profile::tool_table`) and n is the
+   tool the last M6 loaded; every other G43, and an M6 to another tool under it without a new
+   G43 or G49 on its line, is an error (owner decision, issue #12).
 10. **G0 is not always rapid.** Marlin aliases G0 to G1 [V].
 11. **M30 side effects.** It may return to machine origin in Carbide Motion [V]. Use a safe Z
     before M30 [J].
@@ -343,7 +348,7 @@ word of an arc are errors there, and on `makera` R-format arcs too (`Profile::sm
 | M9 overrides | M48, M49 | M48 |
 
 The reader keeps the state of the groups it accepts plus F, S, T, the current position and the
-WCS index; codes of the other groups (G41/G42, G43, M48/M49) are errors. Hand-edits are interpreted per controller profile, so a
+WCS index; codes of the other groups (G41/G42, G43 except as §2 item 9 allows, M48/M49) are errors. Hand-edits are interpreted per controller profile, so a
 profile can mark a code "unsupported", which gives an error.
 
 ## 5. Per-line semantics
@@ -387,7 +392,11 @@ profile can mark a code "unsupported", which gives an error.
      G19 → Y Z with J K [V] NIST.
    - Center format errors [V] NIST, LC-G:
      - both in-plane offsets missing;
-     - an offset for an axis outside the plane (warning);
+     - on the RS274NGC profile, an offset for the axis normal to the plane (K on G17, J on G18,
+       I on G19), `E-ARC-OFFPLANE`: LC-G's centre-format arcs take only the plane's two offsets
+       [V], and LinuxCNC's interpreter refuses the word (D85 black-box run; owner decision, issue
+       #12). The other profiles ignore it with `W-ARC-OFFPLANE`. Either message names the word
+       and the plane's own pair;
      - **radius mismatch above the profile tolerance**. Default 0.002 mm / 0.0002 in (NIST
        [V]). There is no LinuxCNC read profile: the `linuxcnc` dialect's output is read with
        the RS274NGC profile at this tolerance (§1), stricter than LC-G's "(.05 inch/.5 mm) OR
@@ -433,6 +442,7 @@ The codes are defined in `crates/gcode/src/diag.rs`.
 | E-G0G1 | Group 0 and group 1 on the same line, both using axis words | NIST §3.4 |
 | E-G80AXIS | Axis words while G80 is active | LC-G |
 | E-ARC-NOOFFSET | Missing in-plane I/J/K (or both under G90.1) | NIST; LC-G; GRBL err 35 |
+| E-ARC-OFFPLANE | Arc centre offset for the axis normal to the plane (K on G17, J on G18, I on G19), RS274NGC profile (`arc_offplane_error`) | LC-G (centre-format words per plane); owner decision, issue #12 |
 | E-ARC-RADIUS | Radius mismatch above tolerance | NIST §3.5.3.2; LC-G |
 | E-ARC-R | R arc with no in-plane end point, or end = start | NIST §3.5.3.1 |
 | E-ARC-P | P word on G2/G3 on a profile without turns (`arc_turns`: GRBL, `smoothieware`, `makera`) | GR-WIKI |
@@ -460,7 +470,7 @@ The codes are defined in `crates/gcode/src/diag.rs`.
 | W-PATHCTL | G61.1 or G64 present, or G61 on a profile that does not document it as exact path (`g61_exact_path`; blending is controller configuration) | §2 item 4, §1 (D29); oracle.md §2 |
 | W-UVW | U/V/W word, ignored (lenient mode only) | §3 |
 | W-PCTCOMMENT | Line starting with `%` plus text, read as a comment (lenient mode only) | M3-MAN |
-| W-ARC-OFFPLANE | Arc centre offset for the axis normal to the plane, ignored | NIST; LC-G |
+| W-ARC-OFFPLANE | Arc centre offset for the axis normal to the plane, ignored, on the profiles without `arc_offplane_error`; an arc error after it names the word | [J]; §5 item 6 |
 | W-LIMIT | More warnings than the reader lists; the rest are counted | [J] |
 | W-LASERM3 | M3 on a laser profile: constant power keeps the beam burning while the machine stands still or slows down; laser programs use M4 (dynamic power) | GR-LASER; oracle.md §2b |
 

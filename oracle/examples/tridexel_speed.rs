@@ -41,8 +41,13 @@ fn heightmap(log: &SweepLog) -> Duration {
             SweepMove::Feed { cutter, seg, grow } => {
                 let _ = black_box(hm.cut(&cutter, &seg, 0, grow));
             }
-            SweepMove::Rapid { cutter, seg, noise } => {
-                let _ = black_box(hm.rapid_contact(&cutter, &seg, noise));
+            SweepMove::Rapid {
+                cutter,
+                seg,
+                sweep,
+                noise,
+            } => {
+                let _ = black_box(hm.rapid_contact(&cutter, &seg, sweep, noise));
             }
         }
     }
@@ -58,8 +63,13 @@ fn tri_dexel(log: &SweepLog) -> (Duration, TriDexel) {
             SweepMove::Feed { cutter, seg, grow } => {
                 let _ = black_box(td.cut(&cutter, &seg, grow));
             }
-            SweepMove::Rapid { cutter, seg, noise } => {
-                let _ = black_box(td.rapid_contact(&cutter, &seg, noise));
+            SweepMove::Rapid {
+                cutter,
+                seg,
+                sweep,
+                noise,
+            } => {
+                let _ = black_box(td.rapid_contact(&cutter, &seg, sweep, noise));
             }
         }
     }

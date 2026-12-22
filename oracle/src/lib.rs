@@ -13,9 +13,13 @@
 //! stock part-way through a sequence: [`stock_snapshots`] at a set of points in one pass, and
 //! [`StockPlayer`] advanced forward on demand.
 //!
-//! Scope (roadmap M0.7, M1.15, M3.3): flat, ball and bull-nose cutters, 3-axis line, arc and
-//! helix moves, fixtures, and leftover judged against the achievable surface. Other cutter
-//! kinds and rotary motion are explicit `block` findings (`invalid_input`,
+//! Scope (docs/oracle.md §1–§2c): flat, ball, bull-nose and cone cutters (V-bit, chamfer mill,
+//! engraver) and thread mills ([`thread`]); line, arc and helix moves on a table setup (the
+//! [`heightmap`]) and at fixed tool axes on a rotary setup with one part-side rotary joint (the
+//! [`tridexel`] stock under the clearance cylinder); fixtures, shank and holder; leftover judged
+//! against the achievable surface; the radial engagement ([`engagement`]); laser programs
+//! ([`laser`]). What it does not simulate (a tool axis that turns during a move, the checks a
+//! rotary setup does not judge yet) is an explicit `block` finding (`invalid_input`,
 //! `unsupported_axis_mode`), never a silent pass.
 #![forbid(unsafe_code)]
 #![deny(
