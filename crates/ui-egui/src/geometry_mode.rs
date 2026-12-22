@@ -86,6 +86,13 @@
 //! has none (the same faces fill in what a job left out); a value the user gave for the same
 //! faces stays, so the engine can warn that it differs.
 //!
+//! **A chamfer's band of slopes (M2j.11).** A chamfer on a 3D part picks faces too: a click on
+//! a slope takes its whole band (`view3d::groups::band`: the slopes reached through slopes at
+//! its angle), as a profile's loop. *Done* fills in the side of the outermost band and the
+//! width across the axis (the slopes' mean, `groups::band_width`), by the same rule. While
+//! slopes are chosen, the banner says when the operation's tool (a job tool) does not fit their
+//! angle, which the engine warns of, or is no chamfer mill or V-bit at all.
+//!
 //! Rule 7: picking casts along the view direction in the workpiece frame
 //! (`view3d::pick`); nothing here assumes a tool axis.
 
@@ -126,6 +133,9 @@ const PART: &str = "/geometry/part";
 /// with its side (M2j.10).
 const BOTTOM: &str = "/heights/bottom";
 const SIDE: &str = "/kind/profile/side";
+/// A chamfer's width and side, which its band fills in (M2j.11).
+const WIDTH: &str = "/kind/chamfer/width";
+const CHAMFER_SIDE: &str = "/kind/chamfer/side";
 
 /// An operation's contours being chosen in the 3D view.
 #[derive(Debug, Clone, PartialEq)]
@@ -246,6 +256,73 @@ impl GeometryMode {
         ))
     }
 
+    /// A chamfer's side and width from the slopes chosen (M2j.11): the side of the outermost
+    /// band (the widest), `outside` round material and `inside` round a cavity, as for a
+    /// profile's walls; the width the mean of the chosen slopes' widths across the axis
+    /// (`groups::band_width`). `None` without slopes, or where the side cannot be told.
+    pub fn chamfer_values(&self, scene: &PickScene) -> Option<(&'static str, f64)> {
+        let mut bands: Vec<Vec<usize>> = Vec::new();
+        for &f in &self.chosen {
+            if bands.iter().any(|b| b.contains(&f)) {
+                continue;
+            }
+            let b: Vec<usize> = groups::band(scene, &self.part, f)
+                .into_iter()
+                .filter(|w| self.chosen.binary_search(w).is_ok())
+                .collect();
+            if !b.is_empty() {
+                bands.push(b);
+            }
+        }
+        let outer = bands.iter().max_by(|a, b| {
+            groups::extent(scene, &self.part, a).total_cmp(&groups::extent(scene, &self.part, b))
+        })?;
+        let side = match groups::round_material(scene, &self.part, outer)? {
+            true => "outside",
+            false => "inside",
+        };
+        Some((side, groups::band_width(scene, &self.part, &self.chosen)?))
+    }
+
+    /// The banner's note while a chamfer's slopes are chosen whose angle the tool's half angle
+    /// `tool_half_deg` does not fit (M2j.11): the bevel's angle to the axis is 90° less the
+    /// slopes' normal's, and a tool further from it than the chamfer's
+    /// `pathcraft_strategy::chamfer::ANGLE_TOL_DEG` leaves material, which the engine warns of
+    /// (`faces_differ`).
+    pub fn angle_note(&self, scene: &PickScene, tool_half_deg: Option<f64>) -> Option<String> {
+        if self.picking != Picking::Chamfer || self.chosen.is_empty() {
+            return None;
+        }
+        let angles: Vec<f64> = self
+            .chosen
+            .iter()
+            .filter_map(|&f| scene.face_kind(&self.part, f)?.angle_deg)
+            .collect();
+        if angles.is_empty() {
+            return None;
+        }
+        let bevel = 90.0 - angles.iter().sum::<f64>() / angles.len() as f64;
+        let deg = |v: f64| (v * 10.0).round() / 10.0;
+        match tool_half_deg {
+            Some(t) if (t - bevel).abs() > pathcraft_strategy::chamfer::ANGLE_TOL_DEG => {
+                Some(format!(
+                    "The slopes lie {}° from the tool axis, the tool's flank {}° (a {}° tool): \
+                     it leaves material on them, and Calculate warns that the angles differ",
+                    deg(bevel),
+                    deg(t),
+                    deg(2.0 * t)
+                ))
+            }
+            Some(_) => None,
+            None => Some(format!(
+                "The slopes lie {}° from the tool axis: choose a chamfer mill or a V-bit of {}° \
+                 for them",
+                deg(bevel),
+                deg(2.0 * bevel)
+            )),
+        }
+    }
+
     /// The banner's note while a profile's walls are chosen whose side cannot be told (M2j.10):
     /// *Done* then leaves the side and the bottom as they are.
     pub fn walls_note(&self, scene: &PickScene) -> Option<String> {
@@ -265,6 +342,8 @@ impl GeometryMode {
     /// bottom at the walls' lowest point. `None` without walls, or where the side cannot be
     /// told.
     pub fn profile_values(&self, scene: &PickScene) -> Option<(&'static str, f64)> {
+        // Each loop is walked once from its first chosen wall (`wall_loop` visits each face
+        // of the part once), so this costs the chosen loops times the part's faces at most.
         let mut loops: Vec<Vec<usize>> = Vec::new();
         for &f in &self.chosen {
             if loops.iter().any(|l| l.contains(&f)) {
@@ -406,6 +485,24 @@ impl Shell {
     /// The selection mode, while an operation's contours are chosen.
     pub fn geometry_mode(&self) -> Option<&GeometryMode> {
         self.geometry_mode.as_ref()
+    }
+
+    /// The half angle (degrees) of the tool the form `key` chooses, as the job has it (M2j.11):
+    /// `Some(Some(θ))` for a chamfer mill or a V-bit, `Some(None)` for a job tool of another
+    /// kind; `None` for a tool the job does not have yet (one from the library), which is not
+    /// judged.
+    fn form_tool_half_angle(&self, key: &str) -> Option<Option<f64>> {
+        let form = self.ws.forms.get(key)?;
+        let id = form.values.get("/tool").map(|s| s.trim().to_owned())?;
+        let job = self.ws.job.as_ref()?;
+        let tools = job.job["tools"].as_array()?;
+        let cutter = &tools
+            .iter()
+            .find(|t| t["id"].as_str() == Some(id.as_str()))?["tool"]["cutter"];
+        Some(match cutter["kind"].as_str() {
+            Some("chamfer" | "vbit") => cutter["angle"].as_f64().map(|a| a / 2.0),
+            _ => None,
+        })
     }
 
     /// The drawing an operation's contours come from, by the part chosen in its form (`part`,
@@ -580,7 +677,10 @@ impl Shell {
         self.repaint = true;
         // The same choice changes nothing, except that a pocket's or a profile's faces fill in
         // the values they give (M2j.9, M2j.10), which the form may not have yet.
-        let fills = matches!(m.picking, Picking::Pocket | Picking::Profile) && m.faces.is_some();
+        let fills = matches!(
+            m.picking,
+            Picking::Pocket | Picking::Profile | Picking::Chamfer
+        ) && m.faces.is_some();
         if !done || (m.chosen == m.start && !fills) || m.chosen.is_empty() {
             return;
         }
@@ -602,6 +702,9 @@ impl Shell {
                 .then(|| m.profile_values(scene))
                 .flatten()
                 .and_then(|(side, low)| Some((side, self.view.workpiece_z(low)?)));
+            let band = (m.picking == Picking::Chamfer)
+                .then(|| m.chamfer_values(scene))
+                .flatten();
             let Some(mut entries) = m
                 .chosen
                 .iter()
@@ -638,6 +741,16 @@ impl Shell {
             if let Some((side, low)) = walls {
                 fill(SIDE, side.to_owned());
                 fill(BOTTOM, crate::form::number_text(&json!(low + 0.0)));
+            }
+            // A chamfer's side and width from its band (M2j.11), the same way: a width or a
+            // side then given differently is the engine's warning or error (D132).
+            if let Some((side, width)) = band {
+                fill(CHAMFER_SIDE, side.to_owned());
+                // To the scene's own precision: its vertices are `f32`.
+                fill(
+                    WIDTH,
+                    crate::form::number_text(&json!(f64::from(width as f32) + 0.0)),
+                );
             }
         } else if m.from_all && m.chosen.len() == m.count {
             form.values
@@ -840,10 +953,12 @@ impl Shell {
         let (keys, (one, many)) = (m.keys(), m.nouns());
         let note = m.region_note.clone();
         let refused = m.refused.clone();
-        let floors = self
-            .view
-            .pick_scene()
-            .and_then(|s| m.floors_note(s).or_else(|| m.walls_note(s)));
+        let tool = self.form_tool_half_angle(&m.form);
+        let floors = self.view.pick_scene().and_then(|s| {
+            m.floors_note(s)
+                .or_else(|| m.walls_note(s))
+                .or_else(|| tool.and_then(|t| m.angle_note(s, t)))
+        });
         let (chips, kinds, hint) = (m.chips(), m.kinds, m.click_hint());
         // Along the top, right of the view cube (it stays in view), centred in the room left
         // there, or under the cube where that room is narrow (M2g.11).

@@ -916,6 +916,8 @@ mod busy_tests;
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
+mod chamfer_picking_tests;
+#[cfg(test)]
 mod context_menu_tests;
 #[cfg(test)]
 mod crossings_tests;
