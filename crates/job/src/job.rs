@@ -723,11 +723,28 @@ impl OpKind {
 
     /// Whether the operation takes a `faces` selection of its 3D part (`geometry.select`,
     /// architecture §3 "Face selections"): the waterline, which then finishes only where the
-    /// cutter touches the selected faces. Every other kind refuses `faces` as `unsupported`.
-    /// This is what the job accepts; a strategy that does not read the faces yet refuses them
-    /// itself, located at the selection.
+    /// cutter touches the selected faces; the 2.5D operations that take their contours from
+    /// picked faces (M2j): `profile`, `pocket` and `chamfer`, which otherwise read a drawing; and
+    /// the thread, which is cut on the cylinder the faces lie on (D139, "A thread's faces").
+    /// Every other kind refuses `faces` as `unsupported`. This is what the job accepts; a
+    /// strategy that does not read the faces yet refuses them itself, located at the selection.
     pub fn reads_faces(&self) -> bool {
-        matches!(self, OpKind::Waterline(_))
+        matches!(
+            self,
+            OpKind::Waterline(_)
+                | OpKind::Profile(_)
+                | OpKind::Pocket(_)
+                | OpKind::Chamfer(_)
+                | OpKind::Thread(_)
+        )
+    }
+
+    /// Whether the operation takes an `edges` selection of a STEP part (`geometry.select`, D137,
+    /// M2j.14): the chamfer, which bevels the picked edges. Every other kind, and a mesh part,
+    /// refuses `edges` as `unsupported`. This is what the job accepts; a strategy that does not
+    /// read the edges yet refuses them itself, located at the selection.
+    pub fn reads_edges(&self) -> bool {
+        matches!(self, OpKind::Chamfer(_))
     }
 
     /// The 3D part the operation's curves are projected onto (`engrave.onto`, M5.14;
@@ -786,7 +803,9 @@ pub enum FacingPattern {
 }
 
 /// Cuts along the selected curves of a 2D part: around regions (`outside`, `inside`) or on
-/// the curves themselves (`on`).
+/// the curves themselves (`on`). On a 3D part it runs round the closed loops of its picked
+/// walls (`faces`), or round its silhouette seen along the tool axis (`all`); the faces give the
+/// side and, when `heights.bottom` is unset, the bottom: the walls' lowest point, or the part's.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
@@ -1649,6 +1668,11 @@ pub enum Selection {
     /// With it, `geometry.faces_sha256` names the file the entries count in. Only an operation that
     /// reads faces takes it ([`OpKind::reads_faces`]).
     Faces(Vec<u32>),
+    /// Edges of a STEP part by index, from 0 (D137, M2j.14): its B-rep edges in the order the
+    /// import counts them from the file (`pathcraft_import::step::StepReport::edges`),
+    /// independent of the tessellation. With it, `geometry.faces_sha256` names the file the
+    /// entries count in. Only an operation that reads edges takes it ([`OpKind::reads_edges`]);
+    /// a mesh part has no edges.
     Edges(Vec<u32>),
     /// Curves of a 2D part by index: every curve of the file (closed and open) in the order it
     /// starts in the file, from 0.

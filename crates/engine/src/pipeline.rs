@@ -300,9 +300,16 @@ pub(crate) fn generate(
     loaded: &Loaded,
     setup: Option<&str>,
 ) -> Result<Generated, CommandError> {
+    // An inlay's links resolved into plain operations (D79, `crate::inlay`).
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let job = &loaded.job;
     let mut diagnostics = Vec::new();
     let setup_index = setup_index(loaded, setup)?;
+    // A plug's bounds and fit (an error stops its setup; the fit is an info).
+    if let Some(inlays) = &loaded.inlays {
+        diagnostics.extend(inlays.of_setup(setup_index)?);
+    }
     let setup = job
         .setups
         .get(setup_index)
@@ -461,6 +468,16 @@ pub(crate) fn generate(
         // The strategy cuts by the faces' triangles (M2h.12), in the mesh's order, which the
         // workpiece frame keeps (`faces` module).
         c.faces = crate::faces::check_selection(ctx, loaded, setup_index, j, op)?.map(Arc::from);
+        // A thread on a 3D part's faces (D139): its target is checked before anything else,
+        // so an error of the faces comes ahead of a strategy's refusal.
+        crate::faces::check_thread_faces(ctx, loaded, setup_index, j, op, c.wcs_origin)?;
+        // A face selection the strategy does not cut is refused before the solid is prepared,
+        // so no error of the part's frame comes ahead of it.
+        if let Some(e) =
+            pathcraft_strategy::faces_refused(&op.kind, &op.geometry.select, &c.op_pointer)
+        {
+            return Err(fail(e));
+        }
         let reads = pathcraft_strategy::reads_material(&op.kind);
         let part = op_part(job, op).and_then(|id| parts.get(id).map(|p| (id, p)));
         let key = op_key(
@@ -500,8 +517,12 @@ pub(crate) fn generate(
                         )
                         .at(loaded.locate(&format!("{}/geometry/part", c.op_pointer)))
                     })?;
+                    // A profile on a 3D part reads its picked walls or its silhouette
+                    // (M2j.5).
                     if let PartGeom::Solid(m) = p
-                        && op.kind.needs_solid()
+                        && (op.kind.needs_solid()
+                            || c.faces.is_some()
+                            || matches!(op.kind, pathcraft_job::OpKind::Profile(_)))
                     {
                         let at_frame = format!("{id}{frame}");
                         let solid = match solids.get(&at_frame) {
@@ -593,7 +614,9 @@ pub(crate) fn generate(
         let mut items = Vec::new();
         // Another index position: the joint turns alone on the clearance surface, so the tip
         // keeps its operation-frame place (the linear joint values) and lands at `to` in the
-        // workpiece frame (D64).
+        // workpiece frame (D64). The turn follows the block's tool change, which comes first
+        // in a program (`ir::validate`), and precedes its spindle start.
+        let mut turn = None;
         if let Some(joint) = rotary_joint {
             let deg = index_angle(loaded, setup_index, j, op, joint)?;
             if deg != index.0 {
@@ -603,7 +626,7 @@ pub(crate) fn generate(
                     link_bug(&op.id, "the operation frame turns +Z to nothing".to_owned())
                 })?;
                 let to = back.point(q);
-                items.push(Item::Reorient {
+                turn = Some(Item::Reorient {
                     axis,
                     hint: vec![JointHint {
                         joint: joint.to_owned(),
@@ -683,6 +706,7 @@ pub(crate) fn generate(
             current_tool = Some(op.tool.clone());
             spindle = None;
         }
+        items.extend(turn);
         let want = crate::keep_down::spindle(op);
         if spindle != Some(want) {
             items.push(Item::Spindle {
@@ -1138,25 +1162,6 @@ pub(crate) fn post_mapped(
         .setups
         .get(g.setup_index)
         .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
-    // A rotary setup's program is linked (M6.12) and the LinuxCNC post writes its rotary words
-    // (M6.13), but `job.run` hands it to the post with the chain, the oracle's kinematics and
-    // the clearance cylinder only in M6.14: until then no G-code is written for it, not even
-    // when every operation runs at the angle 0.
-    match setup.workholding {
-        pathcraft_job::Workholding::Table => {}
-        pathcraft_job::Workholding::Rotary { .. } => {
-            return Err(CommandError::new(
-                code::UNSUPPORTED_AXIS_MODE,
-                format!(
-                    "setup `{}` turns the part on a rotary axis: its toolpath is linked, and \
-                     writing and verifying its rotary G-code from a job is not implemented yet \
-                     (roadmap M6.14); no G-code is written",
-                    setup.id
-                ),
-            )
-            .at(loaded.locate(&format!("/setups/{}/workholding/rotary", g.setup_index))));
-        }
-    }
     let tool_names: BTreeMap<u32, String> = loaded
         .job
         .tools
@@ -1179,6 +1184,10 @@ pub(crate) fn post_mapped(
         let mut err = CommandError::new(e.code, e.to_string());
         if let Some(op) = e.op_id {
             err = err.at(Location::Op { op_id: op });
+        } else if let pathcraft_job::Workholding::Rotary { .. } = setup.workholding {
+            // What the post refuses for the setup as a whole (a dialect without verified rotary
+            // words, a machine whose chain it cannot drive) comes from turning the part.
+            err = err.at(loaded.locate(&format!("/setups/{}/workholding/rotary", g.setup_index)));
         }
         err
     })?;
@@ -1255,6 +1264,8 @@ pub(crate) fn plan_states(
     loaded: &Loaded,
     setup: Option<&str>,
 ) -> Result<(String, Vec<(String, PlanState)>), CommandError> {
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let job = &loaded.job;
     let mut diagnostics = Vec::new();
     let setup_index = setup_index(loaded, setup)?;
@@ -1420,6 +1431,19 @@ fn verification_part(
             Some((*one).to_owned()),
         )),
         list if !list.is_empty() && list.iter().all(drawing) => {
+            // The derived part (D36) covers table setups only: a rotary setup's drawings are
+            // read in the operation frames of their angles (D65), which the reference does not
+            // turn.
+            if matches!(s.workholding, pathcraft_job::Workholding::Rotary { .. }) {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    "this setup turns the part on a rotary axis and its operations work on \
+                     drawings only: no part to verify against can be derived for a rotary setup \
+                     (D65); set the setup's `verify_part` to an STL, STEP or 3MF model of the \
+                     finished shape. Without a part to verify against no G-code is written",
+                )
+                .at(at("/verify_part")));
+            }
             // The derived part has vertical walls and flat floors, and a V-carving's sloped
             // walls (`pathcraft-reference`, M5.37); it has no bevel to judge a chamfer against.
             if let Some(o) = s
@@ -1559,6 +1583,7 @@ fn setup_cuts(
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
+            solid: None,
         })
     };
     pathcraft_reference::setup_cuts(&loaded.job, setup, &view)
@@ -1567,8 +1592,11 @@ fn setup_cuts(
 
 /// The profile tabs of a setup as the oracle's ignore regions (D47): rebuilt by
 /// `pathcraft-reference` from the job, never from the toolpaths; each excuses exactly its tab,
-/// up to its top (oracle.md §2 step 4).
+/// up to its top (oracle.md §2 step 4). With `ctx`, a 3D part whose walls a profile with tabs
+/// picks is read with its faces and handed to the reference as its solid (M2j.3); nothing else
+/// changes.
 pub(crate) fn tab_regions(
+    ctx: Option<&Ctx>,
     loaded: &Loaded,
     setup: usize,
     context: &SetupContext,
@@ -1576,11 +1604,19 @@ pub(crate) fn tab_regions(
 ) -> Result<Vec<pathcraft_oracle::IgnoreRegion>, CommandError> {
     let origin = context.wcs_origin;
     let drawings = drawings(parts, origin)?;
+    let solids = picked_solids(ctx, loaded, setup, parts, origin, &|op| {
+        matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
+            && matches!(
+                op.geometry.select,
+                pathcraft_job::Selection::Faces(_) | pathcraft_job::Selection::All
+            )
+    })?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
+            solid: solids.get(id).map(solid_view),
         })
     };
     let tabs = pathcraft_reference::tabs::setup_tabs(&loaded.job, setup, &view)
@@ -1595,6 +1631,94 @@ pub(crate) fn tab_regions(
             top: Some(t.top),
         })
         .collect())
+}
+
+/// A 3D part for the reference's reading of its picked faces: its mesh in the workpiece frame,
+/// its face runs, whether it is a STEP part, and a STEP part's edges ([`picked_solids`]).
+type PickedSolid = (
+    Mesh,
+    Vec<usize>,
+    bool,
+    Vec<pathcraft_reference::bevel::Edge>,
+);
+
+/// The reference's view of a solid [`picked_solids`] read.
+fn solid_view(s: &PickedSolid) -> pathcraft_reference::SolidView<'_> {
+    let (mesh, runs, step, edges) = s;
+    pathcraft_reference::SolidView {
+        mesh,
+        faces: if *step {
+            pathcraft_reference::faces::PartFaces::Step {
+                face_runs: runs,
+                triangles: mesh.triangle_count(),
+            }
+        } else {
+            pathcraft_reference::faces::PartFaces::Mesh(mesh)
+        },
+        edges,
+    }
+}
+
+/// The 3D parts of setup `setup` whose faces an enabled profile with tabs picks, or whose
+/// silhouette it follows (`select: all`, M2j.18), each in the
+/// workpiece frame with its face runs and whether it is a STEP part (M2j.3): read with its
+/// faces as `target_triangles` reads them, only with `ctx` and only for such a part.
+pub(crate) fn picked_solids(
+    ctx: Option<&Ctx>,
+    loaded: &Loaded,
+    setup: usize,
+    parts: &BTreeMap<String, PartGeom>,
+    origin: Vec3,
+    wants: &dyn Fn(&pathcraft_job::Operation) -> bool,
+) -> Result<BTreeMap<String, PickedSolid>, CommandError> {
+    let mut out = BTreeMap::new();
+    let (Some(ctx), Some(s)) = (ctx, loaded.job.setups.get(setup)) else {
+        return Ok(out);
+    };
+    for op in &s.operations {
+        let picks = op.enabled && wants(op);
+        let id = match (&op.geometry.part, loaded.job.parts.as_slice()) {
+            (Some(id), _) => id.as_str(),
+            (None, [only]) => only.id.as_str(),
+            _ => continue,
+        };
+        if !picks || out.contains_key(id) {
+            continue;
+        }
+        let Some(PartGeom::Solid(mesh)) = parts.get(id) else {
+            continue;
+        };
+        let Some((index, part)) = loaded
+            .job
+            .parts
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.id == id)
+        else {
+            continue;
+        };
+        let read = crate::load::load_part_with_faces(ctx, loaded, index, part, true)?;
+        let step = part.source.format == pathcraft_job::PartFormat::Step;
+        let edges = read
+            .faces
+            .edges()
+            .iter()
+            .map(|e| pathcraft_reference::bevel::Edge {
+                vertices: e.vertices.clone(),
+                faces: e.faces.clone(),
+            })
+            .collect();
+        out.insert(
+            id.to_owned(),
+            (
+                solid_in_workpiece(mesh, origin)?,
+                read.faces.runs(),
+                step,
+                edges,
+            ),
+        );
+    }
+    Ok(out)
 }
 
 /// The allowance a setup's final stock is judged with (D82): the smallest one of its enabled
@@ -1625,7 +1749,7 @@ pub(crate) fn verify_input(
     parts: &BTreeMap<String, PartGeom>,
     start: Pose,
 ) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
-    verify_input_part(loaded, machine, setup, context, parts, start).map(|(i, n, _)| (i, n))
+    verify_input_part(None, loaded, machine, setup, context, parts, start).map(|(i, n, _)| (i, n))
 }
 
 /// The oracle's plain inputs for one setup (oracle.md §1: the oracle never sees the job), with
@@ -1643,11 +1767,92 @@ pub(crate) fn verify_input_for(
     start: Pose,
 ) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic), CommandError> {
     let (mut input, note, part_id) =
-        verify_input_part(loaded, machine, setup, context, parts, start)?;
-    if let Some(id) = part_id {
-        input.expect.target_triangles = target_triangles(ctx, loaded, setup, &id)?;
+        verify_input_part(Some(ctx), loaded, machine, setup, context, parts, start)?;
+    if let Some(VerifiedPart { id, bevelled }) = part_id {
+        // A bevelled part (M2j.15) counts its faces over its own triangles: the reference's
+        // runs, in the part's face order.
+        input.expect.target_triangles =
+            target_triangles(ctx, loaded, setup, &id, bevelled.as_ref())?;
+        if is_rotary(loaded, setup) {
+            // The rotary coverage (M6.8) reads the faces of the part file's triangles; a part
+            // with bevels taken off has other triangles, and its faces are not derived here.
+            if bevelled.is_some() {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    format!(
+                        "part `{id}` is verified with the bevels of a chamfer on picked edges \
+                         taken off; a chamfer on picked edges is not verified on a rotary setup"
+                    ),
+                )
+                .at(loaded.locate(&format!("/setups/{setup}"))));
+            }
+            input.expect.faces = Some(part_faces(ctx, loaded, &id, input.part.triangle_count())?);
+        }
     }
     Ok((input, note))
+}
+
+/// Whether setup `setup` turns the part on a rotary axis.
+pub(crate) fn is_rotary(loaded: &Loaded, setup: usize) -> bool {
+    loaded
+        .job
+        .setups
+        .get(setup)
+        .is_some_and(|s| matches!(s.workholding, pathcraft_job::Workholding::Rotary { .. }))
+}
+
+/// The face of each triangle of part `id`, which a rotary setup's coverage is reported by
+/// (M6.8, oracle.md §2 step 4a): a STEP part's B-rep faces, a mesh's planar faces
+/// (`crate::faces`), the triangles of a mesh's curved surfaces together as one face after them.
+/// `triangles` is the verified mesh's count, which must be the part file's: a part placed more
+/// than once in the setup has its triangles once per instance and is `unsupported`.
+fn part_faces(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    id: &str,
+    triangles: usize,
+) -> Result<Vec<u32>, CommandError> {
+    let Some((index, part)) = loaded
+        .job
+        .parts
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.id == id)
+    else {
+        return Err(CommandError::new(
+            code::UNKNOWN_REFERENCE,
+            format!("no part `{id}`"),
+        ));
+    };
+    let read = crate::load::load_part_with_faces(ctx, loaded, index, part, true)?;
+    let PartGeom::Solid(mesh) = &read.geom else {
+        return Err(CommandError::new(
+            code::UNSUPPORTED,
+            format!("part `{id}` is a 2D drawing; a rotary setup is verified against a 3D part"),
+        ));
+    };
+    if mesh.triangle_count() != triangles {
+        return Err(CommandError::new(
+            code::UNSUPPORTED,
+            format!(
+                "part `{id}` has {} triangles and the setup verifies {triangles}: a part placed \
+                 more than once is not verified on a rotary setup; set the setup's \
+                 `verify_part` to one model of the finished shape",
+                mesh.triangle_count()
+            ),
+        )
+        .at(loaded.locate(&format!("/parts/{index}"))));
+    }
+    let faces = &read.faces;
+    let curved = u32::try_from(faces.len()).unwrap_or(u32::MAX);
+    Ok((0..triangles)
+        .map(|t| {
+            faces
+                .face_of(t)
+                .and_then(|f| u32::try_from(f).ok())
+                .unwrap_or(curved)
+        })
+        .collect())
 }
 
 /// The target of part `id` in setup `setup` ([`verify_input_for`]).
@@ -1656,6 +1861,7 @@ fn target_triangles(
     loaded: &Loaded,
     setup: usize,
     id: &str,
+    bevelled: Option<&pathcraft_reference::bevel::Bevelled>,
 ) -> Result<Option<Vec<bool>>, CommandError> {
     let job = &loaded.job;
     // No operation of the setup selects faces: the whole part, without reading its faces.
@@ -1669,6 +1875,22 @@ fn target_triangles(
     };
     if !selects_faces {
         return Ok(None);
+    }
+    if let Some(b) = bevelled {
+        let faces = pathcraft_reference::faces::PartFaces::Step {
+            face_runs: &b.face_runs,
+            triangles: b.mesh.triangle_count(),
+        };
+        return pathcraft_reference::faces::target_triangles_bevelled(
+            job, setup, id, faces, &b.bevels,
+        )
+        .map_err(|e| {
+            CommandError::new(
+                e.code,
+                format!("the faces to verify the program against: {}", e.message),
+            )
+            .at(loaded.locate(&e.pointer))
+        });
     }
     let read = crate::load::load_part_with_faces(ctx, loaded, index, part, true)?;
     let PartGeom::Solid(mesh) = &read.geom else {
@@ -1694,16 +1916,31 @@ fn target_triangles(
     })
 }
 
-/// The oracle's plain inputs for one setup and the id of the part it verifies against (`None`
-/// for a laser setup).
+/// The part a setup is verified against: its id and, for a part with bevels taken off
+/// (M2j.15), the reference's face runs over the bevelled triangles.
+struct VerifiedPart {
+    id: String,
+    bevelled: Option<pathcraft_reference::bevel::Bevelled>,
+}
+
+/// The oracle's plain inputs for one setup and the part it verifies against (`None` for a
+/// laser setup).
 fn verify_input_part(
+    ctx: Option<&Ctx>,
     loaded: &Loaded,
     machine: &Machine,
     setup: usize,
     context: &SetupContext,
     parts: &BTreeMap<String, PartGeom>,
     start: Pose,
-) -> Result<(pathcraft_oracle::VerifyInput, Diagnostic, Option<String>), CommandError> {
+) -> Result<
+    (
+        pathcraft_oracle::VerifyInput,
+        Diagnostic,
+        Option<VerifiedPart>,
+    ),
+    CommandError,
+> {
     let job = &loaded.job;
     let s = job
         .setups
@@ -1717,6 +1954,35 @@ fn verify_input_part(
         (mesh, note, None)
     } else {
         verification_part(loaded, setup, context, parts)?
+    };
+    // A chamfer on picked edges (D137, M2j.15): the part with the bevels the job asks for taken
+    // off, derived by the reference from the job and the part alone.
+    let mut bevelled_runs = None;
+    let part = match (ctx, laser, part_id.as_deref()) {
+        (Some(_), false, Some(id)) => {
+            let solids = picked_solids(ctx, loaded, setup, parts, context.wcs_origin, &|op| {
+                matches!(op.kind, pathcraft_job::OpKind::Chamfer(_))
+                    && matches!(op.geometry.select, pathcraft_job::Selection::Edges(_))
+            })?;
+            let view = |p: &str| {
+                Some(pathcraft_reference::PartView {
+                    curves: None,
+                    top: 0.0,
+                    solid: solids.get(p).map(solid_view),
+                })
+            };
+            match pathcraft_reference::bevel::bevelled_part(job, setup, id, &view)
+                .map_err(|e| CommandError::new(e.code, e.message).at(loaded.locate(&e.pointer)))?
+            {
+                Some(b) => {
+                    let mesh = b.mesh.clone();
+                    bevelled_runs = Some(b);
+                    mesh
+                }
+                None => part,
+            }
+        }
+        _ => part,
     };
     // A STEP part is a tessellation; the oracle's report states its tolerance (oracle.md §1).
     let tessellation_tol = part_id
@@ -1800,10 +2066,7 @@ fn verify_input_part(
     let (fixtures, clearance) = oracle_fixtures_and_clearance(loaded, machine, setup, s, context)?;
     let input = pathcraft_oracle::VerifyInput {
         part,
-        stock: pathcraft_oracle::StockShape::Box {
-            min: context.stock.min,
-            max: context.stock.max,
-        },
+        stock: oracle_stock(s, context),
         dialect: profile,
         // The tools a program of this build can call: a tool of a kind no operation cuts with
         // (none since `engrave` and `chamfer` came; every kind is listed so a new cutter kind
@@ -1846,9 +2109,9 @@ fn verify_input_part(
             ignore_regions: if laser {
                 Vec::new()
             } else {
-                tab_regions(loaded, setup, context, parts)?
+                tab_regions(ctx, loaded, setup, context, parts)?
             },
-            // M6.14 sets it for a rotary setup's part.
+            // Set by `verify_input_for` for a rotary setup's part (`part_faces`).
             faces: None,
             // Set by `verify_input_for` from the job's face selections (M2h.12).
             target_triangles: None,
@@ -1858,7 +2121,46 @@ fn verify_input_part(
         tessellation_tol,
         fixtures,
     };
-    Ok((input, note, part_id))
+    let verified = part_id.map(|id| VerifiedPart {
+        id,
+        bevelled: bevelled_runs,
+    });
+    Ok((input, note, verified))
+}
+
+/// The oracle's stock of setup `s`, in the WCS: round stock of a rotary setup as the cylinder
+/// it is (the oracle judges a rotary setup on the tri-dexel stock, which models it, D68), every
+/// other as the box of its context.
+fn oracle_stock(s: &pathcraft_job::Setup, context: &SetupContext) -> pathcraft_oracle::StockShape {
+    let boxed = pathcraft_oracle::StockShape::Box {
+        min: context.stock.min,
+        max: context.stock.max,
+    };
+    let pathcraft_job::Workholding::Rotary { .. } = s.workholding else {
+        return boxed;
+    };
+    let pathcraft_job::StockShape::Cylinder {
+        axis,
+        center,
+        radius,
+        length,
+    } = s.stock.shape
+    else {
+        return boxed;
+    };
+    // The job gives the cylinder's middle in the job frame; the oracle one end face's centre
+    // in the WCS. `Job::validate` has checked the axis, the radius and the length.
+    match UnitVec3::new(Vec3::new(axis[0], axis[1], axis[2])) {
+        Some(a) => pathcraft_oracle::StockShape::Cylinder {
+            base: Vec3::new(center[0], center[1], center[2])
+                - context.wcs_origin
+                - a.get() * (length / 2.0),
+            axis: a,
+            radius,
+            length,
+        },
+        None => boxed,
+    }
 }
 
 /// The oracle's fixtures of setup `s` (in the WCS where they turn with the part, machine
@@ -2141,6 +2443,7 @@ pub(crate) fn cycle_time(
 /// of architecture §3 `thread` (D33), never from the strategy or the toolpaths. Empty for a
 /// setup without threads.
 pub(crate) fn thread_specs(
+    ctx: &Ctx,
     loaded: &Loaded,
     setup: usize,
     context: &SetupContext,
@@ -2150,11 +2453,17 @@ pub(crate) fn thread_specs(
     use pathcraft_oracle::thread::ThreadKind;
     let origin = context.wcs_origin;
     let drawings = drawings(parts, origin)?;
+    // A thread on a 3D part's faces (D139, M5.55): the part read with its faces.
+    let solids = picked_solids(Some(ctx), loaded, setup, parts, origin, &|op| {
+        matches!(op.kind, pathcraft_job::OpKind::Thread(_))
+            && matches!(op.geometry.select, pathcraft_job::Selection::Faces(_))
+    })?;
     let view = |id: &str| -> Option<pathcraft_reference::PartView> {
         let p = parts.get(id)?;
         Some(pathcraft_reference::PartView {
             curves: drawings.get(id).map(Vec::as_slice),
             top: p.bbox().max.z - origin.z,
+            solid: solids.get(id).map(solid_view),
         })
     };
     let threads =
@@ -2167,6 +2476,8 @@ pub(crate) fn thread_specs(
             axis_dir: t.axis_dir,
             major_d: t.major_d,
             pitch: t.pitch,
+            crest_d: t.crest_d,
+            root_d: t.root_d,
             hand: match t.hand {
                 pathcraft_job::ThreadHand::Right => Hand::Right,
                 pathcraft_job::ThreadHand::Left => Hand::Left,
@@ -2182,12 +2493,65 @@ pub(crate) fn thread_specs(
         .collect())
 }
 
+/// The operations' spans the oracle measures the radial engagement over (oracle.md §2 step 3c):
+/// `spans` on a table setup; none on a rotary setup, where the oracle measures no engagement
+/// (it is measured on the heightmap, and a rotary setup is judged on the tri-dexel stock, D68),
+/// with the warning `engagement_not_measured` for each operation that declares an engagement
+/// target. A
+/// rotary setup that cuts a thread is `unsupported`: the reference derives its threads in the
+/// workpiece frame along +Z, not in an operation frame.
+pub(crate) fn engagement_spans<'a>(
+    loaded: &Loaded,
+    setup: usize,
+    spans: &'a [pathcraft_oracle::OpSpan],
+    threads: &[pathcraft_oracle::thread::ThreadSpec],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Option<&'a [pathcraft_oracle::OpSpan]>, CommandError> {
+    if !is_rotary(loaded, setup) {
+        return Ok(Some(spans));
+    }
+    let ops = setup_operations(loaded, setup);
+    if !threads.is_empty()
+        && let Some(j) = ops
+            .iter()
+            .position(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Thread(_)))
+    {
+        return Err(CommandError::new(
+            code::UNSUPPORTED_AXIS_MODE,
+            "a thread on a setup that turns the part on a rotary axis is not verified: the \
+             analytic thread the oracle judges against is derived along +Z of the workpiece \
+             frame, not in an operation frame; no G-code is written",
+        )
+        .at(loaded.locate(&format!("/setups/{setup}/operations/{j}/kind"))));
+    }
+    // Nothing checks a declared target there: a warning per operation that declares one.
+    for (j, o) in ops.iter().enumerate() {
+        if o.enabled && engagement_target(&o.kind).is_some() {
+            diagnostics.push(Diagnostic::new(
+                Severity::Warning,
+                code::ENGAGEMENT_NOT_MEASURED,
+                format!(
+                    "operation `{}` declares a radial engagement target, and the oracle does not \
+                     yet measure the engagement on a setup that turns the part on a rotary axis: \
+                     nothing checks that the program keeps the target",
+                    o.id
+                ),
+                Some(loaded.locate(&format!("/setups/{setup}/operations/{j}"))),
+            ));
+        }
+    }
+    Ok(None)
+}
+
 /// Generate, post and verify one setup (`job.run`, `sim.render_png`).
 pub(crate) fn check_setup(
     ctx: &Ctx,
     loaded: &Loaded,
     setup: Option<&str>,
 ) -> Result<Checked, CommandError> {
+    // Resolved once for the plan and its verification alike (D79, `crate::inlay`).
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let mut g = generate(ctx, loaded, setup)?;
     let machine = machine(ctx, loaded)?;
     let (
@@ -2219,8 +2583,10 @@ pub(crate) fn check_setup(
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
         Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
         None => {
-            let threads = thread_specs(loaded, g.setup_index, &g.context, &g.parts)?;
-            crate::verified::judge_threads(files, &input, &spans, &threads, &ctx.cancel)?
+            let threads = thread_specs(ctx, loaded, g.setup_index, &g.context, &g.parts)?;
+            let spans =
+                engagement_spans(loaded, g.setup_index, &spans, &threads, &mut g.diagnostics)?;
+            crate::verified::judge_threads(files, &input, spans, &threads, &ctx.cancel)?
         }
     };
     ctx.checkpoint()?;
@@ -2325,6 +2691,8 @@ pub(crate) fn check_files(
             ),
         );
     }
+    let resolved = crate::inlay::resolve(ctx, loaded)?;
+    let loaded = resolved.as_ref().unwrap_or(loaded);
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let setup_id = setup;
     let setup = setup_index(loaded, setup_id)?;
@@ -2368,8 +2736,11 @@ pub(crate) fn check_files(
                 .map_err(|_| crate::cancelled())?,
             None,
         ),
-        None => pathcraft_oracle::verify_operations(&files, &input, &spans, &ctx.cancel)
-            .map_err(|_| crate::cancelled())?,
+        None => {
+            let spans = engagement_spans(loaded, setup, &spans, &[], &mut diagnostics)?;
+            pathcraft_oracle::verify_threads(&files, &input, spans, &[], &ctx.cancel)
+                .map_err(|_| crate::cancelled())?
+        }
     };
     ctx.checkpoint()?;
     diagnostics.extend(report_diagnostics(&report, gcode));

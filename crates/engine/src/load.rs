@@ -43,6 +43,9 @@ pub(crate) struct Loaded {
     pub path: Option<String>,
     /// The job open in the session: locations point into it (`Location::Job`).
     pub session: bool,
+    /// What resolving the job's links derived (`crate::inlay`), once they are resolved: the
+    /// plugs' drawings, which [`load_part`] returns for their parts, and each plug's fit.
+    pub inlays: Option<std::sync::Arc<crate::inlay::Inlays>>,
 }
 
 impl Loaded {
@@ -104,6 +107,7 @@ pub(crate) fn load_job(ctx: &Ctx, src: &JobSource) -> Result<Loaded, CommandErro
                 job: doc.job().clone(),
                 path: doc.path.clone(),
                 session: true,
+                inlays: None,
             });
         }
         (Some(p), None, false) => {
@@ -140,6 +144,7 @@ pub(crate) fn load_job(ctx: &Ctx, src: &JobSource) -> Result<Loaded, CommandErro
         job,
         path,
         session: false,
+        inlays: None,
     })
 }
 
@@ -207,6 +212,19 @@ pub(crate) fn load_part_with_faces(
     part: &Part,
     strict: bool,
 ) -> Result<LoadedPart, CommandError> {
+    // A plug's drawing is derived from its pocket's design (`crate::inlay`), never read.
+    if let Some(g) = loaded
+        .inlays
+        .as_ref()
+        .and_then(|i| i.drawings.get(&part.id))
+    {
+        return Ok(LoadedPart {
+            geom: g.clone(),
+            faces: Arc::new(Faces::default()),
+            sha256: part.source.sha256.clone(),
+            diagnostics: Vec::new(),
+        });
+    }
     let path = sibling(loaded.path.as_deref(), &part.source.path);
     let at = format!("/parts/{index}/source");
     let bytes = ctx.read(&path)?;
@@ -260,13 +278,16 @@ pub(crate) fn load_part_with_faces(
         }
         PartFormat::Step => {
             let units = UnitsIn::Given(part.units_in_file);
-            let (mesh, d, _, runs) = import_step_with_faces(&path, &bytes, units, &ctx.cancel)
-                .map_err(|e| unsupported_here(e, loaded.locate(&format!("{at}/format"))))?;
+            let (mesh, d, _, runs, edges) =
+                import_step_with_faces(&path, &bytes, units, &ctx.cancel)
+                    .map_err(|e| unsupported_here(e, loaded.locate(&format!("{at}/format"))))?;
             diags.extend(d);
-            faces = Faces::from_runs(&runs, mesh.triangle_count()).map_err(|m| {
-                CommandError::new(code::IMPORT_FAILED, format!("{path}: {m}"))
-                    .at(loaded.locate(&format!("{at}/path")))
-            })?;
+            faces = Faces::from_runs(&runs, mesh.triangle_count())
+                .and_then(|f| f.with_edges(edges, mesh.vertices().len()))
+                .map_err(|m| {
+                    CommandError::new(code::IMPORT_FAILED, format!("{path}: {m}"))
+                        .at(loaded.locate(&format!("{at}/path")))
+                })?;
             Ok((PartGeom::Solid(transform(&mesh, &part.transform)?), diags))
         }
         PartFormat::ThreeMf => {
@@ -566,11 +587,17 @@ pub(crate) fn import_step(
     units: UnitsIn,
     cancel: &crate::Cancel,
 ) -> Result<(Mesh, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
-    import_step_with_faces(path, bytes, units, cancel).map(|(m, d, u, _)| (m, d, u))
+    import_step_with_faces(path, bytes, units, cancel).map(|(m, d, u, _, _)| (m, d, u))
 }
 
-/// A STEP import with the runs of its faces.
-type StepImport = (Mesh, Vec<Diagnostic>, pathcraft_job::Units, Vec<usize>);
+/// A STEP import with the runs of its faces and its edges.
+type StepImport = (
+    Mesh,
+    Vec<Diagnostic>,
+    pathcraft_job::Units,
+    Vec<usize>,
+    Vec<crate::faces::PartEdge>,
+);
 
 /// [`import_step`], with how many of the mesh's triangles each B-rep face gave, in the faces'
 /// order (`pathcraft_import::step::StepReport::face_triangles`).
@@ -617,7 +644,15 @@ pub(crate) fn import_step_with_faces(
             Some(at_line(w.line)),
         ));
     }
-    Ok((mesh, diags, read, report.face_triangles))
+    let edges = report
+        .edges
+        .into_iter()
+        .map(|e| crate::faces::PartEdge {
+            vertices: e.vertices,
+            faces: e.faces,
+        })
+        .collect();
+    Ok((mesh, diags, read, report.face_triangles, edges))
 }
 
 /// The tessellation tolerance (mm) of a part read from `format`, when it is a tessellation of a

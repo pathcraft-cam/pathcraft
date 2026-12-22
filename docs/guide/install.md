@@ -1,17 +1,18 @@
 # Installing and the first start
 
-> **Last reviewed:** 2026-12-15 (M2i close)
+> **Last reviewed:** 2026-12-18 (M2 and M3 close)
 
 PathCraft is two programs: `pathcraft`, the desktop app, and `pathcraft-cli`, the command line
 (which is also the MCP server for agents). Both carry the machine library and the examples
-inside them and run from any directory, so installing means unpacking one folder. Nothing is
-written outside that folder except your settings ([below](#where-your-settings-live)) and,
+inside them and run from any directory. Nothing is written outside the program folder except your settings ([below](#where-your-settings-live)) and,
 after a crash, its report.
 
 ## The package
 
-A build is a portable zip, `pathcraft-<version>-<platform>.zip`. It holds one folder with the
-two programs and, in `licences/`, the licence texts (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`,
+A release has, for Windows, a setup (`…-setup.exe`, installed for your user only) and a
+portable zip; for Linux x86_64, a `.deb` and a portable zip; and `SHA256SUMS`, the checksums of
+them all. No macOS package is released. The portable zip,
+`pathcraft-<version>-<platform>.zip`, holds one folder with the two programs and, in `licences/`, the licence texts (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`,
 `ATTRIBUTION.md`, the licences of the app's fonts, and jagua-rs's MPL-2.0 licence with where
 its source is). Unpack it where you keep programs and
 start `pathcraft` from there. To use `pathcraft-cli` from any terminal, put the folder on your
@@ -19,18 +20,18 @@ start `pathcraft` from there. To use `pathcraft-cli` from any terminal, put the 
 
 The builds are **not code-signed**. Windows and macOS therefore warn before the first start of
 a build that was downloaded; the sections below show how to start it anyway. Only do that for
-a zip you got from the project or built yourself. If a SHA-256 checksum was published with the
-zip, compare it first:
+a package you got from the project or built yourself, and compare its checksum with
+`SHA256SUMS` first:
 
 ```sh untested
-sha256sum pathcraft-*.zip                 # Linux
-shasum -a 256 pathcraft-*.zip             # macOS
-Get-FileHash pathcraft-*.zip              # Windows PowerShell
+sha256sum -c --ignore-missing SHA256SUMS  # Linux
+Get-FileHash pathcraft-*                  # Windows PowerShell: compare with SHA256SUMS
 ```
 
 ## Windows
 
-Unpack the zip (right-click, "Extract All…") and start `pathcraft.exe`.
+Run the setup, which installs for your user without administrator rights, or unpack the zip
+(right-click, "Extract All…") and start `pathcraft.exe`.
 
 At the first start of a downloaded build, Windows shows "Windows protected your PC". Click
 **More info**, then **Run anyway**. Windows asks once per file, so `pathcraft-cli.exe` asks
@@ -41,19 +42,25 @@ Vulkan.
 
 ## macOS
 
-Unpack the zip and start `pathcraft`. At the first start of a downloaded build, macOS refuses
+No macOS package is released; build it from source ([below](#building-from-source)). A
+program built on your own Mac is not blocked. A zip of `cargo xtask dist` copied from another
+Mac is: at its first start macOS refuses
 with a message that it cannot check the program. Close the message, open **System Settings**,
 go to **Privacy & Security**, scroll to the note that `pathcraft` was blocked, click **Open
 Anyway** and confirm with your password. Do the same for `pathcraft-cli` when macOS blocks it.
-
-The other way is to build from source ([below](#building-from-source)): a program built on
-your own Mac is not blocked.
 
 The app draws with Metal, which every supported Mac has.
 
 ## Linux
 
-Unpack the zip and start `pathcraft`:
+Install the `.deb` (it needs glibc 2.35 or newer) and start *PathCraft* from your desktop's
+menu or `pathcraft` from a terminal:
+
+```sh untested
+sudo apt install ./pathcraft*.deb
+```
+
+Or unpack the zip and start `pathcraft`:
 
 ```sh untested
 unzip pathcraft-*.zip
@@ -116,11 +123,12 @@ It holds your tool libraries (`tool-libraries/*.json`), your own machines (`mach
 see [Choosing a machine and controller](machines.md)), the app's preferences, its panel layout,
 its list of recent files and its autosave folder (`autosave/`). A fresh installation starts
 with a library of demo tools, "My tools"; it is written to `tool-libraries/my-tools.json` when
-you first change it. A `tools.json` in the directory is the one library of an older
-installation: the app copies it into `tool-libraries/` once and leaves the old file as it is.
+you first change it. A `tools.json` in the directory is read as a library: the app copies it
+into `tool-libraries/` once and leaves the file as it is.
 Setting `PATHCRAFT_CONFIG_DIR` moves the directory.
 
-To uninstall, delete the program folder, and the configuration directory if you do not want to
+To uninstall, remove the setup's installation in Windows' installed apps, remove the `.deb`
+with your package manager, or delete the zip's program folder. Delete the configuration directory too if you do not want to
 keep your tools and machines.
 
 If a program ever fails with an `internal_panic` error, it has written a crash report (without

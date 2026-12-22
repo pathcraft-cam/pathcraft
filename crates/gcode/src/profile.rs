@@ -24,7 +24,8 @@ impl Units {
 ///
 /// Codes that no profile accepts (G41/G42, G43, G10, G92, G38.x, canned cycles, M48/M49, and
 /// every unknown code) are listed in architecture §7; a flag here can only take a code or a
-/// form away.
+/// form away, except [`Profile::g43_loaded_tool`], which reads one form of G43 on a machine with
+/// a tool table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     /// Machine name of the profile, e.g. `grbl-1.1`.
@@ -143,6 +144,18 @@ pub struct Profile {
     /// inside the programmed one by up to this value, which the text does not show. `None`:
     /// not stated (every built-in profile; the engine sets it from the machine definition).
     pub arc_tolerance_mm: Option<f64>,
+    /// An arc centre word for the axis normal to the arc plane (K on G17, J on G18, I on G19)
+    /// is an error (`E-ARC-OFFPLANE`): LinuxCNC's centre-format arcs take only the in-plane
+    /// words, and its interpreter refuses the others (owner decision, issue #12). Off, the word
+    /// is ignored with `W-ARC-OFFPLANE`. On for RS274NGC only.
+    pub arc_offplane_error: bool,
+    /// `G43 H<n>` is read when the machine has a tool table ([`Profile::tool_table`]) and n is
+    /// the tool loaded by the last M6; every other G43 form is refused (owner decision, issue
+    /// #12; gcode.md §2 item 9). On for RS274NGC only.
+    pub g43_loaded_tool: bool,
+    /// The machine's controller has a tool table that G43 applies: a machine fact, set with
+    /// [`Profile::with_tool_table`] from the machine definition. Off on every built-in profile.
+    pub tool_table: bool,
 }
 
 const SMO_UNLISTED: &str = "not in Smoothieware's list of supported codes";
@@ -245,6 +258,9 @@ impl Profile {
             arc_chords: false,
             arc_tolerance_setting: None,
             arc_tolerance_mm: None,
+            arc_offplane_error: true,
+            g43_loaded_tool: true,
+            tool_table: false,
         }
     }
 
@@ -273,6 +289,8 @@ impl Profile {
             // does not show: the machine states it, or the first arc is a block (D112, as D94).
             arc_chords: true,
             arc_tolerance_setting: Some("$12"),
+            arc_offplane_error: false,
+            g43_loaded_tool: false,
             ..Profile::rs274ngc()
         }
     }
@@ -315,6 +333,8 @@ impl Profile {
             msg_any_separator: true,
             m6_clears_speed: true,
             g53_explicit_motion: true,
+            arc_offplane_error: false,
+            g43_loaded_tool: false,
             ..Profile::rs274ngc()
         }
     }
@@ -381,6 +401,8 @@ impl Profile {
             m_refused: SMOOTHIEWARE_M_REFUSED,
             // D101: a stock Smoothieware file has no end word.
             end_required: false,
+            arc_offplane_error: false,
+            g43_loaded_tool: false,
             ..Profile::rs274ngc()
         }
     }
@@ -448,6 +470,12 @@ impl Profile {
             arc_tolerance_mm: t,
             ..self
         }
+    }
+
+    /// The same profile for a machine with (`true`) or without a tool table (see
+    /// [`Profile::tool_table`]).
+    pub fn with_tool_table(self, tool_table: bool) -> Self {
+        Profile { tool_table, ..self }
     }
 
     /// The same profile with strict reading switched off (for preview and hand edits, never for

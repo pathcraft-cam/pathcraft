@@ -2367,7 +2367,7 @@
       ]
     },
     "Profile": {
-      "description": "Cuts along the selected curves of a 2D part: around regions (`outside`, `inside`) or on\nthe curves themselves (`on`).",
+      "description": "Cuts along the selected curves of a 2D part: around regions (`outside`, `inside`) or on\nthe curves themselves (`on`). On a 3D part it runs round the closed loops of its picked\nwalls (`faces`), or round its silhouette seen along the tool axis (`all`); the faces give the\nside and, when `heights.bottom` is unset, the bottom: the walls' lowest point, or the part's.",
       "type": "object",
       "properties": {
         "direction": {
@@ -2485,6 +2485,7 @@
           ]
         },
         {
+          "description": "Edges of a STEP part by index, from 0 (D137, M2j.14): its B-rep edges in the order the\nimport counts them from the file (`pathcraft_import::step::StepReport::edges`),\nindependent of the tessellation. With it, `geometry.faces_sha256` names the file the\nentries count in. Only an operation that reads edges takes it ([`OpKind::reads_edges`]);\na mesh part has no edges.",
           "type": "object",
           "properties": {
             "edges": {

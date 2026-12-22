@@ -22,6 +22,7 @@ pub mod cycle_time;
 pub mod edit;
 pub mod explain;
 pub mod faces;
+mod inlay;
 pub mod keep_down;
 mod keep_outs;
 mod laser;
@@ -81,10 +82,18 @@ pub mod code {
     /// Content an import ignored because it does not change the shape (3MF materials).
     pub const IMPORT_INFO: &str = "import_info";
     pub const INVALID_TOOLPATH: &str = "invalid_toolpath";
+    /// An inlay's plug that does not fit its pocket (D79, `inlay`): turned over into it, its
+    /// material stands past the pocket's walls by more than the oracle's gouge tolerance.
+    pub const INLAY_INTERFERENCE: &str = "inlay_interference";
+    /// How an inlay's plug fits its pocket (an info): the smallest gap between their walls.
+    pub const INLAY_FIT: &str = "inlay_fit";
     /// Which finished shape the oracle judged a setup against (D30).
     pub const VERIFY_PART: &str = "verify_part";
     /// Linking lowered the feed of moves to the machine's axis limits or `max_plunge` (an info).
     pub const FEED_LIMITED: &str = "feed_limited";
+    /// An operation of a rotary setup declares a radial engagement target, which the oracle does
+    /// not measure there (a warning).
+    pub const ENGAGEMENT_NOT_MEASURED: &str = "engagement_not_measured";
     /// A session command needs an open job (`job.new` or `job.open` first).
     pub const NO_OPEN_JOB: &str = "no_open_job";
     /// Opening or creating a job would discard unsaved edits (pass `discard: true`).
@@ -606,6 +615,8 @@ mod rest_tests;
 #[cfg(test)]
 mod sim_region_tests;
 #[cfg(test)]
+mod thread_faces_tests;
+#[cfg(test)]
 mod thread_tests;
 
 #[cfg(test)]
@@ -623,6 +634,8 @@ mod hemisphere_offset_tests;
 #[cfg(test)]
 mod indexed_tests;
 #[cfg(test)]
+mod inlay_tests;
+#[cfg(test)]
 mod isolation_tests;
 #[cfg(test)]
 mod laser_tests;
@@ -632,6 +645,8 @@ mod machine_library_tests;
 mod projected_tests;
 #[cfg(test)]
 mod reuse_tests;
+#[cfg(test)]
+mod rotary_tests;
 #[cfg(test)]
 mod vcarve_tests;
 #[cfg(test)]

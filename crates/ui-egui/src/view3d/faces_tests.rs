@@ -43,6 +43,7 @@ fn choosing(on: bool) -> Choosing {
         part: "cube".into(),
         chosen: Vec::new(),
         current: None,
+        picking: crate::view3d::groups::Picking::Faces,
     }
 }
 
@@ -155,6 +156,7 @@ fn a_face_behind_another_part_is_not_picked() {
         faces: Vec::new(),
         planar_faces: Vec::new(),
         faces_sha256: String::new(),
+        face_kinds: Vec::new(),
     });
     let mut v = view_of(s);
     v.set_choosing(Some(choosing(true)));
@@ -423,9 +425,11 @@ fn the_scene_reads_a_meshs_planar_faces_or_refuses_them() {
     }
 }
 
-/// The kinds whose geometry mode chooses faces are the kinds the job format lets select them
-/// (`pathcraft_job::OpKind::reads_faces`): the two lists are kept apart (the app reads the job
-/// as JSON) and must agree, so a kind never offers faces its job refuses.
+/// The kinds whose geometry mode chooses faces are among the kinds the job format lets select
+/// them (`pathcraft_job::OpKind::reads_faces`): the two lists are kept apart (the app reads the
+/// job as JSON), and a kind never offers faces its job refuses. Profile, pocket and chamfer take
+/// faces in the job (M2j.1) but are picked from faces only once their strategies cut them
+/// (M2j.9–M2j.11); until then their geometry mode offers contours.
 #[test]
 fn the_kinds_that_choose_faces_are_those_the_job_takes_them_for() {
     let mut checked = 0;
@@ -443,10 +447,12 @@ fn the_kinds_that_choose_faces_are_those_the_job_takes_them_for() {
             panic!("{name}: not an operation kind as written here");
         };
         assert_eq!(kind.name(), name);
+        let offered = usable_by(name).contains(PickKind::Face);
+        assert!(!offered || kind.reads_faces(), "{name}");
         assert_eq!(
-            usable_by(name).contains(PickKind::Face),
-            kind.reads_faces(),
-            "{name}"
+            offered,
+            matches!(name, "waterline"),
+            "{name}: the kinds the geometry mode picks faces for"
         );
         checked += 1;
     }
