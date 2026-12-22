@@ -402,11 +402,12 @@ pub fn slabs(
 
 /// The bar of stepped bosses (51): 40 mm along X, 20 mm across, its axis the X axis; a body
 /// 12 mm thick (z ±6) with two bosses on top (to z 8 and 10) and a long one below (to z -8),
-/// each machined from the side it stands on: A = 0 and A = 180. Every level lies on a step of
-/// 2 mm down from the stock's faces at ±10.
+/// each machined from the side it stands on: A = 0 and A = 180. The bosses are 6 mm wide, so
+/// the channels beside them (7 mm) take the 6 mm end mill; every level lies on a step of 2 mm
+/// down from the stock's faces at ±10.
 pub fn stepped_bar() -> Mesh {
     let xs = [0.0, 6.0, 16.0, 24.0, 34.0, 40.0];
-    let ys = [-10.0, -5.0, 5.0, 10.0];
+    let ys = [-10.0, -3.0, 3.0, 10.0];
     slabs(
         &xs,
         &ys,
@@ -470,7 +471,7 @@ mod tests {
 
         let stepped = stepped_bar();
         assert!(closed(&stepped));
-        let want = 40.0 * 20.0 * 12.0 + 10.0 * 10.0 * 2.0 + 10.0 * 10.0 * 4.0 + 28.0 * 10.0 * 2.0;
+        let want = 40.0 * 20.0 * 12.0 + 10.0 * 6.0 * 2.0 + 10.0 * 6.0 * 4.0 + 28.0 * 6.0 * 2.0;
         assert!(
             (volume(&stepped) - want).abs() < 1e-6,
             "{}",
