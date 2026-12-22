@@ -331,11 +331,33 @@ fn the_stock_top_is_the_job_models() {
         json!({ "explicit": [1, 2, 7.5] }),
         json!({ "part_point": { "part": "design", "point": [1, 2, -4] } }),
     ] {
-        let mut j = job();
+        // The part moved up: a `part_point`'s point is in the job frame, so it does not move.
+        let mut j = job_with(Some(json!([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 7]])));
         j["setups"][0]["wcs"]["origin"] = origin.clone();
         let model = Job::from_json(&j.to_string(), &library).unwrap();
         let expected = model.setups[0].stock_top_in_workpiece();
         assert!(expected.is_some(), "{origin}");
         assert_eq!(stock_top(&j["setups"][0]), expected, "{origin}");
     }
+    let mut j = job_with(Some(json!([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 7]])));
+    j["setups"][0]["wcs"]["origin"] =
+        json!({ "part_point": { "part": "design", "point": [1, 2, -4] } });
+    // Top 20 less the origin's -4, less the Bottom -3.
+    assert_eq!(floor_depth(&j, "pocket"), Some(27.0));
+}
+
+/// Where the job alone does not give the pocket's floor depth, the pocket is refused with the
+/// reason: the form, which works out the plug's start depth and bounds from it, does not open
+/// and nothing can be sent.
+#[test]
+fn a_pocket_without_a_known_floor_depth_says_why() {
+    let mut j = job();
+    j["setups"][0]["stock"]["shape"]["box"]["max"][2] = json!("top");
+    assert_eq!(floor_depth(&j, "pocket"), None);
+    let why = can_be_pocket(&j, "pocket").unwrap_err();
+    assert!(
+        why.contains("floor depth does not follow from the job"),
+        "{why}"
+    );
+    assert_eq!(plan(&j, "pocket", &VALUES).unwrap_err(), why);
 }

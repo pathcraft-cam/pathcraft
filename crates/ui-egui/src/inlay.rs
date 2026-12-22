@@ -191,6 +191,14 @@ pub(crate) fn can_be_pocket(job: &Value, id: &str) -> Result<(), String> {
     if !ids(job, "parts").contains(part) {
         return Err(format!("No part {part} in the job"));
     }
+    // The plug's start depth and the form's bounds are worked out from it.
+    if floor_depth(job, id).is_none() {
+        return Err(
+            "The pocket's floor depth does not follow from the job: give the stock box's top \
+             and the origin's height as numbers first"
+                .to_owned(),
+        );
+    }
     let point_of = setup["wcs"]["origin"]["part_point"]["part"].as_str();
     if let Some(other) = point_of.filter(|p| *p != part) {
         return Err(format!(
@@ -240,7 +248,8 @@ fn new_id(stem: &str, suffix: &str, taken: &BTreeSet<String>) -> String {
 }
 
 /// The stock top of `setup` in its workpiece frame, from the job alone: a box's top less the
-/// origin's height, in an unturned frame (`pathcraft_job::Setup::stock_top_in_workpiece`, which
+/// origin's height (a `part_point`'s point is in the job frame, as the stock), in an unturned
+/// frame (`pathcraft_job::Setup::stock_top_in_workpiece`, which
 /// this crate's tests check it against); `None` otherwise.
 pub(crate) fn stock_top(setup: &Value) -> Option<f64> {
     if setup["wcs"]

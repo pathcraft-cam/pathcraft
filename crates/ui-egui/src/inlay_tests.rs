@@ -334,3 +334,28 @@ fn a_margin_too_narrow_for_the_clearing_pocket_is_said() {
     let text = format!("{:?}", e.location);
     assert!(text.contains("/setups/1/operations/0/"), "{text}");
 }
+
+/// The form of a carving that cannot be a pocket (here a start depth; likewise a floor depth
+/// the job does not give, `inlay::can_be_pocket`) says why and has no *Add the plug*: nothing
+/// can be sent.
+#[test]
+fn the_form_of_a_refused_pocket_says_why_and_cannot_send() {
+    let mut h = carving_with(|j| {
+        j["setups"][0]["operations"][1]["kind"]["vcarve"]["start_depth"] = json!(1);
+    });
+    h.state_mut().select(Selection::NewInlay("carve".into()));
+    h.run();
+    use crate::harness::egui_kittest::kittest::by;
+    let said = h
+        .query_all(by().predicate(|n| {
+            n.label()
+                .is_some_and(|l| l.contains("Remove the start depth"))
+                || n.value()
+                    .is_some_and(|l| l.contains("Remove the start depth"))
+        }))
+        .count();
+    assert!(said > 0);
+    assert!(h.query_by_label(inlay_form::ADD).is_none());
+    assert!(h.query_by_label("Glue gap (mm)").is_none());
+    assert!(edits(&h).is_empty());
+}
