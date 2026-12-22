@@ -47,6 +47,7 @@ pub mod geometry_mode;
 #[cfg(any(test, feature = "harness"))]
 pub mod harness;
 pub mod icons;
+pub(crate) mod inlay;
 pub mod job_tree;
 mod labels;
 pub mod lay_flat;
