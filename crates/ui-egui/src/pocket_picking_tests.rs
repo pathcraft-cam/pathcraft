@@ -105,7 +105,7 @@ fn a_pocket_on_a_3d_part_picks_faces() {
     let mut s = Script::new(&mut h);
     s.click(SELECT_GEOMETRY);
     let m = s.shell().geometry_mode().cloned().unwrap();
-    assert!(m.pocket && m.faces.is_some());
+    assert!(m.picking == crate::view3d::groups::Picking::Pocket && m.faces.is_some());
     assert!(m.usable.contains(PickKind::Face) && !m.usable.contains(PickKind::Contour));
     assert_eq!(m.chosen, [floor]);
     s.h.get_by_label("Click faces to add or remove them");
@@ -275,4 +275,29 @@ fn floors_at_two_heights_are_said_and_leave_the_depth() {
     m.choose(top, &scene);
     assert_eq!(m.floor_height(&scene), Ok(Some(-6.0)));
     assert_eq!(m.floors_note(&scene), None);
+}
+
+/// A plain *Done* on the faces the mode started with keeps a depth the user gave (the engine
+/// then warns that it differs from the floor); a choice of other faces fills it in again.
+#[test]
+fn done_on_the_same_faces_keeps_the_users_depth() {
+    let mut h = pocket();
+    let (floor, _) = floor_and_walls(&h);
+    let mut s = Script::new(&mut h);
+    s.type_into("Bottom (mm)", "-5");
+    s.click("Apply operation");
+    s.click(SELECT_GEOMETRY);
+    s.click(DONE);
+    let bottom = |h: &Harness<'_, Shell>| {
+        h.state().job().unwrap()["setups"][0]["operations"][0]["heights"]["bottom"].clone()
+    };
+    assert!(s.h.query_by_label(crate::editors::UNSAVED).is_none());
+    assert_eq!(bottom(s.h), json!(-5.0));
+    // Other faces (the floor with its walls): the floor's depth again.
+    s.click(SELECT_GEOMETRY);
+    click_face(&mut s, floor);
+    click_face(&mut s, floor);
+    s.click(DONE);
+    s.click("Apply operation");
+    assert_eq!(bottom(s.h), json!(-6.0));
 }

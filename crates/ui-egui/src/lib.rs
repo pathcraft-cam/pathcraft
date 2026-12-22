@@ -940,6 +940,8 @@ mod pcb_tests;
 #[cfg(test)]
 mod pocket_picking_tests;
 #[cfg(test)]
+mod profile_picking_tests;
+#[cfg(test)]
 mod program_bar_tests;
 
 #[cfg(test)]

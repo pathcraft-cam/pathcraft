@@ -43,6 +43,7 @@ fn choosing(on: bool) -> Choosing {
         part: "cube".into(),
         chosen: Vec::new(),
         current: None,
+        picking: crate::view3d::groups::Picking::Faces,
     }
 }
 
