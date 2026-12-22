@@ -71,7 +71,10 @@ fn input(m: &Machine) -> VerifyInput {
     VerifyInput {
         part: box_mesh(min, max),
         stock: pathcraft_oracle::StockShape::Box { min, max },
-        dialect: pathcraft_gcode::Profile::grbl_1_1().laser_mode(),
+        // As the pipeline reads a GRBL program: with the arc tolerance the machine states (D112).
+        dialect: pathcraft_gcode::Profile::grbl_1_1()
+            .laser_mode()
+            .with_arc_tolerance(m.controller.arc_tolerance_mm),
         tools: Default::default(),
         kinematics: m.chain(origin).unwrap(),
         limits: pathcraft_oracle::Limits {

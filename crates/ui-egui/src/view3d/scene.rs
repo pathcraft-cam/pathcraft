@@ -93,10 +93,9 @@ pub struct Solid {
     /// `geometry.select.edges`, D137); they count in the file `faces_sha256` names. Empty for a
     /// mesh part and when the scene does not say.
     pub edges: Vec<Edge>,
-    /// For each face of `faces`, whether `view.scene` reads it as a floor across the setup's
-    /// tool axis (`face_kinds`, M2j.8): the face above an edge a chamfer bevels. Empty when the
-    /// scene gives no kinds.
-    pub floors: Vec<bool>,
+    /// Each face read against the tool axis +Z (`face_kinds`, M2j.8), in face order; empty
+    /// when the scene does not say (no setup, a rotary setup).
+    pub face_kinds: Vec<FaceKind>,
 }
 
 /// One B-rep edge of a STEP part (`edges`).
@@ -106,6 +105,41 @@ pub struct Edge {
     pub vertices: Vec<u32>,
     /// The faces whose bounds use it, ascending.
     pub faces: Vec<usize>,
+}
+
+/// What a face is against the tool axis +Z (`view.scene`'s `face_kinds`, from
+/// `pathcraft_strategy::picked`): what a pocket or a chamfer can pick it for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaceKindName {
+    /// Flat across +Z, facing up.
+    Floor,
+    /// Parallel to +Z.
+    Wall,
+    /// Facing up at one angle to +Z.
+    Slope,
+    /// With a triangle facing down.
+    TurnedAway,
+    /// None of these.
+    Curved,
+    /// No triangle with an area.
+    Empty,
+}
+
+/// One face as `view.scene` reads it (`face_kinds`): heights in the view frame (mm).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceKind {
+    pub kind: FaceKindName,
+    /// A floor's height.
+    pub height: Option<f64>,
+    /// A slope's angle to +Z (degrees).
+    pub angle_deg: Option<f64>,
+    /// The face's lowest and highest points along +Z.
+    pub low: Option<f64>,
+    pub high: Option<f64>,
+    /// The face's area-weighted mean unit normal, pointing out of the part.
+    pub normal: Option<[f64; 3]>,
+    /// The faces it shares an edge with, ascending.
+    pub neighbours: Vec<usize>,
 }
 
 /// A 2D drawing's curves as chords.
@@ -453,7 +487,8 @@ fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid,
         }
     };
     let edges = edges(v, path, vertices.len(), faces.len())?;
-    let floors = floors(v, path, faces.len().max(planar_faces.len()))?;
+    let count = faces.len().max(planar_faces.len());
+    let face_kinds = face_kinds(v, path, count)?;
     Ok(Solid {
         id,
         vertices,
@@ -462,7 +497,7 @@ fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid,
         planar_faces,
         faces_sha256,
         edges,
-        floors,
+        face_kinds,
     })
 }
 
@@ -523,8 +558,9 @@ fn edges(p: &Value, path: &str, vertices: usize, faces: usize) -> Result<Vec<Edg
     Ok(out)
 }
 
-/// Which faces `face_kinds` reads as floors (absent: empty); one kind per face.
-fn floors(p: &Value, path: &str, faces: usize) -> Result<Vec<bool>, String> {
+/// A solid's `face_kinds` (absent: empty): one per face of its `count`, each a known kind, its
+/// numbers finite, its neighbours faces of the solid other than itself, ascending.
+fn face_kinds(p: &Value, path: &str, count: usize) -> Result<Vec<FaceKind>, String> {
     let Some(list) = p.get("face_kinds") else {
         return Ok(Vec::new());
     };
@@ -532,19 +568,73 @@ fn floors(p: &Value, path: &str, faces: usize) -> Result<Vec<bool>, String> {
     let list = list
         .as_array()
         .ok_or_else(|| format!("{at} is not a list"))?;
-    if list.len() != faces {
+    if list.len() != count {
         return Err(format!(
-            "{at}: {} kinds, but the part has {faces} faces",
+            "{at}: {} faces read, but the part has {count}",
             list.len()
         ));
     }
     list.iter()
         .enumerate()
-        .map(|(i, f)| {
-            f.get("kind")
-                .and_then(Value::as_str)
-                .map(|k| k == "floor")
-                .ok_or_else(|| format!("{at}/{i}/kind is not a kind"))
+        .map(|(k, f)| {
+            let at = format!("{at}/{k}");
+            let kind = match f.get("kind").and_then(Value::as_str) {
+                Some("floor") => FaceKindName::Floor,
+                Some("wall") => FaceKindName::Wall,
+                Some("slope") => FaceKindName::Slope,
+                Some("turned_away") => FaceKindName::TurnedAway,
+                Some("curved") => FaceKindName::Curved,
+                Some("empty") => FaceKindName::Empty,
+                _ => return Err(format!("{at}/kind is no kind of face")),
+            };
+            let number = |key: &str| -> Result<Option<f64>, String> {
+                match f.get(key) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(v) => v
+                        .as_f64()
+                        .filter(|x| x.is_finite())
+                        .map(Some)
+                        .ok_or_else(|| format!("{at}/{key} is not a finite number")),
+                }
+            };
+            let near = f
+                .get("neighbours")
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("{at}/neighbours is not a list"))?;
+            let mut neighbours: Vec<usize> = Vec::with_capacity(near.len().min(count));
+            for (i, n) in near.iter().enumerate() {
+                let n = n
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|&n| n < count && n != k && neighbours.last().is_none_or(|&l| l < n))
+                    .ok_or_else(|| {
+                        format!("{at}/neighbours/{i} is no other face of the {count}, ascending")
+                    })?;
+                neighbours.push(n);
+            }
+            Ok(FaceKind {
+                kind,
+                height: number("height")?,
+                angle_deg: number("angle_deg")?,
+                low: number("low")?,
+                high: number("high")?,
+                normal: match f.get("normal") {
+                    None | Some(Value::Null) => None,
+                    Some(n) => {
+                        let xyz: Option<Vec<f64>> =
+                            n.as_array().filter(|a| a.len() == 3).and_then(|a| {
+                                a.iter()
+                                    .map(|c| c.as_f64().filter(|x| x.is_finite()))
+                                    .collect()
+                            });
+                        match xyz.as_deref() {
+                            Some(&[x, y, z]) => Some([x, y, z]),
+                            _ => return Err(format!("{at}/normal is not three finite numbers")),
+                        }
+                    }
+                },
+                neighbours,
+            })
         })
         .collect()
 }

@@ -28,6 +28,7 @@ pathcraft-cli call machine.list
     { "id": "generic-grbl-vfd-1000x1000", "dialect": "grbl-1.1" },
     { "id": "generic-grbl-vfd-laser-800x800", "dialect": "grbl-1.1" },
     { "id": "generic-linuxcnc-400x300", "dialect": "linuxcnc" },
+    { "id": "generic-linuxcnc-4axis-400x300", "dialect": "linuxcnc" },
     { "id": "generic-linuxcnc-mill-250x150", "dialect": "linuxcnc" },
     { "id": "generic-linuxcnc-mill-400x200", "dialect": "linuxcnc" },
     { "id": "generic-linuxcnc-vfd-600x900", "dialect": "linuxcnc" }
@@ -44,6 +45,7 @@ pathcraft-cli call machine.list
 | [generic-grbl-vfd-1000x1000](../../machines/generic-grbl-vfd-1000x1000.json) | GRBL 1.1 | 1000 × 1000 × 120 | 2.2 kW on a VFD, 6000 to 24000 rpm |
 | [generic-grbl-vfd-laser-800x800](../../machines/generic-grbl-vfd-laser-800x800.json) | GRBL 1.1 | 800 × 800 × 100 | 0.8 kW on a VFD, 8000 to 24000 rpm, and a laser module |
 | [generic-linuxcnc-400x300](../../machines/generic-linuxcnc-400x300.json) | LinuxCNC | 400 × 300 × 120 | 1000 to 24000 rpm |
+| [generic-linuxcnc-4axis-400x300](../../machines/generic-linuxcnc-4axis-400x300.json) | LinuxCNC | 400 × 300 × 120, A continuous | 1000 to 24000 rpm, a rotary A axis along X |
 | [generic-linuxcnc-mill-250x150](../../machines/generic-linuxcnc-mill-250x150.json) | LinuxCNC | 250 × 150 × 200 | Bench mill, 200 to 5000 rpm |
 | [generic-linuxcnc-mill-400x200](../../machines/generic-linuxcnc-mill-400x200.json) | LinuxCNC | 400 × 200 × 280 | Bench mill, 100 to 4000 rpm |
 | [generic-linuxcnc-vfd-600x900](../../machines/generic-linuxcnc-vfd-600x900.json) | LinuxCNC | 600 × 900 × 150 | 1.5 kW on a VFD, 6000 to 24000 rpm |
@@ -108,7 +110,10 @@ give it an `id` and a `name` of its own and enter your machine's values. The fie
 - `feeds`: the highest cutting and plunging feed;
 - `spindle`: its speed range and whether the controller sets the speed (`pwm`) or only
   switches it (`on_off`);
-- `controller.dialect`: one of the dialect ids above.
+- `controller.dialect`: one of the dialect ids above;
+- `controller.arc_tolerance_mm` on GRBL: the arc tolerance `$12` of your controller (0.002 mm
+  unless you changed it). GRBL cuts an arc as short lines within it, which the program cannot
+  show, so the verifier blocks arcs on a GRBL machine that does not state it.
 
 Save this as `machines/my-router.json` in the directory you work in:
 
@@ -127,7 +132,7 @@ Save this as `machines/my-router.json` in the directory you work in:
   "feeds": { "max_cut": 3000, "max_plunge": 600, "rapid_estimate": 4000 },
   "spindle": { "control": "pwm", "min_rpm": 8000, "max_rpm": 24000, "directions": ["cw"], "spinup_s": 3.0 },
   "tool_change": { "type": "manual", "procedure": "split_files" },
-  "controller": { "dialect": "grbl-1.1", "overrides": {} }
+  "controller": { "dialect": "grbl-1.1", "arc_tolerance_mm": 0.002, "overrides": {} }
 }
 ```
 

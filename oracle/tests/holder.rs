@@ -65,8 +65,7 @@ fn a_holder_that_dips_into_the_stock_is_found_at_its_line() {
 /// section from radius 2.5 at its bottom (inside the 6 mm slot, 1 mm under the walls' top) out
 /// to radius 6 at its top widens past the walls (contact), and one narrowing from radius 2.5 to
 /// 1 stays inside the slot (none) although its larger radius would reach the walls if it were 6.
-/// The flutes run up to the holder, so no neck is left between them (a necked end mill is
-/// `unsupported`, #41).
+/// The flutes run up to the holder, so no neck is left between them.
 #[test]
 fn a_tapered_section_is_judged_by_its_taper() {
     let slot = [

@@ -422,6 +422,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
          part' in the setup.",
     ),
     e(
+        "engagement_not_measured",
+        "Engagement target not checked on a rotary setup",
+        "The operation promises a radial engagement (how far round the cutter is in the \
+         material), and the verifier measures the engagement on table setups only. On a setup \
+         that turns the part on a rotary axis the program is checked for gouges, collisions, \
+         rapids and leftover as usual, but nothing checks that it keeps the target.",
+        "Check the operation's stepover and feed yourself, or machine it in a table setup.",
+    ),
+    e(
         "feed_limited",
         "Feed lowered to the machine's limits",
         "Some moves of the operation run slower than its programmed feed, because at that feed \
@@ -622,9 +631,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "playback_by_feed",
         "Playback timed by feed",
-        "The program has no cycle-time estimate (feed per revolution, rotary motion or a reference \
-         return), so the simulation plays each move for its length over its programmed feed and \
-         rapids at the machine's rapid estimate, without acceleration or corners.",
+        "The program has no cycle-time estimate (feed per revolution, a feed move that turns a \
+         rotary axis, or a reference return), so the simulation plays each move for its length \
+         over its programmed feed and rapids at the machine's rapid estimate, without \
+         acceleration or corners.",
         "Nothing to do; the times shown are a rough guide.",
     ),
     e(
@@ -688,10 +698,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
     ),
     e(
         "unsupported_axis_mode",
-        "Needs more than 3 axes",
-        "The job or program tilts the tool, turns a rotary axis, or uses an axis the machine does \
-         not have. This version machines with a vertical tool on 3 axes only.",
-        "Use a vertical tool and table workholding, or a machine with the axes the program uses.",
+        "Needs axis motion this version does not machine",
+        "The job or program asks for motion this version does not machine: a tilted tool on a \
+         table setup, a tool axis that turns while it cuts (wrapped or simultaneous work), a feed \
+         move that turns a rotary axis, a thread on a setup held on a rotary axis, or an axis the \
+         machine does not have. This version machines with a vertical tool on 3 axes, and on a \
+         rotary axis at fixed index angles: each operation of a setup held on the axis at its \
+         own angle, the part turned between operations.",
+        "On a table setup keep the tool vertical; on a rotary setup give each operation an index \
+         angle; or choose a machine with the axes the program uses.",
     ),
     e(
         "unsupported",
@@ -818,6 +833,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Move the parts at least a tool diameter apart, or hold this part another way.",
     ),
     e(
+        "faces_differ",
+        "Value differs from the picked faces",
+        "The operation's own value (its side, width or bottom) is not the one the faces you \
+         picked on the part give. The operation runs with its own value, and the message names \
+         the faces' value.",
+        "Keep your value if you meant it, or set the field to the faces' value.",
+    ),
+    e(
         "tab_not_bridged",
         "Parts not joined to the stock",
         "At the top of the tabs, the named parts are not connected to the stock around the cut. \
@@ -847,6 +870,22 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Use a wider or blunter V-bit, or make the region narrower.",
     ),
     e(
+        "inlay_interference",
+        "Inlay plug does not fit its pocket",
+        "Turned over into its pocket, the plug's material stands past the pocket's walls by more \
+         than the verifier's gouge tolerance, so the two cannot be glued together. A V-bit with a \
+         flat tip causes this at the corners: it rounds the pocket's corners and leaves the \
+         plug's sharp.",
+        "Carve the pocket and the plug with a sharp V-bit, or round the design's corners.",
+    ),
+    e(
+        "inlay_fit",
+        "How the inlay plug fits",
+        "An inlay's plug fits its pocket: the message gives the smallest gap between their walls, \
+         and how far the plug's face and its board sit above the pocket's floor and board.",
+        "Nothing to do.",
+    ),
+    e(
         "deeper_than_flutes",
         "Walls deeper than the flutes",
         "The operation cuts deeper than the tool's flutes reach, so the shank runs below the \
@@ -866,16 +905,6 @@ pub const EXPLANATIONS: &[Explanation] = &[
          edge; the place, the wall's width and the drop are given.",
         "Use a narrower bevel, leave the thin wall out of the selection, or accept the lower \
          top.",
-    ),
-    e(
-        "faces_differ",
-        "A value differs from the picked faces",
-        "The operation reads values from the faces picked on the 3D part (a chamfer's side and \
-         width, the half angle of the cone that lies on its faces), and one of the operation's \
-         own values differs from what the faces give. The operation runs with its own value; \
-         the message names both.",
-        "Take the value the faces give, or keep yours if the difference is meant: the verifier \
-         judges the result against the part either way.",
     ),
     e(
         "fill_gaps",
@@ -1029,9 +1058,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "envelope",
         "Beyond the machine's travel",
-        "A move reaches past an axis's travel from the setup's work origin: the machine would run \
-         into its limits.",
-        "Move the part or the work origin, use a smaller stock, or check the machine's travel.",
+        "A move reaches past an axis's travel from the setup's work origin, or turns a rotary \
+         axis past its range: the machine would run into its limits.",
+        "Move the part or the work origin, use a smaller stock, check the machine's travel, or \
+         choose index angles within the rotary axis's range.",
     ),
     e(
         "invalid_ir",
@@ -1182,8 +1212,11 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "rapid_clearance",
         "Rapid below the safe height",
         "A rapid move across the part runs below the safe height, or a rapid descent stops less \
-         than 1 mm above the stock.",
-        "Raise Safe Z in the setup's clearance, or check the operation's top height.",
+         than 1 mm above the stock. On a setup held on a rotary axis the safe height is the \
+         clearance cylinder: a rapid that turns the axis, or crosses the part, with the tool \
+         inside it is reported at its line.",
+        "Raise Safe Z in the setup's clearance (the cylinder's safe radius on a rotary setup), \
+         or check the operation's top height.",
     ),
     e(
         "shank_contact",
@@ -1202,7 +1235,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "fixture_contact",
         "Tool hits a clamp",
-        "The cutter, or the shank above it, touches a clamp or another fixture.",
+        "The cutter, or the shank above it, touches a clamp or another fixture, or the body of a \
+         rotary unit mounted on the table.",
         "Keep the toolpath away from the fixture (a smaller region, tabs) or move the fixture, and \
          check where it is placed.",
     ),

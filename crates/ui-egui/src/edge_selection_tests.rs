@@ -170,7 +170,7 @@ fn a_click_picks_the_chain_round_the_top() {
         .expect("a vertical edge in front");
     click_edge(&mut s, up);
     assert_eq!(chosen(s.h), Some(vec![b]));
-    let note = s.shell().geometry_mode().unwrap().pick_note.clone();
+    let note = s.shell().geometry_mode().unwrap().refused.clone();
     assert!(
         note.as_deref()
             .is_some_and(|n| n.contains("no flat face above it")),
@@ -178,7 +178,7 @@ fn a_click_picks_the_chain_round_the_top() {
     );
     click_edge(&mut s, top[1]);
     assert_eq!(chosen(s.h), Some(with_b(top.clone())));
-    assert_eq!(s.shell().geometry_mode().unwrap().pick_note, None);
+    assert_eq!(s.shell().geometry_mode().unwrap().refused, None);
     if solid_edge_pos(s.h.state_mut(), "block", b).is_some() {
         click_edge(&mut s, b);
         assert_eq!(chosen(s.h), Some(top));

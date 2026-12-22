@@ -45,7 +45,21 @@ fn edged() -> Scene {
     }
     assert_eq!(edges.len(), 12);
     solid.edges = edges;
-    solid.floors = (0..6).map(|f| f == 1).collect();
+    solid.face_kinds = (0..6)
+        .map(|f| super::scene::FaceKind {
+            kind: if f == 1 {
+                super::scene::FaceKindName::Floor
+            } else {
+                super::scene::FaceKindName::Wall
+            },
+            height: None,
+            angle_deg: None,
+            low: None,
+            high: None,
+            normal: None,
+            neighbours: Vec::new(),
+        })
+        .collect();
     s
 }
 
@@ -82,6 +96,7 @@ fn choosing(on: bool) -> Choosing {
         part: "cube".into(),
         chosen: Vec::new(),
         current: None,
+        picking: crate::view3d::groups::Picking::of("chamfer"),
     }
 }
 
@@ -168,7 +183,7 @@ fn a_click_picks_the_chain_round_the_floor_above() {
     let vertical = between(&s, 2, 4);
     let bottom = between(&s, 0, 2);
     let mut no_kinds = s.clone();
-    no_kinds.solids[0].floors.clear();
+    no_kinds.solids[0].face_kinds.clear();
     let scene = PickScene::new(s);
     for &e in &top {
         assert_eq!(scene.edge_chain("cube", e), Ok(top.clone()), "{e}");
@@ -238,12 +253,22 @@ fn value(extra: serde_json::Value) -> serde_json::Value {
 fn the_scene_reads_a_solids_edges_or_refuses_them() {
     let ok = value(json!({
         "edges": [{ "vertices": [0, 2], "faces": [0, 1] }, { "vertices": [0, 1, 2], "faces": [0] }],
-        "face_kinds": [{ "kind": "floor" }, { "kind": "wall" }]
+        "face_kinds": [
+            { "kind": "floor", "neighbours": [1] },
+            { "kind": "wall", "neighbours": [0] }
+        ]
     }));
     let s = Scene::from_value(&ok).unwrap();
     assert_eq!(s.solids[0].edges.len(), 2);
     assert_eq!(s.solids[0].edges[1].vertices, vec![0, 1, 2]);
-    assert_eq!(s.solids[0].floors, vec![true, false]);
+    let kinds: Vec<_> = s.solids[0].face_kinds.iter().map(|k| k.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            super::scene::FaceKindName::Floor,
+            super::scene::FaceKindName::Wall
+        ]
+    );
     for (bad, what) in [
         (
             json!({ "edges": [{ "vertices": [0, 4], "faces": [0] }] }),
@@ -262,7 +287,10 @@ fn the_scene_reads_a_solids_edges_or_refuses_them() {
             "edges/0/vertices is not a list",
         ),
         (json!({ "edges": {} }), "edges is not a list"),
-        (json!({ "face_kinds": [{ "kind": "floor" }] }), "1 kinds"),
+        (
+            json!({ "face_kinds": [{ "kind": "floor", "neighbours": [] }] }),
+            "1 faces read",
+        ),
         (json!({ "face_kinds": [{}, {}] }), "face_kinds/0/kind"),
     ] {
         let e = Scene::from_value(&value(bad.clone())).unwrap_err();

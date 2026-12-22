@@ -743,9 +743,8 @@ fn faces_on_a_table_setup_are_unsupported() {
 
 /// A rapid descent past a workpiece clamp with the cutter wider than its shank (re-review of
 /// #604): a 10 mm cutter on a 6 mm shank, 10 mm flutes, comes down at X45 beside a clamp at
-/// x 49..51, z 14..17. Such a tool is a necked end mill, which the oracle refuses until it is
-/// modelled (#41), so neither descent passes; the clamp contact at X45 and the clearance at
-/// X43.99 return as checks with that model.
+/// x 49..51, z 14..17. The cutter passes 1 mm into it on the way down, above the lowest
+/// tip's flutes; at X43.99 (0.01 mm clear) it passes.
 #[test]
 fn a_descent_past_a_clamp_with_a_wide_cutter_is_blocked() {
     let mut inp = bar();
@@ -766,14 +765,16 @@ fn a_descent_past_a_clamp_with_a_wide_cutter_is_blocked() {
             "G0 Z30".to_owned(),
         ])
     };
-    for x in ["45", "43.99"] {
-        let r = verify(&text(&down(x)), &inp);
-        assert!(!r.pass, "X{x}: {:?}", blocks(&r));
-        assert!(
-            r.with_code(code::UNSUPPORTED)
-                .any(|f| f.message.contains("necked") && f.message.contains("#41")),
-            "X{x}: {:?}",
-            blocks(&r)
-        );
-    }
+    let l = down("45");
+    let r = verify(&text(&l), &inp);
+    assert!(!r.pass);
+    let f: Vec<_> = r.with_code(code::FIXTURE_CONTACT).collect();
+    assert!(!f.is_empty(), "{:?}", blocks(&r));
+    let clear = verify(&text(&down("43.99")), &inp);
+    assert_eq!(
+        clear.count(code::FIXTURE_CONTACT),
+        0,
+        "{:?}",
+        blocks(&clear)
+    );
 }

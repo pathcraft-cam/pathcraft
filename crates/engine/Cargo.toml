@@ -39,3 +39,7 @@ pathcraft-oracle = { path = "../../oracle" }
 pathcraft-post = { path = "../post" }
 pathcraft-reference = { path = "../reference" }
 png = { version = "0.18.1", default-features = false }
+
+[dev-dependencies]
+# The round trip of rotary programs (M6.14): `kin::fk` of the joint values as written.
+pathcraft-kin = { path = "../kin" }

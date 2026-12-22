@@ -828,49 +828,15 @@ impl<'a> Picked<'a> {
         height: f64,
     ) -> Result<Option<Vec2>, StrategyError> {
         self.require_z()?;
-        let level = height + MATERIAL_MARGIN;
-        let shrunk = region
-            .offset(-MATERIAL_MARGIN, OffsetLimits::default())
-            .map_err(|e| self.geom_error(e))?;
-        for r in shrunk {
-            let b = r.bbox();
-            let rings: Vec<Vec<Vec2>> = std::iter::once(r.outer())
-                .chain(r.holes())
-                .map(|p| p.linearize(MATERIAL_MARGIN, MAX_BOUNDARY_EDGES))
-                .collect::<Result<_, _>>()
-                .map_err(|e| self.geom_error(e))?;
-            let grid = SegGrid::of_rings(&rings);
-            let mut found = None;
-            let mut steps = 0usize;
-            let mut stopped = None;
-            bvh.for_each_in_xy(b.min, b.max, |t, _| {
-                if found.is_some() || stopped.is_some() {
-                    return;
-                }
-                steps = steps.wrapping_add(1);
-                if steps.is_multiple_of(STEPS_PER_CHECK)
-                    && let Err(e) = checkpoint(&self.cancel, &self.op_pointer)
-                {
-                    stopped = Some(e);
-                    return;
-                }
-                let Some(p) = self.mesh.triangle(t) else {
-                    return;
-                };
-                let poly = clip_above(p, level);
-                if poly.is_empty() {
-                    return;
-                }
-                found = meet(&poly, &grid);
-            });
-            if let Some(e) = stopped {
-                return Err(e);
-            }
-            if found.is_some() {
-                return Ok(found);
-            }
-        }
-        Ok(None)
+        material_above(
+            self.mesh,
+            bvh,
+            region,
+            height,
+            &self.cancel,
+            &self.op_pointer,
+            &|e| self.geom_error(e),
+        )
     }
 
     /// The area on the tool's side of wall loop `w`, as far as `reach` (mm) beyond the loop's
@@ -1384,6 +1350,64 @@ fn places(points: &[Vec2]) -> String {
     }
 }
 
+/// A place where `mesh` has material more than [`MATERIAL_MARGIN`] above `height` along +Z
+/// inside `region` shrunk by the margin, or `None` ([`Picked::material_over`], which checks the
+/// axis first). `bvh` is the mesh's; `geom` turns a region that cannot be shrunk into the
+/// caller's error; the search checks `cancel` at `op_pointer`.
+pub(crate) fn material_above(
+    mesh: &Mesh,
+    bvh: &Bvh,
+    region: &Region,
+    height: f64,
+    cancel: &Cancel,
+    op_pointer: &str,
+    geom: &dyn Fn(pathcraft_geom::GeomError) -> StrategyError,
+) -> Result<Option<Vec2>, StrategyError> {
+    let level = height + MATERIAL_MARGIN;
+    let shrunk = region
+        .offset(-MATERIAL_MARGIN, OffsetLimits::default())
+        .map_err(geom)?;
+    for r in shrunk {
+        let b = r.bbox();
+        let rings: Vec<Vec<Vec2>> = std::iter::once(r.outer())
+            .chain(r.holes())
+            .map(|p| p.linearize(MATERIAL_MARGIN, MAX_BOUNDARY_EDGES))
+            .collect::<Result<_, _>>()
+            .map_err(geom)?;
+        let grid = SegGrid::of_rings(&rings);
+        let mut found = None;
+        let mut steps = 0usize;
+        let mut stopped = None;
+        bvh.for_each_in_xy(b.min, b.max, |t, _| {
+            if found.is_some() || stopped.is_some() {
+                return;
+            }
+            steps = steps.wrapping_add(1);
+            if steps.is_multiple_of(STEPS_PER_CHECK)
+                && let Err(e) = checkpoint(cancel, op_pointer)
+            {
+                stopped = Some(e);
+                return;
+            }
+            let Some(p) = mesh.triangle(t) else {
+                return;
+            };
+            let poly = clip_above(p, level);
+            if poly.is_empty() {
+                return;
+            }
+            found = meet(&poly, &grid);
+        });
+        if let Some(e) = stopped {
+            return Err(e);
+        }
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    Ok(None)
+}
+
 /// Segments in a uniform grid of square cells, each registered in the cells its box covers.
 struct SegGrid {
     segs: Vec<(Vec2, Vec2)>,
@@ -1633,4 +1657,4 @@ fn mm_plain(v: f64) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

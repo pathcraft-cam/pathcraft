@@ -191,7 +191,7 @@ impl PickKinds {
 /// B-rep edges (M2j.17; `OpKind::reads_edges`, `pathcraft_strategy::cuts_edges`), the geometry
 /// mode keeping the kind its part has; facing and the other 3D operations work on a whole
 /// part. The 2D kinds and the kinds that read faces have a geometry choice in the 3D view
-/// (`crate::geometry_mode`).
+/// (`crate::geometry_mode`). A pocket on a 3D part picks faces instead ([`usable_on`]).
 pub fn usable_by(op_kind: &str) -> PickKinds {
     match op_kind {
         "waterline" => PickKinds::of(&[PickKind::Face]),
@@ -203,5 +203,15 @@ pub fn usable_by(op_kind: &str) -> PickKinds {
             PickKinds::of(&[PickKind::Contour])
         }
         _ => PickKinds::of(&[PickKind::Part]),
+    }
+}
+
+/// What an operation of `op_kind` can use on its geometry part, `solid` when that is a 3D part:
+/// [`usable_by`], except that a pocket on a 3D part picks its floor and walls (M2j.9), and a
+/// profile its loops of walls (M2j.10), where on a drawing they pick contours.
+pub fn usable_on(op_kind: &str, solid: bool) -> PickKinds {
+    match op_kind {
+        "pocket" | "profile" if solid => PickKinds::of(&[PickKind::Face]),
+        _ => usable_by(op_kind),
     }
 }

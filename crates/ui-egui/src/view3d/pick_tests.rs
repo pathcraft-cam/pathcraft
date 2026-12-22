@@ -68,7 +68,7 @@ pub(super) fn scene() -> Scene {
             planar_faces: Vec::new(),
             faces_sha256: String::new(),
             edges: Vec::new(),
-            floors: Vec::new(),
+            face_kinds: Vec::new(),
         }],
         drawings: vec![Drawing {
             id: "outline".into(),

@@ -143,65 +143,69 @@ fn a_boxs_top_edges_are_cut_as_its_drawn_outline() {
     assert_eq!(a, b);
 }
 
-/// A hole's top edge is an inside chamfer: it plans with `side: inside`, and with `outside`
-/// the faces' side is a warning while the operation cuts as it says (D132).
+/// A hole's top edge is an inside chamfer: it plans with `side: inside`. With `outside` the
+/// tool would cut into the part, so that is `invalid_value` at the side naming both, and so are
+/// the outline and the hole in one operation (D132, as for picked slopes).
 #[test]
 fn a_holes_top_edge_is_an_inside_chamfer() {
     let text = block_file([60.0, 40.0, 12.0], 6.0, &[[20.0, 20.0, 5.0]]);
     let step = text.clone().into_bytes();
-    // The hole's top edge: a closed circle at z = 12 about (20, 20).
+    // The top edges at z = 12: the hole's a closed circle about (20, 20), the others the outline.
     let (m, report) =
         pathcraft_import::step::read(text.as_bytes(), Units::Millimetres, Limits::default())
             .unwrap();
-    let hole: Vec<u32> = report
-        .edges
+    let on_hole = |v: &u32| {
+        let p = m.vertices()[*v as usize];
+        (pathcraft_geom::Vec2::new(p.x - 20.0, p.y - 20.0).length() - 5.0).abs() < 1e-6
+    };
+    let top = edges_at(&text, 12.0);
+    let hole: Vec<u32> = top
         .iter()
-        .enumerate()
-        .filter(|(_, e)| {
-            e.vertices.iter().all(|&v| {
-                let p = m.vertices()[v as usize];
-                (p.z - 12.0).abs() < 1e-9
-                    && (pathcraft_geom::Vec2::new(p.x - 20.0, p.y - 20.0).length() - 5.0).abs()
-                        < 1e-6
-            })
-        })
-        .map(|(i, _)| i as u32)
+        .copied()
+        .filter(|&i| report.edges[i as usize].vertices.iter().all(on_hole))
         .collect();
-    assert!(!hole.is_empty());
+    let outline: Vec<u32> = top.iter().copied().filter(|i| !hole.contains(i)).collect();
+    assert!(!hole.is_empty() && !outline.is_empty());
     let files = |j: &Value| {
         vec![
             ("part.step", step.clone()),
             ("job", serde_json::to_vec(j).unwrap()),
         ]
     };
-    let inside = job(
-        &step,
-        picked(&step, &hole),
-        "inside",
-        1.0,
-        [70.0, 50.0, 12.0],
-    );
-    let v = generate(&files(&inside), &inside).unwrap_or_else(|e| panic!("{e}"));
-    let warns = |v: &Value| {
+    let chamfer = |edges: &[u32], side: &str| {
+        let j = job(&step, picked(&step, edges), side, 1.0, [70.0, 50.0, 12.0]);
+        generate(&files(&j), &j)
+    };
+    let v = chamfer(&hole, "inside").unwrap_or_else(|e| panic!("{e}"));
+    assert!(
         v["diagnostics"]
             .as_array()
-            .map(|d| {
-                d.iter()
-                    .filter(|x| x["code"] == json!("faces_differ"))
-                    .count()
-            })
-            .unwrap_or(0)
-    };
-    assert_eq!(warns(&v), 0, "{v}");
-    let outside = job(
-        &step,
-        picked(&step, &hole),
-        "outside",
-        1.0,
-        [70.0, 50.0, 12.0],
+            .is_none_or(|d| d.iter().all(|x| x["code"] != json!("faces_differ"))),
+        "{v}"
     );
-    let v = generate(&files(&outside), &outside).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(warns(&v), 1, "{v}");
+    let side_error = |e: CommandError, says: &[&str]| {
+        assert_eq!(e.code, "invalid_value", "{e}");
+        assert!(
+            format!("{:?}", e.location).contains("/kind/chamfer/side"),
+            "{e}"
+        );
+        for s in says {
+            assert!(e.message.contains(s), "{s}: {e}");
+        }
+    };
+    side_error(
+        chamfer(&hole, "outside").unwrap_err(),
+        &[
+            "a cavity",
+            "lies inside",
+            "`outside` would put the tool into the part",
+        ],
+    );
+    let both: Vec<u32> = outline.iter().chain(&hole).copied().collect();
+    side_error(
+        chamfer(&both, "outside").unwrap_err(),
+        &["both the part's material", "and a cavity"],
+    );
 }
 
 /// What the reference's scope leaves out is `unsupported` at the selection, with its reason.

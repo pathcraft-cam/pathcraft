@@ -7,7 +7,9 @@
 //! `z(t)` is linear, so the lowest tip height over that interval is at one of its ends. The
 //! heightmap ("z-buffer") stock model is R. B. Jerard, R. L. Drysdale et al., "Methods for
 //! detecting errors in numerically controlled machining of sculptured surfaces", IEEE CG&A 9(1),
-//! 1989 (the "lawn mower" model); here it is sampled at cell centres without stamping.
+//! 1989 (the "lawn mower" model); here it is sampled at cell centres without stamping. A necked
+//! cutter (#41) lowers a column only where its flutes reach the column's top or its shank passes
+//! over it ([`neck`]); the hollow its flutes cut under stock is not recorded.
 
 use crate::fk::PoseSegment;
 use crate::input::Resolution;
@@ -155,7 +157,41 @@ const T_ACCURACY_MM: f64 = 1e-7;
 /// search on the clipped stretch finds its single minimum, to 1e-7 mm of tip travel; the ends
 /// of the stretch are candidates too.
 pub fn cutter_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> Option<f64> {
-    let r = shape.radius();
+    cutter_min_z_within(shape, qx, qy, a, b, shape.radius())
+}
+
+/// The radius within which a necked cutter's flutes reach (#41): its section at the flutes'
+/// top, at most its radius. Beyond it the profile stands higher than the flutes, which do not
+/// reach that far. `None` for a cutter whose shank is at least as wide as itself.
+pub fn necked_radius(shape: &CutterShape) -> Option<f64> {
+    let (r, rs) = (shape.radius(), shape.shank_radius());
+    // Only a shank narrower than the cutter is a neck (both are finite, from `from_tool`).
+    if rs.partial_cmp(&r) != Some(std::cmp::Ordering::Less) {
+        return None;
+    }
+    let top = crate::tridexel::section_radius(shape, shape.flute_length()).unwrap_or(0.0);
+    Some(r.min(top).max(rs))
+}
+
+/// The lowest height the tool's swept cutter reaches over `(qx, qy)`: [`cutter_min_z`], for a
+/// necked cutter within [`necked_radius`].
+pub fn sweep_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> Option<f64> {
+    match necked_radius(shape) {
+        Some(r) => cutter_min_z_within(shape, qx, qy, a, b, r),
+        None => cutter_min_z(shape, qx, qy, a, b),
+    }
+}
+
+/// [`cutter_min_z`] over the stretch of the move within `r` (at most the cutter's radius) of the
+/// cell centre.
+fn cutter_min_z_within(
+    shape: &CutterShape,
+    qx: f64,
+    qy: f64,
+    a: Vec3,
+    b: Vec3,
+    r: f64,
+) -> Option<f64> {
     if let CutterShape::Flat { .. } = shape {
         return flat_min_z(qx, qy, a, b, r);
     }
@@ -196,6 +232,45 @@ pub fn cutter_min_z(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3) -> 
     }
     best = best.min(f1).min(f2).min(f(0.5 * (l + h)));
     Some(best)
+}
+
+/// How a necked cutter's sweep meets the column over the cell centre `(qx, qy)` with its top at
+/// `old` (#41, oracle.md §2 step 3, "A necked cutter"). The tool is its cutter, the profile up
+/// to `flute_length` above the tip, and above it the shank of `shank_radius`; a straight move
+/// sweeps each of the two convex pieces into a convex solid. The cutter's meets the column in
+/// one interval, from the lowest envelope height ([`sweep_min_z`]) up to the highest flute top
+/// over the stretch whose flutes are over the cell (within [`necked_radius`]), `top`. When the
+/// shank also passes over the cell, or the flutes reach the column's top, the column is lowered
+/// as for any cutter. Else the
+/// flutes cut under stock they do not reach the top of: the stock above `top` stays, and a
+/// height per cell cannot hold the hollow below it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Neck {
+    /// The column is lowered to the cutter's envelope, as for a cutter without a neck.
+    Lowers,
+    /// The flutes pass under the column's top, up to `top`: it keeps its height.
+    Undercuts { top: f64 },
+}
+
+/// [`Neck`] for `shape` over `(qx, qy)` while the tip moves from `a` to `b`. A cutter whose shank
+/// is at least as wide as itself always [`Neck::Lowers`].
+pub fn neck(shape: &CutterShape, qx: f64, qy: f64, a: Vec3, b: Vec3, old: f64) -> Neck {
+    let Some(r) = necked_radius(shape) else {
+        return Neck::Lowers;
+    };
+    if flat_min_z(qx, qy, a, b, shape.shank_radius()).is_some() {
+        return Neck::Lowers;
+    }
+    let Some((lo, hi)) = disc_stretch(qx, qy, a, b, r) else {
+        return Neck::Lowers;
+    };
+    let z = |t: f64| a.z + t * (b.z - a.z);
+    let top = z(lo).max(z(hi)) + shape.flute_length();
+    if old <= top {
+        Neck::Lowers
+    } else {
+        Neck::Undercuts { top }
+    }
 }
 
 /// The parameter stretch `[lo, hi] ⊆ [0, 1]` of the move `a → b` whose XY lies within `r` of
@@ -280,6 +355,86 @@ impl Strip {
     }
 }
 
+/// The work [`Heightmap::cut`] skips on one feed move because its result is known beforehand
+/// (its docs), shared with the tri-dexel stock's Z rays, which carry the same heights.
+pub(crate) struct Skips {
+    a: Vec3,
+    b: Vec3,
+    shank_low: f64,
+    tip_low: f64,
+    tip_low32: f32,
+    rounded: bool,
+    strip: Strip,
+}
+
+/// A guard below a height `z`: far more than the rounding of a height interpolated along a move.
+fn guard(z: f64) -> f64 {
+    1e-9 * (1.0 + z.abs())
+}
+
+impl Skips {
+    /// The skips of a move of `cutter` along `seg` (+Z tool axis), its shank checked `grow`
+    /// wider and lower, whose cutter or shank reaches `reach` across the move on a grid of
+    /// `cell`.
+    pub(crate) fn new(
+        cutter: &CutterShape,
+        seg: &PoseSegment,
+        grow: f64,
+        reach: f64,
+        cell: f64,
+    ) -> Skips {
+        let (a, b) = (seg.from.p, seg.to.p);
+        let fl = cutter.flute_length();
+        // No point of the shank is below `shank_low`, and no point of the cutter below
+        // `tip_low32`. Each stands a guard below the lowest end of the move, so a skipped test
+        // could not have fired.
+        let shank_tip = a.z.min(b.z) - grow;
+        let shank_low = shank_tip + fl - guard(shank_tip + fl);
+        let tip_low = a.z.min(b.z);
+        Skips {
+            a,
+            b,
+            shank_low,
+            tip_low,
+            tip_low32: (tip_low - guard(tip_low)) as f32,
+            rounded: !matches!(cutter, CutterShape::Flat { .. }),
+            strip: Strip::new(a, b, reach, cell),
+        }
+    }
+
+    /// The columns of `i_lo..i_hi` in the row at `y` that the cutter or the shank may be over.
+    pub(crate) fn columns(&self, g: &Grid, y: f64, i_lo: usize, i_hi: usize) -> (usize, usize) {
+        self.strip.columns(g, y, i_lo, i_hi)
+    }
+
+    /// Whether the shank test can fire over stock of height `old`.
+    pub(crate) fn shank_may(&self, old: f64) -> bool {
+        old > self.shank_low
+    }
+
+    /// Whether the cutter can lower stock of height `old32` at `(x, y)`.
+    pub(crate) fn cutter_may(&self, cutter: &CutterShape, x: f64, y: f64, old32: f32) -> bool {
+        // The cutter's lowest point is at or above the tip's, and rounding to f32 keeps the
+        // order: stock at or below it cannot be lowered.
+        if old32 <= self.tip_low32 {
+            return false;
+        }
+        // A rounded cutter is higher away from its axis: over this cell it never comes lower
+        // than the lowest tip plus its profile at the cell's distance from the move (the
+        // profile does not decrease with the distance; the distance is taken a little short,
+        // so rounding cannot overstate the height).
+        if self.rounded {
+            let d = (xy_distance(x, y, self.a, self.b) - 1e-9).max(0.0);
+            if let Some(up) = crate::profile::height(cutter, d)
+                && old32 <= (self.tip_low + up - guard(self.tip_low + up)) as f32
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 /// A rectangle of grid cells: columns `i0..i1` and rows `j0..j1` (ends excluded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellRect {
@@ -338,6 +493,9 @@ pub struct FeedContact {
     pub shank: Option<[f64; 3]>,
     /// The smallest rectangle holding every cell the move lowered (`None`: it lowered none).
     pub changed: Option<CellRect>,
+    /// The first cell where a necked cutter's flutes cut under stock they do not reach the top
+    /// of (#41): `(x, y, lowest height)`.
+    pub undercut: Option<[f64; 3]>,
 }
 
 /// How a rapid sweeps the cutter (oracle.md §2 step 3, "Rapids").
@@ -390,6 +548,10 @@ pub struct Heightmap {
     /// Bottom of the stock (material exists in a cell while its height is above it).
     bottom: f64,
     pub coarsened: bool,
+    /// Per cell, once a necked cutter's flutes have cut under a column's top (#41): the lowest
+    /// height they reached there and the tag of the move, `(+∞, 0)` where none did. Empty until
+    /// the first such cut. The gouge checks read it, as the column's height cannot show it.
+    hollow: Vec<(f32, u32)>,
 }
 
 pub(crate) fn rows(shape: &StockShape) -> Result<(Vec3, Vec3), Unsupported> {
@@ -481,6 +643,7 @@ impl StockModel for Heightmap {
                 h,
                 bottom: min.z,
                 coarsened,
+                hollow: Vec::new(),
             });
         }
         Err(Unsupported {
@@ -559,11 +722,36 @@ impl Heightmap {
             h,
             bottom: min.z,
             coarsened: false,
+            hollow: Vec::new(),
         })
     }
 
     pub fn bottom(&self) -> f64 {
         self.bottom
+    }
+
+    /// The lowest height a necked cutter's flutes cut to under cell `(i, j)`'s kept top, and the
+    /// tag of that move (#41); `None` where they cut under none.
+    pub fn hollow(&self, i: usize, j: usize) -> Option<(f32, u32)> {
+        if i >= self.grid.nx {
+            return None;
+        }
+        let &(z, tag) = self
+            .hollow
+            .get(j.checked_mul(self.grid.nx)?.checked_add(i)?)?;
+        z.is_finite().then_some((z, tag))
+    }
+
+    /// Records a necked cutter's cut under cell `k`'s kept top down to `z` by move `tag`.
+    fn record_hollow(&mut self, k: usize, z: f32, tag: u32) {
+        if self.hollow.is_empty() {
+            self.hollow = vec![(f32::INFINITY, 0); self.h.len()];
+        }
+        if let Some(c) = self.hollow.get_mut(k)
+            && z < c.0
+        {
+            *c = (z, tag);
+        }
     }
 
     /// Height and blame tag of cell `(i, j)`.
@@ -629,18 +817,10 @@ impl Heightmap {
         let mut out = FeedContact::default();
         let mut deepest = 0.0f64;
         let mut shank_excess = 0.0f64;
-        // No point of the shank is below `shank_low`, and no point of the cutter below
-        // `tip_low32`. Each stands a guard below the lowest end of the move, far more than the
-        // rounding of a height interpolated along it, so a skipped test could not have fired.
-        let guard = |z: f64| 1e-9 * (1.0 + z.abs());
-        let shank_low = sa.z.min(sb.z) + fl - guard(sa.z.min(sb.z) + fl);
-        let tip_low = a.z.min(b.z);
-        let tip_low32 = (tip_low - guard(tip_low)) as f32;
-        let rounded = !matches!(cutter, CutterShape::Flat { .. });
-        let strip = Strip::new(a, b, reach, g.cell);
+        let skips = Skips::new(cutter, seg, grow, reach, g.cell);
         for j in j_lo..j_hi {
             let y = g.cy(j);
-            let (i_lo, i_hi) = strip.columns(&g, y, i_lo, i_hi);
+            let (i_lo, i_hi) = skips.columns(&g, y, i_lo, i_hi);
             for i in i_lo..i_hi {
                 let x = g.cx(i);
                 let k = j * g.nx + i;
@@ -652,7 +832,7 @@ impl Heightmap {
                     continue; // no material in this column
                 }
                 // Shank: a flat cutter of the shank radius at tip + flute length.
-                if old > shank_low
+                if skips.shank_may(old)
                     && let Some(zs) = flat_min_z(x, y, sa, sb, rs_check)
                     && old > zs + fl
                     && old - (zs + fl) > shank_excess
@@ -660,24 +840,10 @@ impl Heightmap {
                     shank_excess = old - (zs + fl);
                     out.shank = Some([x, y, shank_excess]);
                 }
-                // The cutter's lowest point is at or above the tip's, and rounding to f32 keeps
-                // the order: stock at or below it cannot be lowered.
-                if old32 <= tip_low32 {
+                if !skips.cutter_may(cutter, x, y, old32) {
                     continue;
                 }
-                // A rounded cutter is higher away from its axis: over this cell it never comes
-                // lower than the lowest tip plus its profile at the cell's distance from the
-                // move (the profile does not decrease with the distance; the distance is taken
-                // a little short, so rounding cannot overstate the height).
-                if rounded {
-                    let d = (xy_distance(x, y, a, b) - 1e-9).max(0.0);
-                    if let Some(up) = crate::profile::height(cutter, d)
-                        && old32 <= (tip_low + up - guard(tip_low + up)) as f32
-                    {
-                        continue;
-                    }
-                }
-                let Some(z) = cutter_min_z(cutter, x, y, a, b) else {
+                let Some(z) = sweep_min_z(cutter, x, y, a, b) else {
                     continue;
                 };
                 let new32 = z as f32;
@@ -685,7 +851,17 @@ impl Heightmap {
                     continue;
                 }
                 let new = new32 as f64;
-                let removed = old - new.max(self.bottom);
+                // A necked cutter's flutes under stock they do not reach the top of (#41): the
+                // column keeps its height, and the hollow's floor is kept for the gouge checks.
+                // The contact counts as if the hollow they cut were still stock.
+                let undercut = match neck(cutter, x, y, a, b, old) {
+                    Neck::Lowers => None,
+                    Neck::Undercuts { top } => Some(top),
+                };
+                let removed = match undercut {
+                    None => old - new.max(self.bottom),
+                    Some(top) => (top - new.max(self.bottom)).max(0.0),
+                };
                 out.contact.cells += 1;
                 out.contact.removed_volume += removed * area;
                 if removed > deepest {
@@ -694,6 +870,13 @@ impl Heightmap {
                 }
                 if new32 < a.z as f32 && out.below_start.is_none() {
                     out.below_start = Some([x, y, new]);
+                }
+                if undercut.is_some() {
+                    if out.undercut.is_none() {
+                        out.undercut = Some([x, y, new]);
+                    }
+                    self.record_hollow(k, new32, tag);
+                    continue;
                 }
                 if let Some(c) = self.h.get_mut(k) {
                     *c = new32;
@@ -761,7 +944,7 @@ impl Heightmap {
                     shank_excess = old - (zs + fl);
                     out.shank = Some([x, y, shank_excess]);
                 }
-                let Some(z) = cutter_min_z(cutter, x, y, a, b) else {
+                let Some(z) = sweep_min_z(cutter, x, y, a, b) else {
                     continue;
                 };
                 let new32 = z as f32;
@@ -769,7 +952,17 @@ impl Heightmap {
                     continue;
                 }
                 let new = new32 as f64;
-                let removed = old - new.max(self.bottom);
+                // A necked cutter's flutes under stock they do not reach the top of (#41): the
+                // column keeps its height, and the hollow's floor is kept for the gouge checks.
+                // The contact counts as if the hollow they cut were still stock.
+                let undercut = match neck(cutter, x, y, a, b, old) {
+                    Neck::Lowers => None,
+                    Neck::Undercuts { top } => Some(top),
+                };
+                let removed = match undercut {
+                    None => old - new.max(self.bottom),
+                    Some(top) => (top - new.max(self.bottom)).max(0.0),
+                };
                 out.contact.cells += 1;
                 out.contact.removed_volume += removed * area;
                 if removed > deepest {
@@ -778,6 +971,13 @@ impl Heightmap {
                 }
                 if new32 < a.z as f32 && out.below_start.is_none() {
                     out.below_start = Some([x, y, new]);
+                }
+                if undercut.is_some() {
+                    if out.undercut.is_none() {
+                        out.undercut = Some([x, y, new]);
+                    }
+                    self.record_hollow(k, new32, tag);
+                    continue;
                 }
                 if let Some(c) = self.h.get_mut(k) {
                     *c = new32;

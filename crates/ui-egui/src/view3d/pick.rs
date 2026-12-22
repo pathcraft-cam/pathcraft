@@ -199,12 +199,13 @@ struct Solid {
     face_of_set: Vec<Option<u32>>,
     /// The file the faces count in (`scene::Solid::faces_sha256`).
     faces_sha256: String,
+    /// Each face read against +Z (`scene::Solid::face_kinds`); empty when the scene does not
+    /// say.
+    face_kinds: Vec<super::scene::FaceKind>,
     /// Each face's boundary, worked out when it is first outlined.
     face_edges: Vec<OnceLock<Vec<[V3; 2]>>>,
     /// A STEP part's B-rep edges (`scene::Solid::edges`, M2j.13); empty for a mesh part.
     brep_edges: Vec<super::scene::Edge>,
-    /// For each face, whether `view.scene` reads it as a floor (`scene::Solid::floors`).
-    floors: Vec<bool>,
 }
 
 /// What can be picked in a loaded scene: its solids (with their BVHs, built when first
@@ -458,8 +459,8 @@ impl PickScene {
                     face_sets,
                     face_of_set,
                     faces_sha256: s.faces_sha256,
+                    face_kinds: s.face_kinds,
                     brep_edges: if mesh_ok { s.edges } else { Vec::new() },
-                    floors: s.floors,
                 }
             })
             .collect();
@@ -773,6 +774,12 @@ impl PickScene {
             .map(|s| s.faces_sha256.as_str())
     }
 
+    /// Face `face` of solid `part` read against +Z (`view.scene`'s `face_kinds`, M2j.8);
+    /// `None` for no such face and when the scene does not say.
+    pub fn face_kind(&self, part: &str, face: usize) -> Option<&super::scene::FaceKind> {
+        self.solid(part)?.face_kinds.get(face)
+    }
+
     /// Whether a solid with this id is in the scene.
     pub fn has_solid(&self, id: &str) -> bool {
         self.solid(id).is_some()
@@ -924,7 +931,7 @@ impl PickScene {
             .brep_edges
             .get(edge)
             .ok_or_else(|| format!("{part} has no edge {}", edge.saturating_add(1)))?;
-        if s.floors.is_empty() {
+        if s.face_kinds.is_empty() {
             return Err(
                 "The 3D view does not say which faces are flat for this setup's tool axis, so \
                  no chain of edges can be picked"
@@ -935,7 +942,11 @@ impl PickScene {
             .faces
             .iter()
             .copied()
-            .find(|&f| s.floors.get(f).copied().unwrap_or(false))
+            .find(|&f| {
+                s.face_kinds
+                    .get(f)
+                    .is_some_and(|k| k.kind == super::scene::FaceKindName::Floor)
+            })
             .ok_or_else(|| {
                 format!(
                     "Edge {} has no flat face above it: a chamfer bevels an edge where a wall \

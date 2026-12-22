@@ -392,10 +392,11 @@ fn the_mode_state_stays_within_the_drawing() {
         usable: crate::view3d::filter::usable_by("pocket"),
         kinds: crate::view3d::filter::usable_by("pocket"),
         edges: false,
-        pick_note: None,
         banner: None,
         asked: None,
         region_note: None,
+        picking: crate::view3d::groups::Picking::Faces,
+        refused: None,
     };
     m.toggle(7);
     m.toggle(usize::MAX);
