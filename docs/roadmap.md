@@ -1544,6 +1544,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - The default `safe_r` (D64, `job::rotary`) counts the tops of the rotary units' bodies but
   not those of the setup's machine-frame fixtures, so linking refuses a rapid into a tall
   machine-frame fixture instead of clearing it; counting them needs a job-crate change.
+- M6.18: part 50's holes on four faces, after #140 (on the tri-dexel stock a rapid retract
+  out of a hole the size of the tool, and a re-entry tangent to a wall, are blocked as contact;
+  the part's pockets are cut in one level until then).
 
 **Code structure** (tech-debt review of `main` at #286, 2026-11-18)
 

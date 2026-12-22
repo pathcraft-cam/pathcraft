@@ -1,14 +1,13 @@
 //! The parts of the rotary corpus (M6.18), generated in code: a hex bar, a square bar with a
-//! pocket and holes on each of its four long faces, a bar with stepped bosses above and below,
+//! pocket on each of its four long faces, a bar with stepped bosses above and below,
 //! and the drawings their 2D operations read. Every mesh is closed, its triangles facing out,
 //! with no T-junction.
 //!
 //! Source: a prism's faces and an end cap fanned from a corner; a face of a box with holes by
 //! ear clipping (`pathcraft_geom::triangulate`); the boundary of a union of boxes on a grid,
 //! each wall split at every height its neighbours put on its edges (as `corpus_tests::columns`).
-//! An arc of a hole or a rounded corner is a polygon around the circle (its edges tangent to
-//! it), so the part's hollows hold the cut circle: the part's material lies outside the
-//! tool's, never inside it.
+//! A rounded corner is a polygon around its arc (its edges tangent to it), so the part's hollow
+//! holds the cut arc: the part's material lies outside the tool's, never inside it.
 
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
@@ -52,9 +51,11 @@ pub fn hex_bar() -> Mesh {
 }
 
 /// The square bar (50): `2 · BAR_HALF` square, along X from 0 to `BAR_LENGTH`, its axis the X
-/// axis. On each long face the same features, as its operation frame shows them (the face up,
-/// x along the bar, y across): a pocket with rounded corners and two blind holes, all centred
-/// across the face, so that they read the same whichever way the face is turned.
+/// axis. On each long face the same pocket with rounded corners, as its operation frame shows
+/// it (the face up, x along the bar, y across), centred across the face, so that it reads the
+/// same whichever way the face is turned. Holes on the faces wait on oracle issue #140 (a
+/// rapid retract out of a hole the size of the tool is judged over the tool's box on the
+/// tri-dexel stock).
 pub const BAR_HALF: f64 = 12.0;
 pub const BAR_LENGTH: f64 = 48.0;
 /// The pocket: from x `POCKET_X.0` to `.1`, across `±POCKET_HALF`, `POCKET_DEPTH` deep, its
@@ -63,13 +64,7 @@ pub const POCKET_X: (f64, f64) = (6.0, 22.0);
 pub const POCKET_HALF: f64 = 5.0;
 pub const POCKET_DEPTH: f64 = 3.0;
 pub const POCKET_R: f64 = 4.0;
-/// The holes: at these x on the face's middle line, `HOLE_R` in radius, `HOLE_DEPTH` deep.
-pub const HOLES_X: [f64; 2] = [32.0, 42.0];
-pub const HOLE_R: f64 = 3.0;
-pub const HOLE_DEPTH: f64 = 6.0;
-
-/// Sides of a hole's polygon, and of a rounded corner's quarter.
-const HOLE_SIDES: usize = 96;
+/// Sides of a rounded corner's quarter.
 const CORNER_SIDES: usize = 24;
 
 /// The corners of a polygon around the arc about `c` of radius `r` from angle `a0` to `a1`
@@ -107,23 +102,9 @@ pub fn pocket_outline() -> Vec<Vec2> {
     pts
 }
 
-/// A hole's outline in its face's frame, counter-clockwise: a polygon around the circle, its
-/// first corner on +x.
-pub fn hole_outline(x: f64) -> Vec<Vec2> {
-    let r = HOLE_R / m::cos((180.0 / HOLE_SIDES as f64).to_radians());
-    (0..HOLE_SIDES)
-        .map(|k| {
-            let t = (360.0 * k as f64 / HOLE_SIDES as f64).to_radians();
-            Vec2::new(x + r * m::cos(t), r * m::sin(t))
-        })
-        .collect()
-}
-
-/// The pocket and the holes of one face: each outline with its depth.
+/// The pocket of one face: its outline with its depth.
 fn features() -> Vec<(Vec<Vec2>, f64)> {
-    let mut f = vec![(pocket_outline(), POCKET_DEPTH)];
-    f.extend(HOLES_X.iter().map(|&x| (hole_outline(x), HOLE_DEPTH)));
-    f
+    vec![(pocket_outline(), POCKET_DEPTH)]
 }
 
 /// A mesh being built, its vertices shared by exact coordinates.
@@ -250,13 +231,12 @@ pub fn featured_bar() -> Mesh {
 }
 
 /// The drawing every face of the square bar reads in its operation frame (D65): the pocket's
-/// outline as a polyline with its corners as arcs, and the holes as circles.
+/// outline as a polyline with its corners as arcs.
 pub fn featured_bar_dxf() -> String {
     let (x0, x1) = POCKET_X;
     let pocket =
         crate::corpus_tests::rounded_rect(x0, -POCKET_HALF, x1 - x0, 2.0 * POCKET_HALF, POCKET_R);
-    let circles: Vec<(f64, f64, f64)> = HOLES_X.iter().map(|&x| (x, 0.0, HOLE_R)).collect();
-    crate::corpus_tests::dxf(4, &[pocket], &circles)
+    crate::corpus_tests::dxf(4, &[pocket], &[])
 }
 
 /// A closed solid of rectangular slabs (51): the grid `xs × ys` (increasing), the cell `(i, j)`

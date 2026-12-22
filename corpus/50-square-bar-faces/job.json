@@ -3,7 +3,7 @@
   "schema": "pathcraft.job/1",
   "meta": {
     "name": "50-square-bar-faces",
-    "notes": "A 24 mm square bar 48 mm long with, on each long face, a 16 x 10 mm pocket 3 mm deep and two 6 mm holes 6 mm deep: each face's pocket and holes cut at its index on the A axis from one drawing read in the operation's frame."
+    "notes": "A 24 mm square bar 48 mm long with, on each long face, a 16 x 10 mm pocket 3 mm deep, each cut at its index on the A axis from one drawing read in the operation's frame. The holes on the faces wait on oracle issue #140."
   },
   "machine": {
     "ref": {
@@ -96,31 +96,6 @@
           }
         },
         {
-          "id": "holes-a0",
-          "tool": "flat6",
-          "kind": {
-            "drill": {}
-          },
-          "geometry": {
-            "part": "faces"
-          },
-          "feeds": {
-            "rpm": 18000,
-            "cut": 1000,
-            "plunge": 300
-          },
-          "tool_axis": {
-            "indexed": {
-              "joints": {
-                "A": 0
-              }
-            }
-          },
-          "heights": {
-            "bottom": 6
-          }
-        },
-        {
           "id": "pocket-a90",
           "tool": "flat6",
           "kind": {
@@ -144,31 +119,6 @@
           "heights": {
             "bottom": 9,
             "step_down": 3
-          }
-        },
-        {
-          "id": "holes-a90",
-          "tool": "flat6",
-          "kind": {
-            "drill": {}
-          },
-          "geometry": {
-            "part": "faces"
-          },
-          "feeds": {
-            "rpm": 18000,
-            "cut": 1000,
-            "plunge": 300
-          },
-          "tool_axis": {
-            "indexed": {
-              "joints": {
-                "A": 90
-              }
-            }
-          },
-          "heights": {
-            "bottom": 6
           }
         },
         {
@@ -198,31 +148,6 @@
           }
         },
         {
-          "id": "holes-a180",
-          "tool": "flat6",
-          "kind": {
-            "drill": {}
-          },
-          "geometry": {
-            "part": "faces"
-          },
-          "feeds": {
-            "rpm": 18000,
-            "cut": 1000,
-            "plunge": 300
-          },
-          "tool_axis": {
-            "indexed": {
-              "joints": {
-                "A": 180
-              }
-            }
-          },
-          "heights": {
-            "bottom": 6
-          }
-        },
-        {
           "id": "pocket-a270",
           "tool": "flat6",
           "kind": {
@@ -246,31 +171,6 @@
           "heights": {
             "bottom": 9,
             "step_down": 3
-          }
-        },
-        {
-          "id": "holes-a270",
-          "tool": "flat6",
-          "kind": {
-            "drill": {}
-          },
-          "geometry": {
-            "part": "faces"
-          },
-          "feeds": {
-            "rpm": 18000,
-            "cut": 1000,
-            "plunge": 300
-          },
-          "tool_axis": {
-            "indexed": {
-              "joints": {
-                "A": 270
-              }
-            }
-          },
-          "heights": {
-            "bottom": 6
           }
         }
       ],

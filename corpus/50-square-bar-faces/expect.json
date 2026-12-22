@@ -10,8 +10,7 @@
   "floors": {},
   "job": "job.json",
   "operations": [
-    "pocket",
-    "drill"
+    "pocket"
   ],
   "schema": "pathcraft.corpus-expect/1"
 }
