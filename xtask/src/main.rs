@@ -567,13 +567,37 @@ fn site(root: &Path, check_only: bool) -> Result<(), String> {
     }
 }
 
-/// Package ID → the pull requests merged for it on this branch's first-parent history, a
-/// shared change's only for a package that is one in the plan `detail` (`roadmap::Merged::
-/// counted`). A merge-queue merge is read from its pull request's own commits; one whose
+/// The last commit of `main` that HEAD contains (`git merge-base HEAD origin/main`), or `None`
+/// without an `origin/main` (a clone that fetched only the commit under test).
+fn main_base(root: &Path) -> Option<String> {
+    let mut cmd = Command::new("git");
+    cmd.args(["rev-parse", "--verify", "--quiet", "origin/main^{commit}"]);
+    output(root, cmd).ok()?;
+    let mut cmd = Command::new("git");
+    cmd.args(["merge-base", "HEAD", "origin/main"]);
+    let base = output(root, cmd).ok()?.trim().to_owned();
+    is_commit(&base).then_some(base)
+}
+
+/// Package ID → the pull requests merged for it in HEAD's history, a shared change's only for
+/// a package that is one in the plan `detail` (`roadmap::Merged::counted`). The history read is
+/// HEAD's first parents together with those of the last `main` commit HEAD contains
+/// ([`main_base`]): a feature branch that merged `main` with a merge commit holds main's pull
+/// request merges only on a second parent, yet they are in its tree. Nothing past that commit
+/// counts, so a branch behind `main` is judged by what it holds; on `main` itself the two are
+/// the same history. A merge-queue merge is read from its pull request's own commits; one whose
 /// commits a shallow clone lacks is named on stderr, as `docs` names its shallow history.
 fn merged_packages(root: &Path, detail: &str) -> Result<BTreeMap<String, Vec<u32>>, String> {
     let mut cmd = Command::new("git");
-    cmd.args(["log", "--first-parent", "--format=%H%x1f%s%x1f%b%x1e"]);
+    cmd.args([
+        "log",
+        "--first-parent",
+        "--format=%H%x1f%s%x1f%b%x1e",
+        "HEAD",
+    ]);
+    if let Some(base) = main_base(root) {
+        cmd.arg(base);
+    }
     let log = output(root, cmd)?;
     let pr_side = |hash: &str| -> Option<String> {
         if !is_commit(hash) {
@@ -2234,6 +2258,143 @@ mod tests {
         // Not a report.
         let (_, errs) = report_problems(&json!({ "pass": true }), &floors);
         assert!(!errs.is_empty());
+    }
+
+    /// A scratch git repository for the roadmap derivation, without the user's git config.
+    struct Repo(PathBuf);
+
+    impl Repo {
+        fn new(name: &str) -> Repo {
+            let dir = std::env::temp_dir().join(format!("pathcraft-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let repo = Repo(dir);
+            repo.git(&["init", "-q", "-b", "main"]);
+            repo.git(&["commit", "-q", "--allow-empty", "-m", "chore: start"]);
+            repo
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            let mut cmd = Command::new("git");
+            // A global config file that does not exist reads as empty, on every platform.
+            cmd.env("GIT_CONFIG_GLOBAL", self.0.join("no-global.gitconfig"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args);
+            output(&self.0, cmd).unwrap()
+        }
+
+        /// A pull request `#n` for `id`, merged into `main` with a merge commit.
+        fn merge_pr(&self, n: u32, id: &str) {
+            let branch = format!("{id}-x");
+            self.git(&["checkout", "-q", "-b", &branch, "main"]);
+            self.git(&["commit", "-q", "--allow-empty", "-m", &format!("{id}: x")]);
+            self.git(&["checkout", "-q", "main"]);
+            let msg = format!("Merge pull request #{n} from o/{branch}\n\n{id}: x");
+            self.git(&["merge", "-q", "--no-ff", "-m", &msg, &branch]);
+        }
+
+        /// The docs gate's milestone errors for ROADMAP.md claiming M1 `packages done`.
+        fn m1_done_errors(&self) -> Vec<String> {
+            let detail = "# PathCraft roadmap\n\n> **Last reviewed:** 2026-12-22 (test)\n\n\
+                ## M1 — Core (≈ 4 h)\n\nBlocked by: —\n\n| ID | Work package | h | Done |\n\
+                |---|---|---|---|\n| M1.1 | a | 2 | |\n| M1.2 | b | 2 | |\n";
+            let summary = "# PathCraft roadmap\n\n> **Last reviewed:** 2026-12-22 (test)\n\n\
+                | Number | Value |\n|---|---|\n| Owner questions open | **0** |\n\n\
+                | Milestone | Scope | State | Blocked by |\n|---|---|---|---|\n\
+                | M1 | core | packages done | — |\n";
+            let docs = vec![
+                ("ROADMAP.md".to_owned(), summary.to_owned()),
+                ("docs/roadmap.md".to_owned(), detail.to_owned()),
+            ];
+            docs::check(&docs::Inputs {
+                status_docs: &docs,
+                marked_docs: &docs,
+                summary,
+                detail,
+                answered: &BTreeSet::new(),
+                merged: &merged_packages(&self.0, detail).unwrap(),
+                own: None,
+            })
+        }
+    }
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A feature branch that merged `main` with a merge commit holds main's pull request merges
+    /// off its first parents; the roadmap counts them as `main` does, and no more than the
+    /// branch holds.
+    #[test]
+    fn a_branch_that_merged_main_counts_main_s_merges() {
+        let repo = Repo::new("roadmap-merged-main");
+        repo.git(&["checkout", "-q", "-b", "feature", "main"]);
+        repo.git(&["commit", "-q", "--allow-empty", "-m", "M2.1: own work"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.merge_pr(1, "M1.1");
+        repo.merge_pr(2, "M1.2");
+        // On main both are merged and M1 `packages done` passes.
+        assert_eq!(repo.m1_done_errors(), Vec::<String>::new());
+        // The feature branch merges main: its first parents alone miss #1 and #2.
+        repo.git(&["checkout", "-q", "feature"]);
+        repo.git(&[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Merge main into feature",
+            "main",
+        ]);
+        let first_parent = repo.git(&["log", "--first-parent", "--format=%s"]);
+        assert!(!first_parent.contains("#1"), "{first_parent}");
+        // Without an origin/main only HEAD's first parents count: the old false failure.
+        let errs = repo.m1_done_errors();
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("M1 is `packages done` but M1.1, M1.2 not done")),
+            "{errs:?}"
+        );
+        // With origin/main at main, the branch passes as on GitHub's trial merge.
+        let main = repo.git(&["rev-parse", "main"]);
+        repo.git(&["update-ref", "refs/remotes/origin/main", main.trim()]);
+        assert_eq!(repo.m1_done_errors(), Vec::<String>::new());
+        let merged = merged_packages(&repo.0, "").unwrap();
+        assert_eq!(merged.get("M1.1"), Some(&vec![1]));
+        assert_eq!(merged.get("M1.2"), Some(&vec![2]));
+    }
+
+    /// A branch whose ROADMAP.md claims more than it holds still fails, though origin/main holds
+    /// the missing merge: only main's history up to the branch's merge base counts.
+    #[test]
+    fn a_stale_roadmap_on_a_branch_still_fails() {
+        let repo = Repo::new("roadmap-stale");
+        repo.merge_pr(1, "M1.1");
+        repo.git(&["checkout", "-q", "-b", "feature", "main"]);
+        repo.git(&["commit", "-q", "--allow-empty", "-m", "M2.1: own work"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.merge_pr(2, "M1.2");
+        let main = repo.git(&["rev-parse", "main"]);
+        repo.git(&["update-ref", "refs/remotes/origin/main", main.trim()]);
+        repo.git(&["checkout", "-q", "feature"]);
+        let errs = repo.m1_done_errors();
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("M1 is `packages done` but M1.2 not done")),
+            "{errs:?}"
+        );
+        // Merged main, the claim holds.
+        repo.git(&[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Merge main into feature",
+            "main",
+        ]);
+        assert_eq!(repo.m1_done_errors(), Vec::<String>::new());
     }
 
     /// verify-corpus on a small tree: a part on its own dialect and on another one passes from
