@@ -527,6 +527,8 @@ mod tests;
 #[cfg(test)]
 mod corpus_rotary;
 #[cfg(test)]
+mod corpus_rotary_tests;
+#[cfg(test)]
 mod corpus_tests;
 
 #[cfg(test)]

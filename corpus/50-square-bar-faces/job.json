@@ -92,20 +92,14 @@
           },
           "heights": {
             "bottom": 9,
-            "step_down": 2
+            "step_down": 3
           }
         },
         {
           "id": "holes-a0",
           "tool": "flat6",
           "kind": {
-            "drill": {
-              "cycle": {
-                "peck": {
-                  "depth": 3
-                }
-              }
-            }
+            "drill": {}
           },
           "geometry": {
             "part": "faces"
@@ -149,20 +143,14 @@
           },
           "heights": {
             "bottom": 9,
-            "step_down": 2
+            "step_down": 3
           }
         },
         {
           "id": "holes-a90",
           "tool": "flat6",
           "kind": {
-            "drill": {
-              "cycle": {
-                "peck": {
-                  "depth": 3
-                }
-              }
-            }
+            "drill": {}
           },
           "geometry": {
             "part": "faces"
@@ -206,20 +194,14 @@
           },
           "heights": {
             "bottom": 9,
-            "step_down": 2
+            "step_down": 3
           }
         },
         {
           "id": "holes-a180",
           "tool": "flat6",
           "kind": {
-            "drill": {
-              "cycle": {
-                "peck": {
-                  "depth": 3
-                }
-              }
-            }
+            "drill": {}
           },
           "geometry": {
             "part": "faces"
@@ -263,20 +245,14 @@
           },
           "heights": {
             "bottom": 9,
-            "step_down": 2
+            "step_down": 3
           }
         },
         {
           "id": "holes-a270",
           "tool": "flat6",
           "kind": {
-            "drill": {
-              "cycle": {
-                "peck": {
-                  "depth": 3
-                }
-              }
-            }
+            "drill": {}
           },
           "geometry": {
             "part": "faces"

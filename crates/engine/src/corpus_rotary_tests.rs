@@ -1,0 +1,159 @@
+//! M6's injected faults on the rotary corpus (M6.18; docs/roadmap.md, M6's exit criteria): the
+//! hex bar's posted program (`corpus/49-hex-bar`) with a fault put in is a `block` finding at
+//! the line of the fault. An index rotation with the tool below the clearance cylinder is
+//! `rapid_clearance` at the rotation's line; an A word past the joint's range is `envelope` at
+//! its line, naming A, on a copy of the library's 4-axis mill whose A axis is limited to ±360°
+//! (built here, not in `machines/`: the library's A turns without a limit). Each program is the
+//! corpus program up to the line after the fault and its end, so the oracle sweeps one face of
+//! six (D111). That the whole program passes is `corpus_tests::goldens_match`'s.
+
+use crate::load;
+use crate::pipeline;
+use crate::*;
+use pathcraft_oracle::ProgramFile;
+use pathcraft_oracle::Report;
+use pathcraft_oracle::VerifyInput;
+
+/// The corpus machine whose A axis the second fault limits.
+const MACHINE: &str = "generic-linuxcnc-4axis-400x300";
+/// The A range of the limited copy, degrees.
+const A_LIMIT: f64 = 360.0;
+
+/// The hex bar's posted program (one file, T1) and the oracle's input for it, on the corpus
+/// machines changed by `edit`.
+fn hex_bar(edit: impl Fn(&mut pathcraft_job::Machine)) -> (ProgramFile, VerifyInput) {
+    let mut ctx = crate::corpus_tests::ctx();
+    if let Some(m) = ctx.machines.get_mut(MACHINE) {
+        edit(m);
+    }
+    let loaded = load::load_job(
+        &ctx,
+        &load::JobSource {
+            path: Some("corpus/49-hex-bar/job.json".to_owned()),
+            job: None,
+            session: false,
+        },
+    )
+    .unwrap();
+    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+    let machine = pipeline::machine(&ctx, &loaded).unwrap().clone();
+    let (posted, _) = pipeline::post_mapped(&loaded, &machine, &g).unwrap();
+    let (input, _) = pipeline::verify_input_for(
+        &ctx,
+        &loaded,
+        &machine,
+        g.setup_index,
+        &g.context,
+        &g.parts,
+        g.start,
+    )
+    .unwrap();
+    assert_eq!(posted.files.len(), 1, "one tool, one file");
+    let f = &posted.files[0];
+    let file = ProgramFile {
+        name: "T1".to_owned(),
+        text: f.text.clone().into_bytes(),
+        tool: Some(f.tool),
+    };
+    (file, input)
+}
+
+/// `lines` up to and including line index `last`, then the program's end.
+fn cut_after(lines: &[String], last: usize) -> String {
+    let mut out: Vec<String> = lines.iter().take(last + 1).cloned().collect();
+    out.extend(["M5".to_owned(), "M30".to_owned()]);
+    let mut text = out.join("\n");
+    text.push('\n');
+    text
+}
+
+fn verify(file: &ProgramFile, text: String, input: &VerifyInput) -> Report {
+    let f = ProgramFile {
+        text: text.into_bytes(),
+        ..file.clone()
+    };
+    pathcraft_oracle::verify_sequence(&[f], input)
+}
+
+fn blocks(r: &Report) -> Vec<String> {
+    r.blocking()
+        .map(|f| format!("{} line {}: {}", f.code, f.line, f.message))
+        .collect()
+}
+
+/// The index of the program's first index rotation away from 0 (`G0 A60`) and the height of
+/// the retract before it (the clearance cylinder's tangent height in that frame).
+fn first_rotation(lines: &[String]) -> (usize, f64) {
+    let i = lines.iter().position(|l| l == "G0 A60").expect("G0 A60");
+    let safe = lines[..i]
+        .iter()
+        .rev()
+        .find_map(|l| l.strip_prefix("G0 Z"))
+        .and_then(|z| z.parse::<f64>().ok())
+        .expect("a retract before the rotation");
+    (i, safe)
+}
+
+/// The exit criterion's first fault: the tool lowered into the clearance cylinder (between the
+/// round stock's radius, 5 mm, and the cylinder's tangent height) before the bar turns from
+/// 0° to 60° is `rapid_clearance` at the rotation's line, and nowhere else; at the tangent
+/// height the same prefix passes. The lowering itself, an approach along the tool axis above
+/// the stock, is no fault.
+#[test]
+fn a_rotation_below_the_clearance_cylinder_is_blocked_at_its_line() {
+    let (file, input) = hex_bar(|_| {});
+    let text = String::from_utf8(file.text.clone()).unwrap();
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let (i, safe) = first_rotation(&lines);
+    let ok = verify(&file, cut_after(&lines, i), &input);
+    assert!(ok.pass, "{:?}", blocks(&ok));
+    let low = (5.0 + safe) / 2.0;
+    let mut faulty = lines.clone();
+    faulty.insert(
+        i,
+        format!("G0 Z{}", pathcraft_post::fmt_fixed(low, 3).unwrap()),
+    );
+    let r = verify(&file, cut_after(&faulty, i + 1), &input);
+    assert!(!r.pass);
+    let found: Vec<_> = r.blocking().collect();
+    assert_eq!(found.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(found[0].code, pathcraft_oracle::code::RAPID_CLEARANCE);
+    // The rotation's line, 1-based, after the inserted line.
+    assert_eq!(found[0].line, i + 2, "{:?}", blocks(&r));
+}
+
+/// The exit criterion's second fault: on a copy of the machine whose A axis is limited to
+/// ±360°, the first rotation written as `G0 A420` (60° plus a turn) is `envelope` at its line,
+/// naming A, and nowhere else; as written (`G0 A60`) the same prefix passes there.
+#[test]
+fn a_outside_its_range_is_envelope_at_its_line() {
+    let limit = |m: &mut pathcraft_job::Machine| {
+        for a in &mut m.axes {
+            if let pathcraft_job::Axis::Rotary { range, .. } = a {
+                *range = pathcraft_job::RotaryRange::Limited {
+                    min: -A_LIMIT,
+                    max: A_LIMIT,
+                };
+            }
+        }
+    };
+    let (file, input) = hex_bar(limit);
+    let text = String::from_utf8(file.text.clone()).unwrap();
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let (i, _) = first_rotation(&lines);
+    let ok = verify(&file, cut_after(&lines, i), &input);
+    assert!(ok.pass, "{:?}", blocks(&ok));
+    let mut faulty = lines.clone();
+    faulty[i] = "G0 A420".to_owned();
+    let r = verify(&file, cut_after(&faulty, i), &input);
+    assert!(!r.pass);
+    let found: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.code == pathcraft_oracle::code::ENVELOPE)
+        .collect();
+    assert_eq!(found.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(found[0].line, i + 1, "{:?}", blocks(&r));
+    assert!(found[0].message.contains('A'), "{}", found[0].message);
+    assert!(found[0].message.contains("420"), "{}", found[0].message);
+}

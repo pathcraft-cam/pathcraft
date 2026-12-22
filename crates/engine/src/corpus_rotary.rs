@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 
 /// The hex bar (49): across flats `2 · HEX_APOTHEM`, along X from 0 to `HEX_LENGTH`, its axis
 /// the X axis, a flat face on top (normal +Z) and one every 60° about X.
-pub const HEX_APOTHEM: f64 = 10.0;
-pub const HEX_LENGTH: f64 = 40.0;
+pub const HEX_APOTHEM: f64 = 4.0;
+pub const HEX_LENGTH: f64 = 12.0;
 
 /// The hex bar's mesh (module docs).
 pub fn hex_bar() -> Mesh {

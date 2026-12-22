@@ -4385,3 +4385,16 @@ fn zz_probe_rotary() {
         }
     }
 }
+
+#[test]
+fn zz_probe_text() {
+    let e = ENTRIES_ROTARY.iter().find(|e| e.name.starts_with("50")).unwrap();
+    let ctx = ctx();
+    let loaded = load::load_job(&ctx, &load::JobSource { path: Some(job_path(e)), job: None, session: false }).unwrap();
+    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+    let machine = pipeline::machine(&ctx, &loaded).unwrap().clone();
+    let (posted, _) = pipeline::post_mapped(&loaded, &machine, &g).unwrap();
+    for (i, l) in posted.files[0].text.lines().enumerate().take(60) {
+        eprintln!("{:4} {l}", i + 1);
+    }
+}
