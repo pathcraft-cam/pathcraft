@@ -1,0 +1,19 @@
+{
+  "dialects": {
+    "fluidnc": {
+      "floors": {}
+    },
+    "linuxcnc": {
+      "floors": {}
+    }
+  },
+  "floors": {},
+  "job": "../47-inlay-pocket/job.json",
+  "operations": [
+    "plug-clear",
+    "plug-corners",
+    "plug"
+  ],
+  "schema": "pathcraft.corpus-expect/1",
+  "setup": "plug-board"
+}

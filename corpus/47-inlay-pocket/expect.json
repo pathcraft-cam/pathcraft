@@ -1,0 +1,19 @@
+{
+  "dialects": {
+    "fluidnc": {
+      "floors": {}
+    },
+    "linuxcnc": {
+      "floors": {}
+    }
+  },
+  "floors": {},
+  "job": "job.json",
+  "operations": [
+    "pocket-clear",
+    "pocket-corners",
+    "pocket"
+  ],
+  "schema": "pathcraft.corpus-expect/1",
+  "setup": "pocket-board"
+}

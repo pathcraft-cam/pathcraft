@@ -1649,6 +1649,18 @@ struct Target {
     expect: Value,
     /// The job, relative to the root.
     job: String,
+    /// The setup the part runs (`expect.json` `setup`), where its job has several.
+    setup: Option<String>,
+}
+
+/// A corpus part's job relative to the root, from its `expect.json` `job`: `corpus/<name>/<job>`,
+/// or the job of another part for `../<part>/job.json` (M5.41's inlay plug runs a setup of the
+/// pocket's job).
+fn corpus_job(name: &str, job: &str) -> String {
+    match job.strip_prefix("../") {
+        Some(other) => format!("corpus/{other}"),
+        None => format!("corpus/{name}/{job}"),
+    }
 }
 
 /// Every corpus part on every dialect it applies to, in part, then dialect order, and the
@@ -1662,7 +1674,8 @@ fn corpus_targets(root: &Path) -> Result<(Vec<Target>, Vec<Skipped>), String> {
         let job = expect["job"]
             .as_str()
             .ok_or_else(|| format!("corpus/{name}/expect.json: no `job`"))?;
-        let job = format!("corpus/{name}/{job}");
+        let job = corpus_job(&name, job);
+        let setup = expect["setup"].as_str().map(str::to_owned);
         let others =
             corpus::dialects(&expect).map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
         let mut dialects = vec![None];
@@ -1683,6 +1696,7 @@ fn corpus_targets(root: &Path) -> Result<(Vec<Target>, Vec<Skipped>), String> {
                 expect_path: expect_path.clone(),
                 expect: expect.clone(),
                 job: job.clone(),
+                setup: setup.clone(),
             });
         }
     }
@@ -1700,6 +1714,7 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
         expect_path: PathBuf,
         expect: Value,
         job: String,
+        setup: Option<String>,
         machines: PathBuf,
     }
     let bin = build_cli(root)?;
@@ -1728,17 +1743,22 @@ fn run_corpus(root: &Path) -> Result<(Vec<CorpusRun>, Vec<Skipped>), String> {
             expect_path: t.expect_path,
             expect: t.expect,
             job,
+            setup: t.setup,
             machines,
         });
     }
     /// A run's result JSON and whether the CLI exited with success.
     type Ran = (Value, bool);
     let run_one = |p: &Planned| -> Result<Ran, String> {
-        let out = Command::new(&bin)
-            .env("PATHCRAFT_FONTS_DIR", test_font::CORPUS_FONTS_DIR)
+        let mut cmd = Command::new(&bin);
+        cmd.env("PATHCRAFT_FONTS_DIR", test_font::CORPUS_FONTS_DIR)
             .arg("--machines")
             .arg(&p.machines)
-            .args(["run", &p.job])
+            .args(["run", &p.job]);
+        if let Some(s) = &p.setup {
+            cmd.args(["--setup", s]);
+        }
+        let out = cmd
             .current_dir(root)
             .output()
             .map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
@@ -2422,6 +2442,18 @@ mod tests {
 
     /// verify-corpus on a small tree: a part on its own dialect and on another one passes from
     /// its committed reports alone (no CLI, no job), and fails once a report is missing.
+    #[test]
+    fn a_corpus_part_runs_its_own_job_or_the_one_it_names() {
+        assert_eq!(
+            corpus_job("01-block", "job.json"),
+            "corpus/01-block/job.json"
+        );
+        assert_eq!(
+            corpus_job("48-inlay-plug", "../47-inlay-pocket/job.json"),
+            "corpus/47-inlay-pocket/job.json"
+        );
+    }
+
     #[test]
     fn verify_corpus_reads_the_committed_reports() {
         let root =
