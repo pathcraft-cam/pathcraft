@@ -1068,6 +1068,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Move from the label-driven queue to GitHub's own merge queue (`merge_group` event, one required
   aggregate check, the owner enqueues), which the organisation's repository offers; an owner
   question with its D number. It brings stage 2 of the protection of `main` (D126, above).
+- D124's spindle-nose mark: an optional `holder_top_is_spindle_nose` on the tool (additive,
+  D27), so that complete holder data ends the body at its top; adding a field to `Tool` or
+  `HolderSection` touches the struct literals in oracle tests and `crates/reference`, so it needs
+  `Default`-based literals there first (an oracle-only change) or an `oracle-mixed` pull request
+  the owner labels.
 
 **Dependencies and releases**
 
