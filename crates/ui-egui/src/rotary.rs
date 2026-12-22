@@ -14,6 +14,9 @@
 //!   operation there starts at 0° ([`indexed_axis`]). A tool axis that is neither indexed nor the
 //!   fixed +Z (wrapped, simultaneous, tilted) is shown in words and kept as it is, never turned
 //!   into an index angle or read as +Z (rule 7).
+//! - **3D view.** The shell asks `view.scene` for the selected operation's frame on a rotary
+//!   setup (`op`), so the part, the stock and the toolpath stand as they do at its index angle,
+//!   and draws the rotary axis and the clearance cylinder (`crate::view3d`).
 //!
 //! Every edit goes through the editors' one `job.edit` or `op.update` (architecture §9.1).
 
@@ -253,4 +256,23 @@ pub(crate) fn index_field(joint: &RotaryJoint) -> crate::form::Field {
          part turns on the clearance cylinder between operations. {} takes {range}.",
         joint.name, joint.name
     ))
+}
+
+impl crate::Shell {
+    /// The operation whose frame the 3D view shows (M6.16): the selected operation, when it
+    /// belongs to the active setup and that setup is held on a rotary axis. `None` otherwise:
+    /// the view shows the setup's workpiece frame.
+    pub(crate) fn scene_op(&self) -> Option<String> {
+        let crate::workspace::Selection::Op(id) = &self.ws.selection else {
+            return None;
+        };
+        let j = self.ws.job.as_ref()?;
+        let (s, _) = j.find_op(id)?;
+        let setup = j.setups().get(s)?;
+        if setup["id"].as_str() != self.setup.as_deref() {
+            return None;
+        }
+        setup_joint(setup)?;
+        Some(id.clone())
+    }
 }

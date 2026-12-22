@@ -354,9 +354,18 @@ impl Shell {
             ViewState::Ready(l) if self.setup.as_deref().unwrap_or_default() == l.setup => Some(l),
             _ => None,
         };
-        let frame = match loaded.map(|l| l.frame) {
-            Some(Frame::Job) => " in the job frame",
-            _ => "",
+        let frame = match loaded {
+            Some(l) if l.frame == Frame::Job => " in the job frame".to_owned(),
+            // The part turned to an operation's index angle (M6.16): "at op-2 (A 90°)".
+            Some(l) if l.frame == Frame::Operation => {
+                let op = l.operation.clone().unwrap_or_default();
+                let at = l.rotary.as_ref().and_then(|r| {
+                    let (_, deg) = r.operations.iter().find(|(o, _)| *o == op)?;
+                    Some(format!(" ({} {}°)", r.joint, mm(*deg)))
+                });
+                format!(" at {op}{}", at.unwrap_or_default())
+            }
+            _ => String::new(),
         };
         out.push(match loaded.and_then(|l| l.part_bounds) {
             Some(b) => format!("Part: {}{frame}", box_text_in(&b, u)),

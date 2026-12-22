@@ -1,7 +1,8 @@
 //! M6.16: rotary setups in the desktop UI (`crate::rotary`). The setup editor offers the
 //! machine's part-side rotary joints and keeps the clearance in step with the workholding; the
-//! operation editor edits the index angle and leaves any other tool axis alone; every change
-//! is one `job.edit` or `op.update`.
+//! operation editor edits the index angle and leaves any other tool axis alone; the 3D view
+//! turns the part to the selected operation's index and draws the axis and its clearance
+//! cylinder; every change is one `job.edit` or `op.update`.
 
 use crate::Shell;
 use crate::harness::EngineDispatch;
@@ -14,6 +15,9 @@ use crate::harness::harness_sized;
 use crate::harness::library;
 use crate::rotary::RotaryAxes;
 use crate::rotary::RotaryJoint;
+use crate::view3d::ViewState;
+use crate::view3d::scene::Frame;
+use crate::view3d::scene::Scene;
 use serde_json::Value;
 use serde_json::json;
 
@@ -134,6 +138,17 @@ fn edits(h: &Harness<'_, Shell>) -> Vec<String> {
         .filter(|r| ids.contains(&r.id.as_str()))
         .map(|r| r.id.clone())
         .collect()
+}
+
+/// The params of the last `view.scene` the shell ran.
+fn last_scene_params(h: &Harness<'_, Shell>) -> Value {
+    h.state()
+        .log()
+        .iter()
+        .rev()
+        .find(|r| r.id == "view.scene")
+        .map(|r| r.params.clone())
+        .unwrap()
 }
 
 #[test]
@@ -344,6 +359,38 @@ fn another_tool_axis_is_kept_as_it_is() {
     assert_eq!(crate::rotary::index_deg(&turned, "A"), Some(45.0));
 }
 
+/// The 3D view turns the part to the selected operation's index (`view.scene` with `op`), says
+/// so in the status bar, and goes back to the workpiece frame when the setup is selected.
+#[test]
+fn the_view_turns_to_the_selected_operations_index() {
+    let mut h = bar(|_| {});
+    click(&mut h, "Operation a90");
+    h.run();
+    assert_eq!(last_scene_params(&h)["op"], "a90");
+    let ViewState::Ready(l) = h.state().view().state() else {
+        panic!("no scene");
+    };
+    assert_eq!(l.frame, Frame::Operation);
+    assert_eq!(l.operation.as_deref(), Some("a90"));
+    let r = l.rotary.as_ref().unwrap();
+    assert_eq!(r.joint, "A");
+    assert!(
+        h.state()
+            .status_items()
+            .iter()
+            .any(|i| i.contains("at a90 (A 90°)")),
+        "{:?}",
+        h.state().status_items()
+    );
+    click(&mut h, "Properties of bar");
+    h.run();
+    assert!(last_scene_params(&h).get("op").is_none());
+    let ViewState::Ready(l) = h.state().view().state() else {
+        panic!("no scene");
+    };
+    assert_eq!(l.frame, Frame::Workpiece);
+}
+
 /// The job tree names the joint a setup turns on and each operation's index angle.
 #[test]
 fn the_job_tree_names_the_joint_and_the_index() {
@@ -353,4 +400,60 @@ fn the_job_tree_names_the_joint_and_the_index() {
     assert!(!value(&h, "Operation plain").contains('°'));
     click(&mut h, "Unfold Properties of bar");
     assert!(value(&h, "Workholding of bar").ends_with("On rotary axis A"));
+}
+
+/// `view.scene`'s `rotary`, decoded and checked: the axis and the clearance cylinder become
+/// the view's lines along the stock's length; a direction that is not a unit vector or a
+/// clearance radius inside the safe one is an error, never a panic.
+#[test]
+fn the_rotary_view_is_decoded_and_drawn() {
+    let scene = |rotary: Value| {
+        json!({
+            "setup": "bar", "frame": "workpiece", "wcs_origin": [0.0, 0.0, 0.0],
+            "stock": { "min": [0.0, -15.0, -15.0], "max": [20.0, 15.0, 15.0] },
+            "parts": [], "rotary": rotary,
+        })
+    };
+    let good = json!({ "joint": "A", "axis_point": [0.0, 0.0, 0.0], "axis_dir": [-1.0, 0.0, 0.0],
+                       "safe_r": 30.0, "clearance_r": 40.0,
+                       "operations": [{ "op": "a0", "deg": 0.0, "to_operation": [] }] });
+    let s = Scene::from_value(&scene(good.clone())).unwrap();
+    let lines = s.rotary_lines();
+    // The axis, two end circles of each radius, the cylinder's sides.
+    use crate::view3d::scene::CIRCLE_SEGMENTS;
+    use crate::view3d::scene::CYLINDER_SIDES;
+    assert_eq!(lines.len(), 1 + 4 * CIRCLE_SEGMENTS + CYLINDER_SIDES);
+    // The axis along X over the stock's 20 mm and a margin of a tenth of safe_r at each end.
+    let [a, b] = lines[0];
+    let (lo, hi) = (a[0].min(b[0]), a[0].max(b[0]));
+    assert!(
+        (lo + 3.0).abs() < 1e-9 && (hi - 23.0).abs() < 1e-9,
+        "{a:?} {b:?}"
+    );
+    // Every circle point lies at its radius from the axis.
+    for [p, _] in &lines[1..] {
+        let r = (p[1] * p[1] + p[2] * p[2]).sqrt();
+        assert!((r - 30.0).abs() < 1e-9 || (r - 40.0).abs() < 1e-9, "{p:?}");
+    }
+    // The view's bounds hold the cylinder.
+    let bounds = s.bounds().unwrap();
+    assert!(bounds.max[1] >= 40.0 - 1e-9 && bounds.min[2] <= -40.0 + 1e-9);
+    crate::view3d::buffers::build(&s).unwrap();
+
+    for (key, bad) in [
+        ("axis_dir", json!([1.0, 1.0, 0.0])),
+        ("clearance_r", json!(10.0)),
+        ("safe_r", json!(-1.0)),
+        ("axis_point", json!([f64::MAX, 0.0])),
+    ] {
+        let mut r = good.clone();
+        r[key] = bad;
+        assert!(Scene::from_value(&scene(r)).is_err(), "{key}");
+    }
+    // The operation frame needs its operation, and only it has one.
+    let mut v = scene(good);
+    v["frame"] = json!("operation");
+    assert!(Scene::from_value(&v).is_err());
+    v["operation"] = json!("a0");
+    assert_eq!(Scene::from_value(&v).unwrap().frame, Frame::Operation);
 }
