@@ -713,24 +713,46 @@ const TEST_REST: &str = "test-c";
 /// The unit tests of a library that run outside [`TEST_REST`], by name: `(part, package,
 /// filters)`. The part runs the library's unit tests with the filters, the same arguments as the
 /// whole gate otherwise; [`TEST_REST`] runs them with a `--skip` for each filter. libtest matches
-/// both by substring, so a test runs in exactly one part as long as no test name outside the
-/// library contains a filter and no name contains filters of two parts; each filter is a
-/// top-level module of the library, `<module>::`, whose name no other module of the workspace
-/// ends with (a test checks it). A test in no filtered module runs in [`TEST_REST`].
+/// both by substring, so a test runs in exactly one part as long as no test name outside what a
+/// filter means contains it, which a test checks: a filter is a top-level module of the library,
+/// `<module>::`, whose name no other module of the workspace ends with, or one test,
+/// `<module>::<fn>`, of a top-level module file, where no other function of the workspace has a
+/// name that starts with `<fn>` (for modules whose names another crate also uses). A test no
+/// filter names runs in [`TEST_REST`].
 /// The engine's unit tests are one test binary of about 45 minutes on the CI runner, more than
-/// the rest of [`TEST_REST`]; the shares are grouped by the time each module took there.
+/// the rest of [`TEST_REST`]; the shares are grouped by the time each test took in a run of the
+/// whole binary with `--report-time`, so that the three parts take about equally long.
 const TEST_LIB_SHARES: &[(&str, &str, &[&str])] = &[
     (
         "test-a",
         "pathcraft-engine",
         &[
             "adaptive_level_tests::",
-            "feed_tests::",
+            "cancel_tests::a_cancel_in_the_verification_of_a_split_job_stops_it",
+            "cancel_tests::a_cancel_in_the_verification_stops_gcode_verify_and_render",
+            "cancel_tests::a_cancel_in_the_verification_stops_job_run_and_keeps_nothing",
+            "chamfer_tests::",
+            "corpus_m4_tests::",
+            "corpus_tests::",
+            "cycle_time::",
+            "dropcutter_body_tests::",
+            "dropcutter_oracle_tests::",
+            "dropcutter_tests::",
+            "engagement_tests::",
+            "engrave_tests::",
             "hemisphere_offset_tests::",
-            "indexed_tests::",
-            "minimum_tests::",
-            "text_tests::",
+            "machine_library_tests::",
+            "nesting_tests::",
+            "part_transform_tests::",
+            "rotary_tests::a_square_bar_faced_from_four_sides_is_posted_and_verified",
+            "sim_region_tests::",
+            "steep_shallow_tests::",
+            "step_tests::",
+            "tests::the_verifier_judges_a_flat_program_run_with_a_ball_or_bull_nose_end_mill",
+            "thread_tests::a_hole_drawn_above_the_minor_diameter_ends_the_crest_there",
+            "thread_tests::a_stud_drawn_below_the_major_diameter_ends_the_crest_there",
             "vcarve_tests::",
+            "zlevel_tests::",
         ],
     ),
     (
@@ -738,16 +760,30 @@ const TEST_LIB_SHARES: &[(&str, &str, &[&str])] = &[
         "pathcraft-engine",
         &[
             "adaptive_tests::",
-            "chamfer_tests::",
+            "cancel_tests::a_token_set_at_any_checkpoint_stops_job_run_and_changes_nothing",
+            "cancel_tests::the_material_subtraction_and_the_contours_check_the_token",
+            "cleared_tests::",
+            "commands::",
             "corpus_3d_tests::",
-            "corpus_tests::",
-            "dropcutter_oracle_tests::",
-            "machine_library_tests::",
+            "corpus_nest_tests::",
+            "cutter_kinds_tests::",
+            "edit_tests::",
+            "feed_tests::",
+            "indexed_tests::",
+            "inlay_tests::",
+            "laser_tests::",
+            "minimum_tests::",
+            "plan_cache::",
             "pose_tests::",
-            "sim_region_tests::",
+            "projected_tests::the_engraved_barrel_runs_and_passes",
+            "rest3d_tests::",
+            "rotary_tests::gcode_verify_judges_a_rotary_program_and_estimates_it",
+            "text_tests::",
+            "thread_tests::a_partial_profile_mill_cuts_within_the_deepest_root",
+            "thread_tests::an_m6_internal_thread_generates_posts_and_verifies",
+            "threemf_tests::",
             "waterline_tests::",
             "zlevel_morph_tests::",
-            "zlevel_tests::",
         ],
     ),
 ];
@@ -2859,7 +2895,11 @@ mod tests {
                 "{part}: {package} has a share without filters"
             );
             for f in *filters {
-                let name = format!("{f}a_test_of_it");
+                let name = if f.ends_with("::") {
+                    format!("{f}a_test_of_it")
+                } else {
+                    (*f).to_owned()
+                };
                 assert_eq!(parts_running(package, &name), [*part], "{name}");
             }
             for name in [
@@ -2874,15 +2914,17 @@ mod tests {
         }
     }
 
-    /// The filters of [`TEST_LIB_SHARES`] are distinct top-level modules of their library, and no
-    /// other module of the workspace has a name that ends with one, so that no test name outside
-    /// the module contains it (libtest matches by substring).
+    /// The filters of [`TEST_LIB_SHARES`] mean only what they name, though libtest matches them
+    /// by substring: a module filter is a top-level module of its library whose name no other
+    /// module of the workspace ends with, a test filter is a test of a top-level module's file
+    /// whose name no other function of the workspace starts with, and no filter contains another.
     #[test]
-    fn the_share_filters_are_modules_no_other_module_name_ends_with() {
+    fn the_share_filters_match_only_what_they_name() {
         let root = workspace_root().unwrap();
         let ws = workspace_packages(&root).unwrap();
-        // Every `mod <name>` of the workspace's Rust sources, with its file.
+        // Every `mod <name>` and `fn <name>` of the workspace's Rust sources, with its file.
         let mut mods: Vec<(String, std::path::PathBuf)> = Vec::new();
+        let mut fns: Vec<(String, std::path::PathBuf)> = Vec::new();
         let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {
             for entry in std::fs::read_dir(&dir).unwrap() {
@@ -2898,39 +2940,64 @@ mod tests {
                         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                         .filter(|w| !w.is_empty())
                         .collect();
-                    for w in words.windows(2).filter(|w| w[0] == "mod") {
-                        mods.push((w[1].to_owned(), path.clone()));
+                    for w in words.windows(2) {
+                        match w[0] {
+                            "mod" => mods.push((w[1].to_owned(), path.clone())),
+                            "fn" => fns.push((w[1].to_owned(), path.clone())),
+                            _ => {}
+                        }
                     }
                 }
             }
         }
-        let mut seen = BTreeSet::new();
+        let ident =
+            |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let all: Vec<&str> = TEST_LIB_SHARES
+            .iter()
+            .flat_map(|(_, _, f)| f.iter().copied())
+            .collect();
         for (part, package, filters) in TEST_LIB_SHARES {
             let lib = ws
                 .iter()
                 .find(|p| p.name == *package && p.has_lib)
                 .unwrap_or_else(|| panic!("{part}: {package} is no library of the workspace"));
-            let lib_rs = root.join(&lib.dir).join("src/lib.rs");
+            let src = root.join(&lib.dir).join("src");
+            let lib_rs = src.join("lib.rs");
             for f in *filters {
-                assert!(seen.insert(*f), "{f} is in two shares");
-                let m = f
-                    .strip_suffix("::")
-                    .unwrap_or_else(|| panic!("{f} ends in ::"));
-                assert!(
-                    !m.is_empty() && m.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-                    "{f} is one module"
-                );
-                let ending: Vec<_> = mods.iter().filter(|(n, _)| n.ends_with(m)).collect();
+                let others: Vec<&&str> = all.iter().filter(|o| *o != f && o.contains(f)).collect();
+                assert!(others.is_empty(), "{f} is in {others:?}");
                 assert_eq!(
-                    ending.len(),
+                    all.iter().filter(|o| *o == f).count(),
                     1,
-                    "{f}: the modules whose names end with it: {ending:?}"
+                    "{f} is in two shares"
                 );
-                assert_eq!(ending[0].0, m, "{f}");
-                assert_eq!(
-                    ending[0].1, lib_rs,
-                    "{f} is a top-level module of {package}"
+                let (m, test) = f
+                    .split_once("::")
+                    .unwrap_or_else(|| panic!("{f} has no ::"));
+                assert!(ident(m), "{f}");
+                assert!(
+                    mods.iter().any(|(n, p)| n == m && *p == lib_rs),
+                    "{f}: {m} is no top-level module of {package}"
                 );
+                if test.is_empty() {
+                    let ending: Vec<_> = mods.iter().filter(|(n, _)| n.ends_with(m)).collect();
+                    assert_eq!(
+                        ending.len(),
+                        1,
+                        "{f}: modules whose names end with it: {ending:?}"
+                    );
+                } else {
+                    assert!(ident(test), "{f} names one test");
+                    let starting: Vec<_> =
+                        fns.iter().filter(|(n, _)| n.starts_with(test)).collect();
+                    assert_eq!(
+                        starting.len(),
+                        1,
+                        "{f}: functions whose names start with it: {starting:?}"
+                    );
+                    assert_eq!(starting[0].0, test, "{f}");
+                    assert_eq!(starting[0].1, src.join(format!("{m}.rs")), "{f}");
+                }
             }
         }
     }
@@ -3067,7 +3134,7 @@ mod tests {
                 "{part}: {cmds:?}"
             );
             for f in *filters {
-                let name = format!("{f}a_test_of_it");
+                let name = format!("{f}_or_a_test_of_it");
                 let rest = restricted_test_commands(TEST_REST, &ws, &with_libs).unwrap();
                 assert!(!rest.iter().any(|c| runs_unit_test(c, package, &name)));
                 assert!(cmds.iter().any(|c| runs_unit_test(c, package, &name)));
