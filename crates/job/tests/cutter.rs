@@ -347,10 +347,10 @@ fn tool_entry_flat() -> ToolEntry {
 /// D27: the change is additive. A job and a library written before the cone kinds read and
 /// write as they did: the corpus jobs of that time (checked by `laser.rs` for the whole file)
 /// hold only end mills, and the demo library's end mills are unchanged. The corpus jobs written
-/// since for the operations that cut with a cone are named here.
+/// since for the operations that cut with a cone or a thread mill are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
-    const SINCE: [&str; 9] = [
+    const SINCE: [&str; 11] = [
         "22-vcarve-letters",
         "28-chamfered-block",
         "29-engrave-plate",
@@ -360,6 +360,8 @@ fn files_from_before_the_cone_kinds_read_unchanged() {
         "33-engrave-barrel",
         "34-pcb-isolation",
         "36-engrave-text",
+        "38-thread-block",
+        "39-thread-stud",
     ];
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     let mut read = 0;
