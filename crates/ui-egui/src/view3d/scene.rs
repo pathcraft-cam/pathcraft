@@ -145,6 +145,8 @@ pub struct FaceKind {
     /// The face's lowest and highest points along +Z.
     pub low: Option<f64>,
     pub high: Option<f64>,
+    /// The face's area-weighted mean unit normal, pointing out of the part.
+    pub normal: Option<[f64; 3]>,
     /// The faces it shares an edge with, ascending.
     pub neighbours: Vec<usize>,
 }
@@ -713,6 +715,21 @@ fn face_kinds(p: &Value, path: &str, count: usize) -> Result<Vec<FaceKind>, Stri
                 angle_deg: number("angle_deg")?,
                 low: number("low")?,
                 high: number("high")?,
+                normal: match f.get("normal") {
+                    None | Some(Value::Null) => None,
+                    Some(n) => {
+                        let xyz: Option<Vec<f64>> =
+                            n.as_array().filter(|a| a.len() == 3).and_then(|a| {
+                                a.iter()
+                                    .map(|c| c.as_f64().filter(|x| x.is_finite()))
+                                    .collect()
+                            });
+                        match xyz.as_deref() {
+                            Some(&[x, y, z]) => Some([x, y, z]),
+                            _ => return Err(format!("{at}/normal is not three finite numbers")),
+                        }
+                    }
+                },
                 neighbours,
             })
         })
