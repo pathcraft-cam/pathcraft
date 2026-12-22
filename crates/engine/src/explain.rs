@@ -835,10 +835,12 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "faces_differ",
         "Value differs from the picked faces",
-        "The operation's own value (its side, width or bottom) is not the one the faces you \
-         picked on the part give. The operation runs with its own value, and the message names \
-         the faces' value.",
-        "Keep your value if you meant it, or set the field to the faces' value.",
+        "The operation's own value (its side, width or bottom, or the angle of a chamfer's \
+         tool) is not the one the faces you picked on the part give. Where your value only \
+         leaves material uncut, the operation runs with it, and the message names the faces' \
+         value. A value that would cut into the part is an error instead.",
+        "Keep your value if you meant it, or set the field, or choose the tool, to match the \
+         faces.",
     ),
     e(
         "tab_not_bridged",
