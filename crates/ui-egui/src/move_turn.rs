@@ -483,6 +483,15 @@ impl Shell {
         let shown = match l.frame {
             Frame::Workpiece => Some(l.setup.clone()),
             Frame::Job => None,
+            // The part turned to an operation's index angle (M6.16): not the frame the part is
+            // placed in; the setup's own view is.
+            Frame::Operation => {
+                return Err(
+                    "The 3D view shows the part turned to an operation's index angle: select the \
+                     setup or the part to see it as it is placed"
+                        .to_owned(),
+                );
+            }
         };
         let has = self.view.pick_scene().is_some_and(|s| s.has_part(part));
         if !has || shown != self.setup || self.view_setup != self.setup {

@@ -223,6 +223,12 @@ impl Shell {
         };
         let origin = match (l.frame, l.wcs_origin) {
             (Frame::Job, _) => [0.0; 3],
+            // The part turned to an operation's index angle (M6.16): not where it is placed.
+            (Frame::Operation, _) => {
+                return Around::Unknown(
+                    "the 3D view shows the part turned to an operation's index angle".to_owned(),
+                );
+            }
             (Frame::Workpiece, Some(o)) => o,
             (Frame::Workpiece, None) => {
                 return Around::Unknown(
