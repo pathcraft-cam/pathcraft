@@ -50,7 +50,8 @@ pub fn hex_bar() -> Mesh {
     Mesh::new(vs, ts).unwrap()
 }
 
-/// The square bar (50): `2 · BAR_HALF` square, along X from 0 to `BAR_LENGTH`, its axis the X
+/// The square bar (50; out of the corpus list until oracle issue #140 is fixed, docs/roadmap.md
+/// "Open"): `2 · BAR_HALF` square, along X from 0 to `BAR_LENGTH`, its axis the X
 /// axis. On each long face the same pocket with rounded corners, as its operation frame shows
 /// it (the face up, x along the bar, y across), centred across the face, so that it reads the
 /// same whichever way the face is turned. Holes on the faces wait on oracle issue #140 (a
@@ -440,6 +441,8 @@ mod tests {
 
         let bar = featured_bar();
         assert!(closed(&bar));
+        // Its drawing: one closed polyline, the pocket's outline.
+        assert_eq!(featured_bar_dxf().matches("LWPOLYLINE").count(), 1);
         let full = (2.0 * BAR_HALF).powi(2) * BAR_LENGTH;
         let v = volume(&bar);
         assert!(v > 0.0 && v < full, "{v}");

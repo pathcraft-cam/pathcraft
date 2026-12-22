@@ -1859,18 +1859,13 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
 /// The rotary corpus (M6.18, architecture §12.1): parts turned on the A axis of the library's
 /// 4-axis LinuxCNC mill and cut at index positions, judged on the oracle's tri-dexel stock
 /// against their `verify_part`, and a table job on that machine with its unit mounted. The
-/// meshes are generated in `crate::corpus_rotary`.
+/// meshes are generated in `crate::corpus_rotary`. Part 50, the square bar with pockets on
+/// four faces (`corpus_rotary::featured_bar`), joins once oracle issue #140 is fixed (its job
+/// is on the branch `M6.18-part-50-after-140`).
 const ENTRIES_ROTARY: &[Entry] = &[
     Entry {
         name: "49-hex-bar",
         part: Source::Stl(crate::corpus_rotary::hex_bar),
-    },
-    Entry {
-        name: "50-square-bar-faces",
-        part: Source::Sheet(&[
-            Source::Dxf(crate::corpus_rotary::featured_bar_dxf),
-            Source::Stl(crate::corpus_rotary::featured_bar),
-        ]),
     },
     Entry {
         name: "51-stepped-bar",
@@ -4344,61 +4339,4 @@ fn c36_engrave_text_faults_are_gouges() {
         "the stroke 0.05 mm too deep",
         &first_stroke(&program(&good)).replace("G1 Z-0.2 ", "G1 Z-0.25 "),
     );
-}
-
-#[test]
-fn zz_probe_rotary() {
-    let only = std::env::var("PROBE").unwrap_or_default();
-    for e in ENTRIES_ROTARY.iter().filter(|e| e.name.contains(&only)) {
-        let t = std::time::Instant::now();
-        let mut ctx = ctx_on(None);
-        match Registry::new().invoke(&mut ctx, "job.run", json!({ "path": job_path(e) })) {
-            Ok(v) => {
-                let r = &v["value"]["report"];
-                eprintln!(
-                    "== {} {:?}s pass={} metrics={}\nfindings={}\ndiag={}",
-                    e.name,
-                    t.elapsed().as_secs_f64(),
-                    r["pass"],
-                    serde_json::to_string(&r["metrics"]).unwrap(),
-                    serde_json::to_string(&r["findings"])
-                        .unwrap()
-                        .chars()
-                        .take(3000)
-                        .collect::<String>(),
-                    serde_json::to_string(&v["diagnostics"])
-                        .unwrap()
-                        .chars()
-                        .take(2000)
-                        .collect::<String>()
-                );
-            }
-            Err(err) => eprintln!(
-                "== {} ERR {err}\n{}",
-                e.name,
-                serde_json::to_string(&err.diagnostics)
-                    .unwrap()
-                    .chars()
-                    .take(2000)
-                    .collect::<String>()
-            ),
-        }
-    }
-}
-
-#[test]
-fn zz_probe_text() {
-    let want = std::env::var("PROBE").unwrap_or_default();
-    let e = ENTRIES_ROTARY.iter().find(|e| e.name.starts_with(&want)).unwrap();
-    let ctx = ctx();
-    let loaded = load::load_job(&ctx, &load::JobSource { path: Some(job_path(e)), job: None, session: false }).unwrap();
-    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
-    let machine = pipeline::machine(&ctx, &loaded).unwrap().clone();
-    let (posted, _) = pipeline::post_mapped(&loaded, &machine, &g).unwrap();
-    for d in &g.diagnostics {
-        eprintln!("DIAG {} {}", d.code, d.message);
-    }
-    for (i, l) in posted.files[0].text.lines().enumerate() {
-        eprintln!("{:4} {l}", i + 1);
-    }
 }
