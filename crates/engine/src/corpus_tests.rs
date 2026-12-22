@@ -4525,3 +4525,153 @@ fn the_thread_part_meshes_are_closed() {
     ));
     assert_closed(&stud_on_base(14.0, 3.0, 4.975, 12.0));
 }
+
+/// One thread of a thread-mill `program` alone: its preamble, the thread's moves from line
+/// `from` (0-based) to the retract after it, each move with an X or Y word rewritten by `edit`
+/// (its X, Y, Z, I and J words, absent ones `None`), and the program's end.
+fn one_thread(
+    program: &str,
+    from: usize,
+    edit: &dyn Fn([Option<f64>; 5]) -> [Option<f64>; 5],
+) -> String {
+    let lines: Vec<&str> = program.lines().collect();
+    let first = lines.iter().position(|l| l.starts_with("G0 X")).unwrap();
+    let mut out: String = lines[..first].iter().map(|l| format!("{l}\n")).collect();
+    for l in &lines[from..] {
+        let words: Vec<&str> = l.split(' ').collect();
+        let get = |w: char| {
+            words
+                .iter()
+                .find_map(|t| t.strip_prefix(w).and_then(|n| n.parse::<f64>().ok()))
+        };
+        if get('X').is_none() && get('Y').is_none() {
+            out.push_str(&format!("{l}\n"));
+            if l.starts_with("G0 Z5") {
+                break;
+            }
+            continue;
+        }
+        let got = edit(
+            ["XYZIJ".chars()]
+                .into_iter()
+                .flatten()
+                .map(get)
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap(),
+        );
+        let mut line = words[0].to_owned();
+        for (w, v) in "XYZIJ".chars().zip(got) {
+            if let Some(v) = v {
+                line.push_str(&format!(" {w}{}", num(v)));
+            }
+        }
+        if let Some(f) = words.iter().find(|t| t.starts_with('F')) {
+            line.push_str(&format!(" {f}"));
+        }
+        out.push_str(&format!("{line}\n"));
+    }
+    out.push_str("M5\nM9\nM30\n");
+    out
+}
+
+/// [`case`] of a thread corpus part, and the threads its setup cuts as the reference derives
+/// them from the job ([`pipeline::thread_specs`]), which the oracle judges the flanks against.
+fn thread_case(e: &Entry) -> (Case, Vec<pathcraft_oracle::thread::ThreadSpec>) {
+    let ctx = ctx();
+    let loaded = load::load_job(
+        &ctx,
+        &load::JobSource {
+            path: Some(job_path(e)),
+            job: None,
+            session: false,
+        },
+    )
+    .unwrap();
+    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+    let threads =
+        pipeline::thread_specs(&ctx, &loaded, g.setup_index, &g.context, &g.parts).unwrap();
+    (case(e), threads)
+}
+
+/// [`verify_with`] judged against `threads` as well (oracle.md §2c).
+fn verify_threads_with(
+    c: &Case,
+    threads: &[pathcraft_oracle::thread::ThreadSpec],
+    file: usize,
+    text: &str,
+) -> Report {
+    let mut files = c.files.clone();
+    files[file].text = text.as_bytes().to_vec();
+    pathcraft_oracle::verify_threads(
+        &files,
+        &c.input,
+        None,
+        threads,
+        &pathcraft_geom::Cancel::new(),
+    )
+    .unwrap()
+    .0
+}
+
+/// What the thread parts' verification catches, judged against the ISO 68-1 threads the
+/// reference derives from the jobs: each thread cut 0.05 mm too deep, its tool's centre that
+/// much further into the material (away from the axis of the block's M6 and left-hand M8,
+/// toward the axis of the stud's M10), is a gouge of the flanks: 0.05 mm at most, 0.043 mm
+/// normal to a flank, 0.029 mm along the axis (the rays' measure). Each is one thread's moves
+/// alone; the same program unaltered passes (`goldens_match` judges the whole programs).
+#[test]
+fn c38_c39_thread_faults_are_gouges() {
+    let program = |c: &Case, f: usize| String::from_utf8(c.files[f].text.clone()).unwrap();
+    let start = |p: &str, at: &str| p.lines().position(|l| l.starts_with(at)).unwrap();
+    let gouged = |what: &str, (c, t): &(Case, Vec<_>), f: usize, text: &str| {
+        let r = verify_threads_with(c, t, f, text);
+        assert!(!r.pass, "{what} passes");
+        assert!(r.count(oc::GOUGE) > 0, "{what}: {:?}", blocks(&r));
+        // The fault's own depth: not the thread's whole depth, which a part judged without
+        // its threads (a plain bore or cylinder) would report.
+        let depth = r.metrics.max_gouge_mm;
+        assert!((0.025..=0.06).contains(&depth), "{what}: {depth} mm");
+    };
+    // About the axis at (cx, cy), the tool's centre `r1` from it where it ran at `r0`.
+    let deeper = |cx: f64, cy: f64, r0: f64, r1: f64| {
+        let k = r1 / r0;
+        move |[x, y, z, i, j]: [Option<f64>; 5]| {
+            [
+                x.map(|x| cx + k * (x - cx)),
+                y.map(|y| cy + k * (y - cy)),
+                z,
+                i.map(|i| k * i),
+                j.map(|j| k * j),
+            ]
+        }
+    };
+    let block = thread_case(&ENTRIES_THREAD[0]);
+    assert_eq!(block.1.len(), 2);
+    // The M8 thread starts from where the M6 one ends; alone, it names its start in full.
+    let p = program(&block.0, 2).replace("G0 X24\n", "G0 X24 Y8\n");
+    let (m6, m8) = (start(&p, "G0 X8 Y8"), start(&p, "G0 X24"));
+    // The tool's centre runs 1.4 mm from the M6's axis and 2.4 mm from the M8's.
+    gouged(
+        "the M6 thread 0.05 mm deep",
+        &block,
+        2,
+        &one_thread(&p, m6, &deeper(8.0, 8.0, 1.4, 1.45)),
+    );
+    gouged(
+        "the left-hand M8 thread 0.05 mm deep",
+        &block,
+        2,
+        &one_thread(&p, m8, &deeper(24.0, 8.0, 2.4, 2.45)),
+    );
+    let stud = thread_case(&ENTRIES_THREAD[1]);
+    assert_eq!(stud.1.len(), 1);
+    let p = program(&stud.0, 1);
+    // The tool's centre runs 8.1881 mm from the M10's axis, outside the stud.
+    gouged(
+        "the M10 thread 0.05 mm deep",
+        &stud,
+        1,
+        &one_thread(&p, start(&p, "G0 X"), &deeper(6.0, 6.0, 8.1881, 8.1381)),
+    );
+}
