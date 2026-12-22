@@ -288,14 +288,33 @@ pub(crate) fn round_trip(files: &[(&'static str, Vec<u8>)]) -> usize {
         );
         checked += 1;
     }
-    // Every move and reorientation of the IR is matched or wrote nothing.
-    let items = g
-        .program
-        .blocks
-        .iter()
-        .flat_map(|b| &b.items)
-        .filter(|i| matches!(i, Item::Move(_) | Item::Reorient { .. }))
-        .count();
+    // Every move and reorientation of the IR is matched or wrote nothing: one the post maps to
+    // no line at all goes nowhere (to where the item before it left the tool, as the move onto
+    // the clearance surface after a turn does), within the rounding.
+    let mapped: std::collections::BTreeSet<(usize, usize)> =
+        posted.lines.iter().map(|l| (l.block, l.item)).collect();
+    let mut last: Option<Pose> = None;
+    let mut items = 0;
+    for (b, block) in g.program.blocks.iter().enumerate() {
+        for (i, item) in block.items.iter().enumerate() {
+            let pose = match item {
+                Item::Move(m) => m.to,
+                Item::Reorient { axis, to, .. } => Pose::new(*to, *axis),
+                _ => continue,
+            };
+            items += 1;
+            if !mapped.contains(&(b, i)) {
+                let at = last.unwrap_or_else(|| panic!("{b}/{i}: unmapped first move {item:?}"));
+                assert!(
+                    (at.p - pose.p).length() <= rounding
+                        && (at.axis.get() - pose.axis.get()).length() <= 1e-9,
+                    "{b}/{i}: {item:?} wrote no line but moves from {at:?}"
+                );
+                unwritten += 1;
+            }
+            last = Some(pose);
+        }
+    }
     assert_eq!(checked + unwritten, items, "{unwritten} unwritten");
     checked
 }

@@ -3923,9 +3923,7 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
         // `verify_part`. A rotary job with tabs or selections would need this comparison: it
         // fails here instead of being skipped.
         if pipeline::is_rotary(&loaded, 0) {
-            let ops = serde_json::to_value(&loaded.job.setups)
-                .unwrap()
-                .to_string();
+            let ops = std::fs::read_to_string(root().join(job_path(e))).unwrap();
             assert!(
                 !ops.contains("\"tabs\"") && !ops.contains("\"select\""),
                 "{}: a rotary job with tabs or selections",
@@ -4034,9 +4032,7 @@ fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
         // `verify_part`. A rotary job with tabs or selections would need this comparison: it
         // fails here instead of being skipped.
         if pipeline::is_rotary(&loaded, 0) {
-            let ops = serde_json::to_value(&loaded.job.setups)
-                .unwrap()
-                .to_string();
+            let ops = std::fs::read_to_string(root().join(job_path(e))).unwrap();
             assert!(
                 !ops.contains("\"tabs\"") && !ops.contains("\"select\""),
                 "{}: a rotary job with tabs or selections",
