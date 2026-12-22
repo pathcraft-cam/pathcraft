@@ -148,7 +148,7 @@ fn a_fresh_installation_shows_the_demo_tools() {
     f.h.get_by_label("None: the feeds are typed in each operation.");
     f.h.get_by_label_contains("cover end mills from 1/4 in");
     // The cone kinds show their angle and tip as fields, and say what they are for: the V-bit
-    // and the engraver engrave (M5.3), no operation takes the chamfer mill yet.
+    // and the engraver engrave (M5.3), the chamfer mill chamfers.
     for (row, angle, tip, tip_value) in [
         ("vbit90", "90", "Tip diameter (mm)", "0"),
         ("chamfer90", "90", "Tip diameter (mm)", "1"),
@@ -163,7 +163,7 @@ fn a_fresh_installation_shows_the_demo_tools() {
         );
         assert_eq!(value(tip).as_deref(), Some(tip_value), "{row}");
         f.h.get_by_label_contains(if row == "chamfer90" {
-            "every operation refuses it"
+            "for the `chamfer` operation"
         } else {
             "for engraving"
         });
