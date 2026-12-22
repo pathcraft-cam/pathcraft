@@ -17940,7 +17940,7 @@
   },
   {
     "docs": {
-      "body": "The stock of `sim.stock`, bit for bit, on the same grid (`stride`, `max_cells`), for a player that moves on frame by frame. The session keeps the oracle's resumable stock simulation per playback: forward it runs only the moves between `from` and `to` (at most `max_steps` steps; `at` says where it got), and returns the rectangle of cells that changed with their heights. Without `from`, or with `from` after `to`, it returns the whole grid at `to`, from the nearest of the keyframes it keeps while it advances (a memory budget of 128 MiB). The result depends only on the parameters, never on earlier calls, which only make it faster. Uses the program of the last `job.run` of the session for the job source and setup, or runs that pipeline first, as `sim.stock`. No G-code is returned or written. Call it from a player that steps through a program; for one stock, `sim.stock` is simpler.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`max_steps` of 0, `stride`, `max_cells`).",
+      "body": "The stock of `sim.stock`, bit for bit, on the same grid (`stride`, `max_cells`), for a player that moves on frame by frame. The session keeps the oracle's resumable stock simulation per playback: forward it runs only the moves between `from` and `to` (at most `max_steps` steps; `at` says where it got), and returns the rectangle of cells that changed with their heights. Without `from`, or with `from` after `to`, it returns the whole grid at `to`, from the nearest of the keyframes it keeps while it advances (a memory budget of 128 MiB). The result depends only on the parameters, never on earlier calls, which only make it faster. Uses the program of the last `job.run` of the session for the job source and setup, or runs that pipeline first, as `sim.stock`. No G-code is returned or written. Call it from a player that steps through a program; for one stock, `sim.stock` is simpler. On a setup that turns the part on a rotary axis the stock is the oracle's tri-dexel one, as `sim.stock` gives it: the changed cells of the grid of its Z rays' tops, and its Z rays whole as `region` whenever one changed.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`max_steps` of 0, `stride`, `max_cells`).",
       "examples": [
         {
           "expect": {
@@ -18595,7 +18595,7 @@
   },
   {
     "docs": {
-      "body": "Runs the pipeline of `job.run`, or takes the run the session judged for the same inputs as `job.run` does (or, with `gcode`, reads those files as `gcode.verify` does), and draws the oracle's final heightmap seen from above: +Y up, light from the north-west, uncut stock sand-coloured, cut stock blue from the stock bottom (dark) to its top (light), no stock dark grey. The picture is drawn whether or not the program passes, so a gouge can be seen; `pass` and the report say whether it did. No G-code is written. The bytes depend only on the inputs. Call it after `job.run` fails, to see where the findings are; it returns the failing run's `ops` too, which name the operation of each line. Over MCP the PNG comes as image content.\n\nErrors: `io` when a part or G-code file cannot be read, or the PNG cannot be written; `invalid_params` for a parameter out of range (`size`) or without exactly one of `path`, `session: true` and `job`.",
+      "body": "Runs the pipeline of `job.run`, or takes the run the session judged for the same inputs as `job.run` does (or, with `gcode`, reads those files as `gcode.verify` does), and draws the oracle's final heightmap seen from above: +Y up, light from the north-west, uncut stock sand-coloured, cut stock blue from the stock bottom (dark) to its top (light), no stock dark grey. The picture is drawn whether or not the program passes, so a gouge can be seen; `pass` and the report say whether it did. No G-code is written. The bytes depend only on the inputs. Call it after `job.run` fails, to see where the findings are; it returns the failing run's `ops` too, which name the operation of each line. On a setup that turns the part on a rotary axis it draws the oracle's tri-dexel stock from above instead, the top of each Z ray, cut where the ray's material is not the stock's before the program. Over MCP the PNG comes as image content.\n\nErrors: `io` when a part or G-code file cannot be read, or the PNG cannot be written; `invalid_params` for a parameter out of range (`size`) or without exactly one of `path`, `session: true` and `job`.",
       "examples": [
         {
           "expect": {
@@ -19201,7 +19201,7 @@
   },
   {
     "docs": {
-      "body": "Uses the programs the last `job.run` of this session posted and the oracle judged for the job source (`path`, `session` or inline) and setup, passed or not; when there are none, it runs the pipeline of `job.run` first (generate, post, verify; nothing is written), or takes the run the session judged for the same inputs, and keeps the result. A step is a line with at least one move, over the files in order; `at: k` is the stock after the first k steps: the oracle's own final stock of the program cut off after that line, so playback shows what the oracle checked, never the preview. `at_many` asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the program once, up to the furthest step asked, without its checks; at most `max_stocks` stocks per call. The grid is reduced by `stride` (each cell the lowest of the cells it covers) to fit `max_cells`; more cells than that are an error, never a cut-off grid. The path (`include_path`) is the program read with the dialect's profile and the oracle's forward kinematics, arcs as chords within `tolerance`, with each step's file and line so a G-code view can follow, and each segment's seconds of machine time (`seconds_f32`, `waits`) from the cycle-time estimate of `job.run`, or, where there is none, from length over feed (`timing` says which and why). Bulk arrays are base64 of little-endian numbers. No G-code is returned or written. Call it to see the stock at a finding's line (`at` is a step, not a line: `include_path` maps steps to lines); heights are in mm in the workpiece frame.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`stride`, `max_cells`, more than `max_stocks` stocks) or a grid larger than `max_cells`: raise `stride`.",
+      "body": "Uses the programs the last `job.run` of this session posted and the oracle judged for the job source (`path`, `session` or inline) and setup, passed or not; when there are none, it runs the pipeline of `job.run` first (generate, post, verify; nothing is written), or takes the run the session judged for the same inputs, and keeps the result. A step is a line with at least one move, over the files in order; `at: k` is the stock after the first k steps: the oracle's own final stock of the program cut off after that line, so playback shows what the oracle checked, never the preview. `at_many` asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the program once, up to the furthest step asked, without its checks; at most `max_stocks` stocks per call. The grid is reduced by `stride` (each cell the lowest of the cells it covers) to fit `max_cells`; more cells than that are an error, never a cut-off grid. The path (`include_path`) is the program read with the dialect's profile and the oracle's forward kinematics, arcs as chords within `tolerance`, with each step's file and line so a G-code view can follow, and each segment's seconds of machine time (`seconds_f32`, `waits`) from the cycle-time estimate of `job.run`, or, where there is none, from length over feed (`timing` says which and why). Bulk arrays are base64 of little-endian numbers. No G-code is returned or written. Call it to see the stock at a finding's line (`at` is a step, not a line: `include_path` maps steps to lines); heights are in mm in the workpiece frame. A setup that turns the part on a rotary axis is judged on the oracle's tri-dexel stock, and that stock is what plays back: its Z rays come as `region` (each ray's material intervals over its cell, drawn as the mesh of a thread's region) and the grid holds their tops; the path's `rotary` gives the joint's angle at each point, to turn the scene by so the part turns as the program turns it.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`stride`, `max_cells`, more than `max_stocks` stocks) or a grid larger than `max_cells`: raise `stride`.",
       "examples": [
         {
           "expect": {
@@ -19932,6 +19932,17 @@
               "description": "Base64 of little-endian `f32`, six per point: the tip x, y, z and the tool axis x, y, z\nin the workpiece frame. Point 0 is the program start; segment `i` runs from point `i` to\npoint `i + 1`.",
               "type": "string"
             },
+            "rotary": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SimRotary"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A setup that turns the part on a rotary axis (M6.17): the joint's angle at each point,\nto turn the scene by so that the part turns as the program turns it. Absent on a table\nsetup."
+            },
             "seconds_f32": {
               "description": "Base64 of little-endian `f32`, one per segment: the seconds of machine time its motion\ntakes (0 for a jump), so playback runs in real time; `timing` says by which model.",
               "type": "string"
@@ -20031,6 +20042,46 @@
             "intervals",
             "columns_i32",
             "intervals_f32"
+          ],
+          "type": "object"
+        },
+        "SimRotary": {
+          "description": "How the part turns during playback (`engine::sim_rotary`): at point `i` of the path, turn\nthe whole scene (part, stock, path and tool) by `angles_f32[i]` degrees about the line\nthrough `axis_point` along `axis_dir` (right-hand rule): the tool then stands along +Z, as\non the machine. The angle is the joint's value up to whole turns, continuous along the path.",
+          "properties": {
+            "angles_f32": {
+              "description": "Base64 of little-endian `f32`, one per point of the path: the joint's angle, degrees.",
+              "type": "string"
+            },
+            "axis_dir": {
+              "description": "The axis's direction (unit).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "axis_point": {
+              "description": "A point of the joint's axis in the workpiece frame, mm.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "joint": {
+              "description": "The rotary joint that turns the part (its G-code letter).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "joint",
+            "axis_point",
+            "axis_dir",
+            "angles_f32"
           ],
           "type": "object"
         },
