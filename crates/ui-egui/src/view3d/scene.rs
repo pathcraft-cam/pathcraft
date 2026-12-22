@@ -111,9 +111,25 @@ pub struct Solid {
     pub planar_faces: Vec<Vec<u32>>,
     /// The SHA-256 of the part file the faces count in (`faces_sha256`); empty without faces.
     pub faces_sha256: String,
+    /// The B-rep edges of a STEP part (`edges`, M2j.13), in the import's order (the indices of
+    /// `geometry.select.edges`, D137); they count in the file `faces_sha256` names. Empty for a
+    /// mesh part and when the scene does not say.
+    pub edges: Vec<Edge>,
+    /// Why the part's edges are left out though the scene gives them: more chords than the
+    /// scene's lines have left ([`MAX_LINES`], which drawings and edges share).
+    pub edges_note: Option<String>,
     /// Each face read against the tool axis +Z (`face_kinds`, M2j.8), in face order; empty
     /// when the scene does not say (no setup, a rotary setup).
     pub face_kinds: Vec<FaceKind>,
+}
+
+/// One B-rep edge of a STEP part (`edges`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edge {
+    /// The part's vertices along it, in order (a closed edge ends where it starts).
+    pub vertices: Vec<u32>,
+    /// The faces whose bounds use it, ascending.
+    pub faces: Vec<usize>,
 }
 
 /// What a face is against the tool axis +Z (`view.scene`'s `face_kinds`, from
@@ -591,7 +607,13 @@ fn bounds(v: &Value, path: &str) -> Result<Bounds, String> {
     Ok(b)
 }
 
-fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid, String> {
+fn solid(
+    v: &Value,
+    path: &str,
+    id: String,
+    budget: &mut usize,
+    line_budget: &mut usize,
+) -> Result<Solid, String> {
     let vertices = triples(v, path, "vertices_f32", u32::MAX as usize)?;
     let at = format!("{path}/triangles_u32");
     let bytes =
@@ -642,6 +664,7 @@ fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid,
             ));
         }
     };
+    let (edges, edges_note) = edges(v, path, vertices.len(), faces.len(), line_budget)?;
     let count = faces.len().max(planar_faces.len());
     let face_kinds = face_kinds(v, path, count)?;
     Ok(Solid {
@@ -651,8 +674,85 @@ fn solid(v: &Value, path: &str, id: String, budget: &mut usize) -> Result<Solid,
         faces,
         planar_faces,
         faces_sha256,
+        edges,
+        edges_note,
         face_kinds,
     })
+}
+
+/// A STEP solid's `edges` (absent: empty): each its vertices (at least two, below `vertices`)
+/// and its faces (below `faces`); only beside `face_triangles`. Their chords count against
+/// `line_budget`, the lines the scene has left ([`MAX_LINES`], AGENTS.md rule 3): past it the
+/// part's edges are left out, with the note why, and the rest of the scene stays.
+pub(super) fn edges(
+    p: &Value,
+    path: &str,
+    vertices: usize,
+    faces: usize,
+    line_budget: &mut usize,
+) -> Result<(Vec<Edge>, Option<String>), String> {
+    let Some(list) = p.get("edges") else {
+        return Ok((Vec::new(), None));
+    };
+    let at = format!("{path}/edges");
+    if faces == 0 {
+        return Err(format!("{at}: edges, but no face_triangles they bound"));
+    }
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    let mut points = 0usize;
+    let mut out = Vec::with_capacity(list.len().min(MAX_FACES));
+    for (k, e) in list.iter().enumerate() {
+        let ea = format!("{at}/{k}");
+        let index_list = |key: &str, below: usize, what: &str| -> Result<Vec<u64>, String> {
+            let l = e
+                .get(key)
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("{ea}/{key} is not a list"))?;
+            l.iter()
+                .enumerate()
+                .map(|(i, x)| {
+                    x.as_u64()
+                        .filter(|&x| usize::try_from(x).is_ok_and(|x| x < below))
+                        .ok_or_else(|| format!("{ea}/{key}/{i} is no {what} of the {below}"))
+                })
+                .collect()
+        };
+        let vs = index_list("vertices", vertices, "vertex")?;
+        if vs.len() < 2 {
+            return Err(format!("{ea}/vertices: fewer than two points"));
+        }
+        // Chords: one fewer than the points.
+        points = points.saturating_add(vs.len() - 1);
+        if points > *line_budget {
+            return Ok((
+                Vec::new(),
+                Some(format!(
+                    "The part's edges have more than the {} lines the 3D view has left \
+                     ({MAX_LINES} in all, drawings included), so they are not shown or picked",
+                    *line_budget
+                )),
+            ));
+        }
+        let fs = index_list("faces", faces, "face")?;
+        let vertices = vs
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| {
+                u32::try_from(v).map_err(|_| format!("{ea}/vertices/{i}: past the 32-bit range"))
+            })
+            .collect::<Result<_, _>>()?;
+        out.push(Edge {
+            vertices,
+            faces: fs
+                .into_iter()
+                .filter_map(|f| usize::try_from(f).ok())
+                .collect(),
+        });
+    }
+    *line_budget = line_budget.saturating_sub(points);
+    Ok((out, None))
 }
 
 /// A solid's `face_kinds` (absent: empty): one per face of its `count`, each a known kind, its
@@ -1073,7 +1173,7 @@ impl Scene {
             let id = text(p, &path, "id")?.to_owned();
             match text(p, &path, "kind")? {
                 "solid" => {
-                    let s = solid(p, &path, id.clone(), &mut triangle_budget)?;
+                    let s = solid(p, &path, id.clone(), &mut triangle_budget, &mut line_budget)?;
                     instances.extend(part_instances(
                         p,
                         &path,

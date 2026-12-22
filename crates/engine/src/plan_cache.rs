@@ -104,6 +104,8 @@ pub(crate) fn key(
         solid: _,
         // From the part's file (in `part`) and the selection (`select`).
         faces: _,
+        // From the part's file (in `part`) and the selection (`select`).
+        part_edges: _,
         // From the earlier operations: in `earlier`.
         material: _,
         // Changes no result; a cancelled plan is never kept.

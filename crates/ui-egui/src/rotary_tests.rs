@@ -559,3 +559,25 @@ fn the_rotary_view_is_decoded_and_drawn() {
     v["operation"] = json!("a0");
     assert_eq!(Scene::from_value(&v).unwrap().frame, Frame::Operation);
 }
+
+/// A chamfer on the bar picks edges by the floor above them, which the scene reads against the
+/// axis of the operation the view shows: on a rotary setup its *Select geometry* waits, as a
+/// pocket's would, until the view shows that operation at its index angle (M2j.17), before it
+/// looks at the part's edges (the bar, a mesh, has none). The form of `a0` stands in for a
+/// chamfer at A = 0 (the check reads the operation's kind from the form's source).
+#[test]
+fn edges_are_picked_only_at_the_shown_index() {
+    let chamfer = json!({ "id": "a0", "tool": "t", "kind": { "chamfer": { "width": 1 } },
+                          "geometry": { "part": "p" },
+                          "tool_axis": { "indexed": { "joints": { "A": 0 } } } });
+    let mut h = bar(|_| {});
+    click(&mut h, "Operation a90");
+    h.run();
+    let why = h.state().choose_why_not("op:a0", &chamfer).unwrap();
+    assert!(why.contains("does not show a0"), "{why}");
+    // Shown at its angle, the check passes on to the part, which has no edges.
+    let mut at = chamfer.clone();
+    at["id"] = json!("a90");
+    let why = h.state().choose_why_not("op:a90", &at).unwrap();
+    assert!(why.contains("has no edges to choose"), "{why}");
+}

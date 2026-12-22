@@ -106,6 +106,12 @@ pub enum Picked {
         part: String,
         face: usize,
     },
+    /// B-rep edge `edge` (a `geometry.select.edges` index) of the STEP solid `part` (M2j.17):
+    /// picked only while a chamfer chooses its edges ([`super::Choosing`]).
+    Edge {
+        part: String,
+        edge: usize,
+    },
     /// Instance `instance` of part `part` (M5.20, `view.scene`'s `instances`): a solid's or a
     /// drawing's copy placed on the stock by nesting.
     Instance {
@@ -128,6 +134,9 @@ impl Picked {
             // Numbered from 1 as contours are; the job file counts from 0.
             Picked::Face { part, face } => {
                 format!("Face {} of {part}", crate::labels::contour_number(*face))
+            }
+            Picked::Edge { part, edge } => {
+                format!("Edge {} of {part}", crate::labels::contour_number(*edge))
             }
             Picked::Segment(s) => {
                 let mut t = format!("Segment {}", s.index);
@@ -195,6 +204,10 @@ struct Solid {
     face_kinds: Vec<super::scene::FaceKind>,
     /// Each face's boundary, worked out when it is first outlined.
     face_edges: Vec<OnceLock<Vec<[V3; 2]>>>,
+    /// A STEP part's B-rep edges (`scene::Solid::edges`, M2j.13); empty for a mesh part.
+    brep_edges: Vec<super::scene::Edge>,
+    /// Why the scene's edges of the part are left out (too many, a mesh that does not index).
+    edges_why: Option<String>,
 }
 
 /// What can be picked in a loaded scene: its solids (with their BVHs, built when first
@@ -436,6 +449,7 @@ impl PickScene {
                     }
                 }
                 let count = face_ends.len().max(face_sets.len());
+                let mesh_ok = mesh.is_some();
                 Solid {
                     id: s.id,
                     bounds,
@@ -448,6 +462,16 @@ impl PickScene {
                     face_of_set,
                     faces_sha256: s.faces_sha256,
                     face_kinds: s.face_kinds,
+                    edges_why: match s.edges_note {
+                        Some(n) => Some(n),
+                        None if !mesh_ok && !s.edges.is_empty() => Some(
+                            "The 3D view could not index the part's mesh for picking, so its \
+                             edges cannot be picked"
+                                .to_owned(),
+                        ),
+                        None => None,
+                    },
+                    brep_edges: if mesh_ok { s.edges } else { Vec::new() },
                 }
             })
             .collect();
@@ -818,6 +842,205 @@ impl PickScene {
         })
     }
 
+    /// How many B-rep edges the solid `part` has (M2j.17): 0 for a mesh part, a drawing or no
+    /// such part.
+    pub fn edge_count(&self, part: &str) -> usize {
+        self.solid(part).map_or(0, |s| s.brep_edges.len())
+    }
+
+    /// Why solid `part` offers no edges to pick, each cause in its own words: edges left out
+    /// (too many for the view, a mesh that does not index), a part placed as several instances
+    /// (the scene gives their faces and edges for a part placed once), a STEP part whose scene
+    /// names no edges, or a mesh (STL or 3MF), which has none.
+    pub fn no_edges_why(&self, part: &str) -> String {
+        let s = self.solid(part);
+        if let Some(why) = s.and_then(|s| s.edges_why.clone()) {
+            return format!("{part}: {why}");
+        }
+        if self.instances.iter().any(|i| i.part == part) {
+            return format!(
+                "{part} is placed as several instances (nesting): the 3D view gives the faces and \
+                 edges of a part placed once, so no edges can be picked on it"
+            );
+        }
+        // A STEP part's B-rep faces (a mesh's planar faces are `face_sets`).
+        if s.is_some_and(|s| !s.face_ends.is_empty()) {
+            return format!("The 3D view gives no edges of {part}");
+        }
+        format!(
+            "{part} has no edges to choose: it is a mesh (STL or 3MF), which states none; a STEP \
+             file of the part has its edges"
+        )
+    }
+
+    /// The SHA-256 of the part file the edges of solid `part` count in (the faces' file);
+    /// `None` for a part without edges.
+    pub fn edges_sha256(&self, part: &str) -> Option<&str> {
+        self.solid(part)
+            .filter(|s| !s.brep_edges.is_empty())
+            .map(|s| s.faces_sha256.as_str())
+    }
+
+    /// The chords of edge `edge` of solid `part` (scene frame, mm); empty for no such edge.
+    pub fn edge_lines(&self, part: &str, edge: usize) -> Vec<[V3; 2]> {
+        self.edge_chords(part, edge).collect()
+    }
+
+    /// [`Self::edge_lines`] without collecting them: what the view draws every frame.
+    pub fn edge_chords(&self, part: &str, edge: usize) -> impl Iterator<Item = [V3; 2]> + '_ {
+        let s = self.solid(part);
+        let mesh = s.and_then(|s| s.mesh.as_ref());
+        let vertices = s
+            .and_then(|s| s.brep_edges.get(edge))
+            .filter(|_| mesh.is_some())
+            .map_or(&[][..], |e| e.vertices.as_slice());
+        let at = move |v: u32| {
+            mesh.and_then(|m| m.vertices().get(v as usize))
+                .map(|p| [p.x, p.y, p.z])
+        };
+        vertices
+            .windows(2)
+            .filter_map(move |w| Some([at(*w.first()?)?, at(*w.get(1)?)?]))
+    }
+
+    /// The edge of solid `part` under normalised device point `ndc` (M2j.17): the edge whose
+    /// chords pass nearest the pointer on screen, within `tol`, among those `allow` lets
+    /// through, as [`Self::pick_contour`] finds a contour. An edge behind the part's own faces
+    /// (the ray's first hit nearer the eye on a face that neither bounds nor touches it) or
+    /// behind another solid is not picked; nor is anything while solids are not drawn or `part`
+    /// is hidden.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pick_edge(
+        &mut self,
+        camera: &Camera,
+        aspect: f64,
+        ndc: [f64; 2],
+        tol: f64,
+        part: &str,
+        solids: bool,
+        hidden: &[String],
+        allow: impl Fn(usize) -> bool,
+    ) -> Option<Picked> {
+        if !(solids
+            && ndc.iter().all(|x| x.is_finite())
+            && aspect.is_finite()
+            && aspect > 0.0
+            && tol.is_finite()
+            && tol >= 0.0)
+            || hidden.iter().any(|h| h == part)
+        {
+            return None;
+        }
+        let plane = Plane::of(camera);
+        let p = [
+            ndc[0] * camera.half_height * aspect,
+            ndc[1] * camera.half_height,
+        ];
+        let (k, s) = self.solids.iter().enumerate().find(|(_, s)| s.id == part)?;
+        let mesh = s.mesh.as_ref()?;
+        let at = |v: u32| mesh.vertices().get(v as usize).map(|q| [q.x, q.y, q.z]);
+        let mut best: Option<Near> = None;
+        for (i, e) in s.brep_edges.iter().enumerate() {
+            if !allow(i) {
+                continue;
+            }
+            let lines = e
+                .vertices
+                .windows(2)
+                .filter_map(|w| Some((i, at(*w.first()?)?, at(*w.get(1)?)?)));
+            scan(&plane, p, tol, lines, 0, k, &mut best);
+        }
+        let best = best?;
+        // Hidden behind a surface, as a face is picked where the ray meets the part first: the
+        // ray's first hit lies nearer the eye than the edge, on another part or on a face of
+        // this one that neither bounds the edge nor touches it at a vertex (so no depth slack
+        // that grows with the zoom).
+        if let Some((i, depth, hit)) = self.solid_ray_hit(camera, aspect, ndc, hidden)
+            && depth > best.depth
+        {
+            let s = self.solids.get(k)?;
+            let e = s.brep_edges.get(best.index)?;
+            let own = i == k
+                && (s
+                    .face_of(hit.triangle)
+                    .is_some_and(|f| e.faces.contains(&f))
+                    || s.mesh
+                        .as_ref()
+                        .and_then(|m| m.triangles().get(hit.triangle))
+                        .is_some_and(|t| t.iter().any(|v| e.vertices.contains(v))));
+            if !own {
+                return None;
+            }
+        }
+        Some(Picked::Edge {
+            part: part.to_owned(),
+            edge: best.index,
+        })
+    }
+
+    /// The edges a click on edge `edge` of solid `part` picks (M2j.17): its whole chain round
+    /// the outline, the edges of the floor face above it that join it end to end, ascending.
+    /// An edge that is not a wall's top below a floor ([`top_of_wall`]: a vertical edge, a
+    /// wall's foot on a floor, one beside a slope or a curved face) is refused with the reason,
+    /// as is a part whose scene reads no face kinds.
+    pub fn edge_chain(&self, part: &str, edge: usize) -> Result<Vec<usize>, String> {
+        let s = self
+            .solid(part)
+            .ok_or_else(|| format!("The 3D view shows no part {part}"))?;
+        let e = s
+            .brep_edges
+            .get(edge)
+            .ok_or_else(|| format!("{part} has no edge {}", edge.saturating_add(1)))?;
+        if s.face_kinds.is_empty() {
+            return Err(
+                "The 3D view does not say which faces are flat for this setup's tool axis, so \
+                 no chain of edges can be picked"
+                    .into(),
+            );
+        }
+        let floor = top_of_wall(&s.face_kinds, &e.faces).ok_or_else(|| {
+            format!(
+                "Edge {} is no edge where a wall meets the flat face above it, which a chamfer \
+                 bevels: a vertical edge, the foot of a wall, or an edge beside a slope or a \
+                 curved face",
+                edge.saturating_add(1)
+            )
+        })?;
+        // The floor's edges, joined end to end from the clicked one.
+        let ends =
+            |e: &super::scene::Edge| (e.vertices.first().copied(), e.vertices.last().copied());
+        let of_floor: Vec<usize> = s
+            .brep_edges
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.faces.contains(&floor))
+            .map(|(i, _)| i)
+            .collect();
+        let mut chain = std::collections::BTreeSet::from([edge]);
+        let mut todo = vec![edge];
+        while let Some(i) = todo.pop() {
+            let Some(x) = s.brep_edges.get(i) else {
+                continue;
+            };
+            let (a, b) = ends(x);
+            for &j in &of_floor {
+                if chain.contains(&j) {
+                    continue;
+                }
+                let Some(y) = s.brep_edges.get(j) else {
+                    continue;
+                };
+                let (c, d) = ends(y);
+                let meets = [c, d].iter().any(|v| v.is_some() && (*v == a || *v == b));
+                if meets {
+                    chain.insert(j);
+                    todo.push(j);
+                }
+            }
+        }
+        Ok(chain.into_iter().collect())
+    }
+
     /// The contour of drawing `part` under normalised device point `ndc`, as [`PickScene::pick`]
     /// finds lines, looking at that drawing alone and at its curves that `allow` lets through:
     /// no solid, no toolpath, no other drawing and no curve left out is picked or hides it.
@@ -923,6 +1146,11 @@ impl PickScene {
                 let edges = cell.get_or_init(|| s.face_boundary(*face));
                 let step = edges.len().div_ceil(MAX_OUTLINE).max(1);
                 edges.iter().step_by(step).copied().collect()
+            }
+            Picked::Edge { part, edge } => {
+                let lines = self.edge_lines(part, *edge);
+                let step = lines.len().div_ceil(MAX_OUTLINE).max(1);
+                lines.into_iter().step_by(step).collect()
             }
             Picked::Instance { part, instance } => self
                 .instances
@@ -1070,4 +1298,26 @@ fn playback_segment(sim: &SimData, i: usize) -> Option<SegmentPick> {
         from: f(&sim.points.get(i)?.tip),
         to: f(&sim.points.get(i + 1)?.tip),
     })
+}
+
+/// The floor above an edge of `faces` (two of them) where a wall meets it from below, as a
+/// chamfer bevels (M2j.17, the strategy's scope): one face a floor at height h, the other a
+/// wall whose lowest point lies below h and whose highest is h (within
+/// `pathcraft_strategy::picked::FLAT_TOL`). `None` for anything else: a wall's foot on a floor
+/// (the wall rises above it), a slope, a curved face, or kinds the scene leaves out.
+pub(crate) fn top_of_wall(kinds: &[super::scene::FaceKind], faces: &[usize]) -> Option<usize> {
+    use super::scene::FaceKindName;
+    let tol = pathcraft_strategy::picked::FLAT_TOL;
+    let &[a, b] = faces else {
+        return None;
+    };
+    let (ka, kb) = (kinds.get(a)?, kinds.get(b)?);
+    let (floor, f, wall) = match (ka.kind, kb.kind) {
+        (FaceKindName::Floor, FaceKindName::Wall) => (a, ka, kb),
+        (FaceKindName::Wall, FaceKindName::Floor) => (b, kb, ka),
+        _ => return None,
+    };
+    let h = f.height?;
+    let (low, high) = (wall.low?, wall.high?);
+    (low < h - tol && (high - h).abs() <= tol).then_some(floor)
 }

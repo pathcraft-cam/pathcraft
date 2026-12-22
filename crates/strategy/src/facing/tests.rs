@@ -48,6 +48,7 @@ fn ctx() -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        part_edges: None,
     }
 }
 

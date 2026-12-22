@@ -21,10 +21,10 @@ fn kinds_are_a_set_of_variants_named_for_the_chips() {
     let all = PickKinds::all();
     assert_eq!(all, PickKinds::default());
     assert_eq!(all.iter().collect::<Vec<_>>(), PickKind::ALL);
-    assert_eq!(all.len(), 5);
+    assert_eq!(all.len(), 6);
     assert_eq!(
         all.words(),
-        "parts, faces, circles, contours and toolpath segments"
+        "parts, faces, edges, circles, contours and toolpath segments"
     );
     let two = PickKinds::of(&[CONTOUR, CIRCLE]);
     assert_eq!(two.words(), "circles and contours");
@@ -51,16 +51,21 @@ fn kinds_are_a_set_of_variants_named_for_the_chips() {
     assert!(!PickKinds::of(&[CIRCLE]).allows(&c));
 }
 
-/// Contours for profile, pocket and the other 2D operations; circles and contours for drill;
+/// Contours for profile, pocket and the other 2D operations; contours or edges for chamfer;
+/// circles and contours for drill;
 /// a part for facing and the operations on a whole part.
 #[test]
 fn what_each_operation_kind_can_use() {
     let contours = PickKinds::of(&[CONTOUR]);
-    for kind in [
-        "profile", "pocket", "adaptive", "chamfer", "engrave", "vcarve",
-    ] {
+    for kind in ["profile", "pocket", "adaptive", "engrave", "vcarve"] {
         assert_eq!(usable_by(kind), contours, "{kind}");
     }
+    // A chamfer's contours on a drawing or edges on a STEP part (M2j.17, `edges_tests`): the
+    // geometry mode keeps the kind its part has.
+    assert_eq!(
+        usable_by("chamfer"),
+        PickKinds::of(&[CONTOUR, PickKind::Edge])
+    );
     assert_eq!(usable_by("drill"), PickKinds::of(&[CIRCLE, CONTOUR]));
     assert_eq!(usable_by("thread"), PickKinds::of(&[CIRCLE, CONTOUR]));
     let part = PickKinds::of(&[PART]);
