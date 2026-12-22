@@ -993,6 +993,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   V-bit's isolation, engraving or V-carving): its engagement model takes a flat end mill's
   depth of cut, which a cone's has none of. What it should report for a cone is oracle-path
   work the owner assigns.
+- The oracle's radial engagement on rotary setups (oracle session): it is measured on the
+  heightmap, and a rotary setup is judged on the tri-dexel stock (D68), so the oracle refuses
+  operation spans there and no M6 or M7 package measures it. `job.run` passes none for a rotary
+  setup and warns `engagement_not_measured` at each operation that declares a target (M6.14).
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
