@@ -19,6 +19,8 @@ fn job_as(format: &str, ops: &[&str]) -> Job {
         .map(|(i, o)| {
             let tool = if o.contains(r#""chamfer""#) {
                 "vee"
+            } else if o.contains(r#""thread""#) {
+                "mill"
             } else {
                 "ball"
             };
@@ -40,6 +42,12 @@ fn job_as(format: &str, ops: &[&str]) -> Job {
             {{ "id": "vee", "tool": {{
             "number": 2, "name": "vee", "cutter": {{ "kind": "chamfer", "d": 12, "angle": 90,
                 "tip_d": 2 }},
+            "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
+            "flutes": 2, "center_cutting": true }} }},
+            {{ "id": "mill", "tool": {{
+            "number": 3, "name": "mill", "cutter": {{ "kind": "thread_mill", "d": 3.2,
+                "form_angle": 60, "crest_flat": 0.125, "teeth": 1, "neck_d": 2,
+                "neck_len": 15 }},
             "flute_length": 20, "shank_d": 6, "stickout": 30, "gauge_length": 70,
             "flutes": 2, "center_cutting": true }} }}],
         "parts": [{{ "id": "block",
@@ -324,6 +332,141 @@ fn a_facet_of_a_curved_surface_is_no_face() {
         .unwrap()
         .unwrap();
     assert_eq!(m.iter().filter(|&&t| t).count(), n);
+}
+
+/// Two open tessellated cylinder walls of `n` facets beside a plane quad (triangles `4n` and
+/// `4n + 1`): a bore of radius 2.46 about (20, 30), its normals at the axis (triangles 0 to
+/// `2n − 1`), and a stud of radius 2.95 about (70, 30), its normals away from it (triangles
+/// `2n` to `4n − 1`), both from z 0 to 10.
+fn bore_and_stud(n: usize) -> Mesh {
+    let v = pathcraft_geom::Vec3::new;
+    let mut verts = Vec::new();
+    let mut tris = Vec::new();
+    for (c, r, hole) in [((20.0, 30.0), 2.46, true), ((70.0, 30.0), 2.95, false)] {
+        let o = verts.len() as u32;
+        for k in 0..n {
+            let a = std::f64::consts::TAU * k as f64 / n as f64;
+            let (x, y) = (
+                c.0 + r * pathcraft_geom::m::cos(a),
+                c.1 + r * pathcraft_geom::m::sin(a),
+            );
+            verts.push(v(x, y, 0.0));
+            verts.push(v(x, y, 10.0));
+        }
+        for k in 0..n {
+            let (b0, t0) = (o + 2 * k as u32, o + 2 * k as u32 + 1);
+            let (b1, t1) = (
+                o + 2 * ((k + 1) % n) as u32,
+                o + 2 * ((k + 1) % n) as u32 + 1,
+            );
+            if hole {
+                tris.push([b0, t1, b1]);
+                tris.push([b0, t0, t1]);
+            } else {
+                tris.push([b0, b1, t1]);
+                tris.push([b0, t1, t0]);
+            }
+        }
+    }
+    let q = verts.len() as u32;
+    for (x, y) in [(40.0, 0.0), (50.0, 0.0), (50.0, 10.0), (40.0, 10.0)] {
+        verts.push(v(x, y, 10.0));
+    }
+    tris.push([q, q + 1, q + 2]);
+    tris.push([q, q + 2, q + 3]);
+    Mesh::new(verts, tris).unwrap()
+}
+
+fn thread_faces(list: &str, side: &str) -> String {
+    format!(
+        r#""kind": {{ "thread": {{ "major_d": 6, "pitch": 1, "side": "{side}" }} }},
+        "geometry": {{ "select": {{ "faces": {list} }}, "faces_sha256": "{}" }}"#,
+        "a".repeat(64)
+    )
+}
+
+/// Issue #120 (D139): a thread's entry on a curved facet of a mesh part names the whole smooth
+/// surface the facet lies on, as `reference::thread` reads it, so a bore and a stud picked by
+/// one facet each are exactly their cylinders' triangles, whichever facet picks them.
+#[test]
+fn a_threads_facet_on_a_mesh_names_its_cylinder() {
+    let n = 64;
+    let mesh = bore_and_stud(n);
+    let p = pathcraft_mesh::planar::planar_faces(&mesh);
+    let wall = |range: std::ops::Range<usize>| {
+        let mut want = vec![false; mesh.triangle_count()];
+        for t in range {
+            want[t] = true;
+        }
+        want
+    };
+    for format in ["stl", "3mf"] {
+        for (pick, side, want) in [
+            (0, "internal", wall(0..2 * n)),
+            (2 * n - 1, "internal", wall(0..2 * n)),
+            (2 * n, "external", wall(2 * n..4 * n)),
+            (3 * n + 7, "external", wall(2 * n..4 * n)),
+        ] {
+            let j = job_as(format, &[&thread_faces(&format!("[{pick}]"), side)]);
+            let m = target_triangles(&j, 0, "block", PartFaces::Mesh(&mesh))
+                .unwrap()
+                .unwrap();
+            assert_eq!(m, want, "{format} triangle {pick}");
+            // The same triangles `reference::thread` reads: the facet's smooth surface.
+            let s = p.surface_of(pick).unwrap();
+            assert_eq!(p.surfaces[s].len(), 2 * n);
+            let tri = op_triangles(&j, 0, 0, "block", PartFaces::Mesh(&mesh))
+                .unwrap()
+                .unwrap();
+            assert_eq!(tri, want);
+        }
+    }
+    // A thread's entry on a plane still names that plane's face.
+    let j = job_as("stl", &[&thread_faces(&format!("[{}]", 4 * n), "internal")]);
+    let m = target_triangles(&j, 0, "block", PartFaces::Mesh(&mesh))
+        .unwrap()
+        .unwrap();
+    assert_eq!(m, wall(4 * n..4 * n + 2));
+    // Two entries on one cylinder name it twice: an error at the second.
+    let j = job_as(
+        "stl",
+        &[&thread_faces(&format!("[0, {}]", n + 3), "internal")],
+    );
+    let e = target_triangles(&j, 0, "block", PartFaces::Mesh(&mesh)).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (
+            code::INVALID_JOB,
+            "/setups/0/operations/0/geometry/select/faces/1"
+        )
+    );
+}
+
+/// Every other operation still reads a mesh entry as a planar face: a curved facet picked by a
+/// waterline or a profile beside the thread is refused at its entry.
+#[test]
+fn a_curved_facet_picked_by_another_operation_is_still_refused() {
+    let mesh = bore_and_stud(64);
+    for other in [
+        faces("[0]"),
+        format!(
+            r#""kind": {{ "profile": {{}} }},
+            "geometry": {{ "select": {{ "faces": [130] }}, "faces_sha256": "{}" }}"#,
+            "a".repeat(64)
+        ),
+    ] {
+        let j = job_as("stl", &[&thread_faces("[0]", "internal"), &other]);
+        let e = target_triangles(&j, 0, "block", PartFaces::Mesh(&mesh)).unwrap_err();
+        assert_eq!(
+            (e.code, e.pointer.as_str()),
+            (
+                code::INVALID_JOB,
+                "/setups/0/operations/1/geometry/select/faces/0"
+            ),
+            "{other}"
+        );
+        assert!(e.message.contains("a facet of a curved surface"), "{e:?}");
+    }
 }
 
 /// Review of #107, B1: over a bevelled part (M2j.15) a chamfer on picked edges selects its

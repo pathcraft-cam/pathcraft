@@ -6,7 +6,9 @@
 //!   (`face_runs`, as the import counts them);
 //! - **an STL or 3MF part** by triangle index: each entry names the planar face that holds that
 //!   triangle ([`pathcraft_mesh::planar`], read here from the mesh alone). The facets of a curved
-//!   surface are no face, and a selection names each face once.
+//!   surface are no face, and a selection names each face once. A thread's entry on a curved
+//!   facet names the whole smooth surface the facet lies on (`PlanarFaces::surfaces`, D139),
+//!   as [`crate::thread`] reads it; its target triangles are that surface's.
 //!
 //! The target is the union of the faces the setup's enabled operations on the part select: its
 //! 3D operations, and the 2.5D operations that take their contours from picked faces
@@ -192,7 +194,8 @@ fn triangles_of(
             PartFaces::Step { face_runs, .. } => face_runs,
             PartFaces::Mesh(mesh) => {
                 let p = planar.get_or_insert_with(|| planar_faces(mesh));
-                mesh_faces(p, selected, triangles, m, &at, &op.id, part)?;
+                let thread = matches!(op.kind, pathcraft_job::OpKind::Thread(_));
+                mesh_faces(p, selected, triangles, m, &at, &op.id, part, thread)?;
                 if !m.iter().any(|&t| t) {
                     return Err(Error::new(
                         code::INVALID_JOB,
@@ -248,9 +251,13 @@ fn triangles_of(
 }
 
 /// Marks the planar faces a mesh part's selection `selected` names by triangle (#579's
-/// reading, architecture §3): each entry names the face holding that triangle. A triangle past
-/// the mesh, of no area or on a curved surface's facet, and two entries on one face are errors
-/// at the entry.
+/// reading, architecture §3): each entry names the face holding that triangle. For a thread
+/// (`thread`, D139, architecture §3 "A thread's faces") an entry on a curved surface's facet
+/// names the whole smooth surface that facet lies on (`PlanarFaces::surfaces`), as
+/// [`crate::thread`] reads it. A triangle past the mesh or of no area, any other operation's
+/// entry on a curved surface's facet, and two entries on one face or surface are errors at the
+/// entry.
+#[allow(clippy::too_many_arguments)]
 fn mesh_faces(
     p: &PlanarFaces,
     selected: &[u32],
@@ -259,9 +266,11 @@ fn mesh_faces(
     at: &str,
     op: &str,
     part: &str,
+    thread: bool,
 ) -> Result<(), Error> {
-    // The entry that named each face so far.
-    let mut named: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+    // The entry that named each face (`false`) or smooth surface (`true`) so far.
+    let mut named: std::collections::BTreeMap<(bool, usize), usize> =
+        std::collections::BTreeMap::new();
     for (i, &t) in selected.iter().enumerate() {
         let bad = |why: String| Error::new(code::INVALID_JOB, format!("{at}/faces/{i}"), why);
         let ti = usize::try_from(t).ok().filter(|&ti| ti < triangles).ok_or_else(|| {
@@ -279,17 +288,25 @@ fn mesh_faces(
                 "triangle {t} of part `{part}` names no face (internal)"
             ))
         })?;
-        if face.curved {
-            return Err(bad(format!(
-                "operation {op} selects triangle {t} of part `{part}`, a facet of a curved surface, which is no face"
-            )));
-        }
-        if let Some(first) = named.insert(g, i) {
+        let surface = p
+            .surface_of(ti)
+            .filter(|_| thread)
+            .and_then(|s| p.surfaces.get(s).map(|tris| (s, tris)));
+        let (key, tris) = match surface {
+            Some((s, tris)) => ((true, s), tris),
+            None if face.curved => {
+                return Err(bad(format!(
+                    "operation {op} selects triangle {t} of part `{part}`, a facet of a curved surface, which is no face"
+                )));
+            }
+            None => ((false, g), &face.triangles),
+        };
+        if let Some(first) = named.insert(key, i) {
             return Err(bad(format!(
                 "operation {op} names one face of part `{part}` twice: entries {first} and {i}"
             )));
         }
-        for &k in &face.triangles {
+        for &k in tris {
             if let Some(x) = m.get_mut(k) {
                 *x = true;
             }
