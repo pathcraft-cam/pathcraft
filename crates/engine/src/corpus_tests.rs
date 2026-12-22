@@ -1936,6 +1936,54 @@ pub(crate) const THREAD_BORE_TRIANGLE: u32 = 2;
 /// A triangle of the stud's side in [`threaded_block`] (the seventh of the first step).
 pub(crate) const THREAD_STUD_TRIANGLE: u32 = 6;
 
+/// `43-thread-faces` picks a triangle of the bore's wall for the nut and one of the stud's side
+/// for the bolt: each a vertical facet whose corners lie on its cylinder's polygon about its
+/// axis (the bore's at (15, 15), the stud's at (45, 15)), not on the groove's or the block's.
+#[test]
+fn the_thread_corpus_picks_the_bore_and_the_stud() {
+    let m = threaded_block();
+    let on = |t: u32, cx: f64| -> Vec<f64> {
+        let tri = m.triangles()[t as usize];
+        let p: Vec<_> = tri.iter().map(|&v| m.vertices()[v as usize]).collect();
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        assert!(
+            n.z.abs() < 1e-9 * n.length(),
+            "triangle {t} is not vertical"
+        );
+        p.iter()
+            .map(|q| pathcraft_geom::Vec2::new(q.x - cx, q.y - 15.0).length())
+            .collect()
+    };
+    // The circumscribed polygons: the bore's of 4.92 mm, the stud's of 5.9 mm, their corners
+    // a little outside the circles.
+    for (t, cx, r) in [
+        (THREAD_BORE_TRIANGLE, 15.0, 2.46),
+        (THREAD_STUD_TRIANGLE, 45.0, 2.95),
+    ] {
+        for d in on(t, cx) {
+            assert!(
+                d >= r - 1e-9 && d < r + 0.01,
+                "triangle {t}: {d} from the axis"
+            );
+        }
+    }
+    let job: Value = serde_json::from_slice(
+        &std::fs::read(root().join("corpus/43-thread-faces/job.json")).unwrap(),
+    )
+    .unwrap();
+    let ops = &job["setups"][0]["operations"];
+    assert_eq!(ops[2]["id"], "nut");
+    assert_eq!(
+        ops[2]["geometry"]["select"]["faces"],
+        json!([THREAD_BORE_TRIANGLE])
+    );
+    assert_eq!(ops[3]["id"], "bolt");
+    assert_eq!(
+        ops[3]["geometry"]["select"]["faces"],
+        json!([THREAD_STUD_TRIANGLE])
+    );
+}
+
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
     ENTRIES
         .iter()
