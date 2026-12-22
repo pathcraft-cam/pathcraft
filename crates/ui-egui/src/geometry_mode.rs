@@ -64,6 +64,28 @@
 //! from another file are not started with, and the banner says the choice replaces them. No
 //! cut region is shaded: no operation cuts by its faces yet.
 //!
+//! **A pocket's floor and walls (M2j.9).** A pocket whose geometry part is a 3D part picks
+//! faces the same way (`view3d::filter::usable_on`), read against +Z as `view.scene` gives
+//! them (`face_kinds`, M2j.8, for a setup on the table). A click on a floor takes it with the
+//! walls bounding it (its neighbours that are walls rising from it, not the walls going down
+//! from it), and a click on a chosen floor lets them all go; a wall is added or removed alone.
+//! A face a pocket cannot use (a slope, a face turned away, a curved one) adds nothing: the
+//! banner says why ([`GeometryMode::refused`]) until the next click that picks. *Done* also
+//! fills in the depth (`heights.bottom`) from the floor chosen, in the workpiece frame, as a
+//! change not applied yet that stays editable: a value given instead runs with the engine's
+//! `faces_differ` warning, or is refused below the floor (D132).
+//!
+//! **A profile's loops of walls (M2j.10).** A profile on a 3D part picks faces too: a click on
+//! a wall takes its whole loop (`view3d::groups::wall_loop`), a click on a chosen wall lets the
+//! loop go, and the hover shows the faces a click takes (a pocket's floor with its walls too).
+//! A face that is no wall is refused as for a pocket. *Done* fills in the side from the
+//! outermost loop chosen (`outside` round material, `inside` round a cavity, as the strategy
+//! reads the loops' nesting) and the bottom at the walls' lowest point, in the workpiece frame,
+//! editable as a pocket's depth, or says in the banner that the walls do not tell the side.
+//! For a pocket or a profile *Done* fills these in where the faces changed, or where the form
+//! has none (the same faces fill in what a job left out); a value the user gave for the same
+//! faces stays, so the engine can warn that it differs.
+//!
 //! Rule 7: picking casts along the view direction in the workpiece frame
 //! (`view3d::pick`); nothing here assumes a tool axis.
 
@@ -74,8 +96,12 @@ use crate::theme::ActionButton;
 use crate::view3d::Choosing;
 use crate::view3d::filter::PickKind;
 use crate::view3d::filter::PickKinds;
+use crate::view3d::groups;
+use crate::view3d::groups::Picking;
+use crate::view3d::pick::PickScene;
 use crate::view3d::pick::Picked;
 use crate::view3d::region::CutRegion;
+use crate::view3d::scene::FaceKindName;
 use crate::workspace::Selection;
 use serde_json::Value;
 use serde_json::json;
@@ -96,6 +122,10 @@ const SELECT_CURVES: &str = "/geometry/select/curves";
 const SELECT_FACES: &str = "/geometry/select/faces";
 pub(crate) const FACES_FILE: &str = "/geometry/select/faces#file";
 const PART: &str = "/geometry/part";
+/// A pocket's depth, which its picked floor fills in (M2j.9), and a profile's, from its walls
+/// with its side (M2j.10).
+const BOTTOM: &str = "/heights/bottom";
+const SIDE: &str = "/kind/profile/side";
 
 /// An operation's contours being chosen in the 3D view.
 #[derive(Debug, Clone, PartialEq)]
@@ -133,6 +163,12 @@ pub struct GeometryMode {
     pub asked: Option<Value>,
     /// Why the cut region is not shown, or what it leaves uncut: the banner's note.
     pub region_note: Option<String>,
+    /// How faces are picked (`view3d::groups`): one at a time, a pocket's floor with its
+    /// walls (M2j.9), or a profile's loop of walls (M2j.10).
+    pub picking: Picking,
+    /// Why the last click was refused (a pocket's face it cannot use): the banner says it
+    /// until the next click that picks.
+    pub refused: Option<String>,
 }
 
 impl GeometryMode {
@@ -147,6 +183,114 @@ impl GeometryMode {
             }
             Err(i) => self.chosen.insert(i, curve),
         }
+    }
+
+    /// A click (or Space) on contour or face `index`: [`Self::toggle`] for a contour; for a
+    /// face, the faces [`Picking::group`] takes with it (a pocket's floor with its walls, a
+    /// profile's loop of walls) are added together, or removed together when the face is
+    /// chosen. A face the operation cannot use adds nothing, and [`Self::refused`] says why.
+    pub fn choose(&mut self, index: usize, scene: &PickScene) {
+        if self.faces.is_none() {
+            self.toggle(index);
+            return;
+        }
+        match self.picking.group(scene, &self.part, index) {
+            Ok(group) => {
+                let on = self.chosen.binary_search(&index).is_err();
+                for f in group {
+                    if self.chosen.binary_search(&f).is_err() == on {
+                        self.toggle(f);
+                    }
+                }
+                self.refused = None;
+            }
+            Err(why) => self.refused = Some(why),
+        }
+    }
+
+    /// The height of the floor among the faces chosen (M2j.9), in the scene's frame: `Ok(None)`
+    /// without one; `Err` with two of them when floors lie at heights further apart than a
+    /// floor's flatness (`pathcraft_strategy::picked::FLAT_TOL`), which the pocket refuses.
+    pub fn floor_height(&self, scene: &PickScene) -> Result<Option<f64>, (f64, f64)> {
+        let mut heights = self.chosen.iter().filter_map(|&f| {
+            scene
+                .face_kind(&self.part, f)
+                .filter(|k| k.kind == FaceKindName::Floor)
+                .and_then(|k| k.height)
+        });
+        let Some(first) = heights.next() else {
+            return Ok(None);
+        };
+        match heights.find(|h| (h - first).abs() > pathcraft_strategy::picked::FLAT_TOL) {
+            Some(other) => Err((first, other)),
+            None => Ok(Some(first)),
+        }
+    }
+
+    /// The banner's note while floors at different heights are chosen (M2j.9): the pocket
+    /// takes one, and *Done* leaves the depth as it is.
+    pub fn floors_note(&self, scene: &PickScene) -> Option<String> {
+        if self.picking != Picking::Pocket {
+            return None;
+        }
+        let (a, b) = self.floor_height(scene).err()?;
+        let mm = |v: f64| {
+            crate::form::number_text(&serde_json::json!((v * 1000.0).round() / 1000.0 + 0.0))
+        };
+        Some(format!(
+            "The floors chosen lie at different heights ({} and {} in the view): a pocket takes \
+             one floor, so Done leaves the depth as it is and the pocket is refused until one \
+             height is left",
+            mm(a),
+            mm(b)
+        ))
+    }
+
+    /// The banner's note while a profile's walls are chosen whose side cannot be told (M2j.10):
+    /// *Done* then leaves the side and the bottom as they are.
+    pub fn walls_note(&self, scene: &PickScene) -> Option<String> {
+        (self.picking == Picking::Profile
+            && !self.chosen.is_empty()
+            && self.profile_values(scene).is_none())
+        .then(|| {
+            "The walls chosen do not tell which side the material is on (the view gives no \
+             normals for them), so Done leaves the side and the bottom as they are"
+                .to_owned()
+        })
+    }
+
+    /// A profile's side and bottom from the walls chosen (M2j.10), in the scene's frame: the
+    /// side of the outermost loop (the widest), `outside` round material and `inside` round a
+    /// cavity, as the strategy reads the loops' nesting (`pathcraft_strategy::profile`); the
+    /// bottom at the walls' lowest point. `None` without walls, or where the side cannot be
+    /// told.
+    pub fn profile_values(&self, scene: &PickScene) -> Option<(&'static str, f64)> {
+        let mut loops: Vec<Vec<usize>> = Vec::new();
+        for &f in &self.chosen {
+            if loops.iter().any(|l| l.contains(&f)) {
+                continue;
+            }
+            let l: Vec<usize> = groups::wall_loop(scene, &self.part, f)
+                .into_iter()
+                .filter(|w| self.chosen.binary_search(w).is_ok())
+                .collect();
+            if !l.is_empty() {
+                loops.push(l);
+            }
+        }
+        let outer = loops.iter().max_by(|a, b| {
+            groups::extent(scene, &self.part, a).total_cmp(&groups::extent(scene, &self.part, b))
+        })?;
+        let side = match groups::round_material(scene, &self.part, outer)? {
+            true => "outside",
+            false => "inside",
+        };
+        let low = self
+            .chosen
+            .iter()
+            .filter_map(|&f| scene.face_kind(&self.part, f)?.low)
+            .reduce(f64::min)?;
+        Some((side, low))
     }
 
     /// Moves the keyboard's current contour to the next one (`forward`) or the previous one
@@ -231,6 +375,7 @@ impl GeometryMode {
             part: self.part.clone(),
             chosen: self.chosen.clone(),
             current: self.current,
+            picking: self.picking,
         }
     }
 }
@@ -268,7 +413,13 @@ impl Shell {
     /// there is none. With `faces` (an operation that reads faces, M2h.11): the solid whose
     /// faces are chosen and how many the view shows of it.
     fn mode_part(&self, part: &str, faces: bool) -> Result<(String, usize), String> {
-        let part = match part {
+        let part = self.resolve_part(part)?;
+        self.part_count(part, faces)
+    }
+
+    /// The part a form names (`part`, empty for the job's only part).
+    fn resolve_part(&self, part: &str) -> Result<String, String> {
+        Ok(match part {
             "" => {
                 let parts = self
                     .ws
@@ -282,7 +433,21 @@ impl Shell {
                 }
             }
             p => p.to_owned(),
-        };
+        })
+    }
+
+    /// What an operation of `kind` can use on the part a form names (`part`): its faces where
+    /// it reads them, or a pocket's on a 3D part (M2j.9), else contours.
+    fn usable_at(&self, kind: &str, part: &str) -> PickKinds {
+        let solid = self
+            .resolve_part(part)
+            .ok()
+            .is_some_and(|p| self.view.pick_scene().is_some_and(|s| s.has_solid(&p)));
+        crate::view3d::filter::usable_on(kind, solid)
+    }
+
+    /// [`Self::mode_part`] for a part resolved.
+    fn part_count(&self, part: String, faces: bool) -> Result<(String, usize), String> {
         if faces {
             let scene = self.view.pick_scene();
             let count = scene.map_or(0, |s| s.face_count(&part));
@@ -331,8 +496,11 @@ impl Shell {
                 "Choosing in the 3D view now: Done or Cancel over the view ends it".to_owned(),
             );
         }
-        let faces = reads_faces(source);
-        self.mode_part(&self.form_part(key, source), faces).err()
+        let part = self.form_part(key, source);
+        let faces = self
+            .usable_at(&crate::editors::op_kind(source), &part)
+            .contains(PickKind::Face);
+        self.mode_part(&part, faces).err()
     }
 
     /// *Select geometry* in the editor of form `key`: starts the mode on its operation's
@@ -343,7 +511,8 @@ impl Shell {
         };
         let source = form.source.clone();
         let part = form.values.get(PART).map(|s| s.trim().to_owned());
-        let usable = crate::view3d::filter::usable_by(&crate::editors::op_kind(&source));
+        let kind = crate::editors::op_kind(&source);
+        let usable = self.usable_at(&kind, part.as_deref().unwrap_or_default());
         let by_face = usable.contains(PickKind::Face);
         let Ok((part, count)) = self.mode_part(part.as_deref().unwrap_or_default(), by_face) else {
             return;
@@ -394,6 +563,8 @@ impl Shell {
             banner: None,
             asked: None,
             region_note: None,
+            picking: Picking::of(&kind),
+            refused: None,
         });
         self.repaint = true;
     }
@@ -407,7 +578,10 @@ impl Shell {
         self.view.set_choosing(None);
         self.view.set_cut_region(None);
         self.repaint = true;
-        if !done || m.chosen == m.start || m.chosen.is_empty() {
+        // The same choice changes nothing, except that a pocket's or a profile's faces fill in
+        // the values they give (M2j.9, M2j.10), which the form may not have yet.
+        let fills = matches!(m.picking, Picking::Pocket | Picking::Profile) && m.faces.is_some();
+        if !done || (m.chosen == m.start && !fills) || m.chosen.is_empty() {
             return;
         }
         let Some(form) = self.ws.forms.get_mut(&m.form) else {
@@ -419,6 +593,15 @@ impl Shell {
             let Some(scene) = self.view.pick_scene() else {
                 return;
             };
+            // In the workpiece frame, as the job's heights are (the scene may be in the job's).
+            let floor = (m.picking == Picking::Pocket)
+                .then(|| m.floor_height(scene).ok().flatten())
+                .flatten()
+                .and_then(|h| self.view.workpiece_z(h));
+            let walls = (m.picking == Picking::Profile)
+                .then(|| m.profile_values(scene))
+                .flatten()
+                .and_then(|(side, low)| Some((side, self.view.workpiece_z(low)?)));
             let Some(mut entries) = m
                 .chosen
                 .iter()
@@ -438,6 +621,24 @@ impl Shell {
                 crate::labels::contour_list(&entries),
             );
             form.values.insert(FACES_FILE.to_owned(), sha.clone());
+            // The values the faces give, as changes not applied yet that stay editable: a
+            // pocket's depth from its floor (M2j.9), a profile's side and bottom from its walls
+            // (M2j.10). Filled where the faces changed or the form has none: a value the user
+            // gave for the same faces stays, so the engine can say it differs (`faces_differ`)
+            // or refuse it where it would cut the part (D132).
+            let changed = m.chosen != m.start;
+            let mut fill = |key: &str, value: String| {
+                if changed || form.values.get(key).is_none_or(|v| v.trim().is_empty()) {
+                    form.values.insert(key.to_owned(), value);
+                }
+            };
+            if let Some(h) = floor {
+                fill(BOTTOM, crate::form::number_text(&json!(h + 0.0)));
+            }
+            if let Some((side, low)) = walls {
+                fill(SIDE, side.to_owned());
+                fill(BOTTOM, crate::form::number_text(&json!(low + 0.0)));
+            }
         } else if m.from_all && m.chosen.len() == m.count {
             form.values
                 .insert(SELECT_CHOICE.to_owned(), "all".to_owned());
@@ -579,8 +780,8 @@ impl Shell {
         ) else {
             return;
         };
-        if scene.is_some_and(|s| m.choosing().pickable(s, p)) {
-            m.toggle(index);
+        if let Some(s) = scene.filter(|s| m.choosing().pickable(s, p)) {
+            m.choose(index, s);
             m.current = Some(index);
         }
     }
@@ -617,8 +818,11 @@ impl Shell {
             m.step(true, allowed);
         }
         // A current contour whose chip was switched off is greyed: Space leaves it alone.
-        if toggle && let Some(c) = m.current.filter(|&c| allowed(c)) {
-            m.toggle(c);
+        if toggle
+            && let Some(c) = m.current.filter(|&c| allowed(c))
+            && let Some(s) = scene
+        {
+            m.choose(c, s);
         }
         if up || down || toggle {
             self.repaint = true;
@@ -635,6 +839,11 @@ impl Shell {
         let (headline, status, empty) = (m.headline(), m.status(), m.chosen.is_empty());
         let (keys, (one, many)) = (m.keys(), m.nouns());
         let note = m.region_note.clone();
+        let refused = m.refused.clone();
+        let floors = self
+            .view
+            .pick_scene()
+            .and_then(|s| m.floors_note(s).or_else(|| m.walls_note(s)));
         let (chips, kinds, hint) = (m.chips(), m.kinds, m.click_hint());
         // Along the top, right of the view cube (it stays in view), centred in the room left
         // there, or under the cube where that room is narrow (M2g.11).
@@ -671,6 +880,12 @@ impl Shell {
                         theme::hint(ui, &status);
                         // Why no cut region is shaded, or what it leaves uncut (M2d.2).
                         if let Some(n) = &note {
+                            theme::status(ui, theme::Severity::Warning, n.as_str())
+                                .on_hover_text(n.as_str());
+                        }
+                        // Why the last click on a pocket's face added nothing, and floors at
+                        // two heights (M2j.9).
+                        for n in refused.iter().chain(&floors) {
                             theme::status(ui, theme::Severity::Warning, n.as_str())
                                 .on_hover_text(n.as_str());
                         }
@@ -758,12 +973,6 @@ fn region_warning(v: &Value) -> Option<String> {
         1 => (*first).to_owned(),
         n => format!("{first} (and {} more)", n - 1),
     })
-}
-
-/// Whether the operation `op` (an editor's source) chooses faces of a solid: its kind reads
-/// faces (`crate::view3d::filter::usable_by`).
-fn reads_faces(op: &Value) -> bool {
-    crate::view3d::filter::usable_by(&crate::editors::op_kind(op)).contains(PickKind::Face)
 }
 
 /// What the mode starts with for a form over a solid whose file is `sha256` and whose faces

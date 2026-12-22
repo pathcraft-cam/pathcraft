@@ -20,6 +20,7 @@ fn limits() -> Limits {
                 max_accel: 50.0,
             }),
         ],
+        rotary: [None; 3],
         rapid: 5000.0,
         corner_tolerance: DEFAULT_CORNER_TOLERANCE_MM,
     }
@@ -309,10 +310,9 @@ fn a_machine_without_a_limit_has_no_estimate() {
     );
 }
 
-#[test]
-fn rotary_motion_is_unsupported() {
-    // A machine with an A axis: the reader accepts the word, the estimate does not.
-    let machine = gcode::Machine {
+/// A machine with an A axis, starting at A = 0.
+fn four_axis() -> gcode::Machine {
+    gcode::Machine {
         start: Joints {
             xyz: Vec3::ZERO,
             a: Some(0.0),
@@ -320,12 +320,61 @@ fn rotary_motion_is_unsupported() {
             c: None,
         },
         wcs_origin: None,
-    };
-    let mut e = Estimator::new(&limits(), &[]).unwrap();
-    let err = e
-        .file(0, "r.nc", &events("G0 X1\nG0 A90", &machine))
-        .err()
-        .unwrap();
+    }
+}
+
+/// [`limits`] with A at 7200 deg/min (120 deg/s) and 1440 deg/s².
+fn limits_a() -> Limits {
+    let mut l = limits();
+    l.rotary[0] = Some(AxisRate {
+        max_feed: 7200.0,
+        max_accel: 1440.0,
+    });
+    l
+}
+
+fn run_a(text: &str) -> Result<Estimator, EstimateError> {
+    let mut e = Estimator::new(&limits_a(), &[])?;
+    e.file(0, "r.nc", &events(text, &four_axis()))?;
+    e.flush();
+    Ok(e)
+}
+
+#[test]
+fn an_index_rotation_is_a_trapezoid_in_degrees() {
+    // 90° at 120 deg/s and 1440 deg/s²: t = 90/120 + 120/1440, as a linear move of 90 mm.
+    let e = run_a("G0 A90").unwrap();
+    close(e.rapid, 90.0 / 120.0 + 120.0 / 1440.0);
+    assert_eq!(e.cutting, 0.0);
+    // Backwards takes as long.
+    let back = run_a("G0 A90\nG0 A0").unwrap();
+    close(back.rapid, 2.0 * (90.0 / 120.0 + 120.0 / 1440.0));
+}
+
+#[test]
+fn a_small_index_rotation_never_reaches_the_rate() {
+    // 1°: the peak sqrt(1440 · 1) ≈ 37.9 deg/s stays below 120 deg/s, t = 2·sqrt(1/1440).
+    let e = run_a("G0 A1").unwrap();
+    close(e.rapid, 2.0 * (1.0_f64 / 1440.0).sqrt());
+}
+
+#[test]
+fn a_rapid_that_moves_and_turns_takes_its_slowest_joints_time() {
+    // X 100 mm under the 5000 mm/min rapid cap (83.3 mm/s, 100 mm/s²) and A 10° (120 deg/s,
+    // 1440 deg/s²): X needs longer on both counts, so the move is X's trapezoid, at rest at
+    // both ends.
+    let e = run_a("G0 X100 A10").unwrap();
+    let v = 5000.0 / 60.0;
+    close(e.rapid, 100.0 / v + v / 100.0);
+    // A rapid of X alone around it does not blend with it: three moves from rest to rest.
+    let three = run_a("G0 X10\nG0 X110 A10\nG0 X120").unwrap().rapid;
+    let one = |l: f64| run(&format!("G0 X{l}")).rapid;
+    close(three, one(10.0) + e.rapid + one(10.0));
+}
+
+#[test]
+fn a_feed_move_that_turns_a_rotary_axis_is_unsupported() {
+    let err = run_a("G0 X1\nG1 X2 A90 F600").err().unwrap();
     assert_eq!(err.code, code::UNSUPPORTED_AXIS_MODE);
     assert_eq!((err.file.as_deref(), err.line), (Some("r.nc"), Some(2)));
     let d = err.diagnostic();
@@ -336,9 +385,27 @@ fn rotary_motion_is_unsupported() {
         Some(Location::File { line: Some(2), .. })
     ));
     // A held rotary axis is fine.
+    run_a("G1 X10 A0 F600").unwrap();
+}
+
+#[test]
+fn a_rotary_rapid_without_the_axis_limits_is_an_error() {
     let mut e = Estimator::new(&limits(), &[]).unwrap();
-    e.file(0, "r.nc", &events("G1 X10 A0 F600", &machine))
+    let err = e
+        .file(0, "r.nc", &events("G0 A90", &four_axis()))
+        .err()
         .unwrap();
+    assert_eq!(err.code, code::INVALID_JOB);
+    assert!(err.message.contains("axis A"), "{}", err.message);
+    let mut bad = limits_a();
+    bad.rotary[0] = Some(AxisRate {
+        max_feed: 0.0,
+        max_accel: 1440.0,
+    });
+    assert_eq!(
+        Estimator::new(&bad, &[]).err().unwrap().code,
+        code::INVALID_JOB
+    );
 }
 
 #[test]

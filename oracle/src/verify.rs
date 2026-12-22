@@ -373,6 +373,35 @@ pub struct StockAgreement {
 pub(crate) struct TriRun {
     model: TriDexel,
     agree: StockAgreement,
+    /// The stock-model calls in run order, when [`sweep_log`] asks for them.
+    log: Option<Vec<SweepMove>>,
+}
+
+/// One call of a run on its stock model, as [`sweep_log`] records it: a feed move's sweep
+/// ([`Heightmap::cut`], [`TriDexel::cut`]) or a rapid's contact test (`rapid_contact`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SweepMove {
+    Feed {
+        cutter: CutterShape,
+        seg: PoseSegment,
+        grow: f64,
+    },
+    Rapid {
+        cutter: CutterShape,
+        seg: PoseSegment,
+        sweep: RapidSweep,
+        noise: f64,
+    },
+}
+
+/// The stock models of a table setup before its run and every call the run made on them, in
+/// order (M6.20, D93): replaying the calls on each model measures its sweep's run time alone,
+/// without the checks around it. `oracle/examples/tridexel_speed.rs` does that.
+#[derive(Debug, Clone)]
+pub struct SweepLog {
+    pub heightmap: Heightmap,
+    pub tri_dexel: TriDexel,
+    pub moves: Vec<SweepMove>,
 }
 
 impl TriRun {
@@ -383,6 +412,13 @@ impl TriRun {
     }
 
     fn feed(&mut self, cutter: &CutterShape, s: &PoseSegment, grow: f64, c: &FeedContact) {
+        if let Some(log) = &mut self.log {
+            log.push(SweepMove::Feed {
+                cutter: *cutter,
+                seg: *s,
+                grow,
+            });
+        }
         if self.agree.error.is_some() {
             return;
         }
@@ -410,6 +446,14 @@ impl TriRun {
         noise: f64,
         r: &RapidContact,
     ) {
+        if let Some(log) = &mut self.log {
+            log.push(SweepMove::Rapid {
+                cutter: *cutter,
+                seg: *s,
+                sweep,
+                noise,
+            });
+        }
         if self.agree.error.is_some() {
             return;
         }
@@ -519,16 +563,39 @@ pub fn stock_agreement(
     input: &VerifyInput,
     cancel: &Cancel,
 ) -> Result<(Report, Option<StockAgreement>), Cancelled> {
+    agreement_run(files, input, cancel, false).map(|(r, a, _)| (r, a))
+}
+
+/// [`stock_agreement`]'s run, recording every stock-model call (M6.20): the models before the
+/// run and the calls, `None` when the run has no heightmap or the tri-dexel stock could not be
+/// built for it.
+pub fn sweep_log(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    cancel: &Cancel,
+) -> Result<Option<SweepLog>, Cancelled> {
+    agreement_run(files, input, cancel, true).map(|(_, _, l)| l)
+}
+
+type AgreementRun = (Report, Option<StockAgreement>, Option<SweepLog>);
+
+fn agreement_run(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    cancel: &Cancel,
+    log: bool,
+) -> Result<AgreementRun, Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
     let tol = match Tolerances::owner() {
         Ok(t) => t,
         Err(e) => {
             col.push(Finding::new(code::INVALID_INPUT, Severity::Block, e));
-            return Ok((finish(col, Vec::new(), empty_metrics(0.0)), None));
+            return Ok((finish(col, Vec::new(), empty_metrics(0.0)), None, None));
         }
     };
     let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, true, cancel);
+    let mut start = None;
     if let Some(hm) = &run.hm {
         let margin = run
             .tools
@@ -549,11 +616,19 @@ pub fn stock_agreement(
                 if model.grid != hm.grid {
                     agree.error = Some("the tri-dexel grid differs from the heightmap's".into());
                 }
-                run.tri = Some(TriRun { model, agree });
+                if log {
+                    start = Some((hm.clone(), model.clone()));
+                }
+                run.tri = Some(TriRun {
+                    model,
+                    agree,
+                    log: log.then(Vec::new),
+                });
             }
             Err(u) => {
                 agree.error = Some(u.message);
-                return Ok((finish(col, Vec::new(), empty_metrics(0.0)), Some(agree)));
+                let report = finish(col, Vec::new(), empty_metrics(0.0));
+                return Ok((report, Some(agree), None));
             }
         }
     }
@@ -564,12 +639,22 @@ pub fn stock_agreement(
         run.go()?;
         file_reports.push((file.name.clone(), removed, moves));
     }
+    let mut sweeps = None;
     let agree = match (run.tri.take(), &run.hm) {
-        (Some(t), Some(hm)) => Some(t.finish(hm, &input.stock)),
+        (Some(mut t), Some(hm)) => {
+            if let (Some(moves), Some((heightmap, tri_dexel))) = (t.log.take(), start) {
+                sweeps = Some(SweepLog {
+                    heightmap,
+                    tri_dexel,
+                    moves,
+                });
+            }
+            Some(t.finish(hm, &input.stock))
+        }
         _ => None,
     };
     let metrics = run.compare(&mut col, achievable::PROFILE_WORK_CAP)?;
-    Ok((finish(col, file_reports, metrics), agree))
+    Ok((finish(col, file_reports, metrics), agree, sweeps))
 }
 
 /// Verifies a laser program (oracle.md §2b): the files in order, read in laser mode, with the
@@ -1500,33 +1585,6 @@ impl<'a> Run<'a> {
         for (&n, t) in &input.tools {
             if t.number != n {
                 bad(col, format!("tool listed as T{n} has number {}", t.number));
-                ok = false;
-                continue;
-            }
-            // A necked end mill (flat, ball or bull-nose, its shank narrower than its cutter) is
-            // not modelled yet: the stock models take the cutter as reaching up without end, so
-            // they would remove the ring above its flutes that nothing cuts, and a later rapid
-            // into that stock would pass (#41). Refused, never judged wrongly. A thread mill's
-            // neck is its own (`neck_d`, oracle.md §2c) and is modelled; cone cutters, whose body
-            // is commonly wider than their shank, wait for the full model (#41).
-            let cutting = t.measured_d.unwrap_or_else(|| t.cutter.diameter());
-            let end_mill = matches!(
-                t.cutter,
-                pathcraft_tool::Cutter::Flat { .. }
-                    | pathcraft_tool::Cutter::Ball { .. }
-                    | pathcraft_tool::Cutter::Bull { .. }
-            );
-            if end_mill && t.shank_d.is_finite() && cutting.is_finite() && t.shank_d < cutting {
-                col.push(Finding::new(
-                    code::UNSUPPORTED,
-                    Severity::Block,
-                    format!(
-                        "tool T{n} ({}): its shank (Ø {} mm) is narrower than its cutter (Ø {} \
-                         mm); a necked end mill is not modelled yet, since the stock models \
-                         would remove the stock above its flutes (#41)",
-                        t.name, t.shank_d, cutting
-                    ),
-                ));
                 ok = false;
                 continue;
             }
@@ -4709,16 +4767,29 @@ impl<'a> Run<'a> {
             // definition in §2 step 3b): sub-micron overcuts at walls that do not run along
             // the grid would otherwise read as full-depth gouges (issue #13). The exact part
             // check judges walls.
-            let near_surface = |ex: &ExactPart| {
+            let near_surface = |ex: &ExactPart, h: f64| {
                 let d = |z: f64| ex.bvh().distance(Vec3::new(g.cx(i), g.cy(j), z));
                 d(h).max(d((h + ph) / 2.0)) <= self.tol.gouge_mm
             };
             if tag != 0
                 && ph.is_finite()
                 && h < ph - self.tol.gouge_mm
-                && !self.exact.as_ref().is_some_and(near_surface)
+                && !self.exact.as_ref().is_some_and(|ex| near_surface(ex, h))
             {
                 rec.gouge = Some((tag, ph - h, h));
+            }
+            // The floor of a hollow a necked cutter's flutes cut under the column's top (#41):
+            // the column keeps its height, so the hollow is judged on its own, by the same rule.
+            if let Some((f32_, ftag)) = hm.hollow(i, j) {
+                let f = f64::from(f32_);
+                if ftag != 0
+                    && ph.is_finite()
+                    && f < ph - self.tol.gouge_mm
+                    && !self.exact.as_ref().is_some_and(|ex| near_surface(ex, f))
+                    && rec.gouge.is_none_or(|(_, d, _)| ph - f > d)
+                {
+                    rec.gouge = Some((ftag, ph - f, f));
+                }
             }
             rec.above_bottom = h > bottom;
             rec.above_target = normal(k, h - target(i, j));

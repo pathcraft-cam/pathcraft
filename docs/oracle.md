@@ -153,11 +153,8 @@ included angle and its body diameter, checked by the oracle itself (angle above 
 measured diameter on a cone kind is `invalid_input` too: its cut width comes from its angle and
 tip, and the oracle cannot know which of them the measurement changed. A thread mill is read as
 §2c item 1 says. A cutter kind the tool crate gains later (a drill) is `invalid_input` until the
-oracle simulates it. A flat, ball or bull-nose end mill whose shank is narrower than its cutter
-(a necked end mill) is `unsupported`, naming the tool (#41): the stock models take a cutter as
-reaching up without end, so they would remove the stock above its flutes that nothing cuts. A
-cone cutter wider than its shank is judged as before, and its neck is left for the model that
-gives a neck its own radius (#41).
+oracle simulates it. A cutter whose shank is narrower than itself (a necked tool, a cone wider
+than its shank among them) is simulated with its neck (§2 step 3, "A necked cutter", #41).
 
 **The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
 `pathcraft-reference` derives, above), so strategies and oracle never judge different
@@ -335,8 +332,8 @@ pub trait HeightField: StockModel {
    interval ends. It holds box and cylinder stock (M6.7: each ray starts with its chord through
    the cylinder) and sweeps any fixed tool axis; tool axes that turn are M7.6
    (`unsupported_axis_mode`).
-   * Every cutter the heightmap sweeps is convex, and reaches upward without end as the
-     heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
+   * Every cutter the heightmap sweeps, but a necked one (below), is convex, and reaches
+     upward without end as the heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
      interval. A Z ray loses `[h, ∞)` with the heightmap's own `h`, so the Z rays hold the
      heightmap's heights exactly. An X or Y ray meets the cutter's section at its height, a
      disc whose radius is concave in the height above the tip, so the chord's ends are concave
@@ -344,6 +341,29 @@ pub trait HeightField: StockModel {
      plunges, golden section and bisection to 1e-7 mm of tip travel otherwise).
    * The order-dependent observations of a move (shank, start height, deepest, changed cells,
      contact) and the rapid contact are the heightmap's, taken on the Z rays.
+   * **A necked cutter** (#41; tests `oracle/tests/necked_tool.rs`, the necked cases of
+     `oracle/tests/tridexel.rs` and `oracle/tests/tridexel_tilted.rs`): a tool whose shank is
+     narrower than its cutter is two convex pieces, its flutes (the profile up to the flute
+     length, within the section there) and the shank's column from their top up, and removes
+     what the two sweep. The other cutters reach upward without end as above. On the heightmap
+     a column the flutes pass under is lowered as for any cutter when the shank passes over it
+     too or the flutes' highest top over the move reaches its top; else the flutes cut under
+     stock they do not reach the top of, and the column keeps its height, the true top, over
+     the hollow (a height per cell cannot hold it). The heightmap keeps the hollow's lowest floor
+     and its move per cell, and the cell gouge checks (§2 step 4, the main grid and the fine
+     engraving cells) judge that floor by the same rule as a column's height, so a cut into the
+     part under the kept top is a gouge whatever the flute length (the exact check's depth
+     search reaches only half of it). A thread's region, whose columns take the heightmap's
+     tops, refuses such a hollow (`unsupported`). That move's contact counts the hollow as cut
+     stock, and later moves see stock in it: the stock-presence checks (rapid, holder, shank,
+     engagement, spindle and ramp) read high there, on the safe side. On a part with an
+     overhang of its own the floor below the part's upper envelope can read as a gouge it is
+     not (§2 step 4 takes the part as its upper envelope). The tri-dexel's rays hold the hollow: a Z ray loses the
+     flutes' interval, X and Y rays the chords of both pieces (the cutter cut off at the flute
+     length keeps the convexity the searches need, at any fixed axis), so its tops lie at or
+     below the heightmap's and its contact at or below the heightmap's. The exact gouge check
+     (§2 step 3b) already takes the cutter up to its flute length. The rapid, fixture and
+     engagement checks take the cutter's radius above the flutes, on the safe side.
    * **Any fixed tool axis** `u` (M6.7, `oracle/src/tilted.rs`; tests
      `oracle/tests/tridexel_tilted.rs`). The cutter is convex and reaches without end along
      `u`, so for a ray `o + s·d` and a move `p(t)` the set `{(t, s) : o + s·d ∈ C + p(t)}` is an
@@ -860,11 +880,13 @@ pub trait HeightField: StockModel {
      exact part check and every safety check judge the whole part. The mask comes from the
      verification reference (`reference::faces::target_triangles`, D36), which reads the
      selected faces from the job alone: the union over the setup's enabled operations on the
-     part (its 3D operations, and the profiles, pockets and chamfers that pick its faces), the
-     whole part as soon as one selects `all`. A STEP part's entries are face
+     part (its 3D operations, and the profiles, pockets, chamfers and threads that pick its
+     faces), the whole part as soon as one selects `all`. A STEP part's entries are face
      indices; an STL or 3MF part's are triangle indices, each naming the planar face holding it
      (`pathcraft_mesh::planar`, grouped from the mesh in the reference), where a triangle of no
-     area or on a curved surface's facet, or two entries on one face, are errors at the entry. A mask that does not fit the part,
+     area or on a curved surface's facet, or two entries on one face, are errors at the entry.
+     A thread's entry on a curved surface's facet instead names the whole smooth surface the
+     facet lies on (`PlanarFaces::surfaces`, D139), as `reference::thread` reads it (issue #120). A mask that does not fit the part,
      or names no triangle, is `invalid_input` (`oracle/tests/target_faces.rs`).
 4a. **On the tri-dexel rays** (a rotary setup, M6.8, D68; `oracle/src/ray_judge.rs`, tests
    `oracle/tests/rotary_judging.rs`). Every ray of the three directions knows the material it
@@ -1207,6 +1229,30 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
      0.003 mm at 3 decimals): such a helix is fitted to the screw, the coaxial helix through
      its tool positions by polar angle and height, and the depth grown by how far the tool
      strays from the fit, when that is at most `tol.gouge/4`.
+     - **Centred bounds** (#31). Near contact the tool's flank lies almost parallel to the
+       thread's flank, so a point's depth there barely changes along the wall, and a Lipschitz
+       bound needs cells too small for the budget when a move's deepest point lies just under
+       `tol.gouge + DIST_EPS`. The plain wall search (a move off the thread's screw, on the
+       wall itself) also bounds a cell and an interval of the move by a centred (mean value)
+       form, and keeps the smaller bound. The depth is at most `max(0, d)`, `d` the distance
+       to any one element of the tool's section, and for a segment `d ≤ |ℓ| + x`: `ℓ` the
+       signed distance to its line, `x` how far the foot lies past its ends. Both are linear in
+       the meridian point `(ρ, h)`, so each is bounded by its value at the box's centre plus
+       enclosures of its derivatives in `θ`, `z` and the move's `u`, times the half-widths. The
+       derivatives of `ρ` and `h` are enclosed over the whole box (the profile is linear
+       between its breaks; the direction from the tool's axis turns by at most `2δ/ρ`). The
+       bound is used where the centre lies in the tool, and where it is not lower the
+       Lipschitz one decides. A cell too small to split is searched over the move by the
+       Lipschitz inner search alone, to its full precision
+       (`a_cell_too_small_to_split_is_searched_over_the_whole_move`). A round crest's arc has
+       no centred bound, and its cells are bounded by Lipschitz alone. It changes no tolerance or budget, and nothing is decided on a
+       weaker guarantee: a gouge past `tol.gouge + DIST_EPS` is still never missed
+       (`the_centred_bound_holds_over_its_box`,
+       `the_centred_enclosures_hold_the_difference_quotients`,
+       `a_lead_in_just_under_the_limit_is_decided_within_the_budget`,
+       `a_lead_in_just_past_the_limit_is_a_gouge`). The witness's certificate searches the
+       offset wall, which the tool must not reach, so its points lie outside the tool and
+       are bounded by Lipschitz alone.
      - **The witness** (issues #494, #512). A drilled bore a little inside an internal
        thread's minor diameter (outside an external one's major) leaves a skin the groove cuts
        through, and a bore point's depth in the tool overstates the gouge there. So a point of
@@ -1396,7 +1442,8 @@ Decided by the owner (D6). `oracle/tolerances.json` holds these values; only the
 | Analytic: volume | `|V_sim − V_true| ≤ √2·P·cell·d` (P = boundary length, d = depth) and ≤ 1 % | Derived from boundary-cell count. Typical observed error is far smaller. |
 | Analytic: scallop | `h_true − m·cell/2 − e − 1e-4 ≤ h_meas ≤ h_true + 1e-4` (`m` = slope of the stock above the surface at the cusp; `e` = how far the program's chords sag below its curved passes, 0 for straight passes) | A cusp between samples is under-measured by at most slope × half cell. Chords lie inside a convex pass, so they cut lower and under-measure the cusp by at most their sag. Hemisphere R25, ball R3, stepover 1.0: `h_true` = 0.0376 mm at the top (test `ball_raster_on_the_hemisphere_matches_the_closed_form_cell_by_cell`). Measured normal to the surface (D54) the band is the same, scaled by `cos θ`; a raster at 0°, 30°, 60° and 75° with the passes 1.0 mm apart along the surface measures the same normal cusp, 0.0420 mm, within it (test `a_ball_raster_leaves_the_same_normal_cusp_on_every_slope_and_covers_it`). |
 | Laser track (`laser_track_mm`) | **0.05 mm** (M5.11): how far the centre of a burning move may stray from the drawing (§2b) | About a quarter of a diode laser's spot (0.1–0.3 mm) and within desktop-machine repeatability; the sampling adds at most 0.0025 mm. |
-| Tri-dexel cell and ray cap (`tridexel_rays_max`) | the heightmap's cell (**0.05 mm**), at most **16 M rays** in all three directions; above it the cell becomes 0.1 then 0.2 mm (D91) | The Z rays then sit on the heightmap's cell centres, so the two models can agree exactly. 12 B a ray plus the pool of further intervals: a 100 × 100 × 50 mm stock is 8.7 M rays (≈ 104 MB) at 0.05 mm; 300 × 300 × 50 mm needs 0.1 mm (12.4 M rays, ≈ 149 MB). |
+| Tri-dexel cell and ray cap (`tridexel_rays_max`) | the heightmap's cell (**0.05 mm**), at most **16 M rays** in all three directions; above it the cell becomes 0.1 then 0.2 mm (D91) | The Z rays then sit on the heightmap's cell centres, so the two models can agree exactly. 16 B a ray plus its further intervals, which each ray owns so that the rays of a layer are cut on several cores (M6.20): a 100 × 100 × 50 mm stock is 8.7 M rays (≈ 139 MB) at 0.05 mm; 300 × 300 × 50 mm needs 0.1 mm (12.4 M rays, ≈ 198 MB). |
+| Tri-dexel run time (D93, D130; not in `tolerances.json`) | at most **6×** the heightmap's, on the total of the sweeps over the M0–M3 corpus (jobs 01–20) with 4 threads | Measured by `oracle/examples/tridexel_speed.rs`: release build, the 0.05 mm cell, the sweeps alone (each run's feed moves and rapids replayed on each model), the best of 2 replays; 5.7× when the owner set it (M6.20). Printed and tracked, not asserted: the run time of a shared machine varies by up to 50 % between runs. Table setups may move to the tri-dexel stock (D68) at that cost. |
 | Intervals per dexel (`dexel_intervals_max`) | **256** (D91) | Far above what a 3-axis program leaves on one ray; past it the run is `unsupported`, never truncated. |
 | Tri-dexel against the heightmap | on every M0–M3 corpus program: the same observations on every feed move and rapid, the same final heights (bit for bit), the three directions agreeing at every lattice point except within **1e-4 mm** of a ray's end, and each direction's removed volume within **2 %** of the heightmap's (D91) | Both models are exact at their sample points, so any difference beyond f32 ends and the 1e-7 mm searches is a defect. The X and Y volumes sample the same solid on other rays, so they differ from the Z volume by their own boundary cells. |
 | Cell size in the thread region (`cell_thread_mm`) | **0.02 mm** (D89, D91): the tri-dexel tiles where a thread mill's tooth reaches (§2c) | A defect between column centres on a flank 30° from the horizontal stands at most `c/√2 · tan 30° · cos 30° ≈ 0.35 c` proud: 0.007 mm at 0.02, below `tol.leftover`, against 0.018 mm at 0.05. Memory for an M10×1.5 thread 20 mm deep: about 64 k columns of about 15 intervals (16 B each), 15 MB; at 0.01 mm it would be 4 × that. Gouges do not depend on it (§2c item 4). |
@@ -1434,7 +1481,7 @@ stays bit-identical:
 * Different checks and different corpus cases are independent anyway.
 
 A faster path must agree with the simple one, which stays as the reference its tests compare
-it with (`oracle/tests/reference_equal.rs`). Two are in use, and both skip only work whose
+it with (`oracle/tests/reference_equal.rs`). Three are in use, and each skips only work whose
 result is known beforehand:
 * The sweep (`Heightmap::cut`, reference `cut_reference`: every cell of the move's box) leaves
   out cells farther from the move's line than the tool reaches, the shank test where the stock
@@ -1442,6 +1489,16 @@ result is known beforehand:
   no higher than the tip's lowest point (for a ball or bull-nose cutter: plus its profile at
   the cell's distance from the move). Stock heights, blame and every observation of the move
   are bit for bit the reference's.
+* The tri-dexel sweep (`TriDexel::cut`, reference `cut_reference`: every Z ray of the move's
+  box, every X and Y ray of its rows, columns and layers whose material spans the reach, on one
+  thread; M6.20, D93) takes the heightmap's skips on its Z rays, which carry the same heights,
+  and leaves out an X or Y ray none of whose intervals meets the cutter's reach along it
+  (widened by twice the f32 spacing and ten times the chord search's accuracy), testing first a
+  span that holds the material of 16 neighbouring rays of a layer: a gap already cut costs no
+  chord. A necked cutter's two pieces (§2 step 3) cut each X and Y ray in the reference's
+  order, the flutes' chord before the shank's, and a ray its Z hollow cuts is cut on the
+  calling thread like any Z ray. Its observations and its rays are bit for bit the reference's,
+  on one thread and on four (the necked cutters among them).
 * The exact part check (`ExactPart::gouge`, reference `gouge_reference`: the depth of every
   triangle in the swept cutter's box) leaves out a triangle the cutter cannot enter by more
   than `tol.gouge` anywhere along the move: one whose distance in XY from the move is at least
@@ -1488,14 +1545,19 @@ across items (a maximum with its tie-break, a float sum, a count, the order of f
 budget) is evaluated afterwards on the calling thread, in the order a single loop has. No item
 passes a checkpoint: the calling thread passes them between the maps, a few rows or a few hundred
 cells apart. The parallel parts are the positions of an engagement measurement (step 3c), the
+tests of a tri-dexel feed move's rays (each Z ray's new height and shank excess, each X and Y
+ray's chord, all read from the stock before the move) and the cuts of its X and Y rays, one
+layer an item (a layer's rays are its own; the removed lengths are summed afterwards in the
+reference's order, and a move one of whose rays could pass `dexel_intervals_max` is cut on the
+calling thread in that order, where the reference stops), the
 per-cell values of the comparison with the part (step 4), the dilation of the part's envelope by
 `allowance_xy` (the same disc filter; a part with a height of −0.0 keeps the per-cell loop, where
 the order of the operands decides the sign of a zero), the disc filter of the flat closing
 (one column band per thread, each cell with the same operands in the same order) and the cells of
 the profile closing (walked together on a shared table of `drop` values; the work is counted in
 cell order as one thread counts it, so the same cells go without a height past the cap). The
-sweep and the exact part check run on one core: a move's cut depends on the stock the moves
-before it left.
+heightmap's sweep and the exact part check run on one core, and so do the moves of a sweep: a
+move's cut depends on the stock the moves before it left.
 
 ## 4. Analytic tests (known answers)
 

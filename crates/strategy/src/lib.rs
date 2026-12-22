@@ -138,6 +138,9 @@ pub mod code {
     /// cut: their tabs are narrower than the tool, face one another, or have their stock cut
     /// away by another path (a warning that names them).
     pub const TAB_NOT_BRIDGED: &str = "tab_not_bridged";
+    /// An operation's own value (a side, a width, a bottom) differs from the one its picked
+    /// faces give (D132): a warning naming the faces' value; the operation runs with its own.
+    pub const FACES_DIFFER: &str = "faces_differ";
     /// V-carving follows a centre line at its depth limit (the bit's cutting depth or the
     /// operation's maximum depth) where the walls would ask for more (an info, with the
     /// deepest place; the walls it leaves uncut there are an `unreachable` warning).
@@ -152,10 +155,6 @@ pub mod code {
     /// width meet, so the wall's top is cut away (a warning, with the location, the wall's
     /// width and how far the edge drops).
     pub const BEVELS_MEET: &str = "bevels_meet";
-    /// A value of an operation on picked faces that the faces contradict (D132): a side, a
-    /// width or a tool's angle; the operation runs with its own value (a warning naming the
-    /// value the faces give).
-    pub const FACES_DIFFER: &str = "faces_differ";
     /// A laser fill's raster lines lie further apart than the spot, so strips between them stay
     /// unburnt (a warning, with their width).
     pub const FILL_GAPS: &str = "fill_gaps";
@@ -444,12 +443,14 @@ pub trait Strategy {
 }
 
 /// Whether the strategy of `kind` cuts by a `faces` selection (architecture §3 "Face
-/// selections"): the waterline and the chamfer (on picked slopes, M2j.6). The job takes faces
-/// for more kinds (`pathcraft_job::OpKind::reads_faces`: profile and pocket, M2j); their
-/// strategies refuse a face selection with `unsupported` at `geometry/select`, naming the kind,
-/// until they read it.
+/// selections"): the waterline, the pocket (M2j.4, `pocket::faces`), the profile (its picked
+/// walls, M2j.5, `profile::walls`) and the chamfer (its picked slopes, M2j.6, `chamfer::faces`),
+/// every kind that takes faces (`pathcraft_job::OpKind::reads_faces`).
 pub fn cuts_faces(kind: &OpKind) -> bool {
-    matches!(kind, OpKind::Waterline(_) | OpKind::Chamfer(_))
+    matches!(
+        kind,
+        OpKind::Waterline(_) | OpKind::Pocket(_) | OpKind::Profile(_) | OpKind::Chamfer(_)
+    )
 }
 
 /// Whether the strategy of `kind` cuts by an `edges` selection (D137): the chamfer, which

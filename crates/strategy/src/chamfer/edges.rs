@@ -36,7 +36,6 @@
 //! past them is an error, never skipped.
 
 use super::Cone;
-use super::faces::Edges;
 use super::faces::TOP_TOL;
 use crate::Context;
 use crate::PartEdge;
@@ -85,6 +84,14 @@ struct Loop {
     walls: BTreeSet<usize>,
     /// Whether the material lies inside the loop (an `outside` chamfer).
     material_inside: bool,
+}
+
+/// Picked edges at one height: the regions their loops bound and the height of the bevel's
+/// lower end.
+#[derive(Debug, Clone)]
+pub(super) struct Edges {
+    pub regions: Vec<Region>,
+    pub low: f64,
 }
 
 /// The edges of the picked loops, grouped by height (lowest first), or the error for loops the

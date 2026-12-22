@@ -410,9 +410,7 @@ fn the_changed_box_holds_a_cut_deeper_than_the_flutes() {
             "{what}: it cuts"
         );
     }
-    // A necked tool after a narrow one (the reviewer's first case). The oracle refuses a necked
-    // end mill until it is modelled (#41), so the playback changes nothing; its box returns as
-    // a check with that model.
+    // A necked tool after a narrow one: the program passes (the reviewer's first case).
     let mut necked = bar();
     necked.tools.insert(2, flat_tool(2, 2.0));
     if let Some(t) = necked.tools.get_mut(&1) {
@@ -426,10 +424,9 @@ fn the_changed_box_holds_a_cut_deeper_than_the_flutes() {
         },
         file("necked slot", &slot(0.0)),
     ];
-    assert_eq!(
-        box_holds_changes("necked", &files, &necked),
-        0,
-        "necked: refused (#41)"
+    assert!(
+        box_holds_changes("necked", &files, &necked) > 0,
+        "necked: it cuts"
     );
 }
 

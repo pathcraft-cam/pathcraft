@@ -609,57 +609,38 @@ fn view_scene_gives_each_face_its_kind_and_neighbours() {
     }
 }
 
-/// Profile and pocket take picked faces of a 3D part in the job (M2j.1): the job is valid
-/// without a drawing or a bottom, the faces are checked against the part and reach the strategy
-/// with the solid, which refuses them, naming the operation, until it reads them
-/// (`pathcraft_strategy::cuts_faces`; the chamfer reads them, M2j.6). Nothing is planned from
-/// the whole part instead.
-#[cfg(feature = "step")]
+/// A pocket on the picked floor of a mesh part (M2j.4): a 60 x 40 x 12 plate with a 30 x 20
+/// pocket down to 6, its floor named by one of its triangles. The pocket plans to the floor's
+/// height with no bottom given, and `job.run`'s oracle judges the program against the part with
+/// no gouge.
 #[test]
-fn profile_pocket_and_chamfer_take_faces_and_refuse_them_when_planning() {
-    let step = step_box();
-    let hash = sha256::hex(&step);
-    let r = Registry::new();
-    for (kind, name, cutter) in [
-        (
-            json!({ "profile": { "side": "outside" } }),
-            "profile",
-            json!({ "kind": "flat", "d": 6 }),
-        ),
-        (
-            json!({ "pocket": {} }),
-            "pocket",
-            json!({ "kind": "flat", "d": 6 }),
-        ),
-    ] {
-        let mut job = waterline_job(
-            "box.step",
-            "step",
-            &step,
-            json!({ "select": { "faces": [1, 5] }, "faces_sha256": hash }),
-        );
-        job["setups"][0]["operations"][0]["kind"] = kind;
-        job["setups"][0]["operations"][0]["heights"] = json!({});
-        job["tools"][1]["tool"]["cutter"] = cutter;
-        let mut ctx = ctx_with(&[("box.step", step.clone())]);
-        let v = r
-            .invoke(&mut ctx, "job.validate", json!({ "job": job }))
-            .unwrap();
-        assert_eq!(v["diagnostics"], json!([]), "{name}: {v}");
-        let e = r
-            .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
-            .unwrap_err();
-        assert_eq!(e.code, code::UNSUPPORTED, "{name}: {e}");
-        assert_eq!(e.location, at("/select"), "{name}: {e}");
-        assert!(e.message.contains(name), "{name}: {e}");
-        // A face the part does not have is the face check's error, before the strategy.
-        job["setups"][0]["operations"][0]["geometry"]["select"] = json!({ "faces": [9] });
-        let e = r
-            .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
-            .unwrap_err();
-        assert_eq!(e.code, code::INVALID_JOB, "{name}: {e}");
-        assert_eq!(e.location, at("/select/faces/0"), "{name}: {e}");
-    }
+fn a_pocket_on_a_picked_floor_passes_the_oracle() {
+    let xs = [0.0, 15.0, 45.0, 60.0];
+    let ys = [0.0, 10.0, 30.0, 40.0];
+    let mesh =
+        crate::corpus_tests::columns(&xs, &ys, |i, j| if i == 1 && j == 1 { 6.0 } else { 12.0 });
+    // A triangle of the floor: all its corners at 6 inside the pocket.
+    let floor = (0..mesh.triangle_count())
+        .find(|&t| {
+            let [a, b, c] = mesh.triangle(t).unwrap();
+            [a, b, c].iter().all(|p| p.z == 6.0) && (a.x + b.x + c.x) / 3.0 > 15.0
+        })
+        .unwrap();
+    let stl = pathcraft_mesh::stl::write_binary(&mesh);
+    let job = mesh_job(
+        &stl,
+        [0.0, 0.0, 0.0],
+        [60.0, 40.0, 12.0],
+        json!({ "kind": "flat", "d": 6 }),
+        json!([{
+            "id": "pocket", "tool": "finisher", "kind": { "pocket": {} },
+            "geometry": { "select": { "faces": [floor] }, "faces_sha256": sha256::hex(&stl) },
+            "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+            "heights": { "step_down": 2 }
+        }]),
+    );
+    let checked = crate::zlevel_tests::check(stl, job);
+    crate::zlevel_tests::assert_passes(checked.judged.report());
 }
 
 /// M2j.14 (D137): a chamfer takes edges of a STEP part in the job. The engine checks every index
@@ -1038,4 +1019,246 @@ fn a_bevelled_part_takes_its_target_faces_over_its_own_triangles() {
     let bevels = input.part.iter_triangles().filter(|&t| bevel(t)).count();
     assert!(facing_x >= 2 && bevels >= 4, "{facing_x} {bevels}");
     assert_eq!(marked.len(), facing_x + bevels);
+}
+
+/// A profile on a 3D part (M2j.5): its picked walls, checked against the part, give the loop,
+/// the side and the bottom (the job needs none); `select: all` is the part's silhouette; a
+/// face that is no wall is refused, naming it; a bottom above the walls' foot is a
+/// `faces_differ` warning and runs.
+#[cfg(feature = "step")]
+#[test]
+fn a_profile_runs_round_the_picked_walls_or_the_silhouette() {
+    let step = step_box();
+    let hash = sha256::hex(&step);
+    let r = Registry::new();
+    let mut job = waterline_job(
+        "box.step",
+        "step",
+        &step,
+        json!({ "select": { "faces": [2, 3, 4, 5] }, "faces_sha256": hash }),
+    );
+    let op = &mut job["setups"][0]["operations"][0];
+    op["kind"] = json!({ "profile": { "side": "outside" } });
+    op["heights"] = json!({ "step_down": 5 });
+    job["tools"][1]["tool"]["cutter"] = json!({ "kind": "flat", "d": 6 });
+    let mut ctx = ctx_with(&[("box.step", step.clone())]);
+    // The strategies' diagnostics, without the import's.
+    let planned = |v: &Value| -> Vec<Value> {
+        v["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|d| d["code"] != json!("bounding_box"))
+            .cloned()
+            .collect()
+    };
+    let feed = |v: &Value| v["value"]["operations"][0]["feed_length"].as_f64();
+    let v = r
+        .invoke(&mut ctx, "job.validate", json!({ "job": job }))
+        .unwrap();
+    assert_eq!(v["diagnostics"], json!([]), "{v}");
+    let walls = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+        .unwrap();
+    assert_eq!(planned(&walls), Vec::<Value>::new(), "{walls}");
+    // The silhouette of the box is its outline: the same loop.
+    let mut all = job.clone();
+    all["setups"][0]["operations"][0]["geometry"] = json!({});
+    let v = r
+        .invoke(&mut ctx, "job.validate", json!({ "job": all }))
+        .unwrap();
+    assert_eq!(v["diagnostics"], json!([]), "{v}");
+    let silhouette = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": all }))
+        .unwrap();
+    assert_eq!(silhouette["value"], walls["value"]);
+    // A bottom above the walls' foot: a warning, and the profile stops there.
+    job["setups"][0]["operations"][0]["heights"]["bottom"] = json!(-10);
+    let high = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+        .unwrap();
+    let d = planned(&high);
+    assert_eq!(d.len(), 1, "{high}");
+    assert_eq!(d[0]["code"], json!("faces_differ"), "{high}");
+    assert!(explain("faces_differ").is_some());
+    assert!(feed(&high) < feed(&walls), "{high}");
+    // The top is no wall.
+    job["setups"][0]["operations"][0]["geometry"]["select"] = json!({ "faces": [1, 2, 3, 4, 5] });
+    let e = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert_eq!(e.location, at("/select/faces/0"), "{e}");
+    assert!(e.message.contains("face 1"), "{e}");
+}
+
+/// A chamfer on picked faces of a mesh part plans, posts and passes the oracle (M2j.6): the
+/// chamfered block's four bevel faces, each named by its first triangle; a `side` the faces
+/// contradict is an error at the side.
+#[test]
+fn a_chamfer_on_picked_slopes_passes_the_oracle() {
+    let stl = pathcraft_mesh::stl::write_binary(&crate::corpus_tests::chamfered_block(
+        60.0, 40.0, 12.0, 2.0, 2.0,
+    ));
+    let hash = sha256::hex(&stl);
+    let job = |side: &str| {
+        crate::zlevel_tests::mesh_job(
+            &stl,
+            [0.0, 0.0, 0.0],
+            [60.0, 40.0, 12.0],
+            json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 }),
+            json!([{
+                "id": "chamfer", "tool": "finisher",
+                "kind": { "chamfer": { "width": 2, "side": side } },
+                "geometry": {
+                    "select": { "faces": [12, 14, 16, 18] },
+                    "faces_sha256": hash
+                },
+                "feeds": { "rpm": 18000, "cut": 800, "plunge": 300 }
+            }]),
+        )
+    };
+    let checked = crate::zlevel_tests::check(stl.clone(), job("outside"));
+    crate::zlevel_tests::assert_passes(checked.judged.report());
+    let report = checked.judged.report();
+    assert_eq!(report.metrics.max_leftover_mm, 0.0, "{:?}", report.metrics);
+    let r = Registry::new();
+    let mut ctx = ctx_with(&[("dome.stl", stl.clone())]);
+    let e = r
+        .invoke(
+            &mut ctx,
+            "toolpath.generate",
+            json!({ "job": job("inside") }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert_eq!(
+        e.location,
+        Some(Location::Param {
+            pointer: "/job/setups/0/operations/0/kind/chamfer/side".into()
+        }),
+        "{e}"
+    );
+}
+
+/// A plate 40 × 40 × 10 with a pocket 16 × 16 down to 4 whose rim has a 1 mm × 45° chamfer, as
+/// a mesh, with the first triangles of the chamfer's four strips and of the pocket's floor.
+fn rim_chamfered_plate() -> (pathcraft_mesh::Mesh, Vec<u32>, u32) {
+    use pathcraft_geom::Vec3;
+    let square = |a: f64, b: f64, z: f64| -> Vec<Vec3> {
+        vec![
+            Vec3::new(a, a, z),
+            Vec3::new(b, a, z),
+            Vec3::new(b, b, z),
+            Vec3::new(a, b, z),
+        ]
+    };
+    let rings = [
+        vec![Vec3::new(20.0, 20.0, 0.0)],
+        square(0.0, 40.0, 0.0),
+        square(0.0, 40.0, 10.0),
+        square(11.0, 29.0, 10.0),
+        square(12.0, 28.0, 9.0),
+        square(12.0, 28.0, 4.0),
+        vec![Vec3::new(20.0, 20.0, 4.0)],
+    ];
+    let mut tris: Vec<[Vec3; 3]> = Vec::new();
+    // The first triangle of each segment's sides.
+    let mut first: Vec<Vec<u32>> = Vec::new();
+    for w in rings.windows(2) {
+        let mut starts = Vec::new();
+        for k in 0..4 {
+            let at = |r: &Vec<Vec3>, i: usize| r[i % 4 % r.len()];
+            let (a0, a1, b0, b1) = (
+                at(&w[0], k),
+                at(&w[0], k + 1),
+                at(&w[1], k),
+                at(&w[1], k + 1),
+            );
+            starts.push(tris.len() as u32);
+            if a0 != a1 {
+                tris.push([a0, a1, b1]);
+            }
+            if b0 != b1 {
+                tris.push([a0, b1, b0]);
+            }
+        }
+        first.push(starts);
+    }
+    let volume: f64 = tris.iter().map(|[a, b, c]| a.dot(b.cross(*c))).sum();
+    if volume < 0.0 {
+        for t in &mut tris {
+            t.swap(1, 2);
+        }
+    }
+    let vertices: Vec<Vec3> = tris.iter().flatten().copied().collect();
+    let triangles: Vec<[u32; 3]> = (0..tris.len() as u32)
+        .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
+        .collect();
+    let mesh = pathcraft_mesh::Mesh::new(vertices, triangles).unwrap();
+    (mesh, first[3].clone(), first[5][0])
+}
+
+/// A pocket on its picked floor and the chamfer round its rim on the picked strips pass the
+/// oracle with no gouge. The cone cannot follow the chamfer's creases in the pocket's four
+/// inside corners, which the chamfer reports as `unreachable` there, and the only leftover lies
+/// in those corners (with the flat end mill's radius in the pocket's).
+#[test]
+fn a_rim_chamfer_leaves_only_the_pockets_corners() {
+    let (mesh, strips, floor) = rim_chamfered_plate();
+    let stl = pathcraft_mesh::stl::write_binary(&mesh);
+    let hash = sha256::hex(&stl);
+    let job = crate::zlevel_tests::mesh_job(
+        &stl,
+        [0.0, 0.0, 0.0],
+        [40.0, 40.0, 10.0],
+        json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 }),
+        json!([
+            {
+                "id": "pocket", "tool": "flat6", "kind": { "pocket": {} },
+                "geometry": { "select": { "faces": [floor] }, "faces_sha256": hash },
+                "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+                "heights": { "step_down": 3 }
+            },
+            {
+                "id": "chamfer", "tool": "finisher",
+                "kind": { "chamfer": { "width": 1, "side": "inside" } },
+                "geometry": { "select": { "faces": strips }, "faces_sha256": hash },
+                "feeds": { "rpm": 18000, "cut": 800, "plunge": 300 }
+            }
+        ]),
+    );
+    let r = Registry::new();
+    let mut ctx = ctx_with(&[("dome.stl", stl.clone())]);
+    let g = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+        .unwrap();
+    let corners = [(12.0, 12.0), (28.0, 12.0), (28.0, 28.0), (12.0, 28.0)];
+    let in_corner = |x: f64, y: f64| {
+        corners
+            .iter()
+            .any(|&(cx, cy)| (x - cx) * (x - cx) + (y - cy) * (y - cy) < 16.0)
+    };
+    let unreachable: Vec<&Value> = g["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| {
+            d["code"] == json!("unreachable") && d["message"].as_str().unwrap().contains("bevelled")
+        })
+        .collect();
+    assert_eq!(unreachable.len(), 4, "{g}");
+    let checked = crate::zlevel_tests::check(stl, job);
+    let report = checked.judged.report();
+    crate::zlevel_tests::assert_passes(report);
+    let leftover: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.code.contains("leftover"))
+        .collect();
+    assert_eq!(leftover.len(), 4, "{leftover:?}");
+    for f in leftover {
+        let at = f.at.unwrap();
+        assert!(in_corner(at[0], at[1]), "{f:?}");
+    }
 }

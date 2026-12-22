@@ -16,8 +16,9 @@
 //! ([`body`]): it clears what stands within its radius and `c` by `c` from its bottom, which
 //! a low rapid needs where it passes beside what a rapid at `safe_z` passes over. A tool
 //! without holder data is of unknown width above its stickout (D123): its holder face stays
-//! `c` and the margin above the setup's highest stock or fixture point. (The oracle sweeps
-//! only the holder sections a tool states, M6.21; linking keeps the rest clear by this rule.)
+//! `c` and the margin above the setup's highest stock or fixture point. So is every part of a
+//! holder that the holder data does not describe (D124). (The oracle sweeps only the holder
+//! sections a tool states, M6.21; linking keeps the rest clear by this rule.)
 //! The heightfield is lowered by every chain once linking has linked it, so a lift sees what
 //! the operation and the ones before it have cut. A material the engine cannot model is the
 //! bare stock box: every rapid over the stock then keeps `c` from its top.
@@ -288,6 +289,13 @@ pub struct Body {
 /// holder may be as wide as anything, so the part from the stickout up has an infinite radius,
 /// and a low rapid keeps the holder face (tip + stickout) `c` and the margin above the setup's
 /// highest stock or fixture point. Refusing `minimum` for such a tool was rejected.
+///
+/// The same holds for the parts of the holder that a tool's holder data does not describe
+/// (the owner, D124): from the stickout to the first section's `z0`, a gap between sections
+/// (one's `z1` below the next one's `z0`), and above the last section's `z1` (the data has no
+/// mark for a top that is the spindle nose). The body's last part is of infinite radius from
+/// the lowest such height, which makes every part above it redundant; sections from there up
+/// are dropped. Refusing such data and keeping the cutter's reach there were rejected.
 pub fn body(tool: &Tool) -> Body {
     let reach = tool
         .cutter
@@ -299,24 +307,33 @@ pub fn body(tool: &Tool) -> Body {
         radius: reach,
         above_tip: 0.0,
     }];
-    if tool.holder.is_empty() {
-        let stickout = if tool.stickout.is_finite() {
-            tool.stickout.max(0.0)
-        } else {
-            0.0
-        };
-        parts.push(BodyPart {
-            radius: f64::INFINITY,
-            above_tip: stickout,
-        });
-        return Body { parts };
-    }
+    let stickout = if tool.stickout.is_finite() {
+        tool.stickout.max(0.0)
+    } else {
+        0.0
+    };
     let widest = tool
         .holder
         .iter()
         .map(|h| h.d0.max(h.d1) / 2.0)
         .filter(|r| r.is_finite())
         .fold(reach, f64::max);
+    // The lowest height from the stickout up that no section describes (D123, D124): the
+    // described part grows while the next section starts at or below its top.
+    let mut described: Vec<(f64, f64)> = tool
+        .holder
+        .iter()
+        .filter(|h| h.z0.is_finite() && h.z1.is_finite() && h.z1 > h.z0)
+        .map(|h| (h.z0, h.z1))
+        .collect();
+    described.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut unknown = stickout;
+    for (z0, z1) in described {
+        if z0 > unknown {
+            break;
+        }
+        unknown = unknown.max(z1);
+    }
     let mut sections: Vec<BodyPart> = tool
         .holder
         .iter()
@@ -328,6 +345,7 @@ pub fn body(tool: &Tool) -> Body {
                 above_tip: if ok { h.z0.max(0.0) } else { 0.0 },
             }
         })
+        .filter(|s| s.above_tip < unknown)
         .collect();
     sections.sort_by(|a, b| a.above_tip.total_cmp(&b.above_tip));
     // A part no wider than one below it needs no more than that one does (what stands within
@@ -339,9 +357,11 @@ pub fn body(tool: &Tool) -> Body {
     }
     // Each part costs a search of the heightfield per rapid: past MAX_PARTS, consecutive parts
     // merge into one as low as the lowest and as wide as the widest of them, which needs at
-    // least what each of them does.
-    if parts.len() > MAX_PARTS {
-        let per = parts.len().div_ceil(MAX_PARTS);
+    // least what each of them does. The part of unknown width stays apart (merged, it would
+    // reach down to the lowest of its chunk); it is the last one.
+    let finite = MAX_PARTS - 1;
+    if parts.len() > finite {
+        let per = parts.len().div_ceil(finite);
         parts = parts
             .chunks(per)
             .filter_map(|c| {
@@ -354,6 +374,10 @@ pub fn body(tool: &Tool) -> Body {
             })
             .collect();
     }
+    parts.push(BodyPart {
+        radius: f64::INFINITY,
+        above_tip: unknown,
+    });
     Body { parts }
 }
 
