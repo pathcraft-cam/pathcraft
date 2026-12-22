@@ -2308,3 +2308,15 @@ fn a_rotary_joint_along_the_tool_axis_or_off_its_letter_is_refused() {
     assert!(with("A", [1.0, 0.0, 0.0]).is_ok());
     assert!(with("B", [0.0, -1.0, 0.0]).is_ok());
 }
+
+/// D112: a machine moved onto a controller that cuts arcs as segments gets that controller's
+/// default tolerance: FluidNC's `arc_tolerance_mm` default and GRBL's `$12` (0.002 mm); LinuxCNC
+/// cuts arcs exactly, and an unknown id has none.
+#[test]
+fn the_default_arc_tolerance_of_each_controller() {
+    let fluidnc = dialects::fluidnc().arc_segments.unwrap().default_mm;
+    assert_eq!(dialects::default_arc_tolerance_mm("fluidnc"), Some(fluidnc));
+    assert_eq!(dialects::default_arc_tolerance_mm("grbl-1.1"), Some(0.002));
+    assert_eq!(dialects::default_arc_tolerance_mm("linuxcnc"), None);
+    assert_eq!(dialects::default_arc_tolerance_mm("no-such"), None);
+}

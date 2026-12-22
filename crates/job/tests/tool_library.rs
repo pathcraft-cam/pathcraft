@@ -232,7 +232,7 @@ fn demo_library_is_valid_and_marked_demo() {
         assert!(kinds.contains(&k), "{k}");
     }
     // The cone kinds carry no presets and say what they are for: the V-bit and the engraver
-    // engrave, the chamfer mill is one no operation takes yet.
+    // engrave, the chamfer mill chamfers.
     for t in demo
         .tools
         .iter()
@@ -240,7 +240,7 @@ fn demo_library_is_valid_and_marked_demo() {
     {
         assert!(t.presets.is_empty(), "{}", t.id);
         let says = if t.id == "chamfer90" {
-            "every operation refuses it"
+            "for the `chamfer` operation"
         } else {
             "for engraving"
         };
@@ -249,6 +249,14 @@ fn demo_library_is_valid_and_marked_demo() {
         assert_eq!(
             engrave.takes_cutter(&t.tool.cutter),
             t.id != "chamfer90",
+            "{}",
+            t.id
+        );
+        let chamfer: OpKind =
+            serde_json::from_value(serde_json::json!({ "chamfer": { "width": 1.0 } })).unwrap();
+        assert_eq!(
+            chamfer.takes_cutter(&t.tool.cutter),
+            t.id != "engraver30",
             "{}",
             t.id
         );

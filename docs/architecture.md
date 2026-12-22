@@ -370,7 +370,11 @@ of cutter and shank) plus `c`, and each holder section's bottom likewise by its 
 holder data counts as of unknown width above its stickout (the owner, 2026-12-15; D123): its
 holder face, tip + stickout, stays `c` and the margin above the setup's highest stock or fixture
 point, because nothing else bounds a holder nobody described (the oracle sweeps only the holder
-sections a tool states, M6.21); refusing `minimum` for such a tool was rejected. The tool crosses along
+sections a tool states, M6.21); refusing `minimum` for such a tool was rejected. So do the parts
+a tool's holder data does not describe (the owner, 2026-12-16; D124): from the stickout to the
+first section, a gap between sections, and above the last section unless the data marks its
+top as the spindle nose (the tool format has no such mark), for the same reason; refusing such
+data and keeping the cutter's reach there were rejected. The tool crosses along
 one axis and then the other, so each G0 still moves along one axis and its dog-leg box is a
 strip, and descends. The material is the setup's in-process material as a bounded heightfield,
 lowered by each chain as it is linked (`linking::minimum`), or the stock box where it cannot be

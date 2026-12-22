@@ -1154,7 +1154,25 @@ impl MoveCtx<'_> {
     /// Joint values for a pose (inverse kinematics; the envelope is checked). No move turns a
     /// rotary joint: only a reorientation does (`write_reorient`).
     fn ik(&self, to: Pose, prev: &Joints, hints: &[(usize, f64)]) -> Result<Joints, PostError> {
-        let next = self.ik_turning(to, prev, hints)?;
+        // The rotary joints keep their angles, given to `ik` as hints: a pose at the current
+        // angle gets that angle exactly, where an angle solved again from the pose's axis can
+        // differ from it in the last bits (30° is not exact in radians) and would read as a turn.
+        let mut keep = hints.to_vec();
+        for (i, j) in self.chain.joints().iter().enumerate() {
+            if j.is_rotary()
+                && !keep.iter().any(|h| h.0 == i)
+                && let Some(&angle) = prev.0.get(i)
+            {
+                keep.push((i, angle));
+            }
+        }
+        let next = match pathcraft_kin::ik(self.chain, to, prev, &keep) {
+            Ok(next) => next,
+            // The pose needs another angle than the current one: solved freely, the check
+            // below names the turn.
+            Err(pathcraft_kin::KinError::BadHint { .. }) => self.ik_turning(to, prev, hints)?,
+            Err(e) => return Err(kin_error(e)),
+        };
         let turns = self
             .chain
             .joints()

@@ -1,6 +1,9 @@
 //! Placement (M2b.16, UX-9 of the UI review, D59): what placing a part on the selected setup's
 //! stock needs ([`Shell::placing`], used by *Align with stock*, `crate::align`), and the
 //! notices for a part outside its setup's stock and a stock larger than the machine's travel.
+//! On a machine with a rotary axis the travel is its linear axes'; a setup that turns the part
+//! on the axis (M6.14) is judged by the room the stock sweeps as it turns, about the axis through
+//! the workpiece frame's zero (D63).
 //!
 //! Everything here is worked out from what the shell already has: the 3D view's scene of the
 //! selected setup (`view.scene`: each part's box and the stock box in the setup's workpiece
@@ -191,15 +194,16 @@ pub struct Travel {
     pub max: f64,
 }
 
-/// The linear axes of a machine as `machine.list` or an inline machine gives them; `None` when
-/// the machine has a rotary axis (its stock turns, so its extent along the linear axes depends
-/// on the joints: no notice yet, M6) or an axis without its travel.
+/// The linear axes of a machine as `machine.list` or an inline machine gives them (its rotary
+/// axes move no linear travel); `None` when an axis lacks its kind, direction or travel.
 pub fn travels(machine: &Value) -> Option<Vec<Travel>> {
     let axes = machine["axes"].as_array()?;
     let mut out = Vec::new();
     for a in axes {
-        if a["kind"].as_str()? != "linear" {
-            return None;
+        match a["kind"].as_str()? {
+            "linear" => {}
+            "rotary" => continue,
+            _ => return None,
         }
         let dir: [f64; 3] = serde_json::from_value(a["dir"].clone()).ok()?;
         let (min, max) = (a["min"].as_f64()?, a["max"].as_f64()?);
@@ -215,6 +219,43 @@ pub fn travels(machine: &Value) -> Option<Vec<Travel>> {
         });
     }
     Some(out)
+}
+
+/// The unit direction of rotary axis `name` of a machine (machine frame), when it has one.
+pub fn rotary_dir(machine: &Value, name: &str) -> Option<[f64; 3]> {
+    let a = machine["axes"]
+        .as_array()?
+        .iter()
+        .find(|a| a["kind"] == "rotary" && a["name"] == name)?;
+    let dir: [f64; 3] = serde_json::from_value(a["dir"].clone()).ok()?;
+    let len = dir.iter().map(|x| x * x).sum::<f64>().sqrt();
+    (len > 0.0 && len.is_finite()).then(|| dir.map(|x| x / len))
+}
+
+/// The room the stock needs along unit direction `a` while it turns about the line through
+/// the workpiece frame's zero along unit `d`: its length along `d` (the box projected on it)
+/// times `|a·d|`, plus the diameter it sweeps (twice its farthest corner's distance from the
+/// line) times the share of `a` across `d`. Exact for `a` along or across `d`, never less
+/// than the room needed otherwise.
+fn swept_extent(stock: &Bounds, d: [f64; 3], a: [f64; 3]) -> f64 {
+    let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    let size = [0, 1, 2].map(|i| stock.max[i] - stock.min[i]);
+    let along: f64 = (0..3).map(|i| d[i].abs() * size[i]).sum();
+    let mut reach = 0.0_f64;
+    for k in 0..8 {
+        let c = [0, 1, 2].map(|i| {
+            if k & (1 << i) == 0 {
+                stock.min[i]
+            } else {
+                stock.max[i]
+            }
+        });
+        let t = dot(c, d);
+        let r = [0, 1, 2].map(|i| c[i] - t * d[i]);
+        reach = reach.max(dot(r, r).sqrt());
+    }
+    let ad = dot(a, d).abs().min(1.0);
+    ad * along + (1.0 - ad * ad).max(0.0).sqrt() * 2.0 * reach
 }
 
 /// Is the stock larger than the machine's travel along one of its linear axes? The stock's
@@ -238,6 +279,21 @@ pub fn stock_over_travel_in(
     axes: &[Travel],
     u: Units,
 ) -> Option<Notice> {
+    stock_over_travel_turning_in(setup, stock, machine, axes, None, u)
+}
+
+/// [`stock_over_travel_in`] for a setup whose part turns on rotary axis `turn` (its letter and
+/// unit direction): the stock's extent along each linear axis is the room it sweeps
+/// ([`swept_extent`]); the workpiece frame's axes are the machine's (rule 7: the axis is the
+/// machine's own direction, never assumed to be X).
+pub fn stock_over_travel_turning_in(
+    setup: (&str, usize),
+    stock: &Bounds,
+    machine: &str,
+    axes: &[Travel],
+    turn: Option<(&str, [f64; 3])>,
+    u: Units,
+) -> Option<Notice> {
     let size = [0, 1, 2].map(|i| stock.max[i] - stock.min[i]);
     let n = |x: f64| match u {
         Units::Mm => mm(x),
@@ -246,7 +302,10 @@ pub fn stock_over_travel_in(
     let over: Vec<String> = axes
         .iter()
         .filter_map(|a| {
-            let extent: f64 = (0..3).map(|i| a.dir[i].abs() * size[i]).sum();
+            let extent: f64 = match turn {
+                Some((_, d)) => swept_extent(stock, d, a.dir),
+                None => (0..3).map(|i| a.dir[i].abs() * size[i]).sum(),
+            };
             let travel = a.max - a.min;
             (extent > travel + SLACK).then(|| {
                 format!(
@@ -261,11 +320,14 @@ pub fn stock_over_travel_in(
     if over.is_empty() {
         return None;
     }
+    let what = match turn {
+        Some((joint, _)) => format!(", turning on {joint}, sweeps more than"),
+        None => " is larger than".to_owned(),
+    };
     Some(Notice {
         code: code::STOCK_OVER_TRAVEL,
         text: format!(
-            "The stock of setup {} ({} × {} × {}) is larger than machine {machine} can \
-             travel: {}",
+            "The stock of setup {} ({} × {} × {}){what} machine {machine} can travel: {}",
             setup.0,
             n(size[0]),
             n(size[1]),
@@ -413,13 +475,20 @@ impl Shell {
         };
         if let Some(axes) = m.and_then(travels) {
             let u = self.units();
-            out.extend(stock_over_travel_in(
-                (&l.setup, si),
-                &stock,
-                &machine,
-                &axes,
-                u,
-            ));
+            // A setup that turns the part: the room its stock sweeps, about the machine's axis.
+            let turning = setup["workholding"]["rotary"]["joint"].as_str();
+            let turn = turning.and_then(|j| m.and_then(|m| rotary_dir(m, j)).map(|d| (j, d)));
+            // A rotary joint the machine lacks is the validator's error, not a notice.
+            if turning.is_none() || turn.is_some() {
+                out.extend(stock_over_travel_turning_in(
+                    (&l.setup, si),
+                    &stock,
+                    &machine,
+                    &axes,
+                    turn,
+                    u,
+                ));
+            }
         }
         // The setup is named once there are two (M2c.10): "the stock of setup top", or "the
         // stock" of the job's one.
