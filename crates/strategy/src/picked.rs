@@ -1633,4 +1633,4 @@ fn mm_plain(v: f64) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

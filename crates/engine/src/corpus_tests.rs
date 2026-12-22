@@ -396,7 +396,7 @@ fn zip_chains(a: &[(f64, u32)], b: &[(f64, u32)], vs: &[Vec3], n: Vec3, ts: &mut
 /// A closed solid of rectangular columns on z = 0 (M3.11): the grid `xs × ys` (increasing), the
 /// cell `(i, j)` a column up to `h(i, j)` (> 0). The walls between columns of different heights
 /// carry every vertex their neighbours put on their edges, so no edge has a T-junction.
-fn columns(xs: &[f64], ys: &[f64], h: impl Fn(usize, usize) -> f64) -> Mesh {
+pub(crate) fn columns(xs: &[f64], ys: &[f64], h: impl Fn(usize, usize) -> f64) -> Mesh {
     let (nx, ny) = (xs.len() - 1, ys.len() - 1);
     // The height of a cell, 0 outside the grid.
     let height = |i: isize, j: isize| {
@@ -1821,6 +1821,12 @@ pub(crate) fn chamfered_block(w: f64, d: f64, h: f64, width: f64, depth: f64) ->
     Mesh::new(vertices, triangles).unwrap()
 }
 
+/// The plate of `40-profile-walls`.
+pub(crate) fn profile_walls_plate() -> Mesh {
+    let (xs, ys) = ([0.0, 20.0, 40.0, 60.0], [0.0, 10.0, 30.0, 40.0]);
+    columns(&xs, &ys, |i, j| if i == 1 && j == 1 { 6.0 } else { 10.0 })
+}
+
 /// Every corpus entry, 3D then 2D, then the nested sheet, the carved drawing, M4's pockets, the
 /// cone-cutter parts, the engraved plate and the engraved barrel.
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
@@ -1838,7 +1844,32 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_LASER_PROJECTED)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
+        .chain(ENTRIES_FACES)
 }
+
+/// Operations on picked faces of a 3D part (M2j): the part is the finished shape, which the
+/// oracle judges against.
+const ENTRIES_FACES: &[Entry] = &[
+    Entry {
+        // A 60 x 40 x 10 mm plate with a 20 x 20 pocket 4 mm deep in its middle, cut out round
+        // its picked outer walls.
+        name: "40-profile-walls",
+        part: Source::Stl(profile_walls_plate),
+    },
+    Entry {
+        // A 60 x 40 x 12 mm plate with a 30 x 20 mm pocket 6 mm deep, its floor at z 6.
+        name: "41-pocket-on-faces",
+        part: Source::Stl(|| {
+            columns(
+                &[0.0, 15.0, 45.0, 60.0],
+                &[0.0, 10.0, 30.0, 40.0],
+                |i, j| {
+                    if i == 1 && j == 1 { 6.0 } else { 12.0 }
+                },
+            )
+        }),
+    },
+];
 
 /// The engraved-text corpus (M5.4, D78): a line of text in the corpus font (generated in code,
 /// `crate::test_font`, written under the build directory before a run) engraved into a plate
@@ -2441,13 +2472,13 @@ fn a_dialect_left_out_of_the_corpus_is_named() {
 fn ctx_on(dialect: Option<&str>) -> Ctx {
     let mut ctx = ctx();
     if let Some(d) = dialect {
-        // A controller that cuts arcs within a configured tolerance has it stated (D94): the
-        // corpus machines get the controller's default where they state none.
-        let arc = pathcraft_post::dialects::by_id(d).and_then(|d| d.arc_segments);
+        // A controller that cuts arcs within a configured tolerance has it stated (D94, D112):
+        // the corpus machines get the controller's default where they state none.
+        let arc = pathcraft_post::dialects::default_arc_tolerance_mm(d);
         for m in ctx.machines.values_mut() {
             m.controller.dialect = d.to_owned();
             if let Some(a) = arc {
-                m.controller.arc_tolerance_mm.get_or_insert(a.default_mm);
+                m.controller.arc_tolerance_mm.get_or_insert(a);
             }
         }
     }
@@ -2491,7 +2522,8 @@ fn the_verifier_judges_the_machines_arc_tolerance() {
 
 /// One `job.run` of a corpus job, with every machine's controller set to `dialect` (`None`: as
 /// the library has it): the posted files `(tool, text)` and the report as JSON.
-fn run_entry(e: &Entry, dialect: Option<&str>) -> (Vec<(u64, String)>, Value) {
+/// The run's program files, its verify report (without `runtime_ms`) and its diagnostics.
+fn run_entry(e: &Entry, dialect: Option<&str>) -> (Vec<(u64, String)>, Value, Vec<Value>) {
     let mut ctx = ctx_on(dialect);
     let v = match Registry::new().invoke(&mut ctx, "job.run", json!({ "path": job_path(e) })) {
         Ok(v) => v,
@@ -2521,7 +2553,8 @@ fn run_entry(e: &Entry, dialect: Option<&str>) -> (Vec<(u64, String)>, Value) {
     if let Some(m) = report["metrics"].as_object_mut() {
         m.remove("runtime_ms");
     }
-    (files, report)
+    let diagnostics = v["diagnostics"].as_array().cloned().unwrap_or_default();
+    (files, report, diagnostics)
 }
 
 /// The golden files of a run, by file name.
@@ -2684,9 +2717,21 @@ fn goldens_match() {
         others.insert(e.name, run_on);
     }
     let results = par_items(&runs, |(e, d)| run_entry(e, d.as_deref()));
-    for ((e, d), (files, report)) in runs.iter().zip(results) {
+    for ((e, d), (files, report, diagnostics)) in runs.iter().zip(results) {
         let on = d.as_deref().map_or(String::new(), |d| format!(" on {d}"));
         assert_eq!(report["pass"], json!(true), "{}{on}", e.name);
+        // D115: verify-corpus reads the committed report, which holds no diagnostics, so this
+        // run is where no error diagnostic is checked.
+        let errors: Vec<&Value> = diagnostics
+            .iter()
+            .filter(|d| d["severity"] == json!("error"))
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "{}{on}: error diagnostic(s): {}",
+            e.name,
+            serde_json::to_string_pretty(&errors).unwrap()
+        );
         let mut dir = root().join("tests/golden").join(e.name);
         let mut label = format!("tests/golden/{}", e.name);
         if let Some(d) = d {
