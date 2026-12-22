@@ -66,7 +66,8 @@
 //!
 //! **A pocket's floor and walls (M2j.9).** A pocket whose geometry part is a 3D part picks
 //! faces the same way (`view3d::filter::usable_on`), read against +Z as `view.scene` gives
-//! them (`face_kinds`, M2j.8, for a setup on the table). A click on a floor takes it with the
+//! them (`face_kinds`, M2j.8, for a setup on the table, and on a rotary setup in the operation's
+//! frame at its index angle, M6.16). A click on a floor takes it with the
 //! walls bounding it (its neighbours that are walls rising from it, not the walls going down
 //! from it), and a click on a chosen floor lets them all go; a wall is added or removed alone.
 //! A face a pocket cannot use (a slope, a face turned away, a curved one) adds nothing: the
