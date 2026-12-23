@@ -1686,7 +1686,7 @@ belong to the session: the reset after an `internal_panic` (`session_reset`, §1
 
 * `sim.render_png` draws the oracle's final heightmap, with the thread region's tri-dexel column
   tops in place of its cells where the oracle judged a thread mill (`region_unsupported` where it
-  cannot) (read only; the engine simulates nothing itself) as a PNG whose bytes depend only on the inputs (`commands/render.rs`).
+  cannot), and on a rotary setup the tops of its tri-dexel stock's Z rays (read only; the engine simulates nothing itself) as a PNG whose bytes depend only on the inputs (`commands/render.rs`).
 * `view.scene` is what the 3D view draws, so the UI gets it the way the CLI and MCP would: parts,
   stock and the program the last `toolpath.generate` or `job.run` left in the session, in the
   workpiece frame, each point with tip and tool axis (rule 7), each segment with its move class
@@ -1708,7 +1708,11 @@ belong to the session: the reset after an `internal_panic` (`session_reset`, §1
   `region_snapshots` and `StockPlayer::region`), and a front end draws them in place of the grid
   over their cells as `engine::sim_region`'s mesh, the one its test compares with the oracle's
   stock. The commands return columns, not the mesh: a thread's mesh is millions of triangles,
-  its columns a few megabytes. The engine simulates nothing itself.
+  its columns a few megabytes. A rotary setup plays back its tri-dexel stock, the stock it is
+  judged on (D68): its Z rays come as that `region` (`tri_dexel_snapshots`,
+  `StockPlayer::tri_dexel`), and the path carries the rotary joint's angle at each point, by
+  which a front end turns the scene so the part turns as the program turns it
+  (`engine::sim_rotary`). The engine simulates nothing itself.
 
 **Editing** (`engine::edit`, `commands/edit.rs`). The session holds at most one job open for
 editing, with its undo and redo stacks (`job.new`, `job.open`, `job.close`, `job.get`,

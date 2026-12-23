@@ -13,8 +13,8 @@ gate that prove it.
 
 CI (GitHub Actions) has three parts (owner, 2026-12-06, D80). A
 pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick` (every gate
-but the full `cargo test`, `verify-corpus` and the STEP corpus; the golden gate runs every corpus
-job with 8 threads only and not at all when nothing the pull request changes shapes output, D111;
+but the full `cargo test`, of which it runs the job crate's integration tests that read the corpus
+jobs, and the STEP corpus; the golden gate runs every corpus job with 8 threads only and not at all when nothing the pull request changes shapes output, D111;
 `.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with the STEP corpus (read
 with a read-only deploy key; the run fails when that gate cannot run) and cargo deny, runs once per
 batch in the label-driven **merge queue** (`.github/workflows/queue.yml`,

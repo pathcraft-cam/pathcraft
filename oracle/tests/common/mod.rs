@@ -97,7 +97,8 @@ pub fn tolerances() -> Tolerances {
     Tolerances::owner().unwrap()
 }
 
-/// Part, stock, GRBL profile, T1 = 6 mm flat, a generous machine with a known WCS origin.
+/// Part, stock, GRBL profile, T1 = 6 mm flat, a generous machine with a known WCS origin. The
+/// machine states GRBL's documented `$12` (0.002 mm), as the bundled GRBL machines do (D112).
 pub fn input(part: Mesh, stock_min: Vec3, stock_max: Vec3) -> VerifyInput {
     let mut tools = BTreeMap::new();
     tools.insert(1, flat_tool(1, 6.0));
@@ -107,7 +108,7 @@ pub fn input(part: Mesh, stock_min: Vec3, stock_max: Vec3) -> VerifyInput {
             min: stock_min,
             max: stock_max,
         },
-        dialect: Profile::grbl_1_1(),
+        dialect: Profile::grbl_1_1().with_arc_tolerance(Some(0.002)),
         tools,
         kinematics: xyz_chain(),
         limits: Limits {

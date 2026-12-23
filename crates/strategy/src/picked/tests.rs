@@ -740,3 +740,126 @@ fn the_survey_gives_every_face_its_kind_and_neighbours() {
     assert_eq!(s[18].kind, None);
     assert!(s[18].neighbours.is_empty());
 }
+
+/// A closed frustum about +Z, `n` vertices round each ring: its side (face 1) from radius `r0`
+/// at z = 0 to `r1` at z = `h` through `rings` rings, every vertex on the true surface (radius
+/// `profile(t)` at height t·h, t from 0 to 1); with `stagger` each ring turned half a step from
+/// the one below, so the facets lean off the generators. Face 0 the bottom, 2 the top.
+fn revolved(n: usize, rings: usize, h: f64, stagger: bool, profile: impl Fn(f64) -> f64) -> Lathe {
+    let ring = |j: usize| -> Vec<Vec3> {
+        let t = j as f64 / (rings - 1) as f64;
+        let r = profile(t);
+        let turn = if stagger && j % 2 == 1 { 0.5 } else { 0.0 };
+        (0..n)
+            .map(|k| {
+                let a = 2.0 * m::PI * (k as f64 + turn) / n as f64;
+                Vec3::new(r * m::cos(a), r * m::sin(a), t * h)
+            })
+            .collect()
+    };
+    let mut vertices: Vec<Vec3> = Vec::new();
+    for j in 0..rings {
+        vertices.extend(ring(j));
+    }
+    let (bottom, top) = (vertices.len() as u32, vertices.len() as u32 + 1);
+    vertices.push(Vec3::new(0.0, 0.0, 0.0));
+    vertices.push(Vec3::new(0.0, 0.0, h));
+    let at = |j: usize, k: usize| (j * n + k % n) as u32;
+    let mut triangles = Vec::new();
+    let mut face_of = Vec::new();
+    for k in 0..n {
+        triangles.push([bottom, at(0, k + 1), at(0, k)]);
+        face_of.push(0);
+        triangles.push([top, at(rings - 1, k), at(rings - 1, k + 1)]);
+        face_of.push(2);
+        for j in 0..rings - 1 {
+            // A ring turned half a step forward meets the one below across the other diagonal.
+            let (a0, a1, b0, b1) = (at(j, k), at(j, k + 1), at(j + 1, k), at(j + 1, k + 1));
+            if stagger && j % 2 == 0 {
+                triangles.push([a0, a1, b0]);
+                triangles.push([a1, b1, b0]);
+            } else {
+                triangles.push([a0, a1, b1]);
+                triangles.push([a0, b1, b0]);
+            }
+            face_of.extend([1, 1]);
+        }
+    }
+    Lathe {
+        mesh: Mesh::new(vertices, triangles).unwrap(),
+        face_of,
+    }
+}
+
+/// The facets' angles to +Z of face 1 of `l`: the least, the most and the area-weighted mean.
+fn facet_angles(l: &Lathe) -> (f64, f64, f64) {
+    let (mut lo, mut hi, mut sum, mut area) = (f64::MAX, f64::MIN, 0.0, 0.0);
+    for (t, &f) in l.face_of.iter().enumerate() {
+        if f != 1 {
+            continue;
+        }
+        let (n, a) = normal(l.mesh.triangle(t).unwrap()).unwrap();
+        let deg = m::acos(n.z.clamp(-1.0, 1.0)).to_degrees();
+        (lo, hi, sum, area) = (lo.min(deg), hi.max(deg), sum + deg * a, area + a);
+    }
+    (lo, hi, sum / area)
+}
+
+/// M2j.11: a cone whose facets lean off its generators further than `SLOPE_TOL_DEG` is a slope
+/// at its normal's angle to the axis, atan(1/|k|) for r = r0 + k·z: at 30°, 45° and 60° the
+/// angle equals the facets' mean of a fine tessellation (to the chords' lean, under 0.001°).
+#[test]
+fn a_cone_whose_facets_spread_is_a_slope_at_its_normals_angle() {
+    for normal_deg in [30.0, 45.0, 60.0] {
+        // The normal at φ from the axis: the radius falls 1/tan φ per unit of height.
+        let k = 1.0 / m::tan(m::deg_to_rad(normal_deg));
+        let (h, r0) = (4.0, 30.0);
+        let cone = |t: f64| r0 - k * h * t;
+        let fine = revolved(720, 2, h, false, cone);
+        let (lo, hi, mean) = facet_angles(&fine);
+        assert!(
+            hi - lo < 1e-6,
+            "{normal_deg}: the fine facets lie along the generators"
+        );
+        let coarse = revolved(24, 3, h, true, cone);
+        let (lo, hi, _) = facet_angles(&coarse);
+        assert!(
+            hi - lo > SLOPE_TOL_DEG,
+            "{normal_deg}: the coarse facets spread {} only",
+            hi - lo
+        );
+        let p = picked(&coarse, &[1]);
+        let FaceKind::Slope { angle_deg } = p.faces[0].kind else {
+            panic!("{normal_deg}: {:?}", p.faces[0].kind);
+        };
+        assert!(
+            (angle_deg - mean).abs() < 1e-3 && (angle_deg - normal_deg).abs() < 1e-9,
+            "{normal_deg}: {angle_deg}, the fine facets' mean {mean}"
+        );
+    }
+}
+
+/// The cone reading is conservative: a surface of revolution whose profile curves (a fillet),
+/// a cone with no more vertices than the fit has coefficients, and a cone facing down are no
+/// slopes.
+#[test]
+fn only_a_true_cone_facing_the_tool_is_a_slope() {
+    // A rounded edge's profile, falling from radius 34 to 30 over 4 mm ever more steeply
+    // across the axis (a parabola): no cone.
+    let fillet = revolved(24, 5, 4.0, true, |t| 34.0 - 2.0 * t - 2.0 * t * t);
+    let p = picked(&fillet, &[1]);
+    assert_eq!(p.faces[0].kind, FaceKind::Curved);
+    // Two vertices a ring: four points, no more than the fit's five coefficients.
+    let few = revolved(2, 2, 4.0, true, |t| 30.0 - 4.0 * t);
+    let of: Vec<Option<usize>> = few.face_of.iter().map(|&f| Some(f as usize)).collect();
+    let kinds = survey(&few.mesh, &of, 3, UnitVec3::Z);
+    assert!(
+        !matches!(kinds[1].kind, Some(FaceKind::Slope { .. })),
+        "{:?}",
+        kinds[1].kind
+    );
+    // Widening upwards: facing down.
+    let down = revolved(24, 3, 4.0, true, |t| 30.0 + 4.0 * t);
+    let p = picked(&down, &[1]);
+    assert_eq!(p.faces[0].kind, FaceKind::TurnedAway);
+}
