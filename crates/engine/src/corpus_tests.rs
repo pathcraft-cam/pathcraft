@@ -4468,7 +4468,8 @@ fn the_inlay_plug_fits_its_pocket() {
                 }
                 let (ex, ey) = (bx - ax, by - ay);
                 let t = (((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey)).clamp(0.0, 1.0);
-                d = d.min(((x - ax - t * ex).powi(2) + (y - ay - t * ey).powi(2)).sqrt());
+                let (dx, dy) = (x - ax - t * ex, y - ay - t * ey);
+                d = d.min((dx * dx + dy * dy).sqrt());
             }
         }
         inside || d < margin - 0.05
