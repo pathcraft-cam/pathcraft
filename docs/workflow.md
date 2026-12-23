@@ -191,7 +191,8 @@ How the owner uses it:
    labelled, onto `main` in the runner and runs the full gate on the result, as seven jobs side
    by side that each re-create that merged tree and check it is the same one (D96): the parts
    of `cargo xtask ci` (`--part checks`, `golden`, `corpus`, and `cargo test` in three parts by
-   test binary, `test-a`, `test-b` and `test-c`) and cargo deny. The batch is green only when
+   test binary and, within the engine's unit tests, by module, `test-a`, `test-b` and `test-c`)
+   and cargo deny. The batch is green only when
    all seven passed. A green batch lands whole, in one push: the queue re-creates the same
    merges of the same heads onto the batch's
    base, checks that the tree is the one it tested, and pushes it to `main` without force, so

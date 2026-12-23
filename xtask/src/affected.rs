@@ -453,11 +453,14 @@ pub fn select(
 }
 
 /// The merge queue's gate jobs a selection needs. `test_parts` are the named integration tests
-/// of each test part (the last part runs the rest).
+/// of each test part (the last part runs the rest); `lib_shares` the libraries whose unit tests a
+/// part runs in part (`(part, package, filters)`), which that part needs when the package is
+/// selected.
 pub fn jobs(
     sel: &Selection,
     pkgs: &[Package],
     test_parts: &[(&str, &[&str])],
+    lib_shares: &[(&str, &str, &[&str])],
 ) -> BTreeMap<String, bool> {
     let all = sel.all.is_some();
     let owned = |t: &str| {
@@ -479,6 +482,9 @@ pub fn jobs(
                 !sel.packages.is_empty()
             } else {
                 members.iter().any(|t| owned(t))
+                    || lib_shares
+                        .iter()
+                        .any(|(p, pkg, _)| p == part && sel.packages.contains(*pkg))
             };
         jobs.insert((*part).to_owned(), needed);
     }
@@ -685,10 +691,29 @@ mod tests {
             ])
         );
         assert!(s.output && !s.docs_only);
-        let j = jobs(&s, &ws(), PARTS);
+        let j = jobs(&s, &ws(), PARTS, &[]);
         assert!(j["golden"] && j["corpus"] && j["test-c"] && j["checks"]);
         // The oracle's long tests are not the strategy's.
         assert!(!j["test-a"] && !j["test-b"] && !j["deny"]);
+    }
+
+    /// A part that runs a share of a library's unit tests is needed when that library is
+    /// selected, though none of its integration tests is.
+    #[test]
+    fn a_part_with_a_share_of_a_librarys_unit_tests_runs_for_that_library() {
+        const SHARES: &[(&str, &str, &[&str])] = &[("test-b", "pathcraft-engine", &["m::"])];
+        let s = sel(&["crates/engine/src/lib.rs"]);
+        assert!(s.packages.contains("pathcraft-engine"));
+        let j = jobs(&s, &ws(), PARTS, SHARES);
+        assert!(j["test-b"] && j["test-c"] && !j["test-a"]);
+        assert!(!jobs(&s, &ws(), PARTS, &[])["test-b"]);
+        // A selection without the library leaves the part out.
+        let s = sel(&["crates/geom/src/lib.rs"]);
+        let s = Selection {
+            packages: set(&["pathcraft-geom"]),
+            ..s
+        };
+        assert!(!jobs(&s, &ws(), PARTS, SHARES)["test-b"]);
     }
 
     #[test]
@@ -700,7 +725,7 @@ mod tests {
             &["docs/workflow.md", "docs/roadmap.md"],
         ] {
             let s = sel(files);
-            let j = jobs(&s, &ws(), PARTS);
+            let j = jobs(&s, &ws(), PARTS, &[]);
             assert!(
                 s.docs_only && s.packages.is_empty() && !s.output,
                 "{files:?}"
@@ -719,7 +744,7 @@ mod tests {
             let s = sel(&[f]);
             assert_eq!(s.packages, set(&["pathcraft-cli"]), "{f}");
             assert!(!s.docs_only && !s.output, "{f}");
-            let j = jobs(&s, &ws(), PARTS);
+            let j = jobs(&s, &ws(), PARTS, &[]);
             assert!(j["test-c"] && !j["golden"], "{f}");
         }
     }
@@ -738,7 +763,7 @@ mod tests {
         ] {
             let s = sel(&["README.md", f]);
             assert!(s.all.is_some(), "{f}");
-            let j = jobs(&s, &ws(), PARTS);
+            let j = jobs(&s, &ws(), PARTS, &[]);
             assert!(j.values().all(|v| *v), "{f}");
             let v: Value = serde_json::from_str(&to_json(&s, &j)).unwrap();
             assert_eq!(v["packages"], "", "{f}");
@@ -796,7 +821,7 @@ mod tests {
     fn a_crate_file_selects_the_deepest_package() {
         let s = sel(&["oracle/tests/cancel.rs"]);
         assert!(s.packages.contains("pathcraft-oracle"));
-        let j = jobs(&s, &ws(), PARTS);
+        let j = jobs(&s, &ws(), PARTS, &[]);
         assert!(j["test-a"] && j["test-b"] && j["test-c"]);
         // A package's Markdown is the package's own (a test may include it).
         assert!(
@@ -816,7 +841,7 @@ mod tests {
             let s = sel(&[f]);
             assert!(s.output && s.all.is_none(), "{f}");
             assert!(s.packages.contains("pathcraft-engine"), "{f}");
-            let j = jobs(&s, &ws(), PARTS);
+            let j = jobs(&s, &ws(), PARTS, &[]);
             assert!(j["golden"] && j["corpus"], "{f}");
         }
     }
@@ -827,7 +852,7 @@ mod tests {
         let s = sel(&["schemas/job.json"]);
         assert_eq!(s.packages.len(), ws().len());
         assert!(!s.output && !s.docs_only && s.all.is_none());
-        let j = jobs(&s, &ws(), PARTS);
+        let j = jobs(&s, &ws(), PARTS, &[]);
         assert!(j["test-a"] && j["test-b"] && j["test-c"] && !j["golden"]);
         // Unread Markdown in a data directory stays documentation.
         assert!(sel(&["docs/roadmap.md"]).docs_only);
@@ -855,7 +880,7 @@ mod tests {
     fn a_ui_change_does_not_select_the_golden_gates() {
         let s = sel(&["crates/ui-egui/src/lib.rs"]);
         assert_eq!(s.packages, set(&["pathcraft-ui-egui"]));
-        let j = jobs(&s, &ws(), PARTS);
+        let j = jobs(&s, &ws(), PARTS, &[]);
         assert!(!j["golden"] && !j["corpus"] && j["test-c"] && !j["test-a"]);
     }
 
@@ -989,7 +1014,7 @@ mod tests {
         let mut seen = BTreeSet::new();
         for files in changes {
             let s = sel(files);
-            let j = jobs(&s, &ws(), PARTS);
+            let j = jobs(&s, &ws(), PARTS, &[]);
             assert_eq!(j["golden"], j["corpus"], "{files:?}");
             seen.insert(j["golden"]);
         }
@@ -997,14 +1022,14 @@ mod tests {
         assert_eq!(seen, BTreeSet::from([false, true]));
         let mut all = sel(&[]);
         all.all = Some("everything".to_owned());
-        let j = jobs(&all, &ws(), PARTS);
+        let j = jobs(&all, &ws(), PARTS, &[]);
         assert!(j["golden"] && j["corpus"]);
     }
 
     #[test]
     fn the_report_reads_the_selection_back_strictly() {
         let s = sel(&["crates/ui-egui/src/lib.rs"]);
-        let j = jobs(&s, &ws(), PARTS);
+        let j = jobs(&s, &ws(), PARTS, &[]);
         let v: Value = serde_json::from_str(&to_json(&s, &j)).unwrap();
         let keys = [
             "checks", "test-a", "test-b", "test-c", "golden", "corpus", "deny",
