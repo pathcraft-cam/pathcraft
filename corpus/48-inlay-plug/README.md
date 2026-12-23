@@ -8,7 +8,8 @@ The plug (male) half of the V-carved inlay of [`47-inlay-pocket`](../47-inlay-po
   The engine resolves it (`engine::inlay`) into a flat-bottom carving with the pocket's V-bit,
   the start depth S = 2 − 0.5 = 1.5 mm and its floor 2.5 mm deep, of the mirrored design
   inverted within the 4.5 mm margin: the letter and the star stand, the A's counter is a hole
-  for the pocket's island.
+  for the pocket's island. The margin is 4.5 mm because the reference cannot derive the plug's
+  part at some other margins, among them 4, 5 and 6 mm (#143).
 - `plug-clear` and `plug-corners`: a 3 mm and a 1 mm (`rest`) end mill clear the plug's floor,
   each a `pocket` with `clears: "plug"`, the wall allowance (2.5 − 1.5) mm · tan 30°.
 
