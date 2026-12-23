@@ -66,7 +66,8 @@
 //!
 //! **A pocket's floor and walls (M2j.9).** A pocket whose geometry part is a 3D part picks
 //! faces the same way (`view3d::filter::usable_on`), read against +Z as `view.scene` gives
-//! them (`face_kinds`, M2j.8, for a setup on the table). A click on a floor takes it with the
+//! them (`face_kinds`, M2j.8, for a setup on the table, and on a rotary setup in the operation's
+//! frame at its index angle, M6.16). A click on a floor takes it with the
 //! walls bounding it (its neighbours that are walls rising from it, not the walls going down
 //! from it), and a click on a chosen floor lets them all go; a wall is added or removed alone.
 //! A face a pocket cannot use (a slope, a face turned away, a curved one) adds nothing: the
@@ -74,6 +75,24 @@
 //! fills in the depth (`heights.bottom`) from the floor chosen, in the workpiece frame, as a
 //! change not applied yet that stays editable: a value given instead runs with the engine's
 //! `faces_differ` warning, or is refused below the floor (D132).
+//!
+//! **A profile's loops of walls (M2j.10).** A profile on a 3D part picks faces too: a click on
+//! a wall takes its whole loop (`view3d::groups::wall_loop`), a click on a chosen wall lets the
+//! loop go, and the hover shows the faces a click takes (a pocket's floor with its walls too).
+//! A face that is no wall is refused as for a pocket. *Done* fills in the side from the
+//! outermost loop chosen (`outside` round material, `inside` round a cavity, as the strategy
+//! reads the loops' nesting) and the bottom at the walls' lowest point, in the workpiece frame,
+//! editable as a pocket's depth, or says in the banner that the walls do not tell the side.
+//! For a pocket or a profile *Done* fills these in where the faces changed, or where the form
+//! has none (the same faces fill in what a job left out); a value the user gave for the same
+//! faces stays, so the engine can warn that it differs.
+//!
+//! **A chamfer's band of slopes (M2j.11).** A chamfer on a 3D part picks faces too: a click on
+//! a slope takes its whole band (`view3d::groups::band`: the slopes reached through slopes at
+//! its angle), as a profile's loop. *Done* fills in the side of the outermost band and the
+//! width across the axis (the slopes' mean, `groups::band_width`), by the same rule. While
+//! slopes are chosen, the banner says when the operation's tool (a job tool) does not fit their
+//! angle, which the engine warns of, or is no chamfer mill or V-bit at all.
 //!
 //! Rule 7: picking casts along the view direction in the workpiece frame
 //! (`view3d::pick`); nothing here assumes a tool axis.
@@ -85,6 +104,8 @@ use crate::theme::ActionButton;
 use crate::view3d::Choosing;
 use crate::view3d::filter::PickKind;
 use crate::view3d::filter::PickKinds;
+use crate::view3d::groups;
+use crate::view3d::groups::Picking;
 use crate::view3d::pick::PickScene;
 use crate::view3d::pick::Picked;
 use crate::view3d::region::CutRegion;
@@ -109,8 +130,13 @@ const SELECT_CURVES: &str = "/geometry/select/curves";
 const SELECT_FACES: &str = "/geometry/select/faces";
 pub(crate) const FACES_FILE: &str = "/geometry/select/faces#file";
 const PART: &str = "/geometry/part";
-/// A pocket's depth, which its picked floor fills in (M2j.9).
+/// A pocket's depth, which its picked floor fills in (M2j.9), and a profile's, from its walls
+/// with its side (M2j.10).
 const BOTTOM: &str = "/heights/bottom";
+const SIDE: &str = "/kind/profile/side";
+/// A chamfer's width and side, which its band fills in (M2j.11).
+const WIDTH: &str = "/kind/chamfer/width";
+const CHAMFER_SIDE: &str = "/kind/chamfer/side";
 
 /// An operation's contours being chosen in the 3D view.
 #[derive(Debug, Clone, PartialEq)]
@@ -148,9 +174,9 @@ pub struct GeometryMode {
     pub asked: Option<Value>,
     /// Why the cut region is not shown, or what it leaves uncut: the banner's note.
     pub region_note: Option<String>,
-    /// A pocket's floor and walls are picked (M2j.9): a click on a floor takes the walls
-    /// bounding it, a face of another kind is refused.
-    pub pocket: bool,
+    /// How faces are picked (`view3d::groups`): one at a time, a pocket's floor with its
+    /// walls (M2j.9), or a profile's loop of walls (M2j.10).
+    pub picking: Picking,
     /// Why the last click was refused (a pocket's face it cannot use): the banner says it
     /// until the next click that picks.
     pub refused: Option<String>,
@@ -170,51 +196,26 @@ impl GeometryMode {
         }
     }
 
-    /// A click (or Space) on contour or face `index`: [`Self::toggle`], except for a pocket's
-    /// faces (M2j.9), read against +Z in `scene`: a floor comes with the walls bounding it
-    /// (its neighbours that are walls rising from it) and goes with them; a wall is added or
-    /// removed alone; any other face is refused, and [`Self::refused`] says why.
+    /// A click (or Space) on contour or face `index`: [`Self::toggle`] for a contour; for a
+    /// face, the faces [`Picking::group`] takes with it (a pocket's floor with its walls, a
+    /// profile's loop of walls) are added together, or removed together when the face is
+    /// chosen. A face the operation cannot use adds nothing, and [`Self::refused`] says why.
     pub fn choose(&mut self, index: usize, scene: &PickScene) {
-        if !self.pocket {
+        if self.faces.is_none() {
             self.toggle(index);
             return;
         }
-        let shown = index.saturating_add(1);
-        let Some(face) = scene.face_kind(&self.part, index) else {
-            self.refused = Some(format!(
-                "Face {shown} cannot be read against the tool axis here: a pocket picks its \
-                 faces in a setup on the table, along +Z"
-            ));
-            return;
-        };
-        match face.kind {
-            FaceKindName::Floor => {
-                let height = face.height;
-                let walls: Vec<usize> = face
-                    .neighbours
-                    .iter()
-                    .copied()
-                    .filter(|&n| {
-                        scene.face_kind(&self.part, n).is_some_and(|w| {
-                            w.kind == FaceKindName::Wall
-                                && matches!((w.low, w.high, height),
-                                    (Some(l), Some(h), Some(f)) if (l + h) / 2.0 > f)
-                        })
-                    })
-                    .collect();
+        match self.picking.group(scene, &self.part, index) {
+            Ok(group) => {
                 let on = self.chosen.binary_search(&index).is_err();
-                for f in std::iter::once(index).chain(walls) {
+                for f in group {
                     if self.chosen.binary_search(&f).is_err() == on {
                         self.toggle(f);
                     }
                 }
                 self.refused = None;
             }
-            FaceKindName::Wall => {
-                self.toggle(index);
-                self.refused = None;
-            }
-            kind => self.refused = Some(refusal(shown, kind, face.angle_deg)),
+            Err(why) => self.refused = Some(why),
         }
     }
 
@@ -240,7 +241,7 @@ impl GeometryMode {
     /// The banner's note while floors at different heights are chosen (M2j.9): the pocket
     /// takes one, and *Done* leaves the depth as it is.
     pub fn floors_note(&self, scene: &PickScene) -> Option<String> {
-        if !self.pocket {
+        if self.picking != Picking::Pocket {
             return None;
         }
         let (a, b) = self.floor_height(scene).err()?;
@@ -254,6 +255,122 @@ impl GeometryMode {
             mm(a),
             mm(b)
         ))
+    }
+
+    /// A chamfer's side and width from the slopes chosen (M2j.11): the side of the outermost
+    /// band (the widest), `outside` round material and `inside` round a cavity, as for a
+    /// profile's walls; the width the mean of the chosen slopes' widths across the axis
+    /// (`groups::band_width`). `None` without slopes, or where the side cannot be told.
+    pub fn chamfer_values(&self, scene: &PickScene) -> Option<(&'static str, f64)> {
+        let mut bands: Vec<Vec<usize>> = Vec::new();
+        for &f in &self.chosen {
+            if bands.iter().any(|b| b.contains(&f)) {
+                continue;
+            }
+            let b: Vec<usize> = groups::band(scene, &self.part, f)
+                .into_iter()
+                .filter(|w| self.chosen.binary_search(w).is_ok())
+                .collect();
+            if !b.is_empty() {
+                bands.push(b);
+            }
+        }
+        let outer = bands.iter().max_by(|a, b| {
+            groups::extent(scene, &self.part, a).total_cmp(&groups::extent(scene, &self.part, b))
+        })?;
+        let side = match groups::round_material(scene, &self.part, outer)? {
+            true => "outside",
+            false => "inside",
+        };
+        Some((side, groups::band_width(scene, &self.part, &self.chosen)?))
+    }
+
+    /// The banner's note while a chamfer's slopes are chosen whose angle the tool's half angle
+    /// `tool_half_deg` does not fit (M2j.11): the bevel's angle to the axis is 90° less the
+    /// slopes' normal's, and a tool further from it than the chamfer's
+    /// `pathcraft_strategy::chamfer::ANGLE_TOL_DEG` leaves material, which the engine warns of
+    /// (`faces_differ`).
+    pub fn angle_note(&self, scene: &PickScene, tool_half_deg: Option<f64>) -> Option<String> {
+        if self.picking != Picking::Chamfer || self.chosen.is_empty() {
+            return None;
+        }
+        let angles: Vec<f64> = self
+            .chosen
+            .iter()
+            .filter_map(|&f| scene.face_kind(&self.part, f)?.angle_deg)
+            .collect();
+        if angles.is_empty() {
+            return None;
+        }
+        let bevel = 90.0 - angles.iter().sum::<f64>() / angles.len() as f64;
+        let deg = |v: f64| (v * 10.0).round() / 10.0;
+        match tool_half_deg {
+            Some(t) if (t - bevel).abs() > pathcraft_strategy::chamfer::ANGLE_TOL_DEG => {
+                Some(format!(
+                    "The slopes lie {}° from the tool axis, the tool's flank {}° (a {}° tool): \
+                     it leaves material on them, and Calculate warns that the angles differ",
+                    deg(bevel),
+                    deg(t),
+                    deg(2.0 * t)
+                ))
+            }
+            Some(_) => None,
+            None => Some(format!(
+                "The slopes lie {}° from the tool axis: choose a chamfer mill or a V-bit of {}° \
+                 for them",
+                deg(bevel),
+                deg(2.0 * bevel)
+            )),
+        }
+    }
+
+    /// The banner's note while a profile's walls are chosen whose side cannot be told (M2j.10):
+    /// *Done* then leaves the side and the bottom as they are.
+    pub fn walls_note(&self, scene: &PickScene) -> Option<String> {
+        (self.picking == Picking::Profile
+            && !self.chosen.is_empty()
+            && self.profile_values(scene).is_none())
+        .then(|| {
+            "The walls chosen do not tell which side the material is on (the view gives no \
+             normals for them), so Done leaves the side and the bottom as they are"
+                .to_owned()
+        })
+    }
+
+    /// A profile's side and bottom from the walls chosen (M2j.10), in the scene's frame: the
+    /// side of the outermost loop (the widest), `outside` round material and `inside` round a
+    /// cavity, as the strategy reads the loops' nesting (`pathcraft_strategy::profile`); the
+    /// bottom at the walls' lowest point. `None` without walls, or where the side cannot be
+    /// told.
+    pub fn profile_values(&self, scene: &PickScene) -> Option<(&'static str, f64)> {
+        // Each loop is walked once from its first chosen wall (`wall_loop` visits each face
+        // of the part once), so this costs the chosen loops times the part's faces at most.
+        let mut loops: Vec<Vec<usize>> = Vec::new();
+        for &f in &self.chosen {
+            if loops.iter().any(|l| l.contains(&f)) {
+                continue;
+            }
+            let l: Vec<usize> = groups::wall_loop(scene, &self.part, f)
+                .into_iter()
+                .filter(|w| self.chosen.binary_search(w).is_ok())
+                .collect();
+            if !l.is_empty() {
+                loops.push(l);
+            }
+        }
+        let outer = loops.iter().max_by(|a, b| {
+            groups::extent(scene, &self.part, a).total_cmp(&groups::extent(scene, &self.part, b))
+        })?;
+        let side = match groups::round_material(scene, &self.part, outer)? {
+            true => "outside",
+            false => "inside",
+        };
+        let low = self
+            .chosen
+            .iter()
+            .filter_map(|&f| scene.face_kind(&self.part, f)?.low)
+            .reduce(f64::min)?;
+        Some((side, low))
     }
 
     /// Moves the keyboard's current contour to the next one (`forward`) or the previous one
@@ -338,30 +455,9 @@ impl GeometryMode {
             part: self.part.clone(),
             chosen: self.chosen.clone(),
             current: self.current,
+            picking: self.picking,
         }
     }
-}
-
-/// Why a pocket cannot use face `shown` (numbered from 1) of `kind` (M2j.9), for the banner.
-fn refusal(shown: usize, kind: FaceKindName, angle: Option<f64>) -> String {
-    let why = match kind {
-        FaceKindName::Slope => match angle {
-            Some(a) => format!(
-                "is a slope at {}° to the tool axis",
-                (a * 10.0).round() / 10.0
-            ),
-            None => "is a slope".to_owned(),
-        },
-        FaceKindName::TurnedAway => {
-            "faces away from the tool: a tool along +Z cannot reach it".to_owned()
-        }
-        FaceKindName::Curved => "is curved".to_owned(),
-        FaceKindName::Empty => "has no area".to_owned(),
-        FaceKindName::Floor | FaceKindName::Wall => "is not offered".to_owned(),
-    };
-    format!(
-        "Face {shown} {why}; a pocket takes a floor and the walls round it, so it was not added"
-    )
 }
 
 /// The banner's tooltip: the pointer's and the keyboard's ways to choose.
@@ -390,6 +486,24 @@ impl Shell {
     /// The selection mode, while an operation's contours are chosen.
     pub fn geometry_mode(&self) -> Option<&GeometryMode> {
         self.geometry_mode.as_ref()
+    }
+
+    /// The half angle (degrees) of the tool the form `key` chooses, as the job has it (M2j.11):
+    /// `Some(Some(θ))` for a chamfer mill or a V-bit, `Some(None)` for a job tool of another
+    /// kind; `None` for a tool the job does not have yet (one from the library), which is not
+    /// judged.
+    fn form_tool_half_angle(&self, key: &str) -> Option<Option<f64>> {
+        let form = self.ws.forms.get(key)?;
+        let id = form.values.get("/tool").map(|s| s.trim().to_owned())?;
+        let job = self.ws.job.as_ref()?;
+        let tools = job.job["tools"].as_array()?;
+        let cutter = &tools
+            .iter()
+            .find(|t| t["id"].as_str() == Some(id.as_str()))?["tool"]["cutter"];
+        Some(match cutter["kind"].as_str() {
+            Some("chamfer" | "vbit") => cutter["angle"].as_f64().map(|a| a / 2.0),
+            _ => None,
+        })
     }
 
     /// The drawing an operation's contours come from, by the part chosen in its form (`part`,
@@ -484,6 +598,10 @@ impl Shell {
         let faces = self
             .usable_at(&crate::editors::op_kind(source), &part)
             .contains(PickKind::Face);
+        // On a rotary setup faces are read at the operation's index angle (M6.16).
+        if faces && let Some(why) = self.rotary_pick_why_not(key) {
+            return Some(why);
+        }
         self.mode_part(&part, faces).err()
     }
 
@@ -498,6 +616,9 @@ impl Shell {
         let kind = crate::editors::op_kind(&source);
         let usable = self.usable_at(&kind, part.as_deref().unwrap_or_default());
         let by_face = usable.contains(PickKind::Face);
+        if by_face && self.rotary_pick_why_not(key).is_some() {
+            return;
+        }
         let Ok((part, count)) = self.mode_part(part.as_deref().unwrap_or_default(), by_face) else {
             return;
         };
@@ -547,7 +668,7 @@ impl Shell {
             banner: None,
             asked: None,
             region_note: None,
-            pocket: by_face && kind == "pocket",
+            picking: Picking::of(&kind),
             refused: None,
         });
         self.repaint = true;
@@ -562,7 +683,13 @@ impl Shell {
         self.view.set_choosing(None);
         self.view.set_cut_region(None);
         self.repaint = true;
-        if !done || m.chosen == m.start || m.chosen.is_empty() {
+        // The same choice changes nothing, except that a pocket's or a profile's faces fill in
+        // the values they give (M2j.9, M2j.10), which the form may not have yet.
+        let fills = matches!(
+            m.picking,
+            Picking::Pocket | Picking::Profile | Picking::Chamfer
+        ) && m.faces.is_some();
+        if !done || (m.chosen == m.start && !fills) || m.chosen.is_empty() {
             return;
         }
         let Some(form) = self.ws.forms.get_mut(&m.form) else {
@@ -575,11 +702,17 @@ impl Shell {
                 return;
             };
             // In the workpiece frame, as the job's heights are (the scene may be in the job's).
-            let floor = m
-                .pocket
+            let floor = (m.picking == Picking::Pocket)
                 .then(|| m.floor_height(scene).ok().flatten())
                 .flatten()
                 .and_then(|h| self.view.workpiece_z(h));
+            let walls = (m.picking == Picking::Profile)
+                .then(|| m.profile_values(scene))
+                .flatten()
+                .and_then(|(side, low)| Some((side, self.view.workpiece_z(low)?)));
+            let band = (m.picking == Picking::Chamfer)
+                .then(|| m.chamfer_values(scene))
+                .flatten();
             let Some(mut entries) = m
                 .chosen
                 .iter()
@@ -599,12 +732,33 @@ impl Shell {
                 crate::labels::contour_list(&entries),
             );
             form.values.insert(FACES_FILE.to_owned(), sha.clone());
-            // A pocket's depth from its floor (M2j.9), as a change not applied yet that stays
-            // editable: a bottom the user then gives differently is the engine's
-            // `faces_differ` warning, or its error below the floor (D132).
+            // The values the faces give, as changes not applied yet that stay editable: a
+            // pocket's depth from its floor (M2j.9), a profile's side and bottom from its walls
+            // (M2j.10). Filled where the faces changed or the form has none: a value the user
+            // gave for the same faces stays, so the engine can say it differs (`faces_differ`)
+            // or refuse it where it would cut the part (D132).
+            let changed = m.chosen != m.start;
+            let mut fill = |key: &str, value: String| {
+                if changed || form.values.get(key).is_none_or(|v| v.trim().is_empty()) {
+                    form.values.insert(key.to_owned(), value);
+                }
+            };
             if let Some(h) = floor {
-                form.values
-                    .insert(BOTTOM.to_owned(), crate::form::number_text(&json!(h + 0.0)));
+                fill(BOTTOM, crate::form::number_text(&json!(h + 0.0)));
+            }
+            if let Some((side, low)) = walls {
+                fill(SIDE, side.to_owned());
+                fill(BOTTOM, crate::form::number_text(&json!(low + 0.0)));
+            }
+            // A chamfer's side and width from its band (M2j.11), the same way: a width or a
+            // side then given differently is the engine's warning or error (D132).
+            if let Some((side, width)) = band {
+                fill(CHAMFER_SIDE, side.to_owned());
+                // To the scene's own precision: its vertices are `f32`.
+                fill(
+                    WIDTH,
+                    crate::form::number_text(&json!(f64::from(width as f32) + 0.0)),
+                );
             }
         } else if m.from_all && m.chosen.len() == m.count {
             form.values
@@ -807,7 +961,12 @@ impl Shell {
         let (keys, (one, many)) = (m.keys(), m.nouns());
         let note = m.region_note.clone();
         let refused = m.refused.clone();
-        let floors = self.view.pick_scene().and_then(|s| m.floors_note(s));
+        let tool = self.form_tool_half_angle(&m.form);
+        let floors = self.view.pick_scene().and_then(|s| {
+            m.floors_note(s)
+                .or_else(|| m.walls_note(s))
+                .or_else(|| tool.and_then(|t| m.angle_note(s, t)))
+        });
         let (chips, kinds, hint) = (m.chips(), m.kinds, m.click_hint());
         // Along the top, right of the view cube (it stays in view), centred in the room left
         // there, or under the cube where that room is narrow (M2g.11).

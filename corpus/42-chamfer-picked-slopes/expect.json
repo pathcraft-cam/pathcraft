@@ -1,0 +1,31 @@
+{
+  "dialects": {
+    "fluidnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 0.0,
+        "max_warnings": 0.0,
+        "min_coverage_pct": 100.0
+      }
+    },
+    "linuxcnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 0.0,
+        "max_warnings": 0.0,
+        "min_coverage_pct": 100.0
+      }
+    }
+  },
+  "floors": {
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 0.0,
+    "max_warnings": 0.0,
+    "min_coverage_pct": 100.0
+  },
+  "job": "job.json",
+  "operations": [
+    "chamfer"
+  ],
+  "schema": "pathcraft.corpus-expect/1"
+}

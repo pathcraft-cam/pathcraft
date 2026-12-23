@@ -7211,7 +7211,7 @@
   },
   {
     "docs": {
-      "body": "The pipeline: strategy and linking (as `toolpath.generate`), the post for the machine's controller, then the oracle on the posted text, all files of a split job as one sequence on one stock. A `block` finding fails the command with `verification_failed` and every finding as a diagnostic, and nothing is written; there is no way to skip verification. `warn` findings come back as warnings with the written program. The report's `engagement` gives each operation's largest radial engagement and where it is, on the lines `ops` names; an operation whose kind declares an engagement target gets the warning `engagement_over_target` above it. `cycle_time` is the program's estimated run time on the machine (per-axis feed and acceleration limits, trapezoidal profiles, corner speeds), in total, per kind of motion and per operation; it is beside the oracle's report, not part of it. The session keeps the last judged run per job source and setup: a run whose job, machine and part files are the same as that one's is not run again, and returns and writes the same bytes (`engine::reuse`).\n\nCall it once the job validates. Give the job as `path`, `session: true` (the open job with its unsaved edits) or inline `job`; with `output` the program is written there (a file per tool when the machine has no tool changer), without it nothing is written and each file's `text` comes back. Returns the files, the oracle's report (`report.pass` is true; `report.counts` counts the findings by code), the lines of each operation (`ops`) and the cycle time.\n\nErrors: `verification_failed`: the oracle blocked the program and no file was written; each diagnostic is a finding with its code, message and file and line (`sim.render_png` gives the failing run's `ops`, which name the operation of a line). Change the job where the finding points (the operation's heights, feeds or geometry, the stock, the fixtures) and run again; never edit the G-code instead. `invalid_job`: fix the fields the diagnostics point at; an instance of the setup's `nesting` that reaches beyond the stock is one, located at its `placement`. `io`: a part file cannot be read, or the output cannot be written (missing, or outside the MCP server's workspace roots). `part_changed`: a part file is not the one the job was made with (its SHA-256 differs from `/parts/<i>/source/sha256`); if the new file is meant, set that field to the hash the message gives with `job.edit`.",
+      "body": "The pipeline: strategy and linking (as `toolpath.generate`), the post for the machine's controller, then the oracle on the posted text, all files of a split job as one sequence on one stock. A `block` finding fails the command with `verification_failed` and every finding as a diagnostic, and nothing is written; there is no way to skip verification. `warn` findings come back as warnings with the written program. The report's `engagement` gives each operation's largest radial engagement and where it is, on the lines `ops` names; an operation whose kind declares an engagement target gets the warning `engagement_over_target` above it. `cycle_time` is the program's estimated run time on the machine (per-axis feed and acceleration limits, trapezoidal profiles, corner speeds), in total, per kind of motion and per operation; it is beside the oracle's report, not part of it. A setup that turns the part on a rotary axis (`workholding: rotary`) is posted with its rotary words for a controller whose post writes them (LinuxCNC), the index rotations as `G0` with the rotary word alone, and judged on the oracle's tri-dexel stock with its own kinematics, the clearance cylinder and the fixtures of both frames; its report gives the coverage per face of the part and no `engagement` (an operation that declares a target gets the warning `engagement_not_measured`), and its cycle time counts the index rotations as rapids of the rotary axis. The session keeps the last judged run per job source and setup: a run whose job, machine and part files are the same as that one's is not run again, and returns and writes the same bytes (`engine::reuse`).\n\nCall it once the job validates. Give the job as `path`, `session: true` (the open job with its unsaved edits) or inline `job`; with `output` the program is written there (a file per tool when the machine has no tool changer), without it nothing is written and each file's `text` comes back. Returns the files, the oracle's report (`report.pass` is true; `report.counts` counts the findings by code), the lines of each operation (`ops`) and the cycle time.\n\nErrors: `verification_failed`: the oracle blocked the program and no file was written; each diagnostic is a finding with its code, message and file and line (`sim.render_png` gives the failing run's `ops`, which name the operation of a line). Change the job where the finding points (the operation's heights, feeds or geometry, the stock, the fixtures) and run again; never edit the G-code instead. `invalid_job`: fix the fields the diagnostics point at; an instance of the setup's `nesting` that reaches beyond the stock is one, located at its `placement`. `io`: a part file cannot be read, or the output cannot be written (missing, or outside the MCP server's workspace roots). `part_changed`: a part file is not the one the job was made with (its SHA-256 differs from `/parts/<i>/source/sha256`); if the new file is meant, set that field to the hash the message gives with `job.edit`. `unsupported`: the job asks for something this build does not do; a rotary setup needs its `verify_part` or a 3D part to be verified against, and a controller whose post writes rotary words.",
       "examples": [
         {
           "expect": {
@@ -7307,6 +7307,225 @@
             "output": "out.nc"
           },
           "title": "A job whose part file is missing"
+        },
+        {
+          "expect": {
+            "error": "unsupported"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "inline": {
+                  "axes": [
+                    {
+                      "dir": [
+                        1,
+                        0,
+                        0
+                      ],
+                      "kind": "linear",
+                      "max": 400,
+                      "max_accel": 800,
+                      "max_feed": 6000,
+                      "min": 0,
+                      "name": "X"
+                    },
+                    {
+                      "dir": [
+                        0,
+                        1,
+                        0
+                      ],
+                      "kind": "linear",
+                      "max": 300,
+                      "max_accel": 800,
+                      "max_feed": 6000,
+                      "min": 0,
+                      "name": "Y"
+                    },
+                    {
+                      "dir": [
+                        0,
+                        0,
+                        1
+                      ],
+                      "kind": "linear",
+                      "max": 0,
+                      "max_accel": 400,
+                      "max_feed": 2000,
+                      "min": -120,
+                      "name": "Z"
+                    },
+                    {
+                      "body": {
+                        "box": {
+                          "max": [
+                            70,
+                            210,
+                            -70
+                          ],
+                          "min": [
+                            0,
+                            90,
+                            -160
+                          ]
+                        }
+                      },
+                      "dir": [
+                        -1,
+                        0,
+                        0
+                      ],
+                      "kind": "rotary",
+                      "max_accel": 1440,
+                      "max_feed": 7200,
+                      "name": "A",
+                      "pivot": [
+                        0,
+                        150,
+                        -90
+                      ],
+                      "range": "continuous"
+                    }
+                  ],
+                  "controller": {
+                    "dialect": "linuxcnc",
+                    "overrides": {}
+                  },
+                  "feeds": {
+                    "max_cut": 5000,
+                    "max_plunge": 1000,
+                    "rapid_estimate": 6000
+                  },
+                  "id": "generic-linuxcnc-4axis-400x300",
+                  "kinematics": {
+                    "part_side": [
+                      "A"
+                    ],
+                    "tool_side": [
+                      "X",
+                      "Y",
+                      "Z"
+                    ]
+                  },
+                  "name": "Generic LinuxCNC 4-axis mill 400x300",
+                  "notes": "A generic mill run by LinuxCNC with a rotary A axis bolted to the table along X (a motor head at the left, the axis 90 mm below the spindle's home, a tailstock moved by hand), for tests and examples; not a product. A turns the part the RS274 way (counterclockwise seen from +X from the workpiece's point of view), so its direction in the chain is -X; LinuxCNC's default wrapped linear axis, WRAPPED_ROTARY off. G54 is on the axis: zero Y and Z on the centreline. Limits are typical values, check your machine.",
+                  "schema": "pathcraft.machine/1",
+                  "spindle": {
+                    "control": "pwm",
+                    "directions": [
+                      "cw",
+                      "ccw"
+                    ],
+                    "max_rpm": 24000,
+                    "min_rpm": 1000,
+                    "spinup_s": 3.0
+                  },
+                  "tool_change": {
+                    "procedure": "split_files",
+                    "type": "manual"
+                  },
+                  "wcs_hint": {
+                    "G54": [
+                      150,
+                      150,
+                      -90
+                    ]
+                  }
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "clearance": {
+                    "cylinder": {}
+                  },
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "heights": {
+                        "bottom": 13
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6",
+                      "tool_axis": {
+                        "indexed": {
+                          "joints": {
+                            "A": 90
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          40,
+                          15,
+                          15
+                        ],
+                        "min": [
+                          0,
+                          -15,
+                          -15
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "explicit": [
+                        0,
+                        0,
+                        0
+                      ]
+                    },
+                    "register": "G54"
+                  },
+                  "workholding": {
+                    "rotary": {
+                      "joint": "A"
+                    }
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "output": "bar.ngc"
+          },
+          "title": "A rotary setup on the 4-axis LinuxCNC mill is planned and posted, and needs a 3D part to be verified against"
         }
       ],
       "read_only": false,
@@ -10776,7 +10995,7 @@
   },
   {
     "docs": {
-      "body": "The library is what the front end loaded at start, sorted by id. An id is looked up in `--machines` or `$PATHCRAFT_MACHINES`, then in `machines/` of the user's configuration directory, then in the built-in library; `source` names the file a machine came from and `shadows` the files of the same id it hides. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`). Call it to choose a machine for a new job, or to see the travel a job's stock and fixtures must fit in: X, Y and Z travel are in mm, in machine coordinates. The dialect is the controller's G-code dialect the post writes for and the oracle reads with.",
+      "body": "The library is what the front end loaded at start, sorted by id. An id is looked up in `--machines` or `$PATHCRAFT_MACHINES`, then in `machines/` of the user's configuration directory, then in the built-in library; `source` names the file a machine came from and `shadows` the files of the same id it hides. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`). Call it to choose a machine for a new job, or to see the travel a job's stock and fixtures must fit in: X, Y and Z travel are in mm, in machine coordinates. A rotary axis gives its range in degrees (none when continuous), `part_side` when it turns the part, which a setup's rotary workholding names, and `removable` when it is a unit a setup mounts or not (`rotary_mounted`, D44). The dialect is the controller's G-code dialect the post writes for and the oracle reads with.",
       "examples": [
         {
           "expect": {
@@ -10829,7 +11048,7 @@
         }
       ],
       "read_only": true,
-      "summary": "List the machines of the machine library, with their dialect and axes (a linear axis with its travel)."
+      "summary": "List the machines of the machine library, with their dialect and axes (a linear axis with its travel, a rotary one with its range and whether it turns the part)."
     },
     "id": "machine.list",
     "output_schema": {
@@ -10837,6 +11056,10 @@
         "AxisSummary": {
           "description": "One machine axis.",
           "properties": {
+            "continuous": {
+              "description": "A rotary axis that turns without limit.",
+              "type": "boolean"
+            },
             "dir": {
               "description": "The direction it moves the tool relative to the workpiece (linear) or turns about\n(rotary), in machine coordinates.",
               "items": {
@@ -10869,6 +11092,27 @@
             "name": {
               "description": "The axis letter (X, Y, Z, A, B, C).",
               "type": "string"
+            },
+            "part_side": {
+              "description": "A rotary axis that turns the part (on the part side of the kinematic chain), which a\nsetup can hold its part on (`workholding.rotary.joint`).",
+              "type": "boolean"
+            },
+            "range_deg": {
+              "description": "A rotary axis's range, `[min, max]` in degrees; absent for a linear axis and for a\nrotary axis that turns without limit (`continuous`).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "removable": {
+              "description": "A rotary unit that can be taken off the table (D44): a setup says whether it is mounted\n(`rotary_mounted`).",
+              "type": "boolean"
             }
           },
           "required": [
@@ -11297,6 +11541,246 @@
             }
           },
           "title": "Add a second facing pass at a finer stepover"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "design",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    },
+                    {
+                      "id": "design-mirrored",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      },
+                      "transform": [
+                        [
+                          -1,
+                          0,
+                          0,
+                          40
+                        ],
+                        [
+                          0,
+                          1,
+                          0,
+                          0
+                        ],
+                        [
+                          0,
+                          0,
+                          1,
+                          0
+                        ]
+                      ]
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "pocket-board",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "pocket-clear",
+                          "kind": {
+                            "pocket": {
+                              "clears": "pocket"
+                            }
+                          },
+                          "tool": "flat3"
+                        },
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "design"
+                          },
+                          "heights": {
+                            "bottom": -2
+                          },
+                          "id": "pocket",
+                          "kind": {
+                            "vcarve": {
+                              "flat_bottom": true
+                            }
+                          },
+                          "tool": "v60"
+                        }
+                      ],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    },
+                    {
+                      "id": "plug-board",
+                      "operations": [],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat3",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 3,
+                          "kind": "flat"
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 50,
+                        "name": "3 mm flat",
+                        "number": 1,
+                        "shank_d": 3,
+                        "stickout": 20
+                      }
+                    },
+                    {
+                      "id": "v60",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "angle": 60,
+                          "d": 12,
+                          "kind": "vbit",
+                          "tip_d": 0
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 55,
+                        "name": "60 degree V-bit",
+                        "number": 2,
+                        "shank_d": 6,
+                        "stickout": 25
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/setups/1/operations"
+              ],
+              "modified": true,
+              "op_id": "plug",
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "op": {
+              "feeds": {
+                "cut": 600,
+                "plunge": 300,
+                "rpm": 18000
+              },
+              "geometry": {
+                "part": "design-mirrored"
+              },
+              "id": "plug",
+              "kind": {
+                "vcarve": {
+                  "inlay": {
+                    "depth": 2.5,
+                    "glue_gap": 0.5,
+                    "margin": 3,
+                    "of": "pocket"
+                  }
+                }
+              },
+              "tool": "v60"
+            },
+            "setup": "plug-board"
+          },
+          "title": "Add the plug of an inlay (D79): it takes the regions, V-bit and depths from its pocket `pocket` on the other board"
         },
         {
           "before": [
@@ -13853,6 +14337,523 @@
             "id": "carve"
           },
           "title": "A V-carving whose walls meet the outline 1.5 mm below the stock top (an inlay's plug)"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "design",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    },
+                    {
+                      "id": "design-mirrored",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      },
+                      "transform": [
+                        [
+                          -1,
+                          0,
+                          0,
+                          40
+                        ],
+                        [
+                          0,
+                          1,
+                          0,
+                          0
+                        ],
+                        [
+                          0,
+                          0,
+                          1,
+                          0
+                        ]
+                      ]
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "pocket-board",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "pocket-clear",
+                          "kind": {
+                            "pocket": {
+                              "clears": "pocket"
+                            }
+                          },
+                          "tool": "flat3"
+                        },
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "design"
+                          },
+                          "heights": {
+                            "bottom": -2
+                          },
+                          "id": "pocket",
+                          "kind": {
+                            "vcarve": {
+                              "flat_bottom": true
+                            }
+                          },
+                          "tool": "v60"
+                        }
+                      ],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    },
+                    {
+                      "id": "plug-board",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "plug-clear",
+                          "kind": {
+                            "pocket": {
+                              "clears": "plug"
+                            }
+                          },
+                          "tool": "flat3"
+                        },
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "design-mirrored"
+                          },
+                          "id": "plug",
+                          "kind": {
+                            "vcarve": {
+                              "inlay": {
+                                "depth": 2.5,
+                                "glue_gap": 0.5,
+                                "margin": 3,
+                                "of": "pocket"
+                              }
+                            }
+                          },
+                          "tool": "v60"
+                        }
+                      ],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat3",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 3,
+                          "kind": "flat"
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 50,
+                        "name": "3 mm flat",
+                        "number": 1,
+                        "shank_d": 3,
+                        "stickout": 20
+                      }
+                    },
+                    {
+                      "id": "v60",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "angle": 60,
+                          "d": 12,
+                          "kind": "vbit",
+                          "tip_d": 0
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 55,
+                        "name": "60 degree V-bit",
+                        "number": 2,
+                        "shank_d": 6,
+                        "stickout": 25
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "ok": {
+              "changed": [
+                "/setups/1/operations/1/kind/vcarve/inlay/glue_gap"
+              ],
+              "modified": true,
+              "redo": 0,
+              "undo": 1
+            }
+          },
+          "params": {
+            "changes": {
+              "kind": {
+                "vcarve": {
+                  "inlay": {
+                    "glue_gap": 0.3
+                  }
+                }
+              }
+            },
+            "id": "plug"
+          },
+          "title": "A wider glue gap for an inlay's plug"
+        },
+        {
+          "before": [
+            {
+              "command": "job.open",
+              "params": {
+                "job": {
+                  "machine": {
+                    "ref": {
+                      "id": "generic-grbl-300x300"
+                    }
+                  },
+                  "meta": {
+                    "name": "block"
+                  },
+                  "parts": [
+                    {
+                      "id": "design",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    },
+                    {
+                      "id": "design-mirrored",
+                      "source": {
+                        "format": "dxf",
+                        "path": "design.dxf",
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      },
+                      "transform": [
+                        [
+                          -1,
+                          0,
+                          0,
+                          40
+                        ],
+                        [
+                          0,
+                          1,
+                          0,
+                          0
+                        ],
+                        [
+                          0,
+                          0,
+                          1,
+                          0
+                        ]
+                      ]
+                    }
+                  ],
+                  "schema": "pathcraft.job/1",
+                  "setups": [
+                    {
+                      "id": "pocket-board",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "pocket-clear",
+                          "kind": {
+                            "pocket": {
+                              "clears": "pocket"
+                            }
+                          },
+                          "tool": "flat3"
+                        },
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "design"
+                          },
+                          "heights": {
+                            "bottom": -2
+                          },
+                          "id": "pocket",
+                          "kind": {
+                            "vcarve": {
+                              "flat_bottom": true
+                            }
+                          },
+                          "tool": "v60"
+                        }
+                      ],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    },
+                    {
+                      "id": "plug-board",
+                      "operations": [
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "id": "plug-clear",
+                          "kind": {
+                            "pocket": {
+                              "clears": "plug"
+                            }
+                          },
+                          "tool": "flat3"
+                        },
+                        {
+                          "feeds": {
+                            "cut": 600,
+                            "plunge": 300,
+                            "rpm": 18000
+                          },
+                          "geometry": {
+                            "part": "design-mirrored"
+                          },
+                          "id": "plug",
+                          "kind": {
+                            "vcarve": {
+                              "inlay": {
+                                "depth": 2.5,
+                                "glue_gap": 0.5,
+                                "margin": 3,
+                                "of": "pocket"
+                              }
+                            }
+                          },
+                          "tool": "v60"
+                        }
+                      ],
+                      "stock": {
+                        "material": {
+                          "wood": {
+                            "kind": "maple"
+                          }
+                        },
+                        "shape": {
+                          "box": {
+                            "max": [
+                              40,
+                              30,
+                              12
+                            ],
+                            "min": [
+                              0,
+                              0,
+                              0
+                            ]
+                          }
+                        }
+                      },
+                      "wcs": {
+                        "origin": {
+                          "stock_corner": {
+                            "x": "min",
+                            "y": "min",
+                            "z": "top"
+                          }
+                        },
+                        "register": "G54"
+                      }
+                    }
+                  ],
+                  "tools": [
+                    {
+                      "id": "flat3",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "d": 3,
+                          "kind": "flat"
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 50,
+                        "name": "3 mm flat",
+                        "number": 1,
+                        "shank_d": 3,
+                        "stickout": 20
+                      }
+                    },
+                    {
+                      "id": "v60",
+                      "tool": {
+                        "center_cutting": true,
+                        "cutter": {
+                          "angle": 60,
+                          "d": 12,
+                          "kind": "vbit",
+                          "tip_d": 0
+                        },
+                        "flute_length": 12,
+                        "flutes": 2,
+                        "gauge_length": 55,
+                        "name": "60 degree V-bit",
+                        "number": 2,
+                        "shank_d": 6,
+                        "stickout": 25
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_job"
+          },
+          "params": {
+            "changes": {
+              "kind": {
+                "vcarve": {
+                  "start_depth": 1.5
+                }
+              }
+            },
+            "id": "plug"
+          },
+          "title": "An inlay's plug may not set the start depth it takes from its pocket"
         },
         {
           "before": [
@@ -16939,7 +17940,7 @@
   },
   {
     "docs": {
-      "body": "The stock of `sim.stock`, bit for bit, on the same grid (`stride`, `max_cells`), for a player that moves on frame by frame. The session keeps the oracle's resumable stock simulation per playback: forward it runs only the moves between `from` and `to` (at most `max_steps` steps; `at` says where it got), and returns the rectangle of cells that changed with their heights. Without `from`, or with `from` after `to`, it returns the whole grid at `to`, from the nearest of the keyframes it keeps while it advances (a memory budget of 128 MiB). The result depends only on the parameters, never on earlier calls, which only make it faster. Uses the program of the last `job.run` of the session for the job source and setup, or runs that pipeline first, as `sim.stock`. No G-code is returned or written. Call it from a player that steps through a program; for one stock, `sim.stock` is simpler.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`max_steps` of 0, `stride`, `max_cells`).",
+      "body": "The stock of `sim.stock`, bit for bit, on the same grid (`stride`, `max_cells`), for a player that moves on frame by frame. The session keeps the oracle's resumable stock simulation per playback: forward it runs only the moves between `from` and `to` (at most `max_steps` steps; `at` says where it got), and returns the rectangle of cells that changed with their heights. Without `from`, or with `from` after `to`, it returns the whole grid at `to`, from the nearest of the keyframes it keeps while it advances (a memory budget of 128 MiB). The result depends only on the parameters, never on earlier calls, which only make it faster. Uses the program of the last `job.run` of the session for the job source and setup, or runs that pipeline first, as `sim.stock`. No G-code is returned or written. Call it from a player that steps through a program; for one stock, `sim.stock` is simpler. On a setup that turns the part on a rotary axis the stock is the oracle's tri-dexel one, as `sim.stock` gives it: the changed cells of the grid of its Z rays' tops, and its Z rays whole as `region` whenever one changed.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`max_steps` of 0, `stride`, `max_cells`).",
       "examples": [
         {
           "expect": {
@@ -17594,7 +18595,7 @@
   },
   {
     "docs": {
-      "body": "Runs the pipeline of `job.run`, or takes the run the session judged for the same inputs as `job.run` does (or, with `gcode`, reads those files as `gcode.verify` does), and draws the oracle's final heightmap seen from above: +Y up, light from the north-west, uncut stock sand-coloured, cut stock blue from the stock bottom (dark) to its top (light), no stock dark grey. The picture is drawn whether or not the program passes, so a gouge can be seen; `pass` and the report say whether it did. No G-code is written. The bytes depend only on the inputs. Call it after `job.run` fails, to see where the findings are; it returns the failing run's `ops` too, which name the operation of each line. Over MCP the PNG comes as image content.\n\nErrors: `io` when a part or G-code file cannot be read, or the PNG cannot be written; `invalid_params` for a parameter out of range (`size`) or without exactly one of `path`, `session: true` and `job`.",
+      "body": "Runs the pipeline of `job.run`, or takes the run the session judged for the same inputs as `job.run` does (or, with `gcode`, reads those files as `gcode.verify` does), and draws the oracle's final heightmap seen from above: +Y up, light from the north-west, uncut stock sand-coloured, cut stock blue from the stock bottom (dark) to its top (light), no stock dark grey. The picture is drawn whether or not the program passes, so a gouge can be seen; `pass` and the report say whether it did. No G-code is written. The bytes depend only on the inputs. Call it after `job.run` fails, to see where the findings are; it returns the failing run's `ops` too, which name the operation of each line. On a setup that turns the part on a rotary axis it draws the oracle's tri-dexel stock from above instead, the top of each Z ray, cut where the ray's material is not the stock's before the program. Over MCP the PNG comes as image content.\n\nErrors: `io` when a part or G-code file cannot be read, or the PNG cannot be written; `invalid_params` for a parameter out of range (`size`) or without exactly one of `path`, `session: true` and `job`.",
       "examples": [
         {
           "expect": {
@@ -18200,7 +19201,7 @@
   },
   {
     "docs": {
-      "body": "Uses the programs the last `job.run` of this session posted and the oracle judged for the job source (`path`, `session` or inline) and setup, passed or not; when there are none, it runs the pipeline of `job.run` first (generate, post, verify; nothing is written), or takes the run the session judged for the same inputs, and keeps the result. A step is a line with at least one move, over the files in order; `at: k` is the stock after the first k steps: the oracle's own final stock of the program cut off after that line, so playback shows what the oracle checked, never the preview. `at_many` asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the program once, up to the furthest step asked, without its checks; at most `max_stocks` stocks per call. The grid is reduced by `stride` (each cell the lowest of the cells it covers) to fit `max_cells`; more cells than that are an error, never a cut-off grid. The path (`include_path`) is the program read with the dialect's profile and the oracle's forward kinematics, arcs as chords within `tolerance`, with each step's file and line so a G-code view can follow, and each segment's seconds of machine time (`seconds_f32`, `waits`) from the cycle-time estimate of `job.run`, or, where there is none, from length over feed (`timing` says which and why). Bulk arrays are base64 of little-endian numbers. No G-code is returned or written. Call it to see the stock at a finding's line (`at` is a step, not a line: `include_path` maps steps to lines); heights are in mm in the workpiece frame.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`stride`, `max_cells`, more than `max_stocks` stocks) or a grid larger than `max_cells`: raise `stride`.",
+      "body": "Uses the programs the last `job.run` of this session posted and the oracle judged for the job source (`path`, `session` or inline) and setup, passed or not; when there are none, it runs the pipeline of `job.run` first (generate, post, verify; nothing is written), or takes the run the session judged for the same inputs, and keeps the result. A step is a line with at least one move, over the files in order; `at: k` is the stock after the first k steps: the oracle's own final stock of the program cut off after that line, so playback shows what the oracle checked, never the preview. `at_many` asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the program once, up to the furthest step asked, without its checks; at most `max_stocks` stocks per call. The grid is reduced by `stride` (each cell the lowest of the cells it covers) to fit `max_cells`; more cells than that are an error, never a cut-off grid. The path (`include_path`) is the program read with the dialect's profile and the oracle's forward kinematics, arcs as chords within `tolerance`, with each step's file and line so a G-code view can follow, and each segment's seconds of machine time (`seconds_f32`, `waits`) from the cycle-time estimate of `job.run`, or, where there is none, from length over feed (`timing` says which and why). Bulk arrays are base64 of little-endian numbers. No G-code is returned or written. Call it to see the stock at a finding's line (`at` is a step, not a line: `include_path` maps steps to lines); heights are in mm in the workpiece frame. A setup that turns the part on a rotary axis is judged on the oracle's tri-dexel stock, and that stock is what plays back: its Z rays come as `region` (each ray's material intervals over its cell, drawn as the mesh of a thread's region) and the grid holds their tops; the path's `rotary` gives the joint's angle at each point, to turn the scene by so the part turns as the program turns it.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`stride`, `max_cells`, more than `max_stocks` stocks) or a grid larger than `max_cells`: raise `stride`.",
       "examples": [
         {
           "expect": {
@@ -18931,6 +19932,17 @@
               "description": "Base64 of little-endian `f32`, six per point: the tip x, y, z and the tool axis x, y, z\nin the workpiece frame. Point 0 is the program start; segment `i` runs from point `i` to\npoint `i + 1`.",
               "type": "string"
             },
+            "rotary": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SimRotary"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A setup that turns the part on a rotary axis (M6.17): the joint's angle at each point,\nto turn the scene by so that the part turns as the program turns it. Absent on a table\nsetup."
+            },
             "seconds_f32": {
               "description": "Base64 of little-endian `f32`, one per segment: the seconds of machine time its motion\ntakes (0 for a jump), so playback runs in real time; `timing` says by which model.",
               "type": "string"
@@ -19030,6 +20042,46 @@
             "intervals",
             "columns_i32",
             "intervals_f32"
+          ],
+          "type": "object"
+        },
+        "SimRotary": {
+          "description": "How the part turns during playback (`engine::sim_rotary`): at point `i` of the path, turn\nthe whole scene (part, stock, path and tool) by `angles_f32[i]` degrees about the line\nthrough `axis_point` along `axis_dir` (right-hand rule): the tool then stands along +Z, as\non the machine. The angle is the joint's value up to whole turns, continuous along the path.",
+          "properties": {
+            "angles_f32": {
+              "description": "Base64 of little-endian `f32`, one per point of the path: the joint's angle, degrees.",
+              "type": "string"
+            },
+            "axis_dir": {
+              "description": "The axis's direction (unit).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "axis_point": {
+              "description": "A point of the joint's axis in the workpiece frame, mm.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "joint": {
+              "description": "The rotary joint that turns the part (its G-code letter).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "joint",
+            "axis_point",
+            "axis_dir",
+            "angles_f32"
           ],
           "type": "object"
         },
@@ -24254,7 +25306,7 @@
   },
   {
     "docs": {
-      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). A part with instances in the setup (`nesting`) is drawn at every placement, its instances' triangles or curves one after another, and `instances` says which run is which instance's, with its box. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`).",
+      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). A part with instances in the setup (`nesting`) is drawn at every placement, its instances' triangles or curves one after another, and `instances` says which run is which instance's, with its box. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). A setup that turns the part on a rotary axis also gets `rotary`: the axis through the WCS origin, the clearance cylinder's radii and each operation's index angle with the motion into its frame; `op` gives the whole scene in that operation's frame (`frame: operation`), the 3D part, the stock's box and the toolpath's tips and tool axes turned as they stand at its angle, a drawing as it is (D65). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`), or `op` on a job without a setup; `unknown_reference` when `op` names no operation of the setup.",
       "examples": [
         {
           "expect": {
@@ -24464,6 +25516,24 @@
             "session": true
           },
           "title": "A setup without operations: its stock in the workpiece frame, the origin at the stock's top front left corner"
+        },
+        {
+          "before": [
+            {
+              "command": "job.new",
+              "params": {
+                "machine": "generic-grbl-300x300"
+              }
+            }
+          ],
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "op": "op-1",
+            "session": true
+          },
+          "title": "An operation's frame asked of a job without a setup"
         },
         {
           "expect": {
@@ -24736,6 +25806,11 @@
               "const": "job",
               "description": "The job frame: the job has no setup yet.",
               "type": "string"
+            },
+            {
+              "const": "operation",
+              "description": "The frame of operation `operation` (`op`): the workpiece frame turned to its index\nposition, the tool axis +Z; the workpiece frame for an operation with a fixed axis.",
+              "type": "string"
             }
           ]
         },
@@ -24757,6 +25832,40 @@
           "required": [
             "lines_u32",
             "files"
+          ],
+          "type": "object"
+        },
+        "IndexView": {
+          "description": "An operation's index position on a rotary setup.",
+          "properties": {
+            "deg": {
+              "description": "The joint's angle, degrees: the operation's `indexed` angle, 0 for a fixed axis.",
+              "format": "double",
+              "type": "number"
+            },
+            "op": {
+              "type": "string"
+            },
+            "to_operation": {
+              "description": "The motion from the workpiece frame into the operation's frame (`kin::part_motion`):\nthree rows `[r0, r1, r2, t]`, a point `p` going to `R·p + t`. The part stands there as it\nstands under the tool at that angle.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "deg",
+            "to_operation"
           ],
           "type": "object"
         },
@@ -25067,8 +26176,19 @@
                 "null"
               ]
             },
+            "face_frame": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Frame"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `face_kinds`: the frame they are read in, the scene's `frame` (`workpiece` on a\ntable setup, `operation` at an index position)."
+            },
             "face_kinds": {
-              "description": "With `face_triangles` or `planar_faces`: each face, in the same order, read against the\ntool axis `face_axis` (`pathcraft_strategy::picked`, M2j.8): its kind, normal, extent\nalong the axis and the faces it shares an edge with. A front end picks a pocket's floor,\na whole loop of walls or a chamfer's band from it, and says why a face is not offered,\nnever guessing a kind of its own. Given for a setup on the table, whose operations\nmachine along the workpiece frame's +Z; absent without a setup and for a rotary setup,\nwhose operations each have their own axis (a `face_kinds` info says so).",
+              "description": "With `face_triangles` or `planar_faces`: each face, in the same order, read against the\ntool axis `face_axis` (`pathcraft_strategy::picked`, M2j.8): its kind, normal, extent\nalong the axis and the faces it shares an edge with. A front end picks a pocket's floor,\na whole loop of walls or a chamfer's band from it, and says why a face is not offered,\nnever guessing a kind of its own. Given for a setup on the table, whose operations\nmachine along the workpiece frame's +Z; absent without a setup and for a rotary setup,\nwhose operations each have their own axis (a `face_kinds` info says so), unless `op`\nnames an operation of it at an index angle: then they are read against that\noperation's tool axis, +Z of its frame (`face_frame: operation`). An operation whose\ntool axis turns while it cuts (wrapped, simultaneous) or points another way has none.",
               "items": {
                 "$ref": "#/$defs/FaceKindView"
               },
@@ -25172,17 +26292,90 @@
           ],
           "type": "object"
         },
+        "RotaryView": {
+          "description": "A rotary setup's axis, clearance cylinder and index positions (architecture §12.1).",
+          "properties": {
+            "axis_dir": {
+              "description": "The joint's direction (unit; positive turns by the right-hand rule), in the scene's\nframe. The turn to an index position leaves the axis where it is.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "axis_point": {
+              "description": "A point of the joint's axis, in the scene's frame: the WCS origin (D63).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "clearance_r": {
+              "description": "The radius links stay outside of (`clearance_r`, D64), mm.",
+              "format": "double",
+              "type": "number"
+            },
+            "joint": {
+              "description": "The rotary joint that turns the part (its G-code letter).",
+              "type": "string"
+            },
+            "operations": {
+              "description": "Each operation of the setup, in the job's order, at its index position.",
+              "items": {
+                "$ref": "#/$defs/IndexView"
+              },
+              "type": "array"
+            },
+            "safe_r": {
+              "description": "The clearance cylinder's radius about the axis (`safe_r`, D64), mm.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "joint",
+            "axis_point",
+            "axis_dir",
+            "safe_r",
+            "clearance_r",
+            "operations"
+          ],
+          "type": "object"
+        },
         "SceneView": {
           "properties": {
             "frame": {
               "$ref": "#/$defs/Frame",
               "description": "Coordinates are in mm, in this frame."
             },
+            "operation": {
+              "description": "With frame `operation`: the operation whose frame it is.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "parts": {
               "items": {
                 "$ref": "#/$defs/PartView"
               },
               "type": "array"
+            },
+            "rotary": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RotaryView"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A setup that turns the part on a rotary axis: the axis, the clearance cylinder and the\nindex position of each operation."
             },
             "setup": {
               "description": "The setup shown; empty when the job has no setup (its parts alone, in the job frame).",
@@ -25370,6 +26563,14 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "op": {
+          "default": null,
+          "description": "An operation id of the setup: the scene in that operation's frame (its index position\non a rotary setup, where the tool axis is +Z). Default: the workpiece frame.",
+          "type": [
+            "string",
             "null"
           ]
         },

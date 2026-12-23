@@ -192,11 +192,12 @@ pub fn usable_by(op_kind: &str) -> PickKinds {
 }
 
 /// What an operation of `op_kind` can use on its geometry part, `solid` when that is a 3D part:
-/// [`usable_by`], except that a pocket on a 3D part picks its floor and walls (M2j.9) where
-/// on a drawing it picks contours.
+/// [`usable_by`], except that a pocket on a 3D part picks its floor and walls (M2j.9), a
+/// profile its loops of walls (M2j.10) and a chamfer its bands of slopes (M2j.11), where on a
+/// drawing they pick contours.
 pub fn usable_on(op_kind: &str, solid: bool) -> PickKinds {
     match op_kind {
-        "pocket" if solid => PickKinds::of(&[PickKind::Face]),
+        "pocket" | "profile" | "chamfer" if solid => PickKinds::of(&[PickKind::Face]),
         _ => usable_by(op_kind),
     }
 }

@@ -22,6 +22,8 @@ use pathcraft_engine::preview::MoveClass;
 /// Line classes beyond the move classes (`MoveClass::id` is 0…8).
 pub const CLASS_DRAWING: u32 = 13;
 pub const CLASS_STOCK: u32 = 14;
+/// The rotary axis and its clearance cylinder (M6.16), shown with the stock.
+pub const CLASS_ROTARY: u32 = 15;
 /// Number of palette entries.
 pub const PALETTE_LEN: usize = 16;
 
@@ -171,6 +173,9 @@ pub fn palette() -> [[f32; 4]; PALETTE_LEN] {
     if let Some(e) = p.get_mut(CLASS_STOCK as usize) {
         *e = [0.80, 0.68, 0.45, 1.0];
     }
+    if let Some(e) = p.get_mut(CLASS_ROTARY as usize) {
+        *e = [0.45, 0.70, 0.85, 1.0];
+    }
     p
 }
 
@@ -183,7 +188,7 @@ pub fn visible_mask(hidden: &[MoveClass], show_stock: bool, show_drawings: bool)
         }
     }
     if show_stock {
-        mask |= 1 << CLASS_STOCK;
+        mask |= 1 << CLASS_STOCK | 1 << CLASS_ROTARY;
     }
     if show_drawings {
         mask |= 1 << CLASS_DRAWING;
@@ -475,7 +480,8 @@ pub fn build(scene: &Scene) -> Result<SceneBuffers, String> {
     let path_points = scene.toolpath.as_ref().map_or(0, |t| t.points.len());
     let path_segments = scene.toolpath.as_ref().map_or(0, |t| t.segments());
     let drawing_lines: usize = scene.drawings.iter().map(|d| d.lines.len()).sum();
-    let stock_lines = if scene.stock.is_some() { 12 } else { 0 };
+    let rotary = scene.rotary_lines();
+    let stock_lines = if scene.stock.is_some() { 12 } else { 0 } + rotary.len();
     let line_vertex_count = path_points
         .checked_add(drawing_lines.saturating_mul(2))
         .and_then(|n| n.checked_add(stock_lines * 2))
@@ -558,6 +564,14 @@ pub fn build(scene: &Scene) -> Result<SceneBuffers, String> {
                 }
             }
         }
+    }
+    // The rotary axis and its clearance cylinder (M6.16), counted with the stock's lines.
+    for [a, b] in &rotary {
+        let shift = |p: [f64; 3]| [0, 1, 2].map(|k| p[k] - origin[k]);
+        push_line_vertex(&mut lines, shift(*a), CLASS_ROTARY);
+        push_line_vertex(&mut lines, shift(*b), CLASS_ROTARY);
+        pair(&mut idx, next, next + 1);
+        next += 2;
     }
     // The levels of detail: simplified toolpath pairs, then the same drawing and stock pairs.
     let mut lods = Vec::new();

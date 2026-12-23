@@ -50,6 +50,15 @@
 //! depth on the same path; a higher pass is the same cone further from the part. Loops, arcs
 //! and lead-ins are `profile`'s (`track`).
 //!
+//! **Picked slopes (M2j.6).** On a 3D part the edges come from the chamfer faces picked on it
+//! (`faces`): each band's lower loop is an edge as above, and the band, not the tool, sets where
+//! the cut lies: its top at the band's top, its lower end at the band's lower loop (or at the
+//! operation's narrower `width` below its top), the centre where the flank stays on the band's
+//! free side whatever the tool's angle. The faces give the side, the width and the angle of the
+//! tool that fits them; an operation value that would put the tool into the part is an error,
+//! one that only leaves material a warning (D132; `faces` has the rules). The faces already show
+//! where bevels meet, so `bevels_meet` is a drawing's check.
+//!
 //! **The way out.** A rapid is judged as the cylinder of the cutter's body radius from its tip
 //! (oracle.md §2, "Rapids"), and a cone in its own cut has stock within that radius: it cannot
 //! leave by a rapid. So every pass ends with a straight move up along the axis to the highest
@@ -57,6 +66,10 @@
 //! plunge; the retract starts there. A lead-out has no place before that move, so the job's
 //! validation refuses one.
 
+mod faces;
+pub use faces::ANGLE_TOL_DEG;
+#[cfg(test)]
+mod faces_tests;
 #[cfg(test)]
 mod tests;
 
@@ -79,6 +92,7 @@ use crate::profile::track_rooms;
 use crate::track::Traced;
 use crate::track::Track;
 use pathcraft_geom::OffsetLimits;
+use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
@@ -86,6 +100,7 @@ use pathcraft_geom::offset_regions;
 use pathcraft_job::Chamfer;
 use pathcraft_job::ChamferSide;
 use pathcraft_job::CutDirection;
+use pathcraft_job::Selection;
 use pathcraft_tool::Cutter;
 
 /// At most this many passes (AGENTS.md rule 3).
@@ -218,15 +233,33 @@ enum Unchecked {
 /// with its length, and their whole length. A boundary has its region on the left.
 type Loops = (Vec<(Vec<Vec2>, f64)>, f64);
 
-fn edge_loops(regions: &[Region]) -> Result<Loops, Unchecked> {
+/// What one operation may spend, over all its edges (AGENTS.md rule 3): points of linearised
+/// paths and edges ([`MAX_POINTS`]) and distances computed by the checks ([`MAX_CHECKS`]).
+#[derive(Debug, Clone, Copy)]
+struct Budget {
+    points: usize,
+    checks: usize,
+}
+
+impl Budget {
+    fn new() -> Self {
+        Budget {
+            points: MAX_POINTS,
+            checks: MAX_CHECKS,
+        }
+    }
+}
+
+fn edge_loops(regions: &[Region], budget: &mut Budget) -> Result<Loops, Unchecked> {
     let too_large = |e: pathcraft_geom::GeomError| Unchecked::TooLarge(e.to_string());
     let mut loops: Vec<(Vec<Vec2>, f64)> = Vec::new();
-    let mut budget = MAX_POINTS;
     let mut perimeter = 0.0;
     for r in regions {
         for b in std::iter::once(r.outer()).chain(r.holes()) {
-            let mut pts = b.linearize(LINEARIZE_TOL, budget).map_err(too_large)?;
-            budget = budget.saturating_sub(pts.len());
+            let mut pts = b
+                .linearize(LINEARIZE_TOL, budget.points)
+                .map_err(too_large)?;
+            budget.points = budget.points.saturating_sub(pts.len());
             if let Some(&first) = pts.first() {
                 pts.push(first);
             }
@@ -241,15 +274,24 @@ fn edge_loops(regions: &[Region]) -> Result<Loops, Unchecked> {
 }
 
 /// The sampling step along `perimeter` mm of edges when each sample is measured against
-/// `against` segments: [`EDGE_STEP`], or further apart to stay within [`MAX_CHECKS`];
-/// `too_large` beyond [`MAX_EDGE_STEP`].
-fn sample_step(perimeter: f64, against: usize, what: &str) -> Result<f64, Unchecked> {
-    let step = EDGE_STEP.max(perimeter * against as f64 / MAX_CHECKS as f64);
+/// `against` segments: [`EDGE_STEP`], or further apart to stay within what is left of the
+/// operation's checks, which it takes; `too_large` beyond [`MAX_EDGE_STEP`].
+fn sample_step(
+    perimeter: f64,
+    against: usize,
+    what: &str,
+    budget: &mut Budget,
+) -> Result<f64, Unchecked> {
+    let step = EDGE_STEP.max(perimeter * against as f64 / budget.checks as f64);
     if step.is_nan() || step > MAX_EDGE_STEP {
         return Err(Unchecked::TooLarge(format!(
             "{perimeter:.0} mm of edges against {against} segments are too many to check {what}"
         )));
     }
+    let spent = ((perimeter / step).ceil() + 1.0) * against as f64;
+    budget.checks = budget
+        .checks
+        .saturating_sub(spent.min(usize::MAX as f64) as usize);
     Ok(step)
 }
 
@@ -290,11 +332,12 @@ fn unbevelled(
     paths: &[Traced],
     off: f64,
     cancel: &pathcraft_geom::Cancel,
+    budget: &mut Budget,
 ) -> Result<Vec<(Vec2, f64)>, Unchecked> {
     let edges: Vec<(Vec2, Vec2)> = paths.iter().flat_map(Traced::edges).collect();
-    let (loops, perimeter) = edge_loops(regions)?;
+    let (loops, perimeter) = edge_loops(regions, budget)?;
     // One distance per sample and path edge.
-    let step = sample_step(perimeter, edges.len(), "where the tool fits")?;
+    let step = sample_step(perimeter, edges.len(), "where the tool fits", budget)?;
     let reach = off + REACH_TOL;
     let reached = |p: Vec2| near(&edges, p, reach);
     let mut out = Vec::new();
@@ -374,8 +417,9 @@ fn meeting(
     edges: &[(Vec2, Vec2)],
     off: f64,
     cancel: &pathcraft_geom::Cancel,
+    budget: &mut Budget,
 ) -> Result<Vec<Met>, Unchecked> {
-    let (loops, perimeter) = edge_loops(regions)?;
+    let (loops, perimeter) = edge_loops(regions, budget)?;
     // Each segment with the unit normal pointing into the material: boundaries have their
     // region on the left.
     let into = |d: Vec2| if outside { d.perp() } else { -d.perp() };
@@ -389,7 +433,7 @@ fn meeting(
         })
         .collect();
     let against = segs.len().saturating_add(edges.len());
-    let step = sample_step(perimeter, against, "where the bevels meet")?;
+    let step = sample_step(perimeter, against, "where the bevels meet", budget)?;
     let reach = off + REACH_TOL;
     // The wall's width from `p` along `n` and how far its top drops, when it drops.
     let narrow = |p: Vec2, n: Vec2| -> Option<(f64, f64)> {
@@ -507,7 +551,9 @@ impl Strategy for Chamfer {
         let reach = depth + under;
         let widest = cone.big_r - cone.a - under * cone.t;
         let flank = ctx.tool.flute_length.min(cone.h);
-        if !(reach.is_finite() && reach <= flank * (1.0 + 1e-12)) {
+        // Picked slopes check their own cut (`faces`).
+        let picked = matches!(ctx.select, Selection::Faces(_));
+        if !picked && !(reach.is_finite() && reach <= flank * (1.0 + 1e-12)) {
             let tool = format!("tool T{} ({})", ctx.tool.number, ctx.tool.name);
             return if widest > 0.0 && cone.h <= ctx.tool.flute_length {
                 err(
@@ -542,7 +588,7 @@ impl Strategy for Chamfer {
                 )
             };
         }
-        let top = ctx.stock.max.z;
+        let stock_top = ctx.stock.max.z;
         if let Some(t) = h.top
             && !t.is_finite()
         {
@@ -553,14 +599,14 @@ impl Strategy for Chamfer {
             );
         }
         if let Some(t) = h.top
-            && (t - top).abs() > EPS
+            && (t - stock_top).abs() > EPS
         {
             return err(
                 code::UNSUPPORTED,
                 "/heights/top",
                 format!(
-                    "chamfer bevels the edges at the stock top ({top}): edges at {t} are not \
-                     implemented (above a lower edge the cone widens into whatever material \
+                    "chamfer bevels the edges at the stock top ({stock_top}): edges at {t} are \
+                     not implemented (above a lower edge the cone widens into whatever material \
                      stands higher beside it, which needs the material an earlier operation \
                      left); remove `heights.top`"
                 ),
@@ -575,94 +621,45 @@ impl Strategy for Chamfer {
                 format!("must be above 0, is {s}"),
             );
         }
-        // Raised by the allowance and by the margin against rounding (module docs).
-        let lift = allow_z + WALL_MARGIN;
-        let Some(tips) = passes(top + lift, depth, h.step_down, under) else {
-            return err(
-                code::TOO_LARGE,
-                "/heights/step_down",
-                format!("more than {MAX_PASSES} passes"),
-            );
-        };
-        let lowest = tips.last().copied().unwrap_or(top);
-        if let Some(floor) = h.bottom
-            && lowest < floor - EPS
-        {
-            return err(
-                code::INVALID_VALUE,
-                "/heights/bottom",
-                format!(
-                    "the tip runs at {lowest:.3} ({depth:.3} mm of bevel and {under} mm of tip \
-                     offset below the edge at {top}), below the floor {floor}; use a narrower \
-                     bevel or a smaller tip offset"
-                ),
-            );
-        }
-        let stock_bottom = ctx.stock.min.z;
-        if lowest.is_nan() || lowest < stock_bottom - EPS {
-            return err(
-                code::INVALID_VALUE,
-                "/kind/chamfer/width",
-                format!(
-                    "the tip runs at {lowest:.3} ({depth:.3} mm of bevel and {under} mm of tip \
-                     offset below the edge at {top}), below the stock's bottom {stock_bottom}; \
-                     use a narrower bevel, a smaller tip offset or a tool of a wider angle"
-                ),
-            );
-        }
-
-        // How wide the cone is where the bevel ends: the centre stays that far from the walls.
-        let c = cone.a + under * cone.t;
-        let off = c + allow_xy + WALL_MARGIN;
-        let outside = self.side == ChamferSide::Outside;
-        let climb = self.direction == CutDirection::Climb;
-        // Climb keeps the remaining material on the right of the travel, conventional on the left.
-        let keep = Some(if climb { Side::Right } else { Side::Left });
-        let geo = |ri: usize, e: pathcraft_geom::GeomError| {
-            StrategyError::new(
-                code::INVALID_VALUE,
-                format!("{op}/geometry"),
-                format!("region {ri}: {e}"),
-            )
-        };
         let mut diagnostics = Vec::new();
-        let mut budget = MAX_POINTS;
-        let too_many = |m: String| StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), m);
-        let mut paths: Vec<Traced> = Vec::new();
-        // The tool-centre areas the paths bound (for measuring room for leads).
-        let mut sets: Vec<Region> = Vec::new();
-        let regions = planar::selected_regions(ctx, &ctx.select)?;
-        let all = |e: pathcraft_geom::GeomError| {
-            StrategyError::new(
-                code::INVALID_VALUE,
-                format!("{op}/geometry"),
-                format!("the selected regions grown by {off:.3} mm: {e}"),
-            )
-        };
-        // The areas whose boundaries the centre follows.
-        if outside {
-            // Grown together: where two regions stand closer than the cone is wide, their
-            // grown areas merge, and the centre stays out of the gap between them.
-            sets = offset_regions(&regions, off, OffsetLimits::default()).map_err(all)?;
+        // The edges and how each is cut: a drawing's at the stock top, picked slopes' from
+        // their bands (`faces`).
+        let cuts: Vec<Cut> = if picked {
+            faces::cuts(self, ctx, &cone, &mut diagnostics)?
         } else {
-            for (ri, r) in regions.iter().enumerate() {
-                ctx.checkpoint()?;
-                sets.extend(
-                    r.offset(-off, OffsetLimits::default())
-                        .map_err(|e| geo(ri, e))?,
-                );
-            }
+            vec![Cut {
+                regions: planar::selected_regions(ctx, &ctx.select)?,
+                top: stock_top,
+                depth,
+                under,
+                centre: cone.a + under * cone.t,
+                meet: true,
+                upper: Vec::new(),
+                upper_width: 0.0,
+            }]
+        };
+        let params = Params {
+            cone,
+            width,
+            // Raised by the allowance and by the margin against rounding (module docs).
+            lift: allow_z + WALL_MARGIN,
+            allow_xy,
+        };
+        let mut chains = Vec::new();
+        let mut budget = Budget::new();
+        for cut in &cuts {
+            ctx.checkpoint()?;
+            bevel(
+                self,
+                ctx,
+                &params,
+                cut,
+                &mut budget,
+                &mut chains,
+                &mut diagnostics,
+            )?;
         }
-        // Boundaries have their area on the left. Climb keeps the remaining material on the
-        // right: for `outside` that is the regions (reverse), for `inside` it is the material
-        // around them (keep).
-        let reverse = outside == climb;
-        for g in &sets {
-            for b in std::iter::once(g.outer()).chain(g.holes()) {
-                paths.push(traced(b, reverse, keep, &mut budget).map_err(too_many)?);
-            }
-        }
-        if paths.is_empty() {
+        if chains.is_empty() {
             return err(
                 code::NOTHING_TO_CUT,
                 "/geometry",
@@ -670,138 +667,6 @@ impl Strategy for Chamfer {
                  fits beside"
                     .to_owned(),
             );
-        }
-
-        // Where the cone's width does not fit beside the edge (module docs).
-        ctx.checkpoint()?;
-        let unreached = unbevelled(&regions, &paths, off, &ctx.cancel).map_err(|e| match e {
-            Unchecked::Cancelled => crate::cancelled(op),
-            Unchecked::TooLarge(m) => too_many(m),
-        })?;
-        for (at, length) in unreached.iter().take(MAX_REPORTED) {
-            diagnostics.push(Diagnostic {
-                severity: Severity::Warning,
-                code: code::UNREACHABLE,
-                pointer: format!("{op}/geometry"),
-                message: format!(
-                    "the tool, {:.3} mm wide at its tip offset, does not fit beside {length:.1} mm \
-                     of edge near {at} (an inside corner, a gap, a hole or a pocket tighter than \
-                     that); the edge there is not bevelled, or only in part",
-                    2.0 * c
-                ),
-            });
-        }
-        if unreached.len() > MAX_REPORTED {
-            diagnostics.push(Diagnostic {
-                severity: Severity::Warning,
-                code: code::UNREACHABLE,
-                pointer: format!("{op}/geometry"),
-                message: format!(
-                    "{} more places where the tool does not fit beside the edge",
-                    unreached.len() - MAX_REPORTED
-                ),
-            });
-        }
-
-        // Where the bevels cut a wall's top away (module docs).
-        ctx.checkpoint()?;
-        let path_edges: Vec<(Vec2, Vec2)> = paths.iter().flat_map(Traced::edges).collect();
-        let met = meeting(
-            &regions,
-            outside,
-            width,
-            depth,
-            &path_edges,
-            off,
-            &ctx.cancel,
-        )
-        .map_err(|e| match e {
-            Unchecked::Cancelled => crate::cancelled(op),
-            Unchecked::TooLarge(m) => too_many(m),
-        })?;
-        // A wall is met from both its sides: a stretch beside one already reported is the
-        // same wall.
-        let mut shown: Vec<&Met> = Vec::new();
-        let mut more = 0usize;
-        for m in &met {
-            let same = |e: &&Met| e.points.iter().any(|&q| (q - m.at).length() <= 2.0 * width);
-            if shown.iter().any(same) {
-                continue;
-            }
-            if shown.len() == MAX_REPORTED {
-                more += 1;
-                continue;
-            }
-            shown.push(m);
-            diagnostics.push(Diagnostic {
-                severity: Severity::Warning,
-                code: code::BEVELS_MEET,
-                pointer: format!("{op}/geometry"),
-                message: format!(
-                    "the bevels cut away the top of the material along {:.1} mm of edge near \
-                     {}: it is {:.3} mm wide there, narrower than the bevels {width} mm wide cut \
-                     into it from its edges, so the edge drops by up to {:.3} mm",
-                    m.length, m.at, m.width, m.drop
-                ),
-            });
-        }
-        if more > 0 {
-            diagnostics.push(Diagnostic {
-                severity: Severity::Warning,
-                code: code::BEVELS_MEET,
-                pointer: format!("{op}/geometry"),
-                message: format!("{more} more places where the bevels cut a wall's top away"),
-            });
-        }
-
-        // Room for leads, measured only when the operation asks for them.
-        let waste = Some(if climb { Side::Left } else { Side::Right });
-        let edges: Vec<(Vec2, Vec2)> = if ctx.wants_leads {
-            paths.iter().flat_map(Traced::edges).collect()
-        } else {
-            vec![]
-        };
-        let allowed = |p: Vec2| {
-            let inside = sets.iter().any(|r| r.contains(p));
-            if outside { !inside } else { inside }
-        };
-        // Whether the cone, as wide as it is at the stock's top, meets the stock box when it
-        // comes down at `p` to the tip height `z`: only then the entry lowers it into material.
-        let stock = ctx.stock;
-        let enters = |p: Vec2, z: f64| {
-            if z >= stock.max.z {
-                return false;
-            }
-            let rho = (cone.a + (stock.max.z - z) * cone.t).min(cone.big_r);
-            let dx = (stock.min.x - p.x).max(p.x - stock.max.x).max(0.0);
-            let dy = (stock.min.y - p.y).max(p.y - stock.max.y).max(0.0);
-            Vec2::new(dx, dy).length() < rho
-        };
-        let material_top = top;
-        let mut chains = Vec::new();
-        for (gi, path) in paths.iter().enumerate() {
-            let whole: Track = path.whole();
-            let (lead_room, line_room) = track_rooms(&whole, waste, &edges, &allowed);
-            let start = whole.first();
-            for &z in &tips {
-                let (mut points, mut bends) = whole.lift(z);
-                // The way out (module docs): straight up to the material's top.
-                crate::feed_out(&mut points, &mut bends, material_top);
-                chains.push(Chain {
-                    points,
-                    bends,
-                    material_top,
-                    enters_material: start.is_none_or(|p| enters(p, z)),
-                    dwell: None,
-                    group: gi,
-                    entry_room: 0.0,
-                    waste,
-                    lead_room,
-                    line_room,
-                    feed_scale: Vec::new(),
-                    power: Vec::new(),
-                });
-            }
         }
         Ok(Plan {
             toolpath: Toolpath {
@@ -813,4 +678,288 @@ impl Strategy for Chamfer {
             diagnostics,
         })
     }
+}
+
+/// What every edge of one operation is bevelled with: the cone, the bevel's width, the lift of
+/// the tip (allowance and margin) and the allowance across the axis.
+#[derive(Debug, Clone, Copy)]
+struct Params {
+    cone: Cone,
+    width: f64,
+    lift: f64,
+    allow_xy: f64,
+}
+
+/// How the edges of `regions` are cut: the bevel's top at `top`, its lowest pass `depth` below
+/// it with the tip `under` further down, the tool's centre `centre` from the edge (before the
+/// allowance and the margin); `meet` checks where the bevels cut a wall's top away (a drawing's
+/// edges; the faces of a 3D part already show it).
+#[derive(Debug, Clone)]
+pub(super) struct Cut {
+    pub regions: Vec<Region>,
+    pub top: f64,
+    pub depth: f64,
+    pub under: f64,
+    pub centre: f64,
+    pub meet: bool,
+    /// A picked band's upper loops, `upper_width` from its lower ones: where the centre runs
+    /// over the band (a narrower cut), the cut is checked for reach at them (`bevel`).
+    pub upper: Vec<Polyline>,
+    pub upper_width: f64,
+}
+
+/// Bevels the edges of `cut` as `op` asks within the operation's `budget`: appends their
+/// chains (each path's group after those already in `chains`) and warnings.
+fn bevel(
+    op_kind: &Chamfer,
+    ctx: &Context,
+    p: &Params,
+    cut: &Cut,
+    budget: &mut Budget,
+    chains: &mut Vec<Chain>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<(), StrategyError> {
+    let op = ctx.op_pointer.as_str();
+    let err =
+        |code, field: &str, msg: String| Err(StrategyError::new(code, format!("{op}{field}"), msg));
+    let (cone, width, under, depth, top) = (p.cone, p.width, cut.under, cut.depth, cut.top);
+    let regions = cut.regions.as_slice();
+    let off = cut.centre + p.allow_xy + WALL_MARGIN;
+    let h = ctx.heights;
+    let Some(tips) = passes(top + p.lift, depth, h.step_down, under) else {
+        return err(
+            code::TOO_LARGE,
+            "/heights/step_down",
+            format!("more than {MAX_PASSES} passes"),
+        );
+    };
+    let lowest = tips.last().copied().unwrap_or(top);
+    if let Some(floor) = h.bottom
+        && lowest < floor - EPS
+    {
+        return err(
+            code::INVALID_VALUE,
+            "/heights/bottom",
+            format!(
+                "the tip runs at {lowest:.3} ({depth:.3} mm of bevel and {under} mm of tip \
+                     offset below the edge at {top}), below the floor {floor}; use a narrower \
+                     bevel or a smaller tip offset"
+            ),
+        );
+    }
+    let stock_bottom = ctx.stock.min.z;
+    if lowest.is_nan() || lowest < stock_bottom - EPS {
+        return err(
+            code::INVALID_VALUE,
+            "/kind/chamfer/width",
+            format!(
+                "the tip runs at {lowest:.3} ({depth:.3} mm of bevel and {under} mm of tip \
+                     offset below the edge at {top}), below the stock's bottom {stock_bottom}; \
+                     use a narrower bevel, a smaller tip offset or a tool of a wider angle"
+            ),
+        );
+    }
+
+    // How far the centre stays from the edge: the cone's width where a drawing's bevel ends.
+    let c = cut.centre;
+    let outside = op_kind.side == ChamferSide::Outside;
+    let climb = op_kind.direction == CutDirection::Climb;
+    // Climb keeps the remaining material on the right of the travel, conventional on the left.
+    let keep = Some(if climb { Side::Right } else { Side::Left });
+    let geo = |ri: usize, e: pathcraft_geom::GeomError| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{op}/geometry"),
+            format!("region {ri}: {e}"),
+        )
+    };
+    let too_many = |m: String| StrategyError::new(code::TOO_LARGE, format!("{op}/geometry"), m);
+    let mut paths: Vec<Traced> = Vec::new();
+    // The tool-centre areas the paths bound (for measuring room for leads).
+    let mut sets: Vec<Region> = Vec::new();
+    let all = |e: pathcraft_geom::GeomError| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{op}/geometry"),
+            format!("the selected regions grown by {off:.3} mm: {e}"),
+        )
+    };
+    // The areas whose boundaries the centre follows.
+    if outside {
+        // Grown together: where two regions stand closer than the cone is wide, their
+        // grown areas merge, and the centre stays out of the gap between them.
+        sets = offset_regions(regions, off, OffsetLimits::default()).map_err(all)?;
+    } else {
+        for (ri, r) in regions.iter().enumerate() {
+            ctx.checkpoint()?;
+            sets.extend(
+                r.offset(-off, OffsetLimits::default())
+                    .map_err(|e| geo(ri, e))?,
+            );
+        }
+    }
+    // Boundaries have their area on the left. Climb keeps the remaining material on the
+    // right: for `outside` that is the regions (reverse), for `inside` it is the material
+    // around them (keep).
+    let reverse = outside == climb;
+    for g in &sets {
+        for b in std::iter::once(g.outer()).chain(g.holes()) {
+            paths.push(traced(b, reverse, keep, &mut budget.points).map_err(too_many)?);
+        }
+    }
+
+    // Where the cone's width does not fit beside the edge (module docs).
+    ctx.checkpoint()?;
+    // A picked band's cut is checked for reach at the band's upper loops, the top of the cut,
+    // whatever the centre's side of the edge (a narrower cut runs it over the band): a straight
+    // run passes them `off` + the band's width away (a signed distance from the edge), and
+    // wherever the path keeps further from them, round a reflex corner, the cone leaves the
+    // cut's corner standing. A drawing's edge is its own target.
+    let (checked, reach): (Vec<Region>, f64) = if cut.upper.is_empty() {
+        (regions.to_vec(), off)
+    } else {
+        let mut upper = Vec::with_capacity(cut.upper.len());
+        for l in &cut.upper {
+            let ccw = match l.signed_area() {
+                Some(a) if a < 0.0 => l.reversed(),
+                _ => l.clone(),
+            };
+            upper.push(Region::new(ccw, Vec::new()).map_err(|e| geo(0, e))?);
+        }
+        (upper, (off + cut.upper_width).max(0.0))
+    };
+    let unreached =
+        unbevelled(&checked, &paths, reach, &ctx.cancel, budget).map_err(|e| match e {
+            Unchecked::Cancelled => crate::cancelled(op),
+            Unchecked::TooLarge(m) => too_many(m),
+        })?;
+    for (at, length) in unreached.iter().take(MAX_REPORTED) {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            code: code::UNREACHABLE,
+            pointer: format!("{op}/geometry"),
+            message: format!(
+                "the tool, {:.3} mm wide at its tip offset, does not fit beside {length:.1} mm \
+                     of edge near {at} (an inside corner, a gap, a hole or a pocket tighter than \
+                     that); the edge there is not bevelled, or only in part",
+                2.0 * c
+            ),
+        });
+    }
+    if unreached.len() > MAX_REPORTED {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            code: code::UNREACHABLE,
+            pointer: format!("{op}/geometry"),
+            message: format!(
+                "{} more places where the tool does not fit beside the edge",
+                unreached.len() - MAX_REPORTED
+            ),
+        });
+    }
+
+    // Where the bevels cut a wall's top away (module docs).
+    ctx.checkpoint()?;
+    let path_edges: Vec<(Vec2, Vec2)> = paths.iter().flat_map(Traced::edges).collect();
+    let met = if cut.meet {
+        meeting(
+            regions,
+            outside,
+            width,
+            depth,
+            &path_edges,
+            off,
+            &ctx.cancel,
+            budget,
+        )
+        .map_err(|e| match e {
+            Unchecked::Cancelled => crate::cancelled(op),
+            Unchecked::TooLarge(m) => too_many(m),
+        })?
+    } else {
+        Vec::new()
+    };
+    // A wall is met from both its sides: a stretch beside one already reported is the
+    // same wall.
+    let mut shown: Vec<&Met> = Vec::new();
+    let mut more = 0usize;
+    for m in &met {
+        let same = |e: &&Met| e.points.iter().any(|&q| (q - m.at).length() <= 2.0 * width);
+        if shown.iter().any(same) {
+            continue;
+        }
+        if shown.len() == MAX_REPORTED {
+            more += 1;
+            continue;
+        }
+        shown.push(m);
+        diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            code: code::BEVELS_MEET,
+            pointer: format!("{op}/geometry"),
+            message: format!(
+                "the bevels cut away the top of the material along {:.1} mm of edge near \
+                     {}: it is {:.3} mm wide there, narrower than the bevels {width} mm wide cut \
+                     into it from its edges, so the edge drops by up to {:.3} mm",
+                m.length, m.at, m.width, m.drop
+            ),
+        });
+    }
+    if more > 0 {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            code: code::BEVELS_MEET,
+            pointer: format!("{op}/geometry"),
+            message: format!("{more} more places where the bevels cut a wall's top away"),
+        });
+    }
+
+    // Room for leads, measured only when the operation asks for them.
+    let waste = Some(if climb { Side::Left } else { Side::Right });
+    let edges: Vec<(Vec2, Vec2)> = if ctx.wants_leads { path_edges } else { vec![] };
+    let allowed = |p: Vec2| {
+        let inside = sets.iter().any(|r| r.contains(p));
+        if outside { !inside } else { inside }
+    };
+    // Whether the cone, as wide as it is at the stock's top, meets the stock box when it
+    // comes down at `p` to the tip height `z`: only then the entry lowers it into material.
+    let stock = ctx.stock;
+    let enters = |p: Vec2, z: f64| {
+        if z >= stock.max.z {
+            return false;
+        }
+        let rho = (cone.a + (stock.max.z - z) * cone.t).min(cone.big_r);
+        let dx = (stock.min.x - p.x).max(p.x - stock.max.x).max(0.0);
+        let dy = (stock.min.y - p.y).max(p.y - stock.max.y).max(0.0);
+        Vec2::new(dx, dy).length() < rho
+    };
+    // The way out goes up to the highest material: the stock's top, or the bevel's where
+    // that is higher.
+    let material_top = top.max(stock.max.z);
+    let first_group = chains.iter().map(|c| c.group + 1).max().unwrap_or(0);
+    for (gi, path) in paths.iter().enumerate() {
+        let whole: Track = path.whole();
+        let (lead_room, line_room) = track_rooms(&whole, waste, &edges, &allowed);
+        let start = whole.first();
+        for &z in &tips {
+            let (mut points, mut bends) = whole.lift(z);
+            // The way out (module docs): straight up to the material's top.
+            crate::feed_out(&mut points, &mut bends, material_top);
+            chains.push(Chain {
+                points,
+                bends,
+                material_top,
+                enters_material: start.is_none_or(|p| enters(p, z)),
+                dwell: None,
+                group: first_group + gi,
+                entry_room: 0.0,
+                waste,
+                lead_room,
+                line_room,
+                feed_scale: Vec::new(),
+                power: Vec::new(),
+            });
+        }
+    }
+    Ok(())
 }

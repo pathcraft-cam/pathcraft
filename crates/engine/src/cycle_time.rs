@@ -61,6 +61,18 @@
 //!   (`p` the rise per radian) and `a` the axis-limited acceleration along its largest radial
 //!   component; tangential acceleration is limited along the tangent the same way. Junctions
 //!   use the arc's end tangents.
+//! * **Rotary rapids** (M6.14): M6 turns a rotary joint only in rapids (D67), an index rotation
+//!   being a G0 with the rotary word alone (architecture §12.1). Such a G0 is a straight line in
+//!   joint space, all joints starting and ending together, as LinuxCNC and grblHAL document
+//!   their rapids (gcode.md §2 item 15): with `d_i` each joint's travel (mm, or degrees for a
+//!   rotary joint) and `s` the share of the move done, no joint exceeds its own limit when
+//!   `ds/dt ≤ min_i max_feed_i / |d_i|` and `d²s/dt² ≤ min_i max_accel_i / |d_i|`, which is the
+//!   same coordination as the linear moves' (Altintas ch. 6: the axis that needs longest sets
+//!   the move's time) in units of the move. `rapid_estimate` caps the linear part as for any
+//!   rapid. The move is a profile of length 1 in `s` that starts and ends at rest: the tip's
+//!   path in the workpiece frame turns about the axis, so there is no tangent to blend with
+//!   the moves beside it. A feed move that turns a rotary joint (M7, inverse time) is
+//!   `unsupported_axis_mode`.
 //! * **Dwells** (G4) add their seconds. **Tool changes** (each M6, and each file after the first
 //!   of a split job, where the operator changes the tool) and **pauses** (M0, M1, M60) wait for
 //!   a person or a changer, so they are counted, not timed: the total is cutting, rapids and
@@ -74,7 +86,8 @@
 //!   event of the reader its share (a move's profile time, a dwell's seconds), which add up to
 //!   the total before its rounding.
 //!
-//! Rotary motion is `unsupported_axis_mode` (rule 7) and G28/G30, whose target only the
+//! Feed moves with rotary motion are `unsupported_axis_mode` (rule 7), a rotary rapid on a
+//! machine that gives no limits for its joint `invalid_job`, and G28/G30, whose target only the
 //! controller knows, `unsupported`: never a silent skip. Every number comes from `sqrt`,
 //! `geom::m` and the four operations, in program order (architecture §10).
 
@@ -125,6 +138,8 @@ pub struct AxisRate {
 pub struct Limits {
     /// X, Y and Z; `None` when the machine does not give the axis.
     pub axes: [Option<AxisRate>; 3],
+    /// A, B and C: deg/min and deg/s²; `None` when the machine has no such rotary axis.
+    pub rotary: [Option<AxisRate>; 3],
     /// The rapid cap, mm/min (`feeds.rapid_estimate`).
     pub rapid: f64,
     /// [`DEFAULT_CORNER_TOLERANCE_MM`] unless a test says otherwise.
@@ -148,8 +163,23 @@ impl Limits {
                 _ => None,
             })
         };
+        let turn = |letter: &str| {
+            machine.axes.iter().find_map(|a| match a {
+                Axis::Rotary {
+                    name,
+                    max_feed,
+                    max_accel,
+                    ..
+                } if name == letter => Some(AxisRate {
+                    max_feed: *max_feed,
+                    max_accel: *max_accel,
+                }),
+                _ => None,
+            })
+        };
         Limits {
             axes: [rate("X"), rate("Y"), rate("Z")],
+            rotary: [turn("A"), turn("B"), turn("C")],
             rapid: machine.feeds.rapid_estimate,
             corner_tolerance: DEFAULT_CORNER_TOLERANCE_MM,
         }
@@ -290,6 +320,8 @@ struct Rates {
     accel: [f64; 3],
     /// mm/s.
     rapid: f64,
+    /// A, B and C: deg/s and deg/s², checked like the linear ones; `None` without the axis.
+    rotary: [Option<(f64, f64)>; 3],
     corner_tolerance: f64,
 }
 
@@ -342,10 +374,26 @@ impl Rates {
                 ),
             ));
         }
+        let mut rotary = [None; 3];
+        for (slot, (axis, letter)) in rotary.iter_mut().zip(l.rotary.iter().zip(["A", "B", "C"])) {
+            if let Some(r) = axis {
+                if !positive(r.max_feed) || !positive(r.max_accel) {
+                    return Err(EstimateError::new(
+                        code::INVALID_JOB,
+                        format!(
+                            "axis {letter}: max_feed {} and max_accel {} must be finite and above 0",
+                            r.max_feed, r.max_accel
+                        ),
+                    ));
+                }
+                *slot = Some((r.max_feed / 60.0, r.max_accel));
+            }
+        }
         Ok(Rates {
             feed,
             accel,
             rapid: l.rapid / 60.0,
+            rotary,
             corner_tolerance: l.corner_tolerance,
         })
     }
@@ -550,8 +598,13 @@ impl Estimator {
             };
             match &ev.kind {
                 EventKind::Rapid { from, to } => {
-                    no_rotary(from, to).map_err(|m| at(line, code::UNSUPPORTED_AXIS_MODE, m))?;
-                    self.straight(from.xyz, to.xyz, None, place);
+                    let turns = rotary_travel(from, to);
+                    if turns.iter().all(|d| *d == 0.0) {
+                        self.straight(from.xyz, to.xyz, None, place);
+                    } else {
+                        self.rotary_rapid(to.xyz - from.xyz, turns, place)
+                            .map_err(|(c, m)| at(line, c, m))?;
+                    }
                 }
                 EventKind::Linear {
                     from,
@@ -674,6 +727,63 @@ impl Estimator {
         });
     }
 
+    /// A rapid that turns a rotary joint ("Rotary rapids"): `d` the linear travel, `turns` the
+    /// travel of A, B and C in degrees. It starts and ends at rest.
+    fn rotary_rapid(
+        &mut self,
+        d: Vec3,
+        turns: [f64; 3],
+        at: Place,
+    ) -> Result<(), (&'static str, String)> {
+        self.flush();
+        // ds/dt and d²s/dt² for the share s of the move done.
+        let mut speed = f64::INFINITY;
+        let mut accel = f64::INFINITY;
+        for (i, travel) in abs3(d).into_iter().enumerate() {
+            if travel > MIN_LENGTH {
+                let (f, a) = (
+                    self.rates.feed.get(i).copied().unwrap_or(0.0),
+                    self.rates.accel.get(i).copied().unwrap_or(0.0),
+                );
+                speed = speed.min(f / travel);
+                accel = accel.min(a / travel);
+            }
+        }
+        let linear = d.length();
+        if linear > MIN_LENGTH {
+            speed = speed.min(self.rates.rapid / linear);
+        }
+        for ((travel, limits), letter) in turns.iter().zip(self.rates.rotary).zip(["A", "B", "C"]) {
+            let travel = travel.abs();
+            if travel == 0.0 {
+                continue;
+            }
+            let Some((f, a)) = limits else {
+                return Err((
+                    code::INVALID_JOB,
+                    format!(
+                        "the rapid turns axis {letter}, and the machine gives no limits for it"
+                    ),
+                ));
+            };
+            speed = speed.min(f / travel);
+            accel = accel.min(a / travel);
+        }
+        if !(speed.is_finite() && accel.is_finite() && speed > 0.0 && accel > 0.0) {
+            return Err((
+                code::INVALID_JOB,
+                format!("a rotary rapid with no finite time (rate {speed}/s, {accel}/s²)"),
+            ));
+        }
+        let t = profile_time(1.0, speed, accel, 0.0, 0.0);
+        self.rapid += t;
+        self.attribute(at.file, at.line, t);
+        if let Some(slot) = self.times.get_mut(at.event) {
+            *slot += t;
+        }
+        Ok(())
+    }
+
     fn arc(&mut self, arc: &ArcGeom, feed: f64, at: Place) {
         if arc.len < MIN_LENGTH {
             return;
@@ -793,17 +903,23 @@ fn feed_speed(f: f64, mode: FeedMode, len: f64) -> Result<f64, (&'static str, St
     }
 }
 
-/// Rotary joints may not move (rule 7).
+/// The travel of A, B and C (degrees); 0 for an axis that does not move or does not exist.
+fn rotary_travel(from: &Joints, to: &Joints) -> [f64; 3] {
+    let d = |a: Option<f64>, b: Option<f64>| match (a, b) {
+        (Some(a), Some(b)) => b - a,
+        _ => 0.0,
+    };
+    [d(from.a, to.a), d(from.b, to.b), d(from.c, to.c)]
+}
+
+/// A feed move may not turn a rotary joint: M6 writes none (D67), M7's inverse-time feed moves
+/// are not estimated yet (rule 7).
 fn no_rotary(from: &Joints, to: &Joints) -> Result<(), String> {
-    for (letter, a, b) in [
-        ("A", from.a, to.a),
-        ("B", from.b, to.b),
-        ("C", from.c, to.c),
-    ] {
-        if a != b {
+    for (letter, d) in ["A", "B", "C"].into_iter().zip(rotary_travel(from, to)) {
+        if d != 0.0 {
             return Err(format!(
-                "the move turns rotary axis {letter}, which the cycle-time estimate does not \
-                 support yet"
+                "the feed move turns rotary axis {letter}, which the cycle-time estimate does \
+                 not support yet (only rapids turn a rotary axis in indexed work)"
             ));
         }
     }
