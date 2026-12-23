@@ -12,8 +12,9 @@
 //! drawing, tabs included. That is the reading the verification reference rebuilds the tabs
 //! from (`reference::tabs`, D36). The silhouette's regions are profiled the same way, tabs
 //! included (M2j.19): the reference rebuilds them on its own silhouette
-//! (`reference::silhouette`, M2j.18), their height above the part's lowest point. A picked face that is no wall is refused, naming it; walls
-//! that do not close round the part are `strategy::picked`'s error naming their ends.
+//! (`reference::silhouette`, M2j.18), their height above the part's lowest point. A picked
+//! face that is no wall is refused, naming it; walls that do not close round the part are
+//! `strategy::picked`'s error naming their ends.
 //!
 //! **Side.** A loop's walls face away from the material, so each loop gives the side its tool
 //! runs on: round material (the tool outside) or round a cavity (inside). Read with the loop's
@@ -71,8 +72,8 @@ pub(crate) struct FromPart<'a> {
 }
 
 /// The contours of the profile from its 3D part, or `None` for a drawing (or no part), which is
-/// read as before. Errors: a picked face that is no wall, walls that do not close, a tool axis other
-/// than +Z, and the outline's errors for the silhouette.
+/// read as before. Errors: a picked face that is no wall, walls that do not close, a tool axis
+/// other than +Z, and the outline's errors for the silhouette.
 pub(crate) fn read(ctx: &Context) -> Result<Option<FromPart<'_>>, StrategyError> {
     let op = ctx.op_pointer.as_str();
     if ctx.planar.is_some() {

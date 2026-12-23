@@ -325,18 +325,27 @@ fn tabs_on_a_silhouette_plan_as_on_the_drawing_of_its_outline() {
         drawing.toolpath.chains.len()
     );
     assert_eq!(silhouette.diagnostics, drawing.diagnostics);
-    // The tabs' tops: the tool rides over them at the bottom (0) plus their height (2).
-    let pts: Vec<_> = silhouette
+    // The tabs' tops: on the passes down to the bottom (0) the tool rides over them at their
+    // height (2), below the head's underside (5).
+    assert!(near(s.1, 0.0), "{s:?}");
+    let mut zs: Vec<f64> = silhouette
         .toolpath
         .chains
         .iter()
         .flat_map(crate::dense)
+        .map(|q| q.z)
         .collect();
-    assert!(
-        pts.iter().any(|q| near(q.z, 2.0)),
-        "no point on a tab's top"
-    );
-    assert!(near(s.1, 0.0), "{s:?}");
+    zs.sort_by(f64::total_cmp);
+    zs.dedup_by(|a, b| near(*a, *b));
+    // Every height the tool cuts at is a level of 2.5 mm from the top down to 0, or the tabs'
+    // top: 2, and nothing else between the bottom and the head's underside.
+    let off_levels: Vec<f64> = zs
+        .iter()
+        .copied()
+        .filter(|z| !near(z / 2.5, (z / 2.5).round()))
+        .collect();
+    assert_eq!(off_levels.len(), 1, "{zs:?}");
+    assert!(near(off_levels[0], 2.0) && off_levels[0] < 5.0, "{zs:?}");
 }
 
 #[test]
