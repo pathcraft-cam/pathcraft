@@ -35,8 +35,7 @@
       "Bash(git push -f*)",
       "Bash(git push origin main)",
       "Bash(git push origin main *)",
-      "Bash(git push origin HEAD:main*)",
-      "Bash(cargo xtask golden --bless*)"
+      "Bash(git push origin HEAD:main*)"
     ]
   },
   "hooks": {

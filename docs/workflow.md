@@ -258,8 +258,10 @@ Bring in the latest `main` before you finish.
   a prompt;
 - it asks before any edit to the oracle's paths, `.github/CODEOWNERS` or the `owner-paths`
   workflow, so an owner-assigned oracle session still works but no other session changes them
-  unnoticed (AGENTS.md, "Parallel agents"), and before a force-push, a push to `main` and
-  `cargo xtask golden --bless`;
+  unnoticed (AGENTS.md, "Parallel agents"), and before a force-push or a push to `main`;
+- it does not ask before `cargo xtask golden --bless`: a bless only rewrites the branch's own
+  goldens, which the pull request's review and the `golden` gate check, and a prompt there
+  stalls unattended cloud sessions;
 - a hook formats every edited `.rs` file with `rustfmt` (`.claude/hooks/fmt.sh`).
 
 Personal additions go in `.claude/settings.local.json` (gitignored).
