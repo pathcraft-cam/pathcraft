@@ -332,7 +332,10 @@ fn tabs_on_a_silhouette_plan_as_on_the_drawing_of_its_outline() {
         .iter()
         .flat_map(crate::dense)
         .collect();
-    assert!(pts.iter().any(|q| near(q.z, 2.0)), "no point on a tab's top");
+    assert!(
+        pts.iter().any(|q| near(q.z, 2.0)),
+        "no point on a tab's top"
+    );
     assert!(near(s.1, 0.0), "{s:?}");
 }
 
