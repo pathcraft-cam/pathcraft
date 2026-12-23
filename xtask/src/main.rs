@@ -770,7 +770,6 @@ const TEST_LIB_SHARES: &[(&str, &str, &[&str])] = &[
             "edit_tests::",
             "feed_tests::",
             "indexed_tests::",
-            "inlay_tests::",
             "laser_tests::",
             "minimum_tests::",
             "plan_cache::",
@@ -2950,56 +2949,131 @@ mod tests {
                 }
             }
         }
+        let srcs: Vec<(String, std::path::PathBuf)> = ws
+            .iter()
+            .filter(|p| p.has_lib)
+            .map(|p| (p.name.clone(), root.join(&p.dir).join("src")))
+            .collect();
+        let problems = share_filter_problems(TEST_LIB_SHARES, &mods, &fns, &srcs);
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    type Names = [(String, std::path::PathBuf)];
+
+    /// What is wrong with the filters of `shares`, given the workspace's `mod` and `fn` names
+    /// with their files and each library's `src` directory. A filter must mean nothing outside
+    /// what it names in the whole workspace, not only in its own library: [`TEST_REST`] runs
+    /// it as a `--skip` over every crate's tests.
+    fn share_filter_problems(
+        shares: &[(&str, &str, &[&str])],
+        mods: &Names,
+        fns: &Names,
+        srcs: &Names,
+    ) -> Vec<String> {
         let ident =
             |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        let all: Vec<&str> = TEST_LIB_SHARES
+        let all: Vec<&str> = shares
             .iter()
             .flat_map(|(_, _, f)| f.iter().copied())
             .collect();
-        for (part, package, filters) in TEST_LIB_SHARES {
-            let lib = ws
-                .iter()
-                .find(|p| p.name == *package && p.has_lib)
-                .unwrap_or_else(|| panic!("{part}: {package} is no library of the workspace"));
-            let src = root.join(&lib.dir).join("src");
+        let mut problems = Vec::new();
+        let mut bad = |p: String| problems.push(p);
+        for (part, package, filters) in shares {
+            let Some((_, src)) = srcs.iter().find(|(n, _)| n == package) else {
+                bad(format!("{part}: {package} is no library of the workspace"));
+                continue;
+            };
             let lib_rs = src.join("lib.rs");
             for f in *filters {
                 let others: Vec<&&str> = all.iter().filter(|o| *o != f && o.contains(f)).collect();
-                assert!(others.is_empty(), "{f} is in {others:?}");
-                assert_eq!(
-                    all.iter().filter(|o| *o == f).count(),
-                    1,
-                    "{f} is in two shares"
-                );
-                let (m, test) = f
-                    .split_once("::")
-                    .unwrap_or_else(|| panic!("{f} has no ::"));
-                assert!(ident(m), "{f}");
-                assert!(
-                    mods.iter().any(|(n, p)| n == m && *p == lib_rs),
-                    "{f}: {m} is no top-level module of {package}"
-                );
+                if !others.is_empty() {
+                    bad(format!("{f} is in {others:?}"));
+                }
+                if all.iter().filter(|o| *o == f).count() != 1 {
+                    bad(format!("{f} is in two shares"));
+                }
+                let Some((m, test)) = f.split_once("::").filter(|(m, _)| ident(m)) else {
+                    bad(format!("{f} is no <module>:: or <module>::<fn>"));
+                    continue;
+                };
+                if !mods.iter().any(|(n, p)| n == m && *p == lib_rs) {
+                    bad(format!("{f}: {m} is no top-level module of {package}"));
+                }
                 if test.is_empty() {
-                    let ending: Vec<_> = mods.iter().filter(|(n, _)| n.ends_with(m)).collect();
-                    assert_eq!(
-                        ending.len(),
-                        1,
-                        "{f}: modules whose names end with it: {ending:?}"
-                    );
+                    let ending: Vec<_> = mods
+                        .iter()
+                        .filter(|(n, p)| n.ends_with(m) && !(n == m && *p == lib_rs))
+                        .collect();
+                    if !ending.is_empty() {
+                        bad(format!(
+                            "{f}: other modules end with {m}, whose tests {TEST_REST}'s --skip \
+                             {f} would drop from every part; leave {f} out of {part}'s share or \
+                             name its long tests one by one: {ending:?}"
+                        ));
+                    }
+                } else if !ident(test) {
+                    bad(format!("{f} names more than one test"));
                 } else {
-                    assert!(ident(test), "{f} names one test");
                     let starting: Vec<_> =
                         fns.iter().filter(|(n, _)| n.starts_with(test)).collect();
-                    assert_eq!(
-                        starting.len(),
-                        1,
-                        "{f}: functions whose names start with it: {starting:?}"
-                    );
-                    assert_eq!(starting[0].0, test, "{f}");
-                    assert_eq!(starting[0].1, src.join(format!("{m}.rs")), "{f}");
+                    let file = src.join(format!("{m}.rs"));
+                    if starting.len() != 1 || starting[0].0 != test || starting[0].1 != file {
+                        bad(format!(
+                            "{f}: the functions whose names start with {test} are not just \
+                             the one in {}: {starting:?}",
+                            file.display()
+                        ));
+                    }
                 }
             }
         }
+        problems
+    }
+
+    /// A module of another crate with a filter's name is a problem: test-c's `--skip` runs over
+    /// every crate's tests, so that crate's tests would run in no part (#142 added a ui-egui
+    /// `inlay_tests` while the engine's `inlay_tests::` was a filter). The same goes for a
+    /// function of another crate that starts like a test filter.
+    #[test]
+    fn a_filter_named_like_another_crates_module_or_function_is_refused() {
+        let path = |p: &str| std::path::PathBuf::from(p);
+        let names = |v: &[(&str, &str)]| -> Vec<(String, std::path::PathBuf)> {
+            v.iter().map(|(n, p)| ((*n).to_owned(), path(p))).collect()
+        };
+        let srcs = names(&[("engine", "e/src"), ("ui", "u/src")]);
+        let mods = names(&[
+            ("inlay_tests", "e/src/lib.rs"),
+            ("thread_tests", "e/src/lib.rs"),
+            ("thread_tests", "u/src/lib.rs"),
+        ]);
+        let fns = names(&[
+            ("a_long_test", "e/src/thread_tests.rs"),
+            ("a_short_test", "e/src/thread_tests.rs"),
+        ]);
+        let ok: &[(&str, &str, &[&str])] = &[(
+            "test-a",
+            "engine",
+            &["inlay_tests::", "thread_tests::a_long_test"],
+        )];
+        assert!(share_filter_problems(ok, &mods, &fns, &srcs).is_empty());
+        // The other crate gains a module of the filter's name, or one that ends with it.
+        for other in ["inlay_tests", "laser_inlay_tests"] {
+            let mut more = mods.clone();
+            more.push((other.to_owned(), path("u/src/lib.rs")));
+            let p = share_filter_problems(ok, &more, &fns, &srcs);
+            assert_eq!(p.len(), 1, "{p:?}");
+            assert!(
+                p[0].contains("would drop") && p[0].contains("u/src/lib.rs"),
+                "{p:?}"
+            );
+        }
+        // ... or a function that starts like a test filter.
+        let mut more = fns.clone();
+        more.push(("a_long_test_too".to_owned(), path("u/src/thread_tests.rs")));
+        assert_eq!(share_filter_problems(ok, &mods, &more, &srcs).len(), 1);
+        // A module filter for a name other crates share is refused outright.
+        let shared: &[(&str, &str, &[&str])] = &[("test-a", "engine", &["thread_tests::"])];
+        assert_eq!(share_filter_problems(shared, &mods, &fns, &srcs).len(), 1);
     }
 
     fn pkg(name: &str, deps: &[&str], lib: bool, bins: bool, tests: &[&str]) -> affected::Package {
