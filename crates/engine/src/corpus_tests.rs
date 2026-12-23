@@ -1865,6 +1865,12 @@ const ENTRIES_FACES: &[Entry] = &[
         part: Source::Stl(profile_walls_plate),
     },
     Entry {
+        // A 60 x 40 x 10 mm plate, cut out round its silhouette (`select: all`) with tabs
+        // (M2j.19).
+        name: "53-profile-silhouette-tabs",
+        part: Source::Stl(|| columns(&[0.0, 60.0], &[0.0, 40.0], |_, _| 10.0)),
+    },
+    Entry {
         // A 60 x 40 x 12 mm plate with a 30 x 20 mm pocket 6 mm deep, its floor at z 6.
         name: "41-pocket-on-faces",
         part: Source::Stl(|| {
