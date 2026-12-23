@@ -1653,13 +1653,34 @@ struct Target {
     setup: Option<String>,
 }
 
-/// A corpus part's job relative to the root, from its `expect.json` `job`: `corpus/<name>/<job>`,
-/// or the job of another part for `../<part>/job.json` (M5.41's inlay plug runs a setup of the
-/// pocket's job).
-fn corpus_job(name: &str, job: &str) -> String {
-    match job.strip_prefix("../") {
-        Some(other) => format!("corpus/{other}"),
-        None => format!("corpus/{name}/{job}"),
+/// A corpus part's job relative to the root, from its `expect.json` `job`: a file name in the
+/// part's directory (`corpus/<name>/<job>`), or `../<part>/job.json`, the job of another part
+/// (M5.41's inlay plug runs a setup of the pocket's job). Anything else is an error, so the path
+/// never leaves `corpus/`.
+fn corpus_job(name: &str, job: &str) -> Result<String, String> {
+    let plain = |s: &str| !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\\', ':']);
+    let other = job
+        .strip_prefix("../")
+        .and_then(|rest| rest.strip_suffix("/job.json"));
+    match other {
+        Some(dir) if plain(dir) => Ok(format!("corpus/{dir}/job.json")),
+        None if plain(job) => Ok(format!("corpus/{name}/{job}")),
+        _ => Err(format!(
+            "corpus/{name}/expect.json: `job` {job:?} is neither a file of the part's directory \
+             nor `../<part>/job.json`"
+        )),
+    }
+}
+
+/// A corpus part's setup, from its `expect.json` `setup`: absent for a job of one setup, else
+/// the setup's id.
+fn corpus_setup(name: &str, expect: &Value) -> Result<Option<String>, String> {
+    match expect.get("setup") {
+        None => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(v) => Err(format!(
+            "corpus/{name}/expect.json: `setup` must be a setup's id, is {v}"
+        )),
     }
 }
 
@@ -1674,8 +1695,8 @@ fn corpus_targets(root: &Path) -> Result<(Vec<Target>, Vec<Skipped>), String> {
         let job = expect["job"]
             .as_str()
             .ok_or_else(|| format!("corpus/{name}/expect.json: no `job`"))?;
-        let job = corpus_job(&name, job);
-        let setup = expect["setup"].as_str().map(str::to_owned);
+        let job = corpus_job(&name, job)?;
+        let setup = corpus_setup(&name, &expect)?;
         let others =
             corpus::dialects(&expect).map_err(|e| format!("corpus/{name}/expect.json: {e}"))?;
         let mut dialects = vec![None];
@@ -2440,20 +2461,48 @@ mod tests {
         assert_eq!(repo.m1_done_errors(), Vec::<String>::new());
     }
 
-    /// verify-corpus on a small tree: a part on its own dialect and on another one passes from
-    /// its committed reports alone (no CLI, no job), and fails once a report is missing.
     #[test]
     fn a_corpus_part_runs_its_own_job_or_the_one_it_names() {
         assert_eq!(
             corpus_job("01-block", "job.json"),
-            "corpus/01-block/job.json"
+            Ok("corpus/01-block/job.json".to_owned())
         );
         assert_eq!(
             corpus_job("48-inlay-plug", "../47-inlay-pocket/job.json"),
-            "corpus/47-inlay-pocket/job.json"
+            Ok("corpus/47-inlay-pocket/job.json".to_owned())
         );
+        // Nothing outside `corpus/`, and nothing but another part's `job.json`.
+        for bad in [
+            "../../../etc/x",
+            "../../job.json",
+            "../47-inlay-pocket/../../x/job.json",
+            "../47-inlay-pocket/expect.json",
+            "../../47-inlay-pocket/job.json",
+            ".././job.json",
+            "/etc/job.json",
+            "sub/job.json",
+            "..",
+            "",
+            "..\\x\\job.json",
+        ] {
+            assert!(corpus_job("48-inlay-plug", bad).is_err(), "{bad}");
+        }
     }
 
+    #[test]
+    fn a_corpus_setup_is_a_string_or_absent() {
+        let s = |v: Value| corpus_setup("48-inlay-plug", &v);
+        assert_eq!(s(serde_json::json!({})), Ok(None));
+        assert_eq!(
+            s(serde_json::json!({ "setup": "plug-board" })),
+            Ok(Some("plug-board".to_owned()))
+        );
+        assert!(s(serde_json::json!({ "setup": 1 })).is_err());
+        assert!(s(serde_json::json!({ "setup": null })).is_err());
+    }
+
+    /// verify-corpus on a small tree: a part on its own dialect and on another one passes from
+    /// its committed reports alone (no CLI, no job), and fails once a report is missing.
     #[test]
     fn verify_corpus_reads_the_committed_reports() {
         let root =

@@ -3,7 +3,7 @@
   "schema": "pathcraft.job/1",
   "meta": {
     "name": "47-inlay-pocket",
-    "notes": "A V-carved inlay (D79): the pocket board carves a block letter A with a counter and a four-pointed star 2 mm deep with a flat floor; the plug board carves the same design placed mirrored as the plug, linked to the pocket with a 0.5 mm glue gap, its background 2.5 mm deep within a 4.5 mm margin. A 3 mm and a 1 mm end mill clear each floor. 47-inlay-pocket runs the pocket board, 48-inlay-plug the plug board."
+    "notes": "A V-carved inlay (D79): the pocket board carves a block letter A with a counter and a four-pointed star 2 mm deep with a flat floor; the plug board carves the same design placed mirrored as the plug, linked to the pocket with a 0.5 mm glue gap, its background 2.5 mm deep within a 4.5 mm margin (4.5 mm because the reference cannot derive the plug's part at some other margins, such as 4, 5 or 6 mm: #143). A 3 mm and a 1 mm end mill clear each floor. 47-inlay-pocket runs the pocket board, 48-inlay-plug the plug board."
   },
   "machine": {
     "ref": {

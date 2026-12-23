@@ -1002,6 +1002,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
   straight rapid up along the axis may be swept as the cone is the owner's (the oracle's
   paths).
+- oracle.md §5 on corpus parts of one job (oracle session): `expect.json` `setup` names the
+  setup a part runs, and `job` may name another part's job as `../<part>/job.json`, which the
+  harness reads and keeps inside `corpus/` (M5.41's `47-inlay-pocket` and `48-inlay-plug`, the
+  latter with no `job.json`); §5 still says each part directory holds `job.json` and that no
+  code reads `job`, and its part list lacks 47 and 48.
 - Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the `docs-site`
   artifact only. Where it goes (GitHub Pages, which the public repository can use, or another host),
   under which address, and from which branch or tag is the owner's decision; publishing adds a
