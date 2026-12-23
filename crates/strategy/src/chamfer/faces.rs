@@ -12,10 +12,10 @@
 //! angle varies) is `invalid_value` at its entry, a face turned away from the tool
 //! `unsupported_axis_mode` (`Picked::refuse`). A band's two loops must be level: every corner of
 //! its faces lies at the band's lowest or highest point (within `picked::FLAT_TOL`), or the
-//! band is an error naming the corner. Its top must be the stock top (an edge below it, after a
-//! facing, needs the cone read against the part and the in-process material, D136:
-//! `unsupported`), and a wall must stand below its lower loop: a slope that ends on a floor or
-//! on another slope is an error at the place, since the tool's tip would run into it.
+//! band is an error naming the corner. Its top lies at or below the stock top (above it is an
+//! error: the stock does not hold the part), and a wall must stand below its lower loop: a slope
+//! that ends on a floor or on another slope is an error at the place, since the tool's tip
+//! would run into it.
 //!
 //! **Its width and angle.** Each face's width across the axis is measured on its true surface:
 //! a planar face's from its plane, Δz / tan φ with φ its normal's angle to the axis; a cone's
@@ -56,6 +56,21 @@
 //! a ledge, or the far wall of a groove, stands within the cone's reach. Part material above the
 //! tip on the tool's side of the loop, within the tool's widest reach of it
 //! (`Picked::material_over`), is an error with its place.
+//!
+//! **What stands above it (D136).** Above the band's top the tool widens into whatever stands
+//! there: the cone up to its flank's top, the body up to the flutes' end, the shank up to the
+//! stickout (the holder above it is the verifier's). Between the band's top and the stock top
+//! the strip the tool sweeps is checked in slices, at those heights, each with the largest
+//! radius in it, so a slice never misses what the tool meets. First the part in every slice
+//! (`Picked::material_over`: a counterbore's wall round a hole chamfered at its floor, a step
+//! behind the edge, a wall that only the shank reaches), then the in-process material at each
+//! slice's foot (`InProcess::regions_at`; the material only shrinks upwards, so the foot's
+//! section holds the slice's). Either is an error with its place; the stock still standing asks
+//! for a facing (or another cut) down to the band's top first. The foot lies
+//! `material::MIN_TOL` above the slice's bottom, the material's own tolerance, so that a facing
+//! exactly to the band's top leaves nothing there; without the material in the context the
+//! stock stands whole. A band at the stock top has nothing above it to check, and a drawing's
+//! chamfer keeps the stock-top rule.
 
 use super::Cone;
 use super::Cut;
@@ -354,15 +369,19 @@ fn check_above(
     let off = centre + ctx.heights.allowance_xy.unwrap_or(0.0).max(0.0) + crate::WALL_MARGIN;
     let named = entries(picked, &band.faces);
     let at = picked.at(band.faces.first().copied().unwrap_or(0));
+    // Each slice's foot, top and strip; the part first in every slice, so that a wall the
+    // tool would cut is named before the stock still to be cut away.
+    let mut slices: Vec<(f64, f64, f64, Vec<Region>)> = Vec::new();
     for w in cuts.windows(2) {
         ctx.checkpoint()?;
         let (Some(&z0), Some(&z1)) = (w.first(), w.get(1)) else {
             continue;
         };
-        // Just above the slice's foot: a facing exactly to the band's top leaves nothing there.
-        let foot = z0 + material::MIN_TOL;
-        let r = radius(foot).max(radius(z1));
-        let strip = strip(picked, band, off, r)?;
+        let r = radius(z0 + material::MIN_TOL).max(radius(z1));
+        slices.push((z0, z1, r, strip(picked, band, off, r)?));
+    }
+    for (z0, z1, r, strip) in &slices {
+        let (z0, z1, r) = (*z0, *z1, *r);
         if let Some(p) = strip
             .iter()
             .map(|reg| picked.material_over(bvh, reg, z0))
@@ -380,6 +399,11 @@ fn check_above(
                 ),
             ));
         }
+    }
+    for (z0, _, _, strip) in &slices {
+        ctx.checkpoint()?;
+        // Just above the slice's foot: a facing exactly to the band's top leaves nothing there.
+        let foot = *z0 + material::MIN_TOL;
         let material = match ctx.material.as_deref() {
             Some(ip) => ip.regions_at(UnitVec3::Z, foot, material::MIN_TOL)?,
             // Without the material the stock stands whole.
