@@ -11,8 +11,9 @@
 //! at one angle to the axis, `picked`'s kinds): a floor, a wall or a curved face (one whose
 //! angle varies) is `invalid_value` at its entry, a face turned away from the tool
 //! `unsupported_axis_mode` (`Picked::refuse`). A band's two loops must be level: every corner of
-//! its faces lies at the band's lowest or highest point (within `picked::FLAT_TOL`), or the
-//! band is an error naming the corner. Its top lies at or below the stock top (above it is an
+//! its boundary lies at the band's lowest or highest point (within `picked::FLAT_TOL`), or the
+//! band is an error naming the corner; inside it a cone's tessellation puts vertices on its
+//! surface between the two (M2j.11). Its top lies at or below the stock top (above it is an
 //! error: the stock does not hold the part), and a wall must stand below its lower loop: a slope
 //! that ends on a floor or on another slope is an error at the place, since the tool's tip
 //! would run into it.
@@ -610,16 +611,37 @@ fn corners(mesh: &Mesh, picked: &Picked, faces: &[usize]) -> Vec<(usize, Vec3)> 
     out
 }
 
-/// The error for a corner of the band between its lowest and highest point (module docs).
+/// The error for a corner of the band's boundary between its lowest and highest point (module
+/// docs): a corner of an edge only one of the band's triangles has. The corners inside the band
+/// are not asked: a cone's tessellation puts vertices on its surface between the loops
+/// (M2j.11).
 fn check_level(
     ctx: &Context,
     picked: &Picked,
     mesh: &Mesh,
     band: &Band,
 ) -> Result<(), StrategyError> {
-    for (i, p) in corners(mesh, picked, &band.faces) {
-        ctx.checkpoint()?;
-        if (p.z - band.low).abs() > TOP_TOL && (p.z - band.high).abs() > TOP_TOL {
+    // Each directed edge of the band's triangles, with its face and corner.
+    let mut edges: BTreeMap<([u64; 3], [u64; 3]), (usize, Vec3)> = BTreeMap::new();
+    for &i in &band.faces {
+        let Some(f) = picked.faces.get(i) else {
+            continue;
+        };
+        for &t in &f.triangles {
+            ctx.checkpoint()?;
+            let Some([a, b, c]) = mesh.triangle(t) else {
+                continue;
+            };
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                edges.insert((key(p), key(q)), (i, p));
+            }
+        }
+    }
+    for ((p, q), &(i, at)) in &edges {
+        if edges.contains_key(&(*q, *p)) {
+            continue;
+        }
+        if (at.z - band.low).abs() > TOP_TOL && (at.z - band.high).abs() > TOP_TOL {
             let entry = picked.faces.get(i).map_or(0, |f| f.entry);
             return Err(StrategyError::new(
                 code::INVALID_VALUE,
@@ -629,8 +651,8 @@ fn check_level(
                      near {}, between its lower edge at {:.3} and its top at {:.3}; a chamfer \
                      bevels a level edge",
                     entries(picked, &band.faces),
-                    p.z,
-                    Vec2::new(p.x, p.y),
+                    at.z,
+                    Vec2::new(at.x, at.y),
                     band.low,
                     band.high
                 ),

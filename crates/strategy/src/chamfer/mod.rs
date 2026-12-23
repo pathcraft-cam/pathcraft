@@ -68,6 +68,7 @@
 //! validation refuses one.
 
 mod faces;
+pub use faces::ANGLE_TOL_DEG;
 #[cfg(test)]
 mod faces_tests;
 #[cfg(test)]

@@ -233,7 +233,7 @@ pub(crate) const CLEARANCE: Table = Table {
     def: "Clearance",
     rows: &[
         ("plane", "Plane (safe height)"),
-        ("cylinder", "Cylinder (rotary work)"),
+        ("cylinder", "Cylinder (about the rotary axis)"),
     ],
 };
 

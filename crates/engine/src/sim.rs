@@ -102,6 +102,10 @@ pub struct Step {
 #[derive(Debug, Clone, Default)]
 pub struct Timeline {
     pub points: Vec<Pose>,
+    /// On a chain whose only rotary joint turns the part (`Chain::single_part_rotary`, M6.17):
+    /// that joint's value at each point, degrees, as the program commands it (a piece of a
+    /// subdivided move by `kin::ik` nearest the piece before it); empty on any other chain.
+    pub angles: Vec<f64>,
     pub classes: Vec<u8>,
     pub steps: Vec<Step>,
     /// `(first step, T number)`: the tool from that step on.
@@ -211,6 +215,8 @@ fn kinematics_error(file: &str, line: usize, e: fk::FkError) -> CommandError {
 
 struct Builder<'a> {
     input: &'a VerifyInput,
+    /// The chain's single part-side rotary joint, whose value each point records.
+    rot: Option<usize>,
     max: usize,
     t: Timeline,
     clock: Option<Clock>,
@@ -219,25 +225,38 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    fn push(&mut self, to: Pose, class: u8) -> Result<(), CommandError> {
+    fn push(&mut self, to: Pose, class: u8, angle: f64) -> Result<(), CommandError> {
         if self.t.classes.len() >= self.max {
             return Err(too_many(self.max));
         }
         self.t.points.push(to);
         self.t.classes.push(class);
+        if self.rot.is_some() {
+            self.t.angles.push(angle);
+        }
         Ok(())
     }
 
-    /// Starts a segment chain at `from`: a jump when it is not where the last one ended.
-    fn start_at(&mut self, from: Pose) -> Result<(), CommandError> {
+    /// Starts a segment chain at `from` (the rotary joint at `angle`): a jump when it is not
+    /// where the last one ended.
+    fn start_at(&mut self, from: Pose, angle: f64) -> Result<(), CommandError> {
+        let same = |b: &Builder| b.rot.is_none() || b.t.angles.last() == Some(&angle);
         match self.t.points.last() {
             None => {
                 self.t.points.push(from);
+                if self.rot.is_some() {
+                    self.t.angles.push(angle);
+                }
                 Ok(())
             }
-            Some(last) if *last == from => Ok(()),
-            Some(_) => self.push(from, seg::JUMP),
+            Some(last) if *last == from && same(self) => Ok(()),
+            Some(_) => self.push(from, seg::JUMP, angle),
         }
+    }
+
+    /// The rotary joint's value among the joint values `v` (degrees); 0 without one.
+    fn angle_of(&self, v: &[f64]) -> f64 {
+        self.rot.and_then(|r| v.get(r).copied()).unwrap_or(0.0)
     }
 
     fn pose(&self, j: &gcode::Joints, file: &str, line: usize) -> Result<Pose, CommandError> {
@@ -259,13 +278,57 @@ impl Builder<'_> {
         let a = fk::values(chain, from).map_err(err)?;
         let b = fk::values(chain, to).map_err(err)?;
         let pieces = fk::subdivide(chain, &a, &b, tol).map_err(err)?;
+        let (a0, b0) = (self.angle_of(&a), self.angle_of(&b));
         if let Some(first) = pieces.first() {
-            self.start_at(first.from)?;
+            self.start_at(first.from, a0)?;
         }
-        for p in pieces {
-            self.push(p.to, class)?;
+        let n = pieces.len();
+        // Within a move that turns the joint, a piece's end is the solution nearest the piece
+        // before it (`kin::ik`; the oracle's pieces turn at most a quarter turn); the move's end
+        // is the program's own value.
+        let mut prev: Vec<f64> = a.clone();
+        for (k, p) in pieces.into_iter().enumerate() {
+            let angle = if k + 1 == n || a0 == b0 {
+                b0
+            } else {
+                let v = self.solve(p.to, &prev, file, line)?;
+                let angle = self.angle_of(&v);
+                prev = v;
+                angle
+            };
+            self.push(p.to, class, angle)?;
         }
         Ok(())
+    }
+
+    /// The joint values (degrees for a rotary joint) that put the tool at `pose`, nearest
+    /// `prev` (`kin::ik`).
+    fn solve(
+        &self,
+        pose: Pose,
+        prev: &[f64],
+        file: &str,
+        line: usize,
+    ) -> Result<Vec<f64>, CommandError> {
+        let chain = &self.input.kinematics;
+        let rad: Vec<f64> = chain
+            .joints()
+            .iter()
+            .zip(prev)
+            .map(|(j, &v)| if j.is_rotary() { v.to_radians() } else { v })
+            .collect();
+        let v = pathcraft_kin::ik(chain, pose, &pathcraft_kin::Joints(rad), &[]).map_err(|e| {
+            CommandError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                format!("{file} line {line}: a piece of a rotary move: {e:?}"),
+            )
+        })?;
+        Ok(chain
+            .joints()
+            .iter()
+            .zip(v.0)
+            .map(|(j, v)| if j.is_rotary() { v.to_degrees() } else { v })
+            .collect())
     }
 
     fn event(&mut self, ev: &gcode::Event, tol: f64, file: &str) -> Result<bool, CommandError> {
@@ -299,14 +362,18 @@ impl Builder<'_> {
                     return Err(too_many(self.max));
                 }
                 let fine = path.chord_count(self.fine_eps).unwrap_or(0);
-                self.start_at(self.pose(from, file, line)?)?;
+                let chain = &self.input.kinematics;
+                let angle = self.angle_of(
+                    &fk::values(chain, from).map_err(|e| kinematics_error(file, line, e))?,
+                );
+                self.start_at(self.pose(from, file, line)?, angle)?;
                 for theta in path.chord_angles(k).into_iter().skip(1) {
                     let j = gcode::Joints {
                         xyz: path.point(theta),
                         ..*from
                     };
                     let p = self.pose(&j, file, line)?;
-                    self.push(p, seg::FEED | ARC_FLAG)?;
+                    self.push(p, seg::FEED | ARC_FLAG, angle)?;
                 }
                 let circle = path
                     .z_helix()
@@ -486,6 +553,7 @@ fn build(
     let machine = reader_machine(input);
     let mut b = Builder {
         input,
+        rot: input.kinematics.single_part_rotary(),
         max: max_segments,
         t: Timeline {
             tol,
@@ -558,10 +626,15 @@ fn build(
         b.t.seconds.resize(n, 0.0);
     }
     if b.t.points.is_empty() {
+        let start_err =
+            |e| CommandError::new(code::UNSUPPORTED_AXIS_MODE, format!("the start pose: {e}"));
         b.t.points
-            .push(fk::pose_of(&input.kinematics, &machine.start).map_err(|e| {
-                CommandError::new(code::UNSUPPORTED_AXIS_MODE, format!("the start pose: {e}"))
-            })?);
+            .push(fk::pose_of(&input.kinematics, &machine.start).map_err(start_err)?);
+        if b.rot.is_some() {
+            let v = fk::values(&input.kinematics, &machine.start).map_err(start_err)?;
+            let angle = b.angle_of(&v);
+            b.t.angles.push(angle);
+        }
     }
     Ok(b.t)
 }
@@ -765,19 +838,48 @@ pub fn pick_stride(
 /// The stock model reduced by `stride`: each reported cell is the lowest of the cells it covers,
 /// clamped to `[bottom, top]` of the stock box.
 pub fn reduce(hm: &Heightmap, shape: &StockShape, stride: u32) -> Result<StockGrid, CommandError> {
-    let StockShape::Box { min, max } = *shape else {
-        return Err(CommandError::new(
-            code::UNSUPPORTED_AXIS_MODE,
-            "cylindrical stock has no height field (tri-dexel: roadmap M6)",
-        ));
-    };
-    let g = hm.grid;
+    Ok(reduce_heights(&Heights::of(hm, shape)?, stride))
+}
+
+/// A field of heights on an oracle grid, row-major (`j · nx + i`), `-inf` (or any non-finite
+/// value) where there is no material, with the stock box's bottom and top: the heightmap's, or
+/// the Z rays' tops of a rotary setup's tri-dexel stock (`sim_rotary::tops`).
+#[derive(Debug, Clone, Copy)]
+pub struct Heights<'a> {
+    pub grid: pathcraft_oracle::heightmap::Grid,
+    pub src: &'a [f32],
+    pub bottom: f64,
+    pub top: f64,
+}
+
+impl<'a> Heights<'a> {
+    /// The heights of `hm`, a stock model of the box `shape`.
+    pub fn of(hm: &'a Heightmap, shape: &StockShape) -> Result<Heights<'a>, CommandError> {
+        let StockShape::Box { min, max } = *shape else {
+            return Err(CommandError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                "a heightmap of cylindrical stock: the oracle judges round stock on its \
+                 tri-dexel stock, whose Z rays playback draws (M6.17)",
+            ));
+        };
+        Ok(Heights {
+            grid: hm.grid,
+            src: hm.heights(),
+            bottom: min.z,
+            top: max.z,
+        })
+    }
+}
+
+/// [`reduce`] of any field of [`Heights`].
+pub fn reduce_heights(h: &Heights, stride: u32) -> StockGrid {
+    let g = h.grid;
     let s = stride.clamp(1, MAX_STRIDE) as usize;
     let (nx, ny) = (g.nx.div_ceil(s), g.ny.div_ceil(s));
-    let (bottom, top) = (min.z, max.z);
+    let (bottom, top) = (h.bottom, h.top);
     // Every block holds at least one cell, so no height stays infinite.
     let mut heights = vec![f32::INFINITY; nx.saturating_mul(ny)];
-    let src = hm.heights();
+    let src = h.src;
     // Clamping is monotone, so the lowest of the clamped heights is the clamped lowest height;
     // no material (outside the stock, or cut through, or a cell the map lacks) reads as -inf,
     // which clamps to the bottom.
@@ -807,7 +909,7 @@ pub fn reduce(hm: &Heightmap, shape: &StockShape, stride: u32) -> Result<StockGr
     }
     let material_cells = heights.iter().filter(|&&h| f64::from(h) > bottom).count();
     let half = (s as f64 - 1.0) / 2.0 * g.cell;
-    Ok(StockGrid {
+    StockGrid {
         nx,
         ny,
         stride: s as u32,
@@ -818,7 +920,7 @@ pub fn reduce(hm: &Heightmap, shape: &StockShape, stride: u32) -> Result<StockGr
         top,
         heights,
         material_cells,
-    })
+    }
 }
 
 /// A rectangle of a reduced grid: columns `i..i + nx`, rows `j..j + ny`.
@@ -833,7 +935,15 @@ pub struct GridRect {
 /// The cells of the grid reduced by `stride` that cover the oracle cells of `rect`, clamped to
 /// the reduced grid (`nx × ny` of them); `None` for the whole grid.
 pub fn reduced_rect(hm: &Heightmap, stride: u32, rect: Option<CellRect>) -> GridRect {
-    let g = hm.grid;
+    reduced_rect_of(hm.grid, stride, rect)
+}
+
+/// [`reduced_rect`] on grid `g`.
+pub fn reduced_rect_of(
+    g: pathcraft_oracle::heightmap::Grid,
+    stride: u32,
+    rect: Option<CellRect>,
+) -> GridRect {
     let s = stride.clamp(1, MAX_STRIDE) as usize;
     let (nx, ny) = (g.nx.div_ceil(s), g.ny.div_ceil(s));
     match rect {
@@ -860,17 +970,16 @@ pub fn reduce_rect(
     stride: u32,
     rect: GridRect,
 ) -> Result<Vec<f32>, CommandError> {
-    let StockShape::Box { min, max } = *shape else {
-        return Err(CommandError::new(
-            code::UNSUPPORTED_AXIS_MODE,
-            "cylindrical stock has no height field (tri-dexel: roadmap M6)",
-        ));
-    };
-    let g = hm.grid;
+    Ok(reduce_rect_of(&Heights::of(hm, shape)?, stride, rect))
+}
+
+/// [`reduce_rect`] of any field of [`Heights`].
+pub fn reduce_rect_of(h: &Heights, stride: u32, rect: GridRect) -> Vec<f32> {
+    let g = h.grid;
     let s = stride.clamp(1, MAX_STRIDE) as usize;
-    let (bottom, top) = (min.z, max.z);
+    let (bottom, top) = (h.bottom, h.top);
     let clamp = |h: f32| f64::from(h).clamp(bottom, top) as f32;
-    let src = hm.heights();
+    let src = h.src;
     let mut out = Vec::with_capacity(rect.nx.saturating_mul(rect.ny));
     for jr in rect.j..rect.j.saturating_add(rect.ny) {
         let rows = jr.saturating_mul(s)..jr.saturating_add(1).saturating_mul(s).min(g.ny);
@@ -896,5 +1005,5 @@ pub fn reduce_rect(
             out.push(clamp(low));
         }
     }
-    Ok(out)
+    out
 }
