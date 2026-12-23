@@ -40,6 +40,7 @@ pub mod reuse;
 pub mod sha256;
 pub mod sim;
 pub mod sim_region;
+pub mod sim_rotary;
 mod text;
 pub mod transform;
 mod verified;
@@ -616,6 +617,8 @@ mod minimum_tests;
 mod rest_tests;
 #[cfg(test)]
 mod sim_region_tests;
+#[cfg(test)]
+mod sim_rotary_tests;
 #[cfg(test)]
 mod thread_faces_tests;
 #[cfg(test)]

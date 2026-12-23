@@ -153,10 +153,11 @@ fn an_arc_tolerance_above_the_gouge_tolerance_is_blocked() {
 }
 
 /// A controller that cuts arcs as line segments (`Profile::arc_chords`: FluidNC, Smoothieware,
-/// Makera) to an accuracy the machine does not state (D94): the first arc of the file is a
-/// block at its line, once however many arcs follow, since the cut arc could lie inside the
-/// part by any amount. Stated (at most `tol.gouge`), the arcs pass; a file without arcs passes
-/// with none stated. RS274NGC and GRBL 1.1 do not set `arc_chords` (GRBL: owner question D112).
+/// Makera, GRBL 1.1) to an accuracy the machine does not state (D94, D112): the first arc of
+/// the file is a block at its line, once however many arcs follow, since the cut arc could lie
+/// inside the part by any amount. Stated (at most `tol.gouge`), the arcs pass; a file without
+/// arcs passes with none stated. On GRBL the block names `$12`. RS274NGC does not set
+/// `arc_chords`.
 #[test]
 fn a_chord_cutting_controller_needs_its_arc_tolerance() {
     let arcs = ["G1 Z1 F300", "G2 X15 Y5 I5 J0", "G3 X5 Y5 I-5 J0", "G0 Z5"];
@@ -192,6 +193,7 @@ fn a_chord_cutting_controller_needs_its_arc_tolerance() {
         Profile::fluidnc(),
         Profile::smoothieware(),
         Profile::makera(),
+        Profile::grbl_1_1(),
     ] {
         assert!(p.arc_chords, "{}", p.id);
         let (r, l) = run(p.clone(), &arcs);
@@ -214,17 +216,62 @@ fn a_chord_cutting_controller_needs_its_arc_tolerance() {
         let (r, _) = run(p.clone(), &["G1 Z1 F300", "G1 X15", "G0 Z5"]);
         assert!(r.pass, "{} without arcs: {:?}", p.id, blocks(&r));
     }
-    // D112 (owner question): GRBL 1.1 documents `$12` as its arc segments' accuracy, but whether
-    // its profile asks for the value is the owner's decision; until then it does not.
-    for p in [Profile::rs274ngc(), Profile::grbl_1_1()] {
-        assert!(!p.arc_chords, "{}", p.id);
-        let (r, _) = run(p.clone(), &arcs);
-        assert_eq!(
-            r.count(code::ARC_TOLERANCE),
-            0,
-            "{}: {:?}",
-            p.id,
-            blocks(&r)
-        );
+    let p = Profile::rs274ngc();
+    assert!(!p.arc_chords, "{}", p.id);
+    let (r, _) = run(p.clone(), &arcs);
+    assert_eq!(
+        r.count(code::ARC_TOLERANCE),
+        0,
+        "{}: {:?}",
+        p.id,
+        blocks(&r)
+    );
+}
+
+/// D112: a GRBL 1.1 file with arcs, on a machine that states no arc tolerance, is blocked at
+/// its first arc, and the block names `$12`, the GRBL setting to state. GRBL's documented
+/// default (0.002 mm) is not assumed. The other chord-cutting profiles record no setting name.
+#[test]
+fn a_grbl_file_with_arcs_and_no_stated_tolerance_is_blocked_naming_12() {
+    let l: Vec<String> = [
+        "; PathCraft test program",
+        "G21",
+        "G17 G90 G94",
+        "G54",
+        "G0 Z5",
+        "M3 S18000",
+        "G0 X5 Y5",
+        "G1 Z1 F300",
+        "G1 X10",
+        "G2 X20 Y5 I5 J0",
+        "G3 X10 Y5 I-5 J0",
+        "G0 Z5",
+        "M5",
+        "M30",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let mut inp = plate();
+    inp.dialect = Profile::grbl_1_1();
+    assert_eq!(inp.dialect.arc_tolerance_mm, None);
+    let r = verify(&text(&l), &inp);
+    assert!(!r.pass);
+    let f: Vec<_> = r.with_code(code::ARC_TOLERANCE).collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(f[0].line, line_of(&l, "G2 X20 Y5 I5 J0"));
+    assert!(f[0].message.contains("`$12`"), "{}", f[0].message);
+    assert!(f[0].message.contains("grbl-1.1"), "{}", f[0].message);
+    assert_eq!(blocks(&r).len(), 1, "{:?}", blocks(&r));
+    // Stated, at GRBL's default, the same file passes.
+    inp.dialect = Profile::grbl_1_1().with_arc_tolerance(Some(0.002));
+    let r = verify(&text(&l), &inp);
+    assert!(r.pass, "{:?}", blocks(&r));
+    for p in [
+        Profile::fluidnc(),
+        Profile::smoothieware(),
+        Profile::makera(),
+    ] {
+        assert_eq!(p.arc_tolerance_setting, None, "{}", p.id);
     }
 }

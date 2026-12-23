@@ -75,6 +75,7 @@ mod edges;
 #[cfg(test)]
 mod edges_tests;
 mod faces;
+pub use faces::ANGLE_TOL_DEG;
 #[cfg(test)]
 mod faces_tests;
 #[cfg(test)]

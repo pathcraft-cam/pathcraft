@@ -401,6 +401,8 @@ impl Shell {
         };
         match l.frame {
             crate::view3d::scene::Frame::Job => Some(p),
+            // The part turned to an operation's index angle (M6.16): no anchor is shown there.
+            crate::view3d::scene::Frame::Operation => None,
             crate::view3d::scene::Frame::Workpiece => {
                 let o = l.wcs_origin?;
                 let s = j.setups().get(j.setup_index(&l.setup)?)?;

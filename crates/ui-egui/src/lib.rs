@@ -61,6 +61,7 @@ pub mod placement;
 pub mod prefs;
 pub mod program_bar;
 mod ribbon;
+pub mod rotary;
 pub mod selection;
 mod shortcuts;
 mod simulation;
@@ -250,6 +251,9 @@ pub struct Shell {
     view_stale: bool,
     /// The setup the view was last loaded for.
     view_setup: Option<String>,
+    /// The operation whose frame it was last loaded in (a rotary setup's, M6.16,
+    /// [`Shell::scene_op`]).
+    view_op: Option<String>,
     /// The playback line the G-code tab last followed (file, line).
     followed: Option<(usize, usize)>,
     /// Something the panels drawn earlier in the frame show changed: draw another frame.
@@ -357,6 +361,7 @@ impl Shell {
             view: view3d::View3d::new(),
             view_stale: true,
             view_setup: None,
+            view_op: None,
             followed: None,
             repaint: false,
             panel: bottom_panel::Panel::default(),
@@ -424,12 +429,17 @@ impl Shell {
         if let Some(s) = &self.setup {
             params["setup"] = json!(s);
         }
+        // The selected operation of a rotary setup: the part turned to its index (M6.16).
+        let op = self.scene_op();
+        if let Some(o) = &op {
+            params["op"] = json!(o);
+        }
         let setup = self.setup.clone();
         self.drive(busy::Next::Run(busy::Run {
             id: "view.scene".to_owned(),
             params,
             doing: "Loading the 3D view".to_owned(),
-            then: busy::Task::Scene { setup },
+            then: busy::Task::Scene { setup, op },
         }));
     }
 
@@ -437,6 +447,7 @@ impl Shell {
     pub(crate) fn scene_loaded(
         &mut self,
         setup: Option<String>,
+        op: Option<String>,
         result: Result<Value, CommandError>,
     ) {
         // The first calculation of the setup shown: fit the view to it, once (M2b.21).
@@ -462,6 +473,7 @@ impl Shell {
         self.view.set_origin_label(register);
         self.view_stale = false;
         self.view_setup = setup;
+        self.view_op = op;
         // The placement notices of the new scene (M2b.16, D59).
         self.update_notices();
         // The status bar, drawn before the view, shows the scene's bounding boxes.
@@ -470,10 +482,16 @@ impl Shell {
 
     /// A cancelled `view.scene`: the view shows that it was not loaded (it loads again when the
     /// job or the selected setup changes).
-    pub(crate) fn scene_cancelled(&mut self, setup: Option<String>, error: CommandError) {
+    pub(crate) fn scene_cancelled(
+        &mut self,
+        setup: Option<String>,
+        op: Option<String>,
+        error: CommandError,
+    ) {
         self.view.load(Err(error));
         self.view_stale = false;
         self.view_setup = setup;
+        self.view_op = op;
         self.update_notices();
         self.cancel_note(
             "Loading the 3D view cancelled: it shows nothing until the job or the selected \
@@ -736,7 +754,11 @@ impl Shell {
             .show(ui, |ui| {
                 // Reload what the view shows after the job, a calculation or the selected
                 // setup changed, before drawing it; after a long command that runs (M2e.8).
-                if !self.busy() && (self.view_stale || self.view_setup != self.setup) {
+                if !self.busy()
+                    && (self.view_stale
+                        || self.view_setup != self.setup
+                        || self.view_op != self.scene_op())
+                {
                     if self.ws.job.is_some() {
                         // A job without a setup too: its parts, in the job frame (M2b.10).
                         self.refresh_view();
@@ -749,6 +771,7 @@ impl Shell {
                         self.view.load(Err(e));
                         self.view_stale = false;
                         self.view_setup = None;
+                        self.view_op = None;
                         self.update_notices();
                     }
                 }
@@ -916,6 +939,8 @@ mod busy_tests;
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
+mod chamfer_picking_tests;
+#[cfg(test)]
 mod context_menu_tests;
 #[cfg(test)]
 mod crossings_tests;
@@ -952,6 +977,8 @@ mod layout_tests;
 mod reuse_tests;
 #[cfg(test)]
 mod ribbon_tests;
+#[cfg(test)]
+mod rotary_tests;
 #[cfg(test)]
 mod selection_body_tests;
 #[cfg(test)]

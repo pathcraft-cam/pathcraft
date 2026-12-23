@@ -51,9 +51,9 @@ commands:
   ci [--no-deny] [--quick] [--part checks|test|golden|corpus|test-a|test-b|test-c]
      [--packages <p>[,<p>...]] [--base <sha>] [--as-merged <Mn.k>]
                    run every gate below plus fmt, clippy, test and cargo deny; --quick
-                   leaves out `cargo test` and verify-corpus and runs golden with 8
-                   threads only (D111): CI's pull request check, while the merge queue
-                   runs the full set; --part runs
+                   runs only the job crate's integration tests of `cargo test` and runs
+                   golden with 8 threads only (D111): CI's pull request check, while the
+                   merge queue runs the full set; --part runs
                    one of four parts that together are every gate but cargo deny, for
                    parallel CI jobs (D96): checks (fmt, clippy, consistency, layers,
                    wasm-check, assets, attribution, docs, site --check), test, golden,
@@ -1059,9 +1059,14 @@ fn ci_gates(
     let mut skipped = Vec::new();
     for gate in CI_GATES {
         let in_part = members.is_none_or(|m| m.contains(gate));
-        if (*gate == "test" || *gate == "verify-corpus") && quick {
-            if in_part {
-                skipped.push(format!("{gate} (--quick)"));
+        if *gate == "test" && quick {
+            // The quick check's test gate is the job crate's integration tests alone
+            // ([`QUICK_TEST_ARGS`]); a part of the full test gate has nothing left.
+            if part.is_none_or(|p| p == "test") {
+                run.push(*gate);
+                skipped.push("test beyond pathcraft-job's integration tests (--quick)".to_owned());
+            } else if in_part {
+                skipped.push("test (--quick)".to_owned());
             }
         } else if *gate == "deny" && (no_deny || part.is_some()) {
             if no_deny {
@@ -1084,7 +1089,8 @@ fn ci_gates(
 }
 
 /// The gates of [`ci_gates`] in order; runs them all and reports each failure, so one run shows
-/// everything. `quick` leaves out the full `cargo test` and names it as not run; `part` runs one
+/// everything. `quick` runs only the job crate's integration tests of `cargo test` and names
+/// the rest as not run; `part` runs one
 /// of [`CI_PARTS`].
 /// `cargo xtask ci` with its flags.
 fn ci_args(args: &[String]) -> Result<(), String> {
@@ -1163,7 +1169,11 @@ fn ci(
                 "warnings",
             ]),
             // Only a part of the gate needs the list of test targets.
-            "test" => (if part.is_none_or(|p| p == "test") {
+            "test" => (if quick {
+                Ok(vec![
+                    QUICK_TEST_ARGS.iter().map(|a| (*a).to_owned()).collect(),
+                ])
+            } else if part.is_none_or(|p| p == "test") {
                 test_commands(part, &[], &[])
             } else {
                 workspace_packages(&root).and_then(|ws| match (part, packages) {
@@ -1370,6 +1380,19 @@ const GOLDEN_TESTS: &[&str] = &[
 /// the golden tests, which the `golden` gate of the same run runs with 1 and with 8 threads.
 /// `--no-fail-fast` runs every test binary even when one fails, so that one run reports every
 /// failing binary (a platform's CI otherwise shows only the first).
+/// The quick check's test gate: the job crate's integration tests, which read every corpus job
+/// (format compatibility, D27) and so fail when a pull request's corpus job or job format change
+/// breaks an older file. They build and run in about 15 s from a cold job crate, so the quick
+/// check takes them rather than leaving the failure to a merge-queue batch (D111).
+const QUICK_TEST_ARGS: &[&str] = &[
+    "test",
+    "-p",
+    "pathcraft-job",
+    "--tests",
+    "--locked",
+    "--no-fail-fast",
+];
+
 fn full_test_args() -> Vec<String> {
     let mut args: Vec<String> = [
         "test",
@@ -2455,14 +2478,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// D111: the quick check compares the goldens with 8 threads only and leaves out
-    /// verify-corpus; the full gate keeps both thread counts and verify-corpus.
+    /// D111: the quick check compares the goldens with 8 threads only; the full gate keeps both
+    /// thread counts. Both run verify-corpus after golden: it reads only the committed reports
+    /// (D115) and takes seconds, and a part without a report failed a queue batch (#47) that the
+    /// quick check had passed.
     #[test]
-    fn the_quick_check_runs_golden_with_8_threads_and_no_verify_corpus() {
+    fn the_quick_check_runs_golden_with_8_threads_and_verify_corpus() {
         let (quick, skipped) = ci_gates(true, true, None).unwrap();
-        assert!(quick.contains(&"golden") && quick.contains(&"floors --check"));
-        assert!(!quick.contains(&"verify-corpus"));
-        assert!(skipped.iter().any(|s| s == "verify-corpus (--quick)"));
+        let at = |gate: &str| quick.iter().position(|g| *g == gate).unwrap();
+        assert!(at("golden") < at("floors --check") && at("golden") < at("verify-corpus"));
+        assert!(!skipped.iter().any(|s| s.contains("verify")));
         assert!(
             skipped
                 .iter()
@@ -2490,21 +2515,27 @@ mod tests {
         assert_eq!(all, CI_GATES);
         assert!(skipped.is_empty());
         let (quick, skipped) = ci_gates(true, true, None).unwrap();
-        assert!(!quick.contains(&"test") && !quick.contains(&"deny"));
-        assert_eq!(quick.len() + 3, CI_GATES.len());
+        assert!(quick.contains(&"test") && !quick.contains(&"deny"));
+        assert_eq!(quick.len() + 1, CI_GATES.len());
         assert_eq!(
             skipped,
             [
-                "test (--quick)",
+                "test beyond pathcraft-job's integration tests (--quick)",
                 "golden with 1 thread (--quick)",
-                "verify-corpus (--quick)",
                 "deny (--no-deny)"
             ]
         );
-        // The quick check of a part; the test part has nothing left.
+        // The quick check's tests are the job crate's integration tests, which read the corpus
+        // (#100 failed a queue batch on one of them).
+        assert_eq!(
+            QUICK_TEST_ARGS[..4],
+            ["test", "-p", "pathcraft-job", "--tests"]
+        );
+        // The quick check of a part; a part of the split test gate has nothing left.
         let (checks, _) = ci_gates(true, true, Some("checks")).unwrap();
         assert_eq!(checks.first(), Some(&"fmt"));
-        assert!(ci_gates(true, true, Some("test")).is_err());
+        assert_eq!(ci_gates(true, true, Some("test")).unwrap().0, ["test"]);
+        assert!(ci_gates(true, true, Some("test-a")).is_err());
         assert!(ci_gates(true, false, Some("tests")).is_err());
         assert!(ci_gates(true, false, Some("")).is_err());
     }

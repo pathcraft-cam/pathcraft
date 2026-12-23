@@ -199,6 +199,15 @@ impl Shell {
             ViewState::Ready(l) => match l.frame {
                 Frame::Workpiece => Some(l.setup.clone()),
                 Frame::Job => None,
+                // The part turned to an operation's index angle (M6.16): not the frame the part is
+                // placed in; the setup's own view is.
+                Frame::Operation => {
+                    return Err(
+                        "The 3D view shows the part turned to an operation's index angle: select the \
+                         setup or the part to see it as it is placed"
+                            .to_owned(),
+                    );
+                }
             },
             _ => return Err("The 3D view shows no part".to_owned()),
         };

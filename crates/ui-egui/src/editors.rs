@@ -1016,7 +1016,23 @@ impl Shell {
             _ => None,
         };
         let (tools, tool_texts) = tool_choice::tool_choices(&j.job, library);
+        // A setup held on a rotary axis: the index angle on its joint (M6.16).
+        let index = j
+            .setups()
+            .get(s)
+            .and_then(crate::rotary::setup_joint)
+            .map(|name| {
+                self.rotary_axes()
+                    .joint(name)
+                    .cloned()
+                    .unwrap_or(crate::rotary::RotaryJoint {
+                        name: name.to_owned(),
+                        range_deg: None,
+                        continuous: false,
+                    })
+            });
         OpContext {
+            index,
             tools,
             tool_texts,
             lasers: j.ids("lasers"),
@@ -1066,6 +1082,14 @@ impl Shell {
     /// What an operation's geometry selection shows besides the operation (M2d.1): its regions
     /// when it has them, and whether *Select geometry* can start for its form `key` over `op`.
     fn choice_context(&self, ctx: &mut OpContext, key: &str, op: &Value) {
+        // A tool axis the index-angle field does not edit is kept as it is (rule 7).
+        if ctx
+            .index
+            .as_ref()
+            .is_some_and(|j| !crate::rotary::index_editable(op, &j.name))
+        {
+            ctx.index = None;
+        }
         ctx.regions = op["geometry"]["select"].get("regions").is_some();
         ctx.choose = self.choose_why_not(key, op);
     }
@@ -1078,6 +1102,16 @@ impl Shell {
         };
         let kind = op_kind(&op);
         let key = format!("op:{id}");
+        // On a setup held on a rotary axis the form shows the index angle (M6.16): 0° for an
+        // operation without one, which stands at 0° there.
+        let joint = j
+            .setups()
+            .get(s)
+            .and_then(crate::rotary::setup_joint)
+            .map(str::to_owned);
+        let shown = joint
+            .as_deref()
+            .map_or_else(|| op.clone(), |jn| crate::rotary::shown_op(&op, jn));
         editor_heading(
             ui,
             kind_icon(&kind),
@@ -1107,10 +1141,10 @@ impl Shell {
         }
         ui.add_space(theme::space::XS);
         let mut ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
-        self.choice_context(&mut ctx, &key, &op);
+        self.choice_context(&mut ctx, &key, &shown);
         // The feeds against the tool's library preset (M2d.9): a row of buttons under them.
         let fields = op_fields(&kind, &ctx);
-        let feeds = self.library_feeds_of(&key, s, &kind, &op, &fields);
+        let feeds = self.library_feeds_of(&key, s, &kind, &shown, &fields);
         ctx.library_feeds = feeds
             .as_ref()
             .map(|f| library_feeds::feeds_row(f, self.library_kept(), self.units()));
@@ -1127,7 +1161,7 @@ impl Shell {
             .map(|f| floor_clearing::row(&job, s, o, f, self.units()));
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
-        let built = self.form_ui(ui, &key, &op, &fields, &place, "Apply operation");
+        let built = self.form_ui(ui, &key, &shown, &fields, &place, "Apply operation");
         let pressed = self.ws.forms.get_mut(&key).and_then(|f| f.pressed.take());
         match (pressed.as_deref(), &floor) {
             (Some(p @ (floor_clearing::CLEARING | floor_clearing::CORNERS)), Some(Ok(f))) => {
@@ -1142,9 +1176,12 @@ impl Shell {
             (Some(p), _) => self.library_feeds_pressed(&key, p, feeds.as_ref()),
             (None, _) => {}
         }
-        let Some(new) = built else {
+        let Some(mut new) = built else {
             return;
         };
+        if let Some(jn) = &joint {
+            crate::rotary::keep_axis(&op, &mut new, jn);
+        }
         // A tool of the library: copied into the job with the change, in one edit (M2b.18).
         if tool_choice::library_id(new["tool"].as_str().unwrap_or_default()).is_some() {
             if !self.validated(&key, &fields, &place, &new) {
@@ -1180,7 +1217,7 @@ impl Shell {
                     );
                 }
             }
-            None => self.nothing_changed(&key, &fields, &op),
+            None => self.nothing_changed(&key, &fields, &shown),
         }
     }
 
@@ -1328,6 +1365,10 @@ impl Shell {
                 });
                 if let Some(linking) = new_linking(kind) {
                     t["linking"] = linking;
+                }
+                // On a setup held on a rotary axis a new operation starts at 0° (M6.16).
+                if let Some(jn) = job["setups"].get(s).and_then(crate::rotary::setup_joint) {
+                    t["tool_axis"] = crate::rotary::indexed_axis(jn, 0.0);
                 }
                 t
             }

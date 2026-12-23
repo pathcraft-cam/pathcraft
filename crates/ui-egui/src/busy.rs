@@ -146,7 +146,11 @@ pub(crate) enum Task {
     /// Parts imported one after another (`crate::files`).
     Import(Box<crate::files::Import>),
     /// The 3D view's scene, for the setup selected when it started.
-    Scene { setup: Option<String> },
+    /// The 3D view of `setup`, in the frame of operation `op` (a rotary setup's, M6.16).
+    Scene {
+        setup: Option<String>,
+        op: Option<String>,
+    },
     /// `job.nest` for a setup (M5.20, `crate::nest`).
     Nest { setup: String },
 }
@@ -269,7 +273,7 @@ impl Shell {
                 let _ = reply.send(reply_of(Err(error)));
             }
             Task::Import(im) => self.import_cancelled(*im),
-            Task::Scene { setup } => self.scene_cancelled(setup, error),
+            Task::Scene { setup, op } => self.scene_cancelled(setup, op, error),
             Task::Nest { setup } => self.nest_cancelled(&setup),
         }
     }
@@ -455,8 +459,8 @@ impl Shell {
                 Next::Done
             }
             Task::Import(im) => self.import_resume(*im, result),
-            Task::Scene { setup } => {
-                self.scene_loaded(setup, result);
+            Task::Scene { setup, op } => {
+                self.scene_loaded(setup, op, result);
                 Next::Done
             }
             Task::Nest { setup } => {

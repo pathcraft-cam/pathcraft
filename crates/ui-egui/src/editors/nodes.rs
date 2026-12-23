@@ -215,7 +215,7 @@ impl Shell {
         }
         ui.add_space(theme::space::XS);
         let around = self.stock_around(Some(&setup));
-        let mut fields = setup_fields_in(&parts, &around, self.units());
+        let mut fields = setup_fields_in(&parts, &around, self.units(), &self.rotary_axes());
         let apply = if quiet {
             super::fields::without_setup_name(&mut fields);
             APPLY_PROPERTIES
@@ -236,6 +236,10 @@ impl Shell {
         }
         // The PCB board preset (M5.9): fills the stock's fields, form-local.
         self.pcb_preset_ui(ui, &key, &setup, &fields);
+        // The clearance follows the workholding chosen (M6.16, `crate::rotary`).
+        if let Some(form) = self.ws.forms.get_mut(&key) {
+            crate::rotary::follow_workholding(form);
+        }
         let place = Place::At(format!("/setups/{i}"));
         if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, apply) {
             let summary = if quiet {
@@ -286,7 +290,7 @@ impl Shell {
             template["wcs"]["origin"] = o.clone();
         }
         let around = self.stock_around(None);
-        let mut fields = setup_fields_in(&parts, &around, self.units());
+        let mut fields = setup_fields_in(&parts, &around, self.units(), &self.rotary_axes());
         let (add, close) = if quiet {
             editor_heading_about(ui, Icon::Stock, PROPERTIES, Some(PROPERTIES_HINT));
             super::fields::without_setup_name(&mut fields);
@@ -305,6 +309,9 @@ impl Shell {
             form.sources
                 .entry("/wcs/origin".to_owned())
                 .or_insert((chosen, crate::prefs::new_op::SOURCE.to_owned()));
+        }
+        if let Some(form) = self.ws.forms.get_mut("new-setup") {
+            crate::rotary::follow_workholding(form);
         }
         let place = Place::Append("/setups".to_owned());
         let (built, cancel) = self.form_ui_with(
