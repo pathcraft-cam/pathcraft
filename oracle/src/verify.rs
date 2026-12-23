@@ -373,6 +373,35 @@ pub struct StockAgreement {
 pub(crate) struct TriRun {
     model: TriDexel,
     agree: StockAgreement,
+    /// The stock-model calls in run order, when [`sweep_log`] asks for them.
+    log: Option<Vec<SweepMove>>,
+}
+
+/// One call of a run on its stock model, as [`sweep_log`] records it: a feed move's sweep
+/// ([`Heightmap::cut`], [`TriDexel::cut`]) or a rapid's contact test (`rapid_contact`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SweepMove {
+    Feed {
+        cutter: CutterShape,
+        seg: PoseSegment,
+        grow: f64,
+    },
+    Rapid {
+        cutter: CutterShape,
+        seg: PoseSegment,
+        sweep: RapidSweep,
+        noise: f64,
+    },
+}
+
+/// The stock models of a table setup before its run and every call the run made on them, in
+/// order (M6.20, D93): replaying the calls on each model measures its sweep's run time alone,
+/// without the checks around it. `oracle/examples/tridexel_speed.rs` does that.
+#[derive(Debug, Clone)]
+pub struct SweepLog {
+    pub heightmap: Heightmap,
+    pub tri_dexel: TriDexel,
+    pub moves: Vec<SweepMove>,
 }
 
 impl TriRun {
@@ -383,6 +412,13 @@ impl TriRun {
     }
 
     fn feed(&mut self, cutter: &CutterShape, s: &PoseSegment, grow: f64, c: &FeedContact) {
+        if let Some(log) = &mut self.log {
+            log.push(SweepMove::Feed {
+                cutter: *cutter,
+                seg: *s,
+                grow,
+            });
+        }
         if self.agree.error.is_some() {
             return;
         }
@@ -410,6 +446,14 @@ impl TriRun {
         noise: f64,
         r: &RapidContact,
     ) {
+        if let Some(log) = &mut self.log {
+            log.push(SweepMove::Rapid {
+                cutter: *cutter,
+                seg: *s,
+                sweep,
+                noise,
+            });
+        }
         if self.agree.error.is_some() {
             return;
         }
@@ -519,16 +563,39 @@ pub fn stock_agreement(
     input: &VerifyInput,
     cancel: &Cancel,
 ) -> Result<(Report, Option<StockAgreement>), Cancelled> {
+    agreement_run(files, input, cancel, false).map(|(r, a, _)| (r, a))
+}
+
+/// [`stock_agreement`]'s run, recording every stock-model call (M6.20): the models before the
+/// run and the calls, `None` when the run has no heightmap or the tri-dexel stock could not be
+/// built for it.
+pub fn sweep_log(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    cancel: &Cancel,
+) -> Result<Option<SweepLog>, Cancelled> {
+    agreement_run(files, input, cancel, true).map(|(_, _, l)| l)
+}
+
+type AgreementRun = (Report, Option<StockAgreement>, Option<SweepLog>);
+
+fn agreement_run(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    cancel: &Cancel,
+    log: bool,
+) -> Result<AgreementRun, Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
     let tol = match Tolerances::owner() {
         Ok(t) => t,
         Err(e) => {
             col.push(Finding::new(code::INVALID_INPUT, Severity::Block, e));
-            return Ok((finish(col, Vec::new(), empty_metrics(0.0)), None));
+            return Ok((finish(col, Vec::new(), empty_metrics(0.0)), None, None));
         }
     };
     let mut run = Run::new(InputRef::Borrowed(input), &tol, &mut col, true, cancel);
+    let mut start = None;
     if let Some(hm) = &run.hm {
         let margin = run
             .tools
@@ -549,11 +616,19 @@ pub fn stock_agreement(
                 if model.grid != hm.grid {
                     agree.error = Some("the tri-dexel grid differs from the heightmap's".into());
                 }
-                run.tri = Some(TriRun { model, agree });
+                if log {
+                    start = Some((hm.clone(), model.clone()));
+                }
+                run.tri = Some(TriRun {
+                    model,
+                    agree,
+                    log: log.then(Vec::new),
+                });
             }
             Err(u) => {
                 agree.error = Some(u.message);
-                return Ok((finish(col, Vec::new(), empty_metrics(0.0)), Some(agree)));
+                let report = finish(col, Vec::new(), empty_metrics(0.0));
+                return Ok((report, Some(agree), None));
             }
         }
     }
@@ -564,12 +639,22 @@ pub fn stock_agreement(
         run.go()?;
         file_reports.push((file.name.clone(), removed, moves));
     }
+    let mut sweeps = None;
     let agree = match (run.tri.take(), &run.hm) {
-        (Some(t), Some(hm)) => Some(t.finish(hm, &input.stock)),
+        (Some(mut t), Some(hm)) => {
+            if let (Some(moves), Some((heightmap, tri_dexel))) = (t.log.take(), start) {
+                sweeps = Some(SweepLog {
+                    heightmap,
+                    tri_dexel,
+                    moves,
+                });
+            }
+            Some(t.finish(hm, &input.stock))
+        }
         _ => None,
     };
     let metrics = run.compare(&mut col, achievable::PROFILE_WORK_CAP)?;
-    Ok((finish(col, file_reports, metrics), agree))
+    Ok((finish(col, file_reports, metrics), agree, sweeps))
 }
 
 /// Verifies a laser program (oracle.md §2b): the files in order, read in laser mode, with the
@@ -2280,14 +2365,18 @@ impl<'a> Run<'a> {
             return;
         }
         st.arc_chords_reported = true;
+        let setting = d
+            .arc_tolerance_setting
+            .map(|s| format!("; state the controller's `{s}` there"))
+            .unwrap_or_default();
         col.push(
             Finding::new(
                 code::ARC_TOLERANCE,
                 Severity::Block,
                 format!(
                     "the {} controller cuts arcs as line segments and the machine states no arc \
-                     tolerance (`controller.arc_tolerance_mm`): a cut arc could lie inside the \
-                     part by an amount the verifier cannot know",
+                     tolerance (`controller.arc_tolerance_mm`{setting}): a cut arc could lie \
+                     inside the part by an amount the verifier cannot know",
                     d.id
                 ),
             )

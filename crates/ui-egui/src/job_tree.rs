@@ -842,7 +842,11 @@ pub(crate) fn origin_text(wcs: &Value) -> String {
 /// What holds the stock, in words; the format's default is the table.
 fn workholding_text(setup: &Value) -> String {
     let w = tag(&setup["workholding"]).unwrap_or("table");
-    labels::WORKHOLDING.text(w).to_owned()
+    match crate::rotary::setup_joint(setup) {
+        // The joint it turns on (M6.16): "On rotary axis A".
+        Some(j) => format!("On rotary axis {j}"),
+        None => labels::WORKHOLDING.text(w).to_owned(),
+    }
 }
 
 /// The clearance in words: the safe height of a plane (in `u`), or the clearance's kind.
@@ -858,13 +862,36 @@ fn clearance_text(setup: &Value, u: Units) -> String {
 }
 
 /// An operation's one key value: its bottom and its tool's T number ("to -4 mm · T1"); its
-/// kind in words first when its id does not say it, and the slope range a raster or waterline
-/// is limited to after it ("Waterline · steeper than 45° · T1", M2g.8).
+/// kind in words first when its id does not say it, its index angle on a rotary setup ("A
+/// 90°", M6.16), and the slope range a raster or waterline is limited to after it ("Waterline ·
+/// steeper than 45° · T1", M2g.8).
 fn op_value(job: &Value, op: &Value, id: &str, kind: &str, u: Units) -> String {
     let mut parts = Vec::new();
     let words = labels::op_kind(kind);
     if !id.eq_ignore_ascii_case(kind) && !id.eq_ignore_ascii_case(&words) {
         parts.push(words);
+    }
+    // The index angle of an operation on a rotary setup (M6.16): "A 90°", and "A 0°" for the
+    // fixed +Z there, as its editor shows it.
+    if let Some(joints) = op["tool_axis"]["indexed"]["joints"].as_object() {
+        for (joint, deg) in joints {
+            if let Some(d) = deg.as_f64() {
+                parts.push(format!("{joint} {}°", crate::rotary::deg(d)));
+            }
+        }
+    } else if let Some(joint) = job["setups"]
+        .as_array()
+        .and_then(|s| {
+            s.iter().find(|s| {
+                s["operations"]
+                    .as_array()
+                    .is_some_and(|o| o.iter().any(|o| o["id"] == id))
+            })
+        })
+        .and_then(crate::rotary::setup_joint)
+        && crate::rotary::index_editable(op, joint)
+    {
+        parts.push(format!("{joint} 0°"));
     }
     // The slope range a raster or waterline is limited to (M2g.8): "steeper than 45°".
     if let Some(range) = labels::slope_range(op) {

@@ -1,6 +1,9 @@
 //! `view.scene`: what the 3D view draws (architecture §9.1): the parts and the stock of a setup
 //! in its workpiece frame, and the program of the last `toolpath.generate` or `job.run` on the
-//! job as segments by move class. Bulk data is base64 of little-endian arrays, so a
+//! job as segments by move class. A setup that turns the part on a rotary axis (M6.14) also
+//! gets the axis, its clearance cylinder and each operation's index position with the motion
+//! into its operation frame, and with `op` the whole scene comes in that operation's frame: the
+//! part, the stock's box and the toolpath's poses as they stand at its index angle. Bulk data is base64 of little-endian arrays, so a
 //! million-segment toolpath stays a few tens of megabytes of JSON.
 
 use crate::Call;
@@ -24,6 +27,7 @@ use crate::preview;
 use crate::preview::MoveClass;
 use crate::preview::Span;
 use pathcraft_geom::Aabb3;
+use pathcraft_geom::Iso3;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Vec3;
 use schemars::JsonSchema;
@@ -61,6 +65,10 @@ pub struct SceneParams {
     /// cut short. Default 4 000 000.
     #[serde(default)]
     pub max_segments: Option<usize>,
+    /// An operation id of the setup: the scene in that operation's frame (its index position
+    /// on a rotary setup, where the tool axis is +Z). Default: the workpiece frame.
+    #[serde(default)]
+    pub op: Option<String>,
 }
 
 /// Which frame the coordinates are in.
@@ -71,6 +79,39 @@ pub enum Frame {
     Workpiece,
     /// The job frame: the job has no setup yet.
     Job,
+    /// The frame of operation `operation` (`op`): the workpiece frame turned to its index
+    /// position, the tool axis +Z; the workpiece frame for an operation with a fixed axis.
+    Operation,
+}
+
+/// A rotary setup's axis, clearance cylinder and index positions (architecture §12.1).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct RotaryView {
+    /// The rotary joint that turns the part (its G-code letter).
+    pub joint: String,
+    /// A point of the joint's axis, in the scene's frame: the WCS origin (D63).
+    pub axis_point: [f64; 3],
+    /// The joint's direction (unit; positive turns by the right-hand rule), in the scene's
+    /// frame. The turn to an index position leaves the axis where it is.
+    pub axis_dir: [f64; 3],
+    /// The clearance cylinder's radius about the axis (`safe_r`, D64), mm.
+    pub safe_r: f64,
+    /// The radius links stay outside of (`clearance_r`, D64), mm.
+    pub clearance_r: f64,
+    /// Each operation of the setup, in the job's order, at its index position.
+    pub operations: Vec<IndexView>,
+}
+
+/// An operation's index position on a rotary setup.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct IndexView {
+    pub op: String,
+    /// The joint's angle, degrees: the operation's `indexed` angle, 0 for a fixed axis.
+    pub deg: f64,
+    /// The motion from the workpiece frame into the operation's frame (`kin::part_motion`):
+    /// three rows `[r0, r1, r2, t]`, a point `p` going to `R·p + t`. The part stands there as it
+    /// stands under the tool at that angle.
+    pub to_operation: [[f64; 4]; 3],
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -160,12 +201,19 @@ pub struct PartView {
     /// a whole loop of walls or a chamfer's band from it, and says why a face is not offered,
     /// never guessing a kind of its own. Given for a setup on the table, whose operations
     /// machine along the workpiece frame's +Z; absent without a setup and for a rotary setup,
-    /// whose operations each have their own axis (a `face_kinds` info says so).
+    /// whose operations each have their own axis (a `face_kinds` info says so), unless `op`
+    /// names an operation of it at an index angle: then they are read against that
+    /// operation's tool axis, +Z of its frame (`face_frame: operation`). An operation whose
+    /// tool axis turns while it cuts (wrapped, simultaneous) or points another way has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub face_kinds: Option<Vec<FaceKindView>>,
     /// With `face_kinds`: the tool axis they are read against, in the view frame.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub face_axis: Option<[f64; 3]>,
+    /// With `face_kinds`: the frame they are read in, the scene's `frame` (`workpiece` on a
+    /// table setup, `operation` at an index position).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_frame: Option<Frame>,
     /// The part's instances in the setup (`setups[].nesting.instances`, M5.20), in the order
     /// their triangles or curves follow each other in this part: instance `k` is the run of
     /// `triangles` (a solid) or `curves` (a drawing, counted as `curve_lines` counts them)
@@ -382,6 +430,174 @@ pub struct SceneView {
     /// The last program generated for this job and setup; absent until one is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub toolpath: Option<ToolpathView>,
+    /// With frame `operation`: the operation whose frame it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
+    /// A setup that turns the part on a rotary axis: the axis, the clearance cylinder and the
+    /// index position of each operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotary: Option<RotaryView>,
+}
+
+/// Why a rotary setup's faces' kinds are left out of `view.scene` (the `face_kinds` info) for
+/// operation `op` (the one `op` names, `None` without it); `None` when they are read, in its
+/// frame along its tool axis.
+pub(crate) fn face_kinds_left_out(op: Option<&pathcraft_job::Operation>) -> Option<String> {
+    match op {
+        None => Some(
+            "the faces' kinds are left out on a rotary setup without `op`: its operations \
+             machine along axes of their own, not along one axis of the view"
+                .to_owned(),
+        ),
+        Some(o) if machines_along_frame_z(&o.tool_axis) => None,
+        Some(o) => Some(format!(
+            "the faces' kinds are left out: operation `{}` has no one tool axis along +Z of its \
+             frame (its tool axis turns while it cuts, or points another way)",
+            o.id
+        )),
+    }
+}
+
+/// Whether an operation with tool axis `axis` machines along +Z of its operation frame, where
+/// `view.scene` reads the faces' kinds: at an index angle, or with the fixed axis +Z. A tool
+/// axis that turns while it cuts (wrapped, simultaneous) or points another way does not (rule
+/// 7: never read as +Z).
+pub(crate) fn machines_along_frame_z(axis: &pathcraft_job::ToolAxis) -> bool {
+    match axis {
+        pathcraft_job::ToolAxis::Indexed { .. } => true,
+        pathcraft_job::ToolAxis::Fixed(v) => *v == [0.0, 0.0, 1.0],
+        pathcraft_job::ToolAxis::Wrapped { .. } | pathcraft_job::ToolAxis::Simultaneous { .. } => {
+            false
+        }
+    }
+}
+
+/// An `Iso3` as `IndexView::to_operation` writes it.
+fn rows(m: &Iso3) -> [[f64; 4]; 3] {
+    let r = m.rot.0;
+    let t = [m.trans.x, m.trans.y, m.trans.z];
+    [0, 1, 2].map(|i| [r[i][0], r[i][1], r[i][2], t[i]])
+}
+
+/// The box `b` (workpiece frame) holds, turned by `m`: the box of its turned corners.
+fn turned_box(b: Aabb3, m: &Iso3) -> Aabb3 {
+    let mut out: Option<Aabb3> = None;
+    for k in 0..8 {
+        let c = Vec3::new(
+            if k & 1 == 0 { b.min.x } else { b.max.x },
+            if k & 2 == 0 { b.min.y } else { b.max.y },
+            if k & 4 == 0 { b.min.z } else { b.max.z },
+        );
+        let q = m.point(c);
+        out = Some(match out {
+            None => Aabb3 { min: q, max: q },
+            Some(a) => Aabb3 {
+                min: a.min.min(q),
+                max: a.max.max(q),
+            },
+        });
+    }
+    out.unwrap_or(b)
+}
+
+/// An operation's id and the motion from the workpiece frame into its frame.
+type OpFrame = (String, Iso3);
+
+/// The rotary view of setup `index` of `loaded` (`None` for a table setup), and the motion into
+/// the frame of operation `op` when one is asked for.
+fn rotary_and_motion(
+    ctx: &Ctx,
+    loaded: &crate::load::Loaded,
+    index: usize,
+    op: Option<&str>,
+    stock: Option<Aabb3>,
+    origin: Vec3,
+) -> Result<(Option<RotaryView>, Option<OpFrame>), CommandError> {
+    let job = &loaded.job;
+    let s = job
+        .setups
+        .get(index)
+        .ok_or_else(|| CommandError::new(code::INVALID_PARAMS, "no setup"))?;
+    let machine = job.resolve_machine(&ctx.machines);
+    let motion = |j: usize| {
+        pathcraft_strategy::operation_motion(job, machine, index, j)
+            .map_err(|e| pipeline::strategy_error(loaded, e))
+    };
+    let frame = match op {
+        None => None,
+        Some(id) => {
+            let j = s
+                .operations
+                .iter()
+                .position(|o| o.id == id)
+                .ok_or_else(|| {
+                    CommandError::new(
+                        code::UNKNOWN_REFERENCE,
+                        format!("setup `{}` has no operation `{id}`", s.id),
+                    )
+                    .at(Location::Param {
+                        pointer: "/op".into(),
+                    })
+                })?;
+            Some((id.to_owned(), motion(j)?))
+        }
+    };
+    let pathcraft_job::Workholding::Rotary { joint, .. } = &s.workholding else {
+        return Ok((None, frame));
+    };
+    let Some(machine) = machine else {
+        return Ok((None, frame));
+    };
+    let Some((dir, _)) = pathcraft_job::rotary::setup_axis(s, machine) else {
+        return Ok((None, frame));
+    };
+    // The cylinder's radii (D64) from the stock as the job gives it, else its resolved box.
+    let solid = pathcraft_job::rotary::StockSolid::of(&s.stock.shape).or_else(|| {
+        stock.map(|b| {
+            let (lo, hi) = (b.min + origin, b.max + origin);
+            pathcraft_job::rotary::StockSolid::Box {
+                min: [lo.x, lo.y, lo.z],
+                max: [hi.x, hi.y, hi.z],
+            }
+        })
+    });
+    let radii = match solid.and_then(|st| job.cylinder_radii(index, machine, &st)) {
+        Some(Ok(r)) => r,
+        Some(Err(e)) => {
+            return Err(CommandError::new(code::INVALID_JOB, e.message)
+                .at(loaded.locate(&format!("/setups/{index}/clearance"))));
+        }
+        None => return Ok((None, frame)),
+    };
+    let operations = s
+        .operations
+        .iter()
+        .enumerate()
+        .map(|(j, o)| {
+            let deg = match &o.tool_axis {
+                pathcraft_job::ToolAxis::Indexed { joints } => {
+                    joints.get(joint).copied().unwrap_or(0.0)
+                }
+                _ => 0.0,
+            };
+            Ok(IndexView {
+                op: o.id.clone(),
+                deg,
+                to_operation: rows(&motion(j)?),
+            })
+        })
+        .collect::<Result<Vec<_>, CommandError>>()?;
+    Ok((
+        Some(RotaryView {
+            joint: joint.clone(),
+            axis_point: [0.0; 3],
+            axis_dir: dir,
+            safe_r: radii.safe_r,
+            clearance_r: radii.clearance_r,
+            operations,
+        }),
+        frame,
+    ))
 }
 
 fn f32_le(values: impl Iterator<Item = f64>) -> Vec<u8> {
@@ -427,6 +643,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 edges: None,
                 face_kinds: None,
                 face_axis: None,
+                face_frame: None,
                 instances: None,
             })
         }
@@ -466,6 +683,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 edges: None,
                 face_kinds: None,
                 face_axis: None,
+                face_frame: None,
                 instances: None,
             })
         }
@@ -504,11 +722,18 @@ impl Command for Scene {
                    every placement, its instances' triangles or curves one after another, and \
                    `instances` says which run is which instance's, with its box. The preview \
                    is for looking at; only the oracle's verdict on the posted program counts \
-                   (architecture §9.1). Call it to check where parts, stock and toolpath are before running; distances are in \
+                   (architecture §9.1). A setup that turns the part on a rotary axis also gets \
+                   `rotary`: the axis through the WCS origin, the clearance cylinder's radii \
+                   and each operation's index angle with the motion into its frame; `op` gives \
+                   the whole scene in that operation's frame (`frame: operation`), the 3D part, \
+                   the stock's box and the toolpath's tips and tool axes turned as they stand \
+                   at its angle, a drawing as it is (D65). Call it to check where parts, stock and toolpath are before running; distances are in \
                    mm.\n\n\
                    Errors: `no_open_job` with `session: true` and no open job; `io` when a part \
                    file cannot be read (missing, or outside the MCP server's workspace roots); \
-                   `invalid_params` for a parameter out of range (`tolerance`)."
+                   `invalid_params` for a parameter out of range (`tolerance`), or `op` on a job \
+                   without a setup; `unknown_reference` when `op` names no operation of the \
+                   setup."
                 .into(),
             read_only: true,
             examples: vec![
@@ -573,6 +798,15 @@ impl Command for Scene {
                         "stock": { "min": [0.0, 0.0, -21.0], "max": [100.0, 60.0, 0.0] },
                         "parts": [],
                     }))),
+                },
+                Example {
+                    before: vec![Call {
+                        command: "job.new".into(),
+                        params: serde_json::json!({ "machine": "generic-grbl-300x300" }),
+                    }],
+                    title: "An operation's frame asked of a job without a setup".into(),
+                    params: serde_json::json!({ "session": true, "op": "op-1" }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
                 },
                 Example {
                     before: vec![],
@@ -662,7 +896,7 @@ impl Command for Scene {
                 (
                     Frame::Workpiece,
                     c.wcs_origin,
-                    Some(Box3::of(c.stock)),
+                    Some(c.stock),
                     Some(pipeline::start_pose(&c)),
                 )
             }
@@ -670,34 +904,90 @@ impl Command for Scene {
             // there is no program and no start pose yet.
             Some((index, _)) => {
                 let f = pipeline::setup_frame(&loaded, index, &parts)?;
-                (
-                    Frame::Workpiece,
-                    f.wcs_origin,
-                    Some(Box3::of(f.stock)),
-                    None,
-                )
+                (Frame::Workpiece, f.wcs_origin, Some(f.stock), None)
             }
         };
+        // A rotary setup's axis and index positions, and the frame of the operation asked for.
+        let (rotary, turn) = match setup {
+            Some((index, _)) => {
+                rotary_and_motion(ctx, &loaded, index, p.op.as_deref(), stock, origin)?
+            }
+            None if p.op.is_some() => {
+                return Err(CommandError::new(
+                    code::INVALID_PARAMS,
+                    "`op` names an operation of a setup, and the job has none",
+                )
+                .at(Location::Param {
+                    pointer: "/op".into(),
+                }));
+            }
+            None => (None, None),
+        };
+        let motion = turn.as_ref().map(|t| t.1);
+        let frame = if turn.is_some() {
+            Frame::Operation
+        } else {
+            frame
+        };
+        let stock = stock.map(|b| Box3::of(motion.map_or(b, |m| turned_box(b, &m))));
+        // In an operation frame a 3D part stands as it stands under the tool; a drawing stays
+        // where it is, since a 2D operation at an index reads it in its operation frame (D65).
+        let parts = match motion {
+            Some(m) if m != Iso3::IDENTITY => parts
+                .into_iter()
+                .map(|(id, part)| {
+                    let part = match part {
+                        PartGeom::Solid(mesh) => {
+                            let moved = pathcraft_mesh::Mesh::new(
+                                mesh.vertices()
+                                    .iter()
+                                    .map(|&v| origin + m.point(v - origin))
+                                    .collect(),
+                                mesh.triangles().to_vec(),
+                            )
+                            .map_err(|e| {
+                                CommandError::new(
+                                    code::IMPORT_FAILED,
+                                    format!("part `{id}` in the operation frame: {e}"),
+                                )
+                            })?;
+                            PartGeom::Solid(std::sync::Arc::new(moved))
+                        }
+                        drawing @ PartGeom::Drawing { .. } => drawing,
+                    };
+                    Ok((id, part))
+                })
+                .collect::<Result<_, CommandError>>()?,
+            _ => parts,
+        };
         // Face kinds are read against the tool axis (rule 7): +Z of the workpiece frame for a
-        // setup on the table; a rotary setup's operations each have their own axis, and the job
-        // frame has none.
-        let kinds_axis_z = match setup {
+        // setup on the table; on a rotary setup +Z of an operation's frame, where an operation
+        // at an index angle (or with the fixed axis +Z) machines along it; the job frame has
+        // none.
+        let kinds_frame = match setup {
             Some((i, s)) => match &s.workholding {
-                pathcraft_job::Workholding::Table => true,
+                pathcraft_job::Workholding::Table => Some(frame),
                 pathcraft_job::Workholding::Rotary { .. } => {
-                    if !faces.is_empty() {
-                        diagnostics.push(Diagnostic::new(
-                            Severity::Info,
-                            "face_kinds",
-                            "the faces' kinds are left out on a rotary setup: its operations \
-                             machine along axes of their own, not along one axis of the view",
-                            Some(loaded.locate(&format!("/setups/{i}"))),
-                        ));
+                    let op = turn
+                        .as_ref()
+                        .and_then(|(id, _)| s.operations.iter().find(|o| &o.id == id));
+                    match face_kinds_left_out(op) {
+                        None => Some(Frame::Operation),
+                        Some(why) => {
+                            if !faces.is_empty() {
+                                diagnostics.push(Diagnostic::new(
+                                    Severity::Info,
+                                    "face_kinds",
+                                    why,
+                                    Some(loaded.locate(&format!("/setups/{i}"))),
+                                ));
+                            }
+                            None
+                        }
                     }
-                    false
                 }
             },
-            None => false,
+            None => None,
         };
         let part_views = parts
             .iter()
@@ -729,10 +1019,11 @@ impl Command for Scene {
                     }
                     view.faces_sha256 = Some(sha256.clone());
                     if let PartGeom::Solid(mesh) = part
-                        && kinds_axis_z
+                        && let Some(kf) = kinds_frame
                     {
                         view.face_kinds = Some(face_kinds(mesh, f, origin.z));
                         view.face_axis = Some([0.0, 0.0, 1.0]);
+                        view.face_frame = Some(kf);
                     }
                 }
                 if let Some(list) = spans.get(id) {
@@ -741,9 +1032,12 @@ impl Command for Scene {
                         list.iter()
                             .map(|s| InstanceView {
                                 id: s.id.clone(),
-                                bbox: Box3::of(Aabb3 {
-                                    min: s.bbox.min - origin,
-                                    max: s.bbox.max - origin,
+                                bbox: Box3::of({
+                                    let b = Aabb3 {
+                                        min: s.bbox.min - origin,
+                                        max: s.bbox.max - origin,
+                                    };
+                                    motion.map_or(b, |m| turned_box(b, &m))
                                 }),
                                 triangles: solid.then_some(s.count),
                                 curves: (!solid).then_some(s.count),
@@ -759,7 +1053,7 @@ impl Command for Scene {
         let program = ctx.session.programs.get(&label).filter(|_| setup.is_some());
         let toolpath = match (program, start) {
             (Some(program), Some(start)) if program.setup == setup_id => {
-                let s = preview::segments(program, start, tol, limit).map_err(|e| {
+                let mut s = preview::segments(program, start, tol, limit).map_err(|e| {
                     CommandError::new(
                         code::INVALID_TOOLPATH,
                         format!(
@@ -769,6 +1063,14 @@ impl Command for Scene {
                     )
                     .at(Location::Op { op_id: e.op_id })
                 })?;
+                // The poses in the operation frame: the tip moved, the axis turned with it.
+                if let Some(m) = motion {
+                    for q in &mut s.points {
+                        let axis =
+                            pathcraft_geom::UnitVec3::new(m.vector(q.axis.get())).unwrap_or(q.axis);
+                        *q = pathcraft_geom::Pose::new(m.point(q.p), axis);
+                    }
+                }
                 let bbox = s
                     .points
                     .iter()
@@ -777,9 +1079,9 @@ impl Command for Scene {
                         min: a.min.min(b.min),
                         max: a.max.max(b.max),
                     })
-                    .unwrap_or(Aabb3 {
-                        min: start.p,
-                        max: start.p,
+                    .unwrap_or_else(|| {
+                        let p = motion.map_or(start.p, |m| m.point(start.p));
+                        Aabb3 { min: p, max: p }
                     });
                 let gcode = ctx
                     .session
@@ -845,6 +1147,8 @@ impl Command for Scene {
                 stock,
                 parts: part_views,
                 toolpath,
+                operation: turn.map(|t| t.0),
+                rotary,
             },
             diagnostics,
         })

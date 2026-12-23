@@ -190,7 +190,7 @@
         "center_cutting": false
       },
       "demo": true,
-      "notes": "Demo tool (D58) without feed presets, for the chamfering operation of roadmap M5: until it comes, every operation refuses it. Measure the tool's angle, tip and lengths."
+      "notes": "Demo tool (D58) without feed presets, for the `chamfer` operation. Measure the tool's angle, tip and lengths."
     },
     {
       "id": "engraver30",

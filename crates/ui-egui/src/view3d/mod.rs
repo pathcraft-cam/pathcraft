@@ -31,6 +31,7 @@ pub mod failed;
 pub mod filter;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
+pub mod groups;
 pub mod handles;
 pub mod outline;
 pub mod pick;
@@ -142,6 +143,10 @@ pub fn class_label(c: MoveClass) -> &'static str {
 pub struct Loaded {
     pub setup: String,
     pub frame: Frame,
+    /// With frame `operation`: the operation whose index position the scene shows (M6.16).
+    pub operation: Option<String>,
+    /// A setup held on a rotary axis: its axis, clearance cylinder and index angles (M6.16).
+    pub rotary: Option<scene::Rotary>,
     pub solids: usize,
     pub drawings: usize,
     pub has_stock: bool,
@@ -266,6 +271,9 @@ pub struct Choosing {
     pub chosen: Vec<usize>,
     /// The contour or face the keyboard is on (Up and Down move it, Space adds or removes it).
     pub current: Option<usize>,
+    /// How faces are picked: what a click on a face takes with it, which the hover shows
+    /// (`groups::Picking`, M2j.9, M2j.10).
+    pub picking: groups::Picking,
 }
 
 /// What of the scene is drawn, for a pick of faces: a face is picked where the ray meets its
@@ -713,10 +721,16 @@ impl View3d {
             ViewState::Ready(old) => old.setup != scene.setup || old.frame != scene.frame,
             _ => true,
         };
+        // Another operation's frame on a rotary setup (M6.16): the part turned, the camera
+        // kept where the user put it, a playback (in the frame it was read in) let go.
+        let turned = match &self.state {
+            ViewState::Ready(old) => old.operation != scene.operation,
+            _ => false,
+        };
         if other_setup || fit {
             self.camera.fit(&buffers.bounds, self.aspect);
         }
-        if other_setup {
+        if other_setup || turned {
             // Playback shows one setup's program.
             self.clear_playback();
             self.focus = None;
@@ -734,6 +748,8 @@ impl View3d {
         self.state = ViewState::Ready(Box::new(Loaded {
             setup: scene.setup.clone(),
             frame: scene.frame,
+            operation: scene.operation.clone(),
+            rotary: scene.rotary.clone(),
             solids: scene.solids.len(),
             drawings: scene.drawings.len(),
             has_stock: scene.stock.is_some(),
@@ -1156,15 +1172,18 @@ impl View3d {
         focus
     }
 
-    /// A height `z` of the scene (its frame, `view.scene`'s `frame`) in the workpiece frame, as
-    /// the job's heights are given: unchanged in the workpiece frame, less the WCS origin's in
-    /// the job frame; `None` without a scene, or in the job frame without a WCS origin.
+    /// A height `z` of the scene (its frame, `view.scene`'s `frame`) as the job's heights are
+    /// given: unchanged in the workpiece frame and in an operation's frame (along its tool axis),
+    /// less the WCS origin's in the job frame; `None` without a scene, or in the job frame
+    /// without a WCS origin.
     pub fn workpiece_z(&self, z: f64) -> Option<f64> {
         let ViewState::Ready(l) = &self.state else {
             return None;
         };
         match l.frame {
-            Frame::Workpiece => Some(z),
+            // An operation's frame at its index angle (M6.16): its heights are along its tool
+            // axis, +Z there, from the same origin.
+            Frame::Workpiece | Frame::Operation => Some(z),
             Frame::Job => l.wcs_origin.map(|o| z - o[2]),
         }
     }
@@ -1404,6 +1423,8 @@ impl View3d {
             self.aspect = aspect;
         }
         self.rect = Some(rect);
+        // Playback of a rotary setup turns the scene with the part (M6.17).
+        self.camera.turn = self.playback().and_then(|p| p.scene_turn());
         self.step_cube_move(ui.ctx());
         // A handle held (M2e.7) takes the drag: the camera stays.
         let held = self.moving_input(ui, &response, rect);
@@ -1429,7 +1450,7 @@ impl View3d {
         }
         #[cfg(feature = "wgpu")]
         {
-            let (_, _, d) = self.camera.basis();
+            let (_, _, d, _) = self.camera.view_basis();
             let lod = l.buffers.pick_lod(
                 2.0 * self.camera.half_height
                     / f64::from(rect.height() * ui.ctx().pixels_per_point()).max(1.0),
@@ -1791,9 +1812,17 @@ impl View3d {
             _ => None,
         };
         if let Some((_, face)) = hovered {
+            // The faces a click takes (a pocket's floor with its walls, a profile's loop of
+            // walls), or the face alone where the operation cannot use it.
+            let group = c
+                .picking
+                .group(scene, &c.part, face)
+                .unwrap_or_else(|_| vec![face]);
             let warn = crate::theme::color::WARNING;
-            fill(face, warn.gamma_multiply(FACE_FILL_ALPHA));
-            outline(face, egui::Stroke::new(4.0, warn));
+            for &f in group.iter().filter(|&&f| f < n) {
+                fill(f, warn.gamma_multiply(FACE_FILL_ALPHA));
+                outline(f, egui::Stroke::new(4.0, warn));
+            }
         }
         for &face in c.chosen.iter().filter(|&&f| f < n) {
             outline(face, egui::Stroke::new(2.0, accent.gamma_multiply(dim)));

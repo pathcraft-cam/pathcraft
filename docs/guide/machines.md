@@ -28,6 +28,7 @@ pathcraft-cli call machine.list
     { "id": "generic-grbl-vfd-1000x1000", "dialect": "grbl-1.1" },
     { "id": "generic-grbl-vfd-laser-800x800", "dialect": "grbl-1.1" },
     { "id": "generic-linuxcnc-400x300", "dialect": "linuxcnc" },
+    { "id": "generic-linuxcnc-4axis-400x300", "dialect": "linuxcnc" },
     { "id": "generic-linuxcnc-mill-250x150", "dialect": "linuxcnc" },
     { "id": "generic-linuxcnc-mill-400x200", "dialect": "linuxcnc" },
     { "id": "generic-linuxcnc-vfd-600x900", "dialect": "linuxcnc" }
@@ -44,6 +45,7 @@ pathcraft-cli call machine.list
 | [generic-grbl-vfd-1000x1000](../../machines/generic-grbl-vfd-1000x1000.json) | GRBL 1.1 | 1000 × 1000 × 120 | 2.2 kW on a VFD, 6000 to 24000 rpm |
 | [generic-grbl-vfd-laser-800x800](../../machines/generic-grbl-vfd-laser-800x800.json) | GRBL 1.1 | 800 × 800 × 100 | 0.8 kW on a VFD, 8000 to 24000 rpm, and a laser module |
 | [generic-linuxcnc-400x300](../../machines/generic-linuxcnc-400x300.json) | LinuxCNC | 400 × 300 × 120 | 1000 to 24000 rpm |
+| [generic-linuxcnc-4axis-400x300](../../machines/generic-linuxcnc-4axis-400x300.json) | LinuxCNC | 400 × 300 × 120, A continuous | 1000 to 24000 rpm, a rotary A axis along X |
 | [generic-linuxcnc-mill-250x150](../../machines/generic-linuxcnc-mill-250x150.json) | LinuxCNC | 250 × 150 × 200 | Bench mill, 200 to 5000 rpm |
 | [generic-linuxcnc-mill-400x200](../../machines/generic-linuxcnc-mill-400x200.json) | LinuxCNC | 400 × 200 × 280 | Bench mill, 100 to 4000 rpm |
 | [generic-linuxcnc-vfd-600x900](../../machines/generic-linuxcnc-vfd-600x900.json) | LinuxCNC | 600 × 900 × 150 | 1.5 kW on a VFD, 6000 to 24000 rpm |

@@ -227,3 +227,68 @@ fn linuxcnc_rotary_goldens_match() {
          --test rotary_golden): {diffs:?}"
     );
 }
+
+/// An index angle that radians do not hold exactly (30°): the moves after the turn keep it,
+/// though the angle solved again from their tool axis differs from it in the last bits, which
+/// must not read as a turn of the joint (a regression test: such moves were refused).
+#[test]
+fn the_moves_after_a_turn_to_30_degrees_keep_its_angle() {
+    let d = dialects::linuxcnc();
+    let m = machine();
+    let workholding = Workholding::Rotary {
+        joint: "A".into(),
+        pivot: None,
+    };
+    // The A joint turns about -X, so at A = 30 the tool axis is +Z turned by 30° about +X; its
+    // sine as linking's frame gives it, one bit below 0.5.
+    #[allow(clippy::excessive_precision)]
+    let (s, c) = (0.49999999999999994_f64, 0.8660254037844387_f64);
+    let axis = UnitVec3::new(Vec3::new(0.0, -s, c)).unwrap();
+    // A point (x, y, z) of the operation frame in the workpiece frame.
+    let at = |x: f64, y: f64, z: f64| pose((x, y * c - z * s, y * s + z * c), axis);
+    let to = at(0.0, 0.0, SAFE_R);
+    let items = vec![
+        Item::ToolChange {
+            tool: "flat6".into(),
+            number: 1,
+        },
+        reorient(axis, 30.0, (to.p.x, to.p.y, to.p.z)),
+        Item::Spindle {
+            rpm: 18000.0,
+            dir: SpindleDir::Cw,
+        },
+        rapid(at(10.0, 3.0, SAFE_R)),
+        feed(at(10.0, 3.0, 10.0)),
+        feed(at(40.0, 3.0, 10.0)),
+        rapid(at(40.0, 3.0, SAFE_R)),
+    ];
+    let p = Program {
+        setup: "bar".into(),
+        blocks: vec![Block {
+            source: OpRef {
+                op_id: "op-1".into(),
+                region: None,
+            },
+            axis_mode: AxisMode::Indexed,
+            items,
+        }],
+    };
+    let files = pathcraft_post::post(&PostInput {
+        program: &p,
+        start: pose((0.0, 0.0, SAFE_R), UnitVec3::Z),
+        safe_z: SAFE_R,
+        machine: &m,
+        workholding: &workholding,
+        dialect: &d,
+        wcs: WcsRegister::G54,
+        job_name: "thirty",
+        tool_names: &BTreeMap::new(),
+        keep_down: false,
+    })
+    .unwrap();
+    let text = &files[0].text;
+    check_rotary_file("thirty", text);
+    let turns: Vec<&str> = text.lines().filter(|l| l.starts_with("G0 A")).collect();
+    assert_eq!(turns, ["G0 A0", "G0 A30"], "{text}");
+    assert!(text.lines().any(|l| l.starts_with("G1 X40")), "{text}");
+}

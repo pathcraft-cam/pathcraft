@@ -70,16 +70,17 @@ pub(crate) fn judge(
     operations: &[OpSpan],
     cancel: &Cancel,
 ) -> Result<Judged, CommandError> {
-    judge_threads(files, input, operations, &[], cancel)
+    judge_threads(files, input, Some(operations), &[], cancel)
 }
 
 /// [`judge`] for a setup that cuts threads (oracle.md §2c): the oracle judges the thread
 /// region against `threads`, the analytic threads the job's `thread` operations cut
-/// ([`crate::pipeline::thread_specs`]); with none, the same as [`judge`].
+/// ([`crate::pipeline::thread_specs`]); with none, the same as [`judge`]. `operations: None`
+/// measures no radial engagement (a rotary setup's, which the oracle does not measure).
 pub(crate) fn judge_threads(
     files: Vec<(u32, String)>,
     input: &VerifyInput,
-    operations: &[OpSpan],
+    operations: Option<&[OpSpan]>,
     threads: &[pathcraft_oracle::thread::ThreadSpec],
     cancel: &Cancel,
 ) -> Result<Judged, CommandError> {
@@ -94,12 +95,9 @@ pub(crate) fn judge_threads(
             tool: Some(*tool),
         })
         .collect();
-    let (report, stock) = if threads.is_empty() {
-        pathcraft_oracle::verify_operations(&program_files, input, operations, cancel)
-    } else {
-        pathcraft_oracle::verify_threads(&program_files, input, Some(operations), threads, cancel)
-    }
-    .map_err(|_| crate::cancelled())?;
+    let (report, stock) =
+        pathcraft_oracle::verify_threads(&program_files, input, operations, threads, cancel)
+            .map_err(|_| crate::cancelled())?;
     #[cfg(test)]
     probe::judged();
     Ok(Judged {

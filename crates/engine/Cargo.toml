@@ -26,6 +26,8 @@ pathcraft-geom = { path = "../geom" }
 pathcraft-import = { path = "../import" }
 pathcraft-ir = { path = "../ir" }
 pathcraft-job = { path = "../job" }
+# The rotary joint that turns the part in playback (M6.17); the M6.14 round trip's `kin::fk`.
+pathcraft-kin = { path = "../kin" }
 pathcraft-linking = { path = "../linking" }
 pathcraft-mesh = { path = "../mesh" }
 pathcraft-nest = { path = "../nest" }

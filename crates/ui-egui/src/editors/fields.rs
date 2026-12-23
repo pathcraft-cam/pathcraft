@@ -19,6 +19,7 @@ use crate::form::Kind;
 use crate::form::Variant;
 use crate::labels;
 use crate::labels::Table;
+use crate::rotary::RotaryAxes;
 use crate::stock_size::Around;
 use crate::units::Units;
 
@@ -54,6 +55,10 @@ pub(crate) struct OpContext {
     pub units: Units,
     /// The Laser choice's values: the job's laser ids (a laser operation's `tool`, M5.13).
     pub lasers: Vec<String>,
+    /// The rotary joint of a setup held on a rotary axis (M6.16): the operation's index angle
+    /// on it is a field. `None` on the table, and for an operation whose tool axis the field
+    /// does not edit (`crate::rotary::index_editable`).
+    pub index: Option<crate::rotary::RotaryJoint>,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
@@ -207,7 +212,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     if kind == "engrave" {
         tool = tool.note(ENGRAVE_WIDTH_NOTE);
     }
-    let operation = Field::section("Operation", vec![op_name_field(false), tool]);
+    let mut first = vec![op_name_field(false), tool];
+    if let Some(j) = &c.index {
+        first.push(crate::rotary::index_field(j));
+    }
+    let operation = Field::section("Operation", first);
 
     // The contours are chosen in the 3D view (M2d.1, *Select geometry*), never typed; the
     // field shows what is chosen. Regions are shown when the operation has them (a job file's),
@@ -1525,11 +1534,17 @@ fn material(label: &str, ptr: &str, absent: Absent) -> Field {
 /// size ([`Shell::stock_around`](crate::Shell)).
 #[cfg(test)]
 pub(crate) fn setup_fields(parts: &[String], around: &Around) -> Vec<Field> {
-    setup_fields_in(parts, around, Units::Mm)
+    setup_fields_in(parts, around, Units::Mm, &RotaryAxes::default())
 }
 
-/// [`setup_fields`], its defaults and examples in `units` (M2c.5).
-pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -> Vec<Field> {
+/// [`setup_fields`], its defaults and examples in `units` (M2c.5), the rotary workholding
+/// offering the machine's rotary joints `rotary` (M6.16, `crate::rotary`).
+pub(crate) fn setup_fields_in(
+    parts: &[String],
+    around: &Around,
+    units: Units,
+    rotary: &RotaryAxes,
+) -> Vec<Field> {
     let point = |label: &str, ptr: &str| {
         Field::new(
             label,
@@ -1603,8 +1618,8 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
                         .hint("Its diameter and its length along the axis, each above 0")
                         .tooltip(
                             "Round stock along X, Y or Z of the job frame, its centre over the \
-                             centre of the part's box. It needs rotary workholding, which this \
-                             build cannot plan for (roadmap M6).",
+                             centre of the part's box. It needs rotary workholding on an axis \
+                             along the same direction.",
                         ),
                     ],
                 ),
@@ -1615,8 +1630,8 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
     .hint("The raw material before the first operation")
     .tooltip(
         "Size: a block of the sizes you give, placed around the part; Fit to part fills them \
-         from the part's box plus a margin on every side. Cylinder: round stock, for rotary \
-         work (not machinable in this build). Part plus margins, which older files use, is \
+         from the part's box plus a margin on every side. Cylinder: round stock, for a part \
+         held on a rotary axis. Part plus margins, which older files use, is \
          shown for them and kept until you choose another shape.",
     );
     let material = material("Material", "/stock/material", Absent::Ask)
@@ -1701,6 +1716,31 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
         "The program selects it; set the same offset on the machine when you touch off. G54 is \
          the controller's power-on default.",
     );
+    // The machine's rotary joints that turn the part; a machine without one keeps the text
+    // field, and the validator says what is wrong with the name typed.
+    let joint = if rotary.joints.is_empty() {
+        Field::new("Rotary joint", "/joint", Kind::Text { required: true })
+    } else {
+        Field::new("Rotary joint", "/joint", Kind::Choice(rotary.names()))
+    }
+    .hint("The machine's rotary axis that turns the part")
+    .tooltip(
+        "A rotary axis of the machine that turns the part, such as A. The part's operations \
+         each machine at an index angle of it.",
+    );
+    let pivot = Field::new(
+        "Measured axis position (mm)",
+        "/pivot",
+        Kind::Nums {
+            n: 3,
+            required: false,
+        },
+    )
+    .hint("Where the axis is on this machine, if not its nominal position")
+    .tooltip(
+        "A point of the rotary axis in machine coordinates, as measured; it overrides the \
+             machine definition's pivot. Leave it empty to use the machine's.",
+    );
     let workholding = Field::new(
         "Workholding",
         "/workholding",
@@ -1708,23 +1748,25 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
             absent: Absent::First,
             variants: vec![
                 Variant::unit("table"),
-                Variant::with(
-                    "rotary",
-                    vec![
-                        Field::new("Rotary joint", "/joint", Kind::Text { required: true })
-                            .hint("The machine's rotary axis that turns the part")
-                            .tooltip("A joint of the machine definition, such as A."),
-                    ],
-                ),
+                Variant::with("rotary", vec![joint, pivot]),
             ],
         },
     )
     .labels(&labels::WORKHOLDING)
     .hint("What holds the part")
     .tooltip(
-        "On the table: clamped on the table (default). On a rotary axis: turned by a rotary \
-         axis, which this build cannot machine yet (roadmap M6).",
+        "On the table: clamped on the table (default). On a rotary axis: held on a rotary axis \
+         of the machine, which turns the part to each operation's index angle; the coordinate \
+         origin lies on the axis and the clearance is a cylinder about it.",
     );
+    let mounted = Field::new("Rotary unit mounted", "/rotary_mounted", Kind::Bool)
+        .absent_on()
+        .hint("Whether the removable rotary unit is on the table for this setup")
+        .tooltip(
+            "On (default): the unit is on the table. With table workholding it stays at 0° and \
+             its body is kept clear of; rotary workholding needs it mounted. Off: it is taken \
+             off and the whole table is free.",
+        );
     let clearance = Field::new(
         "Clearance",
         "/clearance",
@@ -1751,12 +1793,23 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
                 Variant::with(
                     "cylinder",
                     vec![
-                        Field::req("Clearance radius (mm)", "/clearance_r")
-                            .hint("Clearance about the rotary axis")
-                            .tooltip("For rotary work (roadmap M6)."),
-                        Field::req("Safe radius (mm)", "/safe_r")
-                            .hint("Safe distance from the rotary axis")
-                            .tooltip("For rotary work (roadmap M6)."),
+                        Field::num("Safe radius (mm)", "/safe_r")
+                            .default_text(&format!(
+                                "stock's farthest point from the axis + {}",
+                                units.num(5.0)
+                            ))
+                            .hint("Distance from the rotary axis the part turns inside")
+                            .tooltip(&format!(
+                                "The axis turns, and rapids cross the part, only with the tool \
+                                 at or outside this radius. Default: the farthest of the stock, \
+                                 the fixtures turning with it and the tops of the machine's \
+                                 keep-outs from the axis, plus {}.",
+                                units.len(5.0)
+                            )),
+                        Field::num("Clearance radius (mm)", "/clearance_r")
+                            .default_text("safe radius")
+                            .hint("Radius of the clearance surface links travel on")
+                            .tooltip("Links between cuts stay outside it. Default: safe radius."),
                     ],
                 ),
             ],
@@ -1765,8 +1818,9 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
     .labels(&labels::CLEARANCE)
     .hint("Heights the tool travels at between cuts")
     .tooltip(
-        "Plane: heights along the tool axis (default, derived from the stock and fixtures). \
-         Cylinder: about a rotary axis, for rotary work (roadmap M6).",
+        "Plane: heights along the tool axis (default on the table, derived from the stock and \
+         fixtures). Cylinder: radii about the rotary axis, for a setup held on it (chosen with \
+         that workholding, derived from the stock).",
     );
     let mut verify_options = vec![String::new()];
     verify_options.extend(parts.iter().cloned());
@@ -1796,7 +1850,13 @@ pub(crate) fn setup_fields_in(parts: &[String], around: &Around, units: Units) -
         Field::advanced_for(
             "Advanced setup fields",
             vec![
-                Field::section("Mounting", vec![workholding]),
+                Field::section("Mounting", {
+                    let mut m = vec![workholding];
+                    if rotary.removable {
+                        m.push(mounted);
+                    }
+                    m
+                }),
                 Field::section("Safe heights", vec![clearance]),
                 Field::section("Verification", vec![verify]),
             ],
@@ -2002,9 +2062,8 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
             "Flat end mill: facing, profile, pocket and drill take these. Ball end mill: a \
              hemisphere at the tip. Bull-nose end mill: a flat end with rounded corners. Ball \
              and bull-nose cut the 3D operations. V-bit, chamfer mill and engraver: a cone from \
-             a tip flat to the body. Engraving takes V-bits and engravers (and end mills); \
-             chamfering and V-carving are not in this version, and no operation takes a \
-             chamfer mill yet. Thread mill: form teeth on a neck narrower than them; thread \
+             a tip flat to the body. Engraving takes V-bits and engravers (and end mills), \
+             V-carving takes V-bits, and chamfering takes chamfer mills and V-bits. Thread mill: form teeth on a neck narrower than them; thread \
              milling takes it, and only it.",
         ),
     ];

@@ -208,6 +208,61 @@ pub struct SimData {
     pub total: f64,
     /// Where the times do not come from the cycle-time estimate: why (length over feed).
     pub timing_note: Option<String>,
+    /// A rotary setup (M6.17): how the part turns along the path; `None` on a table setup.
+    pub turn: Option<PathTurn>,
+}
+
+/// How the part turns along the path (`sim.stock`'s `path.rotary`): the scene at point `i`
+/// turns by `angles[i]` degrees about the line through `point` along `dir`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PathTurn {
+    pub point: [f64; 3],
+    /// Unit.
+    pub dir: [f64; 3],
+    /// One per point of the path, degrees.
+    pub angles: Vec<f32>,
+}
+
+impl PathTurn {
+    /// The `rotary` value at `p` of a path of `points` points, checked: a finite point, a unit
+    /// direction and one finite angle per point.
+    fn from_value(v: &Value, p: &str, points: usize) -> Result<PathTurn, String> {
+        let triple = |key: &str| -> Result<[f64; 3], String> {
+            let a = field(v, p, key)?
+                .as_array()
+                .filter(|a| a.len() == 3)
+                .ok_or_else(|| format!("{p}/{key} is not three numbers"))?;
+            let mut out = [0.0; 3];
+            for (o, x) in out.iter_mut().zip(a) {
+                *o = x
+                    .as_f64()
+                    .filter(|x| x.is_finite())
+                    .ok_or_else(|| format!("{p}/{key} is not three finite numbers"))?;
+            }
+            Ok(out)
+        };
+        let point = triple("axis_point")?;
+        let dir = triple("axis_dir")?;
+        let len = dir.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if (len - 1.0).abs() > 1e-6 {
+            return Err(format!("{p}/axis_dir is not a unit vector"));
+        }
+        let key = format!("{p}/angles_f32");
+        let bytes = base64::decode(text(v, p, "angles_f32")?).map_err(|e| format!("{key}: {e}"))?;
+        if Some(bytes.len()) != points.checked_mul(4) {
+            return Err(format!("{key}: {} bytes for {points} points", bytes.len()));
+        }
+        let angles = floats(&bytes, &key)?;
+        Ok(PathTurn { point, dir, angles })
+    }
+
+    /// The scene's turn at point `i` and the next, `u` (0…1) of the way between them.
+    pub fn at(&self, i: usize, u: f64) -> Option<super::camera::SceneTurn> {
+        let a = f64::from(*self.angles.get(i)?);
+        let b = self.angles.get(i + 1).map_or(a, |&b| f64::from(b));
+        let deg = a + (b - a) * u.clamp(0.0, 1.0);
+        Some(super::camera::SceneTurn::about(self.point, self.dir, deg))
+    }
 }
 
 /// The oracle's stock after `at` steps, on the grid `sim.stock` returned.
@@ -703,7 +758,12 @@ impl SimData {
             return Err("/max_stocks: no stock per call".to_owned());
         }
         let clock = Clock::from_value(path, n, &step_ends)?;
+        let turn = match path.get("rotary") {
+            Some(r) => Some(PathTurn::from_value(r, &format!("{p}/rotary"), n + 1)?),
+            None => None,
+        };
         Ok(SimData {
+            turn,
             seconds: clock.seconds,
             arrive: clock.arrive,
             waits: clock.waits,
@@ -808,6 +868,23 @@ impl SimData {
             tip: lerp(at.tip, next.tip),
             axis: lerp(at.axis, next.axis),
         })
+    }
+
+    /// The scene's turn after the first `k` steps ([`PathTurn`]); `None` on a table setup.
+    pub fn turn_at(&self, k: usize) -> Option<super::camera::SceneTurn> {
+        self.turn.as_ref()?.at(self.segments_at(k), 0.0)
+    }
+
+    /// The scene's turn at machine time `t`, as [`SimData::pose_at_time`] places the tool.
+    pub fn turn_at_time(&self, t: f64) -> Option<super::camera::SceneTurn> {
+        let turn = self.turn.as_ref()?;
+        let i = self.segments_by(t);
+        let start = self.leave(i);
+        let span = f64::from(self.seconds.get(i).copied().unwrap_or(0.0));
+        if t <= start || span <= 0.0 || self.points.get(i + 1).is_none() {
+            return turn.at(i, 0.0);
+        }
+        turn.at(i, (t - start) / span)
     }
 
     /// The tool loaded at step `k` (the one the next move cuts with).
@@ -1492,6 +1569,16 @@ impl Playback {
             self.data.pose_at(self.player.position())
         } else {
             self.data.pose_at_time(self.player.time())
+        }
+    }
+
+    /// The scene's turn (a rotary setup, M6.17): the part turned as it stands where
+    /// [`Playback::tool_pose`] has the tool; `None` on a table setup.
+    pub fn scene_turn(&self) -> Option<super::camera::SceneTurn> {
+        if self.player.at_step() {
+            self.data.turn_at(self.player.position())
+        } else {
+            self.data.turn_at_time(self.player.time())
         }
     }
 

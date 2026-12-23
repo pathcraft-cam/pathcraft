@@ -267,7 +267,15 @@ impl Command for Run {
                    warning `engagement_over_target` above it. `cycle_time` is the program's estimated \
                    run time on the machine (per-axis feed and acceleration limits, trapezoidal \
                    profiles, corner speeds), in total, per kind of motion and per operation; it \
-                   is beside the oracle's report, not part of it. The session keeps the last \
+                   is beside the oracle's report, not part of it. A setup that turns the part \
+                   on a rotary axis (`workholding: rotary`) is posted with its rotary words for a \
+                   controller whose post writes them (LinuxCNC), the index rotations as `G0` \
+                   with the rotary word alone, and judged on the oracle's tri-dexel stock with \
+                   its own kinematics, the clearance cylinder and the fixtures of both frames; \
+                   its report gives the coverage per face of the part and no `engagement` (an \
+                   operation that declares a target gets the warning \
+                   `engagement_not_measured`), and its cycle time counts the index \
+                   rotations as rapids of the rotary axis. The session keeps the last \
                    judged run per job source and setup: a run whose job, machine and part files \
                    are the same as that one's is not run again, and returns and writes the same \
                    bytes (`engine::reuse`).\n\n\
@@ -289,15 +297,26 @@ impl Command for Run {
                    outside the MCP server's workspace roots). `part_changed`: a part file is not \
                    the one the job was made with (its SHA-256 differs from \
                    `/parts/<i>/source/sha256`); if the new file is meant, set that field to the \
-                   hash the message gives with `job.edit`."
+                   hash the message gives with `job.edit`. `unsupported`: the job asks for \
+                   something this build does not do; a rotary setup needs its `verify_part` or \
+                   a 3D part to be verified against, and a controller whose post writes rotary \
+                   words."
                 .into(),
             read_only: false,
-            examples: vec![Example {
-                before: vec![],
-                title: "A job whose part file is missing".into(),
-                params: serde_json::json!({ "job": crate::commands::job::example_job(), "output": "out.nc" }),
-                expect: Expect::Error(code::IO.into()),
-            }],
+            examples: vec![
+                Example {
+                    before: vec![],
+                    title: "A job whose part file is missing".into(),
+                    params: serde_json::json!({ "job": crate::commands::job::example_job(), "output": "out.nc" }),
+                    expect: Expect::Error(code::IO.into()),
+                },
+                Example {
+                    before: vec![],
+                    title: "A rotary setup on the 4-axis LinuxCNC mill is planned and posted, and needs a 3D part to be verified against".into(),
+                    params: serde_json::json!({ "job": rotary_example_job(), "output": "bar.ngc" }),
+                    expect: Expect::Error(code::UNSUPPORTED.into()),
+                },
+            ],
         }
     }
 
@@ -426,6 +445,31 @@ impl Command for Verify {
             diagnostics: c.diagnostics,
         })
     }
+}
+
+/// The library's 4-axis LinuxCNC mill inline, with a 30 mm square bar on its A axis faced at
+/// A = 90° and no part (`job.run`'s example).
+fn rotary_example_job() -> serde_json::Value {
+    let mut machine: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../machines/generic-linuxcnc-4axis-400x300.json"
+    ))
+    .unwrap_or_default();
+    if let Some(m) = machine.as_object_mut() {
+        m.remove("$schema");
+    }
+    crate::commands::job::example_job_with(|v| {
+        v["machine"] = serde_json::json!({ "inline": machine });
+        v["parts"] = serde_json::json!([]);
+        let s = &mut v["setups"][0];
+        s["stock"]["shape"] =
+            serde_json::json!({ "box": { "min": [0, -15, -15], "max": [40, 15, 15] } });
+        s["wcs"] = serde_json::json!({ "register": "G54", "origin": { "explicit": [0, 0, 0] } });
+        s["workholding"] = serde_json::json!({ "rotary": { "joint": "A" } });
+        s["clearance"] = serde_json::json!({ "cylinder": {} });
+        s["operations"][0]["tool_axis"] =
+            serde_json::json!({ "indexed": { "joints": { "A": 90 } } });
+        s["operations"][0]["heights"] = serde_json::json!({ "bottom": 13 });
+    })
 }
 
 #[cfg(test)]

@@ -2047,6 +2047,7 @@ dependencies = [
  "pathcraft-import",
  "pathcraft-ir",
  "pathcraft-job",
+ "pathcraft-kin",
  "pathcraft-linking",
  "pathcraft-mesh",
  "pathcraft-nest",

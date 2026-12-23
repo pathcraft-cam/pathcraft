@@ -13,8 +13,8 @@ gate that prove it.
 
 CI (GitHub Actions) has three parts (owner, 2026-12-06, D80). A
 pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick` (every gate
-but the full `cargo test`, `verify-corpus` and the STEP corpus; the golden gate runs every corpus
-job with 8 threads only and not at all when nothing the pull request changes shapes output, D111;
+but the full `cargo test`, of which it runs the job crate's integration tests that read the corpus
+jobs, and the STEP corpus; the golden gate runs every corpus job with 8 threads only and not at all when nothing the pull request changes shapes output, D111;
 `.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with the STEP corpus (read
 with a read-only deploy key; the run fails when that gate cannot run) and cargo deny, runs once per
 batch in the label-driven **merge queue** (`.github/workflows/queue.yml`,
@@ -148,7 +148,7 @@ else against a part derived from the drawing and the operations (D30), built by
 | M1.14 | Corpus to 15 parts, goldens, injected faults | 8 | ✓ #14 |
 | M1.16 | Derived verification part (D30) | 12 | ✓ #14 |
 | M1.17 | `pathcraft-reference` crate (D36) | 8 | ✓ #20 (0.4 h) |
-| M1.18 | Smoothieware post: the stock `smoothieware` dialect from documentation, arcs off, not accepted on hardware (D100); no end word (D101), no G40 or G80 in the preamble (D102) | 2 | |
+| M1.18 | Smoothieware post: the stock `smoothieware` dialect from documentation, arcs off, not accepted on hardware (D100); no end word (D101), no G40 or G80 in the preamble (D102); goldens for the five corpus parts that cover the dialect, the others `golden: false` and checked by `verify-corpus` (D128) | 2 | |
 | M1.19 | Oracle: the reader profiles of `smoothieware` and `makera` (owner paths, D33: the oracle-only session the owner assigns; lands before M1.18 and M1.20) | 4 | |
 | M1.20 | Makera dialect on the shared Smoothieware table, machine definitions `makera-z1` and `makera-z1-pro`, goldens; after the owner's kit results (architecture §6) | 4 | |
 | M1.15 | M1 oracle (owner, D28, D33): arcs and helices, `KeepOut`, achievable surface, G61 | 16 | ✓ #20 (0.7 h) |
@@ -564,7 +564,7 @@ Exit criteria:
 - [ ] No preference changes a program: the corpus jobs give byte-identical G-code under non-default preferences (D120).
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2i.
 
-## M2j — Machining picked faces (≈ 99 h)
+## M2j — Machining picked faces (≈ 100 h)
 
 Blocked by: —
 
@@ -624,8 +624,8 @@ outline, a 4 mm × 45° chamfer on the outline's top edge, a Ø60 × 15 mm centr
 | M2j.8 | The faces for picking: `view.scene` gives each face's kind for the setup's tool axis (floor, wall, slope, turned away), its normal, height or angle, and its neighbours, from `strategy::picked`, so that a front end picks a whole wall loop or chamfer band (after M2j.2) | 4 | |
 | M2j.9 | Pocket picking in the geometry selection mode: the faces chip for a pocket on a 3D part; a click on a floor picks it with the walls bounding it; the editor fills in the depth from the floor, which stays editable; a click on a face a pocket cannot use is refused with the reason in the banner (after M2j.4 and M2j.8) | 4 | |
 | M2j.10 | Profile picking: a click on a wall picks its whole loop of walls, hovering shows the loop; the editor fills in the side and bottom from the walls, which stay editable, and the tabs as on a drawing (after M2j.5 and M2j.8) | 4 | |
-| M2j.11 | Chamfer picking: a click on a slope picks its band, hovering shows the band; the editor fills in the width and side from the band, which stay editable, and warns of a tool whose angle is not the face's (after M2j.6 and M2j.8) | 4 | |
-| M2j.12 | Corpus: a star plate with a centre pocket, a chamfer on the outline and one at the pocket's edge, written as a STEP file in code (planes, a cylinder, a cone; original, CC0); a job with the pocket, the profile with tabs and both chamfers picked from its faces, verified, with its floors (after M2j.4–M2j.7) | 5 | |
+| M2j.11 | Chamfer picking: a click on a slope picks its band, hovering shows the band; the editor fills in the width and side from the band, which stay editable, and warns of a tool whose angle is not the face's. A cone whose facets lie at one angle, up to its tessellation's spread, is a slope in `picked`'s face kinds and so in `view.scene`, so that a part's conical chamfer faces (the star plate's corner cones and its pocket's cone, M2j.12) are offered as a band (after M2j.6 and M2j.8) | 5 | |
+| M2j.12 | Corpus: a star plate with a centre pocket, a chamfer on the outline and one at the pocket's edge, written as a STEP file in code (planes, a cylinder, a cone; original, CC0); a job with the pocket, the profile with tabs and both chamfers picked from its faces, verified, with its floors (after M2j.4–M2j.7 and M2j.11) | 5 | |
 | M2j.13 | Edges of a STEP part in the import: each B-rep edge with its index, its polyline as the tessellation of its two faces shares it, and its two faces, the order read from the file and independent of the tessellation; `view.scene` gives them (each edge's points and faces) with the file's check value. Tests: a box's 12 edges, a cylinder's, the order stable across tessellation tolerances, the STEP corpus importing as before | 6 | |
 | M2j.14 | Shared change: `select: edges` in the format (additive, D27): the entries name a STEP part's edges by M2j.13's index, with the file's check value `faces_sha256`; `OpKind::reads_edges` (`chamfer`); `Job::validate` and the engine check each index against the part's edges (`invalid_job` past them); a mesh part's edges and every other operation's stay `unsupported`; the schema and the round trip of every old file (after M2j.1 and M2j.13) | 3 | |
 | M2j.15 | Oracle (oracle-only session, D33; assigned by the owner): the part a chamfer on picked edges is judged against is the model with the bevel the job asks for taken off, derived by `pathcraft-reference` from the job alone (the picked edges, the `width`, the tool's angle; D36), so the bevel is no gouge, a cut past it still is, and a bevel left uncut is leftover (after M2j.14) | 8 | |
@@ -993,6 +993,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   V-bit's isolation, engraving or V-carving): its engagement model takes a flat end mill's
   depth of cut, which a cone's has none of. What it should report for a cone is oracle-path
   work the owner assigns.
+- The oracle's radial engagement on rotary setups (oracle session): it is measured on the
+  heightmap, and a rotary setup is judged on the tri-dexel stock (D68), so the oracle refuses
+  operation spans there and no M6 or M7 package measures it. `job.run` passes none for a rotary
+  setup and warns `engagement_not_measured` at each operation that declares a target (M6.14).
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
@@ -1068,6 +1072,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - Move from the label-driven queue to GitHub's own merge queue (`merge_group` event, one required
   aggregate check, the owner enqueues), which the organisation's repository offers; an owner
   question with its D number. It brings stage 2 of the protection of `main` (D126, above).
+- D124's spindle-nose mark: an optional `holder_top_is_spindle_nose` on the tool (additive,
+  D27), so that complete holder data ends the body at its top; adding a field to `Tool` or
+  `HolderSection` touches the struct literals in oracle tests and `crates/reference`, so it needs
+  `Default`-based literals there first (an oracle-only change) or an `oracle-mixed` pull request
+  the owner labels.
 
 **Dependencies and releases**
 
