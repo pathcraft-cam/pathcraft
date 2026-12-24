@@ -926,6 +926,95 @@ fn a_wall_only_the_shank_reaches_is_an_error() {
     }
 }
 
+/// Just clear: a block beside the band that the shank, its radius just short of the block,
+/// does not reach plans once the stock is faced to the band's top; a shank just wider is the
+/// part error.
+#[test]
+fn a_wall_just_beyond_the_reach_is_clear() {
+    // As in `a_wall_only_the_shank_reaches_is_an_error`: the block stands 8.5 mm beyond the
+    // tool's path.
+    let block = solid(&[
+        ([35.0, 0.0, 35.0, 0.0], 0.0),
+        ([30.0, -10.0, 40.0, 10.0], 0.0),
+        ([30.0, -10.0, 40.0, 10.0], 20.0),
+        ([35.0, 0.0, 35.0, 0.0], 20.0),
+    ]);
+    let s = merge(plate(), block);
+    for (shank, hits) in [(16.9, false), (17.1, true)] {
+        let mut c = ctx(&s, &[8, 9, 10, 11]);
+        c.stock.max = Vec3::new(45.0, 20.0, 20.0);
+        c.tool.flute_length = 3.0;
+        c.tool.shank_d = shank;
+        c.material = Some(faced(&c, 10.0));
+        let r = plan(&chamfer(2.0, ChamferSide::Outside), &c);
+        match (r, hits) {
+            (Ok(p), false) => assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics),
+            (Err(e), true) => {
+                assert!(e.message.contains("the part stands above"), "{shank}: {e}");
+                assert!(e.message.contains(" near ("), "{e}");
+            }
+            (r, _) => panic!("shank {shank}: {:?}", r.map(|p| p.diagnostics)),
+        }
+    }
+}
+
+/// A band whose top lies above the stock top is an error at its faces: the stock does not
+/// hold the part there.
+#[test]
+fn a_band_above_the_stock_top_is_an_error() {
+    let s = plate();
+    let mut c = ctx(&s, &[8, 9, 10, 11]);
+    c.stock.max.z = 9.0;
+    let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.message.contains("above the stock top 9"), "{e}");
+}
+
+/// A facing that stops just above the band's top leaves stock the cone would cut: the stock
+/// error, at the height the facing left.
+#[test]
+fn a_facing_just_above_the_band_is_not_enough() {
+    let s = plate();
+    let mut c = ctx(&s, &[8, 9, 10, 11]);
+    c.stock.max.z = 12.0;
+    c.material = Some(faced(&c, 10.01));
+    let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.message.contains("the stock stands above"), "{e}");
+    assert!(e.message.contains(" near ("), "{e}");
+}
+
+/// A lead-in on a band below the stock top would sweep the tool outside the strip checked
+/// against what stands above it: an error at the field. At the stock top it stays allowed.
+#[test]
+fn a_lead_in_below_the_stock_top_is_refused_at_its_field() {
+    let s = plate();
+    let mut c = ctx(&s, &[8, 9, 10, 11]);
+    c.stock.max.z = 12.0;
+    c.material = Some(faced(&c, 10.0));
+    c.wants_leads = true;
+    let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.pointer.ends_with("/linking/lead_in"), "{}", e.pointer);
+    let mut c = ctx(&s, &[8, 9, 10, 11]);
+    c.wants_leads = true;
+    assert!(plan(&chamfer(2.0, ChamferSide::Outside), &c).is_ok());
+}
+
+/// A stickout that ends below the band's top leaves nothing above it to check: an error, not a
+/// silent pass.
+#[test]
+fn a_band_below_the_stock_top_with_no_reach_above_is_an_error() {
+    let s = plate();
+    let mut c = ctx(&s, &[8, 9, 10, 11]);
+    c.stock.max.z = 12.0;
+    c.material = Some(faced(&c, 10.0));
+    c.tool.stickout = 1.0;
+    let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.message.contains("cannot be checked"), "{e}");
+}
+
 /// The tip's floor and the stock's bottom bound a band's chamfer as a drawing's.
 #[test]
 fn the_tip_stays_above_the_floor() {

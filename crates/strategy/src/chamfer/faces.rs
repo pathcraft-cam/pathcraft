@@ -68,10 +68,12 @@
 //! slice's foot (`InProcess::regions_at`; the material only shrinks upwards, so the foot's
 //! section holds the slice's). Either is an error with its place; the stock still standing asks
 //! for a facing (or another cut) down to the band's top first. The foot lies
-//! `material::MIN_TOL` above the slice's bottom, the material's own tolerance, so that a facing
-//! exactly to the band's top leaves nothing there; without the material in the context the
-//! stock stands whole. A band at the stock top has nothing above it to check, and a drawing's
-//! chamfer keeps the stock-top rule.
+//! `picked::MATERIAL_MARGIN` above the slice's bottom and the strip keeps that margin off its
+//! boundary, as `Picked::material_over` does for the part, so that a facing exactly to the
+//! band's top leaves nothing there; the section is read with the material's own tolerance
+//! (`material::MIN_TOL`). Without the material in the context the stock stands whole. A
+//! lead-in would leave the checked strip and is refused. A band at the stock top has nothing
+//! above it to check, and a drawing's chamfer keeps the stock-top rule.
 
 use super::Cone;
 use super::Cut;
@@ -84,13 +86,13 @@ use crate::material;
 use crate::picked;
 use crate::picked::Band;
 use crate::picked::FaceKind;
+use crate::picked::MATERIAL_MARGIN;
 use crate::picked::Picked;
 use crate::picked::ToolSide;
 use crate::picked::WallLoop;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
-use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
 use pathcraft_geom::Vertex;
@@ -350,6 +352,25 @@ fn check_above(
     centre: f64,
 ) -> Result<(), StrategyError> {
     let stock_top = ctx.stock.max.z;
+    if band.high >= stock_top - TOP_TOL {
+        // At the stock top: nothing stands above it.
+        return Ok(());
+    }
+    let named = entries(picked, &band.faces);
+    let at = picked.at(band.faces.first().copied().unwrap_or(0));
+    // A lead-in's arc leaves the strip checked here: its room beside the band is not read
+    // against what stands above it, so it is refused rather than left unchecked.
+    if ctx.wants_leads {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{}/linking/lead_in", ctx.op_pointer),
+            format!(
+                "the chamfer of faces {named} lies below the stock top ({:.3} under                  {stock_top}): a lead-in would sweep the tool outside the area checked against                  what stands above it; remove `lead_in`",
+                band.high
+            ),
+        ));
+    }
+    let axis = crate::fixed_axis(&ctx.tool_axis, &ctx.op_pointer)?;
     let tool = &ctx.tool;
     let flute = tool.flute_length.max(0.0);
     let radius = |z: f64| -> f64 {
@@ -366,10 +387,8 @@ fn check_above(
         .filter(|z| z.is_finite() && *z >= band.high && *z <= end)
         .collect();
     cuts.sort_by(f64::total_cmp);
-    cuts.dedup_by(|a, b| (*a - *b).abs() <= material::MIN_TOL);
+    cuts.dedup_by(|a, b| (*a - *b).abs() <= MATERIAL_MARGIN);
     let off = centre + ctx.heights.allowance_xy.unwrap_or(0.0).max(0.0) + crate::WALL_MARGIN;
-    let named = entries(picked, &band.faces);
-    let at = picked.at(band.faces.first().copied().unwrap_or(0));
     // Each slice's foot, top and strip; the part first in every slice, so that a wall the
     // tool would cut is named before the stock still to be cut away.
     let mut slices: Vec<(f64, f64, f64, Vec<Region>)> = Vec::new();
@@ -378,8 +397,21 @@ fn check_above(
         let (Some(&z0), Some(&z1)) = (w.first(), w.get(1)) else {
             continue;
         };
-        let r = radius(z0 + material::MIN_TOL).max(radius(z1));
+        let r = radius(z0 + MATERIAL_MARGIN).max(radius(z1));
         slices.push((z0, z1, r, strip(picked, band, off, r)?));
+    }
+    if slices.is_empty() {
+        // Below the stock top there is always something above the band to check.
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            format!(
+                "the chamfer of faces {named} lies below the stock top {stock_top}, but the \
+                 tool reaches no height above its top {:.3} (stickout {}): what stands above it \
+                 cannot be checked",
+                band.high, tool.stickout
+            ),
+        ));
     }
     for (z0, z1, r, strip) in &slices {
         let (z0, z1, r) = (*z0, *z1, *r);
@@ -404,9 +436,9 @@ fn check_above(
     for (z0, _, _, strip) in &slices {
         ctx.checkpoint()?;
         // Just above the slice's foot: a facing exactly to the band's top leaves nothing there.
-        let foot = *z0 + material::MIN_TOL;
+        let foot = *z0 + MATERIAL_MARGIN;
         let material = match ctx.material.as_deref() {
-            Some(ip) => ip.regions_at(UnitVec3::Z, foot, material::MIN_TOL)?,
+            Some(ip) => ip.regions_at(axis, foot, material::MIN_TOL)?,
             // Without the material the stock stands whole.
             None => {
                 let (lo, hi) = (ctx.stock.min, ctx.stock.max);
@@ -432,7 +464,7 @@ fn check_above(
         }
         let shrunk: Vec<Region> = strip
             .iter()
-            .map(|r| r.offset(-material::MIN_TOL, OffsetLimits::default()))
+            .map(|r| r.offset(-MATERIAL_MARGIN, OffsetLimits::default()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| geom_err(&at, e))?
             .into_iter()
@@ -467,7 +499,14 @@ fn check_above(
 fn strip(picked: &Picked, band: &Band, off: f64, r: f64) -> Result<Vec<Region>, StrategyError> {
     let at = picked.at(band.faces.first().copied().unwrap_or(0));
     let area = band.lower.signed_area().ok_or_else(|| {
-        StrategyError::new(code::INVALID_VALUE, at.clone(), "the loop is not closed")
+        StrategyError::new(
+            code::INVALID_VALUE,
+            at.clone(),
+            format!(
+                "the lower edge of the chamfer of faces {} is not closed",
+                entries(picked, &band.faces)
+            ),
+        )
     })?;
     let ccw = if area >= 0.0 {
         band.lower.clone()
