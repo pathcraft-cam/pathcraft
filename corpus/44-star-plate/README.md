@@ -1,0 +1,25 @@
+# 44-star-plate
+
+M2j.12's star plate, after the measured shape of the owner's tealight star: five tips at r 65,
+the inner corners at r 36 rounded R5, 18 mm thick, a 4 mm 45° chamfer round the outline, and an
+R30 pocket 15 mm deep with a 1 mm chamfer at its edge. `part.step` is written in code
+(`STAR_PLATE` in `crates/engine/src/corpus_tests.rs`, by `pathcraft_import::step::star_plate_file`)
+on exact surfaces: planes, a cylinder at each inner corner and the pocket's wall, a cone round
+each inner corner and at the pocket's edge (35 faces).
+
+Every operation is picked from the part's faces (`select: faces`, a STEP face by its index,
+with the file's `faces_sha256`), and none has a drawing or a `heights.bottom`:
+
+- `pocket` on the pocket's floor (face 34) with an 8 mm end mill: the floor gives the region
+  and the depth, 15 mm;
+- `chamfer` on the pocket's edge cone (32), inside, 1 mm, with a 12 mm 90° chamfer mill;
+- `profile` on the outline's ten walls and five corner cylinders, outside, down to the walls'
+  lowest point (the plate's underside), with five tabs 10 mm wide and 3 mm high;
+- `chamfer` on the outline's band (its ten planar strips and five corner cones), outside, 4 mm,
+  after the profile, so that nothing stands within the cone's reach (M2j.7): the 8 mm slot is
+  wider than the chamfer mill reaches beyond the outline at the stock top (7.5 mm).
+
+The stock is 150 × 150 mm with its top at the part's top. The setup is judged against the part
+itself: the tabs are leftover the oracle excuses (`ignored_leftover`), and the frame of stock
+round the slot, which the tabs hold the star to, is `unexpected_leftover` until the job can
+declare it (owner question D141); the floors hold it as it is measured.

@@ -1,0 +1,42 @@
+{
+  "dialects": {
+    "fluidnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 18.0,
+        "max_warnings": 97.0,
+        "min_coverage_pct": 39.38481111111111
+      }
+    },
+    "linuxcnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 18.0,
+        "max_warnings": 97.0,
+        "min_coverage_pct": 39.38481111111111
+      }
+    },
+    "smoothieware": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 18.0,
+        "max_warnings": 97.0,
+        "min_coverage_pct": 39.38512222222222
+      },
+      "golden": false
+    }
+  },
+  "floors": {
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 18.0,
+    "max_warnings": 97.0,
+    "min_coverage_pct": 39.38481111111111
+  },
+  "job": "job.json",
+  "operations": [
+    "pocket",
+    "chamfer",
+    "profile"
+  ],
+  "schema": "pathcraft.corpus-expect/1"
+}

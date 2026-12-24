@@ -131,6 +131,8 @@ enum Source {
     StlNamed(&'static str, fn() -> Mesh),
     Dxf(fn() -> String),
     Svg(fn() -> String),
+    /// A STEP part (`part.step`), written in code (M2j.12's star plate).
+    Step(fn() -> String),
     /// Several parts of a job, one file of each format at most (M5.20's nested sheet of a DXF,
     /// an SVG and an STL part): `part.dxf`, `part.svg`, `part.stl`.
     Sheet(&'static [Source]),
@@ -152,6 +154,7 @@ impl Source {
             Source::StlNamed(name, _) => name,
             Source::Dxf(_) => "part.dxf",
             Source::Svg(_) => "part.svg",
+            Source::Step(_) => "part.step",
             Source::Sheet(_) => "",
         }
     }
@@ -159,7 +162,7 @@ impl Source {
     fn bytes(&self) -> Vec<u8> {
         match self {
             Source::Stl(f) | Source::StlNamed(_, f) => pathcraft_mesh::stl::write_binary(&f()),
-            Source::Dxf(f) | Source::Svg(f) => f().into_bytes(),
+            Source::Dxf(f) | Source::Svg(f) | Source::Step(f) => f().into_bytes(),
             Source::Sheet(_) => Vec::new(),
         }
     }
@@ -1883,7 +1886,28 @@ const ENTRIES_FACES: &[Entry] = &[
             )
         }),
     },
+    Entry {
+        // M2j.12: the star plate in the shape of the tealight star, as a STEP file of exact
+        // surfaces (planes, cylinders, cones), its pocket, outline and both chamfers picked.
+        name: "44-star-plate",
+        part: Source::Step(|| pathcraft_import::step::star_plate_file(&STAR_PLATE)),
+    },
 ];
+
+/// The star plate of `44-star-plate` (the measured tealight star): five tips at r 65, the inner
+/// corners at r 36 rounded R5, 18 mm thick with a 4 mm chamfer round the outline, an R30 pocket
+/// 15 mm deep with a 1 mm chamfer at its edge.
+const STAR_PLATE: pathcraft_import::step::StarPlate = pathcraft_import::step::StarPlate {
+    tips: 5,
+    tip_r: 65.0,
+    inner_r: 36.0,
+    fillet: 5.0,
+    height: 18.0,
+    chamfer: 4.0,
+    pocket_r: 30.0,
+    pocket_depth: 15.0,
+    pocket_chamfer: 1.0,
+};
 
 /// The engraved-text corpus (M5.4, D78): a line of text in the corpus font (generated in code,
 /// `crate::test_font`, written under the build directory before a run) engraved into a plate
