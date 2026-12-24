@@ -1,0 +1,73 @@
+{
+  "blind_spot": "Tri-dexel blind spot: a defect that no ray of the three directions crosses is not seen; the rays stand one cell apart in each direction.",
+  "counts": {},
+  "files": [
+    {
+      "counts": {},
+      "moves": 49,
+      "name": "T1",
+      "pass": true,
+      "removed_volume_mm3": 152.76668901443378
+    }
+  ],
+  "findings": [],
+  "metrics": {
+    "achievable_surface": false,
+    "cell_coarsened": false,
+    "cell_mm": 0.05,
+    "coverage_by_face": [
+      {
+        "coverage_pct": 100.0,
+        "face": 0,
+        "samples": 15040
+      },
+      {
+        "coverage_pct": 100.0,
+        "face": 1,
+        "samples": 11200
+      },
+      {
+        "coverage_pct": 100.0,
+        "face": 2,
+        "samples": 15040
+      },
+      {
+        "coverage_pct": 100.0,
+        "face": 3,
+        "samples": 15040
+      },
+      {
+        "coverage_pct": 100.0,
+        "face": 4,
+        "samples": 11200
+      },
+      {
+        "coverage_pct": 100.0,
+        "face": 5,
+        "samples": 15040
+      },
+      {
+        "face": 6,
+        "samples": 0
+      },
+      {
+        "coverage_pct": 100.0,
+        "face": 7,
+        "samples": 417
+      }
+    ],
+    "coverage_pct": 100.0,
+    "fk_subdivision_mm": 0.0025000000000000005,
+    "grid_cells": 168000,
+    "ignored_leftover_area_mm2": 0.0,
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 0.0,
+    "part_closed": true,
+    "removed_volume_mm3": 152.76668901443378,
+    "sweep_error_mm": 0.0,
+    "tol_gouge_mm": 0.01,
+    "tol_leftover_mm": 0.02,
+    "tri_dexel": true
+  },
+  "pass": true
+}
