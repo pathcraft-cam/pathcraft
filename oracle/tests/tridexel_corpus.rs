@@ -16,10 +16,15 @@ fn m0_to_m3(name: &str) -> bool {
         .is_some_and(|n| (1..=20).contains(&n))
 }
 
+/// The M0–M3 corpus, on table setups: the heightmap models a table setup's stock only, so rotary
+/// setups are outside this test (the corpus helper leaves them out, `corpus/mod.rs`: the parts
+/// of `corpus::ROTARY_PARTS`, 49-hex-bar and 51-stepped-bar, which `check_rotary_parts` holds to
+/// the corpus). Laser jobs remove no stock either model holds.
 #[test]
 // A measurement printed for people, never an output path (architecture §10).
 #[allow(clippy::disallowed_methods)]
 fn tri_dexel_agrees_with_the_heightmap_on_the_m0_to_m3_corpus() {
+    check_rotary_parts();
     let mut jobs = 0;
     for CorpusJob {
         name,

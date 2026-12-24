@@ -463,12 +463,17 @@ fn cancel_on(job: &CorpusJob) -> (Sites, bool) {
     })
 }
 
-/// Every corpus program. The programs are independent of one another, and a run of the oracle
-/// passes the same checkpoints on any number of threads (`pathcraft_oracle::par`), so one
-/// worker per core takes the next program.
+/// Every corpus program on a table setup. The programs are independent of one another, and a
+/// run of the oracle passes the same checkpoints on any number of threads
+/// (`pathcraft_oracle::par`), so one worker per core takes the next program. Rotary setups are
+/// outside this test (the corpus helper builds no input for them, `corpus/mod.rs`): the parts
+/// it leaves out are `corpus::ROTARY_PARTS`, 49-hex-bar and 51-stepped-bar, which
+/// `check_rotary_parts` holds to the corpus. [`cancelling_the_oracle_on_a_rotary_setup`]
+/// cancels a hand-written rotary setup.
 #[test]
 fn cancelling_the_oracle_on_every_corpus_program() {
     let jobs = corpus_jobs();
+    check_rotary_parts();
     assert!(jobs.len() >= 20, "{} corpus jobs", jobs.len());
     for name in ONCE {
         assert!(jobs.iter().any(|j| j.name == name), "{name}: no such job");
@@ -555,4 +560,117 @@ fn cancel_latency_on_the_corpus() {
             s.2
         );
     }
+}
+
+/// The machine, stock and part of `rotary_judging.rs`: a fourth axis A about X through the WCS
+/// origin, the clearance cylinder of radius 20 mm, a 40 × 20 × 20 mm bar about the axis and a
+/// 40 × 16 × 16 mm part inside it.
+fn rotary_bar() -> VerifyInput {
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_kin::Chain;
+    use pathcraft_kin::Joint;
+    use pathcraft_kin::JointKind;
+    use pathcraft_kin::Range;
+    let lin = |name: &str, d: pathcraft_geom::Vec3| Joint {
+        name: name.into(),
+        dir: UnitVec3::new(d).unwrap(),
+        kind: JointKind::Linear { limits: None },
+        max_feed: 5000.0,
+        max_accel: 500.0,
+    };
+    let a = Joint {
+        name: "A".into(),
+        dir: UnitVec3::X,
+        kind: JointKind::Rotary {
+            pivot: v(0.0, 0.0, 0.0),
+            range: Range::Continuous,
+        },
+        max_feed: 3600.0,
+        max_accel: 500.0,
+    };
+    let mut inp = input(
+        box_mesh(v(0.0, -8.0, -8.0), v(40.0, 8.0, 8.0)),
+        v(0.0, -10.0, -10.0),
+        v(40.0, 10.0, 10.0),
+    );
+    inp.kinematics = Chain::new(
+        vec![
+            lin("X", v(1.0, 0.0, 0.0)),
+            lin("Y", v(0.0, 1.0, 0.0)),
+            lin("Z", v(0.0, 0.0, 1.0)),
+            a,
+        ],
+        &["A"],
+        &["X", "Y", "Z"],
+    )
+    .unwrap();
+    inp.limits.axes.push(pathcraft_oracle::AxisLimit {
+        name: 'A',
+        min: None,
+        max: None,
+        max_feed: 3600.0,
+    });
+    inp.expect.clearance = pathcraft_oracle::Clearance::Cylinder {
+        point: v(0.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 20.0,
+        unit_body_in_fixtures: true,
+    };
+    inp.resolution.cell = 0.25;
+    inp.start = v(0.0, 0.0, 30.0);
+    inp
+}
+
+/// A rotary setup cancelled as a corpus program is ([`cancel_on`]): the bar of
+/// `rotary_judging.rs` faced at A = 0, 90, 180 and 270, each face a zigzag at Z8 across it.
+/// Its verification, its snapshots and its player each stop at their checkpoints on the
+/// tri-dexel stock, as the table corpus does on the heightmap.
+#[test]
+fn cancelling_the_oracle_on_a_rotary_setup() {
+    let mut body: Vec<String> = Vec::new();
+    for a in [0.0, 90.0, 180.0, 270.0] {
+        body.push(format!("G0 A{}", f(a)));
+        body.push("G0 X-5 Y-13".to_owned());
+        body.push("G1 Z8 F300".to_owned());
+        let mut y = -13.0;
+        let mut right = true;
+        while y <= 13.0 + 1e-9 {
+            body.push(format!(
+                "G1 X{} Y{} F1000",
+                if right { 45 } else { -5 },
+                f(y)
+            ));
+            right = !right;
+            y += 4.0;
+            if y <= 13.0 + 1e-9 {
+                body.push(format!("G1 Y{}", f(y)));
+            }
+        }
+        body.push("G0 Z30".to_owned());
+    }
+    let mut lines: Vec<String> = [
+        "(PathCraft rotary cancel test)",
+        "G21",
+        "G17 G90 G91.1 G94",
+        "G40 G80 G49",
+        "G54",
+        "G0 Z30",
+        "G0 A0",
+        "M3 S18000",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    lines.extend(body);
+    lines.extend(["G0 Z30", "M5", "M9", "M30"].iter().map(|s| s.to_string()));
+    let job = CorpusJob {
+        name: "rotary bar".to_owned(),
+        files: vec![file("rotary", &lines, None)],
+        input: rotary_bar(),
+        laser: false,
+    };
+    let r = pathcraft_oracle::verify_sequence(&job.files, &job.input);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let (sites, cancelled) = cancel_on(&job);
+    assert!(cancelled && !sites.is_empty());
 }
