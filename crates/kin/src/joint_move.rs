@@ -25,12 +25,6 @@
 //! radius `ρ` leaves its chord by the sagitta `ρ·(1 − cos(Δa/2)) ≈ ρ·Δa²/8`, so the bound is
 //! tight for small turns; `joint_move/tests.rs` measures it against densely sampled paths.
 //!
-//! Every other point of the tool is the tip plus an offset fixed in the machine frame (the tool
-//! side holds the linear joints only), so the same derivation holds for it with its own distance
-//! from the axis. The cut surface is bounded only when `ρ` covers every point of the tool that
-//! cuts: the caller supplies that `reach` (it knows the cutter and its engagement), and `ρ` is
-//! the larger of it and the tip's end-point distances.
-//!
 //! Split into `n` equal joint-space parts, each part turns `Δa/n`, travels `Δx/n` and stays within
 //! the whole move's `ρ` (convexity again), so its bound is the move's divided by `n²`: the count
 //! is `⌈√(bound / tol)⌉`, a closed form (architecture §10), checked against the caller's cap.
@@ -49,16 +43,14 @@ pub struct RotaryMove {
     pub joint: usize,
     /// The joint's turn, radians (signed).
     pub turn: f64,
-    /// `ρ`: the largest distance from the joint's axis along the move of the tip and of any
-    /// point of the tool that cuts (the caller's `reach`), mm.
+    /// The largest distance of the tip from the joint's axis along the move, mm.
     pub radius: f64,
     /// The length of the linear joints' travel across the joint's axis, mm.
     pub cross_travel: f64,
 }
 
 impl RotaryMove {
-    /// The most any point of the tool within `radius` of the axis leaves the straight line
-    /// between its positions at the move's end points, mm:
+    /// The most the tip leaves the straight line between the move's end points, mm:
     /// `(Δa²·ρ + 2·|Δa|·|Δx⊥|) / 8` (module docs).
     pub fn deviation_bound(&self) -> f64 {
         let a = self.turn.abs();
@@ -78,24 +70,14 @@ impl RotaryMove {
 /// The rotary motion of the joint-linear move from `from` to `to`: `None` when no rotary joint
 /// changes its value. Rotary motion on a chain other than one part-side rotary joint is
 /// `NeedsRotaryMotion` (architecture §12.1); an angle more than `MAX_TURNS` turns from zero is
-/// `AngleTooLarge`. `reach` (mm) is the largest distance from the joint's axis of any point of
-/// the tool that cuts, at either end of the move (the distance is convex along it; module docs);
-/// it must be finite and not negative (`BadParameter`). `radius` is the larger of it and the
-/// tip's distances.
+/// `AngleTooLarge`.
 pub fn rotary_move(
     chain: &Chain,
     from: &Joints,
     to: &Joints,
-    reach: f64,
 ) -> Result<Option<RotaryMove>, KinError> {
     chain.check(from)?;
     chain.check(to)?;
-    if !(reach.is_finite() && reach >= 0.0) {
-        return Err(KinError::BadParameter {
-            name: "reach",
-            value: reach,
-        });
-    }
     let mut turning = None;
     for (i, joint) in chain.joints.iter().enumerate() {
         if !joint.is_rotary() {
@@ -127,10 +109,7 @@ pub fn rotary_move(
     // The tool side holds the linear joints only: the tip is affine in their values.
     let tip = |q: &Joints| chain.side_motion(&chain.tool_side, &q.0).point(Vec3::ZERO);
     let (x0, x1) = (tip(from), tip(to));
-    let radius = across(x0 - pivot)
-        .length()
-        .max(across(x1 - pivot).length())
-        .max(reach);
+    let radius = across(x0 - pivot).length().max(across(x1 - pivot).length());
     let cross_travel = across(x1 - x0).length();
     if !(radius.is_finite() && cross_travel.is_finite()) {
         return Err(KinError::NonFinite);
@@ -143,27 +122,20 @@ pub fn rotary_move(
     }))
 }
 
-/// The most the tip, or any point of the tool within `reach` of the axis ([`rotary_move`]), on
-/// the joint-linear move from `from` to `to` leaves the straight line between its end points,
-/// mm: 0 without rotary motion, else [`RotaryMove::deviation_bound`].
-pub fn deviation_bound(
-    chain: &Chain,
-    from: &Joints,
-    to: &Joints,
-    reach: f64,
-) -> Result<f64, KinError> {
-    Ok(rotary_move(chain, from, to, reach)?.map_or(0.0, |mv| mv.deviation_bound()))
+/// The most the tip of the joint-linear move from `from` to `to` leaves the straight line
+/// between its end points, mm: 0 without rotary motion, else [`RotaryMove::deviation_bound`].
+pub fn deviation_bound(chain: &Chain, from: &Joints, to: &Joints) -> Result<f64, KinError> {
+    Ok(rotary_move(chain, from, to)?.map_or(0.0, |mv| mv.deviation_bound()))
 }
 
 /// The fewest equal joint-space parts of the move from `from` to `to` whose deviation bounds
-/// for `reach` ([`rotary_move`]) are each at most `tol` (mm, the caller's): `⌈√(bound / tol)⌉`,
-/// at least 1. `tol` must be finite and positive and `max_parts` at least 1 (`BadParameter`); a move that needs more than
+/// are each at most `tol` (mm, the caller's): `⌈√(bound / tol)⌉`, at least 1. `tol` must be
+/// finite and positive and `max_parts` at least 1 (`BadParameter`); a move that needs more than
 /// `max_parts` parts is `TooManyParts`. A count, never a loop or an allocation.
 pub fn split_count(
     chain: &Chain,
     from: &Joints,
     to: &Joints,
-    reach: f64,
     tol: f64,
     max_parts: u32,
 ) -> Result<u32, KinError> {
@@ -179,7 +151,7 @@ pub fn split_count(
             value: 0.0,
         });
     }
-    let Some(mv) = rotary_move(chain, from, to, reach)? else {
+    let Some(mv) = rotary_move(chain, from, to)? else {
         return Ok(1);
     };
     let estimate = (mv.deviation_bound() / tol).sqrt().ceil();
