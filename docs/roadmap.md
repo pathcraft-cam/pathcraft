@@ -1441,6 +1441,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   spindle, such as the library's trim router, still gets an S word, which only names the speed to
   set), a spindle with discrete speeds (a trim router's dial) has no field, and a machine whose
   controller handles M6 (LinuxCNC) still gets one file per tool until a post writes M6.
+- engine `cycle_time.rs` `positive()` accepts a subnormal `max_feed`, so a rate ratio can come
+  out infinite (found in M7.4's review).
 
 **Nesting** (the job format of M5.17; architecture §3 "Nesting")
 
