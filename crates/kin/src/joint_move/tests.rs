@@ -174,6 +174,42 @@ fn a_turn_alone_is_bounded_by_its_sagitta() {
     }
 }
 
+/// The ideal tool between two poses has its tip on the chord and its axis turned by the joint's
+/// angle, `R(−a(t))`, as a rotary axis interpolates. Points on the side of the cutter, against
+/// that ideal (`R(−a(t))·offset` from the tip's chord point), stay within the tip's bound: every
+/// point of the tool is off by the tip's error.
+#[test]
+fn every_point_of_the_tool_deviates_by_the_tips_error() {
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    for chain in chains() {
+        let r = chain.single_part_rotary().unwrap();
+        let d = chain.joints()[r].dir;
+        for _ in 0..15 {
+            let (from, to) = random_move(&mut rng, m::PI);
+            let bound = deviation_bound(&chain, &from, &to).unwrap();
+            // A point on the side of a 6 mm cutter, 4 mm above the tip (machine frame).
+            let s = rng.range(0.0, 2.0 * m::PI);
+            let o = Vec3::new(3.0 * m::cos(s), 3.0 * m::sin(s), 4.0);
+            let side = |q: &Joints| Joints(vec![q.0[0] + o.x, q.0[1] + o.y, q.0[2] + o.z, q.0[3]]);
+            let p0 = fk(&chain, &from).unwrap().p;
+            let p1 = fk(&chain, &to).unwrap().p;
+            for k in 0..=200 {
+                let t = f64::from(k) / 200.0;
+                let q = lerp(&from, &to, t);
+                let ideal = p0
+                    + (p1 - p0) * t
+                    + pathcraft_geom::Iso3::rotation_about(d, Vec3::ZERO, -q.0[3]).vector(o);
+                let real = fk(&chain, &side(&q)).unwrap().p;
+                assert!(
+                    (real - ideal).length() <= bound * (1.0 + 1e-9) + 1e-9,
+                    "{} > {bound}",
+                    (real - ideal).length()
+                );
+            }
+        }
+    }
+}
+
 /// Moves without rotary motion are straight: bound 0, one part. Travel along the joint's axis
 /// adds nothing (`|Δx⊥|` = 0): the helix of a wrapped move.
 #[test]
