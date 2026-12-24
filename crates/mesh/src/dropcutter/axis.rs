@@ -8,7 +8,7 @@
 //! orthonormal frame (e₁, e₂, u), whose coordinates are the dot products with its axes (an
 //! orthogonal change of basis, G. Strang, "Linear Algebra and Its Applications", 4th ed. 2006,
 //! §3.4). e₁ is the cross product of u with the world axis least parallel to it, normalised, and
-//! e₂ = u × e₁.
+//! e₂ = u × e₁. The search is the parent's walk ([`DropCutter::walk`]) with the box tests below.
 //!
 //! The index is the world-frame [`Bvh`]. A node can hold a contact only if its box comes within
 //! the cutter's radius of the drop line, and no point of it lies higher along u than its corner
@@ -21,7 +21,6 @@
 //! two extreme corners: the pruning is exact, not approximate, and the index answers as the
 //! linear scan does.
 
-use super::Cand;
 use super::Contact;
 use super::ContactKind;
 use super::DropCutter;
@@ -41,23 +40,23 @@ pub(super) struct Frame {
 }
 
 impl Frame {
-    /// The frame of `axis`; `None` when it is not a finite vector of usable length (a
-    /// [`UnitVec3`] never is).
-    pub(super) fn new(axis: UnitVec3) -> Option<Frame> {
-        let u = UnitVec3::new(axis.get())?.get();
-        // The world axis least parallel to u, the lowest index on a tie: their cross product
-        // is at least √(2/3) long.
+    /// The frame of `axis`. u is `axis` as given; e₁ is the cross product of u with the world
+    /// axis least parallel to it (the lowest index on a tie), at least √(2/3) long, scaled to
+    /// length 1; e₂ = u × e₁ is of length 1 within rounding.
+    pub(super) fn new(axis: UnitVec3) -> Frame {
+        let u = axis.get();
         let (ax, ay, az) = (u.x.abs(), u.y.abs(), u.z.abs());
         let helper = if ax <= ay && ax <= az {
-            Vec3::new(1.0, 0.0, 0.0)
+            UnitVec3::X
         } else if ay <= az {
-            Vec3::new(0.0, 1.0, 0.0)
+            UnitVec3::Y
         } else {
-            Vec3::new(0.0, 0.0, 1.0)
+            UnitVec3::Z
         };
-        let e1 = UnitVec3::new(u.cross(helper))?.get();
-        let e2 = UnitVec3::new(u.cross(e1))?.get();
-        Some(Frame { e1, e2, u })
+        let w = u.cross(helper.get());
+        let e1 = w * (1.0 / w.length());
+        let e2 = u.cross(e1);
+        Frame { e1, e2, u }
     }
 
     /// A world point's coordinates in the frame.
@@ -95,14 +94,14 @@ impl Frame {
 }
 
 impl DropCutter<'_> {
-    /// [`DropCutter::drop_at`] along the axis of `frame`.
+    /// [`DropCutter::drop_at`] along the axis of `frame`, with the number of triangles visited.
     pub(super) fn drop_one_along(
         &self,
         frame: &Frame,
         at: Vec3,
         index: usize,
         indexed: bool,
-    ) -> Result<Option<Contact>, DropError> {
+    ) -> Result<(Option<Contact>, usize), DropError> {
         if !(at.is_finite()
             && at.x.abs() <= MAX_COORD
             && at.y.abs() <= MAX_COORD
@@ -112,65 +111,25 @@ impl DropCutter<'_> {
         }
         let local = frame.local(at);
         let c = Vec2::new(local.x, local.y);
-        let mut best: Option<(Cand, usize)> = None;
         // The winning triangle in the world frame, for its exact corner on a vertex contact.
         let mut won: Option<[Vec3; 3]> = None;
-        let mut visit = |id: usize, t: &[Vec3; 3], best: &mut Option<(Cand, usize)>| {
-            let [t0, t1, t2] = *t;
-            let turned = [frame.local(t0), frame.local(t1), frame.local(t2)];
-            let before = *best;
-            self.consider(c, id, &turned, best)?;
-            if *best != before {
-                won = Some(*t);
-            }
-            Ok::<(), DropError>(())
-        };
-        if indexed {
-            // The +Z walk's branch and bound, with the box judged in the frame.
-            let nodes = &self.bvh.nodes;
-            let top = |k: usize| {
-                nodes
-                    .get(k)
-                    .map_or(f64::NEG_INFINITY, |n| frame.top(&n.bbox))
-            };
-            let mut stack = vec![0usize];
-            while let Some(i) = stack.pop() {
-                let Some(n) = nodes.get(i) else {
-                    continue;
-                };
-                if !frame.reaches(&n.bbox, c, self.big_r)
-                    || best.is_some_and(|(b, _)| frame.top(&n.bbox) < b.z)
-                {
-                    continue;
+        let (best, visited) = self.walk(
+            indexed,
+            |b| frame.reaches(b, c, self.big_r),
+            |b| frame.top(b),
+            |id, t, best| {
+                let [t0, t1, t2] = *t;
+                let turned = [frame.local(t0), frame.local(t1), frame.local(t2)];
+                let before = *best;
+                self.consider(c, id, &turned, best)?;
+                if *best != before {
+                    won = Some(*t);
                 }
-                if n.count == 0 {
-                    let (l, r) = (n.first, n.first + 1);
-                    let (first, second) = if top(l) >= top(r) { (l, r) } else { (r, l) };
-                    stack.push(second);
-                    stack.push(first);
-                    continue;
-                }
-                for s in n.first..n.first.saturating_add(n.count) {
-                    if let (Some(t), Some(&id)) = (self.bvh.tris.get(s), self.bvh.ids.get(s)) {
-                        visit(id, t, &mut best)?;
-                    }
-                }
-            }
-        } else {
-            let mut all: Vec<(usize, &[Vec3; 3])> = self
-                .bvh
-                .ids
-                .iter()
-                .copied()
-                .zip(self.bvh.tris.iter())
-                .collect();
-            all.sort_unstable_by_key(|(id, _)| *id);
-            for (id, t) in all {
-                visit(id, t, &mut best)?;
-            }
-        }
+                Ok(())
+            },
+        )?;
         let Some((cand, id)) = best else {
-            return Ok(None);
+            return Ok((None, visited));
         };
         let point = match (cand.kind, won) {
             (ContactKind::Vertex(k), Some(t)) => t
@@ -183,11 +142,12 @@ impl DropCutter<'_> {
         if !(tip.is_finite() && point.is_finite()) {
             return Err(DropError::Numerical { triangle: id });
         }
-        Ok(Some(Contact {
+        let contact = Contact {
             tip,
             point,
             triangle: id,
             kind: cand.kind,
-        }))
+        };
+        Ok((Some(contact), visited))
     }
 }

@@ -103,12 +103,10 @@ pub struct Contact {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DropError {
-    /// A query that implements the tool axis +Z only ([`DropCutter::above_along`]) on a
-    /// drop-cutter built for this axis.
+    /// A use of the drop-cutter that implements the tool axis +Z only (here
+    /// [`DropCutter::above_along`]; callers that read `tip.z` return it too) asked for this
+    /// axis.
     UnsupportedAxis { axis: Vec3 },
-    /// The tool axis is not a finite unit vector (a [`UnitVec3`] always is; checked again so
-    /// that no frame is built from a bad one).
-    InvalidAxis { axis: Vec3 },
     /// The cutter has no valid shape (a diameter not finite and above 0, a bull-nose corner
     /// radius outside 0 < r < d/2, a cone's angle outside 0 to 180° or its tip not narrower than
     /// its body, a size beyond the index's coordinate range).
@@ -129,9 +127,7 @@ impl DropError {
         match self {
             DropError::UnsupportedAxis { .. } => "unsupported_axis_mode",
             DropError::UnsupportedCutter { .. } => "unsupported",
-            DropError::InvalidCutter { .. }
-            | DropError::InvalidAxis { .. }
-            | DropError::BadPoint { .. } => "invalid_value",
+            DropError::InvalidCutter { .. } | DropError::BadPoint { .. } => "invalid_value",
             DropError::Numerical { .. } => "internal",
         }
     }
@@ -142,12 +138,8 @@ impl fmt::Display for DropError {
         match self {
             DropError::UnsupportedAxis { axis } => write!(
                 f,
-                "the drop-cutter fed along a segment works along the tool axis +Z only in this \
-                 build, not {axis}"
-            ),
-            DropError::InvalidAxis { axis } => write!(
-                f,
-                "the drop-cutter's tool axis must be a finite unit vector, is {axis}"
+                "this use of the drop-cutter works along the tool axis +Z only in this build, \
+                 not {axis}"
             ),
             DropError::InvalidCutter { message } => write!(f, "drop-cutter: {message}"),
             DropError::UnsupportedCutter { kind } => {
@@ -196,11 +188,7 @@ impl<'a> DropCutter<'a> {
     /// Checks the cutter and the axis once for every query. The cutter drops along `axis`
     /// (tip towards spindle): it comes from far along `axis` and moves against it.
     pub fn new(bvh: &'a Bvh, cutter: &Cutter, axis: UnitVec3) -> Result<Self, DropError> {
-        let frame = if axis == UnitVec3::Z {
-            None
-        } else {
-            Some(axis::Frame::new(axis).ok_or(DropError::InvalidAxis { axis: axis.get() })?)
-        };
+        let frame = (axis != UnitVec3::Z).then(|| axis::Frame::new(axis));
         let bad = |message: String| Err(DropError::InvalidCutter { message });
         let d = cutter.diameter();
         if !(d.is_finite() && d > 0.0 && d <= MAX_COORD) {
@@ -290,6 +278,22 @@ impl<'a> DropCutter<'a> {
         index: usize,
         indexed: bool,
     ) -> Result<Option<Contact>, DropError> {
+        self.drop_counted(at, index, indexed).map(|(k, _)| k)
+    }
+
+    /// [`DropCutter::drop_at`] with the number of triangles the walk visited (tests).
+    #[cfg(test)]
+    pub(crate) fn drop_at_counted(&self, at: Vec3) -> Result<(Option<Contact>, usize), DropError> {
+        self.drop_counted(at, 0, true)
+    }
+
+    /// The drop and the number of triangles visited.
+    fn drop_counted(
+        &self,
+        at: Vec3,
+        index: usize,
+        indexed: bool,
+    ) -> Result<(Option<Contact>, usize), DropError> {
         if let Some(frame) = &self.frame {
             return self.drop_one_along(frame, at, index, indexed);
         }
@@ -297,36 +301,71 @@ impl<'a> DropCutter<'a> {
             return Err(DropError::BadPoint { index });
         }
         let c = Vec2::new(at.x, at.y);
-        let mut best: Option<(Cand, usize)> = None;
         let (lo, hi) = (
             Vec2::new(c.x - self.big_r, c.y - self.big_r),
             Vec2::new(c.x + self.big_r, c.y + self.big_r),
         );
         let reaches =
             |b: &Aabb3| b.min.x <= hi.x && b.max.x >= lo.x && b.min.y <= hi.y && b.max.y >= lo.y;
+        let (best, visited) = self.walk(
+            indexed,
+            reaches,
+            |b| b.max.z,
+            |id, t, best| self.consider(c, id, t, best),
+        )?;
+        let contact = best.map(|(cand, id)| Contact {
+            tip: Vec3::new(at.x, at.y, cand.z),
+            point: cand.point,
+            triangle: id,
+            kind: cand.kind,
+        });
+        Ok((contact, visited))
+    }
+
+    /// The search every axis shares: with `indexed`, a branch-and-bound walk of the index that
+    /// visits a node's triangles only when `reaches` holds for its box and the box's `top` (the
+    /// highest coordinate along the tool axis of any point in it) is not below the best height
+    /// so far, the higher child first, so ties are still visited; else a scan of every
+    /// triangle in index order. `visit` folds a triangle into the best contact. Returns the
+    /// best and the number of triangles visited.
+    fn walk(
+        &self,
+        indexed: bool,
+        reaches: impl Fn(&Aabb3) -> bool,
+        top: impl Fn(&Aabb3) -> f64,
+        mut visit: impl FnMut(usize, &[Vec3; 3], &mut Option<(Cand, usize)>) -> Result<(), DropError>,
+    ) -> Result<(Option<(Cand, usize)>, usize), DropError> {
+        let mut best: Option<(Cand, usize)> = None;
+        let mut visited = 0usize;
         if indexed {
-            // Branch and bound, the higher child first; a node is skipped only when its top lies
-            // strictly below the best height, so ties are still visited.
             let nodes = &self.bvh.nodes;
-            let top = |k: usize| nodes.get(k).map_or(f64::NEG_INFINITY, |n| n.bbox.max.z);
+            let top_of = |k: usize| nodes.get(k).map_or(f64::NEG_INFINITY, |n| top(&n.bbox));
             let mut stack = vec![0usize];
             while let Some(i) = stack.pop() {
                 let Some(n) = nodes.get(i) else {
                     continue;
                 };
-                if !reaches(&n.bbox) || best.is_some_and(|(b, _)| n.bbox.max.z < b.z) {
+                if !reaches(&n.bbox) || best.is_some_and(|(b, _)| top(&n.bbox) < b.z) {
                     continue;
                 }
                 if n.count == 0 {
-                    let (l, r) = (n.first, n.first + 1);
-                    let (first, second) = if top(l) >= top(r) { (l, r) } else { (r, l) };
+                    let Some(r) = n.first.checked_add(1) else {
+                        continue;
+                    };
+                    let l = n.first;
+                    let (first, second) = if top_of(l) >= top_of(r) {
+                        (l, r)
+                    } else {
+                        (r, l)
+                    };
                     stack.push(second);
                     stack.push(first);
                     continue;
                 }
                 for s in n.first..n.first.saturating_add(n.count) {
                     if let (Some(t), Some(&id)) = (self.bvh.tris.get(s), self.bvh.ids.get(s)) {
-                        self.consider(c, id, t, &mut best)?;
+                        visited = visited.saturating_add(1);
+                        visit(id, t, &mut best)?;
                     }
                 }
             }
@@ -340,15 +379,11 @@ impl<'a> DropCutter<'a> {
                 .collect();
             all.sort_unstable_by_key(|(id, _)| *id);
             for (id, t) in all {
-                self.consider(c, id, t, &mut best)?;
+                visited = visited.saturating_add(1);
+                visit(id, t, &mut best)?;
             }
         }
-        Ok(best.map(|(cand, id)| Contact {
-            tip: Vec3::new(at.x, at.y, cand.z),
-            point: cand.point,
-            triangle: id,
-            kind: cand.kind,
-        }))
+        Ok((best, visited))
     }
 
     /// Folds triangle `id` into the best contact so far.

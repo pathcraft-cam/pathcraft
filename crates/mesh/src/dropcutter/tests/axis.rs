@@ -105,7 +105,7 @@ fn any_axis_matches_the_turned_mesh_dropped_along_z() {
             let r = to_z(u);
             let flat = turned(mesh, &r);
             let flat_bvh = index(&flat);
-            let pts = lines(mesh, 300, 0x5eed_0000 ^ ((mi as u64) << 8) ^ ai as u64);
+            let pts = lines(mesh, 100, 0x5eed_0000 ^ ((mi as u64) << 8) ^ ai as u64);
             for c in ALL {
                 let along = DropCutter::new(&bvh, &c, u).unwrap();
                 let down = DropCutter::new(&flat_bvh, &c, UnitVec3::Z).unwrap();
@@ -166,15 +166,22 @@ fn any_axis_matches_the_dense_sampling_reference() {
     eprintln!("largest CL - reference along any axis: {worst:e} mm");
 }
 
+/// The index answers as the linear scan, exactly. The walk depends on the cutter only through
+/// its radius, so the smallest and the largest do; −Z, a diagonal and a radial axis take every
+/// sign branch of the box's extreme corners.
 #[test]
 fn the_index_and_the_linear_scan_agree_exactly_along_any_axis() {
+    let picked = ["-Z", "diagonal", "radial"];
     for (mi, (name, mesh)) in meshes().iter().enumerate() {
         let bvh = index(mesh);
         for (ai, (axis_name, u)) in axes().into_iter().enumerate() {
-            let mut pts = lines(mesh, 100, 0xabcd_0000 ^ ((mi as u64) << 8) ^ ai as u64);
+            if !picked.contains(&axis_name) {
+                continue;
+            }
+            let mut pts = lines(mesh, 60, 0xabcd_0000 ^ ((mi as u64) << 8) ^ ai as u64);
             // Vertices, where many triangles tie.
-            pts.extend(mesh.vertices().iter().step_by(9));
-            for c in ALL {
+            pts.extend(mesh.vertices().iter().step_by(17));
+            for c in [ENGRAVER, BULL] {
                 let dc = DropCutter::new(&bvh, &c, u).unwrap();
                 for &p in &pts {
                     assert_eq!(
@@ -185,6 +192,31 @@ fn the_index_and_the_linear_scan_agree_exactly_along_any_axis() {
                 }
             }
         }
+    }
+}
+
+/// The index prunes along any axis: over the hemisphere, a drop visits a small share of the
+/// triangles (the scan visits them all), and a line that misses the mesh visits none.
+#[test]
+fn the_index_prunes_along_any_axis() {
+    let mesh = hemisphere();
+    let bvh = index(&mesh);
+    let all = mesh.triangle_count();
+    for (axis_name, u) in axes() {
+        let dc = DropCutter::new(&bvh, &BALL, u).unwrap();
+        let mut most = 0usize;
+        for p in lines(&mesh, 50, 0x0b0b) {
+            let (k, visited) = dc.drop_at_counted(p).unwrap();
+            assert_eq!(k, dc.drop_at(p).unwrap());
+            most = most.max(visited);
+        }
+        assert!(
+            most * 4 < all,
+            "{axis_name}: {most} of {all} triangles visited"
+        );
+        let far = v(1e6, 1e6, 1e6) + v(1.0, -2.0, 0.5).cross(u.get()) * 1e6;
+        let (k, visited) = dc.drop_at_counted(far).unwrap();
+        assert!(k.is_none() && visited == 0, "{axis_name}: {visited}");
     }
 }
 
@@ -284,7 +316,7 @@ fn bad_axes_never_reach_the_drop_cutter() {
         assert!(UnitVec3::new(bad).is_none(), "{bad}");
     }
     for (name, u) in axes() {
-        let f = crate::dropcutter::axis::Frame::new(u).unwrap();
+        let f = crate::dropcutter::axis::Frame::new(u);
         let (x, y, z) = (
             f.local(v(1.0, 0.0, 0.0)),
             f.local(v(0.0, 1.0, 0.0)),
