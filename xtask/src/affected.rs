@@ -774,8 +774,7 @@ mod tests {
     #[test]
     fn ci_and_xtask_select_everything() {
         for f in [
-            ".github/workflows/queue.yml",
-            ".github/queue/recreate-merge.sh",
+            ".github/workflows/ci.yml",
             "xtask/src/main.rs",
             "scripts/x.sh",
             "shell.nix",
@@ -1008,7 +1007,7 @@ mod tests {
             &["docs/oracle.md"],
             &["README.md"],
             &["Cargo.lock"],
-            &[".github/workflows/queue.yml"],
+            &[".github/workflows/ci.yml"],
             &["corpus"],
         ];
         let mut seen = BTreeSet::new();

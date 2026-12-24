@@ -2,20 +2,16 @@
 # quick check (`cargo xtask ci --no-deny --quick --base <its base>`: every gate but the full
 # `cargo test`, verify-corpus and the STEP corpus, golden with 8 threads only, and golden not at
 # all when nothing the pull request changes shapes output; D111). The full gate (the full
-# `cargo xtask ci --no-deny` with the STEP corpus, plus cargo deny) runs once per batch in the
-# merge queue (.github/workflows/queue.yml), for what the batch can affect (D111.7), and the
-# queue lands a green batch itself (D83). The nightly run on main is the full gate in full, the
+# `cargo xtask ci --no-deny` with the STEP corpus, plus cargo deny) runs once per merge group in
+# GitHub's merge queue (D129): a `merge_group` run on the merge group's commit, for what the group
+# can affect (D111.7), as the `group-*` jobs. The check `gate` is green only when every selected
+# job passed, and on a ready pull request when the quick check passed; the merge queue requires
+# it and `owner-paths`, and lands the merge group's commit itself. The push run that landing
+# starts skips the full check and cargo deny (the `gated` job finds the green merge group run on
+# the pushed commit); a push from a hand merge runs them again as the fail-safe. The decision and
+# its reason are in the run summary. The nightly run on main is the full gate in full, the
 # safety net for what a selection missed: it runs only when main moved since the last green
-# nightly run, and a red one opens or updates an issue (`nightly-red`). Its push
-# uses the workflow's token and starts no push run here, and needs none: main's tree is then
-# exactly the tree the full gate passed. A push to main from a hand merge runs the full check and
-# cargo deny again as the fail-safe, unless the `gated` job finds that every merge since a batch's base
-# came from that one tested batch (`cargo xtask queue gated`); its decision and reason are in the
-# run summary. GitHub's own merge queue (D129) starts a `merge_group` run, which runs the
-# same parts of the full gate as queue.yml, selected the same way, on the merge group's commit
-# (the `group-*` jobs); the check `gate` is green only when every selected job passed, and on a
-# ready pull request when the quick check passed, so the merge queue can require it alone. The
-# label queue is retired (D129) and starts no batch. Contributors run
+# nightly run, and a red one opens or updates an issue (`nightly-red`). Contributors run
 # `cargo xtask ci --quick` and the tests of the crates they changed locally before marking a pull
 # request ready; a red main is fixed before anything else. The corpus
 # (pathcraft-cam/pathcraft-corpus, private) is read with the read-only deploy key in the
@@ -58,26 +54,20 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  # A push to main whose every merge since a batch's base came from that one batch, each with its
-  # tested head, was gated by the merge queue: the full check and cargo deny do not run again
-  # (D80). Builds xtask from the pushed commit (no cache: a cache could have been written by pull
-  # request code in the queue's gate job) and reads the history through the REST API. When the
-  # step fails, `full` is empty and everything runs.
+  # A push to main of a commit that GitHub's merge queue tested was gated by the merge queue:
+  # GitHub lands the merge group's commit itself, so a green `merge_group` run of this workflow
+  # on the pushed SHA means the full gate passed on exactly that tree (for what the group could
+  # affect, D111.7), and the full check and cargo deny do not run again (D80). A hand merge has
+  # no such run and runs everything. Reads the runs through the REST API only; it checks out and
+  # builds nothing. When the step fails, `full` is empty and everything runs.
   gated:
     if: github.event_name == 'push' || github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
-      pull-requests: read
-      statuses: read
       actions: read
     outputs:
       full: ${{ steps.decide.outputs.full }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: rustup show active-toolchain
       # The nightly run (D111.7): only when main moved since the last green nightly run, whose
       # head the API names; a red or missing one leaves the full check to run.
       - name: already gated by the merge queue, or by the last nightly run?
@@ -97,7 +87,13 @@ jobs:
               jq -n '{full: true, reason: "main moved since the last green nightly run"}' > gated.json
             fi
           else
-            cargo xtask queue gated --repo "$GITHUB_REPOSITORY" --head "$HEAD" > gated.json
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$HEAD&status=success&per_page=1" \
+              --jq '.total_count')
+            if [ "$n" -gt 0 ]; then
+              jq -n --arg s "${HEAD:0:7}" '{full: false, reason: "the merge queue gated \($s): its merge_group run of ci.yml is green"}' > gated.json
+            else
+              jq -n '{full: true, reason: "no green merge_group run of ci.yml on this commit (a hand merge)"}' > gated.json
+            fi
           fi
           full=$(jq -r 'if .full == false then "false" else "true" end' gated.json)
           echo "full=$full" >> "$GITHUB_OUTPUT"
@@ -110,7 +106,7 @@ jobs:
   # Every gate of `cargo xtask ci` except cargo deny, which runs in its own job.
   gates:
     needs: gated
-    # Pull requests (quick), pushes to main that the queue did not gate, manual runs and the
+    # Pull requests (quick), pushes to main that the merge queue did not gate, manual runs and the
     # nightly run when main moved (full). Never on drafts.
     if: ${{ !cancelled() && needs.gated.outputs.full != 'false'
       && github.event_name != 'merge_group'
@@ -278,8 +274,8 @@ jobs:
       - run: cargo xtask golden --wasi
 
   # Part of the full gate (D80): it runs in the merge queue for pull requests (`group-deny` on a
-  # merge group), here on pushes to main that the queue did not gate, on manual runs and in the
-  # nightly run when main moved.
+  # merge group), here on pushes to main that the merge queue did not gate, on manual runs and in
+  # the nightly run when main moved.
   deny:
     needs: gated
     if: ${{ !cancelled() && needs.gated.outputs.full != 'false'
@@ -293,11 +289,10 @@ jobs:
           arguments: --locked
 
   # GitHub's merge queue (D129): on a `merge_group` event the full gate runs on the merge group's
-  # commit, which is exactly the commit GitHub lands, as the same parts the label queue
-  # (queue.yml) runs side by side (D96): `cargo xtask ci --no-deny --part` `checks`, `test-a`,
-  # `test-b`, `test-c`, `golden` and `corpus`, and cargo deny. Only the parts the group can
+  # commit, which is exactly the commit GitHub lands, as parts side by side (D96):
+  # `cargo xtask ci --no-deny --part` `checks`, `test-a`, `test-b`, `test-c`, `golden` and `corpus`, and cargo deny. Only the parts the group can
   # affect run (D111.7): `cargo xtask affected` maps the files that differ between the group's
-  # base and its head, with the base's xtask, built in a worktree of the base as queue.yml does;
+  # base and its head, with the base's xtask, built in a worktree of the base;
   # `checks` always runs, deny only when everything is selected, and a failed selection selects
   # everything. The notes stay in the summary, out of the job output.
   group-select:
@@ -447,7 +442,7 @@ jobs:
           command: check
           arguments: --locked
 
-  # The one check the merge queue requires (D129). On a merge group it is green only when the
+  # The check of ci.yml that the merge queue requires, beside `owner-paths` (D129). On a merge group it is green only when the
   # selection ran, every selected part passed and cargo deny passed or was not selected; a failed
   # or cancelled job is red. A required check must also report on the pull request, or the pull
   # request cannot be added to the queue: there it is green when the quick check (`gates`, every
@@ -486,7 +481,7 @@ jobs:
           echo "## gate: $([ "$ok" = true ] && echo green || echo red)" >> "$GITHUB_STEP_SUMMARY"
           [ "$ok" = true ]
 
-  # The nightly full run is the safety net for what a batch's selection missed (D111.7). When it
+  # The nightly full run is the safety net for what a merge group's selection missed (D111.7). When it
   # is red it opens an issue, or comments on the one still open, so that it is seen. It checks
   # out and runs no repository code; its token can only write issues.
   nightly-red:
@@ -506,7 +501,7 @@ jobs:
           title="Nightly full CI is red on main"
           body="The nightly full run on main ${HEAD:0:7} failed: $RUN_URL
 
-          A red main comes first (AGENTS.md): the merge queue tested each batch only for what it changes (D111.7), so this is a failure a selection missed or something that changed outside the repository."
+          A red main comes first (AGENTS.md): the merge queue tested each merge group only for what it changes (D111.7), so this is a failure a selection missed or something that changed outside the repository."
           # The issue carries the label `nightly-red`, which this job sets when it opens it.
           open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=nightly-red&per_page=100" \
             | jq -r '[.[] | select(.pull_request | not)][0].number // empty')

@@ -19,7 +19,6 @@ mod docs;
 mod fuzz;
 mod layers;
 mod package;
-mod queue;
 mod roadmap;
 mod site;
 // The app's icon drawn in code, rendered at every size for the packages (M5.29).
@@ -61,14 +60,14 @@ commands:
                    test-c are `test` again in three parts by test binary, each binary in
                    exactly one: test-a and test-b run the integration tests they name,
                    test-c everything else; --packages limits a test part to those packages'
-                   tests (the queue passes the selection of `affected`); --base skips the
+                   tests (the merge queue passes the selection of `affected`); --base skips the
                    golden gate when nothing between <sha> and HEAD shapes output (the quick
                    check); --as-merged goes to the docs gate
   affected --base <sha> [--head <sha>]
                    what a change can affect (D111.7), as JSON: the changed workspace packages
                    and their dependents, whether output-shaping code or data changed, and the
                    merge queue's gate jobs that are needed; the change is <sha>..<head> (the
-                   queue: its base and the merged tree) or <sha>...HEAD (a pull request).
+                   merge queue: the group's base and head) or <sha>...HEAD (a pull request).
                    Anything it cannot map selects everything
   consistency      the tests that check one crate's tables against another's (report codes,
                    commands, subcommands, the user guide's labels and command lines, the job
@@ -137,17 +136,7 @@ commands:
                    minutes unless given), --jobs of them at once (one per core unless given);
                    lists every crash, out-of-memory input and timeout and fails on one. Needs
                    a nightly toolchain with cargo-fuzz; not part of `ci` (docs/workflow.md,
-                   \"Fuzzing\")
-  queue select | gated --head <sha> | plan --batch <f> --merge <f>
-        (--result <r> | --gates <f>) --run-id <id> --run-url <url> | requeue --batch <f> --merge <f>
-        (--main-moved <sha> | --tree <sha> | --push-refused <text>) --run-id <id>
-        --run-url <url>
-        [--repo <owner/name>]
-                   the merge queue's decisions (D80, D83; docs/workflow.md, \"Merge queue\"),
-                   read through `gh api` and printed as JSON: `select` the next batch of
-                   labelled pull requests, `plan` the landing, statuses, comments and labels
-                   after its gate, `requeue` the comments after a landing that did not
-                   happen, `gated` whether a push to main was already gated by one batch";
+                   \"Fuzzing\")";
 
 /// The gates `ci` cannot run yet; it names them so a green run is not mistaken for a full one.
 const PENDING_GATES: &[&str] = &[];
@@ -191,7 +180,6 @@ fn main() -> ExitCode {
         Some("fuzz") => {
             workspace_root().and_then(|root| fuzz::run(&root, args.get(1..).unwrap_or_default()))
         }
-        Some("queue") => queue::run(args.get(1..).unwrap_or_default()),
         Some("floors") => workspace_root()
             .and_then(|root| floors(&root, has(&args, "--check"), has(&args, "--raise"))),
         Some("-h" | "--help" | "help") => {
@@ -434,8 +422,7 @@ fn read(root: &Path, path: &str) -> Result<(String, String), String> {
 /// The package of the pull request under check, for the docs gate: `--as-merged <Mn.k>`, or on
 /// a GitHub `pull_request` run the package its title names (`Mn.k: …`, a shared change's too).
 /// `None` for a `chore:` or `Dn:` title, on `main` and in the nightly run (`push`, `schedule`),
-/// and in the merge queue: queue.yml runs on `pull_request_target`, `workflow_run` and
-/// `workflow_dispatch`, ci.yml on `merge_group` (D129), and the batch or merge group already
+/// and in the merge queue: ci.yml runs on `merge_group` (D129), and the merge group already
 /// holds the pull requests' merges, which `merged_packages` counts.
 fn own_package(args: &[String]) -> Result<Option<String>, String> {
     if let Some(id) = flag_value(args, "--as-merged")? {
@@ -3401,52 +3388,8 @@ mod tests {
         }
     }
 
-    /// The merge queue runs the parts by these names: `checks` and `corpus`, and the test gate
-    /// as its three parts, never as a whole. A renamed part must not leave a job that fails at
-    /// once, and a new part must get its job.
-    #[test]
-    fn the_merge_queue_runs_every_part() {
-        let root = workspace_root().unwrap();
-        let queue = std::fs::read_to_string(root.join(".github/workflows/queue.yml")).unwrap();
-        let parts: Vec<&str> = CI_PARTS
-            .iter()
-            .map(|(p, _)| *p)
-            .filter(|p| *p != "test")
-            .chain(TEST_PARTS.iter().map(|(p, _)| *p))
-            .collect();
-        for part in &parts {
-            assert!(
-                queue.contains(&format!("cargo xtask ci --no-deny --part {part}\n"))
-                    || queue.contains(&format!("cargo xtask ci --no-deny --part {part} ")),
-                "queue.yml runs no --part {part}"
-            );
-        }
-        assert_eq!(
-            queue.matches("cargo xtask ci --no-deny --part ").count(),
-            parts.len()
-        );
-        // Only the job that imports the STEP corpus reads its deploy key; the goldens run without.
-        // A job's text: from its `  name:` line to the next line indented like it.
-        let job = |name: &str| -> String {
-            queue
-                .lines()
-                .skip_while(|l| *l != format!("  {name}:"))
-                .enumerate()
-                .take_while(|(i, l)| {
-                    *i == 0 || !l.starts_with("  ") || l.starts_with("   ") || l.starts_with("  #")
-                })
-                .map(|(_, l)| l)
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        assert!(job("corpus").contains("secrets.CORPUS_DEPLOY_KEY"));
-        assert!(job("corpus").contains("--part corpus"));
-        assert!(job("golden").contains("--part golden"));
-        assert!(!job("golden").contains("CORPUS_DEPLOY_KEY"));
-    }
-
-    /// GitHub's merge queue (D129): ci.yml's `merge_group` run runs the same parts as the label
-    /// queue, each once, selects every part but `checks` by name, gives the corpus deploy key
+    /// GitHub's merge queue (D129): ci.yml's `merge_group` run runs the parts of the full gate,
+    /// each once, selects every part but `checks` by name, gives the corpus deploy key
     /// only to the corpus part's steps, and its check `gate` waits for every job it judges.
     #[test]
     fn the_merge_group_runs_every_part_and_gate_needs_them_all() {
