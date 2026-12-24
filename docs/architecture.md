@@ -1045,8 +1045,10 @@ index, so a result equals a linear scan's.
 a cone cutter (V-bit, chamfer mill, engraver; M5.14), touches the mesh without penetrating it,
 with its contact (vertex, edge or facet), by the inverse tool offset (Choi and Jerard,
 "Sculptured Surface Machining", 1998), on one thread (L0 builds for wasm, §11). The cutter
-drops along its axis; v1 implements +Z, and every other axis is `unsupported_axis_mode`. Queries and results are 3D points, so an indexed axis needs no
-new interface. No contact within the cutter's radius is `None`, the strategy's case to report.
+drops along its axis, any unit vector (M7.9): +Z on the mesh as it is, any other axis on the
+triangles' coordinates in an orthonormal frame about it, the index queried about the drop line;
+`above_along` takes +Z only and is `unsupported_axis_mode` otherwise. Queries and results are 3D
+points. No contact within the cutter's radius is `None`, the strategy's case to report.
 `DropCutter::above_along` certifies, rather than samples, that the cutter location stays at or
 below a height along a horizontal segment. The tests compare the drop-cutter with a dense
 sampling reference and with the oracle's own, independently computed opening
