@@ -272,11 +272,11 @@ is a documented divergence between controllers; a post that ignores one can cras
       [V] GH-REF. Smoothieware and FluidNC: not stated [U]. The subdivision bound of
       architecture §12.1 rests on this joint-linear motion.
     - **Inverse time in detail (M7.1).** LinuxCNC's feed rules for XYZ and pure rotary motion
-      hold "unless inverse time feed or feed per revolution modes are being used" [V] LC-MC, so G93 fixes a move's
-      duration whatever the controller counts as its distance. **A G93 move is not always
-      completed in 1/F minutes.** "If physical limits on axis speed make the desired rate
-      unobtainable, all axes are slowed to maintain the desired path" [V] LC-MC, and G93's
-      text says only "should be completed in" [V] LC-G. So a joint rate over the axis's
+      hold "unless inverse time feed or feed per revolution modes are being used" [V] LC-MC,
+      so G93 fixes a move's duration whatever the controller counts as its distance. **A G93
+      move is not always completed in 1/F minutes.** "If physical limits on axis speed make the
+      desired rate unobtainable, all axes are slowed to maintain the desired path" [V] LC-MC,
+      and G93's text says only "should be completed in" [V] LC-G. So a joint rate over the axis's
       MAX_VELOCITY runs the move long without an error [J], and only PathCraft's own check of
       joint rates against `max_feed` (§12.1) catches it. Canned cycles are errors in G93 and
       with rotary words [V] LC-G: PathCraft writes cycles in G94 only. grblHAL documents
