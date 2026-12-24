@@ -48,11 +48,13 @@
 //! in floating point, so the walk order cannot change it, and the linear scan gives the
 //! identical answer.
 //!
-//! Tool axis: the cutter drops along its axis. v1 implements +Z; any other axis is
-//! `unsupported_axis_mode` (golden rule 7), and the query and the result are 3D points so that
-//! an indexed axis can follow without a new interface.
+//! Tool axis: the cutter drops along its axis, any unit vector (M7.9). +Z works on the mesh as
+//! it is; every other axis works in an orthonormal frame whose third axis is the tool axis, the
+//! same search on the triangles' coordinates in that frame ([`axis`]). [`DropCutter::above_along`]
+//! implements +Z only and returns `unsupported_axis_mode` for any other axis (golden rule 7).
 
 mod along;
+mod axis;
 
 pub use along::Above;
 
@@ -101,8 +103,12 @@ pub struct Contact {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DropError {
-    /// The cutter drops along this axis; v1 implements +Z only.
+    /// A query that implements the tool axis +Z only ([`DropCutter::above_along`]) on a
+    /// drop-cutter built for this axis.
     UnsupportedAxis { axis: Vec3 },
+    /// The tool axis is not a finite unit vector (a [`UnitVec3`] always is; checked again so
+    /// that no frame is built from a bad one).
+    InvalidAxis { axis: Vec3 },
     /// The cutter has no valid shape (a diameter not finite and above 0, a bull-nose corner
     /// radius outside 0 < r < d/2, a cone's angle outside 0 to 180° or its tip not narrower than
     /// its body, a size beyond the index's coordinate range).
@@ -123,7 +129,9 @@ impl DropError {
         match self {
             DropError::UnsupportedAxis { .. } => "unsupported_axis_mode",
             DropError::UnsupportedCutter { .. } => "unsupported",
-            DropError::InvalidCutter { .. } | DropError::BadPoint { .. } => "invalid_value",
+            DropError::InvalidCutter { .. }
+            | DropError::InvalidAxis { .. }
+            | DropError::BadPoint { .. } => "invalid_value",
             DropError::Numerical { .. } => "internal",
         }
     }
@@ -134,7 +142,12 @@ impl fmt::Display for DropError {
         match self {
             DropError::UnsupportedAxis { axis } => write!(
                 f,
-                "the drop-cutter works along the tool axis +Z only in this build, not {axis}"
+                "the drop-cutter fed along a segment works along the tool axis +Z only in this \
+                 build, not {axis}"
+            ),
+            DropError::InvalidAxis { axis } => write!(
+                f,
+                "the drop-cutter's tool axis must be a finite unit vector, is {axis}"
             ),
             DropError::InvalidCutter { message } => write!(f, "drop-cutter: {message}"),
             DropError::UnsupportedCutter { kind } => {
@@ -165,6 +178,10 @@ pub struct DropCutter<'a> {
     corner: f64,
     /// A cone cutter's tip-flat radius a and its flank's rise per unit of radius, 1 / tan θ.
     cone: Option<(f64, f64)>,
+    /// The tool axis the cutter drops along.
+    axis: UnitVec3,
+    /// The frame of an axis other than +Z; `None` for +Z, which works on the mesh as it is.
+    frame: Option<axis::Frame>,
 }
 
 /// One triangle's best contact.
@@ -176,11 +193,14 @@ struct Cand {
 }
 
 impl<'a> DropCutter<'a> {
-    /// Checks the cutter and the axis once for every query.
+    /// Checks the cutter and the axis once for every query. The cutter drops along `axis`
+    /// (tip towards spindle): it comes from far along `axis` and moves against it.
     pub fn new(bvh: &'a Bvh, cutter: &Cutter, axis: UnitVec3) -> Result<Self, DropError> {
-        if axis != UnitVec3::Z {
-            return Err(DropError::UnsupportedAxis { axis: axis.get() });
-        }
+        let frame = if axis == UnitVec3::Z {
+            None
+        } else {
+            Some(axis::Frame::new(axis).ok_or(DropError::InvalidAxis { axis: axis.get() })?)
+        };
         let bad = |message: String| Err(DropError::InvalidCutter { message });
         let d = cutter.diameter();
         if !(d.is_finite() && d > 0.0 && d <= MAX_COORD) {
@@ -236,11 +256,15 @@ impl<'a> DropCutter<'a> {
             big_r,
             corner,
             cone,
+            axis,
+            frame,
         })
     }
 
-    /// The cutter location on the drop line through `at` (for the +Z axis: above `at.x`,
-    /// `at.y`; `at.z` is not used). `None` when no triangle lies within the cutter's radius.
+    /// The cutter location on the drop line through `at` along the tool axis (for +Z: above
+    /// `at.x`, `at.y`; `at.z` is not used; for any axis, `at`'s component along it is not used).
+    /// `None` when no triangle lies within the cutter's radius of the line. The contact's tip
+    /// lies on the line; along +Z it is `at` with the height as its z.
     pub fn drop_at(&self, at: Vec3) -> Result<Option<Contact>, DropError> {
         self.drop_one(at, 0, true)
     }
@@ -266,6 +290,9 @@ impl<'a> DropCutter<'a> {
         index: usize,
         indexed: bool,
     ) -> Result<Option<Contact>, DropError> {
+        if let Some(frame) = &self.frame {
+            return self.drop_one_along(frame, at, index, indexed);
+        }
         if !(at.is_finite() && at.x.abs() <= MAX_COORD && at.y.abs() <= MAX_COORD) {
             return Err(DropError::BadPoint { index });
         }
