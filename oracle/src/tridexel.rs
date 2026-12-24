@@ -108,7 +108,10 @@ const FRAME_ROUNDING: f64 = 1e-9;
 /// How far a chord's end, searched to `T_ACCURACY_MM` of travel along the move, may lie from
 /// the same surface's end on a ray (mm): the measured agreement of the general sweep with the
 /// +Z path, where a chord's end moves faster than the tip near tangency (`tilted`'s tests).
-/// Not a tolerance on motion: it only tells a touch from an overlap.
+/// It tells a touch from an overlap in a cut, and, through [`touch`], how far a rapid's tool
+/// may reach across its axis into stock before that is contact (#140, an existing value in a
+/// new use for the owner): on a ray across the axis that is the ends' rounding, on a ray along
+/// it (the Z rays at a tool axis of +Z) a real allowance of about 1e-5 mm.
 const CHORD_END_MM: f64 = 2e-6;
 
 /// The longest overlap of a ray's material `[m0, m1]` (f32) with a searched chord `[l, h]` that
@@ -1740,10 +1743,12 @@ impl TriDexel {
                         .min_by(|x, y| dfun(*x).total_cmp(&dfun(*y)))
                         .unwrap_or(sm);
                     // Material that reaches no further across u into the tool's footprint than
-                    // the rounding of its ends ([`touch`]) only touches it (#140): a wall the
-                    // tool cut ends on the footprint's edge, as the heightmap's cells beside the
-                    // tool carry the height its cut left them. Across u the distance changes no
-                    // faster than along the ray, so stock reaching further in is still contact.
+                    // [`touch`] only touches it (#140): a wall the tool cut ends on the
+                    // footprint's edge, within the rounding of its ray's ends, as the heightmap's
+                    // cells beside the tool carry the height its cut left them. Across u the
+                    // distance changes no faster than along the ray, so stock reaching further
+                    // in is still contact. On a ray along u the distance across it is exact, and
+                    // `touch` there is an allowance of its own (about 1e-5 mm), not rounding.
                     if -dfun(best) <= touch(m0, m1, p, q) {
                         continue;
                     }

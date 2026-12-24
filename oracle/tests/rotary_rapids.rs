@@ -4,8 +4,10 @@
 //! A wall the tool cut ends on the edge of the tool's footprint. The heightmap's cells beside
 //! the tool carry the height the cut left them, so it passes a retract or a re-entry there; the
 //! tri-dexel's X and Y rays end on the footprint's edge, within the rounding of their ends, and
-//! counted that as contact. These tests hold both models to the same verdict on the same
-//! geometry, and hold that stock reaching into the tool past that rounding is still reported.
+//! counted that as contact. These tests hold both models to the same verdict on such tangent
+//! walls, and hold that stock reaching into the tool past `touch` (the rounding of the rays'
+//! ends) is still reported. Elsewhere the models differ by their sampling: sideways the rays
+//! see stock a few micrometres into the tool, the heightmap only at its cell centres.
 //!
 //! The setup: a 40 × 20 × 20 mm bar about X, a 40 × 8 × 8 mm part inside it (each face 6 mm
 //! under the stock's), T1 the 6 mm flat cutter, the lattice at 0.25 mm. On the rotary setup
@@ -129,7 +131,8 @@ fn setups(body: &[String]) -> Vec<(String, Vec<String>, Report)> {
     out
 }
 
-/// The body passes on the table and at both indices: both models give the same verdict.
+/// The body passes on the table and at both indices: on these tangent walls both models give the
+/// same verdict.
 fn passes_everywhere(body: &[String]) {
     for (name, _, r) in setups(body) {
         assert!(r.pass, "{name}: {:?}", blocks(&r));
@@ -222,8 +225,8 @@ fn z_level_clean_up_beside_a_boss_passes() {
 /// Y±3), a descent to Z8 beside it at X20.125, on a lattice line (cell centres lie at odd
 /// multiples of half a cell), so a ray meets the wall where the tool reaches furthest into it.
 /// Tangent to the walls it passes on both models.
-/// - On the rotary setup, reaching `height_noise_mm` into a wall across the tool axis is
-///   `rapid_contact`: the rays' ends lie on the wall, so far more than their rounding in is seen.
+/// - On the rotary setup the limit is `touch`, about 3e-6 mm here (f32 spacing at the rays' ends
+///   plus `CHORD_END_MM`): 1e-6 mm into the wall passes, 1e-5 mm is `rapid_contact`.
 /// - Reaching past the next cell centre (half a cell and `height_noise_mm`), it is
 ///   `rapid_contact` on both models: the heightmap sees a wall only at its cell centres.
 #[test]
@@ -236,7 +239,7 @@ fn a_rapid_into_a_wall_is_still_contact() {
             "G1 Z7 F300",
             "G1 X35 F1000",
             "G0 Z30",
-            &format!("G0 X20.125 Y{:.4}", y),
+            &format!("G0 X20.125 Y{y:.7}"),
             "G0 Z8",
             "G0 Z30",
         ])
@@ -247,9 +250,12 @@ fn a_rapid_into_a_wall_is_still_contact() {
     };
     passes_everywhere(&slot(0.0));
     for a in [0.0, 90.0] {
-        let l = prog(Some(a), &slot(tol.height_noise_mm));
+        let l = prog(Some(a), &slot(1e-6));
         let r = verify(&text(&l), &rotary());
-        assert!(contact(&l, &r), "A{a}: {:?}", blocks(&r));
+        assert!(r.pass, "A{a}, 1e-6 mm: {:?}", blocks(&r));
+        let l = prog(Some(a), &slot(1e-5));
+        let r = verify(&text(&l), &rotary());
+        assert!(contact(&l, &r), "A{a}, 1e-5 mm: {:?}", blocks(&r));
     }
     let past_a_centre = table().resolution.cell / 2.0 + tol.height_noise_mm;
     for (name, l, r) in setups(&slot(past_a_centre)) {
@@ -257,14 +263,16 @@ fn a_rapid_into_a_wall_is_still_contact() {
     }
 }
 
-/// Just past the standoff (AGENTS.md, a relaxed check): a re-entry into the slot that stops
-/// 0.001 mm short of `rapid_standoff_mm` over its floor is `rapid_clearance`, and one that ends
-/// inside the floor is `rapid_clearance` and `rapid_contact`, on both models; beside the slot's
-/// tangent walls, at the standoff, it passes.
+/// Just past the limits (AGENTS.md, a relaxed check): a re-entry into the slot that stops 1e-5 mm
+/// short of where the standoff probe starts (`rapid_standoff_mm` less `height_noise_mm` over the
+/// floor) is `rapid_clearance`, and one that ends 1e-5 mm past `height_noise_mm` inside the floor
+/// is `rapid_clearance` and `rapid_contact`, on both models; beside the slot's tangent walls, at
+/// the standoff, it passes.
 #[test]
 fn a_re_entry_into_stock_is_still_found() {
     let tol = tolerances();
-    let stand = tol.rapid_standoff_mm;
+    let (stand, noise) = (tol.rapid_standoff_mm, tol.height_noise_mm);
+    let down = |z: f64| format!("G0 Z{z:.5}");
     let re_entry = |z: f64| {
         lines(&[
             "G0 X5 Y0",
@@ -273,23 +281,24 @@ fn a_re_entry_into_stock_is_still_found() {
             "G1 X35 F1000",
             "G0 Z30",
             "G0 X20",
-            &format!("G0 Z{}", f(z)),
+            &down(z),
             "G0 Z30",
         ])
     };
     passes_everywhere(&re_entry(7.0 + stand));
-    let down = |z: f64| format!("G0 Z{}", f(z));
-    for (name, l, r) in setups(&re_entry(7.0 + stand - 0.001)) {
+    let short = 7.0 + stand - noise - 1e-5;
+    for (name, l, r) in setups(&re_entry(short)) {
         assert!(
             r.with_code(code::RAPID_CLEARANCE)
-                .any(|x| x.line == line_of(&l, &down(7.0 + stand - 0.001))),
+                .any(|x| x.line == line_of(&l, &down(short))),
             "{name}: {:?}",
             blocks(&r)
         );
         assert_eq!(r.count(code::RAPID_CONTACT), 0, "{name}: {:?}", blocks(&r));
     }
-    for (name, l, r) in setups(&re_entry(7.0 - 0.001)) {
-        let at = line_of(&l, &down(7.0 - 0.001));
+    let into = 7.0 - noise - 1e-5;
+    for (name, l, r) in setups(&re_entry(into)) {
+        let at = line_of(&l, &down(into));
         for c in [code::RAPID_CLEARANCE, code::RAPID_CONTACT] {
             assert!(
                 r.with_code(c).any(|x| x.line == at),
