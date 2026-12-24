@@ -9,7 +9,8 @@
 //! `u(0) = u(1) = 0`: `G(t, s) = s·(1 − t)` for `s ≤ t` and `t·(1 − s)` for `s ≥ t` (two
 //! integrations by parts). `G ≥ 0` and `∫₀¹ G(t, s) ds = t·(1 − t)/2 ≤ 1/8`, hence
 //! `|e(t)| ≤ max|g''| / 8` for vector values too; for scalars this is the Lagrange interpolation
-//! error with one interval (R. L. Burden, J. D. Faires, "Numerical Analysis", Theorem 3.3, n = 1).
+//! error with one interval (R. L. Burden, J. D. Faires, "Numerical Analysis", 9th ed., 2011,
+//! §3.1, Theorem 3.3 with n = 1).
 //! The derivative of a rotation about a unit axis `d`, `d/dθ R(θ)·v = d × R(θ)·v`: R. M. Murray,
 //! Z. Li, S. S. Sastry, "A Mathematical Introduction to Robotic Manipulation" (1994), §2.2.
 //!
@@ -43,7 +44,10 @@ pub struct RotaryMove {
     pub joint: usize,
     /// The joint's turn, radians (signed).
     pub turn: f64,
-    /// The largest distance of the tip from the joint's axis along the move, mm.
+    /// The largest distance of the tip from the joint's axis along the move, mm. The tip is the
+    /// right point: the tool's orientation depends on the joint's angle alone, so the tool as
+    /// moved is the ideal tool shifted by the tip's error, and every point of it deviates by
+    /// exactly that error.
     pub radius: f64,
     /// The length of the linear joints' travel across the joint's axis, mm.
     pub cross_travel: f64,
@@ -129,7 +133,11 @@ pub fn deviation_bound(chain: &Chain, from: &Joints, to: &Joints) -> Result<f64,
 }
 
 /// The fewest equal joint-space parts of the move from `from` to `to` whose deviation bounds
-/// are each at most `tol` (mm, the caller's): `⌈√(bound / tol)⌉`, at least 1. `tol` must be
+/// are each at most `tol` (mm, the caller's): `⌈√(bound / tol)⌉`, at least 1. Architecture
+/// §12.1 requires the deviation plus the rounding of the written words to stay within
+/// `linearize_tol`, so the caller passes `linearize_tol` with its rounding budget already taken
+/// off, never the whole tolerance. Every point of the tool deviates by the tip's error
+/// ([`RotaryMove::radius`]). `tol` must be
 /// finite and positive and `max_parts` at least 1 (`BadParameter`); a move that needs more than
 /// `max_parts` parts is `TooManyParts`. A count, never a loop or an allocation.
 pub fn split_count(
@@ -169,7 +177,7 @@ pub fn split_count(
         .map(|n| n.max(1.0))
         .find(|&n| fits(n))
         .ok_or(KinError::TooManyParts {
-            needed: estimate,
+            needed: max + 1.0,
             max: max_parts,
         })?;
     // `n` is a whole number in 1..=max_parts, so the conversion is exact.
@@ -238,6 +246,13 @@ pub fn rate_ratio(chain: &Chain, rates: &[f64]) -> Result<Option<(usize, f64)>, 
             });
         }
         let ratio = rate / joint.max_feed;
+        // A subnormal max_feed is positive yet overflows the ratio.
+        if !ratio.is_finite() {
+            return Err(KinError::BadChain(format!(
+                "joint {} has a max_feed of {}, too small for a rate of {rate}",
+                joint.name, joint.max_feed
+            )));
+        }
         if worst.is_none_or(|(_, w)| ratio > w) {
             worst = Some((i, ratio));
         }

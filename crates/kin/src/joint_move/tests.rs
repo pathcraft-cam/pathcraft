@@ -310,6 +310,14 @@ fn hostile_splits_are_errors() {
             max: 24
         })
     );
+    assert_eq!(
+        KinError::TooManyParts {
+            needed: f64::INFINITY,
+            max: 24
+        }
+        .to_string(),
+        "the move needs more than 24 parts to stay within the tolerance"
+    );
     // The most turns an angle may have: a count, then the cap.
     let far = Joints(vec![1e3, 1e3, 1e3, crate::MAX_TURNS * 2.0 * m::PI]);
     let start = Joints(vec![-1e3, -1e3, -1e3, -crate::MAX_TURNS * 2.0 * m::PI]);
@@ -437,13 +445,17 @@ fn joint_rates_of_a_move() {
         rate_ratio(&chain, &[1.0]),
         Err(KinError::WrongJointCount { .. })
     ));
-    let mut j = xyz();
-    j[0].max_feed = 0.0;
-    let bad = Chain::new(j, &[], &["X", "Y", "Z"]).unwrap();
-    assert!(matches!(
-        rate_ratio(&bad, &[1.0, 1.0, 1.0]),
-        Err(KinError::BadChain(_))
-    ));
+    // A max_feed of 0, or one so small that the ratio overflows, is an error, never a ratio
+    // that scales a feed to 0.
+    for max_feed in [0.0, 1e-320] {
+        let mut j = xyz();
+        j[0].max_feed = max_feed;
+        let bad = Chain::new(j, &[], &["X", "Y", "Z"]).unwrap();
+        assert!(matches!(
+            rate_ratio(&bad, &[1.0, 1.0, 1.0]),
+            Err(KinError::BadChain(_))
+        ));
+    }
 }
 
 /// Wrapped angles in (−π, π] along a path winding several turns either way, unwrapped one after

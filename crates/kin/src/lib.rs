@@ -138,7 +138,8 @@ pub enum KinError {
         name: &'static str,
         value: f64,
     },
-    /// Splitting a move within the tolerance needs more parts than the caller allows.
+    /// Splitting a move within the tolerance needs more parts than the caller allows; `needed`
+    /// is the count the bound asks for (infinite when it overflows), at least `max + 1`.
     TooManyParts {
         needed: f64,
         max: u32,
@@ -186,9 +187,9 @@ impl fmt::Display for KinError {
             KinError::BadParameter { name, value } => {
                 write!(f, "{name} {value} must be finite and positive")
             }
-            KinError::TooManyParts { needed, max } => write!(
+            KinError::TooManyParts { max, .. } => write!(
                 f,
-                "the move needs {needed} parts to stay within the tolerance, more than {max}"
+                "the move needs more than {max} parts to stay within the tolerance"
             ),
         }
     }
