@@ -10,9 +10,11 @@
 //! motions in a `Simultaneous` block (architecture §4), so linking writes them as they are.
 //!
 //! [`PoseChain::check`] is the chain's validation on the machine's kinematic chain: at least one
-//! move, finite positions, bends and feed factors that fit, moves the IR can hold, and hints that
-//! name a rotary joint, are finite and reach their pose (`pathcraft_kin::ik`). A tool axis is a
-//! `UnitVec3`, so a zero, NaN or non-unit axis cannot be built into a chain at all. No strategy
+//! move, finite positions, bends and feed factors that fit, moves the IR can hold (an arc below a
+//! whole turn, so its ends differ), every pose reachable, and hints that name a rotary joint
+//! once, are finite, reach their pose and turn the joint the way each move turns the tool
+//! (`pathcraft_ir::Turns`, the rule `ir::validate_on_chain` applies to the IR). A tool axis is a
+//! //! `UnitVec3`, so a zero, NaN or non-unit axis cannot be built into a chain at all. No strategy
 //! returns pose chains yet: wrapped and simultaneous operations are `unsupported_axis_mode`
 //! (`fixed_axis`) until M7.13 and M7.14 plan them, and linking takes them from M7.12 on.
 //!
@@ -24,12 +26,10 @@
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
-use pathcraft_geom::m;
 use pathcraft_ir::JointHint;
+use pathcraft_ir::Path;
+use pathcraft_ir::Turns;
 use pathcraft_kin::Chain as KinChain;
-use pathcraft_kin::JointKind;
-use pathcraft_kin::Joints;
-use pathcraft_kin::KinError;
 
 /// One point of a [`PoseChain`]: the tool's pose and the joint angles the strategy intends
 /// there (degrees, unwrapped; usually empty).
@@ -125,26 +125,59 @@ impl PoseChain {
         {
             return Err(format!("move {k}: feed factor {s} must be above 0"));
         }
-        for (k, point) in self.points.iter().enumerate() {
-            if !point.pose.p.is_finite() {
-                return Err(format!(
-                    "point {k}: position {} is not finite",
-                    point.pose.p
-                ));
-            }
-            check_hints(kin, point).map_err(|e| format!("point {k}: {e}"))?;
+        if let Some((k, p)) = self
+            .points
+            .iter()
+            .enumerate()
+            .find(|(_, p)| !p.pose.p.is_finite())
+        {
+            return Err(format!("point {k}: position {} is not finite", p.pose.p));
         }
+        let turns = Turns::new(kin)?;
+        let mut q = match self.points.first() {
+            Some(p) => turns
+                .start(p.pose, &p.hint)
+                .map_err(|e| format!("point 0: {e}"))?,
+            None => return Ok(()),
+        };
         for (k, pair) in self.points.windows(2).enumerate() {
             let [a, b] = pair else { continue };
-            let problem = match self.bend(k) {
+            let bend = self.bend(k);
+            let problem = match bend {
                 PoseBend::Straight => pathcraft_ir::turning_line_problem(a.pose, b.pose),
                 PoseBend::Arc { center, normal, .. } => {
-                    pathcraft_ir::turning_arc_problem(a.pose, b.pose, center, normal)
+                    let n = normal.get();
+                    let chord = b.pose.p - a.pose.p;
+                    if (chord - n * chord.dot(n)).length() <= pathcraft_ir::ARC_RADIUS_TOL {
+                        Some(
+                            "the arc's ends coincide; an arc of a chain turns less than a whole \
+                             turn"
+                                .to_owned(),
+                        )
+                    } else {
+                        pathcraft_ir::turning_arc_problem(a.pose, b.pose, center, normal)
+                    }
                 }
             };
             if let Some(p) = problem {
                 return Err(format!("move {k}: {p}"));
             }
+            let path = match bend {
+                PoseBend::Straight => Path::Line,
+                PoseBend::Arc {
+                    center,
+                    normal,
+                    ccw,
+                } => Path::Arc {
+                    center,
+                    normal,
+                    ccw,
+                    turns: 0,
+                },
+            };
+            q = turns
+                .step(a.pose, &q, b.pose, &b.hint, path)
+                .map_err(|e| format!("move {k}: {e}"))?;
         }
         Ok(())
     }
@@ -157,59 +190,6 @@ impl PoseToolpath {
             c.check(kin).map_err(|e| format!("chain {i}: {e}"))?;
         }
         Ok(())
-    }
-}
-
-/// The hints of one point: each names a rotary joint of `kin` once, with a finite angle that
-/// turns the tool onto the point's axis.
-fn check_hints(kin: &KinChain, point: &PosePoint) -> Result<(), String> {
-    if point.hint.is_empty() {
-        return Ok(());
-    }
-    let mut hints = Vec::with_capacity(point.hint.len());
-    for h in &point.hint {
-        let i = kin
-            .index(&h.joint)
-            .filter(|&i| kin.joints().get(i).is_some_and(|j| j.is_rotary()))
-            .ok_or_else(|| {
-                format!(
-                    "hint for joint {:?}, which is not a rotary joint of the machine",
-                    h.joint
-                )
-            })?;
-        if !h.deg.is_finite() {
-            return Err(format!(
-                "hint {} for joint {} is not finite",
-                h.deg, h.joint
-            ));
-        }
-        if hints.iter().any(|&(j, _)| j == i) {
-            return Err(format!("two hints for joint {}", h.joint));
-        }
-        hints.push((i, h.deg * m::PI / 180.0));
-    }
-    let zero = Joints(vec![0.0; kin.joints().len()]);
-    match pathcraft_kin::ik(kin, point.pose, &zero, &hints) {
-        Ok(_) => Ok(()),
-        // Linear travel is the envelope's question, not the hint's.
-        Err(KinError::OutOfRange { joint, .. })
-            if kin
-                .index(&joint)
-                .and_then(|i| kin.joints().get(i))
-                .is_some_and(|j| matches!(j.kind, JointKind::Linear { .. })) =>
-        {
-            Ok(())
-        }
-        Err(e) => Err(format!(
-            "the hints {} do not reach the pose (tool axis {}): {e}",
-            point
-                .hint
-                .iter()
-                .map(|h| format!("{} {}°", h.joint, h.deg))
-                .collect::<Vec<_>>()
-                .join(", "),
-            point.pose.axis.get()
-        )),
     }
 }
 

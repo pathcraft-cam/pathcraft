@@ -1202,7 +1202,11 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    (`to`, workpiece frame) and the next move starts there. In a `Simultaneous` block a `Line`
    turns the axis along the great circle, so its two axes are not opposite, an arc turns it
    with the tip (invariant 3), and hints name the machine's rotary joints; it holds no
-   `Reorient`. A `Reorient`, a tilted axis or a hint in a `Fixed` block returns
+   `Reorient`. On the machine's kinematic chain (`ir::validate_on_chain`, which the strategy
+   output's pose chains share) every pose is reachable and the joint turns the way each move
+   turns the tool: a line the short way along its great circle, an arc by its sweep about the
+   joint's direction (an arc whose axis turns about another line is an error). A hint fixes the
+   turn count where the nearest angle would not, as at the end of an arc over half a turn. A `Reorient`, a tilted axis or a hint in a `Fixed` block returns
    `unsupported_axis_mode` from `ir::validate`, and the post returns it for a `Simultaneous`
    block until it writes one (M7.10); nothing is silently dropped or flattened.
    `Program::moved` carries a program into another frame (§12.1, the operation frame).

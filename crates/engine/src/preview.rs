@@ -283,14 +283,11 @@ impl Builder {
         let rise = (to.p - from.p).dot(n);
         // The tool axis turns with the tip about the arc's line (a Simultaneous block's arc,
         // `pathcraft_ir::arc_turned_axis`); along the normal, as in the other modes, it stays.
-        let a0 = from.axis.get();
         for k in 1..pieces {
             let t = k as f64 / pieces as f64;
             let a = if ccw { sweep * t } else { -sweep * t };
-            let (cos, sin) = (m::cos(a), m::sin(a));
-            let p = c + u * (r * cos) + v * (r * sin) + n * (rise * t);
-            let turned = a0 * cos + n.cross(a0) * sin + n * (n.dot(a0) * (1.0 - cos));
-            let axis = UnitVec3::new(turned).unwrap_or(to.axis);
+            let p = c + u * (r * m::cos(a)) + v * (r * m::sin(a)) + n * (rise * t);
+            let axis = pathcraft_ir::arc_turned_axis(from, p, center, normal).unwrap_or(to.axis);
             self.push(Pose::new(p, axis), class)?;
         }
         self.push(to, class)

@@ -18,11 +18,11 @@
 //! line through `center` along `normal`: the tip keeps its distance from that line and the tool
 //! axis turns with it, by the angle the tip turns ([`arc_turned_axis`]); an arc whose normal is
 //! along the tool axis turns nothing, as in the other modes. Hints name the machine's rotary
-//! joints with finite angles; whether a hint reaches its pose is a question of the machine's
-//! kinematic chain, which the IR does not know (the strategy output checks it,
-//! `pathcraft_strategy::PoseChain::check`, and so does the post's inverse kinematics). This
-//! build validates such blocks; the post refuses them with `unsupported_axis_mode` until it
-//! writes them (roadmap M7.10).
+//! joints, once each, with finite angles. Whether the poses are reachable and the hints reach
+//! them and turn the joint the way each move turns the tool is a question of the machine's
+//! kinematic chain: [`validate_on_chain`] (module `on_chain`), which the strategy output's pose
+//! chains share (`pathcraft_strategy::PoseChain::check`). This build validates such blocks; the
+//! post refuses them with `unsupported_axis_mode` until it writes them (roadmap M7.10).
 //!
 //! Source: the rotation of a vector about a unit axis by an angle given through its cosine and
 //! sine, Rodrigues' formula, R. M. Murray, Z. Li, S. S. Sastry, "A Mathematical Introduction to
@@ -51,6 +51,11 @@ use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
 use std::fmt;
+
+mod on_chain;
+pub use on_chain::Path;
+pub use on_chain::Turns;
+pub use on_chain::validate_on_chain;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
@@ -251,7 +256,7 @@ impl std::error::Error for IrError {}
 /// Tolerance for `|to − center| = |from − center|` after projection onto the arc plane (§4).
 pub const ARC_RADIUS_TOL: f64 = 1e-6;
 /// Tolerance for comparing unit vectors component-wise.
-const AXIS_TOL: f64 = 1e-12;
+pub(crate) const AXIS_TOL: f64 = 1e-12;
 
 /// The tool axis at the end of an arc from `from` to `to` about the line through `center` along
 /// `normal`, when the axis turns rigidly with the tip (a `Simultaneous` block, architecture
@@ -268,6 +273,11 @@ pub fn arc_turned_axis(
     let flat = |v: Vec3| v - n * v.dot(n);
     let (a, b) = (flat(from.p - center), flat(to - center));
     let (ra, rb) = (a.length(), b.length());
+    if !(ra.is_finite() && rb.is_finite()) {
+        return Err(format!(
+            "the arc's radius is not finite ({ra} at the start, {rb} at the end)"
+        ));
+    }
     if !(ra > ARC_RADIUS_TOL && rb > ARC_RADIUS_TOL) {
         return Err(format!(
             "the tip lies on the arc's axis (radius {ra} at the start, {rb} at the end)"
@@ -288,8 +298,9 @@ pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
     validate_with_joints(program, start, &[])
 }
 
-/// [`validate`] for a machine whose rotary joints are named `joints`: a hint in an `Indexed`
-/// block must name one of them with a finite angle.
+/// [`validate`] for a machine whose rotary joints are named `joints`: a hint in an `Indexed` or a
+/// `Simultaneous` block must name one of them, once per move, with a finite angle. What the
+/// machine's chain says about the hints is [`validate_on_chain`]'s.
 pub fn validate_with_joints(
     program: &Program,
     start: Pose,
@@ -593,8 +604,11 @@ pub fn turning_arc_problem(from: Pose, to: Pose, center: Vec3, normal: UnitVec3)
 fn check_hints(hints: &[JointHint], joints: &[&str]) -> Vec<String> {
     hints
         .iter()
-        .filter_map(|h| {
-            if !joints.contains(&h.joint.as_str()) {
+        .enumerate()
+        .filter_map(|(k, h)| {
+            if hints.iter().take(k).any(|e| e.joint == h.joint) {
+                Some(format!("two hints for joint {}", h.joint))
+            } else if !joints.contains(&h.joint.as_str()) {
                 Some(format!(
                     "hint for joint {:?}, which is not a rotary joint of the machine",
                     h.joint
@@ -1134,6 +1148,10 @@ mod tests {
             .unwrap_err()
             .contains("on the arc's axis")
         );
+        // Radii too large for an f64 have no angle.
+        let huge = Pose::new(Vec3::new(0.0, 1e308, 1e308), UnitVec3::Z);
+        let e = arc_turned_axis(huge, Vec3::new(0.0, -1e308, 1e308), Vec3::ZERO, UnitVec3::X);
+        assert!(e.unwrap_err().contains("not finite"));
     }
 
     #[test]
@@ -1169,6 +1187,14 @@ mod tests {
         };
         assert_eq!(sim_codes(vec![hinted("B", 90.0)]), vec!["invalid_ir"]);
         assert_eq!(sim_codes(vec![hinted("A", f64::NAN)]), vec!["invalid_ir"]);
+        let mut twice = hinted("A", 90.0);
+        if let Item::Move(m) = &mut twice {
+            m.hint.push(JointHint {
+                joint: "A".into(),
+                deg: 450.0,
+            });
+        }
+        assert_eq!(sim_messages(vec![twice]), vec!["two hints for joint A"]);
         // A zero feed.
         let mut slow = sim_line(about_x(3.0, 30.0));
         if let Item::Move(m) = &mut slow {

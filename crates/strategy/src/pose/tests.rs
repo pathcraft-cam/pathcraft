@@ -1,4 +1,5 @@
 use super::*;
+use pathcraft_geom::m;
 use pathcraft_ir::AxisMode;
 use pathcraft_ir::Block;
 use pathcraft_ir::FeedClass;
@@ -10,6 +11,7 @@ use pathcraft_ir::Program;
 use pathcraft_ir::Shape;
 use pathcraft_ir::SpindleDir;
 use pathcraft_kin::Joint;
+use pathcraft_kin::JointKind;
 use pathcraft_kin::Range;
 
 fn joint(name: &str, dir: UnitVec3, kind: JointKind) -> Joint {
@@ -77,8 +79,9 @@ fn about_axis(ccw: bool) -> PoseBend {
     }
 }
 
-/// A slot wound once and a quarter round the part: three quarter-turn helices and straights
-/// along the axis, hints carrying the unwrapped angle.
+/// A slot wound once and a quarter round the part: three quarter-turn helices, a half turn and
+/// a straight along the axis, hints carrying the unwrapped angle; every arc clockwise, the way
+/// the tool turns as A turns positive.
 fn wound() -> PoseChain {
     PoseChain {
         points: vec![
@@ -93,7 +96,7 @@ fn wound() -> PoseChain {
             about_axis(false),
             about_axis(false),
             about_axis(false),
-            about_axis(true),
+            about_axis(false),
             PoseBend::Straight,
         ],
         feed_scale: vec![],
@@ -209,14 +212,20 @@ fn hints_that_contradict_the_pose_are_errors() {
         c.points[1] = hinted(about_x(10.0, 90.0), "A", deg);
         c.check(&machine())
     };
-    // 90° and 90° plus whole turns reach the pose; 45° and −90° do not.
+    // 90° reaches the pose; 45°, −90° and 270° do not.
     assert_eq!(check(90.0), Ok(()));
-    assert_eq!(check(450.0), Ok(()));
-    assert_eq!(check(-270.0), Ok(()));
     for deg in [45.0, -90.0, 270.0] {
         let e = check(deg).unwrap_err();
         assert!(
-            e.starts_with("point 1:") && e.contains("do not reach the pose"),
+            e.starts_with("move 0:") && e.contains("do not reach the pose"),
+            "{deg}: {e}"
+        );
+    }
+    // 450° and −270° reach it, a whole turn away from the quarter turn the arc makes.
+    for deg in [450.0, -270.0] {
+        let e = check(deg).unwrap_err();
+        assert!(
+            e.starts_with("move 0:") && e.contains("but the arc turns it by 90.000°"),
             "{deg}: {e}"
         );
     }
@@ -231,11 +240,7 @@ fn hints_that_contradict_the_pose_are_errors() {
         },
         None,
     );
-    assert!(
-        c.check(&half)
-            .unwrap_err()
-            .contains("do not reach the pose")
-    );
+    assert!(c.check(&half).unwrap_err().contains("outside"));
 }
 
 #[test]
@@ -254,7 +259,7 @@ fn hints_name_each_rotary_joint_once_with_a_finite_angle() {
     assert!(with(vec![h("A", f64::NAN)]).contains("not finite"));
     assert!(with(vec![h("A", 90.0), h("A", 450.0)]).contains("two hints"));
     // An angle beyond the turns an f64 counts exactly.
-    assert!(with(vec![h("A", 90.0 + 360.0 * 2e6)]).contains("do not reach the pose"));
+    assert!(with(vec![h("A", 90.0 + 360.0 * 2e6)]).contains("more than"));
 }
 
 #[test]
@@ -316,4 +321,113 @@ fn moves_bends_and_feed_factors_must_fit() {
     );
     c.feed_scale[2] = 0.8;
     assert_eq!(c.check(&machine()), Ok(()));
+}
+
+#[test]
+fn hints_must_turn_the_joint_the_way_the_move_turns_the_tool() {
+    // A counter-clockwise half turn from A 270 to A 90 turns A by −180°, which a hint of 450°
+    // contradicts and a hint of 90° gives.
+    let mut c = wound();
+    c.bends[3] = about_axis(true);
+    let e = c.check(&machine()).unwrap_err();
+    assert!(
+        e.starts_with("move 3:") && e.contains("joint A turns 180.000°"),
+        "{e}"
+    );
+    c.points[4].hint[0].deg = 90.0;
+    c.points[5].pose = about_x(40.0, 90.0);
+    assert_eq!(c.check(&machine()), Ok(()));
+    // A straight move turns the short way along its great circle: A 0 to A 270 is −90°.
+    let line = |deg: Option<f64>| PoseChain {
+        points: vec![
+            PosePoint::new(about_x(0.0, 0.0)),
+            match deg {
+                Some(d) => hinted(about_x(5.0, 270.0), "A", d),
+                None => PosePoint::new(about_x(5.0, 270.0)),
+            },
+        ],
+        bends: vec![],
+        feed_scale: vec![],
+        group: 0,
+    };
+    assert_eq!(line(None).check(&machine()), Ok(()));
+    assert_eq!(line(Some(-90.0)).check(&machine()), Ok(()));
+    assert!(
+        line(Some(270.0))
+            .check(&machine())
+            .unwrap_err()
+            .contains("great circle")
+    );
+    // An arc over half a turn needs a hint at its end: the nearest angle turns the other way.
+    let mut c = wound();
+    c.points[4].hint.clear();
+    assert!(
+        c.check(&machine())
+            .unwrap_err()
+            .contains("a hint at the end")
+    );
+}
+
+#[test]
+fn a_nearly_opposite_axis_follows_its_great_circle() {
+    // 1e-10 rad short of opposite, through +Y: A turns +180° less a little, not −180°.
+    let q = 180.0 - 1e-10_f64.to_degrees();
+    let chain = |deg: f64| PoseChain {
+        points: vec![
+            PosePoint::new(about_x(0.0, 0.0)),
+            hinted(about_x(0.0, q), "A", deg),
+        ],
+        bends: vec![],
+        feed_scale: vec![],
+        group: 0,
+    };
+    assert_eq!(chain(q).check(&machine()), Ok(()));
+    assert!(
+        chain(q - 360.0)
+            .check(&machine())
+            .unwrap_err()
+            .contains("great circle")
+    );
+}
+
+#[test]
+fn unreachable_poses_foreign_arcs_and_whole_turns_are_errors() {
+    // A pose without a hint that no angle of A reaches.
+    let mut c = wound();
+    c.points[5] = PosePoint::new(Pose::new(Vec3::new(40.0, 0.0, 20.0), UnitVec3::X));
+    let e = c.check(&machine()).unwrap_err();
+    assert!(
+        e.starts_with("move 4:") && e.contains("cannot reach"),
+        "{e}"
+    );
+    // An arc about Y from A 0 to A 180 passes through ±X.
+    let c = PoseChain {
+        points: vec![
+            PosePoint::new(about_x(0.0, 0.0)),
+            hinted(about_x(0.0, 180.0), "A", 180.0),
+        ],
+        bends: vec![PoseBend::Arc {
+            center: Vec3::ZERO,
+            normal: UnitVec3::Y,
+            ccw: true,
+        }],
+        feed_scale: vec![],
+        group: 0,
+    };
+    assert!(
+        c.check(&machine())
+            .unwrap_err()
+            .contains("not the direction")
+    );
+    // An arc whose ends coincide would be a whole turn, which a chain's arcs never are.
+    let c = PoseChain {
+        points: vec![
+            PosePoint::new(about_x(0.0, 0.0)),
+            PosePoint::new(about_x(10.0, 0.0)),
+        ],
+        bends: vec![about_axis(false)],
+        feed_scale: vec![],
+        group: 0,
+    };
+    assert!(c.check(&machine()).unwrap_err().contains("ends coincide"));
 }
