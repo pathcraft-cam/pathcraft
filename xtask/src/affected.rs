@@ -508,59 +508,6 @@ pub fn to_json(sel: &Selection, jobs: &BTreeMap<String, bool>) -> String {
     .to_string()
 }
 
-/// What a selection needs, read back from [`to_json`] for the report job.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Needed {
-    pub jobs: BTreeMap<String, bool>,
-    /// Everything selected: a test part must have run unrestricted.
-    pub all: bool,
-    /// The packages a restricted test part must have covered.
-    pub packages: BTreeSet<String>,
-}
-
-/// Reads [`to_json`] back. Every key of `expect` must be in `jobs` with a boolean, `all` must be
-/// a boolean and `packages` a comma-separated list of package names; anything else is an error.
-pub fn needed_from_json(v: &Value, expect: &[&str]) -> Result<Needed, String> {
-    let map = v["jobs"].as_object().ok_or("selection: no jobs object")?;
-    if let Some(extra) = map.keys().find(|k| !expect.contains(&k.as_str())) {
-        return Err(format!("selection: unknown job {extra:?}"));
-    }
-    let jobs = expect
-        .iter()
-        .map(|k| {
-            map.get(*k)
-                .and_then(Value::as_bool)
-                .map(|b| ((*k).to_owned(), b))
-                .ok_or_else(|| format!("selection: job {k:?} is not a boolean"))
-        })
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
-    let all = v["all"]
-        .as_bool()
-        .ok_or("selection: `all` is not a boolean")?;
-    let packages = package_list(v["packages"].as_str().ok_or("selection: no packages")?)?;
-    Ok(Needed {
-        jobs,
-        all,
-        packages,
-    })
-}
-
-/// A comma-separated list of package names (a test job's `--packages`, or `all`'s absence).
-pub fn package_list(s: &str) -> Result<BTreeSet<String>, String> {
-    let mut out = BTreeSet::new();
-    for p in s.split(',').filter(|p| !p.is_empty()) {
-        if p.len() > 64
-            || !p
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err(format!("selection: {p:?} is no package name"));
-        }
-        out.insert(p.to_owned());
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1023,32 +970,5 @@ mod tests {
         all.all = Some("everything".to_owned());
         let j = jobs(&all, &ws(), PARTS, &[]);
         assert!(j["golden"] && j["corpus"]);
-    }
-
-    #[test]
-    fn the_report_reads_the_selection_back_strictly() {
-        let s = sel(&["crates/ui-egui/src/lib.rs"]);
-        let j = jobs(&s, &ws(), PARTS, &[]);
-        let v: Value = serde_json::from_str(&to_json(&s, &j)).unwrap();
-        let keys = [
-            "checks", "test-a", "test-b", "test-c", "golden", "corpus", "deny",
-        ];
-        let n = needed_from_json(&v, &keys).unwrap();
-        assert_eq!(n.jobs, j);
-        assert!(!n.all);
-        assert_eq!(n.packages, s.packages);
-        assert!(needed_from_json(&v, &keys[..6]).is_err());
-        for (key, bad) in [
-            ("jobs", json!({"checks": "no"})),
-            ("all", json!("yes")),
-            ("packages", json!(3)),
-            ("packages", json!("a,b;rm")),
-        ] {
-            let mut b = v.clone();
-            b[key] = bad;
-            assert!(needed_from_json(&b, &keys).is_err(), "{key}");
-        }
-        assert!(needed_from_json(&json!({}), &keys).is_err());
-        assert!(needed_from_json(&json!(null), &keys).is_err());
     }
 }
