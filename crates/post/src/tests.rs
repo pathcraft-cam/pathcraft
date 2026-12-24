@@ -382,6 +382,28 @@ fn an_indexed_block_is_refused_at_its_reorientation() {
     assert_eq!(run(&p, &machine(), &grbl()).unwrap_err().code, "invalid_ir");
 }
 
+/// `ir::validate` accepts Simultaneous blocks (M7.3), but no dialect writes one yet (M7.10): the
+/// post refuses the block, a valid one included, with its location, before writing anything.
+#[test]
+fn a_simultaneous_block_is_refused() {
+    let mut items = head(1);
+    items.push(rapid(0.0, 0.0, 5.0));
+    let mut p = program(items);
+    p.blocks[0].axis_mode = AxisMode::Simultaneous;
+    let e = run(&p, &machine(), &grbl()).unwrap_err();
+    assert_eq!(e.code, "unsupported_axis_mode");
+    assert_eq!((e.block, e.item), (Some(0), Some(0)));
+    assert!(e.message.contains("Simultaneous"), "{}", e.message);
+    // An invalid one is invalid IR first.
+    p.blocks[0].items.push(Item::Move(Move {
+        kind: MoveKind::Rapid,
+        shape: Shape::Line,
+        to: at(f64::NAN, 0.0, 5.0),
+        hint: vec![],
+    }));
+    assert_eq!(run(&p, &machine(), &grbl()).unwrap_err().code, "invalid_ir");
+}
+
 #[test]
 fn split_files_give_one_file_per_tool() {
     let mut items = head(1);
