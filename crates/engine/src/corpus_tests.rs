@@ -1840,6 +1840,12 @@ const ENTRIES_CONE: &[Entry] = &[
         name: "42-chamfer-picked-slopes",
         part: Source::Stl(|| chamfered_block(60.0, 40.0, 12.0, 2.0, 2.0)),
     },
+    Entry {
+        // The same finished block in a stock 2 mm higher (M2j.7): faced down to the block's
+        // top, then chamfered on its picked bevel faces, below the stock top.
+        name: "46-chamfer-below-stock-top",
+        part: Source::Stl(|| chamfered_block(60.0, 40.0, 12.0, 2.0, 2.0)),
+    },
 ];
 
 /// A block `w` × `d` × `h` from the origin whose four top edges are bevelled `width` wide and
