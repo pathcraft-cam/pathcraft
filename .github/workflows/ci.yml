@@ -55,11 +55,16 @@ env:
 
 jobs:
   # A push to main of a commit that GitHub's merge queue tested was gated by the merge queue:
-  # GitHub lands the merge group's commit itself, so a green `merge_group` run of this workflow
-  # on the pushed SHA means the full gate passed on exactly that tree (for what the group could
-  # affect, D111.7), and the full check and cargo deny do not run again (D80). A hand merge has
-  # no such run and runs everything. Reads the runs through the REST API only; it checks out and
-  # builds nothing. When the step fails, `full` is empty and everything runs.
+  # a green `merge_group` run of this workflow on the pushed SHA means the full gate passed on
+  # exactly that tree (for what the group could affect, D111.7), and the full check and cargo
+  # deny do not run again (D80). This assumes that the queue lands a group by moving main to the
+  # merge group's head SHA (with the merge method `merge`), which GitHub's documentation does not
+  # promise; if a landing ever pushes another commit, no run matches and everything runs. The
+  # queue merges once `gate` is green, which can be before the run itself reads completed, so
+  # while a `merge_group` run on the SHA is still in progress the step asks again, every 30 s,
+  # at most 10 times. A hand merge has no such run and runs everything. Reads the runs through
+  # the REST API only; it checks out and builds nothing. When the step fails, `full` is empty and
+  # everything runs. `the_push_after_a_merge_group_skips_only_on_its_green_run` (xtask) guards it.
   gated:
     if: github.event_name == 'push' || github.event_name == 'schedule'
     runs-on: ubuntu-24.04
@@ -87,12 +92,19 @@ jobs:
               jq -n '{full: true, reason: "main moved since the last green nightly run"}' > gated.json
             fi
           else
-            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$HEAD&status=success&per_page=1" \
-              --jq '.total_count')
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$HEAD"
+            for try in 1 2 3 4 5 6 7 8 9 10; do
+              n=$(gh api "$runs&status=success&per_page=1" --jq '.total_count')
+              [ "$n" -gt 0 ] && break
+              busy=$(gh api "$runs&status=in_progress&per_page=1" --jq '.total_count')
+              [ "$busy" -gt 0 ] && [ "$try" -lt 10 ] || break
+              sleep 30
+            done
             if [ "$n" -gt 0 ]; then
-              jq -n --arg s "${HEAD:0:7}" '{full: false, reason: "the merge queue gated \($s): its merge_group run of ci.yml is green"}' > gated.json
+              jq -n --arg s "${HEAD:0:7}" \
+                '{full: false, reason: "the merge queue gated \($s): its merge_group run is green"}' > gated.json
             else
-              jq -n '{full: true, reason: "no green merge_group run of ci.yml on this commit (a hand merge)"}' > gated.json
+              jq -n '{full: true, reason: "no green merge_group run on this commit (a hand merge)"}' > gated.json
             fi
           fi
           full=$(jq -r 'if .full == false then "false" else "true" end' gated.json)
@@ -289,12 +301,12 @@ jobs:
           arguments: --locked
 
   # GitHub's merge queue (D129): on a `merge_group` event the full gate runs on the merge group's
-  # commit, which is exactly the commit GitHub lands, as parts side by side (D96):
-  # `cargo xtask ci --no-deny --part` `checks`, `test-a`, `test-b`, `test-c`, `golden` and `corpus`, and cargo deny. Only the parts the group can
-  # affect run (D111.7): `cargo xtask affected` maps the files that differ between the group's
-  # base and its head, with the base's xtask, built in a worktree of the base;
-  # `checks` always runs, deny only when everything is selected, and a failed selection selects
-  # everything. The notes stay in the summary, out of the job output.
+  # commit, which is exactly the commit GitHub lands, as parts side by side (D96): `cargo xtask ci
+  # --no-deny --part` `checks`, `test-a`, `test-b`, `test-c`, `golden` and `corpus`, and cargo deny.
+  # Only the parts the group can affect run (D111.7): `cargo xtask affected` maps the files that
+  # differ between the group's base and its head, with the base's xtask, built in a worktree of the
+  # base; `checks` always runs, deny only when everything is selected, and a failed selection
+  # selects everything. The notes stay in the summary, out of the job output.
   group-select:
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
@@ -442,12 +454,13 @@ jobs:
           command: check
           arguments: --locked
 
-  # The check of ci.yml that the merge queue requires, beside `owner-paths` (D129). On a merge group it is green only when the
-  # selection ran, every selected part passed and cargo deny passed or was not selected; a failed
-  # or cancelled job is red. A required check must also report on the pull request, or the pull
-  # request cannot be added to the queue: there it is green when the quick check (`gates`, every
-  # platform of its matrix) is. It runs on no draft, where `gates` runs nothing either, and on no
-  # push or nightly run, which no rule requires it for. It checks out and runs no repository code.
+  # The check of ci.yml that the merge queue requires, beside `owner-paths` (D129). On a merge group
+  # it is green only when the selection ran, every selected part passed and cargo deny passed or was
+  # not selected; a failed or cancelled job is red. A required check must also report on the pull
+  # request, or the pull request cannot be added to the queue: there it is green when the quick
+  # check (`gates`, every platform of its matrix) is. It runs on no draft, where `gates` runs
+  # nothing either, and on no push or nightly run, which no rule requires it for. It checks out and
+  # runs no repository code.
   gate:
     needs: [gates, group-select, group, group-deny]
     if: ${{ always() && (github.event_name == 'merge_group'
@@ -481,8 +494,8 @@ jobs:
           echo "## gate: $([ "$ok" = true ] && echo green || echo red)" >> "$GITHUB_STEP_SUMMARY"
           [ "$ok" = true ]
 
-  # The nightly full run is the safety net for what a merge group's selection missed (D111.7). When it
-  # is red it opens an issue, or comments on the one still open, so that it is seen. It checks
+  # The nightly full run is the safety net for what a merge group's selection missed (D111.7). When
+  # it is red it opens an issue, or comments on the one still open, so that it is seen. It checks
   # out and runs no repository code; its token can only write issues.
   nightly-red:
     needs: [gated, gates, deny]

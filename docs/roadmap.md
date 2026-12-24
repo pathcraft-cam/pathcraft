@@ -11,27 +11,30 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions) has three parts (owner, 2026-12-06, D80). A
-pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick` (every gate
-but the full `cargo test`, of which it runs the job crate's integration tests that read the corpus
-jobs, and the STEP corpus; the golden gate runs every corpus job with 8 threads only and not at all when nothing the pull request changes shapes output, D111;
-`.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with the STEP corpus (read
-with a read-only deploy key; the run fails when that gate cannot run) and cargo deny, runs once per
-merge group in GitHub's **merge queue** ([workflow.md](workflow.md#merge-queue); D129), on the merge
-group's commit, as parallel jobs (D96) and only for what the group can affect (D111). The ruleset on
-`main` requires a pull request and the merge queue, whose required checks are `gate` and
-`owner-paths`; the owner adding a pull request to the queue is the approval (D83, D129), and GitHub
-lands a green merge group by moving `main` to the tested commit. The push run that landing starts
-skips the full gate, since `main`'s tree is then exactly the tree the full gate passed; a push from
-a hand merge runs it again as the fail-safe. Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the
-tests of the crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the
-same as locally; running it once per merge group instead of per pull request and again on `main` keeps
-runs from repeating. The owner accepts that a merge group of several pull requests leaves intermediate states of
-`main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request
-that mixes the oracle's paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64
-and wasm, and `main` plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on
-GitHub's standard hosted runners, which the public repository uses without a minute limit (4 vCPU on
-Linux); the merge queue's jobs run side by side on the merge group's commit (D96).
+CI (GitHub Actions) has three parts (owner, 2026-12-06, D80). A pull request that is ready for
+review runs the **quick check**, `cargo xtask ci --quick` (every gate but the full `cargo test`, of
+which it runs the job crate's integration tests that read the corpus jobs, and the STEP corpus; the
+golden gate runs every corpus job with 8 threads only and not at all when nothing the pull request
+changes shapes output, D111; `.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask
+ci` with the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run)
+and cargo deny, runs once per merge group in GitHub's **merge queue**
+([workflow.md](workflow.md#merge-queue); D129), on the merge group's commit, as parallel jobs (D96)
+and only for what the group can affect (D111). The ruleset on `main` requires a pull request and the
+merge queue, whose required checks are `gate` and `owner-paths`; the owner adding a pull request to
+the queue is the approval (D83, D129), and GitHub lands a green merge group by moving `main` to the
+tested commit. The push run that landing starts skips the full gate, since `main`'s tree is then
+exactly the tree the full gate passed; a push from a hand merge runs it again as the fail-safe.
+Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the tests of the
+crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the same as
+locally; running it once per merge group instead of per pull request and again on `main` keeps runs
+from repeating. Every pull request in the queue gets a merge group of its own (its merge onto `main`
+and the pull requests ahead of it) and its own run, and with ALLGREEN the queue lands only green
+ones, so each state of `main` the queue makes was tested for what its change can affect. A red
+`main` is fixed before any other work. `owner-paths` refuses a pull request that mixes the oracle's
+paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64 and wasm, and `main`
+plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on GitHub's standard
+hosted runners, which the public repository uses without a minute limit (4 vCPU on Linux); the merge
+queue's jobs run side by side on the merge group's commit (D96).
 
 Cargo deny is part of the full gate (D80): it runs in the merge queue when a merge group selects
 everything, on pushes to `main` the merge queue did not gate, and in the nightly full run, which runs
