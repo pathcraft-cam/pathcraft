@@ -9,9 +9,24 @@
 //! `Item::Reorient`, which the post writes as a rotation on the clearance surface and which
 //! holds where the turn leaves the tip; between reorientations every move keeps the axis, and
 //! arcs lie normal to it. Hints name the
-//! machine's rotary joints (`validate_with_joints`). `Simultaneous` blocks are refused until M7.
-//! [`Program::moved`] carries a program into another frame (the operation frame of an index
-//! position and back).
+//! machine's rotary joints (`validate_with_joints`). [`Program::moved`] carries a program into
+//! another frame (the operation frame of an index position and back).
+//!
+//! **Simultaneous work** (architecture §4, §12.1). A `Simultaneous` block may turn its tool axis
+//! on any move. A line turns it along the great circle from the start axis to `to.axis`, so the
+//! two must not be opposite (the circle would be undefined). An arc is a rigid turn about the
+//! line through `center` along `normal`: the tip keeps its distance from that line and the tool
+//! axis turns with it, by the angle the tip turns ([`arc_turned_axis`]); an arc whose normal is
+//! along the tool axis turns nothing, as in the other modes. Hints name the machine's rotary
+//! joints, once each, with finite angles. Whether the poses are reachable and the hints reach
+//! them and turn the joint the way each move turns the tool is a question of the machine's
+//! kinematic chain: [`validate_on_chain`] (module `on_chain`), which the strategy output's pose
+//! chains share (`pathcraft_strategy::PoseChain::check`). This build validates such blocks; the
+//! post refuses them with `unsupported_axis_mode` until it writes them (roadmap M7.10).
+//!
+//! Source: the rotation of a vector about a unit axis by an angle given through its cosine and
+//! sine, Rodrigues' formula, R. M. Murray, Z. Li, S. S. Sastry, "A Mathematical Introduction to
+//! Robotic Manipulation" (CRC Press, 1994), §2.2, eq. 2.14.
 //!
 //! **Laser work.** `Item::Laser` puts a laser in the cutter's place until the next tool change,
 //! arms it and disarms it again. A laser's feed moves are `MoveKind::Beam`s with their power,
@@ -36,6 +51,11 @@ use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
 use std::fmt;
+
+mod on_chain;
+pub use on_chain::Path;
+pub use on_chain::Turns;
+pub use on_chain::validate_on_chain;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
@@ -236,7 +256,40 @@ impl std::error::Error for IrError {}
 /// Tolerance for `|to − center| = |from − center|` after projection onto the arc plane (§4).
 pub const ARC_RADIUS_TOL: f64 = 1e-6;
 /// Tolerance for comparing unit vectors component-wise.
-const AXIS_TOL: f64 = 1e-12;
+pub(crate) const AXIS_TOL: f64 = 1e-12;
+
+/// The tool axis at the end of an arc from `from` to `to` about the line through `center` along
+/// `normal`, when the axis turns rigidly with the tip (a `Simultaneous` block, architecture
+/// §12.1): `from.axis` turned about `normal` by the angle from the tip's start to its end, seen
+/// in the plane normal to `normal`. Whole turns and the direction of travel do not change it.
+/// An error when the tip lies on the line at either end (no angle), or a number is not finite.
+pub fn arc_turned_axis(
+    from: Pose,
+    to: Vec3,
+    center: Vec3,
+    normal: UnitVec3,
+) -> Result<UnitVec3, String> {
+    let n = normal.get();
+    let flat = |v: Vec3| v - n * v.dot(n);
+    let (a, b) = (flat(from.p - center), flat(to - center));
+    let (ra, rb) = (a.length(), b.length());
+    if !(ra.is_finite() && rb.is_finite()) {
+        return Err(format!(
+            "the arc's radius is not finite ({ra} at the start, {rb} at the end)"
+        ));
+    }
+    if !(ra > ARC_RADIUS_TOL && rb > ARC_RADIUS_TOL) {
+        return Err(format!(
+            "the tip lies on the arc's axis (radius {ra} at the start, {rb} at the end)"
+        ));
+    }
+    let (a, b) = (a * (1.0 / ra), b * (1.0 / rb));
+    // Rodrigues' formula with the turn's cosine and sine taken from the two radii.
+    let (cos, sin) = (a.dot(b), n.dot(a.cross(b)));
+    let v = from.axis.get();
+    UnitVec3::new(v * cos + n.cross(v) * sin + n * (n.dot(v) * (1.0 - cos)))
+        .ok_or_else(|| "the turned tool axis is not finite".to_owned())
+}
 
 /// Checks the invariants of architecture §4 for a machine without rotary joints: every hint is
 /// an error. `start` is the setup's start pose on its clearance surface. Returns every problem
@@ -245,8 +298,9 @@ pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
     validate_with_joints(program, start, &[])
 }
 
-/// [`validate`] for a machine whose rotary joints are named `joints`: a hint in an `Indexed`
-/// block must name one of them with a finite angle.
+/// [`validate`] for a machine whose rotary joints are named `joints`: a hint in an `Indexed` or a
+/// `Simultaneous` block must name one of them, once per move, with a finite angle. What the
+/// machine's chain says about the hints is [`validate_on_chain`]'s.
 pub fn validate_with_joints(
     program: &Program,
     start: Pose,
@@ -270,16 +324,9 @@ pub fn validate_with_joints(
                 message,
             });
         };
-        // Fixed blocks hold +Z, Indexed ones turn by Reorient (M6); simultaneous work is M7's
-        // (architecture §12).
-        if block.axis_mode == AxisMode::Simultaneous {
-            err(
-                0,
-                code::UNSUPPORTED_AXIS_MODE,
-                "axis mode Simultaneous is not implemented yet (roadmap M7)".to_owned(),
-            );
-        }
-        let indexed = block.axis_mode == AxisMode::Indexed;
+        // Fixed blocks hold +Z, Indexed ones turn by Reorient, Simultaneous ones on any move
+        // (architecture §4, invariant 2).
+        let mode = block.axis_mode;
         for (i, item) in block.items.iter().enumerate() {
             match item {
                 Item::ToolChange { tool: id, number } => {
@@ -344,7 +391,7 @@ pub fn validate_with_joints(
                     }
                 }
                 Item::Reorient { axis, hint, to } => {
-                    if !indexed {
+                    if mode != AxisMode::Indexed {
                         err(
                             i,
                             code::UNSUPPORTED_AXIS_MODE,
@@ -403,14 +450,13 @@ pub fn validate_with_joints(
                             }
                         }
                     }
-                    if indexed {
-                        for e in check_indexed_move(m, from, joints) {
-                            err(i, e.0, e.1);
-                        }
-                    } else {
-                        for e in check_move(m, from) {
-                            err(i, e.0, e.1);
-                        }
+                    let problems = match mode {
+                        AxisMode::Fixed => check_move(m, from),
+                        AxisMode::Indexed => check_indexed_move(m, from, joints),
+                        AxisMode::Simultaneous => check_simultaneous_move(m, from, joints),
+                    };
+                    for e in problems {
+                        err(i, e.0, e.1);
                     }
                     from = m.to;
                 }
@@ -460,7 +506,7 @@ fn check_move(m: &Move, from: Pose) -> Vec<(&'static str, String)> {
     if !m.hint.is_empty() {
         e.push((
             code::UNSUPPORTED_AXIS_MODE,
-            "joint hints need an Indexed block (roadmap M6)".to_owned(),
+            "joint hints need an Indexed or a Simultaneous block".to_owned(),
         ));
     }
     e.extend(check_motion(m, from));
@@ -493,11 +539,76 @@ fn check_indexed_move(m: &Move, from: Pose, joints: &[&str]) -> Vec<(&'static st
     e
 }
 
+/// A move of a `Simultaneous` block: the axis may turn (a line along the great circle, so not
+/// to the opposite axis; an arc with the tip), hints naming known joints.
+fn check_simultaneous_move(m: &Move, from: Pose, joints: &[&str]) -> Vec<(&'static str, String)> {
+    let mut e = Vec::new();
+    if !m.to.p.is_finite() {
+        e.push((code::INVALID_IR, format!("target {} is not finite", m.to.p)));
+        return e;
+    }
+    for h in check_hints(&m.hint, joints) {
+        e.push((code::INVALID_IR, h));
+    }
+    e.extend(check_feed(m));
+    let problem = match m.shape {
+        Shape::Line => turning_line_problem(from, m.to),
+        Shape::Arc { center, normal, .. } => turning_arc_problem(from, m.to, center, normal),
+    };
+    e.extend(problem.map(|p| (code::INVALID_IR, p)));
+    e
+}
+
+/// Why a straight move from `from` to `to` cannot turn the tool axis (a `Simultaneous` block,
+/// and a pose chain of the strategy output): the axis turns along the great circle from the
+/// start axis to the end axis, which opposite axes do not define. `None` when it can.
+pub fn turning_line_problem(from: Pose, to: Pose) -> Option<String> {
+    to.axis.approx_eq(-from.axis, AXIS_TOL).then(|| {
+        format!(
+            "tool axis {} is opposite the start axis {}: no great circle turns one into the \
+             other",
+            to.axis.get(),
+            from.axis.get()
+        )
+    })
+}
+
+/// Why an arc from `from` to `to` about the line through `center` along `normal` is not a
+/// rigid turn about that line (a `Simultaneous` block, and a pose chain of the strategy
+/// output): a centre that is not finite, a radius that differs between the ends or is zero
+/// (invariant 3), a tool axis at the end that is not the start axis turned with the tip
+/// ([`arc_turned_axis`]). `None` when it is one.
+pub fn turning_arc_problem(from: Pose, to: Pose, center: Vec3, normal: UnitVec3) -> Option<String> {
+    if !center.is_finite() {
+        return Some(format!("arc centre {center} is not finite"));
+    }
+    if let Some((_, p)) = check_arc_radius(from, to.p, center, normal)
+        .into_iter()
+        .next()
+    {
+        return Some(p);
+    }
+    match arc_turned_axis(from, to.p, center, normal) {
+        Ok(axis) if axis.approx_eq(to.axis, AXIS_TOL) => None,
+        Ok(axis) => Some(format!(
+            "tool axis {} at the arc's end does not turn with the arc: turning {} with the tip \
+             gives {}",
+            to.axis.get(),
+            from.axis.get(),
+            axis.get()
+        )),
+        Err(p) => Some(p),
+    }
+}
+
 fn check_hints(hints: &[JointHint], joints: &[&str]) -> Vec<String> {
     hints
         .iter()
-        .filter_map(|h| {
-            if !joints.contains(&h.joint.as_str()) {
+        .enumerate()
+        .filter_map(|(k, h)| {
+            if hints.iter().take(k).any(|e| e.joint == h.joint) {
+                Some(format!("two hints for joint {}", h.joint))
+            } else if !joints.contains(&h.joint.as_str()) {
                 Some(format!(
                     "hint for joint {:?}, which is not a rotary joint of the machine",
                     h.joint
@@ -514,8 +625,56 @@ fn check_hints(hints: &[JointHint], joints: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// Feed, power and arc checks shared by every axis mode.
+/// Feed, power and arc checks of the `Fixed` and `Indexed` modes: an arc lies in the plane
+/// normal to the tool axis.
 fn check_motion(m: &Move, from: Pose) -> Vec<(&'static str, String)> {
+    let mut e = check_feed(m);
+    if let Shape::Arc { center, normal, .. } = m.shape {
+        if !center.is_finite() {
+            e.push((
+                code::INVALID_IR,
+                format!("arc centre {center} is not finite"),
+            ));
+            return e;
+        }
+        let axis = m.to.axis;
+        if !(normal.approx_eq(axis, AXIS_TOL) || normal.approx_eq(-axis, AXIS_TOL)) {
+            e.push((
+                code::INVALID_IR,
+                "arc normal is not along the tool axis".to_owned(),
+            ));
+            return e; // the radii are measured in the arc plane, which is wrong then
+        }
+        e.extend(check_arc_radius(from, m.to.p, center, normal));
+    }
+    e
+}
+
+/// `|to − center| = |from − center|` in the plane normal to `normal`, and not zero (invariant 3).
+fn check_arc_radius(
+    from: Pose,
+    to: Vec3,
+    center: Vec3,
+    normal: UnitVec3,
+) -> Vec<(&'static str, String)> {
+    let n = normal.get();
+    let flat = |v: Vec3| v - n * v.dot(n);
+    let r0 = flat(from.p - center).length();
+    let r1 = flat(to - center).length();
+    if r0 <= ARC_RADIUS_TOL {
+        vec![(code::INVALID_IR, "arc of zero radius".to_owned())]
+    } else if (r0 - r1).abs() > ARC_RADIUS_TOL {
+        vec![(
+            code::INVALID_IR,
+            format!("arc radius {r0} at the start but {r1} at the end"),
+        )]
+    } else {
+        Vec::new()
+    }
+}
+
+/// A move's feed and, for a beam move, its power.
+fn check_feed(m: &Move) -> Vec<(&'static str, String)> {
     let mut e = Vec::new();
     match m.kind {
         MoveKind::Rapid => {}
@@ -534,35 +693,6 @@ fn check_motion(m: &Move, from: Pose) -> Vec<(&'static str, String)> {
                     format!("beam power {power} must be a fraction of full power from 0 to 1"),
                 ));
             }
-        }
-    }
-    if let Shape::Arc { center, normal, .. } = m.shape {
-        if !center.is_finite() {
-            e.push((
-                code::INVALID_IR,
-                format!("arc centre {center} is not finite"),
-            ));
-            return e;
-        }
-        let axis = m.to.axis;
-        if !(normal.approx_eq(axis, AXIS_TOL) || normal.approx_eq(-axis, AXIS_TOL)) {
-            e.push((
-                code::INVALID_IR,
-                "arc normal is not along the tool axis".to_owned(),
-            ));
-            return e; // the radii are measured in the arc plane, which is wrong then
-        }
-        let n = normal.get();
-        let flat = |v: Vec3| v - n * v.dot(n);
-        let r0 = flat(from.p - center).length();
-        let r1 = flat(m.to.p - center).length();
-        if r0 <= ARC_RADIUS_TOL {
-            e.push((code::INVALID_IR, "arc of zero radius".to_owned()));
-        } else if (r0 - r1).abs() > ARC_RADIUS_TOL {
-            e.push((
-                code::INVALID_IR,
-                format!("arc radius {r0} at the start but {r1} at the end"),
-            ));
         }
     }
     e
@@ -811,7 +941,7 @@ mod tests {
         );
         assert_eq!(
             codes(&program(head(), AxisMode::Simultaneous)),
-            vec!["unsupported_axis_mode"]
+            Vec::<&str>::new()
         );
         let mut items = head();
         items.push(Item::Reorient {
@@ -842,6 +972,247 @@ mod tests {
         assert_eq!(
             codes(&program(items, AxisMode::Fixed)),
             vec!["unsupported_axis_mode"]
+        );
+    }
+
+    /// The start of the simultaneous tests: the tip 20 mm above the X axis, axis +Z.
+    fn sim_start() -> Pose {
+        at(0.0, 0.0, 20.0)
+    }
+
+    /// The pose at angle `deg` about +X (the right-hand rule) of the tip 20 mm above the X axis
+    /// at `x`, axis radial: as a part-side A turns the tool round the part.
+    fn about_x(x: f64, deg: f64) -> Pose {
+        let a = deg * m::PI / 180.0;
+        let (c, s) = (m::cos(a), m::sin(a));
+        Pose::new(
+            Vec3::new(x, -20.0 * s, 20.0 * c),
+            UnitVec3::new(Vec3::new(0.0, -s, c)).unwrap(),
+        )
+    }
+
+    fn sim_codes(items: Vec<Item>) -> Vec<&'static str> {
+        let mut all = head();
+        all.extend(items);
+        validate_with_joints(&program(all, AxisMode::Simultaneous), sim_start(), &["A"])
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.code)
+            .collect()
+    }
+
+    fn sim_messages(items: Vec<Item>) -> Vec<String> {
+        let mut all = head();
+        all.extend(items);
+        validate_with_joints(&program(all, AxisMode::Simultaneous), sim_start(), &["A"])
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.message)
+            .collect()
+    }
+
+    fn sim_arc(ccw: bool, turns: u32, to: Pose, hint: Vec<JointHint>) -> Item {
+        Item::Move(Move {
+            kind: MoveKind::Feed {
+                f: 600.0,
+                class: FeedClass::Cut,
+            },
+            shape: Shape::Arc {
+                center: Vec3::ZERO,
+                normal: UnitVec3::X,
+                ccw,
+                turns,
+            },
+            to,
+            hint,
+        })
+    }
+
+    fn sim_line(to: Pose) -> Item {
+        Item::Move(Move {
+            kind: MoveKind::Feed {
+                f: 600.0,
+                class: FeedClass::Cut,
+            },
+            shape: Shape::Line,
+            to,
+            hint: vec![],
+        })
+    }
+
+    #[test]
+    fn a_simultaneous_block_turns_its_axis_on_any_move() {
+        let none = Vec::<&str>::new();
+        // A helix about the X axis: 10 mm along it while the tip and the axis turn a quarter
+        // turn, the axis radial throughout; the same ends by the long way round, and with a
+        // whole turn more, end on the same axis.
+        assert_eq!(
+            sim_codes(vec![sim_arc(true, 0, about_x(10.0, 90.0), hint(90.0))]),
+            none
+        );
+        assert_eq!(
+            sim_codes(vec![sim_arc(false, 0, about_x(10.0, 90.0), vec![])]),
+            none
+        );
+        assert_eq!(
+            sim_codes(vec![sim_arc(true, 1, about_x(10.0, 90.0), vec![])]),
+            none
+        );
+        // Half and whole turns (start and end on the same radius).
+        assert_eq!(
+            sim_codes(vec![sim_arc(true, 0, about_x(0.0, 180.0), vec![])]),
+            none
+        );
+        assert_eq!(
+            sim_codes(vec![sim_arc(true, 0, about_x(5.0, 0.0), vec![])]),
+            none
+        );
+        // A line turns the axis along a great circle; an arc in the plane normal to the axis
+        // turns nothing, as in a fixed block.
+        assert_eq!(sim_codes(vec![sim_line(about_x(3.0, 30.0))]), none);
+        assert_eq!(
+            sim_codes(vec![Item::Move(Move {
+                kind: MoveKind::Feed {
+                    f: 600.0,
+                    class: FeedClass::Cut,
+                },
+                shape: Shape::Arc {
+                    center: Vec3::new(5.0, 0.0, 0.0),
+                    normal: UnitVec3::Z,
+                    ccw: true,
+                    turns: 0,
+                },
+                to: at(10.0, 0.0, 20.0),
+                hint: vec![],
+            })]),
+            none
+        );
+        // A program in another frame keeps its arcs' turns (a rigid motion keeps them).
+        let mut items = head();
+        items.push(sim_arc(true, 0, about_x(10.0, 90.0), vec![]));
+        items.push(sim_line(about_x(12.0, 120.0)));
+        let p = program(items, AxisMode::Simultaneous);
+        let by = Iso3::rotation_about(UnitVec3::Y, Vec3::new(1.0, 2.0, 3.0), 0.7);
+        let moved = p.moved(&by, UnitVec3::Z).unwrap();
+        let start = Pose::new(by.point(sim_start().p), turn(&by, sim_start().axis));
+        assert_eq!(validate(&moved, start), Ok(()));
+        // A reorientation stays the Indexed mode's.
+        assert_eq!(
+            sim_codes(vec![reorient(UnitVec3::Y, 90.0, Vec3::new(0.0, 20.0, 0.0))]),
+            vec!["unsupported_axis_mode"]
+        );
+    }
+
+    fn turn(by: &Iso3, v: UnitVec3) -> UnitVec3 {
+        UnitVec3::new(by.vector(v.get())).unwrap()
+    }
+
+    #[test]
+    fn an_arc_whose_axis_does_not_turn_with_it_is_invalid() {
+        // The tip turns a quarter turn about X but the axis stays +Z.
+        let tip = about_x(10.0, 90.0).p;
+        let stays = Pose::new(tip, UnitVec3::Z);
+        assert_eq!(
+            sim_codes(vec![sim_arc(true, 0, stays, vec![])]),
+            vec!["invalid_ir"]
+        );
+        assert!(
+            sim_messages(vec![sim_arc(true, 0, stays, vec![])])
+                .iter()
+                .any(|m| m.contains("does not turn with the arc")),
+        );
+        // Turned the other way.
+        let wrong = Pose::new(tip, about_x(0.0, -90.0).axis);
+        assert_eq!(
+            sim_codes(vec![sim_arc(true, 0, wrong, vec![])]),
+            vec!["invalid_ir"]
+        );
+        // An end off the start's radius, and a tip on the arc's line.
+        let off = Pose::new(Vec3::new(10.0, -21.0, 0.0), about_x(0.0, 90.0).axis);
+        assert_eq!(
+            sim_codes(vec![sim_arc(true, 0, off, vec![])]),
+            vec!["invalid_ir"]
+        );
+        let mut items = vec![sim_line(Pose::new(Vec3::new(1.0, 0.0, 0.0), UnitVec3::Z))];
+        items.push(sim_arc(true, 0, about_x(2.0, 90.0), vec![]));
+        assert_eq!(sim_codes(items), vec!["invalid_ir"]);
+        assert!(
+            arc_turned_axis(
+                at(1.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.0, 5.0),
+                Vec3::ZERO,
+                UnitVec3::X
+            )
+            .unwrap_err()
+            .contains("on the arc's axis")
+        );
+        // Radii too large for an f64 have no angle.
+        let huge = Pose::new(Vec3::new(0.0, 1e308, 1e308), UnitVec3::Z);
+        let e = arc_turned_axis(huge, Vec3::new(0.0, -1e308, 1e308), Vec3::ZERO, UnitVec3::X);
+        assert!(e.unwrap_err().contains("not finite"));
+    }
+
+    #[test]
+    fn bad_simultaneous_moves_are_invalid() {
+        // NaN in the target and the centre.
+        assert_eq!(
+            sim_codes(vec![sim_line(at(f64::NAN, 0.0, 20.0))]),
+            vec!["invalid_ir"]
+        );
+        let mut arc = sim_arc(true, 0, about_x(10.0, 90.0), vec![]);
+        if let Item::Move(Move {
+            shape: Shape::Arc { center, .. },
+            ..
+        }) = &mut arc
+        {
+            *center = Vec3::new(0.0, f64::INFINITY, 0.0);
+        }
+        assert_eq!(sim_codes(vec![arc]), vec!["invalid_ir"]);
+        // A line to the opposite axis has no great circle.
+        let flipped = Pose::new(Vec3::new(0.0, 0.0, 30.0), -UnitVec3::Z);
+        assert_eq!(sim_codes(vec![sim_line(flipped)]), vec!["invalid_ir"]);
+        // Hints name the machine's rotary joints, with finite angles.
+        let hinted = |joint: &str, deg: f64| {
+            sim_arc(
+                true,
+                0,
+                about_x(10.0, 90.0),
+                vec![JointHint {
+                    joint: joint.into(),
+                    deg,
+                }],
+            )
+        };
+        assert_eq!(sim_codes(vec![hinted("B", 90.0)]), vec!["invalid_ir"]);
+        assert_eq!(sim_codes(vec![hinted("A", f64::NAN)]), vec!["invalid_ir"]);
+        let mut twice = hinted("A", 90.0);
+        if let Item::Move(m) = &mut twice {
+            m.hint.push(JointHint {
+                joint: "A".into(),
+                deg: 450.0,
+            });
+        }
+        assert_eq!(sim_messages(vec![twice]), vec!["two hints for joint A"]);
+        // A zero feed.
+        let mut slow = sim_line(about_x(3.0, 30.0));
+        if let Item::Move(m) = &mut slow {
+            m.kind = MoveKind::Feed {
+                f: 0.0,
+                class: FeedClass::Cut,
+            };
+        }
+        assert_eq!(sim_codes(vec![slow]), vec!["invalid_ir"]);
+        // Without joints every hint is an error.
+        let mut items = head();
+        items.push(hinted("A", 90.0));
+        let errs = validate(&program(items, AxisMode::Simultaneous), sim_start()).unwrap_err();
+        assert_eq!(errs.len(), 1);
+        assert!(
+            errs[0].message.contains("not a rotary joint"),
+            "{}",
+            errs[0].message
         );
     }
 

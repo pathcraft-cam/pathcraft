@@ -1107,8 +1107,10 @@ that cuts at its centre.
 **Fixed-axis by design.** One `axis` holds for every chain; points are tip positions,
 `material_top` is a height along the axis, and `waste` is a side in the plane normal to it,
 the plane the arcs lie in. That covers 3-axis work and indexed 3+1 (an indexed operation's
-`Toolpath` has +Z of its operation frame as its axis, the part turned to its index; §12.1). Simultaneous work (M7) needs a `Pose` per point and
-clearance as a surface; it gets its own chain type then. Until it exists, strategies match the
+`Toolpath` has +Z of its operation frame as its axis, the part turned to its index; §12.1). Simultaneous and wrapped work (M7) needs a `Pose` per point and
+clearance as a surface: its chain type is `strategy::PoseChain`, a `Pose` and joint hints per
+point, its moves the IR's in a `Simultaneous` block (§4), checked on the machine's kinematic
+chain (`crates/strategy/src/pose.rs`). Until a strategy plans such work, strategies match the
 full tool-axis policy and return `unsupported_axis_mode` for the rest (golden rule 7, §12).
 
 **In-process material (strategy input).** A strategy's `Context` carries the setup's material
@@ -1197,14 +1199,24 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    `Reorient`, every move keeping the axis of the last one (or the block's start), and hints
    name the machine's rotary joints (`ir::validate_with_joints`). A rotary joint turning alone
    carries the tip round its axis, so a `Reorient` holds the tip's position after the turn
-   (`to`, workpiece frame) and the next move starts there. `Simultaneous` blocks, and a
-   `Reorient`, a tilted axis or a hint in a `Fixed` block, return `unsupported_axis_mode` from
-   `ir::validate` and from the post; nothing is silently dropped or flattened.
+   (`to`, workpiece frame) and the next move starts there. In a `Simultaneous` block a `Line`
+   turns the axis along the great circle, so its two axes are not opposite, an arc turns it
+   with the tip (invariant 3), and hints name the machine's rotary joints; it holds no
+   `Reorient`. On the machine's kinematic chain (`ir::validate_on_chain`, which the strategy
+   output's pose chains share) every pose is reachable and the joint turns the way each move
+   turns the tool: a line the short way along its great circle, an arc by its sweep about the
+   joint's direction (an arc whose axis turns about another line is an error). A hint fixes the
+   turn count where the nearest angle would not, as at the end of an arc over half a turn. A `Reorient`, a tilted axis or a hint in a `Fixed` block returns
+   `unsupported_axis_mode` from `ir::validate`, and the post returns it for a `Simultaneous`
+   block until it writes one (M7.10); nothing is silently dropped or flattened.
    `Program::moved` carries a program into another frame (§12.1, the operation frame).
 3. Arcs: `|to − center| ≈ |from − center|` within 1e-6 mm after projection onto the arc plane.
    `normal` is ±`axis` (the arc lies in the plane normal to the tool axis). The post emits G17
    when inverse kinematics maps that plane to the machine XY plane; otherwise it linearises the
-   arc, or rejects it.
+   arc, or rejects it. In a `Simultaneous` block an arc is a rigid turn about the line through
+   `center` along `normal`: `to.axis` is the start axis turned about `normal` by the angle the
+   tip turns (whole turns and the direction do not change it; `ir::arc_turned_axis`), so an arc
+   with `normal` = ±`axis` keeps its axis as in the other modes.
 4. All numbers are finite. Feeds are > 0. A `Beam` move's power is within 0 to 1.
 5. `class` is informational (preview colours, feed overrides, statistics). It never changes
    the motion.

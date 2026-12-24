@@ -1544,6 +1544,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - The default `safe_r` (D64, `job::rotary`) counts the tops of the rotary units' bodies but
   not those of the setup's machine-frame fixtures, so linking refuses a rapid into a tall
   machine-frame fixture instead of clearing it; counting them needs a job-crate change.
+- M7.10: the post and the engine validate Simultaneous programs with `ir::validate_on_chain`.
 
 **Code structure** (tech-debt review of `main` at #286, 2026-11-18)
 

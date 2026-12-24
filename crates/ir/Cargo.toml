@@ -11,3 +11,4 @@ layer = 1
 
 [dependencies]
 pathcraft-geom = { path = "../geom" }
+pathcraft-kin = { path = "../kin" }
