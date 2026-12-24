@@ -102,7 +102,6 @@
             "plunge": 300
           },
           "heights": {
-            "bottom": 12,
             "step_down": 1
           }
         },
