@@ -265,6 +265,33 @@ is a documented divergence between controllers; a post that ignores one can cras
       `$376` "affects feed rate calculations" in G93 [V] GH-SET. Smoothieware: not listed [V,
       absence] SMO, so a Smoothieware machine has no verified G93 and M7's rotary feed moves
       are errors there (§12.1).
+    - **Interpolation (M7.1, checked 2026-12-24).** LinuxCNC moves every axis of a G1, A
+      included, "at constant speed", each having "completed the same fraction of its required
+      motion as the other axes", and plans in "Cartesian space (XYZABCUVW)" without the
+      kinematics [V] LC-MC, LC-INI. grblHAL moves all axes "in a synchronized straight line"
+      [V] GH-REF. Smoothieware and FluidNC: not stated [U]. The subdivision bound of
+      architecture §12.1 rests on this joint-linear motion.
+    - **Inverse time in detail (M7.1).** LinuxCNC's feed rules for XYZ and pure rotary motion
+      hold "unless inverse time feed or feed per revolution modes are being used" [V] LC-MC, so G93 fixes a move's
+      duration whatever the controller counts as its distance. **A G93 move is not always
+      completed in 1/F minutes.** "If physical limits on axis speed make the desired rate
+      unobtainable, all axes are slowed to maintain the desired path" [V] LC-MC, and G93's
+      text says only "should be completed in" [V] LC-G. So a joint rate over the axis's
+      MAX_VELOCITY runs the move long without an error [J], and only PathCraft's own check of
+      joint rates against `max_feed` (§12.1) catches it. Canned cycles are errors in G93 and
+      with rotary words [V] LC-G: PathCraft writes cycles in G94 only. grblHAL documents
+      neither which lines need F in G93 nor an error for a missing one [V, absence] GH-REF.
+      FluidNC needs F on every G1/G2/G3 in G93 (`error:22`) [V] FNC-G (2026-12-08). No
+      controller documents a limit on F's size or decimals; LinuxCNC keeps about seventeen
+      significant figures [V] LC-OV.
+    - **What M7.2 must confirm** (research repository, `hardware-checks/makera-z1/rotary-g93.md`).
+      On the owner's Z1: whether `G93` is accepted (M6.2 asks first); if so, whether F is
+      needed on every line; the timed duration of a G93 move of A alone, X alone, and X with
+      A; what a G93 move above the module's 3600°/min does (slowed, error, or lost steps);
+      whether `G94` forgets F. In LinuxCNC's simulator: the same timings, the missing-F error,
+      and the silent slowdown above MAX_VELOCITY. No LinuxCNC page names a sim configuration
+      with an A axis [V, absence]. M7.11 enables G93 on a dialect only after M7.2
+      (roadmap).
     - **Soft limits.** LinuxCNC: `MIN_LIMIT`/`MAX_LIMIT` in machine units abort motion once
       the axis is homed; a rotary axis without them is unlimited [V] LC-INI. grblHAL: `$20`
       checks moves against `$130`-`$135`, where 0 is unlimited [V] GH-SET. Smoothieware: soft
