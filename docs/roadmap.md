@@ -79,7 +79,7 @@ The stage moves only when every item of its gate passes. Moving the stage is an 
 
 v1.0 (M0–M5) machines in 3 axes. From M0 on, every format and interface has its multi-axis
 shape ([architecture §12](architecture.md#12-multi-axis-design)). The 4th axis follows in M6 and
-M7, then 5-axis.
+M7, then 5-axis. After 1.0, the machine sender is M8 (D105).
 
 ## M0 — Walking skeleton + oracle (≈ 78 h)
 
@@ -712,7 +712,7 @@ Exit criteria:
 - [ ] Rest machining after a 6 mm rough with a 2 mm tool: coverage ≥ 99.5 % and removed volume = the analytic remaining volume ±2 %.
 - [ ] Cycle-time estimate within ±10 % of the times measured on two real machines (owner-provided logs).
 
-## M5 — v1.0 release (≈ 370 h)
+## M5 — v1.0 release (≈ 380 h)
 
 Blocked by: — (packages: M5.26's FluidNC column for the owner's acceptance run on the ESP32
 (D88); M5.29's macOS package for the owner's licence review of the
@@ -863,6 +863,7 @@ a licence) follow in v1.x ("Later").
 | M5.57 | The thread strategy's reading of the contract (`strategy::thread::targets`) ends the crest at the drawn diameter as M5.56 does, the engine test holding it equal to the reference on a stud drawn below D and a hole drawn above D₁ (after M5.56) | 2 | |
 | M5.58 | Oracle (oracle-only session, D33; assigned by the owner; D116 (c)): the reference lets a thread's root lie deeper than the ISO 68-1 basic profile, down to a stated limit: a nut's crest past D (D has no upper limit in ISO 965-1), a bolt's below d₃ only within its tolerance class's root rule; a cut past the limit is still a gouge (values: proposed from ISO 965-1, the owner decides them in this package) | 4 | |
 | M5.59 | The thread strategy accepts a thread mill whose crest is narrower than the mating root's flat where the root it cuts stays within M5.58's limit, and refuses it at `/tool` with the depth past the limit otherwise; the engine test holds the strategy's reading equal to the reference's; a corpus or engine job with a partial-profile mill, verified (after M5.58) | 3 | |
+| M5.60 | Verification receipt (D104): `job.run` writes `<out>.receipt.json` beside every program, through `Verified`, with the SHA-256 of each file the run wrote; its schema in `schemas/` (additive, D27); `pathcraft-cli verify --receipt` checks the files a receipt names; the goldens gain a receipt per case; `sha2` as an engine dependency, its licence file read and recorded in `ATTRIBUTION.md` (architecture §13) | 10 | |
 
 Exit criteria:
 - [ ] Every corpus part × every applicable op × every v1 dialect: 0 errors (`cargo xtask verify-corpus`, M5.21); the floors in `corpus/` are all at or above M4 values.
@@ -972,6 +973,41 @@ Exit criteria:
 - [ ] Wrapped slot on cylinders of 3 diameters: depth error ≤ `tol.gouge`, width error ≤ 0.02 mm (M7.19's three corpus parts, measured by the oracle against M7.7's reference).
 - [ ] Every emitted rotary move: the oracle-reconstructed path stays within `linearize_tol` of the IR path (M7.16's engine test over every rotary corpus program, on M7.6's reconstructed path; M7.10's tests of the bound).
 - [ ] Inverse-time feed: tool-tip speed reconstructed by the oracle within 1 % of the IR feed on every move (M7.16's engine test on M7.6's tip speeds; M7.11's rounding tests).
+
+## M8 — Machine sender (≈ 205 h, ±100 %)
+
+Blocked by: —
+
+Goal: `pathcraft-sender`, a separate program that sends a machine only the files a verification
+receipt names (M5.60, D104), in three stages (D105). The design is
+[architecture §14](architecture.md#14-machine-sender-after-10-m8): a sans-I/O protocol core, a
+driver per protocol family configured by data profiles (D110), no plugin system and no
+scripting, no sender function reachable from MCP, the CLI's `call` or the control channel (a
+`layers` rule, from the first package on). Each controller and each transport is accepted on
+hardware by the owner, and the sender's safety review is a standing duty.
+
+* **S1, streaming over serial/USB** (≈ 90–120 h, plus 15–25 h for the profile format, its
+  validator and tests, D110): the GRBL line protocol first; the receipt checked before a byte
+  goes out; status, feed hold and its resume on the controller's side, stop; errors and alarms
+  end the run (D108: resume after a reset, an alarm or a lost connection is a continuation
+  program PathCraft posts and verifies, a later job feature with its own package; start-at-line
+  is never offered). The built-in profiles of the line-based family (GRBL 1.1, grblHAL, FluidNC,
+  the Smoothieware console), each from its controller's documentation and accepted on
+  hardware.
+* **S2, setup motion** (≈ 25–35 h, D109): home, unlock, jog and set zero through each
+  controller's own commands (GRBL: `$H`, `$X`, `$J=` and the work-offset command), never during
+  a run, no free-text console; set zero's exact form per profile in the safety review. S2 starts
+  after golden rule 1 names motion the sender originates, which the oracle does not judge (its
+  own pull request, for the owner's approval, D105).
+* **S3, storage and network** (estimated with its package table; ≈ 50 h held for it): S3a a
+  program uploaded to the controller's storage, started, watched and stopped; S3b network
+  transports, upload and run only, at an address the user typed, no discovery, never line by
+  line over a network (D106), with the Makera Z1 through Smoothieware's documented network
+  console and Simple File Transfer, confirmed on the owner's Z1 Pro (D107); S3c probing, after
+  its own safety review (D109). `deny.toml`'s network exception, scoped to `pathcraft-sender`,
+  comes with S3b's first package.
+
+M8 gets its package table when M7 is under way.
 
 ## Open
 
@@ -1630,13 +1666,11 @@ Seen and left out of the five:
   implementation.
 - 3+2 indexed 5-axis (two-joint `ik`, holder collision); then simultaneous 5-axis (research
   first).
-- Machine sender (post-1.0 at the earliest): a separate crate, not reachable from MCP, with its own
-  safety review and owner decision (architecture §1).
 - Browser build (wasm UI via eframe web).
 - PCB isolation milling (the owner, 2026-12-07): Gerber (RS-274X/X2, from Ucamco's public
   specification) and Excellon drill import, isolation passes around the copper for an engraving
   V-bit's or end mill's width at the cut depth, drilling, the board outline cut with tabs, and
   alignment holes for two-sided boards. Copper left unisolated is a warning with its location.
-  Height maps from probing need the machine and stay with the sender. A design note and the
-  owner's placement in a milestone come first; pcb2gcode or FlatCAM Evo serve as black-box
-  comparisons under D85.
+  Height maps from probing need the machine and stay with the sender's probing (M8, S3c). A
+  design note and the owner's placement in a milestone come first; pcb2gcode or FlatCAM Evo
+  serve as black-box comparisons under D85.

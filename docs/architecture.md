@@ -19,19 +19,20 @@ schemas in `schemas/` are generated from, and the tests.
 | Goal | How the architecture serves it |
 |---|---|
 | Safe, verified G-code | An independent oracle replays the *emitted text* and must pass every program before it is written out (§8, [oracle.md](oracle.md)). |
-| One feature surface for UI, CLI and MCP | Every capability is a registry command called by id (§9). |
+| One feature surface for UI, CLI and MCP | Every capability is a registry command called by id (§9). The machine sender's functions are the one exception: no front end of the registry reaches them (§14, D105). |
 | Reviewable, layered code | Layered crates, checked by `cargo xtask layers` (§2). |
 | Reproducible output | Deterministic pipeline: same job + same version gives byte-identical G-code (§10). |
 | Browser build stays possible | L0–L5 and the L4½ crates (oracle, reference) compile to `wasm32-unknown-unknown` (§11). |
-| Part files stay private | No network access at all: no telemetry, no update check, no remote MCP (§9, §13). Users' part files are often under NDA. |
+| Part files stay private | The app, the CLI and the MCP server make no network access at all: no telemetry, no update check, no remote MCP (§9, §13). The machine sender alone connects to a controller, and only at an address the user typed (§14, D106). Users' part files are often under NDA. |
 | Universal multi-axis CAM | PathCraft aims at 3-, 4- and 5-axis milling. v1.0 machines in 3 axes, but the v1 formats and interfaces already have their multi-axis shape: workpiece-frame poses with a tool-axis vector in the IR, a tool-axis policy per operation, kinematic chains as machine data, a clearance surface instead of a safe Z, joint-space G-code events, and a pose-based stock model (§12). Anything a build cannot machine is rejected with an error, never approximated. |
 
 Non-goals for v1.0: generating or verifying 4- and 5-axis toolpaths (M6 and later;
 the formats are ready for them, §12), lathe and mill-turn, a machine sender,
-scripting inside posts, and cloud features. v1 writes files only. A sender (streaming, jogging,
-probing, hold and resume) adds failure modes the oracle cannot see, such as lost bytes, buffer
-overruns or a resume from the wrong line; if one comes after 1.0, it is a separate crate, not
-reachable from MCP, with its own safety review and owner decision.
+scripting inside posts, and cloud features. v1 writes files only, each with a verification
+receipt beside it (§13, D104). A sender (streaming, jogging, probing, hold and resume) adds
+failure modes the oracle cannot see, such as lost bytes, buffer overruns or a resume from the
+wrong line; it comes after 1.0 as the separate program `pathcraft-sender`, not reachable from
+MCP, the CLI or the control channel, under its own standing safety review (§14, M8, D105).
 
 ---
 
@@ -1535,7 +1536,9 @@ turns during a move and keep-down rapids on a rotary setup are `block` findings
 ## 9. Command registry (`pathcraft-engine`, L5)
 
 Every capability is a registry command: one registry serves the desktop UI, the CLI, the MCP
-server and the desktop app's control channel. A command is a type implementing `Command`
+server and the desktop app's control channel. The one exception is the machine sender (§14,
+D105): none of its functions is a registry command, so neither MCP, the CLI's `call` nor the
+control channel can move a machine. A command is a type implementing `Command`
 (`crates/engine/src/lib.rs`):
 
 ```rust
@@ -2396,7 +2399,7 @@ every Tier 1 platform plus `wasm32-wasip1` (via wasmtime).
   crate and feature (`FEATURE_ALLOWANCES`); every other path to these crates fails.
 * Native-only crates: `tokio` (if a front end ever uses it), `wgpu`/`eframe` (ui; eframe does
   have a web backend, but the browser build is a later decision), `rfd`, `clap`, and
-  `serialport` if a sender ever lands; for L0–L5 also `web-time`, `wasm-bindgen` and `js-sys`
+  `serialport` (the sender, §14); for L0–L5 also `web-time`, `wasm-bindgen` and `js-sys`
   (the clock and a JavaScript host), outside the `nest` exception.
 
 ---
@@ -2662,6 +2665,11 @@ checked on the owner's machine before its rotary post.
   new G-code output (a UI export, an MCP tool) goes through `write_if_verified` and so needs a
   `Judged`. `Host::write` itself still takes plain bytes (`sim.render_png` writes images), so
   review keeps G-code away from it.
+* **Verification receipts** (D104, M5.60). Beside every program it writes, `job.run` writes
+  `<out>.receipt.json` through the same `Verified`: the SHA-256 of each file the run wrote, in a
+  format with its schema in `schemas/` (an additive output, D27). `pathcraft-cli verify
+  --receipt` checks that the files a receipt names are unchanged. The goldens hold a receipt
+  per case. The sender streams only files a receipt names (§14).
 * **No network.** The app, the CLI and the MCP server make no network calls: no telemetry, no
   update check. `deny.toml` bans HTTP and network client crates (`reqwest`, `hyper`, `ureq`, …) in
   every PathCraft crate, and tokio, if a front end ever uses it, runs without its `net`
@@ -2669,7 +2677,9 @@ checked on the owner's machine before its rotary post.
   The one listener is the desktop app's control channel (§9, [control-protocol.md](control-protocol.md)):
   off unless `--control` is given, bound to 127.0.0.1 only, token first, `std::net` only.
   The file dialog's D-Bus call to the desktop portal (Linux) is a local session-bus message, not
-  a network connection.
+  a network connection. The machine sender (§14, D106) is the one program that opens network
+  connections, to a controller at an address the user typed; `deny.toml`'s exception for it is
+  scoped to `pathcraft-sender` and comes with its first network package.
 * **System libraries of the desktop app** are loaded at run time, never linked at build time:
   libwayland (winit, `wayland-dlopen`) and libdbus (rfd's desktop portal backend), so
   building the app needs no system library, no pkg-config and no C toolchain beyond
@@ -2684,3 +2694,66 @@ checked on the owner's machine before its rotary post.
   `$PATHCRAFT_CRASH_DIR`, else `pathcraft-crash` in the temporary directory, as
   `crash-<pid>-<n>.txt`, and the `internal_panic` message names it. Command params never reach
   the report.
+
+---
+
+## 14. Machine sender (after 1.0, M8)
+
+The plan for the sender of M8 ([roadmap](roadmap.md)), decided by the owner (D104–D110,
+2026-12-10). None of it is built in v1.0, which writes files only (§1).
+
+* **A separate program** (D105). `pathcraft-sender` is its own binary in `apps/`, with its own
+  crates. It streams only files a verification receipt names (§13, D104), and checks each file's
+  SHA-256 against the receipt before it sends a byte. It has no plugin system and no scripting.
+* **The registry exception** (D105). No sender function is a registry command, so none is
+  reachable from MCP, from the CLI's `call` or from the control channel. A `cargo xtask layers`
+  rule enforces it: only `apps/pathcraft-sender` depends on the sender's crates, and they depend
+  on no front end. The rule comes with M8's first package.
+* **A sans-I/O protocol core** (D105). The protocol state machines (handshake, status, flow
+  control, hold, stop, errors and alarms) take bytes and events in and give bytes and actions
+  out, with no I/O, threads or clock of their own. They are tested on recorded and synthetic
+  byte streams, without hardware; the transports (serial, network) live in the program.
+* **Drivers per protocol family, configured by data profiles** (D105, D110). A driver in code
+  serves one protocol family: one for the line-based text protocols (GRBL 1.1, grblHAL, FluidNC,
+  the Smoothieware console), one each for binary framing, XMODEM-style transfers and
+  character-counting flow control. A profile is a versioned, schema-checked data file that
+  configures a family's driver: the transport (serial settings, or host and port for upload and
+  run), the handshake and the status query and how their replies read, the upload, start, pause,
+  resume and stop commands, and the setup commands below. A profile never adds motion, changes a
+  program's content or runs a script. A profile that needs a feature its driver lacks is an
+  error, never a guess.
+* **Built-in profiles** come only from documented protocols (controller documentation, and
+  Smoothieware's own documentation for the Makera Z1, below), each accepted on hardware by the
+  owner. Users may load their own profiles at run time; the sender marks such a profile "not
+  accepted" and shows that before every run. PathCraft never ships, hosts or links to a profile
+  derived from reverse engineering. Keeping this repository clean does not change a vendor's
+  terms for whoever does reverse engineering: for Makera, its Terms of Service §2 bars it.
+* **Transports** (D106). Serial/USB streams a program line by line. Over a network the sender
+  only uploads a file a receipt names to the controller's storage, starts it, watches it and
+  stops it; it never streams a program line by line over a network, because a dropped link
+  mid-stream stops the machine mid-cut. Connections go only to an address the user typed; there
+  is no discovery. FluidNC's and grblHAL's telnet and HTTP services have no authentication and
+  no TLS, and the sender's documentation says so. Each transport, serial or network, is
+  accepted on hardware per controller. The app, the CLI and the MCP server stay without network
+  (§13).
+* **The Makera Z1** (D107). The sender reaches it through Smoothieware's documented network
+  console (telnet, port 23) and Simple File Transfer (port 115), for upload and run, as a
+  hardware check on the owner's Z1 Pro confirms them with documented commands that do not move
+  the machine. Makera's own programs' traffic is not captured, and no source or configuration
+  file of Makera's or of Smoothieware's is read (golden rules 5 and 8). If the documented
+  services do not answer, the owner decides again.
+* **Resume is a CAM function** (D108). The sender resumes only a feed hold on the controller's
+  side. After a reset, an alarm or a lost connection the run is over; the remaining work is a
+  continuation program that PathCraft posts and verifies from the remaining operations (a later
+  job feature with its own package). Until that exists, a broken run means running the whole
+  file again. Start-at-line with a replay of the modal state is never offered: it would send
+  motion the oracle never judged in that order.
+* **Setup motion** (D109). Outside a run the sender offers a closed set through each
+  controller's own commands: home, unlock, jog and set zero (GRBL: `$H`, `$X`, `$J=` and the
+  work-offset command). The set is never available during a run, and there is no free-text
+  console. Set zero is the one line the sender writes that PathCraft did not verify; it writes
+  the controller's stored offsets (G10), and its exact form per profile is part of the safety
+  review. Motion the sender originates is not judged by the oracle; golden rule 1 names it
+  before S2 starts. Probing comes in S3c, after its own safety review.
+* **Safety review and acceptance.** The sender's safety review is a standing duty, not a
+  one-time sign-off, and every controller and transport is accepted on hardware by the owner.
