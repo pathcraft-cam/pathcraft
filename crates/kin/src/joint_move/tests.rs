@@ -137,7 +137,7 @@ fn the_bound_holds_against_densely_sampled_paths() {
     for chain in chains() {
         for _ in 0..60 {
             let (from, to) = random_move(&mut rng, m::PI);
-            let bound = deviation_bound(&chain, &from, &to).unwrap();
+            let bound = deviation_bound(&chain, &from, &to, 0.0).unwrap();
             let sampled = sampled_deviation(&chain, &from, &to);
             assert!(
                 sampled <= bound * (1.0 + 1e-9) + 1e-12,
@@ -161,7 +161,7 @@ fn a_turn_alone_is_bounded_by_its_sagitta() {
         for r in [1.0, 25.0, 80.0] {
             let from = Joints(vec![5.0, 0.0, r, deg(30.0)]);
             let to = Joints(vec![5.0, 0.0, r, deg(30.0 + turn)]);
-            let bound = deviation_bound(&chain, &from, &to).unwrap();
+            let bound = deviation_bound(&chain, &from, &to, 0.0).unwrap();
             let sagitta = r * (1.0 - m::cos(deg(turn) / 2.0));
             let sampled = sampled_deviation(&chain, &from, &to);
             assert!(sampled <= bound && sagitta <= bound * (1.0 + 1e-12));
@@ -174,6 +174,45 @@ fn a_turn_alone_is_bounded_by_its_sagitta() {
     }
 }
 
+/// A point of the cutter off the tip (its side, a fixed offset in the machine frame) can be farther
+/// from the axis than the tip and leave its chord by more than the tip's bound; with the caller's
+/// `reach` covering it, the bound holds for it too, sampled densely over random moves.
+#[test]
+fn the_reach_covers_every_cutting_point() {
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let chain = one_rotary(Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO);
+    let across = |v: Vec3| (v.y * v.y + v.z * v.z).sqrt();
+    let shifted =
+        |q: &Joints, o: Vec3| Joints(vec![q.0[0] + o.x, q.0[1] + o.y, q.0[2] + o.z, q.0[3]]);
+    for _ in 0..60 {
+        let (from, to) = random_move(&mut rng, m::PI);
+        // A point on the side of a 6 mm cutter, 4 mm above the tip.
+        let a = rng.range(0.0, 2.0 * m::PI);
+        let o = Vec3::new(3.0 * m::cos(a), 3.0 * m::sin(a), 4.0);
+        let (pf, pt) = (shifted(&from, o), shifted(&to, o));
+        let reach = across(Vec3::new(pf.0[0], pf.0[1], pf.0[2]))
+            .max(across(Vec3::new(pt.0[0], pt.0[1], pt.0[2])));
+        let bound = deviation_bound(&chain, &from, &to, reach).unwrap();
+        let sampled = sampled_deviation(&chain, &pf, &pt);
+        assert!(
+            sampled <= bound * (1.0 + 1e-9) + 1e-12,
+            "{sampled} > {bound}"
+        );
+        // A reach inside the tip's distance changes nothing.
+        assert_eq!(
+            deviation_bound(&chain, &from, &to, 1e-3).unwrap(),
+            deviation_bound(&chain, &from, &to, 0.0).unwrap()
+        );
+    }
+    // The tip on the axis, turning alone: its bound is 0, the cutter's side leaves its chord.
+    let from = Joints(vec![0.0, 0.0, 0.0, 0.0]);
+    let to = Joints(vec![0.0, 0.0, 0.0, 1.0]);
+    let o = Vec3::new(0.0, 3.0, 0.0);
+    let sampled = sampled_deviation(&chain, &shifted(&from, o), &shifted(&to, o));
+    assert_eq!(deviation_bound(&chain, &from, &to, 0.0).unwrap(), 0.0);
+    assert!(sampled > 0.3 && sampled <= deviation_bound(&chain, &from, &to, 3.0).unwrap());
+}
+
 /// Moves without rotary motion are straight: bound 0, one part. Travel along the joint's axis
 /// adds nothing (`|Δx⊥|` = 0): the helix of a wrapped move.
 #[test]
@@ -181,11 +220,11 @@ fn straight_moves_and_travel_along_the_axis() {
     let chain = one_rotary(Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO);
     let from = Joints(vec![0.0, 0.0, 20.0, 1.0]);
     let to = Joints(vec![30.0, -4.0, 2.0, 1.0]);
-    assert_eq!(rotary_move(&chain, &from, &to).unwrap(), None);
-    assert_eq!(deviation_bound(&chain, &from, &to).unwrap(), 0.0);
-    assert_eq!(split_count(&chain, &from, &to, 1e-3, 1).unwrap(), 1);
+    assert_eq!(rotary_move(&chain, &from, &to, 0.0).unwrap(), None);
+    assert_eq!(deviation_bound(&chain, &from, &to, 0.0).unwrap(), 0.0);
+    assert_eq!(split_count(&chain, &from, &to, 0.0, 1e-3, 1).unwrap(), 1);
     let to = Joints(vec![30.0, 0.0, 20.0, 1.5]);
-    let mv = rotary_move(&chain, &from, &to).unwrap().unwrap();
+    let mv = rotary_move(&chain, &from, &to, 0.0).unwrap().unwrap();
     assert_eq!(mv.joint, 3);
     assert_eq!(mv.turn, 0.5);
     assert_eq!(mv.radius, 20.0);
@@ -194,7 +233,7 @@ fn straight_moves_and_travel_along_the_axis() {
     let three = Chain::new(xyz(), &[], &["X", "Y", "Z"]).unwrap();
     let q = Joints(vec![1.0, 2.0, 3.0]);
     assert_eq!(
-        deviation_bound(&three, &q, &Joints(vec![9.0; 3])).unwrap(),
+        deviation_bound(&three, &q, &Joints(vec![9.0; 3]), 0.0).unwrap(),
         0.0
     );
 }
@@ -206,7 +245,7 @@ fn hand_computed_bound() {
     let chain = one_rotary(Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO);
     let from = Joints(vec![0.0, 0.0, 10.0, 0.0]);
     let to = Joints(vec![3.0, 4.0, 20.0, 0.2]);
-    let mv = rotary_move(&chain, &from, &to).unwrap().unwrap();
+    let mv = rotary_move(&chain, &from, &to, 0.0).unwrap().unwrap();
     let across = (16.0f64 + 100.0).sqrt();
     assert!((mv.radius - (16.0f64 + 400.0).sqrt()).abs() < 1e-12);
     assert!((mv.cross_travel - across).abs() < 1e-12);
@@ -214,7 +253,7 @@ fn hand_computed_bound() {
     assert!((mv.deviation_bound() - want).abs() < 1e-12);
     // The sign of the turn does not matter.
     let back = Joints(vec![3.0, 4.0, 20.0, -0.2]);
-    let mv2 = rotary_move(&chain, &from, &back).unwrap().unwrap();
+    let mv2 = rotary_move(&chain, &from, &back, 0.0).unwrap().unwrap();
     assert_eq!(mv2.turn, -0.2);
     assert!((mv2.deviation_bound() - want).abs() < 1e-12);
 }
@@ -232,8 +271,8 @@ fn split_parts_stay_within_the_tolerance() {
         for _ in 0..12 {
             let (from, to) = random_move(&mut rng, 2.0 * m::PI);
             let tol = [0.001, 0.01, 0.1][parts_total as usize % 3];
-            let n = split_count(&chain, &from, &to, tol, 100_000).unwrap();
-            let mv = rotary_move(&chain, &from, &to).unwrap().unwrap();
+            let n = split_count(&chain, &from, &to, 0.0, tol, 100_000).unwrap();
+            let mv = rotary_move(&chain, &from, &to, 0.0).unwrap().unwrap();
             assert!(mv.deviation_bound() / f64::from(n * n) <= tol);
             if n > 1 {
                 let fewer = f64::from(n - 1);
@@ -252,7 +291,7 @@ fn split_parts_stay_within_the_tolerance() {
             for k in picks {
                 let a = lerp(&from, &to, f64::from(k) / f64::from(n));
                 let b = lerp(&from, &to, f64::from(k + 1) / f64::from(n));
-                let bound = deviation_bound(&chain, &a, &b).unwrap();
+                let bound = deviation_bound(&chain, &a, &b, 0.0).unwrap();
                 let sampled = sampled_deviation(&chain, &a, &b);
                 assert!(
                     bound <= tol * (1.0 + 1e-9),
@@ -278,7 +317,7 @@ fn hostile_splits_are_errors() {
     let from = Joints(vec![0.0, 0.0, 50.0, 0.0]);
     let to = Joints(vec![0.0, 0.0, 50.0, 1.0]);
     for tol in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MIN_POSITIVE] {
-        let got = split_count(&chain, &from, &to, tol, u32::MAX);
+        let got = split_count(&chain, &from, &to, 0.0, tol, u32::MAX);
         if tol == f64::MIN_POSITIVE {
             assert!(matches!(
                 got,
@@ -294,17 +333,23 @@ fn hostile_splits_are_errors() {
             ));
         }
     }
+    for reach in [-1.0, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            split_count(&chain, &from, &to, reach, 0.01, 9),
+            Err(KinError::BadParameter { name: "reach", .. })
+        ));
+    }
     assert!(matches!(
-        split_count(&chain, &from, &to, 0.01, 0),
+        split_count(&chain, &from, &to, 0.0, 0.01, 0),
         Err(KinError::BadParameter {
             name: "max_parts",
             ..
         })
     ));
     // 1 rad at 50 mm: 6.25 mm, 25 parts at 0.01 mm.
-    assert_eq!(split_count(&chain, &from, &to, 0.01, 25).unwrap(), 25);
+    assert_eq!(split_count(&chain, &from, &to, 0.0, 0.01, 25).unwrap(), 25);
     assert_eq!(
-        split_count(&chain, &from, &to, 0.01, 24),
+        split_count(&chain, &from, &to, 0.0, 0.01, 24),
         Err(KinError::TooManyParts {
             needed: 25.0,
             max: 24
@@ -314,23 +359,23 @@ fn hostile_splits_are_errors() {
     let far = Joints(vec![1e3, 1e3, 1e3, crate::MAX_TURNS * 2.0 * m::PI]);
     let start = Joints(vec![-1e3, -1e3, -1e3, -crate::MAX_TURNS * 2.0 * m::PI]);
     assert!(matches!(
-        split_count(&chain, &start, &far, 1e-9, u32::MAX),
+        split_count(&chain, &start, &far, 0.0, 1e-9, u32::MAX),
         Err(KinError::TooManyParts { .. })
     ));
     let beyond = Joints(vec![0.0, 0.0, 0.0, (crate::MAX_TURNS + 1.0) * 2.0 * m::PI]);
     assert!(matches!(
-        split_count(&chain, &from, &beyond, 0.01, u32::MAX),
+        split_count(&chain, &from, &beyond, 0.0, 0.01, u32::MAX),
         Err(KinError::AngleTooLarge { .. })
     ));
     // Far from the axis: a count, then the cap; beyond f64's range: an error.
     let huge = Joints(vec![0.0, 0.0, 1e150, 1.0]);
     assert!(matches!(
-        split_count(&chain, &from, &huge, 0.01, u32::MAX),
+        split_count(&chain, &from, &huge, 0.0, 0.01, u32::MAX),
         Err(KinError::TooManyParts { .. })
     ));
     let overflow = Joints(vec![0.0, f64::MAX, f64::MAX, 1.0]);
     assert_eq!(
-        split_count(&chain, &from, &overflow, 0.01, u32::MAX),
+        split_count(&chain, &from, &overflow, 0.0, 0.01, u32::MAX),
         Err(KinError::NonFinite)
     );
     assert_eq!(
@@ -338,13 +383,14 @@ fn hostile_splits_are_errors() {
             &chain,
             &from,
             &Joints(vec![0.0, f64::NAN, 0.0, 1.0]),
+            0.0,
             0.01,
             9
         ),
         Err(KinError::NonFinite)
     );
     assert_eq!(
-        deviation_bound(&chain, &from, &Joints(vec![0.0; 3])),
+        deviation_bound(&chain, &from, &Joints(vec![0.0; 3]), 0.0),
         Err(KinError::WrongJointCount {
             expected: 4,
             got: 3
@@ -373,11 +419,11 @@ fn other_chains_turn_no_joint() {
     let from = Joints(vec![0.0; 5]);
     let turned = Joints(vec![0.0, 0.0, 0.0, 0.0, 1.0]);
     assert_eq!(
-        deviation_bound(&trunnion, &from, &turned),
+        deviation_bound(&trunnion, &from, &turned, 0.0),
         Err(KinError::NeedsRotaryMotion)
     );
     let moved = Joints(vec![1.0, 2.0, 3.0, 0.0, 0.0]);
-    assert_eq!(deviation_bound(&trunnion, &from, &moved).unwrap(), 0.0);
+    assert_eq!(deviation_bound(&trunnion, &from, &moved, 0.0).unwrap(), 0.0);
     let mut j = xyz();
     j.push(rotary(
         "B",
@@ -391,6 +437,7 @@ fn other_chains_turn_no_joint() {
             &head,
             &Joints(vec![0.0; 4]),
             &Joints(vec![0.0, 0.0, 0.0, 1.0]),
+            0.0,
             0.01,
             9
         ),
