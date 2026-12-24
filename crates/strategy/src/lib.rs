@@ -138,8 +138,10 @@ pub mod code {
     /// cut: their tabs are narrower than the tool, face one another, or have their stock cut
     /// away by another path (a warning that names them).
     pub const TAB_NOT_BRIDGED: &str = "tab_not_bridged";
-    /// An operation's own value (a side, a width, a bottom) differs from the one its picked
-    /// faces give (D132): a warning naming the faces' value; the operation runs with its own.
+    /// An operation's own value (a side, a width, a bottom, a chamfer tool's angle) differs from
+    /// the one its picked faces give (D132) and only leaves material uncut: a warning naming the
+    /// faces' value; the operation runs with its own. One that would cut into the part is an
+    /// error instead.
     pub const FACES_DIFFER: &str = "faces_differ";
     /// V-carving follows a centre line at its depth limit (the bit's cutting depth or the
     /// operation's maximum depth) where the walls would ask for more (an info, with the

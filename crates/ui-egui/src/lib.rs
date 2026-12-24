@@ -47,6 +47,7 @@ pub mod geometry_mode;
 #[cfg(any(test, feature = "harness"))]
 pub mod harness;
 pub mod icons;
+pub(crate) mod inlay;
 pub mod job_tree;
 mod labels;
 pub mod lay_flat;
@@ -958,6 +959,8 @@ mod failed_view_tests;
 mod file_tests;
 #[cfg(test)]
 mod geometry_mode_tests;
+#[cfg(test)]
+mod inlay_tests;
 #[cfg(test)]
 mod move_turn_tests;
 #[cfg(test)]

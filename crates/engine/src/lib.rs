@@ -23,6 +23,8 @@ pub mod edit;
 pub mod explain;
 pub mod faces;
 mod inlay;
+pub use inlay::bit_reach;
+pub use inlay::plug_bounds;
 pub mod keep_down;
 mod keep_outs;
 mod laser;

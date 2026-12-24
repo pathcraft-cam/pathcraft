@@ -1,3 +1,7 @@
+# Retired (D129): GitHub's merge queue replaces this label queue. The workflow starts only by
+# hand, and its first step then ends the run, so no batch is selected, tested or pushed. The
+# description below is the retired design, kept until the cleanup removes this file.
+#
 # The merge queue (D80, D83; docs/workflow.md, "Merge queue"). The owner approves a green pull
 # request by labelling it `merge-queue`; this workflow gates such pull requests in batches with
 # the full gate, which a ready pull request's own CI (the quick check, ci.yml) leaves out, and
@@ -104,12 +108,6 @@
 name: queue
 
 on:
-  pull_request_target:
-    types: [labeled]
-  # A pull request's checks ended (D96): its label may have come before they were green.
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
   workflow_dispatch:
 
 permissions: {}
@@ -175,6 +173,7 @@ jobs:
             { echo "## Merge queue: no start"; echo "$1"; } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
+          stop "The label queue is retired (D129): GitHub's merge queue replaces it."
           [ "$EVENT" = workflow_run ] || go "started by $EVENT"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || HEAD_SHA=''
           pulls=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100") \
