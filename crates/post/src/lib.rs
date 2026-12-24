@@ -355,13 +355,23 @@ impl Writer<'_> {
         if self.d.supports.g91_1 {
             modes.push_str(" G91.1");
         }
-        modes.push_str(" G94");
-        self.line(modes)?;
-        let mut cancel = "G40 G80".to_owned();
-        if self.d.supports.g49 {
-            cancel.push_str(" G49");
+        if self.d.supports.g94 {
+            modes.push_str(" G94");
         }
-        self.line(cancel)?;
+        self.line(modes)?;
+        // The cancel words the dialect writes (D102: none on stock Smoothieware, which documents
+        // neither cutter compensation nor canned cycles).
+        let cancel: Vec<&str> = [
+            (self.d.supports.g40, "G40"),
+            (self.d.supports.g80, "G80"),
+            (self.d.supports.g49, "G49"),
+        ]
+        .into_iter()
+        .filter_map(|(on, w)| on.then_some(w))
+        .collect();
+        if !cancel.is_empty() {
+            self.line(cancel.join(" "))?;
+        }
         // Exact path where the controller documents it (D29, gcode.md §1).
         if self.d.supports.g61 {
             self.line("G61".to_owned())?;
@@ -449,6 +459,12 @@ fn laser_file<'a>(
         lo.mode_setting, lo.full_power_setting
     ))?;
     nw.comment("Fit the laser, then set Z zero at its focus before running")?;
+    if let Some(why) = d.not_accepted {
+        nw.comment(why)?;
+    }
+    if let Some(note) = d.config_note {
+        nw.comment(note)?;
+    }
     if let Some(note) = arc_segments_note(d, input.machine)? {
         nw.comment(&note)?;
     }
@@ -469,7 +485,13 @@ fn arm(out: &mut Writer<'_>, mode: LaserMode) -> Result<(), PostError> {
             "a laser item in a cutting tool's file",
         ));
     };
+    let m4 = out.d.supports.m4;
     match mode {
+        // A laser mode arms with M4; a dialect without M4 cannot run one.
+        LaserMode::Dynamic if !m4 => Err(err(
+            code::UNSUPPORTED,
+            format!("{id} has no M4 to arm a laser with dynamic power"),
+        )),
         LaserMode::Dynamic => {
             beam.armed = true;
             beam.written = Some("0".to_owned());
@@ -710,7 +732,11 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                 let z = w.axes(&[('Z', input.safe_z)], true)?;
                 w.line(format!("G0{z}"))?;
             }
-            w.line("M30".to_owned())?;
+            // The program end word where the controller documents one; a stock Smoothieware
+            // file ends after its postamble (D101).
+            if d.supports.m30 {
+                w.line("M30".to_owned())?;
+            }
             let mut text = w.lines.join("\n");
             text.push('\n');
             let (tool, laser) = match head {
@@ -779,6 +805,12 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                     nw.comment(&format!("PathCraft job: {}", input.job_name))?;
                     nw.comment(&format!("Tool T{number}: {name}"))?;
                     nw.comment("Load this tool, then set Z zero for it before running")?;
+                    if let Some(why) = d.not_accepted {
+                        nw.comment(why)?;
+                    }
+                    if let Some(note) = d.config_note {
+                        nw.comment(note)?;
+                    }
                     if let Some(note) = &arc_note {
                         nw.comment(note)?;
                     }
@@ -835,6 +867,12 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                                         "S{s} is outside the spindle range {} to {}",
                                         m.spindle.min_rpm, m.spindle.max_rpm
                                     ),
+                                ));
+                            }
+                            if *dir != SpindleDir::Cw && !d.supports.m4 {
+                                return Err(err(
+                                    code::UNSUPPORTED,
+                                    format!("{} has no counter-clockwise spindle start (M4)", d.id),
                                 ));
                             }
                             out.spindle_on = true;

@@ -168,9 +168,11 @@ blocks force pushes and restricts deletion, with repository admins on its bypass
 requires no review, and `CODEOWNERS` stays advisory while `owner-paths` enforces the oracle split.
 `ci.yml` also runs on GitHub's `merge_group` event: the same parts of the full gate, selected
 the same way (D111.7), on the merge group's commit, and the check `gate`, which is green only
-when every selected job passed and, on a ready pull request, when the quick check passed. It is
-the one check the merge queue will require once the ruleset turns it on; until then the label
-queue below gates and lands pull requests. Its labels:
+when every selected job passed and, on a ready pull request, when the quick check passed. Once
+the ruleset turns the merge queue on, it requires `gate` and `owner-paths`, which also reports
+on a merge group. The label queue below is
+retired (D129): `queue.yml` starts no batch, and pull requests are merged by hand until the
+ruleset turns the merge queue on. Its labels:
 
 | Label | Set by | Meaning |
 |---|---|---|
@@ -191,7 +193,8 @@ How the owner uses it:
    labelled, onto `main` in the runner and runs the full gate on the result, as seven jobs side
    by side that each re-create that merged tree and check it is the same one (D96): the parts
    of `cargo xtask ci` (`--part checks`, `golden`, `corpus`, and `cargo test` in three parts by
-   test binary, `test-a`, `test-b` and `test-c`) and cargo deny. The batch is green only when
+   test binary and, within the engine's unit tests, by module, `test-a`, `test-b` and `test-c`)
+   and cargo deny. The batch is green only when
    all seven passed. A green batch lands whole, in one push: the queue re-creates the same
    merges of the same heads onto the batch's
    base, checks that the tree is the one it tested, and pushes it to `main` without force, so
@@ -258,8 +261,10 @@ Bring in the latest `main` before you finish.
   a prompt;
 - it asks before any edit to the oracle's paths, `.github/CODEOWNERS` or the `owner-paths`
   workflow, so an owner-assigned oracle session still works but no other session changes them
-  unnoticed (AGENTS.md, "Parallel agents"), and before a force-push, a push to `main` and
-  `cargo xtask golden --bless`;
+  unnoticed (AGENTS.md, "Parallel agents"), and before a force-push or a push to `main`;
+- it does not ask before `cargo xtask golden --bless`: a bless only rewrites the branch's own
+  goldens, which the pull request's review and the `golden` gate check, and a prompt there
+  stalls unattended cloud sessions;
 - a hook formats every edited `.rs` file with `rustfmt` (`.claude/hooks/fmt.sh`).
 
 Personal additions go in `.claude/settings.local.json` (gitignored).
