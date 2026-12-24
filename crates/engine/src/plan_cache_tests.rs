@@ -397,6 +397,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         fixtures: _,
         feed_cap: _,
         thread_faces: _,
+        part_edges: _,
     } = &c;
     let resolved: [(&str, &Edit); 15] = [
         ("op_pointer", &|c| c.op_pointer.push('1')),
@@ -436,7 +437,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         ],
         vec![[0, 1, 2]],
     );
-    let derived: [(&str, &Edit<'_>); 6] = [
+    let derived: [(&str, &Edit<'_>); 7] = [
         ("planar", &|c| c.planar = Some(Vec::new())),
         ("solid", &|c| {
             c.solid = mesh.as_ref().ok().map(|m| std::sync::Arc::new(m.clone()));
@@ -464,6 +465,10 @@ fn the_key_covers_every_input_of_a_strategy() {
                 bottom: -10.0,
                 top: 0.0,
             });
+        }),
+        // From the part's file and the selection, both in the key (M2j.16).
+        ("part_edges", &|c| {
+            c.part_edges = Some(std::sync::Arc::new(pathcraft_strategy::PartEdges::default()))
         }),
     ];
     for (name, f) in derived {

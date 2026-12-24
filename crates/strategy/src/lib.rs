@@ -46,6 +46,8 @@ pub mod waterline;
 pub mod zlevel;
 
 pub use context::Context;
+pub use context::PartEdge;
+pub use context::PartEdges;
 pub use context::SetupContext;
 pub use context::SetupFrame;
 pub use context::cancelled;
@@ -458,11 +460,10 @@ pub fn cuts_faces(kind: &OpKind) -> bool {
     )
 }
 
-/// Whether the strategy of `kind` cuts by an `edges` selection (D137): none yet. The job takes
-/// edges for the chamfer (`pathcraft_job::OpKind::reads_edges`, M2j.14), whose strategy refuses
-/// them with `unsupported` at `geometry/select` until it bevels them (M2j.16).
-pub fn cuts_edges(_kind: &OpKind) -> bool {
-    false
+/// Whether the strategy of `kind` cuts by an `edges` selection (D137): the chamfer, which
+/// bevels the loops of picked edges of a STEP part (M2j.16, `chamfer::edges`).
+pub fn cuts_edges(kind: &OpKind) -> bool {
+    matches!(kind, OpKind::Chamfer(_))
 }
 
 /// The error for a face or edge selection `select` that the strategy of `kind` does not cut
@@ -556,7 +557,8 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 /// Whether planning `kind` reads the in-process material (`Context::material`): every pocket
 /// (the top levels the earlier operations cleared, which it skips, its rest machining and its
 /// feed modulation), rest machining (`dropcutter`, `zlevel` with `rest`), the shank and holder of
-/// `dropcutter` and of an `engrave` projected onto a part, and adaptive
+/// `dropcutter` and of an `engrave` projected onto a part, every chamfer (the material above
+/// picked faces below the stock top), and adaptive
 /// clearing (the `adaptive` kind and `zlevel` with `adaptive`), whose loops and entries follow
 /// the material it meets. Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
@@ -567,10 +569,12 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
-        | OpKind::Chamfer(_)
         | OpKind::Thread(_)
         | OpKind::LaserLine(_)
         | OpKind::LaserFill(_) => false,
+        // A chamfer on picked faces below the stock top checks what stands above them
+        // (`chamfer::faces`, D136); the kind alone does not say whether faces are picked.
+        OpKind::Chamfer(_) => true,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
         // A plain pocket skips the top levels the earlier operations cleared.

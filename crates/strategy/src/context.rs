@@ -105,6 +105,29 @@ pub struct Context {
     /// (`engine::faces::thread_target`). `None` for a thread on a drawing's circles and every
     /// other operation. Set by the caller after `from_job`, like `planar`.
     pub thread_faces: Option<crate::thread::ThreadOnFaces>,
+    /// For an `edges` selection (D137, M2j.16): the STEP part's B-rep edges and its faces' runs
+    /// of triangles, in the import's order (M2j.13), over `solid`'s vertices and triangles. The
+    /// engine reads them from the part's file; `None` where no edges are selected or the caller
+    /// has none (a strategy that cuts by edges then refuses). Set by the caller after
+    /// `from_job`, like `planar`.
+    pub part_edges: Option<Arc<PartEdges>>,
+}
+
+/// A STEP part's B-rep edges and the runs of its faces' triangles (M2j.13), as the import gives
+/// them: an edge's vertices index the part's mesh (a placement keeps them), its faces index the
+/// runs, face `k` the `face_runs[k]` triangles after the runs before it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PartEdges {
+    pub edges: Vec<PartEdge>,
+    pub face_runs: Vec<usize>,
+}
+
+/// One B-rep edge of a STEP part: its chain of the mesh's vertices (closed when it ends where it
+/// starts) and the faces whose bounds use it, ascending.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartEdge {
+    pub vertices: Vec<u32>,
+    pub faces: Vec<usize>,
 }
 
 /// `(part, height)` → the largest `height` of the part's vertices (job frame), `None` for a part
@@ -276,6 +299,7 @@ impl Context {
             feed_cap: None,
             faces: None,
             thread_faces: None,
+            part_edges: None,
             cancel: Cancel::never(),
             fixtures,
         })

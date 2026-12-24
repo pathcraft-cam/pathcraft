@@ -1,0 +1,64 @@
+(PathCraft job: 49-hex-bar)
+(Tool T1: 6 mm flat)
+(Load this tool, then set Z zero for it before running)
+(Origin on the A axis: zero Y and Z on its centreline)
+(Controller config: [AXIS_A] WRAPPED_ROTARY = 0)
+G21
+G17 G90 G91.1 G94
+G40 G80 G49
+G61
+G54
+G0 Z68.246
+G0 A0
+M3 S18000
+G4 P3
+G0 X-4 Y-1
+G0 Z5
+G1 Z3 F300
+G1 X12 F1000
+G1 Y1
+G1 X-4
+G0 Z68.246
+G0 A60
+G0 Y-1
+G0 Z5
+G1 Z3 F300
+G1 X12 F1000
+G1 Y1
+G1 X-4
+G0 Z68.246
+G0 A120
+G0 Y-1
+G0 Z5
+G1 Z3 F300
+G1 X12 F1000
+G1 Y1
+G1 X-4
+G0 Z68.246
+G0 A180
+G0 Y-1
+G0 Z5
+G1 Z3 F300
+G1 X12 F1000
+G1 Y1
+G1 X-4
+G0 Z68.246
+G0 A240
+G0 Y-1
+G0 Z5
+G1 Z3 F300
+G1 X12 F1000
+G1 Y1
+G1 X-4
+G0 Z68.246
+G0 A300
+G0 Y-1
+G0 Z5
+G1 Z3 F300
+G1 X12 F1000
+G1 Y1
+G1 X-4
+G0 Z68.246
+M5
+M9
+M30

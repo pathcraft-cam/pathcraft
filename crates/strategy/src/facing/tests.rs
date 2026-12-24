@@ -49,6 +49,7 @@ fn ctx() -> Context {
         feed_cap: None,
         faces: None,
         thread_faces: None,
+        part_edges: None,
     }
 }
 

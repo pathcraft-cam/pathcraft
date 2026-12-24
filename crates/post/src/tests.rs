@@ -545,6 +545,7 @@ fn facing_end_to_end() {
         feed_cap: None,
         faces: None,
         thread_faces: None,
+        part_edges: None,
     };
     let f = Facing {
         stepover: 0.6,

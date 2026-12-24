@@ -59,6 +59,7 @@ fn ctx(stock: Aabb3, cutter: Cutter) -> Context {
         feed_cap: None,
         faces: None,
         thread_faces: None,
+        part_edges: None,
     }
 }
 

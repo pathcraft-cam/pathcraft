@@ -52,6 +52,7 @@ pub(super) fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
         feed_cap: None,
         faces: None,
         thread_faces: None,
+        part_edges: None,
     }
 }
 

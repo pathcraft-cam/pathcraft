@@ -1002,6 +1002,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
   straight rapid up along the axis may be swept as the cone is the owner's (the oracle's
   paths).
+- oracle.md §5 on corpus parts of one job (oracle session): `expect.json` `setup` names the
+  setup a part runs, and `job` may name another part's job as `../<part>/job.json`, which the
+  harness reads and keeps inside `corpus/` (M5.41's `47-inlay-pocket` and `48-inlay-plug`, the
+  latter with no `job.json`); §5 still says each part directory holds `job.json` and that no
+  code reads `job`, and its part list lacks 47 and 48.
 - Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the `docs-site`
   artifact only. Where it goes (GitHub Pages, which the public repository can use, or another host),
   under which address, and from which branch or tag is the owner's decision; publishing adds a
@@ -1544,6 +1549,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - The default `safe_r` (D64, `job::rotary`) counts the tops of the rotary units' bodies but
   not those of the setup's machine-frame fixtures, so linking refuses a rapid into a tall
   machine-frame fixture instead of clearing it; counting them needs a job-crate change.
+- M6.18: part 50, the square bar with pockets and holes on four faces, after #140 (on the
+  tri-dexel stock a rapid retract beside a pocket's wall or out of a hole the size of the tool,
+  and a re-entry tangent to a wall, are blocked as contact). Its generator is
+  `corpus_rotary::featured_bar`, its job on the branch `M6.18-part-50-after-140`.
+- M6.18: part 51's bosses narrower than the bar, after #140 (the retract from a clean-up pass
+  beside such a boss is blocked as contact on the tri-dexel stock; the part has ribs across
+  the whole bar until then).
 
 **Code structure** (tech-debt review of `main` at #286, 2026-11-18)
 

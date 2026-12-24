@@ -51,13 +51,19 @@
 //! and lead-ins are `profile`'s (`track`).
 //!
 //! **Picked slopes (M2j.6).** On a 3D part the edges come from the chamfer faces picked on it
-//! (`faces`): each band's lower loop is an edge as above, and the band, not the tool, sets where
+//! (`faces`), at the stock top or below it once what stood above is gone (D136): each band's
+//! lower loop is an edge as above, and the band, not the tool, sets where
 //! the cut lies: its top at the band's top, its lower end at the band's lower loop (or at the
 //! operation's narrower `width` below its top), the centre where the flank stays on the band's
 //! free side whatever the tool's angle. The faces give the side, the width and the angle of the
 //! tool that fits them; an operation value that would put the tool into the part is an error,
 //! one that only leaves material a warning (D132; `faces` has the rules). The faces already show
 //! where bevels meet, so `bevels_meet` is a drawing's check.
+//!
+//! **Picked edges (M2j.16).** On a STEP part the edges may be picked B-rep edges (`edges`):
+//! they chain into closed loops, each the edge of the region it bounds (the material for
+//! `outside`, the cavity for `inside`, from the faces), bevelled as above at the loop's height,
+//! within the scope the oracle's reference models; everything else is `unsupported`.
 //!
 //! **The way out.** A rapid is judged as the cylinder of the cutter's body radius from its tip
 //! (oracle.md §2, "Rapids"), and a cone in its own cut has stock within that radius: it cannot
@@ -66,6 +72,9 @@
 //! plunge; the retract starts there. A lead-out has no place before that move, so the job's
 //! validation refuses one.
 
+mod edges;
+#[cfg(test)]
+mod edges_tests;
 mod faces;
 pub use faces::ANGLE_TOL_DEG;
 #[cfg(test)]
@@ -622,21 +631,29 @@ impl Strategy for Chamfer {
             );
         }
         let mut diagnostics = Vec::new();
-        // The edges and how each is cut: a drawing's at the stock top, picked slopes' from
-        // their bands (`faces`).
+        // The edges and how each is cut: a drawing's and picked edges' (`edges`) at their
+        // top, picked slopes' from their bands (`faces`).
+        let flat = |regions: Vec<Region>, top: f64| Cut {
+            regions,
+            top,
+            depth,
+            under,
+            centre: cone.a + under * cone.t,
+            meet: true,
+            upper: Vec::new(),
+            upper_width: 0.0,
+        };
         let cuts: Vec<Cut> = if picked {
             faces::cuts(self, ctx, &cone, &mut diagnostics)?
+        } else if matches!(ctx.select, Selection::Edges(_)) {
+            edges::edges(self, ctx, &cone, depth)?
+                .into_iter()
+                // The loop's own height, within `faces::TOP_TOL` of the stock top: the bevel
+                // follows the part's edge, not the stock's.
+                .map(|e| flat(e.regions, e.low + depth))
+                .collect()
         } else {
-            vec![Cut {
-                regions: planar::selected_regions(ctx, &ctx.select)?,
-                top: stock_top,
-                depth,
-                under,
-                centre: cone.a + under * cone.t,
-                meet: true,
-                upper: Vec::new(),
-                upper_width: 0.0,
-            }]
+            vec![flat(planar::selected_regions(ctx, &ctx.select)?, stock_top)]
         };
         let params = Params {
             cone,

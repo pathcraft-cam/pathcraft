@@ -93,6 +93,7 @@ fn pocket(d: f64, w: f64, h: f64, r: f64, cx: f64, cy: f64) -> Result<Context, F
         feed_cap: None,
         faces: None,
         thread_faces: None,
+        part_edges: None,
     })
 }
 

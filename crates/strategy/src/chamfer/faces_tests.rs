@@ -3,7 +3,9 @@
 
 use super::faces::WIDTH_TOL;
 use super::*;
+use crate::Bend;
 use crate::dense;
+use crate::material::InProcess;
 use crate::plan;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Vec3;
@@ -294,6 +296,7 @@ fn ctx(s: &Solid, entries: &[u32]) -> Context {
         feed_cap: None,
         faces: Some(Arc::from(of)),
         thread_faces: None,
+        part_edges: None,
     }
 }
 
@@ -787,15 +790,231 @@ fn faces_other_than_slopes_are_refused() {
     assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select/faces/0");
 }
 
-/// A band below the stock top is not bevelled yet (D136, after a facing).
+/// The in-process material after a 20 mm flat end mill faced the whole of `c`'s stock down to
+/// `z` (a raster 10 mm apart, 10 mm beyond the stock on every side).
+fn faced(c: &Context, z: f64) -> Arc<InProcess> {
+    let (lo, hi) = (c.stock.min, c.stock.max);
+    let mut points = Vec::new();
+    let mut y = lo.y - 10.0;
+    let mut forward = true;
+    while y <= hi.y + 10.0 {
+        let (x0, x1) = if forward {
+            (lo.x - 10.0, hi.x + 10.0)
+        } else {
+            (hi.x + 10.0, lo.x - 10.0)
+        };
+        points.push(Vec3::new(x0, y, z));
+        points.push(Vec3::new(x1, y, z));
+        forward = !forward;
+        y += 10.0;
+    }
+    let chain = Chain {
+        bends: vec![Bend::Straight; points.len() - 1],
+        points,
+        material_top: hi.z,
+        enters_material: true,
+        dwell: None,
+        group: 0,
+        entry_room: 0.0,
+        waste: None,
+        lead_room: [0.0; 2],
+        line_room: [0.0; 2],
+        feed_scale: Vec::new(),
+        power: Vec::new(),
+    };
+    let mut t = tool(Cutter::Flat { d: 20.0 });
+    t.number = 1;
+    Arc::new(InProcess::new(
+        c.op_pointer.clone(),
+        c.stock,
+        vec![Arc::new(crate::material::Cut {
+            op_pointer: "/setups/0/operations/0".into(),
+            tool: t,
+            toolpath: Toolpath {
+                axis: pathcraft_geom::UnitVec3::Z,
+                chains: vec![chain],
+                reorder: false,
+                links: Vec::new(),
+            },
+        })],
+    ))
+}
+
+/// D136: a band below the stock top is cut once the stock above it is gone. The stock left
+/// standing within the tool's reach is an error with its place, without the material (the stock
+/// whole) or after a facing that stopped above the band's top.
 #[test]
-fn a_band_below_the_stock_top_is_unsupported() {
+fn a_band_below_the_stock_top_needs_the_stock_above_it_gone() {
     let s = plate();
     let mut c = ctx(&s, &[8, 9, 10, 11]);
     c.stock.max.z = 12.0;
     let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
-    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
-    assert!(e.message.contains("stock top 12"), "{e}");
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.message.contains("the stock stands above"), "{e}");
+    assert!(e.message.contains(" near ("), "{e}");
+    c.material = Some(faced(&c, 11.0));
+    let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
+    assert!(e.message.contains("the stock stands above"), "{e}");
+    // Faced to the band's top: the chamfer as at the stock top, the way out to the stock top.
+    c.material = Some(faced(&c, 10.0));
+    let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    let chain = &p.toolpath.chains[0];
+    assert!(
+        near(chain.points[0].z, 7.5 + WALL_MARGIN),
+        "{:?}",
+        chain.points[0]
+    );
+    assert_eq!(chain.material_top, 12.0);
+    assert!(into_plate(&p, &c, 8.0, 10.0, 2.0) <= 1e-9);
+}
+
+/// D136: the part standing above a band within the tool's reach is an error with its place: a
+/// hole chamfered at the floor of its counterbore, the counterbore's wall beside it.
+#[test]
+fn the_part_above_a_band_within_reach_is_an_error() {
+    // A plate 40 × 40 × 10, a counterbore 16 × 16 down to 6, a hole 10 × 10 below it with a
+    // 1 mm × 45° chamfer (faces 20–23) and its floor at 1.
+    let s = solid(&[
+        square(0.0, 0.0),
+        square(20.0, 0.0),
+        square(20.0, 10.0),
+        square(8.0, 10.0),
+        square(8.0, 6.0),
+        square(6.0, 6.0),
+        square(5.0, 5.0),
+        square(5.0, 1.0),
+        square(0.0, 1.0),
+    ]);
+    let mut c = ctx(&s, &[20, 21, 22, 23]);
+    c.material = Some(faced(&c, 10.0));
+    let e = plan(&chamfer(1.0, ChamferSide::Inside), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.message.contains("the part stands above"), "{e}");
+    assert!(e.message.contains(" near ("), "{e}");
+}
+
+/// The shank counts: an unpicked block beside the band that only the tool's shank, wider than
+/// its flutes, reaches above the flutes' end is an error with the place.
+#[test]
+fn a_wall_only_the_shank_reaches_is_an_error() {
+    // The plate's chamfer (faces 8–11, its top at 10) and a block 10 × 20 × 20 beside it, 8.5
+    // mm beyond the tool's path, which runs 1.5 mm off the plate's walls.
+    let block = solid(&[
+        ([35.0, 0.0, 35.0, 0.0], 0.0),
+        ([30.0, -10.0, 40.0, 10.0], 0.0),
+        ([30.0, -10.0, 40.0, 10.0], 20.0),
+        ([35.0, 0.0, 35.0, 0.0], 20.0),
+    ]);
+    let s = merge(plate(), block);
+    for (shank, hits) in [(20.0, true), (6.0, false)] {
+        let mut c = ctx(&s, &[8, 9, 10, 11]);
+        c.stock.max = Vec3::new(45.0, 20.0, 20.0);
+        // Flutes 3 mm long: the cone, 4 mm wide at their end, reaches 5.5 mm from the walls;
+        // the shank above them its radius.
+        c.tool.flute_length = 3.0;
+        c.tool.shank_d = shank;
+        let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
+        assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+        // Without the shank's reach, only the stock above the band (no material given).
+        assert_eq!(
+            e.message.contains("the part stands above"),
+            hits,
+            "{shank}: {e}"
+        );
+        if hits {
+            assert!(e.message.contains(" near ("), "{e}");
+        }
+    }
+}
+
+/// Just clear: a block beside the band that the shank, its radius just short of the block,
+/// does not reach plans once the stock is faced to the band's top; a shank just wider is the
+/// part error.
+#[test]
+fn a_wall_just_beyond_the_reach_is_clear() {
+    // As in `a_wall_only_the_shank_reaches_is_an_error`: the block stands 8.5 mm beyond the
+    // tool's path.
+    let block = solid(&[
+        ([35.0, 0.0, 35.0, 0.0], 0.0),
+        ([30.0, -10.0, 40.0, 10.0], 0.0),
+        ([30.0, -10.0, 40.0, 10.0], 20.0),
+        ([35.0, 0.0, 35.0, 0.0], 20.0),
+    ]);
+    let s = merge(plate(), block);
+    for (shank, hits) in [(16.9, false), (17.1, true)] {
+        let mut c = ctx(&s, &[8, 9, 10, 11]);
+        c.stock.max = Vec3::new(45.0, 20.0, 20.0);
+        c.tool.flute_length = 3.0;
+        c.tool.shank_d = shank;
+        c.material = Some(faced(&c, 10.0));
+        let r = plan(&chamfer(2.0, ChamferSide::Outside), &c);
+        match (r, hits) {
+            (Ok(p), false) => assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics),
+            (Err(e), true) => {
+                assert!(e.message.contains("the part stands above"), "{shank}: {e}");
+                assert!(e.message.contains(" near ("), "{e}");
+            }
+            (r, _) => panic!("shank {shank}: {:?}", r.map(|p| p.diagnostics)),
+        }
+    }
+}
+
+/// A band whose top lies above the stock top is an error at its faces: the stock does not
+/// hold the part there.
+#[test]
+fn a_band_above_the_stock_top_is_an_error() {
+    let s = plate();
+    let mut c = ctx(&s, &[8, 9, 10, 11]);
+    c.stock.max.z = 9.0;
+    let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.message.contains("above the stock top 9"), "{e}");
+}
+
+/// A facing that stops just above the band's top leaves stock the cone would cut: the stock
+/// error, at the height the facing left.
+#[test]
+fn a_facing_just_above_the_band_is_not_enough() {
+    let s = plate();
+    let mut c = ctx(&s, &[8, 9, 10, 11]);
+    c.stock.max.z = 12.0;
+    c.material = Some(faced(&c, 10.01));
+    let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.message.contains("the stock stands above"), "{e}");
+    assert!(e.message.contains(" near ("), "{e}");
+}
+
+/// A lead-in on a band below the stock top would sweep the tool outside the strip checked
+/// against what stands above it: an error at the field. At the stock top it stays allowed.
+#[test]
+fn a_lead_in_below_the_stock_top_is_refused_at_its_field() {
+    let s = plate();
+    let mut c = ctx(&s, &[8, 9, 10, 11]);
+    c.stock.max.z = 12.0;
+    c.material = Some(faced(&c, 10.0));
+    c.wants_leads = true;
+    let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.pointer.ends_with("/linking/lead_in"), "{}", e.pointer);
+    let mut c = ctx(&s, &[8, 9, 10, 11]);
+    c.wants_leads = true;
+    assert!(plan(&chamfer(2.0, ChamferSide::Outside), &c).is_ok());
+}
+
+/// A stickout that ends below the band's top leaves nothing above it to check: an error, not a
+/// silent pass.
+#[test]
+fn a_band_below_the_stock_top_with_no_reach_above_is_an_error() {
+    let s = plate();
+    let mut c = ctx(&s, &[8, 9, 10, 11]);
+    c.stock.max.z = 12.0;
+    c.material = Some(faced(&c, 10.0));
+    c.tool.stickout = 1.0;
+    let e = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert!(e.message.contains("cannot be checked"), "{e}");
 }
 
 /// The tip's floor and the stock's bottom bound a band's chamfer as a drawing's.
