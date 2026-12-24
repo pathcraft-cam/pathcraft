@@ -14,6 +14,7 @@ use pathcraft_gcode::EventKind;
 use pathcraft_geom::Pose;
 use pathcraft_geom::Vec3;
 use pathcraft_ir::Item;
+use pathcraft_ir::MoveKind;
 use serde_json::json;
 
 const MACHINE: &str = include_str!("../../../machines/generic-linuxcnc-4axis-400x300.json");
@@ -151,13 +152,17 @@ fn loaded(c: &Ctx) -> load::Loaded {
 /// back by the oracle's reader and turned into a pose by the oracle's own forward kinematics.
 /// `kin::fk` of the joint values as written and `oracle::fk` of those the reader returns agree
 /// within 1e-6 mm, and the IR's pose differs from them by the rounding of the written words
-/// only (0.001 mm per linear word; index angles are exact).
-fn round_trip(files: &[(&'static str, Vec<u8>)]) -> usize {
+/// only (0.001 mm per linear word; index angles are exact). Each move is read back as what it
+/// is: a rapid as `G0`, a feed as `G1`, `G2` or `G3` at its feed as the post rounds it, a
+/// reorientation as `G0`. Every IR move and reorientation is matched, or wrote no line (a move
+/// that rounds to no change). Returns the number matched.
+pub(crate) fn round_trip(files: &[(&'static str, Vec<u8>)]) -> usize {
     let (c, _) = ctx(files);
     let loaded = loaded(&c);
     let g = pipeline::generate(&c, &loaded, None).unwrap();
     let machine = pipeline::machine(&c, &loaded).unwrap();
-    let (posted, _) = pipeline::post_mapped(&loaded, machine, &g).unwrap();
+    let (posted, dialect) = pipeline::post_mapped(&loaded, machine, &g).unwrap();
+    let feed_dec = dialect.decimals.feed_mm;
     let (input, _) = pipeline::verify_input(
         &loaded,
         machine,
@@ -169,8 +174,8 @@ fn round_trip(files: &[(&'static str, Vec<u8>)]) -> usize {
     .unwrap();
     let chain = &input.kinematics;
     let reader = crate::sim::reader_machine(&input);
-    // The pose each line's move ends at, by file and line.
-    let mut at: BTreeMap<(usize, usize), Pose> = BTreeMap::new();
+    // The pose each line's move ends at, whether it is a rapid, and its feed, by file and line.
+    let mut at: BTreeMap<(usize, usize), (Pose, bool, f64)> = BTreeMap::new();
     for (fi, f) in posted.files.iter().enumerate() {
         let program = pathcraft_gcode::read(
             f.text.as_bytes(),
@@ -180,10 +185,9 @@ fn round_trip(files: &[(&'static str, Vec<u8>)]) -> usize {
         )
         .unwrap();
         for ev in &program.events {
-            let to = match &ev.kind {
-                EventKind::Rapid { to, .. }
-                | EventKind::Linear { to, .. }
-                | EventKind::Arc { to, .. } => to,
+            let (to, rapid, feed) = match &ev.kind {
+                EventKind::Rapid { to, .. } => (to, true, 0.0),
+                EventKind::Linear { to, f, .. } | EventKind::Arc { to, f, .. } => (to, false, *f),
                 _ => continue,
             };
             // `kin` takes rotary values in radians, the G-code words are degrees.
@@ -204,12 +208,13 @@ fn round_trip(files: &[(&'static str, Vec<u8>)]) -> usize {
                 ev.line
             );
             assert!((oracle.axis.get() - kin.axis.get()).length() <= 1e-9);
-            at.insert((fi, ev.line), kin);
+            at.insert((fi, ev.line), (kin, rapid, feed));
         }
     }
     // Each IR move and reorientation against the pose of the last line it wrote.
     let rounding = 0.0005 * 3.0_f64.sqrt() + 1e-9;
     let mut checked = 0;
+    let mut unwritten = 0;
     for l in &posted.lines {
         let Some(item) = g
             .program
@@ -219,17 +224,56 @@ fn round_trip(files: &[(&'static str, Vec<u8>)]) -> usize {
         else {
             continue;
         };
-        let want = match item {
-            Item::Move(m) => m.to,
-            Item::Reorient { axis, to, .. } => Pose::new(*to, *axis),
+        let (want, feed) = match item {
+            Item::Move(m) => (
+                m.to,
+                match m.kind {
+                    MoveKind::Rapid => None,
+                    MoveKind::Feed { f, .. } | MoveKind::Beam { f, .. } => Some(f),
+                },
+            ),
+            Item::Reorient { axis, to, .. } => (Pose::new(*to, *axis), None),
             _ => continue,
         };
-        let Some(got) = (l.first..l.first + l.count)
+        // A move that rounds to no change writes no line.
+        if l.count == 0 {
+            unwritten += 1;
+            continue;
+        }
+        let &(got, rapid, f) = (l.first..l.first + l.count)
             .rev()
             .find_map(|line| at.get(&(l.file, line)))
-        else {
-            continue;
-        };
+            .unwrap_or_else(|| {
+                panic!(
+                    "block {} item {}: lines {}..{} of file {} read back no move",
+                    l.block,
+                    l.item,
+                    l.first,
+                    l.first + l.count,
+                    l.file
+                )
+            });
+        match feed {
+            None => assert!(
+                rapid,
+                "block {} item {}: read back as a feed",
+                l.block, l.item
+            ),
+            Some(fi) => {
+                assert!(
+                    !rapid,
+                    "block {} item {}: read back as a rapid",
+                    l.block, l.item
+                );
+                let fw = pathcraft_post::rounded(fi, feed_dec).unwrap();
+                assert!(
+                    (f - fw).abs() <= 1e-6 * fw.max(1.0),
+                    "block {} item {}: feed {f} read back, {fw} intended",
+                    l.block,
+                    l.item
+                );
+            }
+        }
         assert!(
             (got.p - want.p).length() <= rounding,
             "block {} item {}: IR {want:?}, read back {got:?}",
@@ -244,6 +288,34 @@ fn round_trip(files: &[(&'static str, Vec<u8>)]) -> usize {
         );
         checked += 1;
     }
+    // Every move and reorientation of the IR is matched or wrote nothing: one the post maps to
+    // no line at all goes nowhere (to where the item before it left the tool, as the move onto
+    // the clearance surface after a turn does), within the rounding.
+    let mapped: std::collections::BTreeSet<(usize, usize)> =
+        posted.lines.iter().map(|l| (l.block, l.item)).collect();
+    let mut last: Option<Pose> = None;
+    let mut items = 0;
+    for (b, block) in g.program.blocks.iter().enumerate() {
+        for (i, item) in block.items.iter().enumerate() {
+            let pose = match item {
+                Item::Move(m) => m.to,
+                Item::Reorient { axis, to, .. } => Pose::new(*to, *axis),
+                _ => continue,
+            };
+            items += 1;
+            if !mapped.contains(&(b, i)) {
+                let at = last.unwrap_or_else(|| panic!("{b}/{i}: unmapped first move {item:?}"));
+                assert!(
+                    (at.p - pose.p).length() <= rounding
+                        && (at.axis.get() - pose.axis.get()).length() <= 1e-9,
+                    "{b}/{i}: {item:?} wrote no line but moves from {at:?}"
+                );
+                unwritten += 1;
+            }
+            last = Some(pose);
+        }
+    }
+    assert_eq!(checked + unwritten, items, "{unwritten} unwritten");
     checked
 }
 

@@ -771,8 +771,8 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
     });
     assert!(solids(&ctx, waterline).unwrap().is_empty());
 
-    // A profile with tabs on the part's silhouette (`select: all`, M2j.18; set on the loaded
-    // job, as the format does not take it yet, M2j.19) gets the solid too.
+    // A profile with tabs on the part's silhouette (`select: all`, M2j.18 and M2j.19) gets the
+    // solid too.
     let mut loaded = picked_job(&stl, wall_profile(&stl, true, true));
     let op = &mut loaded.job.setups[0].operations[0];
     op.geometry.select = pathcraft_job::Selection::All;
@@ -1303,4 +1303,95 @@ fn a_chamfer_on_the_star_plates_band_with_its_cones_passes_the_oracle() {
     job["parts"][0]["source"]["format"] = json!("step");
     let checked = crate::zlevel_tests::check(step, job);
     crate::zlevel_tests::assert_passes(checked.judged.report());
+}
+
+/// A mushroom in the job frame: a 20 x 20 foot from z 0 to 5 under a 30 x 30 head up to 10,
+/// which overhangs it by 5 on every side, centred on (16.5, 16.5).
+fn mushroom() -> pathcraft_mesh::Mesh {
+    use pathcraft_geom::Vec3;
+    let c = 16.5;
+    let ring = |r: f64, z: f64| {
+        [(-r, -r), (r, -r), (r, r), (-r, r)].map(|(x, y)| Vec3::new(c + x, c + y, z))
+    };
+    // 0..4 the foot's bottom, 4..8 its top, 8..12 the head's underside, 12..16 its top; each
+    // counter-clockwise seen from +Z.
+    let mut v = Vec::new();
+    v.extend(ring(10.0, 0.0));
+    v.extend(ring(10.0, 5.0));
+    v.extend(ring(15.0, 5.0));
+    v.extend(ring(15.0, 10.0));
+    let mut t: Vec<[u32; 3]> = vec![[0, 2, 1], [0, 3, 2], [12, 13, 14], [12, 14, 15]];
+    for k in 0..4u32 {
+        let n = (k + 1) % 4;
+        // The foot's and the head's walls, facing out.
+        for lower in [0u32, 8] {
+            t.push([lower + k, lower + n, lower + 4 + n]);
+            t.push([lower + k, lower + 4 + n, lower + 4 + k]);
+        }
+        // The head's underside, the ring between the foot's top and the head's edge, facing
+        // down.
+        t.push([4 + k, 8 + n, 8 + k]);
+        t.push([4 + k, 4 + n, 8 + n]);
+    }
+    pathcraft_mesh::Mesh::new(v, t).unwrap()
+}
+
+/// The mushroom on stock 1.5 mm larger than its head, cut out round its silhouette (the head)
+/// by a 6 mm end mill with two tabs `height` mm high.
+fn mushroom_job(stl: &[u8], height: f64) -> Value {
+    mesh_job(
+        stl,
+        [0.0, 0.0, 0.0],
+        [33.0, 33.0, 10.0],
+        json!({ "kind": "flat", "d": 6 }),
+        json!([{
+            "id": "cut-out", "tool": "finisher",
+            "kind": { "profile": { "side": "outside",
+                                   "tabs": { "count": 2, "width": 10, "height": height } } },
+            "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+            "heights": { "step_down": 2.5 }
+        }]),
+    )
+}
+
+/// Tabs on a silhouette that overhangs its foot (M2j.19): the profile runs round the head
+/// down to the part's lowest point, and its tabs stand 2 mm above that, under the head. The
+/// oracle judges the posted program with the reference's own silhouette tabs: no gouge, the
+/// part held by its tabs, and the two tabs excused as intended leftover.
+#[test]
+fn tabs_under_an_overhanging_silhouette_pass_the_oracle() {
+    let stl = pathcraft_mesh::stl::write_binary(&mushroom());
+    let checked = crate::zlevel_tests::check(stl.clone(), mushroom_job(&stl, 2.0));
+    let report = checked.judged.report();
+    crate::zlevel_tests::assert_passes(report);
+    assert_eq!(report.count("part_not_held"), 0);
+    assert_eq!(
+        report.count("ignored_leftover"),
+        2,
+        "{:#?}",
+        report.findings
+    );
+}
+
+/// The silhouette's bottom (the part's lowest point, no `heights.bottom` given) feeds the tabs'
+/// height check: tabs as high as the part leave nothing to cut above them, refused at the
+/// height.
+#[test]
+fn silhouette_tabs_as_high_as_the_part_are_refused_at_their_height() {
+    let stl = pathcraft_mesh::stl::write_binary(&mushroom());
+    let ctx = ctx_with(&[("dome.stl", stl.clone())]);
+    let loaded = crate::load::load_job(
+        &ctx,
+        &crate::load::JobSource {
+            path: None,
+            job: Some(mushroom_job(&stl, 10.0)),
+            session: false,
+        },
+    )
+    .unwrap();
+    let e = crate::pipeline::check_setup(&ctx, &loaded, None)
+        .err()
+        .expect("tabs as high as the part are refused");
+    let at = format!("{:?}", e.location);
+    assert!(at.contains("/kind/profile/tabs/height"), "{e:?}");
 }

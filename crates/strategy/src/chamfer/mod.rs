@@ -51,7 +51,8 @@
 //! and lead-ins are `profile`'s (`track`).
 //!
 //! **Picked slopes (M2j.6).** On a 3D part the edges come from the chamfer faces picked on it
-//! (`faces`): each band's lower loop is an edge as above, and the band, not the tool, sets where
+//! (`faces`), at the stock top or below it once what stood above is gone (D136): each band's
+//! lower loop is an edge as above, and the band, not the tool, sets where
 //! the cut lies: its top at the band's top, its lower end at the band's lower loop (or at the
 //! operation's narrower `width` below its top), the centre where the flank stays on the band's
 //! free side whatever the tool's angle. The faces give the side, the width and the angle of the
