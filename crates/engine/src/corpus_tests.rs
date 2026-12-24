@@ -202,7 +202,7 @@ fn quarter() -> f64 {
 }
 
 /// A counter-clockwise rectangle from (x, y), w × h, with corner radius r (0: sharp).
-fn rounded_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<(f64, f64, f64)> {
+pub(crate) fn rounded_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<(f64, f64, f64)> {
     if r == 0.0 {
         return vec![
             (x, y, 0.0),
@@ -1903,7 +1903,68 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_TEXT)
         .chain(ENTRIES_FACES)
         .chain(ENTRIES_INLAY)
+        .chain(ENTRIES_ROTARY)
 }
+
+/// Files by name, with their bytes.
+pub(crate) type NamedFiles = Vec<(&'static str, Vec<u8>)>;
+
+/// Every corpus part whose setup turns the part on a rotary axis (M6.18): its name and its job
+/// and part files, under `w/` as `rotary_tests::round_trip` reads them.
+pub(crate) fn rotary_entries() -> Vec<(&'static str, NamedFiles)> {
+    let mut out = Vec::new();
+    for e in all_entries() {
+        let dir = root().join("corpus").join(e.name);
+        let job = std::fs::read(dir.join("job.json")).unwrap();
+        let v: Value = serde_json::from_slice(&job).unwrap();
+        let rotary = v["setups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["workholding"].get("rotary").is_some());
+        if !rotary {
+            continue;
+        }
+        let mut files = vec![("w/job.json", job)];
+        for part in e.part.files() {
+            let name: &'static str = Box::leak(format!("w/{}", part.file()).into_boxed_str());
+            files.push((name, std::fs::read(dir.join(part.file())).unwrap()));
+        }
+        out.push((e.name, files));
+    }
+    out
+}
+
+/// The rotary corpus (M6.18, architecture §12.1): parts turned on the A axis of the library's
+/// 4-axis LinuxCNC mill and cut at index positions, judged on the oracle's tri-dexel stock
+/// against their `verify_part`, and a table job on that machine with its unit mounted. The
+/// meshes are generated in `crate::corpus_rotary`. Part 50, the square bar with pockets on
+/// four faces (`corpus_rotary::featured_bar`), joins once oracle issue #140 is fixed (its job
+/// is on the branch `M6.18-part-50-after-140`).
+const ENTRIES_ROTARY: &[Entry] = &[
+    Entry {
+        name: "49-hex-bar",
+        part: Source::Stl(crate::corpus_rotary::hex_bar),
+    },
+    Entry {
+        name: "51-stepped-bar",
+        part: Source::Stl(crate::corpus_rotary::stepped_bar),
+    },
+    Entry {
+        // The plate of 16-linuxcnc-plate.
+        name: "52-mounted-plate",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[
+                    rounded_rect(0.0, 0.0, 80.0, 50.0, 6.0),
+                    rounded_rect(20.0, 15.0, 40.0, 20.0, 4.0),
+                ],
+                &[],
+            )
+        }),
+    },
+];
 
 /// Operations on picked faces of a 3D part (M2j): the part is the finished shape, which the
 /// oracle judges against.
@@ -3855,6 +3916,11 @@ fn posted_programs_read_back_as_their_ir() {
             },
         )
         .unwrap();
+        // A rotary part is read back through the oracle's kinematics, every move with its kind
+        // and feed: `corpus_rotary_tests::every_rotary_corpus_program_reads_back_as_its_ir`.
+        if pipeline::is_rotary(&loaded, 0) {
+            continue;
+        }
         let resolved = crate::inlay::resolve(&ctx, &loaded).unwrap();
         let loaded = resolved.as_ref().unwrap_or(&loaded);
         let g = pipeline::generate(&ctx, loaded, entry_setup(e).as_deref()).unwrap();
@@ -4057,6 +4123,18 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
             },
         )
         .unwrap();
+        // The reference derives parts for table setups only (D65); a rotary part has its
+        // `verify_part`. A rotary job with tabs or selections would need this comparison: it
+        // fails here instead of being skipped.
+        if pipeline::is_rotary(&loaded, 0) {
+            let ops = std::fs::read_to_string(root().join(job_path(e))).unwrap();
+            assert!(
+                !ops.contains("\"tabs\"") && !ops.contains("\"select\""),
+                "{}: a rotary job with tabs or selections",
+                e.name
+            );
+            continue;
+        }
         let mut d = Vec::new();
         let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
@@ -4154,6 +4232,18 @@ fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
             },
         )
         .unwrap();
+        // The reference derives parts for table setups only (D65); a rotary part has its
+        // `verify_part`. A rotary job with tabs or selections would need this comparison: it
+        // fails here instead of being skipped.
+        if pipeline::is_rotary(&loaded, 0) {
+            let ops = std::fs::read_to_string(root().join(job_path(e))).unwrap();
+            assert!(
+                !ops.contains("\"tabs\"") && !ops.contains("\"select\""),
+                "{}: a rotary job with tabs or selections",
+                e.name
+            );
+            continue;
+        }
         let mut d = Vec::new();
         let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
