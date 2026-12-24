@@ -20,7 +20,7 @@ use serde_json::json;
 const MACHINE: &str = include_str!("../../../machines/generic-linuxcnc-4axis-400x300.json");
 
 /// A context with the 4-axis LinuxCNC mill of the library.
-fn ctx(files: &[(&str, Vec<u8>)]) -> (Ctx, MemHost) {
+pub(crate) fn ctx(files: &[(&str, Vec<u8>)]) -> (Ctx, MemHost) {
     let host = MemHost::default();
     for (p, b) in files {
         host.0.borrow_mut().insert((*p).to_owned(), b.clone());
@@ -34,7 +34,7 @@ fn ctx(files: &[(&str, Vec<u8>)]) -> (Ctx, MemHost) {
 
 /// A 30 × 30 bar 20 mm long on the A axis (the WCS origin on the axis at its left end), faced
 /// to a 24 × 24 square bar from four sides: A = 0, 90, 180 and 270. `edit` changes the job.
-fn square_bar(edit: impl Fn(&mut Value)) -> Vec<(&'static str, Vec<u8>)> {
+pub(crate) fn square_bar(edit: impl Fn(&mut Value)) -> Vec<(&'static str, Vec<u8>)> {
     let stl = box_stl(Vec3::new(0.0, -12.0, -12.0), Vec3::new(20.0, 12.0, 12.0));
     let feeds = json!({ "rpm": 18000, "cut": 1000, "plunge": 300 });
     let face = |id: &str, a: f64| {

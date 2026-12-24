@@ -1385,10 +1385,17 @@ Dialect {
   motion: units (`G21`/`G20`), plane `G17`, absolute `G90`, arc mode `G91.1` where the dialect
   supports it, feed-per-minute `G94`, cancel comp `G40`, cancel canned `G80`, cancel TLO `G49`
   where supported, exact path `G61` where the dialect documents it (D29, [gcode.md](gcode.md) §1),
-  WCS select (`G54`…). A post cannot turn these off. The oracle independently
-  checks that units, plane and distance mode are set explicitly before the first motion.
+  WCS select (`G54`…). A post cannot turn these off. The owner decides, per controller, where
+  `G94`, `G40` or `G80` is left out (`Supports`): stock Smoothieware documents neither cutter
+  compensation nor canned cycles and lists neither `G40` nor `G80`, so its preamble has no
+  cancel words (D102). Units, plane, absolute mode and the WCS are always written. The oracle
+  independently checks that units, plane and distance mode are set explicitly before the first
+  motion.
 * **Postamble**: spindle off, coolant off, retract to `safe_z` with `G0` in the WCS on every
-  controller (never `G28`, and no `G53` in v1), `M30`. A cutting tool's file writes
+  controller (never `G28`, and no `G53` in v1), `M30` where the controller documents it as the
+  program end. Stock Smoothieware documents `M30` as deleting a file from its SD card and lists
+  no `M2`, so its files end after the retract with no end word (D101): a word that could delete
+  a file is never written to end one. A cutting tool's file writes
   `M5` only while the spindle runs and the `G0 Z<safe_z>` only when Z is not at `safe_z` already,
   so neither appears twice; a laser file always writes both. Reason (D26): the oracle can
   verify a retract in the workpiece frame without the machine's `wcs_hint`, and a per-machine
@@ -1679,7 +1686,7 @@ belong to the session: the reset after an `internal_panic` (`session_reset`, §1
 
 * `sim.render_png` draws the oracle's final heightmap, with the thread region's tri-dexel column
   tops in place of its cells where the oracle judged a thread mill (`region_unsupported` where it
-  cannot) (read only; the engine simulates nothing itself) as a PNG whose bytes depend only on the inputs (`commands/render.rs`).
+  cannot), and on a rotary setup the tops of its tri-dexel stock's Z rays (read only; the engine simulates nothing itself) as a PNG whose bytes depend only on the inputs (`commands/render.rs`).
 * `view.scene` is what the 3D view draws, so the UI gets it the way the CLI and MCP would: parts,
   stock and the program the last `toolpath.generate` or `job.run` left in the session, in the
   workpiece frame, each point with tip and tool axis (rule 7), each segment with its move class
@@ -1701,7 +1708,11 @@ belong to the session: the reset after an `internal_panic` (`session_reset`, §1
   `region_snapshots` and `StockPlayer::region`), and a front end draws them in place of the grid
   over their cells as `engine::sim_region`'s mesh, the one its test compares with the oracle's
   stock. The commands return columns, not the mesh: a thread's mesh is millions of triangles,
-  its columns a few megabytes. The engine simulates nothing itself.
+  its columns a few megabytes. A rotary setup plays back its tri-dexel stock, the stock it is
+  judged on (D68): its Z rays come as that `region` (`tri_dexel_snapshots`,
+  `StockPlayer::tri_dexel`), and the path carries the rotary joint's angle at each point, by
+  which a front end turns the scene so the part turns as the program turns it
+  (`engine::sim_rotary`). The engine simulates nothing itself.
 
 **Editing** (`engine::edit`, `commands/edit.rs`). The session holds at most one job open for
 editing, with its undo and redo stacks (`job.new`, `job.open`, `job.close`, `job.get`,

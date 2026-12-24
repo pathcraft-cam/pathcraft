@@ -26,6 +26,8 @@ pub enum Picking {
     Pocket,
     /// A profile's whole loop of walls (M2j.10).
     Profile,
+    /// A chamfer's whole band of slopes (M2j.11).
+    Chamfer,
 }
 
 impl Picking {
@@ -34,6 +36,7 @@ impl Picking {
         match kind {
             "pocket" => Picking::Pocket,
             "profile" => Picking::Profile,
+            "chamfer" => Picking::Chamfer,
             _ => Picking::Faces,
         }
     }
@@ -68,6 +71,7 @@ impl Picking {
             }
             (Picking::Pocket, FaceKindName::Wall) => Ok(vec![face]),
             (Picking::Profile, FaceKindName::Wall) => Ok(wall_loop(scene, part, face)),
+            (Picking::Chamfer, FaceKindName::Slope) => Ok(band(scene, part, face)),
             (_, kind) => Err(self.refusal(shown, kind, k.angle_deg)),
         }
     }
@@ -78,6 +82,7 @@ impl Picking {
             Picking::Faces => "the operation",
             Picking::Pocket => "a pocket",
             Picking::Profile => "a profile",
+            Picking::Chamfer => "a chamfer",
         }
     }
 
@@ -103,6 +108,7 @@ impl Picking {
             Picking::Faces => "any face",
             Picking::Pocket => "a floor and the walls round it",
             Picking::Profile => "the walls round the part or round a cavity",
+            Picking::Chamfer => "a band of slopes (the chamfer's faces)",
         };
         format!(
             "Face {shown} {why}; {} takes {takes}, so it was not added",
@@ -134,6 +140,55 @@ pub fn wall_loop(scene: &PickScene, part: &str, wall: usize) -> Vec<usize> {
     }
     out.sort_unstable();
     out
+}
+
+/// The band of slopes of solid `part` that slope `slope` is in: every slope reached from it
+/// through slopes sharing an edge whose angle to the axis lies within the slopes' own spread
+/// (`pathcraft_strategy::picked::SLOPE_TOL_DEG`) of its, ascending. Bounded by the part's
+/// faces, each visited once.
+pub fn band(scene: &PickScene, part: &str, slope: usize) -> Vec<usize> {
+    let Some(angle) = scene.face_kind(part, slope).and_then(|k| k.angle_deg) else {
+        return vec![slope];
+    };
+    let n = scene.face_count(part);
+    let mut seen = vec![false; n];
+    let mut todo = vec![slope];
+    let mut out = Vec::new();
+    while let Some(f) = todo.pop() {
+        match seen.get_mut(f) {
+            Some(s) if !*s => *s = true,
+            _ => continue,
+        }
+        let Some(k) = scene.face_kind(part, f) else {
+            continue;
+        };
+        let same = k.kind == FaceKindName::Slope
+            && k.angle_deg
+                .is_some_and(|a| (a - angle).abs() <= pathcraft_strategy::picked::SLOPE_TOL_DEG);
+        if !same {
+            continue;
+        }
+        out.push(f);
+        todo.extend(k.neighbours.iter().copied());
+    }
+    out.sort_unstable();
+    out
+}
+
+/// A chamfer's width from its band `faces` of solid `part`: the mean across the axis of its
+/// slopes, each rising from its lowest to its highest point at its angle (a face whose normal
+/// lies φ from the axis rises tan φ per unit across it); `None` without such a slope.
+pub fn band_width(scene: &PickScene, part: &str, faces: &[usize]) -> Option<f64> {
+    let widths: Vec<f64> = faces
+        .iter()
+        .filter_map(|&f| {
+            let k = scene.face_kind(part, f)?;
+            let (lo, hi, phi) = (k.low?, k.high?, k.angle_deg?);
+            let t = pathcraft_geom::m::tan(pathcraft_geom::m::deg_to_rad(phi));
+            (t > 0.0 && t.is_finite()).then(|| (hi - lo) / t)
+        })
+        .collect();
+    (!widths.is_empty()).then(|| widths.iter().sum::<f64>() / widths.len() as f64)
 }
 
 /// Whether the walls `walls` of solid `part` stand round material (their normals point away

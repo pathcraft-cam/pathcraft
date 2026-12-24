@@ -33,8 +33,12 @@ repository, with its source and licence (golden rule 8).
   the job's machine's own dialect, and in
   `dialects`, for every other dialect of the build, either the floors of the same job on the
   same machine with that controller (`{ "floors": { ... } }`) or why it does not apply there
-  (`{ "skip": "<reason>" }`). An optional `lowered` list records each floor lowering the owner
-  approved (D86), for example
+  (`{ "skip": "<reason>" }`). A floors entry may add `"golden": false`: the job still runs on
+  that dialect, but its golden directory (`tests/golden/<part>/<dialect>/`) holds only the verify
+  report, which `cargo xtask verify-corpus` checks its floors against (D115), and no program,
+  where the dialect's programs on other parts already test what it writes (stock Smoothieware
+  keeps programs on five parts, D128). An optional
+  `lowered` list records each floor lowering the owner approved (D86), for example
   `{ "floor": "dialects.grbl.floors.max_warnings", "from": 1, "to": 4, "by": "D84" }`: the floor's
   path as the floor check names it (`floors.<key>` or `dialects.<id>.floors.<key>`), its old and
   new value, and the decision. Each entry holds exactly these four fields; the list holds at most

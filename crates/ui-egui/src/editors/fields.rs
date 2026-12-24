@@ -59,6 +59,11 @@ pub(crate) struct OpContext {
     /// on it is a field. `None` on the table, and for an operation whose tool axis the field
     /// does not edit (`crate::rotary::index_editable`).
     pub index: Option<crate::rotary::RotaryJoint>,
+    /// A V-carving's *Inlay* row (M5.40, `crate::inlay::pocket_row`); `None`: no row.
+    pub inlay: Option<Field>,
+    /// An inlay's plug (M5.40): its row of what it shares with its pocket
+    /// (`crate::inlay::plug_row`), shown in place of the values the plug takes from it.
+    pub plug: Option<Field>,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
@@ -923,6 +928,13 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     ),
             ];
             own.extend(c.floor_clearing.clone());
+            own.extend(c.inlay.clone());
+            // A plug takes its bit, start depth and floor from its pocket (M5.40): its own
+            // values are the inlay's.
+            if let Some(row) = &c.plug {
+                own = vec![row.clone()];
+                own.extend(crate::inlay::plug_fields(&k));
+            }
             (own, Vec::new())
         }
         _ => (Vec::new(), Vec::new()),
@@ -1149,7 +1161,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     if !own.is_empty() {
         out.push(Field::section(&super::kind_title(kind), own));
     }
-    let mut depth = vec![bottom];
+    let mut depth = if c.plug.is_some() {
+        Vec::new()
+    } else {
+        vec![bottom]
+    };
     if levels {
         depth.push(step_down);
     }

@@ -2365,14 +2365,18 @@ impl<'a> Run<'a> {
             return;
         }
         st.arc_chords_reported = true;
+        let setting = d
+            .arc_tolerance_setting
+            .map(|s| format!("; state the controller's `{s}` there"))
+            .unwrap_or_default();
         col.push(
             Finding::new(
                 code::ARC_TOLERANCE,
                 Severity::Block,
                 format!(
                     "the {} controller cuts arcs as line segments and the machine states no arc \
-                     tolerance (`controller.arc_tolerance_mm`): a cut arc could lie inside the \
-                     part by an amount the verifier cannot know",
+                     tolerance (`controller.arc_tolerance_mm`{setting}): a cut arc could lie \
+                     inside the part by an amount the verifier cannot know",
                     d.id
                 ),
             )
