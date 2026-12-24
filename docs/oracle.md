@@ -386,7 +386,13 @@ pub trait HeightField: StockModel {
      start. Cylinder stock too thin for the lattice (a family of rays without material) is
      `unsupported`. A rapid is judged over the box it spans in machine coordinates (a turned box in the
      workpiece frame at a fixed rotary angle), from its lowest point along `u`
-     (`TriDexel::rapid_contact_frame`). The cell, the ray cap and `sweep_search_mm` are the
+     (`TriDexel::rapid_contact_frame`): the tool's circle across `u` swept over that box, so a
+     move along `u` sweeps the circle alone. Material counts when it lies more than
+     `height_noise_mm` above the floor along `u` and reaches into the circle further than the
+     rounding of its ray's ends (f32 spacing and the chord search's accuracy, as the cut takes a
+     touch). A wall the tool cut ends on the circle's edge, as a heightmap cell beside the tool
+     carries the height its cut left it, so a retract or re-entry beside it passes on both
+     models (#140, `oracle/tests/rotary_rapids.rs`). The cell, the ray cap and `sweep_search_mm` are the
      existing values, in new uses for the owner. The verifier judges rotary setups on this
      stock from M6.8 (D68).
    * A ray of more than `dexel_intervals_max` intervals is `unsupported`, never truncated; more
