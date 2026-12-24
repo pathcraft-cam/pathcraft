@@ -978,13 +978,18 @@ fn r3(x: f64) -> f64 {
 }
 
 /// Which frame an operation is planned in, for the solids it shares and the material it reads:
-/// empty for the workpiece frame, `@A=90` for an indexed operation at A = 90°.
+/// empty for the workpiece frame, `@A=90` for an indexed operation at A = 90°, `@wrapped:A` and
+/// `@simultaneous:radial` for the axes that turn as they cut.
 fn frame_key(axis: &pathcraft_job::ToolAxis) -> String {
     match axis {
+        pathcraft_job::ToolAxis::Fixed(_) => String::new(),
         pathcraft_job::ToolAxis::Indexed { joints } => {
             joints.iter().map(|(j, d)| format!("@{j}={d}")).collect()
         }
-        _ => String::new(),
+        // No single frame (`operation_motion` refuses them); a key of their own, never the
+        // workpiece frame's.
+        pathcraft_job::ToolAxis::Wrapped { joint, .. } => format!("@wrapped:{joint}"),
+        pathcraft_job::ToolAxis::Simultaneous { policy } => format!("@simultaneous:{policy}"),
     }
 }
 

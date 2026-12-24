@@ -2527,7 +2527,7 @@
           "default": "around"
         },
         "stepover": {
-          "description": "Distance between passes as a fraction of the effective tool diameter, as for pockets,\nabove 0 and at most 1. Default: 0.4.",
+          "description": "Distance between passes as a fraction of the effective tool diameter, as for pockets,\nabove 0 and at most 1. Default: a pocket's, `POCKET_STEPOVER`.",
           "type": "number",
           "format": "double",
           "default": 0.4

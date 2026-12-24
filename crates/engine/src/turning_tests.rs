@@ -68,7 +68,7 @@ fn turning_axes_validate_and_generation_is_unsupported_axis_mode() {
         let axis = if op["tool_axis"].get("wrapped").is_some() {
             "/setups/0/operations/0/tool_axis/wrapped"
         } else {
-            "/setups/0/operations/0/tool_axis"
+            "/setups/0/operations/0/tool_axis/simultaneous"
         };
         assert!(
             matches!(&e.location, Some(Location::File { pointer: Some(p), .. })
@@ -77,5 +77,52 @@ fn turning_axes_validate_and_generation_is_unsupported_axis_mode() {
             e.location
         );
         assert!(!host.0.borrow().contains_key("w/out.ngc"), "{op}");
+    }
+}
+
+/// Rule 7: `view.scene` never places an operation whose axis turns as it cuts at an angle along
+/// +Z. The setup's rotary view lists the indexed operation and leaves the wrapped and rotary
+/// ones unplaced; asking for the frame of one is `unsupported_axis_mode` at its tool axis.
+#[test]
+fn the_scene_leaves_turning_operations_unplaced() {
+    let mut f = files(wrapped());
+    let mut job: Value = serde_json::from_slice(&f[1].1).unwrap();
+    let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+    ops.push(rotary(json!({ "rotary_finish": { "stepover": 1 } })));
+    ops.push(json!({ "id": "a90", "tool": "t", "kind": { "facing": {} },
+        "tool_axis": { "indexed": { "joints": { "A": 90 } } },
+        "feeds": { "rpm": 18000, "cut": 1000, "plunge": 300 }, "heights": { "bottom": 12 } }));
+    assert_eq!(f[1].0, "w/job.json");
+    f[1].1 = serde_json::to_vec_pretty(&job).unwrap();
+    let (mut c, _) = ctx(&f);
+    let r = Registry::new();
+    let v = r
+        .invoke(&mut c, "view.scene", json!({ "path": "w/job.json" }))
+        .unwrap();
+    let placed: Vec<&str> = v["value"]["rotary"]["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["op"].as_str().unwrap())
+        .collect();
+    assert_eq!(placed, ["a90"], "{v:#}");
+    for (op, at) in [("slot", "wrapped"), ("turn", "simultaneous")] {
+        let e = r
+            .invoke(
+                &mut c,
+                "view.scene",
+                json!({ "path": "w/job.json", "op": op }),
+            )
+            .unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE, "{op}: {e:?}");
+        let want = format!(
+            "/setups/0/operations/{}/tool_axis/{at}",
+            usize::from(op == "turn")
+        );
+        assert!(
+            matches!(&e.location, Some(Location::File { pointer: Some(p), .. }) if *p == want),
+            "{op}: {:?}",
+            e.location
+        );
     }
 }

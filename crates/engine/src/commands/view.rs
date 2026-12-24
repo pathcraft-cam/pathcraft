@@ -98,7 +98,9 @@ pub struct RotaryView {
     pub safe_r: f64,
     /// The radius links stay outside of (`clearance_r`, D64), mm.
     pub clearance_r: f64,
-    /// Each operation of the setup, in the job's order, at its index position.
+    /// Each operation of the setup, in the job's order, at its index position. An operation
+    /// whose tool axis turns as it cuts (`wrapped`, `simultaneous`) stands at no one angle and
+    /// is left out: unplaced, never shown at 0°.
     pub operations: Vec<IndexView>,
 }
 
@@ -573,18 +575,22 @@ fn rotary_and_motion(
         .operations
         .iter()
         .enumerate()
-        .map(|(j, o)| {
+        .filter_map(|(j, o)| {
             let deg = match &o.tool_axis {
+                pathcraft_job::ToolAxis::Fixed(_) => 0.0,
                 pathcraft_job::ToolAxis::Indexed { joints } => {
                     joints.get(joint).copied().unwrap_or(0.0)
                 }
-                _ => 0.0,
+                // Turning as it cuts, the operation stands at no one angle: left unplaced,
+                // never shown at 0° along +Z (rule 7).
+                pathcraft_job::ToolAxis::Wrapped { .. }
+                | pathcraft_job::ToolAxis::Simultaneous { .. } => return None,
             };
-            Ok(IndexView {
+            Some(motion(j).map(|m| IndexView {
                 op: o.id.clone(),
                 deg,
-                to_operation: rows(&motion(j)?),
-            })
+                to_operation: rows(&m),
+            }))
         })
         .collect::<Result<Vec<_>, CommandError>>()?;
     Ok((

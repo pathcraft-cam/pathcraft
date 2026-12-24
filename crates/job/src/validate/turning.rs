@@ -31,6 +31,15 @@ impl Job {
     ) {
         let axis = ptr(at, "tool_axis");
         let kind = op.kind.name();
+        if matches!(op.kind, OpKind::RotaryRough(_))
+            && !matches!(s.stock.shape, StockShape::Cylinder { .. })
+        {
+            e.invalid(
+                ptr(&ptr(at, "kind"), "rotary_rough"),
+                "rotary roughing cuts radial levels down from cylinder stock: give the setup \
+                 `stock.shape.cylinder`",
+            );
+        }
         let rotary_joint = match &s.workholding {
             Workholding::Rotary { joint, .. } => Some(joint.as_str()),
             Workholding::Table => None,
@@ -38,6 +47,7 @@ impl Job {
         match &op.tool_axis {
             ToolAxis::Wrapped { joint, radius } => {
                 let wa = ptr(&axis, "wrapped");
+                // The kind first: a facing wrapped on a table setup is one problem, said once.
                 if !op.kind.wraps() {
                     e.push(
                         code::UNSUPPORTED_AXIS_MODE,
@@ -57,13 +67,15 @@ impl Job {
                     );
                 }
                 let Some(own) = rotary_joint else {
-                    e.push(
+                    if op.kind.wraps() {
+                        e.push(
                         code::UNSUPPORTED_AXIS_MODE,
                         wa,
                         "a wrapped drawing lies on a cylinder about the setup's rotary axis: it \
                          needs rotary workholding (`workholding.rotary`); a table setup \
                          machines with +Z only",
-                    );
+                        );
+                    }
                     return;
                 };
                 let ja = ptr(&wa, "joint");
@@ -115,10 +127,9 @@ impl Job {
                         wa,
                         format!(
                             "gives no `radius`, and the stock cylinder lies off the axis of \
-                             `{own}` (an end of its axis is {} mm from it), so its radius is \
-                             no radius about that axis: give `radius` (mm), or put the stock \
-                             on the axis",
-                            (off * 1000.0).round() / 1000.0
+                             `{own}` (an end of its axis is {off:.3} mm from it), so its radius \
+                             is no radius about that axis: give `radius` (mm), or put the stock \
+                             on the axis"
                         ),
                     );
                 }
@@ -146,7 +157,7 @@ impl Job {
                         ),
                     );
                 }
-                if rotary_joint.is_none() {
+                if rotary_joint.is_none() && op.kind.turns_simultaneously() {
                     e.push(
                         code::UNSUPPORTED_AXIS_MODE,
                         sa,
@@ -168,15 +179,6 @@ impl Job {
                     );
                 }
             }
-        }
-        if matches!(op.kind, OpKind::RotaryRough(_))
-            && !matches!(s.stock.shape, StockShape::Cylinder { .. })
-        {
-            e.invalid(
-                ptr(&ptr(at, "kind"), "rotary_rough"),
-                "rotary roughing cuts radial levels down from cylinder stock: give the setup \
-                 `stock.shape.cylinder`",
-            );
         }
     }
 }

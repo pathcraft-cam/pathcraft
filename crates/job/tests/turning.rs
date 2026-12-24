@@ -257,7 +257,7 @@ fn a_wrap_without_radius_needs_cylinder_stock_on_the_axis() {
         located(e.clone()),
         one(code::INVALID_VALUE, "/tool_axis/wrapped")
     );
-    assert!(e[0].message.contains("2 mm from it"), "{e:?}");
+    assert!(e[0].message.contains("2.000 mm from it"), "{e:?}");
     // Just inside and just outside the bound.
     assert_eq!(
         errors(&cylinder([50.0, 0.0009, 0.0], [1.0, 0.0, 0.0])),
@@ -482,7 +482,7 @@ fn rotary_operations_machine_a_solid_with_end_mills() {
         rotary(json!({ "rotary_finish": { "stepover": 1 } }))(v);
         v["setups"][0]["operations"][0]["geometry"] = json!({ "part": "d" });
     });
-    assert!(!errors(&v).is_empty());
+    assert_eq!(errors(&v), one(code::UNSUPPORTED, "/geometry/part"));
     // A V-bit is refused at the tool.
     let v = job(|v| {
         rotary(json!({ "rotary_rough": {} }))(v);
@@ -490,4 +490,46 @@ fn rotary_operations_machine_a_solid_with_end_mills() {
             json!({ "kind": "vbit", "d": 6, "angle": 90, "tip_d": 0 });
     });
     assert_eq!(errors(&v), one(code::UNSUPPORTED, "/tool"));
+}
+
+/// The stock check of `rotary_rough` runs whatever its axis: with `wrapped` on box stock both
+/// the axis and the stock are reported.
+#[test]
+fn rotary_roughing_reports_its_stock_whatever_its_axis() {
+    let v = job(|v| {
+        rotary(json!({ "rotary_rough": {} }))(v);
+        let op = &mut v["setups"][0]["operations"][0];
+        op["tool_axis"] = json!({ "wrapped": { "joint": "A", "radius": 15 } });
+        v["setups"][0]["stock"]["shape"] =
+            json!({ "box": { "min": [0, -15, -15], "max": [100, 15, 15] } });
+    });
+    assert_eq!(
+        errors(&v),
+        vec![
+            (code::INVALID_VALUE, format!("{OP}/kind/rotary_rough")),
+            (
+                code::UNSUPPORTED_AXIS_MODE,
+                format!("{OP}/tool_axis/wrapped")
+            ),
+        ]
+    );
+}
+
+/// Without the machine the axis is unknown, so the stock cylinder's place is not checked: the
+/// missing machine is the one error, where the job names it.
+#[test]
+fn without_the_machine_the_off_axis_check_waits_for_it() {
+    let v = job(|v| {
+        v["machine"] = json!({ "ref": { "id": "router-4" } });
+        v["setups"][0]["stock"]["shape"]["cylinder"]["center"] = json!([50, 2, 0]);
+    });
+    let e = errors(&v);
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert_eq!(e[0].1, "/machine/ref/id", "{e:?}");
+    // With the machine the same stock is off the axis.
+    let mut machines = BTreeMap::new();
+    let m = Machine::from_json(&machine().to_string()).unwrap();
+    machines.insert(m.id.clone(), m);
+    let e = located(Job::from_json(&v.to_string(), &machines).unwrap_err());
+    assert_eq!(e, one(code::INVALID_VALUE, "/tool_axis/wrapped"));
 }

@@ -563,7 +563,7 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 /// feed modulation), rest machining (`dropcutter`, `zlevel` with `rest`), the shank and holder of
 /// `dropcutter` and of an `engrave` projected onto a part, and adaptive
 /// clearing (the `adaptive` kind and `zlevel` with `adaptive`), whose loops and entries follow
-/// the material it meets. Every other
+/// the material it meets. The rotary kinds have no planner yet (M7.14, M7.15 decide). Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
 /// cached plan of the others needs no key of the earlier operations (architecture §9 "Reuse").
 pub fn reads_material(kind: &OpKind) -> bool {
@@ -576,9 +576,8 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Thread(_)
         | OpKind::LaserLine(_)
         | OpKind::LaserFill(_)
+        | OpKind::RotaryRough(_)
         | OpKind::RotaryFinish(_) => false,
-        // Roughing clears what the earlier operations left (roadmap M7.15).
-        OpKind::RotaryRough(_) => true,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
         // A plain pocket skips the top levels the earlier operations cleared.

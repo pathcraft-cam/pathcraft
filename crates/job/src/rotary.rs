@@ -180,7 +180,8 @@ pub fn axis_in_job(
 
 /// How far the axis of cylinder stock lies from the rotary axis of setup `s` on `machine`: the
 /// larger distance of its two end discs' centres from the axis line (mm), so that both a shift
-/// and a tilt count. `None` for stock that is no cylinder, or where [`axis_in_job`] has no axis.
+/// and a tilt count. `None` for stock that is no cylinder, where [`axis_in_job`] has no axis,
+/// or where a distance is not finite.
 pub fn cylinder_off_axis(s: &Setup, machine: &Machine) -> Option<f64> {
     let stock = StockSolid::of(&s.stock.shape)?;
     let StockSolid::Cylinder {
@@ -194,11 +195,11 @@ pub fn cylinder_off_axis(s: &Setup, machine: &Machine) -> Option<f64> {
     };
     let a = unit(axis)?;
     let (origin, u) = axis_in_job(s, machine, &stock)?;
-    let off = [-0.5, 0.5]
-        .iter()
-        .map(|t| distance(add(center, scale(a, t * length)), origin, u))
-        .fold(0.0, f64::max);
-    off.is_finite().then_some(off)
+    // `try_fold`, not `fold(0.0, f64::max)`: a NaN distance is no answer, never a 0.
+    [-0.5, 0.5].iter().try_fold(0.0_f64, |m, t| {
+        let d = distance(add(center, scale(a, t * length)), origin, u);
+        d.is_finite().then_some(m.max(d))
+    })
 }
 
 impl Job {

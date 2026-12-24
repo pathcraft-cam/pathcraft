@@ -1272,7 +1272,7 @@ pub enum RotaryPasses {
 #[serde(deny_unknown_fields)]
 pub struct RotaryRough {
     /// Distance between passes as a fraction of the effective tool diameter, as for pockets,
-    /// above 0 and at most 1. Default: 0.4.
+    /// above 0 and at most 1. Default: a pocket's, `POCKET_STEPOVER`.
     #[serde(default = "pocket_stepover")]
     pub stepover: f64,
     /// Default: `around`.

@@ -1204,6 +1204,47 @@ impl Job {
         }
     }
 
+    /// A finish that follows the part in one pass (`dropcutter`, `rotary_finish`), described
+    /// as `what`: its `stepover` at `field` is in mm, above 0 and at most the tool's diameter,
+    /// and it takes no `top` or `step_down`.
+    fn one_pass_finish(
+        &self,
+        e: &mut Errors,
+        at: &str,
+        op: &Operation,
+        field: &str,
+        stepover: f64,
+        what: &str,
+    ) {
+        let dia = self.tool(&op.tool).map(|t| t.tool.effective_diameter());
+        if !(stepover.is_finite() && stepover > 0.0) {
+            e.invalid(
+                field.to_owned(),
+                format!("must be above 0 mm, is {stepover}"),
+            );
+        } else if let Some(dia) = dia
+            && stepover > dia
+        {
+            e.invalid(
+                field.to_owned(),
+                format!(
+                    "{stepover} mm is more than the tool diameter {dia} mm (the stepover of \
+                     {what} is in mm, not a fraction); wider passes leave strips the cutter \
+                     never touches"
+                ),
+            );
+        }
+        let ha = ptr(at, "heights");
+        for (name, v) in [("top", op.heights.top), ("step_down", op.heights.step_down)] {
+            if v.is_some() {
+                e.invalid(
+                    ptr(&ha, name),
+                    format!("{what} follows the part in one pass; `{name}` does not apply"),
+                );
+            }
+        }
+    }
+
     fn check_operation(&self, e: &mut Errors, at: &str, op: &Operation, machine: Option<&Machine>) {
         if self.tool_ref(&op.tool).is_none() {
             e.push(
@@ -1309,38 +1350,9 @@ impl Job {
         let planar = match &op.kind {
             OpKind::Dropcutter(d) => {
                 let da = ptr(&kind, "dropcutter");
-                let dia = self.tool(&op.tool).map(|t| t.tool.effective_diameter());
-                if !(d.stepover.is_finite() && d.stepover > 0.0) {
-                    e.invalid(
-                        ptr(&da, "stepover"),
-                        format!("must be above 0 mm, is {}", d.stepover),
-                    );
-                } else if let Some(dia) = dia
-                    && d.stepover > dia
-                {
-                    e.invalid(
-                        ptr(&da, "stepover"),
-                        format!(
-                            "{} mm is more than the tool diameter {dia} mm (the stepover of a \
-                             raster is in mm, not a fraction); wider passes leave strips the \
-                             cutter never touches",
-                            d.stepover
-                        ),
-                    );
-                }
+                self.one_pass_finish(e, at, op, &ptr(&da, "stepover"), d.stepover, "a raster");
                 finite(e, ptr(&da, "angle"), d.angle);
                 slope(e, ptr(&da, "slope"), &d.slope);
-                let ha = ptr(at, "heights");
-                for (name, v) in [("top", op.heights.top), ("step_down", op.heights.step_down)] {
-                    if v.is_some() {
-                        e.invalid(
-                            ptr(&ha, name),
-                            format!(
-                                "a raster follows the part in one pass; `{name}` does not apply"
-                            ),
-                        );
-                    }
-                }
                 false
             }
             OpKind::Waterline(w) => {
@@ -1353,38 +1365,14 @@ impl Job {
             }
             OpKind::RotaryFinish(r) => {
                 let ra = ptr(&kind, "rotary_finish");
-                let dia = self.tool(&op.tool).map(|t| t.tool.effective_diameter());
-                if !(r.stepover.is_finite() && r.stepover > 0.0) {
-                    e.invalid(
-                        ptr(&ra, "stepover"),
-                        format!("must be above 0 mm, is {}", r.stepover),
-                    );
-                } else if let Some(dia) = dia
-                    && r.stepover > dia
-                {
-                    e.invalid(
-                        ptr(&ra, "stepover"),
-                        format!(
-                            "{} mm is more than the tool diameter {dia} mm (the stepover of a \
-                             finish is in mm, not a fraction); wider passes leave strips the \
-                             cutter never touches",
-                            r.stepover
-                        ),
-                    );
-                }
-                // One pass on the surface, as a raster (`dropcutter`): no levels.
-                let ha = ptr(at, "heights");
-                for (name, v) in [("top", op.heights.top), ("step_down", op.heights.step_down)] {
-                    if v.is_some() {
-                        e.invalid(
-                            ptr(&ha, name),
-                            format!(
-                                "a rotary finish follows the part in one pass; `{name}` does not \
-                                 apply"
-                            ),
-                        );
-                    }
-                }
+                self.one_pass_finish(
+                    e,
+                    at,
+                    op,
+                    &ptr(&ra, "stepover"),
+                    r.stepover,
+                    "a rotary finish",
+                );
                 false
             }
             OpKind::Zlevel(z) => {
