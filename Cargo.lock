@@ -2198,6 +2198,7 @@ name = "pathcraft-strategy"
 version = "0.0.0"
 dependencies = [
  "pathcraft-geom",
+ "pathcraft-ir",
  "pathcraft-job",
  "pathcraft-kin",
  "pathcraft-mesh",

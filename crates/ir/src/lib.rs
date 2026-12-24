@@ -536,22 +536,58 @@ fn check_simultaneous_move(m: &Move, from: Pose, joints: &[&str]) -> Vec<(&'stat
         e.push((code::INVALID_IR, format!("target {} is not finite", m.to.p)));
         return e;
     }
-    if m.shape == Shape::Line && m.to.axis.approx_eq(-from.axis, AXIS_TOL) {
-        e.push((
-            code::INVALID_IR,
-            format!(
-                "tool axis {} is opposite the start axis {}: no great circle turns one into \
-                 the other",
-                m.to.axis.get(),
-                from.axis.get()
-            ),
-        ));
-    }
     for h in check_hints(&m.hint, joints) {
         e.push((code::INVALID_IR, h));
     }
-    e.extend(check_turning_motion(m, from));
+    e.extend(check_feed(m));
+    let problem = match m.shape {
+        Shape::Line => turning_line_problem(from, m.to),
+        Shape::Arc { center, normal, .. } => turning_arc_problem(from, m.to, center, normal),
+    };
+    e.extend(problem.map(|p| (code::INVALID_IR, p)));
     e
+}
+
+/// Why a straight move from `from` to `to` cannot turn the tool axis (a `Simultaneous` block,
+/// and a pose chain of the strategy output): the axis turns along the great circle from the
+/// start axis to the end axis, which opposite axes do not define. `None` when it can.
+pub fn turning_line_problem(from: Pose, to: Pose) -> Option<String> {
+    to.axis.approx_eq(-from.axis, AXIS_TOL).then(|| {
+        format!(
+            "tool axis {} is opposite the start axis {}: no great circle turns one into the \
+             other",
+            to.axis.get(),
+            from.axis.get()
+        )
+    })
+}
+
+/// Why an arc from `from` to `to` about the line through `center` along `normal` is not a
+/// rigid turn about that line (a `Simultaneous` block, and a pose chain of the strategy
+/// output): a centre that is not finite, a radius that differs between the ends or is zero
+/// (invariant 3), a tool axis at the end that is not the start axis turned with the tip
+/// ([`arc_turned_axis`]). `None` when it is one.
+pub fn turning_arc_problem(from: Pose, to: Pose, center: Vec3, normal: UnitVec3) -> Option<String> {
+    if !center.is_finite() {
+        return Some(format!("arc centre {center} is not finite"));
+    }
+    if let Some((_, p)) = check_arc_radius(from, to.p, center, normal)
+        .into_iter()
+        .next()
+    {
+        return Some(p);
+    }
+    match arc_turned_axis(from, to.p, center, normal) {
+        Ok(axis) if axis.approx_eq(to.axis, AXIS_TOL) => None,
+        Ok(axis) => Some(format!(
+            "tool axis {} at the arc's end does not turn with the arc: turning {} with the tip \
+             gives {}",
+            to.axis.get(),
+            from.axis.get(),
+            axis.get()
+        )),
+        Err(p) => Some(p),
+    }
 }
 
 fn check_hints(hints: &[JointHint], joints: &[&str]) -> Vec<String> {
@@ -596,41 +632,6 @@ fn check_motion(m: &Move, from: Pose) -> Vec<(&'static str, String)> {
             return e; // the radii are measured in the arc plane, which is wrong then
         }
         e.extend(check_arc_radius(from, m.to.p, center, normal));
-    }
-    e
-}
-
-/// Feed, power and arc checks of the `Simultaneous` mode: an arc turns the tool axis with the
-/// tip about its line ([`arc_turned_axis`]).
-fn check_turning_motion(m: &Move, from: Pose) -> Vec<(&'static str, String)> {
-    let mut e = check_feed(m);
-    if let Shape::Arc { center, normal, .. } = m.shape {
-        if !center.is_finite() {
-            e.push((
-                code::INVALID_IR,
-                format!("arc centre {center} is not finite"),
-            ));
-            return e;
-        }
-        let radius = check_arc_radius(from, m.to.p, center, normal);
-        if !radius.is_empty() {
-            e.extend(radius);
-            return e;
-        }
-        match arc_turned_axis(from, m.to.p, center, normal) {
-            Ok(axis) if axis.approx_eq(m.to.axis, AXIS_TOL) => {}
-            Ok(axis) => e.push((
-                code::INVALID_IR,
-                format!(
-                    "tool axis {} at the arc's end does not turn with the arc: turning {} with \
-                     the tip gives {}",
-                    m.to.axis.get(),
-                    from.axis.get(),
-                    axis.get()
-                ),
-            )),
-            Err(msg) => e.push((code::INVALID_IR, msg)),
-        }
     }
     e
 }

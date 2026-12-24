@@ -35,6 +35,7 @@ pub mod par;
 pub mod picked;
 pub mod planar;
 pub mod pocket;
+pub mod pose;
 pub mod profile;
 pub mod rest;
 pub mod rest3d;
@@ -61,6 +62,10 @@ use pathcraft_geom::Vec3;
 use pathcraft_job::OpKind;
 use pathcraft_job::Selection;
 use pathcraft_job::ToolAxis;
+pub use pose::PoseBend;
+pub use pose::PoseChain;
+pub use pose::PosePoint;
+pub use pose::PoseToolpath;
 use std::fmt;
 
 /// Profiles and pockets keep the tool this much (mm) further from the walls than its radius and
