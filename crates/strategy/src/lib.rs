@@ -529,6 +529,16 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
             format!("{}/kind", ctx.op_pointer),
             format!("{} is planned by `laser::plan`", kind.name()),
         )),
+        // They cut with a simultaneous tool axis only (`Job::validate`), which this build does
+        // not machine (roadmap M7.14, M7.15).
+        OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => Err(StrategyError::new(
+            code::UNSUPPORTED_AXIS_MODE,
+            format!("{}/tool_axis", ctx.op_pointer),
+            format!(
+                "{} turns the part under a radial tool, which this build does not machine yet",
+                kind.name()
+            ),
+        )),
     }
 }
 
@@ -565,7 +575,10 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Chamfer(_)
         | OpKind::Thread(_)
         | OpKind::LaserLine(_)
-        | OpKind::LaserFill(_) => false,
+        | OpKind::LaserFill(_)
+        | OpKind::RotaryFinish(_) => false,
+        // Roughing clears what the earlier operations left (roadmap M7.15).
+        OpKind::RotaryRough(_) => true,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
         // A plain pocket skips the top levels the earlier operations cleared.
@@ -599,7 +612,9 @@ pub fn reads_feed_cap(kind: &OpKind) -> bool {
         | OpKind::Dropcutter(_)
         | OpKind::Engrave(_)
         | OpKind::Thread(_)
-        | OpKind::Adaptive(_) => false,
+        | OpKind::Adaptive(_)
+        | OpKind::RotaryRough(_)
+        | OpKind::RotaryFinish(_) => false,
     }
 }
 

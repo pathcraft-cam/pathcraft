@@ -655,14 +655,51 @@ pub enum ToolAxis {
     Indexed {
         joints: BTreeMap<String, f64>,
     },
-    /// Geometry wrapped around `joint` (roadmap M7).
+    /// A drawing wrapped onto the cylinder of radius `radius` about the setup's rotary joint
+    /// `joint` (architecture §12.1, "Wrapped 2.5D"): its first coordinate runs along the axis,
+    /// its second is arc length on that cylinder, and the tool axis passes through and stands
+    /// perpendicular to the rotary axis. Needs rotary workholding on `joint`.
     Wrapped {
         joint: String,
+        /// The wrap radius (mm, above 0). Default: the radius of the setup's cylinder stock,
+        /// which must then lie on the joint's axis.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        radius: Option<f64>,
     },
-    /// The axis may change on every move (roadmap M7); the policies are defined then.
+    /// The axis may change on every move (architecture §12.1, "`Simultaneous`"): `policy` says
+    /// how it is chosen. Needs rotary workholding.
     Simultaneous {
+        // Read as text so that an unknown name is an error at its pointer
+        // (`SimultaneousPolicy::parse`); the schema lists the names.
+        #[schemars(with = "SimultaneousPolicy")]
         policy: String,
     },
+}
+
+/// How a `simultaneous` tool axis is chosen (architecture §12.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SimultaneousPolicy {
+    /// Through and perpendicular to the setup's rotary axis: what a 4-axis machine with a
+    /// fixed spindle offers.
+    Radial,
+}
+
+impl SimultaneousPolicy {
+    /// Every policy, in the order the messages name them.
+    pub const ALL: [SimultaneousPolicy; 1] = [SimultaneousPolicy::Radial];
+
+    /// The name as written in files.
+    pub fn name(self) -> &'static str {
+        match self {
+            SimultaneousPolicy::Radial => "radial",
+        }
+    }
+
+    /// The policy named `s` as written in files, if there is one.
+    pub fn parse(s: &str) -> Option<SimultaneousPolicy> {
+        Self::ALL.into_iter().find(|p| p.name() == s)
+    }
 }
 
 impl Default for ToolAxis {
@@ -689,6 +726,8 @@ pub enum OpKind {
     Thread(Thread),
     LaserLine(LaserLine),
     LaserFill(LaserFill),
+    RotaryRough(RotaryRough),
+    RotaryFinish(RotaryFinish),
 }
 
 impl OpKind {
@@ -709,6 +748,8 @@ impl OpKind {
             OpKind::Thread(_) => "thread",
             OpKind::LaserLine(_) => "laser_line",
             OpKind::LaserFill(_) => "laser_fill",
+            OpKind::RotaryRough(_) => "rotary_rough",
+            OpKind::RotaryFinish(_) => "rotary_finish",
         }
     }
 
@@ -717,8 +758,59 @@ impl OpKind {
     pub fn needs_solid(&self) -> bool {
         matches!(
             self,
-            OpKind::Dropcutter(_) | OpKind::Waterline(_) | OpKind::Zlevel(_)
+            OpKind::Dropcutter(_)
+                | OpKind::Waterline(_)
+                | OpKind::Zlevel(_)
+                | OpKind::RotaryRough(_)
+                | OpKind::RotaryFinish(_)
         )
+    }
+
+    /// Whether the operation may be wrapped onto a cylinder (`tool_axis: wrapped`,
+    /// architecture §12.1): the 2D operations of roadmap M7.13 (profile, pocket, drill,
+    /// engrave) and the laser's (M7.18). Every kind is listed, so a new one has to say.
+    pub fn wraps(&self) -> bool {
+        match self {
+            OpKind::Profile(_)
+            | OpKind::Pocket(_)
+            | OpKind::Drill(_)
+            | OpKind::Engrave(_)
+            | OpKind::LaserLine(_)
+            | OpKind::LaserFill(_) => true,
+            OpKind::Facing(_)
+            | OpKind::Dropcutter(_)
+            | OpKind::Waterline(_)
+            | OpKind::Zlevel(_)
+            | OpKind::Adaptive(_)
+            | OpKind::Vcarve(_)
+            | OpKind::Chamfer(_)
+            | OpKind::Thread(_)
+            | OpKind::RotaryRough(_)
+            | OpKind::RotaryFinish(_) => false,
+        }
+    }
+
+    /// Whether the operation turns the part under a tool whose axis changes as it cuts
+    /// (`tool_axis: simultaneous`, architecture §12.1): the rotary roughing and finishing, and
+    /// they only. Every kind is listed, so a new one has to say.
+    pub fn turns_simultaneously(&self) -> bool {
+        match self {
+            OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => true,
+            OpKind::Facing(_)
+            | OpKind::Profile(_)
+            | OpKind::Pocket(_)
+            | OpKind::Drill(_)
+            | OpKind::Dropcutter(_)
+            | OpKind::Waterline(_)
+            | OpKind::Zlevel(_)
+            | OpKind::Adaptive(_)
+            | OpKind::Engrave(_)
+            | OpKind::Vcarve(_)
+            | OpKind::Chamfer(_)
+            | OpKind::Thread(_)
+            | OpKind::LaserLine(_)
+            | OpKind::LaserFill(_) => false,
+        }
     }
 
     /// Whether the operation takes a `faces` selection of its 3D part (`geometry.select`,
@@ -1160,6 +1252,56 @@ impl Default for Pocket {
 }
 
 pub const POCKET_STEPOVER: f64 = 0.4;
+
+/// Which way the passes of a rotary operation run (architecture §12.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RotaryPasses {
+    /// Around the rotary axis, one turn of the part per pass, the passes stepping along it.
+    #[default]
+    Around,
+    /// Along the rotary axis, the passes stepping around it.
+    Along,
+}
+
+/// Roughing of a 3D part around the setup's rotary axis (architecture §12.1, roadmap M7.15):
+/// radial levels from the cylinder stock down to the part plus `heights.allowance_xy` and
+/// `allowance_z`, at most `heights.step_down` apart, the tool radial
+/// (`tool_axis: {"simultaneous": {"policy": "radial"}}`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RotaryRough {
+    /// Distance between passes as a fraction of the effective tool diameter, as for pockets,
+    /// above 0 and at most 1. Default: 0.4.
+    #[serde(default = "pocket_stepover")]
+    pub stepover: f64,
+    /// Default: `around`.
+    #[serde(default)]
+    pub passes: RotaryPasses,
+}
+
+impl Default for RotaryRough {
+    fn default() -> Self {
+        RotaryRough {
+            stepover: POCKET_STEPOVER,
+            passes: RotaryPasses::default(),
+        }
+    }
+}
+
+/// Finishing of a 3D part around the setup's rotary axis (architecture §12.1, roadmap M7.14):
+/// passes on the radial cutter-location surface, the cutter dropped along radial lines, the
+/// tool radial (`tool_axis: {"simultaneous": {"policy": "radial"}}`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RotaryFinish {
+    /// Distance between passes in **mm** on the stock's surface, above 0 and at most the
+    /// effective tool diameter, as a raster's (`dropcutter`). Required.
+    pub stepover: f64,
+    /// Default: `around`.
+    #[serde(default)]
+    pub passes: RotaryPasses,
+}
 
 fn pocket_stepover() -> f64 {
     POCKET_STEPOVER

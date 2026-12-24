@@ -653,6 +653,8 @@ mod reuse_tests;
 #[cfg(test)]
 mod rotary_tests;
 #[cfg(test)]
+mod turning_tests;
+#[cfg(test)]
 mod vcarve_tests;
 #[cfg(test)]
 mod zlevel_morph_tests;

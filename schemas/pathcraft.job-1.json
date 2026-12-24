@@ -2107,6 +2107,30 @@
           "required": [
             "laser_fill"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rotary_rough": {
+              "$ref": "#/$defs/RotaryRough"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "rotary_rough"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rotary_finish": {
+              "$ref": "#/$defs/RotaryFinish"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "rotary_finish"
+          ]
         }
       ]
     },
@@ -2432,6 +2456,41 @@
         "keep_down"
       ]
     },
+    "RotaryFinish": {
+      "description": "Finishing of a 3D part around the setup's rotary axis (architecture §12.1, roadmap M7.14):\npasses on the radial cutter-location surface, the cutter dropped along radial lines, the\ntool radial (`tool_axis: {\"simultaneous\": {\"policy\": \"radial\"}}`).",
+      "type": "object",
+      "properties": {
+        "passes": {
+          "description": "Default: `around`.",
+          "$ref": "#/$defs/RotaryPasses",
+          "default": "around"
+        },
+        "stepover": {
+          "description": "Distance between passes in **mm** on the stock's surface, above 0 and at most the\neffective tool diameter, as a raster's (`dropcutter`). Required.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stepover"
+      ]
+    },
+    "RotaryPasses": {
+      "description": "Which way the passes of a rotary operation run (architecture §12.1).",
+      "oneOf": [
+        {
+          "description": "Around the rotary axis, one turn of the part per pass, the passes stepping along it.",
+          "type": "string",
+          "const": "around"
+        },
+        {
+          "description": "Along the rotary axis, the passes stepping around it.",
+          "type": "string",
+          "const": "along"
+        }
+      ]
+    },
     "RotaryRange": {
       "anyOf": [
         {
@@ -2457,6 +2516,24 @@
           ]
         }
       ]
+    },
+    "RotaryRough": {
+      "description": "Roughing of a 3D part around the setup's rotary axis (architecture §12.1, roadmap M7.15):\nradial levels from the cylinder stock down to the part plus `heights.allowance_xy` and\n`allowance_z`, at most `heights.step_down` apart, the tool radial\n(`tool_axis: {\"simultaneous\": {\"policy\": \"radial\"}}`).",
+      "type": "object",
+      "properties": {
+        "passes": {
+          "description": "Default: `around`.",
+          "$ref": "#/$defs/RotaryPasses",
+          "default": "around"
+        },
+        "stepover": {
+          "description": "Distance between passes as a fraction of the effective tool diameter, as for pockets,\nabove 0 and at most 1. Default: 0.4.",
+          "type": "number",
+          "format": "double",
+          "default": 0.4
+        }
+      },
+      "additionalProperties": false
     },
     "Selection": {
       "oneOf": [
@@ -2618,6 +2695,16 @@
       "enum": [
         "min",
         "max"
+      ]
+    },
+    "SimultaneousPolicy": {
+      "description": "How a `simultaneous` tool axis is chosen (architecture §12.1).",
+      "oneOf": [
+        {
+          "description": "Through and perpendicular to the setup's rotary axis: what a 4-axis machine with a\nfixed spindle offers.",
+          "type": "string",
+          "const": "radial"
+        }
       ]
     },
     "Slope": {
@@ -3168,7 +3255,7 @@
           ]
         },
         {
-          "description": "Geometry wrapped around `joint` (roadmap M7).",
+          "description": "A drawing wrapped onto the cylinder of radius `radius` about the setup's rotary joint\n`joint` (architecture §12.1, \"Wrapped 2.5D\"): its first coordinate runs along the axis,\nits second is arc length on that cylinder, and the tool axis passes through and stands\nperpendicular to the rotary axis. Needs rotary workholding on `joint`.",
           "type": "object",
           "properties": {
             "wrapped": {
@@ -3176,6 +3263,14 @@
               "properties": {
                 "joint": {
                   "type": "string"
+                },
+                "radius": {
+                  "description": "The wrap radius (mm, above 0). Default: the radius of the setup's cylinder stock,\nwhich must then lie on the joint's axis.",
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
                 }
               },
               "additionalProperties": false,
@@ -3190,14 +3285,14 @@
           ]
         },
         {
-          "description": "The axis may change on every move (roadmap M7); the policies are defined then.",
+          "description": "The axis may change on every move (architecture §12.1, \"`Simultaneous`\"): `policy` says\nhow it is chosen. Needs rotary workholding.",
           "type": "object",
           "properties": {
             "simultaneous": {
               "type": "object",
               "properties": {
                 "policy": {
-                  "type": "string"
+                  "$ref": "#/$defs/SimultaneousPolicy"
                 }
               },
               "additionalProperties": false,

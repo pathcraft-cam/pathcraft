@@ -158,6 +158,49 @@ pub fn setup_axis(s: &Setup, machine: &Machine) -> Option<([f64; 3], [f64; 3])> 
     }
 }
 
+/// The rotary axis of setup `s` on `machine` in the job frame, as a point and a unit
+/// direction: through the WCS origin (D63) for the stock `stock`, along the joint's direction
+/// turned back by the WCS orientation (job → workpiece). `None` where [`setup_axis`] has none.
+pub fn axis_in_job(
+    s: &Setup,
+    machine: &Machine,
+    stock: &StockSolid,
+) -> Option<([f64; 3], [f64; 3])> {
+    let (d, _) = setup_axis(s, machine)?;
+    let (lo, hi) = stock.bbox();
+    let origin = s.wcs.origin.in_stock(lo, hi);
+    let r = s.wcs.orientation;
+    let u = unit([
+        r[0][0] * d[0] + r[1][0] * d[1] + r[2][0] * d[2],
+        r[0][1] * d[0] + r[1][1] * d[1] + r[2][1] * d[2],
+        r[0][2] * d[0] + r[1][2] * d[1] + r[2][2] * d[2],
+    ])?;
+    Some((origin, u))
+}
+
+/// How far the axis of cylinder stock lies from the rotary axis of setup `s` on `machine`: the
+/// larger distance of its two end discs' centres from the axis line (mm), so that both a shift
+/// and a tilt count. `None` for stock that is no cylinder, or where [`axis_in_job`] has no axis.
+pub fn cylinder_off_axis(s: &Setup, machine: &Machine) -> Option<f64> {
+    let stock = StockSolid::of(&s.stock.shape)?;
+    let StockSolid::Cylinder {
+        axis,
+        center,
+        length,
+        ..
+    } = stock
+    else {
+        return None;
+    };
+    let a = unit(axis)?;
+    let (origin, u) = axis_in_job(s, machine, &stock)?;
+    let off = [-0.5, 0.5]
+        .iter()
+        .map(|t| distance(add(center, scale(a, t * length)), origin, u))
+        .fold(0.0, f64::max);
+    off.is_finite().then_some(off)
+}
+
 impl Job {
     /// The clearance cylinder of rotary setup `setup` (D64): the given radii, or their defaults,
     /// and the check that `stock` (job frame) and every workpiece-frame fixture lie inside
@@ -180,16 +223,7 @@ impl Job {
         };
         let (d, pivot) = setup_axis(s, machine)?;
         let at = format!("/setups/{setup}");
-        let (lo, hi) = stock.bbox();
-        let origin = s.wcs.origin.in_stock(lo, hi);
-        // The axis in the job frame: through the origin, along the machine direction turned back
-        // by the WCS orientation (job → workpiece).
-        let r = s.wcs.orientation;
-        let u = unit([
-            r[0][0] * d[0] + r[1][0] * d[1] + r[2][0] * d[2],
-            r[0][1] * d[0] + r[1][1] * d[1] + r[2][1] * d[2],
-            r[0][2] * d[0] + r[1][2] * d[1] + r[2][2] * d[2],
-        ])?;
+        let (origin, u) = axis_in_job(s, machine, stock)?;
         let mut farthest = vec![("the stock".to_owned(), stock.reach(origin, u))];
         for (i, f) in s.fixtures.iter().enumerate() {
             if f.frame != FixtureFrame::Workpiece {
