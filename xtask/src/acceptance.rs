@@ -81,8 +81,9 @@ pub struct Facts {
 }
 
 fn words(line: &str) -> impl Iterator<Item = &str> {
-    // A comment runs from `(` to `)`; PathCraft writes them on lines of their own.
-    let code = line.split('(').next().unwrap_or_default();
+    // A comment runs from `(` to `)`, or from `;` to the end of the line; PathCraft writes them
+    // on lines of their own.
+    let code = line.split(['(', ';']).next().unwrap_or_default();
     code.split_whitespace()
 }
 
@@ -111,7 +112,7 @@ pub fn facts(text: &str) -> Facts {
         if n > f.longest.0 {
             f.longest = (n, line.to_owned());
         }
-        if n > f.longest_code.0 && !line.trim_start().starts_with('(') {
+        if n > f.longest_code.0 && !line.trim_start().starts_with(['(', ';']) {
             f.longest_code = (n, line.to_owned());
         }
         let ws: Vec<&str> = words(line).collect();
@@ -133,17 +134,20 @@ pub fn facts(text: &str) -> Facts {
 
 /// The words a dialect's preamble must set before the first motion (gcode.md §1, "Modes").
 pub fn preamble_words(d: &Dialect) -> Vec<&'static str> {
-    let mut w = vec!["G17", "G90", "G94", "G40", "G80"];
-    if d.supports.g91_1 {
-        w.push("G91.1");
-    }
-    if d.supports.g49 {
-        w.push("G49");
-    }
-    if d.supports.g61 {
-        w.push("G61");
-    }
-    w
+    let s = &d.supports;
+    [
+        (true, "G17"),
+        (true, "G90"),
+        (s.g94, "G94"),
+        (s.g40, "G40"),
+        (s.g80, "G80"),
+        (s.g91_1, "G91.1"),
+        (s.g49, "G49"),
+        (s.g61, "G61"),
+    ]
+    .into_iter()
+    .filter_map(|(on, w)| on.then_some(w))
+    .collect()
 }
 
 /// Checks one dialect's set: its posted files per part (name and text), as the goldens or a
@@ -479,12 +483,14 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// Every dialect of the build has a set, and every set a dialect of the build: a new dialect
-    /// (Smoothieware, M1.18) fails here until its set is chosen.
+    /// Every dialect of the build that is to be accepted has a set, and every set such a
+    /// dialect: a new dialect fails here until its set is chosen. A dialect with no acceptance
+    /// run (stock Smoothieware, D100) has no set.
     #[test]
     fn every_dialect_has_exactly_one_set() {
         let mut built: Vec<&str> = pathcraft_post::dialects::all()
             .iter()
+            .filter(|d| d.not_accepted.is_none())
             .map(|d| d.id)
             .collect();
         built.sort_unstable();

@@ -5,6 +5,9 @@
     },
     "linuxcnc": {
       "skip": "LinuxCNC has no laser output in this build: its dialect refuses laser work (crates/post, laser output)"
+    },
+    "smoothieware": {
+      "skip": "Smoothieware has no laser output in this build: its dialect refuses laser work (crates/post, laser output)"
     }
   },
   "floors": {

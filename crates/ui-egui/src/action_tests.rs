@@ -45,6 +45,11 @@ const POCKET_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dx
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
 const POCKET_JOB: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/job.json");
 const PART_PATH: &str = crate::abs!("/w/plate.dxf");
+/// A flat-bottom V-carving (corpus 32) for the inlay action (M5.40).
+const INLAY_JOB: &[u8] = include_bytes!("../../../corpus/32-vcarve-flat-drawing/job.json");
+const INLAY_DXF: &[u8] = include_bytes!("../../../corpus/32-vcarve-flat-drawing/part.dxf");
+const INLAY_STL: &[u8] = include_bytes!("../../../corpus/32-vcarve-flat-drawing/part.stl");
+const INLAY_JOB_PATH: &str = crate::abs!("/w/inlay/job.json");
 const BLOCK_PATH: &str = crate::abs!("/w/block.stl");
 /// An example of the start screen (M2b.5): the corpus job with its drawing beside it.
 const EXAMPLE_JOB: &str = crate::abs!("/w/examples/07-pocket-rect/job.json");
@@ -86,6 +91,9 @@ fn input_files() -> SharedHost {
             crate::crossings_tests::SIGN_SVG.as_bytes(),
         ),
         (crate::crossings_tests::SIGN_JOB_PATH, &SIGN_JOB),
+        (INLAY_JOB_PATH, INLAY_JOB),
+        (crate::abs!("/w/inlay/part.dxf"), INLAY_DXF),
+        (crate::abs!("/w/inlay/part.stl"), INLAY_STL),
     ])
 }
 
@@ -684,7 +692,24 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Job");
     s.click(crate::ribbon::CLOSE_JOB);
     s.click(crate::basics::DONT_SAVE);
+    // An inlay (M5.40): a flat-bottom carving's *Make an inlay plug…* opens the inlay form,
+    // whose *Close* sends nothing; opened again, *Add the plug* checks the job and sends one
+    // `job.edit`.
+    dialog.pick(INLAY_JOB_PATH);
+    s.click("Open…");
+    s.click("Operation carve");
+    s.click(crate::inlay::MAKE_PLUG);
+    s.click(crate::editors::inlay_form::CLOSE);
+    s.click("Operation carve");
+    s.click(crate::inlay::MAKE_PLUG);
+    s.type_into("Glue gap (mm)", "0.5");
+    s.type_into("Plug depth (mm)", "4");
+    s.type_into("Margin (mm)", "12");
+    s.click(crate::editors::inlay_form::ADD);
+    s.click(crate::inlay::SHOW_POCKET);
+    s.click("Undo");
     // A job open again, which the replay below compares with the shell's.
+    s.click(crate::ribbon::CLOSE_JOB);
     dialog.pick(crate::abs!("/w/job.json"));
     s.click("Open…");
 }

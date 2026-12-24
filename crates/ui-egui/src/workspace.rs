@@ -241,6 +241,9 @@ pub enum Selection {
     /// The nesting editor of a setup, by id (M5.20, `crate::nest`): copies of the parts packed
     /// onto its stock.
     Nest(String),
+    /// The inlay form of a flat-bottom V-carving, by id (M5.40, `crate::inlay`): its plug,
+    /// with the plug's setup and mirrored part, not yet added.
+    NewInlay(String),
     /// The calculated program of a setup (its G-code and its export state).
     Program(String),
     /// A placeholder row of the job tree for what the job still needs (M2b.18): the inspector
@@ -316,7 +319,7 @@ impl Selection {
             | Selection::Program(s)
             | Selection::Nest(s) => Some(s),
             Selection::Todo(t) => t.setup(),
-            Selection::Op(id) => {
+            Selection::Op(id) | Selection::NewInlay(id) => {
                 let j = job?;
                 let (s, _) = j.find_op(id)?;
                 j.setups().get(s)?["id"].as_str()
@@ -571,7 +574,7 @@ impl Shell {
             self.setup = self.setups.first().cloned();
         }
         let gone = match (&self.ws.selection, &self.ws.job) {
-            (Selection::Op(id), Some(j)) => j.find_op(id).is_none(),
+            (Selection::Op(id) | Selection::NewInlay(id), Some(j)) => j.find_op(id).is_none(),
             (Selection::Part(id), Some(j)) => j.position("parts", id).is_none(),
             (Selection::Tool(id), Some(j)) => j.position("tools", id).is_none(),
             (

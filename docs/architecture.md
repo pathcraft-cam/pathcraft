@@ -1385,10 +1385,17 @@ Dialect {
   motion: units (`G21`/`G20`), plane `G17`, absolute `G90`, arc mode `G91.1` where the dialect
   supports it, feed-per-minute `G94`, cancel comp `G40`, cancel canned `G80`, cancel TLO `G49`
   where supported, exact path `G61` where the dialect documents it (D29, [gcode.md](gcode.md) §1),
-  WCS select (`G54`…). A post cannot turn these off. The oracle independently
-  checks that units, plane and distance mode are set explicitly before the first motion.
+  WCS select (`G54`…). A post cannot turn these off. The owner decides, per controller, where
+  `G94`, `G40` or `G80` is left out (`Supports`): stock Smoothieware documents neither cutter
+  compensation nor canned cycles and lists neither `G40` nor `G80`, so its preamble has no
+  cancel words (D102). Units, plane, absolute mode and the WCS are always written. The oracle
+  independently checks that units, plane and distance mode are set explicitly before the first
+  motion.
 * **Postamble**: spindle off, coolant off, retract to `safe_z` with `G0` in the WCS on every
-  controller (never `G28`, and no `G53` in v1), `M30`. A cutting tool's file writes
+  controller (never `G28`, and no `G53` in v1), `M30` where the controller documents it as the
+  program end. Stock Smoothieware documents `M30` as deleting a file from its SD card and lists
+  no `M2`, so its files end after the retract with no end word (D101): a word that could delete
+  a file is never written to end one. A cutting tool's file writes
   `M5` only while the spindle runs and the `G0 Z<safe_z>` only when Z is not at `safe_z` already,
   so neither appears twice; a laser file always writes both. Reason (D26): the oracle can
   verify a retract in the workpiece frame without the machine's `wcs_hint`, and a per-machine
