@@ -1862,27 +1862,88 @@ pub(crate) type NamedFiles = Vec<(&'static str, Vec<u8>)>;
 /// Every corpus part whose setup turns the part on a rotary axis (M6.18): its name and its job
 /// and part files, under `w/` as `rotary_tests::round_trip` reads them.
 pub(crate) fn rotary_entries() -> Vec<(&'static str, NamedFiles)> {
+    rotary_entries_of(all_entries(), |e| root().join(job_path(e))).unwrap()
+}
+
+/// The rotary entries of `entries`, each job read from `job_of`, the path the corpus runs it
+/// from ([`job_path`]): a part may run a setup of another part's job and then has no
+/// `job.json` of its own (M5.41's inlay plug), so the job is never assumed to be
+/// `corpus/<name>/job.json`. The part files are read beside the job. A job that cannot be read
+/// is an error naming its path, never a skipped entry.
+fn rotary_entries_of<'a>(
+    entries: impl Iterator<Item = &'a Entry>,
+    job_of: impl Fn(&Entry) -> std::path::PathBuf,
+) -> Result<Vec<(&'static str, NamedFiles)>, String> {
     let mut out = Vec::new();
-    for e in all_entries() {
-        let dir = root().join("corpus").join(e.name);
-        let job = std::fs::read(dir.join("job.json")).unwrap();
-        let v: Value = serde_json::from_slice(&job).unwrap();
+    for e in entries {
+        let path = job_of(e);
+        let job = std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+        let v: Value =
+            serde_json::from_slice(&job).map_err(|err| format!("{}: {err}", path.display()))?;
         let rotary = v["setups"]
             .as_array()
-            .unwrap()
-            .iter()
-            .any(|s| s["workholding"].get("rotary").is_some());
+            .is_some_and(|s| s.iter().any(|s| s["workholding"].get("rotary").is_some()));
         if !rotary {
             continue;
         }
+        let dir = path.parent().ok_or_else(|| path.display().to_string())?;
         let mut files = vec![("w/job.json", job)];
         for part in e.part.files() {
             let name: &'static str = Box::leak(format!("w/{}", part.file()).into_boxed_str());
-            files.push((name, std::fs::read(dir.join(part.file())).unwrap()));
+            let file = dir.join(part.file());
+            let bytes = std::fs::read(&file).map_err(|err| format!("{}: {err}", file.display()))?;
+            files.push((name, bytes));
         }
         out.push((e.name, files));
     }
-    out
+    Ok(out)
+}
+
+/// A part without a `job.json` of its own, whose job is another part's table job, is read from
+/// that job and left out as a table part; a rotary part's files are read beside its job.
+#[test]
+fn rotary_entries_read_each_job_where_the_corpus_runs_it() {
+    let tmp = std::env::temp_dir().join(format!("pathcraft-rotary-entries-{}", std::process::id()));
+    let (pocket, plug, bar) = (tmp.join("p-pocket"), tmp.join("p-plug"), tmp.join("p-bar"));
+    for d in [&pocket, &plug, &bar] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let table = json!({ "setups": [{ "workholding": { "vise": {} } }, { "workholding": {} }] });
+    std::fs::write(pocket.join("job.json"), table.to_string()).unwrap();
+    std::fs::write(pocket.join("part.stl"), b"pocket").unwrap();
+    let turned = json!({ "setups": [{ "workholding": { "rotary": { "axis": "A" } } }] });
+    std::fs::write(bar.join("job.json"), turned.to_string()).unwrap();
+    std::fs::write(bar.join("part.stl"), b"bar").unwrap();
+    let entries = [
+        Entry {
+            name: "p-pocket",
+            part: Source::Stl(crate::corpus_rotary::hex_bar),
+        },
+        Entry {
+            name: "p-plug",
+            part: Source::Stl(crate::corpus_rotary::hex_bar),
+        },
+        Entry {
+            name: "p-bar",
+            part: Source::Stl(crate::corpus_rotary::hex_bar),
+        },
+    ];
+    // The plug's directory has no job.json: it runs the pocket's job.
+    let job_of = |e: &Entry| match e.name {
+        "p-plug" => pocket.join("job.json"),
+        name => tmp.join(name).join("job.json"),
+    };
+    let got = rotary_entries_of(entries.iter(), job_of).unwrap();
+    assert_eq!(got.len(), 1);
+    let (name, files) = &got[0];
+    assert_eq!(*name, "p-bar");
+    let names: Vec<&str> = files.iter().map(|(n, _)| *n).collect();
+    assert_eq!(names, ["w/job.json", "w/part.stl"]);
+    assert_eq!(files[1].1, b"bar");
+    // Assuming `<name>/job.json` for the plug is an error naming the path, not a panic.
+    let err = rotary_entries_of(entries.iter(), |e| tmp.join(e.name).join("job.json")).unwrap_err();
+    assert!(err.contains("p-plug"), "{err}");
+    std::fs::remove_dir_all(&tmp).unwrap();
 }
 
 /// The rotary corpus (M6.18, architecture §12.1): parts turned on the A axis of the library's
