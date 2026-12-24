@@ -35,7 +35,9 @@ behind it.
   GRBL 1.1 lists G40, G43.1 and G49, G80, G91.1 and G93/G94 among its modal groups [V] GR-CMD,
   so its preamble carries every mandatory word: `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G54`.
   LinuxCNC documents the same words [V] LC-G, plus G61 as exact path, so its preamble is
-  `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G61`, `G54`. The oracle reads LinuxCNC output
+  `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G61`, `G54`. Stock Smoothieware lists G17,
+  G20/G21, G90, G94 and G54 but none of G40, G49, G80, G91.1 or G61 [V] SMO, so its
+  preamble is `G21`, `G17 G90 G94`, `G54` (D102, §2 item 16). The oracle reads LinuxCNC output
   with the RS274NGC profile (G61 exact path, arc tolerance 0.002 mm, stricter than LC-G's).
   - **Exact path (D29).** On dialects that document G61 as exact-path mode (LinuxCNC, Mach3/4)
     the preamble sets `G61`. Reason: their default blending (G64) lets the cut path deviate
@@ -57,8 +59,9 @@ behind it.
   itself: that depends on a setting the text does not show [J]. `M5` disarms. A laser file has
   no spindle start, coolant (air assist is not modelled), T or M6 words. Spindle files carry no
   `$32` note ([roadmap](roadmap.md), "Open").
-- **Program.** M30 at the end. M0 (a pause) and M2 are in the subset and no post writes them: a
-  program pause in the IR is an `unsupported` error.
+- **Program.** M30 at the end, except on stock Smoothieware, whose documentation has no
+  program end word: its files end after the postamble (D101). M0 (a pause) and M2 are in the
+  subset and no post writes them: a program pause in the IR is an `unsupported` error.
 - **Tool changes.** Default: split files, one file per tool with the full preamble, and
   another file when a tool comes back (architecture §5, which names them). Emit `T… M6` only
   when the machine definition says the controller handles M6 (grblHAL with tool change,
@@ -275,6 +278,20 @@ is a documented divergence between controllers; a post that ignores one can cras
     - **Smoothieware on the owner's Z1** is checked by M6.2 from the test program written in
       M6.1 (research repository, `hardware-checks/makera-z1/rotary.md`): direction, wrap,
       the speed of G0 and G1 of A alone and with X, G93, G20 and offsets.
+
+16. **What the stock Smoothieware post writes** (`crates/post/src/dialects/smoothieware.rs`,
+    whose `//!` note has the details; its files are read by `Profile::smoothieware`, M1.19).
+    - Written from the documentation alone and **not accepted on hardware** (D100): no
+      controller of the owner's runs stock Smoothieware. Each file's header says so.
+    - The preamble `G21`, `G17 G90 G94`, the WCS: G40 and G80 are not listed and their
+      reaction is not documented, and the firmware documents neither cutter compensation nor
+      canned cycles (D102) [V] SMO.
+    - **No program end word** (D101): SMO documents M30 as "Delete file from SD card"
+      (`M30 old_file.gcode`) and lists no M2 [V] SMO. The file ends after `M5`, `M9` and the
+      retract to the clearance height in the WCS.
+    - Arcs as chords (D100), `;` comments [V] SMO, F only on G1 lines (SMO does not say
+      whether G0 and G1 share one feed value), M3 only, no coolant start (M7 and M8 are not
+      listed), split files with no T or M6, no laser work. Lines of at most 70 characters [J].
 
 ## 3. Lexical layer
 
@@ -528,7 +545,11 @@ Sources were last checked on 2026-10-22.
 | M4-MAN | *Mach4 CNC Controller Mill Programming Guide* v1.1 build 3775 (2014): http://www.machsupport.com/wp-content/uploads/2014/05/Mill%20GCode%20Programming.pdf |
 | UC-MAN | UCCNC users manual, manual 1.0047 for software 1.2113: https://www.cncdrive.com/UCCNC/UCCNC_usersmanual.pdf |
 | MAR-xxx | Marlin G-code pages, e.g. https://marlinfw.org/docs/gcode/G002-G003.html (the individual page is cited each time) |
-| SMO | Smoothieware supported G-codes: https://smoothieware.org/supported-g-codes |
+| SMO | Smoothieware supported G-codes (checked 2026-12-09, as are SMO-G2 to SMO-GRBL): https://smoothieware.org/supported-g-codes |
+| SMO-G2 | Smoothieware, G2 and G3: https://smoothieware.org/g2, https://smoothieware.org/g3 |
+| SMO-G28 | Smoothieware, G28: https://smoothieware.org/g28 |
+| SMO-G30 | Smoothieware, G30: https://smoothieware.org/g30 |
+| SMO-GRBL | Smoothieware, grbl mode: https://smoothieware.org/grbl-mode |
 | SMO-6AX | Smoothieware, 6 axis (checked 2026-12-11): https://smoothieware.org/6axis |
 | SMO-END | Smoothieware, Endstops (checked 2026-12-11): https://smoothieware.org/endstops |
 | SMO-CFG | Smoothieware, Configuration options (checked 2026-12-11): https://smoothieware.org/configuration-options |

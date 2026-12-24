@@ -139,6 +139,12 @@ pub const ACTIONS: &[Action] = &[
     op_apply("Add the operation", &["job.validate", "op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
+    // The inlay form's *Add the plug* (M5.40, `crate::inlay`): the job as it would be checked,
+    // then the mirrored part, the plug's setup and the plug in one `job.edit`.
+    act(
+        crate::editors::inlay_form::ADD,
+        &["job.validate", "job.edit"],
+    ),
     // The part inspector's *Align with stock* (M2h.9): the part's anchor onto the same point of
     // the stock's box, one `part.transform` of a `place` step, one undo step.
     act(crate::align::ALIGN_WITH_STOCK, &["part.transform"]),
@@ -331,6 +337,14 @@ pub const OPENERS: &[(&str, &str)] = &[
     // The Arrange group's *Move / turn* (M2e.7): the handles in the 3D view; *Done* applies
     // what they were dragged to.
     (crate::move_turn::MOVE_TURN, crate::move_turn::DONE),
+    // A flat-bottom V-carving's floor pockets (M5.8): the new pocket's editor, filled in.
+    (
+        crate::editors::floor_clearing::CLEARING,
+        "Add the operation",
+    ),
+    (crate::editors::floor_clearing::CORNERS, "Add the operation"),
+    // A flat-bottom V-carving's *Make an inlay plug…* (M5.40): the inlay form.
+    (crate::inlay::MAKE_PLUG, crate::editors::inlay_form::ADD),
     // The Nest group's *Nest parts…* (M5.20): the nesting editor in the inspector.
     (crate::nest::NEST, crate::nest::APPLY),
     // The library window's *Delete library tool* (M2i.5): the prompt, since the library is
@@ -360,6 +374,9 @@ pub const LOCAL: &[&str] = &[
     // *Reset all* and the reset arrows beside changed fields are in [`LOCAL_PREFIXES`].
     "Close new operation",
     "Close new setup",
+    crate::editors::inlay_form::CLOSE,
+    // A plug's *Show the pocket* (M5.40): selects the pocket.
+    crate::inlay::SHOW_POCKET,
     crate::editors::CLOSE_NEW_PROPERTIES,
     crate::editors::CLOSE_NEW_TOOL,
     "Close operation",

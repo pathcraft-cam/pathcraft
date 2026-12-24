@@ -582,8 +582,9 @@ pub fn label(node: &Selection) -> Option<String> {
         Selection::NewOp(_) => NEW_OPERATION.to_owned(),
         Selection::Program(id) => format!("Program of {id}"),
         Selection::Todo(t) => t.label(),
-        // The nesting editor (M5.20) is opened from the ribbon and has no row.
-        Selection::Nest(_) => return None,
+        // The nesting editor (M5.20) is opened from the ribbon and has no row; nor has the
+        // inlay form (M5.40), opened from its carving's editor.
+        Selection::Nest(_) | Selection::NewInlay(_) => return None,
     })
 }
 
@@ -1130,7 +1131,7 @@ impl Shell {
             Selection::Group(s, _) | Selection::Program(s) => setup(s, None),
             Selection::Todo(Todo::Calculate(s)) => setup(s, None),
             Selection::Todo(Todo::Operation(s)) => setup(s, Some(SetupGroup::Operations)),
-            Selection::Op(_) => match node.setup(self.ws.job.as_ref()) {
+            Selection::Op(_) | Selection::NewInlay(_) => match node.setup(self.ws.job.as_ref()) {
                 Some(s) => setup(s, Some(SetupGroup::Operations)),
                 None => Vec::new(),
             },
