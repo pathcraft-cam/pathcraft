@@ -870,6 +870,8 @@ fn a_planned_pocket_leaves_its_island_and_its_surroundings() {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        thread_faces: None,
+        part_edges: None,
     };
     for pattern in [PocketPattern::Offset, PocketPattern::Zigzag] {
         let kind = OpKind::Pocket(Pocket {

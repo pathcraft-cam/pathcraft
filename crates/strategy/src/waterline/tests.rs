@@ -51,6 +51,8 @@ pub(super) fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        thread_faces: None,
+        part_edges: None,
     }
 }
 

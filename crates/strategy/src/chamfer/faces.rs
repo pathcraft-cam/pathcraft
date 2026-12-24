@@ -13,10 +13,10 @@
 //! `unsupported_axis_mode` (`Picked::refuse`). A band's two loops must be level: every corner of
 //! its boundary lies at the band's lowest or highest point (within `picked::FLAT_TOL`), or the
 //! band is an error naming the corner; inside it a cone's tessellation puts vertices on its
-//! surface between the two (M2j.11). Its top must be the stock top (an edge below it, after a
-//! facing, needs the cone read against the part and the in-process material, D136:
-//! `unsupported`), and a wall must stand below its lower loop: a slope that ends on a floor or
-//! on another slope is an error at the place, since the tool's tip would run into it.
+//! surface between the two (M2j.11). Its top lies at or below the stock top (above it is an
+//! error: the stock does not hold the part), and a wall must stand below its lower loop: a slope
+//! that ends on a floor or on another slope is an error at the place, since the tool's tip
+//! would run into it.
 //!
 //! **Its width and angle.** Each face's width across the axis is measured on its true surface:
 //! a planar face's from its plane, Δz / tan φ with φ its normal's angle to the axis; a cone's
@@ -57,6 +57,23 @@
 //! a ledge, or the far wall of a groove, stands within the cone's reach. Part material above the
 //! tip on the tool's side of the loop, within the tool's widest reach of it
 //! (`Picked::material_over`), is an error with its place.
+//!
+//! **What stands above it (D136).** Above the band's top the tool widens into whatever stands
+//! there: the cone up to its flank's top, the body up to the flutes' end, the shank up to the
+//! stickout (the holder above it is the verifier's). Between the band's top and the stock top
+//! the strip the tool sweeps is checked in slices, at those heights, each with the largest
+//! radius in it, so a slice never misses what the tool meets. First the part in every slice
+//! (`Picked::material_over`: a counterbore's wall round a hole chamfered at its floor, a step
+//! behind the edge, a wall that only the shank reaches), then the in-process material at each
+//! slice's foot (`InProcess::regions_at`; the material only shrinks upwards, so the foot's
+//! section holds the slice's). Either is an error with its place; the stock still standing asks
+//! for a facing (or another cut) down to the band's top first. The foot lies
+//! `picked::MATERIAL_MARGIN` above the slice's bottom and the strip keeps that margin off its
+//! boundary, as `Picked::material_over` does for the part, so that a facing exactly to the
+//! band's top leaves nothing there; the section is read with the material's own tolerance
+//! (`material::MIN_TOL`). Without the material in the context the stock stands whole. A
+//! lead-in would leave the checked strip and is refused. A band at the stock top has nothing
+//! above it to check, and a drawing's chamfer keeps the stock-top rule.
 
 use super::Cone;
 use super::Cut;
@@ -65,9 +82,11 @@ use crate::Diagnostic;
 use crate::Severity;
 use crate::StrategyError;
 use crate::code;
+use crate::material;
 use crate::picked;
 use crate::picked::Band;
 use crate::picked::FaceKind;
+use crate::picked::MATERIAL_MARGIN;
 use crate::picked::Picked;
 use crate::picked::ToolSide;
 use crate::picked::WallLoop;
@@ -76,6 +95,8 @@ use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
+use pathcraft_geom::Vertex;
+use pathcraft_geom::difference;
 use pathcraft_geom::m;
 use pathcraft_job::Chamfer;
 use pathcraft_job::ChamferSide;
@@ -133,14 +154,13 @@ pub(super) fn cuts(
     check_sides(op, ctx, &picked, &bands)?;
     let stock_top = ctx.stock.max.z;
     for band in &bands {
-        if (band.high - stock_top).abs() > TOP_TOL {
+        if band.high > stock_top + TOP_TOL {
             return Err(StrategyError::new(
-                code::UNSUPPORTED,
+                code::INVALID_VALUE,
                 picked.at(band.faces.first().copied().unwrap_or(0)),
                 format!(
-                    "the chamfer of faces {} ends at {:.3}, not at the stock top {stock_top}: \
-                     chamfer bevels edges at the stock top; an edge below it, after a facing, \
-                     is not implemented",
+                    "the chamfer of faces {} ends at {:.3}, above the stock top {stock_top}: \
+                     the stock does not hold the part there",
                     entries(&picked, &band.faces),
                     band.high
                 ),
@@ -226,6 +246,7 @@ pub(super) fn cuts(
         let at_foot = cone.a + (foot - tip) * t - (foot - low) * (narrowest / dz);
         let centre = at_top.max(at_foot);
         check_beside(ctx, &picked, &bvh, band, cone, tip, centre)?;
+        check_above(ctx, &picked, &bvh, band, cone, tip, centre)?;
         let alpha = m::atan(g).to_degrees();
         if (theta - alpha).abs() > ANGLE_TOL_DEG {
             let (touches, left) = if theta > alpha {
@@ -313,6 +334,210 @@ fn check_beside(
         ));
     }
     Ok(())
+}
+
+/// The error for the part or the in-process material standing above the band's top within the
+/// tool's reach of its path (module docs, D136): the tool's radius at each height above the top,
+/// the cone's up to its flank's top, the body's up to the flutes' end and the shank's up to the
+/// stickout (the holder above it is the verifier's), checked in slices from the band's top to
+/// the stock top, each with its largest radius. `tip` is the tip's height, `centre` the tool
+/// centre's distance from the lower loop on the tool's side.
+fn check_above(
+    ctx: &Context,
+    picked: &Picked,
+    bvh: &Bvh,
+    band: &Band,
+    cone: &Cone,
+    tip: f64,
+    centre: f64,
+) -> Result<(), StrategyError> {
+    let stock_top = ctx.stock.max.z;
+    if band.high >= stock_top - TOP_TOL {
+        // At the stock top: nothing stands above it.
+        return Ok(());
+    }
+    let named = entries(picked, &band.faces);
+    let at = picked.at(band.faces.first().copied().unwrap_or(0));
+    // A lead-in's arc leaves the strip checked here: its room beside the band is not read
+    // against what stands above it, so it is refused rather than left unchecked.
+    if ctx.wants_leads {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{}/linking/lead_in", ctx.op_pointer),
+            format!(
+                "the chamfer of faces {named} lies below the stock top ({:.3} under                  {stock_top}): a lead-in would sweep the tool outside the area checked against                  what stands above it; remove `lead_in`",
+                band.high
+            ),
+        ));
+    }
+    let axis = crate::fixed_axis(&ctx.tool_axis, &ctx.op_pointer)?;
+    let tool = &ctx.tool;
+    let flute = tool.flute_length.max(0.0);
+    let radius = |z: f64| -> f64 {
+        let h = z - tip;
+        if h <= flute {
+            (cone.a + h.max(0.0) * cone.t).min(cone.big_r)
+        } else {
+            (tool.shank_d / 2.0).max(0.0)
+        }
+    };
+    let end = stock_top.min(tip + tool.stickout.max(0.0));
+    let mut cuts: Vec<f64> = [band.high, tip + cone.h.min(flute), tip + flute, end]
+        .into_iter()
+        .filter(|z| z.is_finite() && *z >= band.high && *z <= end)
+        .collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() <= MATERIAL_MARGIN);
+    let off = centre + ctx.heights.allowance_xy.unwrap_or(0.0).max(0.0) + crate::WALL_MARGIN;
+    // Each slice's foot, top and strip; the part first in every slice, so that a wall the
+    // tool would cut is named before the stock still to be cut away.
+    let mut slices: Vec<(f64, f64, f64, Vec<Region>)> = Vec::new();
+    for w in cuts.windows(2) {
+        ctx.checkpoint()?;
+        let (Some(&z0), Some(&z1)) = (w.first(), w.get(1)) else {
+            continue;
+        };
+        let r = radius(z0 + MATERIAL_MARGIN).max(radius(z1));
+        slices.push((z0, z1, r, strip(picked, band, off, r)?));
+    }
+    if slices.is_empty() {
+        // Below the stock top there is always something above the band to check.
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            at,
+            format!(
+                "the chamfer of faces {named} lies below the stock top {stock_top}, but the \
+                 tool reaches no height above its top {:.3} (stickout {}): what stands above it \
+                 cannot be checked",
+                band.high, tool.stickout
+            ),
+        ));
+    }
+    for (z0, z1, r, strip) in &slices {
+        let (z0, z1, r) = (*z0, *z1, *r);
+        if let Some(p) = strip
+            .iter()
+            .map(|reg| picked.material_over(bvh, reg, z0))
+            .find_map(|found| found.transpose())
+            .transpose()?
+        {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                format!(
+                    "the part stands above the chamfer of faces {named} near {p}, within the \
+                     tool's reach between {z0:.3} and {z1:.3}: the tool, {:.3} mm wide there, \
+                     would cut it",
+                    2.0 * r
+                ),
+            ));
+        }
+    }
+    for (z0, _, _, strip) in &slices {
+        ctx.checkpoint()?;
+        // Just above the slice's foot: a facing exactly to the band's top leaves nothing there.
+        let foot = *z0 + MATERIAL_MARGIN;
+        let material = match ctx.material.as_deref() {
+            Some(ip) => ip.regions_at(axis, foot, material::MIN_TOL)?,
+            // Without the material the stock stands whole.
+            None => {
+                let (lo, hi) = (ctx.stock.min, ctx.stock.max);
+                let outer = Polyline::new(
+                    [
+                        Vec2::new(lo.x, lo.y),
+                        Vec2::new(hi.x, lo.y),
+                        Vec2::new(hi.x, hi.y),
+                        Vec2::new(lo.x, hi.y),
+                    ]
+                    .into_iter()
+                    .map(Vertex::line)
+                    .collect(),
+                    true,
+                )
+                .and_then(|o| Region::new(o, Vec::new()))
+                .map_err(|e| geom_err(&at, e))?;
+                if foot < hi.z { vec![outer] } else { Vec::new() }
+            }
+        };
+        if material.is_empty() {
+            continue;
+        }
+        let shrunk: Vec<Region> = strip
+            .iter()
+            .map(|r| r.offset(-MATERIAL_MARGIN, OffsetLimits::default()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| geom_err(&at, e))?
+            .into_iter()
+            .flatten()
+            .collect();
+        let outside = difference(&shrunk, &material, OffsetLimits::default())
+            .map_err(|e| geom_err(&at, e))?;
+        let inside =
+            difference(&shrunk, &outside, OffsetLimits::default()).map_err(|e| geom_err(&at, e))?;
+        if let Some(p) = inside
+            .first()
+            .and_then(|r| r.outer().vertices().first().map(|v| v.p))
+        {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                format!(
+                    "the stock stands above the chamfer of faces {named} near {p}, at {:.3} and \
+                     up to the stock top {stock_top}, within the tool's reach: cut it down to \
+                     the chamfer's top {:.3} first (a facing, a pocket), or chamfer from a stock \
+                     whose top is the chamfer's",
+                    foot, band.high
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The points within `r` across the axis of the tool's path, `off` from the band's lower loop
+/// on the tool's side.
+fn strip(picked: &Picked, band: &Band, off: f64, r: f64) -> Result<Vec<Region>, StrategyError> {
+    let at = picked.at(band.faces.first().copied().unwrap_or(0));
+    let area = band.lower.signed_area().ok_or_else(|| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            at.clone(),
+            format!(
+                "the lower edge of the chamfer of faces {} is not closed",
+                entries(picked, &band.faces)
+            ),
+        )
+    })?;
+    let ccw = if area >= 0.0 {
+        band.lower.clone()
+    } else {
+        band.lower.reversed()
+    };
+    let loop_region = Region::new(ccw, Vec::new()).map_err(|e| geom_err(&at, e))?;
+    // The area the loop bounds moved `d` towards the tool's side.
+    let moved = |d: f64| -> Result<Vec<Region>, StrategyError> {
+        let by = match band.side {
+            ToolSide::Outside => d,
+            ToolSide::Inside => -d,
+        };
+        loop_region
+            .offset(by, OffsetLimits::default())
+            .map_err(|e| geom_err(&at, e))
+    };
+    let (far, near) = (moved(off + r)?, moved(off - r)?);
+    let out = match band.side {
+        ToolSide::Outside => difference(&far, &near, OffsetLimits::default()),
+        ToolSide::Inside => difference(&near, &far, OffsetLimits::default()),
+    };
+    out.map_err(|e| geom_err(&at, e))
+}
+
+fn geom_err(at: &str, e: pathcraft_geom::GeomError) -> StrategyError {
+    StrategyError::new(
+        code::INVALID_VALUE,
+        at.to_owned(),
+        format!("the area the tool reaches above the chamfer: {e}"),
+    )
 }
 
 /// The area on the tool's side of wall loop `w` within `reach` of it: the loop's region grown

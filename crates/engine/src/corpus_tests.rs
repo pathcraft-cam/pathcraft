@@ -134,6 +134,8 @@ enum Source {
     /// Several parts of a job, one file of each format at most (M5.20's nested sheet of a DXF,
     /// an SVG and an STL part): `part.dxf`, `part.svg`, `part.stl`.
     Sheet(&'static [Source]),
+    /// A STEP part, `part.step` (M2j.16: a chamfer on its picked edges).
+    Step(fn() -> String),
 }
 
 impl Source {
@@ -152,6 +154,7 @@ impl Source {
             Source::StlNamed(name, _) => name,
             Source::Dxf(_) => "part.dxf",
             Source::Svg(_) => "part.svg",
+            Source::Step(_) => "part.step",
             Source::Sheet(_) => "",
         }
     }
@@ -159,7 +162,7 @@ impl Source {
     fn bytes(&self) -> Vec<u8> {
         match self {
             Source::Stl(f) | Source::StlNamed(_, f) => pathcraft_mesh::stl::write_binary(&f()),
-            Source::Dxf(f) | Source::Svg(f) => f().into_bytes(),
+            Source::Dxf(f) | Source::Svg(f) | Source::Step(f) => f().into_bytes(),
             Source::Sheet(_) => Vec::new(),
         }
     }
@@ -202,7 +205,7 @@ fn quarter() -> f64 {
 }
 
 /// A counter-clockwise rectangle from (x, y), w × h, with corner radius r (0: sharp).
-fn rounded_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<(f64, f64, f64)> {
+pub(crate) fn rounded_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Vec<(f64, f64, f64)> {
     if r == 0.0 {
         return vec![
             (x, y, 0.0),
@@ -1695,6 +1698,49 @@ const ENTRIES_CARVED: &[Entry] = &[
     },
 ];
 
+/// The inlay design of `47-inlay-pocket` and `48-inlay-plug` (mm; the job places it on the
+/// 64 × 40 board): a
+/// block letter A with a triangular counter, which stands as an island in the pocket and is a
+/// hole in the plug, and a four-pointed star with points of 44°, every corner sharp. Every
+/// stroke is at least 3.7 mm wide, so the 1 mm end mill clears the floor beside the 60° bit's
+/// walls (1 mm + 2 · 2 mm · tan 30°) wherever a round tool fits. Original shapes, drawn here.
+fn inlay_design() -> Vec<Vec<(f64, f64, f64)>> {
+    let at = |pts: &[(f64, f64)]| {
+        pts.iter()
+            .map(|&(x, y)| (6.0 + 1.25 * x, 5.5 + 1.25 * y, 0.0))
+            .collect::<Vec<_>>()
+    };
+    vec![
+        at(&[
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (5.0, 4.0),
+            (11.0, 4.0),
+            (12.0, 0.0),
+            (16.0, 0.0),
+            (10.0, 20.0),
+            (6.0, 20.0),
+        ]),
+        at(&[(6.2, 7.0), (9.8, 7.0), (8.0, 13.0)]),
+        star(42.0, 18.0, 4, 11.0, 4.5),
+    ]
+}
+
+/// The inlay pair (M5.41, D79): one job with two boards, `47-inlay-pocket` running the pocket's
+/// and `48-inlay-plug` the plug's (its `expect.json` names the pocket's job). The plug's part is
+/// the pocket's drawing placed mirrored, so it has no file of its own.
+const ENTRIES_INLAY: &[Entry] = &[
+    Entry {
+        name: "47-inlay-pocket",
+        part: Source::Dxf(|| dxf(4, &inlay_design(), &[])),
+    },
+    Entry {
+        // No file of its own (`the_plug_part_has_no_file_of_its_own`).
+        name: "48-inlay-plug",
+        part: Source::Sheet(&[]),
+    },
+];
+
 /// The M4 corpus (M4.12): pockets cleared by `adaptive` within its engagement target (open
 /// beside the stock, a slot, sharp corners, around an island) and a pocket for rest machining
 /// (a 6 mm rough, a 2 mm rest pass). M4's exit criteria on them are in `corpus_m4_tests`.
@@ -1797,6 +1843,12 @@ const ENTRIES_CONE: &[Entry] = &[
         name: "42-chamfer-picked-slopes",
         part: Source::Stl(|| chamfered_block(60.0, 40.0, 12.0, 2.0, 2.0)),
     },
+    Entry {
+        // The same finished block in a stock 2 mm higher (M2j.7): faced down to the block's
+        // top, then chamfered on its picked bevel faces, below the stock top.
+        name: "46-chamfer-below-stock-top",
+        part: Source::Stl(|| chamfered_block(60.0, 40.0, 12.0, 2.0, 2.0)),
+    },
 ];
 
 /// A block `w` × `d` × `h` from the origin whose four top edges are bevelled `width` wide and
@@ -1837,6 +1889,161 @@ pub(crate) fn profile_walls_plate() -> Mesh {
 
 /// Every corpus entry, 3D then 2D, then the nested sheet, the carved drawing, M4's pockets, the
 /// cone-cutter parts, the engraved plate and the engraved barrel.
+/// Thread milling on a 3D part's faces (M5.54, D139): `threaded_block`, its two circles drawn
+/// for the drill and the profile that make the blank, and threads picked on the STL's faces.
+const ENTRIES_THREAD: &[Entry] = &[Entry {
+    name: "43-thread-faces",
+    part: Source::Sheet(&[
+        Source::Dxf(|| dxf(4, &[], &[(15.0, 15.0, 2.46), (45.0, 15.0, 2.95)])),
+        Source::Stl(threaded_block),
+    ]),
+}];
+
+/// Steps round each circle of `threaded_block`.
+const THREAD_BLOCK_STEPS: usize = 256;
+
+/// The block of `43-thread-faces` (mm, job frame): 60 × 30 × 15, two 30 × 30 cells. The left one
+/// holds a blind bore of Ø 4.92 (the M6 × 1 hole's drill) 12 deep at (15, 15), a circumscribed
+/// 256-gon so the mesh's wall holds the true circle; the right one a Ø 5.9 stud (an M6 6g blank)
+/// at (45, 15), an inscribed 256-gon, in an annular groove 10 deep out to r = 12.95 (the Ø 10 end
+/// mill's path round it), circumscribed. Corners are welded, so the two cells share their side
+/// and the mesh is closed. [`THREAD_BORE_TRIANGLE`] and [`THREAD_STUD_TRIANGLE`] are a triangle
+/// of the bore's wall and of the stud's side, which the job's face selections name.
+fn threaded_block() -> pathcraft_mesh::Mesh {
+    use pathcraft_geom::m;
+    use std::f64::consts::PI;
+    let n = THREAD_BLOCK_STEPS;
+    let mut verts: Vec<pathcraft_geom::Vec3> = Vec::new();
+    let mut ids: std::collections::BTreeMap<[i64; 3], u32> = std::collections::BTreeMap::new();
+    let mut id = |p: [f64; 3]| -> u32 {
+        let key = p.map(|c| (c * 1e7).round() as i64);
+        *ids.entry(key).or_insert_with(|| {
+            verts.push(pathcraft_geom::Vec3::new(p[0], p[1], p[2]));
+            (verts.len() - 1) as u32
+        })
+    };
+    let angle = |k: usize| 2.0 * PI * (k % n) as f64 / n as f64;
+    // A ring about (cx, cy) at height z: radius r, or the cell's square side (half 15).
+    let mut ring = |cx: f64, cy: f64, r: Option<f64>, z: f64| -> Vec<u32> {
+        (0..n)
+            .map(|k| {
+                let (c, s) = (m::cos(angle(k)), m::sin(angle(k)));
+                let t = r.unwrap_or_else(|| 15.0 / c.abs().max(s.abs()));
+                id([cx + t * c, cy + t * s, z])
+            })
+            .collect()
+    };
+    let circ = 1.0 / m::cos(PI / n as f64);
+    let (top, bore_floor, groove_floor) = (15.0, 3.0, 5.0);
+    // Left cell: the bore.
+    let (ax, ay) = (15.0, 15.0);
+    let bt = ring(ax, ay, Some(2.46 * circ), top);
+    let bb = ring(ax, ay, Some(2.46 * circ), bore_floor);
+    let at = ring(ax, ay, None, top);
+    let ab = ring(ax, ay, None, 0.0);
+    // Right cell: the stud in its groove.
+    let (bx, by) = (45.0, 15.0);
+    let st = ring(bx, by, Some(2.95), top);
+    let sb = ring(bx, by, Some(2.95), groove_floor);
+    let gb = ring(bx, by, Some(12.95 * circ), groove_floor);
+    let gt = ring(bx, by, Some(12.95 * circ), top);
+    let ot = ring(bx, by, None, top);
+    let ob = ring(bx, by, None, 0.0);
+    let (af, ac, sc, oc) = (
+        id([ax, ay, bore_floor]),
+        id([ax, ay, 0.0]),
+        id([bx, by, top]),
+        id([bx, by, 0.0]),
+    );
+    let on_shared = |verts: &[pathcraft_geom::Vec3], a: u32, b: u32| {
+        [a, b]
+            .iter()
+            .all(|&v| (verts[v as usize].x - 30.0).abs() < 1e-6)
+    };
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        // The bore's cell: its top round the bore, the bore's wall facing the axis, its floor.
+        tris.push([bt[k], at[k], at[k1]]);
+        tris.push([bt[k], at[k1], bt[k1]]);
+        tris.push([bb[k], bt[k1], bb[k1]]);
+        tris.push([bb[k], bt[k], bt[k1]]);
+        tris.push([af, bb[k], bb[k1]]);
+        // The stud's cell: its top, its side, the groove's floor and outer wall, the top round it.
+        tris.push([sc, st[k], st[k1]]);
+        tris.push([sb[k], sb[k1], st[k1]]);
+        tris.push([sb[k], st[k1], st[k]]);
+        tris.push([sb[k], gb[k], gb[k1]]);
+        tris.push([sb[k], gb[k1], sb[k1]]);
+        tris.push([gb[k], gt[k1], gb[k1]]);
+        tris.push([gb[k], gt[k], gt[k1]]);
+        tris.push([gt[k], ot[k], ot[k1]]);
+        tris.push([gt[k], ot[k1], gt[k1]]);
+        // Both cells' outer sides (not the side they share) and their bottoms.
+        for (t, b, c) in [(&at, &ab, ac), (&ot, &ob, oc)] {
+            if !on_shared(&verts, b[k], b[k1]) {
+                tris.push([b[k], b[k1], t[k1]]);
+                tris.push([b[k], t[k1], t[k]]);
+            }
+            tris.push([c, b[k1], b[k]]);
+        }
+    }
+    pathcraft_mesh::Mesh::new(verts, tris).unwrap()
+}
+
+/// A triangle of the bore's wall in [`threaded_block`] (the third of the first step).
+pub(crate) const THREAD_BORE_TRIANGLE: u32 = 2;
+/// A triangle of the stud's side in [`threaded_block`] (the seventh of the first step).
+pub(crate) const THREAD_STUD_TRIANGLE: u32 = 6;
+
+/// `43-thread-faces` picks a triangle of the bore's wall for the nut and one of the stud's side
+/// for the bolt: each a vertical facet whose corners lie on its cylinder's polygon about its
+/// axis (the bore's at (15, 15), the stud's at (45, 15)), not on the groove's or the block's.
+#[test]
+fn the_thread_corpus_picks_the_bore_and_the_stud() {
+    let m = threaded_block();
+    let on = |t: u32, cx: f64| -> Vec<f64> {
+        let tri = m.triangles()[t as usize];
+        let p: Vec<_> = tri.iter().map(|&v| m.vertices()[v as usize]).collect();
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        assert!(
+            n.z.abs() < 1e-9 * n.length(),
+            "triangle {t} is not vertical"
+        );
+        p.iter()
+            .map(|q| pathcraft_geom::Vec2::new(q.x - cx, q.y - 15.0).length())
+            .collect()
+    };
+    // The circumscribed polygons: the bore's of 4.92 mm, the stud's of 5.9 mm, their corners
+    // a little outside the circles.
+    for (t, cx, r) in [
+        (THREAD_BORE_TRIANGLE, 15.0, 2.46),
+        (THREAD_STUD_TRIANGLE, 45.0, 2.95),
+    ] {
+        for d in on(t, cx) {
+            assert!(
+                d >= r - 1e-9 && d < r + 0.01,
+                "triangle {t}: {d} from the axis"
+            );
+        }
+    }
+    let job: Value = serde_json::from_slice(
+        &std::fs::read(root().join("corpus/43-thread-faces/job.json")).unwrap(),
+    )
+    .unwrap();
+    let ops = &job["setups"][0]["operations"];
+    assert_eq!(ops[2]["id"], "nut");
+    assert_eq!(
+        ops[2]["geometry"]["select"]["faces"],
+        json!([THREAD_BORE_TRIANGLE])
+    );
+    assert_eq!(ops[3]["id"], "bolt");
+    assert_eq!(
+        ops[3]["geometry"]["select"]["faces"],
+        json!([THREAD_STUD_TRIANGLE])
+    );
+}
+
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
     ENTRIES
         .iter()
@@ -1852,9 +2059,143 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_LASER_PROJECTED)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
-        .chain(ENTRIES_THREAD)
+        .chain(ENTRIES_THREAD_PARTS)
         .chain(ENTRIES_FACES)
+        .chain(ENTRIES_THREAD)
+        .chain(ENTRIES_EDGES)
+        .chain(ENTRIES_INLAY)
+        .chain(ENTRIES_ROTARY)
 }
+
+/// The edge-chamfer corpus (M2j.16, D137): a STEP block with rounded corners and a hole
+/// through it ([`edge_block`]), cut from a box by its drawn outline and hole (`part.dxf`), then
+/// its top outline chamfered outside and the hole's top edge inside, both picked as edges; the
+/// setup's `verify_part` is the block, which the reference bevels as the job says (M2j.15).
+#[cfg(feature = "step")]
+const ENTRIES_EDGES: &[Entry] = &[Entry {
+    name: "45-chamfer-edges",
+    part: Source::Sheet(&[
+        Source::Step(edge_block),
+        Source::Dxf(|| {
+            dxf(
+                4,
+                &[rounded_rect(0.0, 0.0, 60.0, 40.0, 6.0)],
+                &[(30.0, 20.0, 8.0)],
+            )
+        }),
+    ]),
+}];
+#[cfg(not(feature = "step"))]
+const ENTRIES_EDGES: &[Entry] = &[];
+
+/// The block of `45-chamfer-edges` (mm): 60 × 40 × 12, its vertical edges rounded to 6 mm, a
+/// hole of 8 mm radius through it at (30, 20). Its top outline is edges 2 to 9 of the import,
+/// the hole's top edge edge 1 ([`the_edge_corpus_picks_the_top_loops`]).
+#[cfg(feature = "step")]
+fn edge_block() -> String {
+    pathcraft_import::step::block_file([60.0, 40.0, 12.0], 6.0, &[[30.0, 20.0, 8.0]])
+}
+
+/// The edges `45-chamfer-edges` picks are the block's top outline and its hole's top edge.
+#[cfg(feature = "step")]
+#[test]
+fn the_edge_corpus_picks_the_top_loops() {
+    use pathcraft_geom::Vec2;
+    let text = edge_block();
+    let (m, report) = pathcraft_import::step::read(
+        text.as_bytes(),
+        pathcraft_mesh::stl::Units::Millimetres,
+        pathcraft_import::step::Limits::default(),
+    )
+    .unwrap();
+    let at = |i: usize| -> Vec<pathcraft_geom::Vec3> {
+        report.edges[i]
+            .vertices
+            .iter()
+            .map(|&v| m.vertices()[v as usize])
+            .collect()
+    };
+    let on_top = |i: usize| at(i).iter().all(|p| (p.z - 12.0).abs() < 1e-9);
+    let on_hole = |i: usize| {
+        at(i)
+            .iter()
+            .all(|p| (Vec2::new(p.x - 30.0, p.y - 20.0).length() - 8.0).abs() < 1e-6)
+    };
+    let top: Vec<usize> = (0..report.edges.len()).filter(|&i| on_top(i)).collect();
+    assert_eq!(top, (1..=9).collect::<Vec<_>>());
+    assert!(on_hole(1));
+    assert!((2..=9).all(|i| !on_hole(i)));
+    let job: Value = serde_json::from_slice(
+        &std::fs::read(root().join("corpus/45-chamfer-edges/job.json")).unwrap(),
+    )
+    .unwrap();
+    let ops = &job["setups"][0]["operations"];
+    assert_eq!(
+        ops[2]["geometry"]["select"]["edges"],
+        json!([2, 3, 4, 5, 6, 7, 8, 9])
+    );
+    assert_eq!(ops[3]["geometry"]["select"]["edges"], json!([1]));
+}
+
+/// Files by name, with their bytes.
+pub(crate) type NamedFiles = Vec<(&'static str, Vec<u8>)>;
+
+/// Every corpus part whose setup turns the part on a rotary axis (M6.18): its name and its job
+/// and part files, under `w/` as `rotary_tests::round_trip` reads them.
+pub(crate) fn rotary_entries() -> Vec<(&'static str, NamedFiles)> {
+    let mut out = Vec::new();
+    for e in all_entries() {
+        let dir = root().join("corpus").join(e.name);
+        let job = std::fs::read(dir.join("job.json")).unwrap();
+        let v: Value = serde_json::from_slice(&job).unwrap();
+        let rotary = v["setups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["workholding"].get("rotary").is_some());
+        if !rotary {
+            continue;
+        }
+        let mut files = vec![("w/job.json", job)];
+        for part in e.part.files() {
+            let name: &'static str = Box::leak(format!("w/{}", part.file()).into_boxed_str());
+            files.push((name, std::fs::read(dir.join(part.file())).unwrap()));
+        }
+        out.push((e.name, files));
+    }
+    out
+}
+
+/// The rotary corpus (M6.18, architecture §12.1): parts turned on the A axis of the library's
+/// 4-axis LinuxCNC mill and cut at index positions, judged on the oracle's tri-dexel stock
+/// against their `verify_part`, and a table job on that machine with its unit mounted. The
+/// meshes are generated in `crate::corpus_rotary`. Part 50, the square bar with pockets on
+/// four faces (`corpus_rotary::featured_bar`), joins once oracle issue #140 is fixed (its job
+/// is on the branch `M6.18-part-50-after-140`).
+const ENTRIES_ROTARY: &[Entry] = &[
+    Entry {
+        name: "49-hex-bar",
+        part: Source::Stl(crate::corpus_rotary::hex_bar),
+    },
+    Entry {
+        name: "51-stepped-bar",
+        part: Source::Stl(crate::corpus_rotary::stepped_bar),
+    },
+    Entry {
+        // The plate of 16-linuxcnc-plate.
+        name: "52-mounted-plate",
+        part: Source::Dxf(|| {
+            dxf(
+                4,
+                &[
+                    rounded_rect(0.0, 0.0, 80.0, 50.0, 6.0),
+                    rounded_rect(20.0, 15.0, 40.0, 20.0, 4.0),
+                ],
+                &[],
+            )
+        }),
+    },
+];
 
 /// Operations on picked faces of a 3D part (M2j): the part is the finished shape, which the
 /// oracle judges against.
@@ -1864,6 +2205,12 @@ const ENTRIES_FACES: &[Entry] = &[
         // its picked outer walls.
         name: "40-profile-walls",
         part: Source::Stl(profile_walls_plate),
+    },
+    Entry {
+        // A 60 x 40 x 10 mm plate, cut out round its silhouette (`select: all`) with tabs
+        // (M2j.19).
+        name: "53-profile-silhouette-tabs",
+        part: Source::Stl(|| columns(&[0.0, 60.0], &[0.0, 40.0], |_, _| 10.0)),
     },
     Entry {
         // A 60 x 40 x 12 mm plate with a 30 x 20 mm pocket 6 mm deep, its floor at z 6.
@@ -2286,8 +2633,80 @@ fn the_flat_and_sharp_models_are_the_analytic_v() {
     }
 }
 
+/// The job an entry runs, relative to the root: its `expect.json` `job`, read from the part's
+/// directory. A part that runs a setup of another part's job (M5.41's inlay plug, whose job is
+/// the pocket's: one job holds both boards) names that job as `../<part>/job.json`.
 fn job_path(e: &Entry) -> String {
-    format!("corpus/{}/job.json", e.name)
+    let job = expect_json(e)["job"].as_str().unwrap().to_owned();
+    corpus_job(e.name, &job).unwrap()
+}
+
+/// `corpus/<name>/<job>` for a file name `job` of the part's directory, `corpus/<part>/job.json`
+/// for `../<part>/job.json`; anything else is an error, so the path never leaves `corpus/`
+/// (xtask's `corpus_job` reads it alike).
+fn corpus_job(name: &str, job: &str) -> Result<String, String> {
+    let plain = |s: &str| !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\\', ':']);
+    let other = job
+        .strip_prefix("../")
+        .and_then(|rest| rest.strip_suffix("/job.json"));
+    match other {
+        Some(dir) if plain(dir) => Ok(format!("corpus/{dir}/job.json")),
+        None if plain(job) => Ok(format!("corpus/{name}/{job}")),
+        _ => Err(format!(
+            "corpus/{name}/expect.json: `job` {job:?} is neither a file of the part's directory \
+             nor `../<part>/job.json`"
+        )),
+    }
+}
+
+#[test]
+fn a_corpus_job_stays_in_the_corpus() {
+    assert_eq!(
+        corpus_job("01-block", "job.json"),
+        Ok("corpus/01-block/job.json".to_owned())
+    );
+    assert_eq!(
+        corpus_job("48-inlay-plug", "../47-inlay-pocket/job.json"),
+        Ok("corpus/47-inlay-pocket/job.json".to_owned())
+    );
+    for bad in [
+        "../../../etc/x",
+        "../../job.json",
+        "../47-inlay-pocket/../../x/job.json",
+        "../47-inlay-pocket/expect.json",
+        "../../47-inlay-pocket/job.json",
+        ".././job.json",
+        "/etc/job.json",
+        "sub/job.json",
+        "..",
+        "",
+        "..\\x\\job.json",
+    ] {
+        assert!(corpus_job("48-inlay-plug", bad).is_err(), "{bad}");
+    }
+    // Every part's `setup` is a setup's id where it is given.
+    for e in all_entries() {
+        let expect = expect_json(e);
+        if let Some(s) = expect.get("setup") {
+            assert!(s.is_string(), "corpus/{}: `setup` {s}", e.name);
+        }
+    }
+}
+
+/// The setup an entry runs: its `expect.json` `setup`, needed where the job has several.
+fn entry_setup(e: &Entry) -> Option<String> {
+    expect_json(e)
+        .get("setup")
+        .map(|s| s.as_str().expect("`setup` is a setup's id").to_owned())
+}
+
+/// `job.run`'s (or `toolpath.generate`'s) parameters for an entry: its job and setup.
+fn run_params(e: &Entry) -> Value {
+    let mut p = json!({ "path": job_path(e) });
+    if let Some(s) = entry_setup(e) {
+        p["setup"] = json!(s);
+    }
+    p
 }
 
 /// Every corpus directory has an entry here, and the other way round.
@@ -2306,11 +2725,14 @@ fn corpus_directories_match_the_entries() {
     names.sort_unstable();
     assert_eq!(dirs, names);
     for e in all_entries() {
+        assert!(
+            root().join(job_path(e)).is_file(),
+            "corpus/{}: its job {} is missing",
+            e.name,
+            job_path(e)
+        );
         let parts = e.part.files().into_iter().map(Source::file);
-        for f in ["job.json", "expect.json", "README.md"]
-            .into_iter()
-            .chain(parts)
-        {
+        for f in ["expect.json", "README.md"].into_iter().chain(parts) {
             assert!(
                 root().join("corpus").join(e.name).join(f).is_file(),
                 "corpus/{}/{f} is missing",
@@ -2598,7 +3020,7 @@ fn the_verifier_judges_the_machines_arc_tolerance() {
 /// The run's program files, its verify report (without `runtime_ms`) and its diagnostics.
 fn run_entry(e: &Entry, dialect: Option<&str>) -> (Vec<(u64, String)>, Value, Vec<Value>) {
     let mut ctx = ctx_on(dialect);
-    let v = match Registry::new().invoke(&mut ctx, "job.run", json!({ "path": job_path(e) })) {
+    let v = match Registry::new().invoke(&mut ctx, "job.run", run_params(e)) {
         Ok(v) => v,
         Err(err) => panic!(
             "{}{}: {err}\n{}",
@@ -2868,18 +3290,21 @@ fn case(e: &Entry) -> Case {
             job: None,
             session: false,
         },
+        entry_setup(e).as_deref(),
     )
 }
 
-/// [`case`] of a job from `source`, named `name`.
-fn case_of(name: &'static str, source: load::JobSource) -> Case {
+/// [`case`] of a job from `source`, named `name`, for its setup `setup`.
+fn case_of(name: &'static str, source: load::JobSource, setup: Option<&str>) -> Case {
     let ctx = ctx();
     let loaded = load::load_job(&ctx, &source).unwrap();
-    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
-    let machine = pipeline::machine(&ctx, &loaded).unwrap();
-    let (posted, _) = pipeline::post(&loaded, machine, &g).unwrap();
+    let resolved = crate::inlay::resolve(&ctx, &loaded).unwrap();
+    let loaded = resolved.as_ref().unwrap_or(&loaded);
+    let g = pipeline::generate(&ctx, loaded, setup).unwrap();
+    let machine = pipeline::machine(&ctx, loaded).unwrap();
+    let (posted, _) = pipeline::post(loaded, machine, &g).unwrap();
     let (input, _) = pipeline::verify_input(
-        &loaded,
+        loaded,
         machine,
         g.setup_index,
         &g.context,
@@ -3566,6 +3991,7 @@ fn injected_faults_3d(e: &Entry) {
                 job: Some(crate::corpus_3d_tests::hemisphere_rough_job()),
                 session: false,
             },
+            None,
         )
     } else {
         case(e)
@@ -3727,11 +4153,18 @@ fn posted_programs_read_back_as_their_ir() {
             },
         )
         .unwrap();
-        let g = pipeline::generate(&ctx, &loaded, None).unwrap();
-        let machine = pipeline::machine(&ctx, &loaded).unwrap();
-        let (posted, dialect) = pipeline::post(&loaded, machine, &g).unwrap();
+        // A rotary part is read back through the oracle's kinematics, every move with its kind
+        // and feed: `corpus_rotary_tests::every_rotary_corpus_program_reads_back_as_its_ir`.
+        if pipeline::is_rotary(&loaded, 0) {
+            continue;
+        }
+        let resolved = crate::inlay::resolve(&ctx, &loaded).unwrap();
+        let loaded = resolved.as_ref().unwrap_or(&loaded);
+        let g = pipeline::generate(&ctx, loaded, entry_setup(e).as_deref()).unwrap();
+        let machine = pipeline::machine(&ctx, loaded).unwrap();
+        let (posted, dialect) = pipeline::post(loaded, machine, &g).unwrap();
         let (input, _) = pipeline::verify_input(
-            &loaded,
+            loaded,
             machine,
             g.setup_index,
             &g.context,
@@ -3927,6 +4360,18 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
             },
         )
         .unwrap();
+        // The reference derives parts for table setups only (D65); a rotary part has its
+        // `verify_part`. A rotary job with tabs or selections would need this comparison: it
+        // fails here instead of being skipped.
+        if pipeline::is_rotary(&loaded, 0) {
+            let ops = std::fs::read_to_string(root().join(job_path(e))).unwrap();
+            assert!(
+                !ops.contains("\"tabs\"") && !ops.contains("\"select\""),
+                "{}: a rotary job with tabs or selections",
+                e.name
+            );
+            continue;
+        }
         let mut d = Vec::new();
         let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
@@ -4024,6 +4469,18 @@ fn the_reference_and_the_strategies_read_every_corpus_selection_alike() {
             },
         )
         .unwrap();
+        // The reference derives parts for table setups only (D65); a rotary part has its
+        // `verify_part`. A rotary job with tabs or selections would need this comparison: it
+        // fails here instead of being skipped.
+        if pipeline::is_rotary(&loaded, 0) {
+            let ops = std::fs::read_to_string(root().join(job_path(e))).unwrap();
+            assert!(
+                !ops.contains("\"tabs\"") && !ops.contains("\"select\""),
+                "{}: a rotary job with tabs or selections",
+                e.name
+            );
+            continue;
+        }
         let mut d = Vec::new();
         let parts = pipeline::load_parts(&ctx, &loaded, &mut d).unwrap();
         let bbox = |id: &str| parts.get(id).map(PartGeom::bbox);
@@ -4366,6 +4823,7 @@ fn c36_engrave_text_faults_are_gouges() {
                 job: Some(job),
                 session: false,
             },
+            None,
         );
         gouged(what, &first_stroke(&program(&c)));
     };
@@ -4389,7 +4847,7 @@ fn c36_engrave_text_faults_are_gouges() {
 /// stud, modelled in code; the threads are the ones the reference derives from the job, so the
 /// verifier checks the flanks against the ISO 68-1 profile. Each thread is 2.5 to 3 turns long:
 /// a thread's verification takes seconds per turn.
-const ENTRIES_THREAD: &[Entry] = &[
+const ENTRIES_THREAD_PARTS: &[Entry] = &[
     Entry {
         name: "38-thread-block",
         part: Source::Sheet(&[
@@ -4727,7 +5185,7 @@ fn c38_c39_thread_faults_are_gouges() {
             ]
         }
     };
-    let block = thread_case(&ENTRIES_THREAD[0]);
+    let block = thread_case(&ENTRIES_THREAD_PARTS[0]);
     assert_eq!(block.1.len(), 2);
     // The M8 thread starts from where the M6 one ends; alone, it names its start in full.
     let p = program(&block.0, 2).replace("G0 X24\n", "G0 X24 Y8\n");
@@ -4745,7 +5203,7 @@ fn c38_c39_thread_faults_are_gouges() {
         2,
         &one_thread(&p, m8, &deeper(24.0, 8.0, 2.4, 2.45)),
     );
-    let stud = thread_case(&ENTRIES_THREAD[1]);
+    let stud = thread_case(&ENTRIES_THREAD_PARTS[1]);
     assert_eq!(stud.1.len(), 1);
     let p = program(&stud.0, 1);
     // The tool's centre runs 8.1881 mm from the M10's axis, outside the stud.
@@ -4754,5 +5212,175 @@ fn c38_c39_thread_faults_are_gouges() {
         &stud,
         1,
         &one_thread(&p, start(&p, "G0 X"), &deeper(6.0, 6.0, 8.1881, 8.1381)),
+    );
+}
+
+/// The plug's corpus part reads the pocket's job and drawing: its directory holds no job and no
+/// part file, so nothing there can differ from the one job that holds both boards.
+#[test]
+fn the_plug_part_has_no_file_of_its_own() {
+    let dir = root().join("corpus/48-inlay-plug");
+    for f in ["job.json", "part.dxf", "part.svg", "part.stl"] {
+        assert!(!dir.join(f).exists(), "corpus/48-inlay-plug/{f}");
+    }
+    let [pocket, plug] = ENTRIES_INLAY else {
+        panic!("the inlay pair is two entries");
+    };
+    assert!(plug.part.files().iter().all(|f| f.file().is_empty()));
+    assert_eq!(job_path(plug), job_path(pocket));
+}
+
+/// M5.41 (D79): the inlay pair fits. The plug board's plan reports the fit check's `inlay_fit`
+/// (a smallest gap of 0 mm with the sharp bit, no `inlay_interference`), and the shapes the
+/// oracle judged the two programs against (the parts the reference derives, the plug's from its
+/// resolved carving) fit on their own: with the plug turned over into the pocket, mirrored about
+/// the board's middle and its face `S` below the pocket board's surface, no point of its
+/// material inside the margin lies deeper than the pocket's surface by more than the oracle's
+/// gouge tolerance, and along the pocket's walls above the plug's face the two surfaces meet
+/// within it, depth by depth.
+#[test]
+fn the_inlay_plug_fits_its_pocket() {
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_mesh::Bvh;
+    use pathcraft_mesh::DropCutter;
+    let [pocket, plug] = ENTRIES_INLAY else {
+        panic!("the inlay pair is two entries");
+    };
+    assert_eq!(
+        job_path(pocket),
+        job_path(plug),
+        "one job holds both boards"
+    );
+    let job: Value =
+        serde_json::from_str(&std::fs::read_to_string(root().join(job_path(plug))).unwrap())
+            .unwrap();
+    let ops = |s: usize| job["setups"][s]["operations"].as_array().unwrap().clone();
+    let carving = ops(0).into_iter().find(|o| o["id"] == "pocket").unwrap();
+    let link =
+        ops(1).into_iter().find(|o| o["id"] == "plug").unwrap()["kind"]["vcarve"]["inlay"].clone();
+    let df = -carving["heights"]["bottom"].as_f64().unwrap();
+    let s = df - link["glue_gap"].as_f64().unwrap();
+    let margin = link["margin"].as_f64().unwrap();
+    // The boards (one stock for both) and the two placements of the design: x on the pocket
+    // board is x − tx_pocket in the drawing and tx_plug − that on the plug board (the mirror).
+    let board = &job["setups"][0]["stock"]["shape"]["box"]["max"];
+    assert_eq!(board, &job["setups"][1]["stock"]["shape"]["box"]["max"]);
+    let (width, depth_y) = (board[0].as_f64().unwrap(), board[1].as_f64().unwrap());
+    let placed = |i: usize| {
+        let t = &job["parts"][i]["transform"];
+        let at = |r: usize, c: usize| t[r][c].as_f64().unwrap();
+        assert_eq!(job["parts"][i]["source"]["path"], json!("part.dxf"));
+        (at(0, 0), at(0, 3), at(1, 1), at(1, 3))
+    };
+    let (p_xx, p_tx, p_yy, p_ty) = placed(0);
+    let (q_xx, q_tx, q_yy, q_ty) = placed(1);
+    assert_eq!(
+        (p_xx, p_yy, q_xx, q_yy),
+        (1.0, 1.0, -1.0, 1.0),
+        "the plug is mirrored in x"
+    );
+    assert_eq!(p_ty, q_ty);
+    let mirrored = |x: f64| q_tx - (x - p_tx);
+
+    // The fit check of the plug's plan.
+    let fit = |e: &Entry| {
+        let mut ctx = ctx();
+        let v = Registry::new()
+            .invoke(&mut ctx, "toolpath.generate", run_params(e))
+            .unwrap();
+        v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"].as_str().is_some_and(|c| c.starts_with("inlay_")))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fit(pocket), Vec::<Value>::new());
+    let found = fit(plug);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], json!("inlay_fit"), "{found:?}");
+    assert_eq!(found[0]["severity"], json!("info"), "{found:?}");
+    let message = found[0]["message"].as_str().unwrap();
+    assert!(message.contains("start depth S = 1.5 mm"), "{message}");
+    assert!(message.contains("smallest gap of 0 mm"), "{message}");
+
+    // The derived shapes, in each board's workpiece frame (the stock's corner, its top at 0).
+    let tolerances = pathcraft_oracle::Tolerances::owner().unwrap();
+    let tol = tolerances.gouge_mm;
+    // Within one cell of the verifier's grid of a place where two faces of the derived shapes
+    // meet (the margin's outline, the stock top, the plug's face at S) a sample tells nothing
+    // the oracle could: such points are left out of the wall and margin tests.
+    let cell = tolerances.cell_mm;
+    let p_case = case(pocket);
+    let q_case = case(plug);
+    let p_bvh = Bvh::new(&p_case.input.part).unwrap();
+    let q_bvh = Bvh::new(&q_case.input.part).unwrap();
+    let needle = pathcraft_tool::Cutter::Ball { d: 1e-4 };
+    let p_top = DropCutter::new(&p_bvh, &needle, UnitVec3::Z).unwrap();
+    let q_top = DropCutter::new(&q_bvh, &needle, UnitVec3::Z).unwrap();
+    let top =
+        |dc: &DropCutter, x: f64, y: f64| dc.drop_at(Vec3::new(x, y, 0.0)).unwrap().unwrap().tip.z;
+    // The design on the pocket board, and the plug's margin around it: the plug is cut free
+    // along it before gluing, so its board beyond the margin is no part of the fit.
+    let design: Vec<Vec<(f64, f64)>> = inlay_design()
+        .iter()
+        .map(|p| p.iter().map(|&(x, y, _)| (x + p_tx, y + p_ty)).collect())
+        .collect();
+    let inside_margin = |x: f64, y: f64| {
+        let mut inside = false;
+        let mut d = f64::INFINITY;
+        for poly in &design {
+            for (k, &(ax, ay)) in poly.iter().enumerate() {
+                let (bx, by) = poly[(k + 1) % poly.len()];
+                if (ay > y) != (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay) {
+                    inside = !inside;
+                }
+                let (ex, ey) = (bx - ax, by - ay);
+                let t = (((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey)).clamp(0.0, 1.0);
+                let (dx, dy) = (x - ax - t * ex, y - ay - t * ey);
+                d = d.min((dx * dx + dy * dy).sqrt());
+            }
+        }
+        inside || d < margin - cell
+    };
+    let (mut overlap, mut wall_gap, mut walls, mut sampled) = (f64::MIN, 0.0_f64, 0, 0);
+    let mut glue = (f64::INFINITY, f64::NEG_INFINITY);
+    let step = 0.2;
+    for i in 0..=(width / step) as usize {
+        for j in 0..=(depth_y / step) as usize {
+            let (x, y) = (0.1 + i as f64 * step, 0.1 + j as f64 * step);
+            if !inside_margin(x, y) {
+                continue;
+            }
+            sampled += 1;
+            // The pocket's surface `depth` below its top; the plug's material reaches down to
+            // `S + h` below it, `h` the plug's surface over the mirrored point.
+            let depth = -top(&p_top, x, y);
+            let reach = s + top(&q_top, mirrored(x), y);
+            let gap = depth - reach;
+            overlap = overlap.max(-gap);
+            if depth > cell && depth < s - cell {
+                walls += 1;
+                wall_gap = wall_gap.max(gap.abs());
+            }
+            if depth > df - 1e-6 {
+                glue = (glue.0.min(gap), glue.1.max(gap));
+            }
+        }
+    }
+    assert!(
+        sampled > 10_000 && walls > 1_000,
+        "{sampled} points, {walls} on the walls"
+    );
+    assert!(overlap <= tol, "the plug enters the pocket by {overlap} mm");
+    assert!(wall_gap <= tol, "the walls are up to {wall_gap} mm apart");
+    // On the pocket's whole floor the plug's face leaves the glue gap: no part of the face
+    // lies lower (less glue) or higher (a plug that sinks short of its walls).
+    assert!(
+        (glue.0 - (df - s)).abs() <= tol && (glue.1 - (df - s)).abs() <= tol,
+        "the glue gap ranges from {} to {} mm",
+        glue.0,
+        glue.1
     );
 }

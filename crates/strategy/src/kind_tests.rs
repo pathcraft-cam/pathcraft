@@ -62,6 +62,8 @@ fn ctx(d: f64) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        thread_faces: None,
+        part_edges: None,
     }
 }
 
