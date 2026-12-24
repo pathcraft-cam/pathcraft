@@ -289,53 +289,14 @@ fn resolve_plug(
     let pframe = pathcraft_strategy::setup_frame(job, plug.setup, bbox).map_err(strategy)?;
     let df = qframe.stock.max.z - bottom;
     let g = plug.link.glue_gap;
-    if !(df.is_finite() && g < df) {
-        return Err(invalid(
-            "glue_gap",
-            format!(
-                "{g} mm is not below the pocket's floor depth {} mm (`{}`): the plug's face \
-                 would lie at or above the pocket board's surface",
-                r3(df),
-                plug.link.of
-            ),
-        ));
-    }
     let s = df - g;
     let d = plug.link.depth;
-    if d - s < g {
-        return Err(invalid(
-            "depth",
-            format!(
-                "{d} mm is less than the glue gap {g} mm below the start depth S = {} mm: \
-                 with the walls met, the plug's board would come within the glue gap of the \
-                 pocket's; carve the plug at least {} mm deep",
-                r3(s),
-                r3(s + g)
-            ),
-        ));
-    }
     // The plug's floor within the bit's reach (its cone, at most its flutes): the plug sets no
     // `heights.bottom` of its own, so the strategy's error there would point at nothing the
     // user wrote.
-    let reach = job.tool(&pocket.op.tool).and_then(|t| {
-        t.tool
-            .cutter
-            .cone_height()
-            .map(|h| h.min(t.tool.flute_length))
-    });
-    if let Some(reach) = reach
-        && d > reach
-    {
-        return Err(invalid(
-            "depth",
-            format!(
-                "{d} mm is below the cutting depth {} mm of the V-bit `{}`: the plug's floor \
-                 must lie within its reach",
-                r3(reach),
-                pocket.op.tool
-            ),
-        ));
-    }
+    let reach = job.tool(&pocket.op.tool).and_then(|t| bit_reach(&t.tool));
+    plug_bounds(df, g, d, reach, &plug.link.of, &pocket.op.tool)
+        .map_err(|(field, message)| invalid(field, message))?;
     ctx.checkpoint()?;
     // The design, read with the pocket's selection: on the pocket's part in the job frame, and
     // on the plug's (the same file placed mirrored; the same curve indices).
@@ -755,4 +716,64 @@ fn check_fit(
 
 fn r3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
+}
+
+/// How deep the V-bit `tool` cuts: its cone, at most its flutes; `None` for a cutter without
+/// a cone. A plug's floor lies within it ([`plug_bounds`]).
+pub fn bit_reach(tool: &pathcraft_tool::Tool) -> Option<f64> {
+    tool.cutter.cone_height().map(|h| h.min(tool.flute_length))
+}
+
+/// The plug's values against the bounds that need the pocket's stock (module docs), as the
+/// engine checks them when it resolves the plug and as a front end checks them before it adds
+/// one (M5.40): `df` the pocket's floor depth below its stock top, `glue_gap` and `depth` the
+/// plug's, `reach` the pocket's V-bit's cutting depth (its cone, at most its flutes) where
+/// known; `of` and `bit` name the pocket and its bit. The error names the plug's field
+/// (`glue_gap`, `depth`) and says why.
+pub fn plug_bounds(
+    df: f64,
+    glue_gap: f64,
+    depth: f64,
+    reach: Option<f64>,
+    of: &str,
+    bit: &str,
+) -> Result<(), (&'static str, String)> {
+    let g = glue_gap;
+    if !(df.is_finite() && g < df) {
+        return Err((
+            "glue_gap",
+            format!(
+                "{g} mm is not below the pocket's floor depth {} mm (`{of}`): the plug's face \
+                 would lie at or above the pocket board's surface",
+                r3(df)
+            ),
+        ));
+    }
+    let s = df - g;
+    let d = depth;
+    if d - s < g {
+        return Err((
+            "depth",
+            format!(
+                "{d} mm is less than the glue gap {g} mm below the start depth S = {} mm: \
+                 with the walls met, the plug's board would come within the glue gap of the \
+                 pocket's; carve the plug at least {} mm deep",
+                r3(s),
+                r3(s + g)
+            ),
+        ));
+    }
+    if let Some(reach) = reach
+        && d > reach
+    {
+        return Err((
+            "depth",
+            format!(
+                "{d} mm is below the cutting depth {} mm of the V-bit `{bit}`: the plug's floor \
+                 must lie within its reach",
+                r3(reach)
+            ),
+        ));
+    }
+    Ok(())
 }

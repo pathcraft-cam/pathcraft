@@ -15,7 +15,7 @@
 # same parts of the full gate as queue.yml, selected the same way, on the merge group's commit
 # (the `group-*` jobs); the check `gate` is green only when every selected job passed, and on a
 # ready pull request when the quick check passed, so the merge queue can require it alone. The
-# label queue keeps working until the ruleset turns the merge queue on. Contributors run
+# label queue is retired (D129) and starts no batch. Contributors run
 # `cargo xtask ci --quick` and the tests of the crates they changed locally before marking a pull
 # request ready; a red main is fixed before anything else. The corpus
 # (pathcraft-cam/pathcraft-corpus, private) is read with the read-only deploy key in the

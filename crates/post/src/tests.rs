@@ -968,6 +968,232 @@ fn fluidnc_refuses_laser_work() {
     assert!(e.message.contains("fluidnc has no laser output"), "{e}");
 }
 
+/// A stock Smoothieware machine: the router with Smoothieware's controller.
+fn smoothieware_machine() -> Machine {
+    let mut m = machine();
+    m.controller.dialect = "smoothieware".to_owned();
+    m
+}
+
+/// The whole stock Smoothieware file, byte for byte: `;` comments, a header saying the dialect
+/// is not accepted on hardware (D100), the preamble `G21`, `G17 G90 G94`, the WCS with no
+/// cancel line (D102), and a postamble that stops the spindle and coolant and retracts with no
+/// program end word (D101).
+#[test]
+fn smoothieware_posts_a_small_program_exactly() {
+    let d = dialects::by_id("smoothieware").unwrap();
+    let files = run(&small(), &smoothieware_machine(), &d).unwrap();
+    assert_eq!(files.len(), 1);
+    let want = "\
+; PathCraft job: block
+; Tool T1: 6 mm flat _2F_
+; Load this tool, then set Z zero for it before running
+; Not accepted on hardware: written from Smoothieware's docs, D100
+; Controller config: grbl_mode true
+G21
+G17 G90 G94
+G54
+G0 Z5
+M3 S18000
+G4 P3
+G0 X-4 Y3
+G0 Z1
+G1 Z-1 F300
+G1 X14 F1200
+G1 Y6.6
+G1 X-4
+G0 Z5
+M5
+M9
+";
+    assert_eq!(files[0].text, want);
+}
+
+/// What `gcode::Profile::smoothieware` does not read is never written (M1.19): no word it
+/// refuses, no arc (arcs are chords, D100), no F on a G0 line, no `(` comment, no T, N, `%` or
+/// lowercase word, no program end word (D101), and no line above 70 characters.
+#[test]
+fn smoothieware_output_stays_inside_what_its_reader_profile_reads() {
+    let d = dialects::smoothieware();
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, 5.0),
+        plunge(300.0, 10.0, 0.0, -1.0),
+        arc_to(
+            600.0,
+            at(10.0, 0.0, -3.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            UnitVec3::Z,
+            true,
+            1,
+        ),
+        rapid(10.0, 0.0, 5.0),
+    ]);
+    items.extend(head(2));
+    items.extend([rapid(0.0, 0.0, 5.0), plunge(300.0, 0.0, 0.0, -1.0)]);
+    let files = run(&program(items), &smoothieware_machine(), &d).unwrap();
+    assert_eq!(files.len(), 2);
+    for f in &files {
+        assert!(f.text.contains("\nM3 S18000\n"), "{}", f.text);
+        // The postamble stops the spindle and coolant and ends at the clearance height, with no
+        // end word (D101).
+        assert!(f.text.contains("\nM5\nM9\n"), "{}", f.text);
+        let last = f.text.lines().last().unwrap_or_default();
+        assert!(last == "M9" || last == "G0 Z5", "{}", f.text);
+        for line in f.text.lines() {
+            assert!(line.len() <= 70, "{line}");
+            assert!(!line.contains('('), "{line}");
+            if line.starts_with("; ") {
+                continue;
+            }
+            assert!(!line.contains(';'), "{line}");
+            assert!(!line.chars().any(|c| c.is_ascii_lowercase()), "{line}");
+            let words: Vec<&str> = line.split(' ').collect();
+            for bad in [
+                "G2", "G3", "G40", "G49", "G80", "G90.1", "G91.1", "G93", "G95", "G61", "G61.1",
+                "G64", "G98", "G99", "G28", "G30", "G53", "G92", "G10", "G43", "M0", "M1", "M2",
+                "M4", "M6", "M7", "M8", "M30", "M60",
+            ] {
+                assert!(!words.contains(&bad), "{bad} in `{line}`");
+            }
+            assert!(
+                !words
+                    .iter()
+                    .any(|w| w.starts_with(['R', 'T', 'N', 'I', 'J', 'K', '$', '#', '%'])),
+                "{line}"
+            );
+            if words.first() == Some(&"G0") {
+                assert!(!words.iter().any(|w| w.starts_with('F')), "{line}");
+            }
+        }
+    }
+}
+
+/// Stock Smoothieware lists no M4, M7 or M8 and no laser mode: a counter-clockwise spindle, a
+/// coolant start or laser work is an error, never another word.
+#[test]
+fn smoothieware_refuses_what_it_does_not_document() {
+    let d = dialects::smoothieware();
+    let mut m = smoothieware_machine();
+    m.spindle.directions = vec![
+        pathcraft_job::SpindleDir::Cw,
+        pathcraft_job::SpindleDir::Ccw,
+    ];
+    let mut p = small();
+    p.blocks[0].items[1] = Item::Spindle {
+        rpm: 18000.0,
+        dir: SpindleDir::Ccw,
+    };
+    let e = run(&p, &m, &d).unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    assert!(e.message.contains("M4"), "{e}");
+    // The same program posts M4 on a dialect that has it.
+    let text = &run(&p, &m, &dialects::linuxcnc()).unwrap()[0].text;
+    assert!(text.contains("\nM4 S18000\n"), "{text}");
+    for (flood, mist) in [(true, false), (false, true)] {
+        let mut p = small();
+        p.blocks[0].items.insert(2, Item::Coolant { flood, mist });
+        let e = run(&p, &smoothieware_machine(), &d).unwrap_err();
+        assert_eq!(e.code, "unsupported", "{flood} {mist}: {e}");
+    }
+    let e = run(&laser_program(), &smoothieware_machine(), &d).unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+}
+
+/// B1 of #523's review: Smoothieware reads `G4 P` as seconds only in grbl mode (milliseconds
+/// outside it), and the spin-up dwell is written that way, so every file names the setting it
+/// relies on. Other dialects name none.
+#[test]
+fn smoothieware_names_grbl_mode_for_its_seconds_dwell() {
+    let mut items = head(1);
+    items.extend([
+        rapid(0.0, 0.0, 5.0),
+        plunge(300.0, 0.0, 0.0, -1.0),
+        rapid(0.0, 0.0, 5.0),
+    ]);
+    items.extend(head(2));
+    items.extend([rapid(0.0, 0.0, 5.0)]);
+    let files = run(
+        &program(items),
+        &smoothieware_machine(),
+        &dialects::smoothieware(),
+    )
+    .unwrap();
+    assert_eq!(files.len(), 2);
+    for f in &files {
+        let note = f.text.find("; Controller config: grbl_mode true\n");
+        let first_code = f.text.find("\nG21\n");
+        assert!(note.is_some() && note < first_code, "{}", f.text);
+        // The machine's spin-up of 3 s, as `G4 P` in seconds: never S, never milliseconds.
+        assert!(f.text.contains("\nM3 S18000\nG4 P3\n"), "{}", f.text);
+    }
+    for d in [grbl(), dialects::linuxcnc()] {
+        let text = &run(&small(), &machine(), &d).unwrap()[0].text;
+        assert!(!text.contains("Controller config"), "{}:\n{text}", d.id);
+        assert!(d.config_note.is_none(), "{}", d.id);
+    }
+}
+
+/// Stock Smoothieware has no M6: a machine that asks for M6 tool changes is refused before
+/// anything is written, never posted as split files behind its back.
+#[test]
+fn smoothieware_refuses_a_machine_with_m6_tool_changes() {
+    for procedure in [ToolChangeProcedure::M6, ToolChangeProcedure::M6ThenProbe] {
+        let mut m = smoothieware_machine();
+        m.tool_change.procedure = procedure;
+        let e = run(&small(), &m, &dialects::smoothieware()).unwrap_err();
+        assert_eq!(e.code, "machine", "{procedure:?}: {e}");
+        assert!(e.message.contains("M6"), "{e}");
+    }
+}
+
+/// A laser is armed with M4 (dynamic power): a dialect with a laser mode but no M4 refuses
+/// laser work instead of writing a word it does not have.
+#[test]
+fn a_laser_needs_m4_to_be_armed() {
+    let mut d = grbl();
+    d.supports.m4 = false;
+    let e = run(&laser_program(), &laser_machine(1000.0, 0.0, 1.0), &d).unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    assert!(e.message.contains("M4"), "{e}");
+}
+
+/// A laser file carries the dialect's header notes too: why it is not accepted on hardware and
+/// the controller setting it relies on.
+#[test]
+fn a_laser_file_carries_the_dialects_header_notes() {
+    let mut d = grbl();
+    d.not_accepted = Some("Not accepted on hardware: test");
+    d.config_note = Some("Controller config: test true");
+    let files = run(&laser_program(), &laser_machine(1000.0, 0.0, 1.0), &d).unwrap();
+    let text = &files[0].text;
+    assert!(
+        text.contains("(Not accepted on hardware: test)\n(Controller config: test true)\n"),
+        "{text}"
+    );
+}
+
+/// The words a dialect leaves out of its preamble and postamble are its own: the other
+/// dialects keep `G94`, `G40 G80` and `M30` (D101, D102 change stock Smoothieware only).
+#[test]
+fn only_stock_smoothieware_drops_the_cancel_line_and_the_end_word() {
+    for d in dialects::all() {
+        let text = &run(&small(), &smoothieware_machine(), &d)
+            .or_else(|_| {
+                let mut m = machine();
+                m.controller.arc_tolerance_mm = Some(0.002);
+                run(&small(), &m, &d)
+            })
+            .unwrap()[0]
+            .text;
+        let stock = d.id == "smoothieware";
+        assert_eq!(text.contains("\nG40 G80"), !stock, "{}:\n{text}", d.id);
+        assert_eq!(text.ends_with("M30\n"), !stock, "{}:\n{text}", d.id);
+        assert!(text.contains(" G94\n"), "{}:\n{text}", d.id);
+        assert_eq!(d.not_accepted.is_some(), stock, "{}", d.id);
+    }
+}
+
 /// The line map of `post_mapped` (the 3D view's picked segment shows its G-code line): every
 /// item that wrote lines names exactly those lines, in order, across a tool change into a
 /// second file; an item that wrote nothing has no entry; the files are `post`'s bytes.
