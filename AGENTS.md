@@ -120,8 +120,9 @@ binaries, files, schema ids).
    check, which must be green. The full gate (the full `cargo xtask ci` with the STEP corpus,
    and cargo deny) runs once in GitHub's merge queue, which lands a green merge group itself
    once the owner has added each pull request to it (D80, D83, D129;
-   [docs/workflow.md](docs/workflow.md#merge-queue)). `main` runs the full set again after a
-   hand merge the merge queue did not gate. **A red `main` comes first:**
+   [docs/workflow.md](docs/workflow.md#merge-queue)); pull requests that change
+   `.github/workflows/` go through it too (D140). `main` runs the full set again after a push
+   the merge queue did not land. **A red `main` comes first:**
    while CI on `main` fails, the next work is the fix (a `chore:` pull request), and no package
    starts from the red commit.
    When every open package of a milestone waits on the owner, a package of the next milestone

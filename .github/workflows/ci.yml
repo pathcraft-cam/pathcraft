@@ -1,20 +1,19 @@
-# Three parts (docs/roadmap.md, "CI"; D80). A pull request that is ready for review runs the
-# quick check (`cargo xtask ci --no-deny --quick --base <its base>`: every gate but the full
-# `cargo test`, verify-corpus and the STEP corpus, golden with 8 threads only, and golden not at
-# all when nothing the pull request changes shapes output; D111). The full gate (the full
-# `cargo xtask ci --no-deny` with the STEP corpus, plus cargo deny) runs once per merge group in
-# GitHub's merge queue (D129): a `merge_group` run on the merge group's commit, for what the group
-# can affect (D111.7), as the `group-*` jobs. The check `gate` is green only when every selected
-# job passed, and on a ready pull request when the quick check passed; the merge queue requires
-# it and `owner-paths`, and lands the merge group's commit itself. The push run that landing
-# starts skips the full check and cargo deny (the `gated` job finds the green merge group run on
-# the pushed commit); a push from a hand merge runs them again as the fail-safe. The decision and
-# its reason are in the run summary. The nightly run on main is the full gate in full, the
-# safety net for what a selection missed: it runs only when main moved since the last green
-# nightly run, and a red one opens or updates an issue (`nightly-red`). Contributors run
-# `cargo xtask ci --quick` and the tests of the crates they changed locally before marking a pull
-# request ready; a red main is fixed before anything else. The corpus
-# (pathcraft-cam/pathcraft-corpus, private) is read with the read-only deploy key in the
+# Three parts (docs/roadmap.md, "CI"; D80). A pull request that is ready for review runs the quick
+# check (`cargo xtask ci --no-deny --quick --base <its base>`: every gate but the full `cargo test`,
+# verify-corpus and the STEP corpus, golden with 8 threads only, and golden not at all when nothing
+# the pull request changes shapes output; D111). The full gate (the full `cargo xtask ci --no-deny`
+# with the STEP corpus, plus cargo deny) runs once per merge group in GitHub's merge queue (D129): a
+# `merge_group` run on the merge group's commit, for what the group can affect (D111.7), as the
+# `group-*` jobs. The check `gate` is green only when every selected job passed, and on a ready pull
+# request when the quick check passed; the merge queue requires it and `owner-paths`, and lands the
+# merge group's commit itself. The push run that landing starts skips the full check and cargo deny
+# (the `gated` job finds the green merge group run on the pushed commit); a push the merge queue did
+# not land runs them again as the fail-safe. The decision and its reason are in the run summary. The
+# nightly run on main is the full gate in full, the safety net for what a selection missed: it runs
+# only when main moved since the last green nightly run, and a red one opens or updates an issue
+# (`nightly-red`). Contributors run `cargo xtask ci --quick` and the tests of the crates they
+# changed locally before marking a pull request ready; a red main is fixed before anything else. The
+# corpus (pathcraft-cam/pathcraft-corpus, private) is read with the read-only deploy key in the
 # CORPUS_DEPLOY_KEY secret; without it a full run fails rather than skipping the gate.
 # To save minutes, pull requests run CI only once they are ready for review (not as drafts), a new
 # push cancels the run it replaces (on a pull request, and on main, where the newest run covers
@@ -54,17 +53,17 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  # A push to main of a commit that GitHub's merge queue tested was gated by the merge queue:
-  # a green `merge_group` run of this workflow on the pushed SHA means the full gate passed on
-  # exactly that tree (for what the group could affect, D111.7), and the full check and cargo
-  # deny do not run again (D80). This assumes that the queue lands a group by moving main to the
-  # merge group's head SHA (with the merge method `merge`), which GitHub's documentation does not
-  # promise; if a landing ever pushes another commit, no run matches and everything runs. The
-  # queue merges once `gate` is green, which can be before the run itself reads completed, so
-  # while a `merge_group` run on the SHA is still in progress the step asks again, every 30 s,
-  # at most 10 times. A hand merge has no such run and runs everything. Reads the runs through
-  # the REST API only; it checks out and builds nothing. When the step fails, `full` is empty and
-  # everything runs. `the_push_after_a_merge_group_skips_only_on_its_green_run` (xtask) guards it.
+  # A push to main of a commit that GitHub's merge queue tested was gated by the merge queue: a
+  # green `merge_group` run of this workflow on the pushed SHA means the full gate passed on exactly
+  # that tree (for what the group could affect, D111.7), and the full check and cargo deny do not
+  # run again (D80). This assumes that the queue lands a group by moving main to the merge group's
+  # head SHA (with the merge method `merge`), which GitHub's documentation does not promise; if a
+  # landing ever pushes another commit, no run matches and everything runs. The queue merges once
+  # `gate` is green, which can be before the run itself reads completed, so while a `merge_group`
+  # run on the SHA is still in progress the step asks again, every 30 s, at most 10 times. A push
+  # the queue did not land has no such run and runs everything. Reads the runs through the REST API
+  # only; it checks out and builds nothing. When the step fails, `full` is empty and everything
+  # runs. `the_push_after_a_merge_group_skips_only_on_its_green_run` (xtask) guards it.
   gated:
     if: github.event_name == 'push' || github.event_name == 'schedule'
     runs-on: ubuntu-24.04
@@ -104,7 +103,7 @@ jobs:
               jq -n --arg s "${HEAD:0:7}" \
                 '{full: false, reason: "the merge queue gated \($s): its merge_group run is green"}' > gated.json
             else
-              jq -n '{full: true, reason: "no green merge_group run on this commit (a hand merge)"}' > gated.json
+              jq -n '{full: true, reason: "no green merge_group run on this commit (not landed by the merge queue)"}' > gated.json
             fi
           fi
           full=$(jq -r 'if .full == false then "false" else "true" end' gated.json)

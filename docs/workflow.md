@@ -193,13 +193,16 @@ How the owner uses it:
    owner adds it again.
 4. **Decline:** close the pull request, or take it out of the queue and say why in a comment.
 
-A pull request that changes `.github/workflows/` is merged by the owner by hand, after its own CI
-run.
+A pull request that changes `.github/workflows/` goes through the merge queue like any other: the
+owner adds it, and nobody merges it by hand (D140). Why: GitHub's merge queue can merge workflow
+files, and the full gate then tests them before they land. Changes to the oracle's guards
+(`owner-paths.yml`, `CODEOWNERS`) still need the owner's approval (D33, D35); D140 changes only how
+a pull request lands.
 
 The landing of a merge group starts a push run of `ci.yml`, whose `gated` job finds the green
 `merge_group` run on the pushed commit and skips the full check and cargo deny: `main`'s tree is
-then the tree the full gate passed for what the group changed. A hand merge has no such run, and
-its push runs the full check and cargo deny again. The nightly run of `ci.yml` runs the full gate
+then the tree the full gate passed for what the group changed. A push the merge queue did not land
+(an admin's bypass of the ruleset) has no such run, and runs the full check and cargo deny again. The nightly run of `ci.yml` runs the full gate
 in full on `main` when `main` moved since the last green nightly run, as the safety net for what a
 selection missed; a red one opens or updates the issue "Nightly full CI is red on main".
 

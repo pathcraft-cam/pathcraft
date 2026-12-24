@@ -23,18 +23,18 @@ and only for what the group can affect (D111). The ruleset on `main` requires a 
 merge queue, whose required checks are `gate` and `owner-paths`; the owner adding a pull request to
 the queue is the approval (D83, D129), and GitHub lands a green merge group by moving `main` to the
 tested commit. The push run that landing starts skips the full gate, since `main`'s tree is then
-exactly the tree the full gate passed; a push from a hand merge runs it again as the fail-safe.
-Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the tests of the
-crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the same as
-locally; running it once per merge group instead of per pull request and again on `main` keeps runs
-from repeating. Every pull request in the queue gets a merge group of its own (its merge onto `main`
-and the pull requests ahead of it) and its own run, and with ALLGREEN the queue lands only green
-ones, so each state of `main` the queue makes was tested for what its change can affect. A red
-`main` is fixed before any other work. `owner-paths` refuses a pull request that mixes the oracle's
-paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64 and wasm, and `main`
-plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on GitHub's standard
-hosted runners, which the public repository uses without a minute limit (4 vCPU on Linux); the merge
-queue's jobs run side by side on the merge group's commit (D96).
+exactly the tree the full gate passed; a push the merge queue did not land runs it again as the
+fail-safe. Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the
+tests of the crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the
+same as locally; running it once per merge group instead of per pull request and again on `main`
+keeps runs from repeating. Every pull request in the queue gets a merge group of its own (its merge
+onto `main` and the pull requests ahead of it) and its own run, and with ALLGREEN the queue lands
+only green ones, so each state of `main` the queue makes was tested for what its change can affect.
+A red `main` is fixed before any other work. `owner-paths` refuses a pull request that mixes the
+oracle's paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64 and wasm, and
+`main` plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on GitHub's
+standard hosted runners, which the public repository uses without a minute limit (4 vCPU on Linux);
+the merge queue's jobs run side by side on the merge group's commit (D96).
 
 Cargo deny is part of the full gate (D80): it runs in the merge queue when a merge group selects
 everything, on pushes to `main` the merge queue did not gate, and in the nightly full run, which runs
