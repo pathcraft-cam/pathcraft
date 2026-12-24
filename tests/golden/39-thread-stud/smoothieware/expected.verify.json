@@ -1,0 +1,64 @@
+{
+  "blind_spot": "Heightmap blind spot: a defect that contains no cell centre is missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and coverage the blind spot remains (up to half a cell wide on walls parallel to the grid), and the achievable surface counts a strip up to half a cell diagonal wide along walls as out of the tool's reach.",
+  "counts": {},
+  "engagement": {
+    "edge_offset_mm": 0.03535533905932738,
+    "operations": [
+      {
+        "cutting_moves": 784,
+        "max": {
+          "at": [
+            9.268,
+            13.303,
+            -5.0
+          ],
+          "axial_depth_mm": 5.0,
+          "column": 1,
+          "deg": 88.70249017038007,
+          "file": 0,
+          "line": 476,
+          "mean_axial_depth_mm": 2.706117021276596
+        },
+        "name": "profile"
+      },
+      {
+        "cutting_moves": 0,
+        "name": "thread-m10"
+      }
+    ]
+  },
+  "files": [
+    {
+      "counts": {},
+      "moves": 806,
+      "name": "T1",
+      "pass": true,
+      "removed_volume_mm3": 327.0375000000003
+    },
+    {
+      "counts": {},
+      "moves": 1121,
+      "name": "T2",
+      "pass": true,
+      "removed_volume_mm3": 0.0
+    }
+  ],
+  "findings": [],
+  "metrics": {
+    "achievable_surface": true,
+    "cell_coarsened": false,
+    "cell_mm": 0.05,
+    "coverage_pct": 100.0,
+    "fk_subdivision_mm": 0.0,
+    "grid_cells": 160000,
+    "ignored_leftover_area_mm2": 0.0,
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 0.0,
+    "part_closed": true,
+    "removed_volume_mm3": 370.8070146953823,
+    "sweep_error_mm": 0.0,
+    "tol_gouge_mm": 0.01,
+    "tol_leftover_mm": 0.02
+  },
+  "pass": true
+}
