@@ -209,7 +209,7 @@ fn radial_drops_onto_a_cylinder_land_on_its_surface() {
     let mesh = Mesh::new(vs, ts).unwrap();
     let bvh = index(&mesh);
     let apothem = radius * m::cos(std::f64::consts::PI / f64::from(n));
-    let mut rng = Rng(0xc11d_e4);
+    let mut rng = Rng(0x00c1_1de4);
     for c in [BALL, FLAT, BULL] {
         for _ in 0..500 {
             let a = rng.range(0.0, 2.0 * std::f64::consts::PI);
