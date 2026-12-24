@@ -15,6 +15,10 @@
         "max_warnings": 0.0,
         "min_coverage_pct": 100.0
       }
+    },
+    "smoothieware": {
+      "floors": {},
+      "golden": false
     }
   },
   "floors": {

@@ -163,7 +163,8 @@ fn a_outside_its_range_is_envelope_at_its_line() {
     assert!(found[0].message.contains("420"), "{}", found[0].message);
 }
 
-/// The rotary parts' skip reason holds: on the corpus's other dialects (GRBL 1.1, FluidNC)
+/// The rotary parts' skip reason holds: on the corpus's other dialects (GRBL 1.1, FluidNC,
+/// Smoothieware)
 /// every rotary part's job stops at the post, whose dialect writes no rotary words, and writes
 /// nothing.
 #[test]
@@ -171,7 +172,7 @@ fn every_rotary_part_stops_at_a_post_without_rotary_words() {
     let parts = crate::corpus_tests::rotary_entries();
     assert!(parts.len() >= 2);
     for (name, _) in parts {
-        for dialect in ["grbl-1.1", "fluidnc"] {
+        for dialect in ["grbl-1.1", "fluidnc", "smoothieware"] {
             let mut ctx = crate::corpus_tests::ctx();
             if let Some(m) = ctx.machines.get_mut(MACHINE) {
                 // As the corpus moves a machine onto another dialect (`corpus_tests::ctx_on`).
