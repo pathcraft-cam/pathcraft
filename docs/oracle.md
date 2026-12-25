@@ -263,13 +263,38 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    unseen. The bundled GRBL machines state 0.002 mm.
 1b. **Forward kinematics** (`oracle::fk`, the oracle's own implementation). Every joint-space
    event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). A move in which a
-   rotary joint changes (M6.6: a rapid; a feed that turns one is `unsupported_axis_mode`, D67)
+   rotary joint changes (M6.6: a rapid; a feed move, M7.6, below)
    is subdivided *in joint space*, as the controller interpolates it, into pieces that turn
    every rotary joint by at most a quarter turn and whose pose path deviates from them by less
    than `cell/20` (a piece of whole turns has its midpoint pose at its ends, so the midpoint test
    alone would pass it). The bound is the report's `fk_subdivision_mm` (0 when no rotary joint
    moves); a move that needs more than `fk::MAX_PIECES` pieces is `unsupported`, never coarsened.
    Without rotary motion this step is the identity.
+
+   **A feed move that turns a rotary joint** (M7.6; `oracle/src/turning.rs`, tests
+   `oracle/tests/rotary_feed.rs`) is judged on a rotary setup (the clearance cylinder and its
+   tri-dexel stock), on a chain whose part side is the one rotary joint and whose tool side is
+   linear joints; any other chain is `unsupported_axis_mode`, and so is such a move under a
+   plane clearance, in a laser program or in an arc. The controller moves every joint linearly
+   (gcode.md §2 item 15), so the tip is `p(s) = R(−θ(s))·(x(s) − c) + c` with the linear axes'
+   `x(s)` and the angle `θ(s)` linear in `s`. The oracle's own bound (not `kin`'s, D33): a
+   piece of the move swept as a straight move between its true tip positions, at the tool
+   axis of its middle, holds every point of the true tool that can lie within `safe_r` of the
+   axis within `ε = δ + |Δθ|/2 · V` of the swept tool. Here `δ ≤ (|Δθ|²·ρ_max + 2|Δθ|·|Δx⊥|)/8`
+   is the chord's deviation from `|p″|`; `Δθ` (radians) and `Δx` are the piece's; `ρ` is the
+   distance of `x` from the axis line; and `V = √((safe_r − t_min)₊² + R²)` is the farthest
+   such point from the tip, with `t` the tip's tangent height (linear in the linear joints,
+   invariant under the turn) and `R` the widest radius of the cutter, the shank and the holder
+   pieces below that reach. The move is split evenly into the fewest pieces whose `ε` stays
+   within `ε_arc = cell/20`, the arc chords' value (more than `fk::MAX_PIECES` is
+   `unsupported`). Each piece is a fixed-axis feed piece of step 3, its exact part, fixture,
+   shank and holder checks with the cutter grown by `ε` as on an arc's chords, its cut
+   ungrown; then the tool is cut once more at the move's end pose, so a retract from there
+   sees the stock the true tool leaves. Its descent angle is the steepest of its chord and the
+   true tip direction at its ends. Machine-frame fixtures are judged on the joints, as for every
+   move on a rotary setup. A feed move that is the first to command a rotary joint turns it
+   from wherever it stood (D66) and is `start_unknown`. The largest `ε` is the report's
+   `fk_subdivision_mm`.
 2. **Static checks** over canonical events (no geometry):
    * The preamble sets units, plane and distance mode explicitly before the first motion.
    * `F` is set before the first feed move. A units change (G20/G21) while an F is stored is a
@@ -302,8 +327,30 @@ on fresh stock would let a rapid through remaining material pass as a move throu
      absolutely (M6.6); values are as programmed, unwrapped (D66: A720 is two turns). This
      assumes the controller's work offset holds no rotary value: an A offset in its G54 would
      shift the range by an amount the program text does not show. The
-     per-axis feed check covers X, Y and Z; a rotary feed check (deg/min, from `G93` blocks too)
-     comes with rotary feeds in M7 (D67).
+     per-axis feed check covers X, Y and Z. Travel between the ends needs no check: the joints
+     move linearly.
+   * **Rotary feeds** (M7.6, D67). A feed move that turns a rotary joint is timed as the
+     controller reads F: in `G93` it takes `1/F` minutes on every profile that has `G93`. In
+     `G94`, where the profile documents it (`Profile::rotary_feed_per_minute`, RS274NGC only:
+     LC-MC, gcode.md §2 item 15), it takes the XYZ distance over F, or the turn over F in
+     degrees per minute when no linear axis moves. On the other profiles the documentation does
+     not say which distance F is for, so the move is `unsupported`, and so is one in `G95`. Each
+     joint's rate, `|Δv|` over the duration, constant along the move, is held to its axis's
+     `max_feed` (`feed_limit`, `detail` `axis A`). `max_cut_feed` keeps its meaning, a limit on
+     the linear axes' speed (the check above); the tip's speed in the workpiece frame is
+     reported in the motion record, not held to a limit (whether it should be, and to which, is
+     an open owner question). For one rotary joint the tip's speed is `|A + s·B|/T`, the norm of
+     an affine vector, so its largest value is at an end of the move.
+   * **The motion record** (M7.6). The report's `motion` lists every feed move that turns a
+     rotary joint or runs in `G93`, in program order: its feed mode, F, its duration, the tip's
+     path length in the workpiece frame (by Gauss–Legendre quadrature of the speed), its
+     average, least and largest tip speed, each joint's rate, and the reconstructed pose path.
+     The path is the poses at equal steps of `s`, so few that the straight pieces between them
+     stay within `path_error_mm` (at most `ε_arc`) of the tip's path, and the axes
+     interpolated along them within it of the tool axis. An arc in `G93` gives the chord points
+     of step 3. The section is omitted when it is empty, so a 3-axis report is unchanged.
+     Whether M7's inverse-time exit criterion reads the average or the speed at every point is
+     open ([roadmap.md](roadmap.md), "Open"): the record gives both.
 3. **Simulation** through the `StockModel` trait:
 
 ```rust
@@ -332,8 +379,8 @@ pub trait HeightField: StockModel {
    representation (the dexel is Van Hook's). The Z rays stand at the heightmap's cell centres,
    the X and Y rays at the same lattice in XY and at `(k + ½)·cell` in Z, each storing `f32`
    interval ends. It holds box and cylinder stock (M6.7: each ray starts with its chord through
-   the cylinder) and sweeps any fixed tool axis; tool axes that turn are M7.6
-   (`unsupported_axis_mode`).
+   the cylinder) and sweeps any fixed tool axis; a move whose tool axis turns is swept in
+   pieces at fixed axes (step 1b, M7.6).
    * Every cutter the heightmap sweeps, but a necked one (below), is convex, and reaches
      upward without end as the heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
      interval. A Z ray loses `[h, ∞)` with the heightmap's own `h`, so the Z rays hold the

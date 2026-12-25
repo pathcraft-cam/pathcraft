@@ -156,6 +156,14 @@ pub struct Profile {
     /// The machine's controller has a tool table that G43 applies: a machine fact, set with
     /// [`Profile::with_tool_table`] from the machine definition. Off on every built-in profile.
     pub tool_table: bool,
+    /// In G94, a feed move that turns a rotary axis runs as LinuxCNC documents it: with X, Y
+    /// or Z moving, F is the speed over their distance and the rotary axis starts and stops
+    /// with them; with a rotary axis alone ("pure rotary motion") F is in degrees per minute
+    /// (gcode.md §2 item 15 [V] LC-MC, LC-G). Off where the documentation does not say which
+    /// distance F is for (grblHAL, FluidNC, Smoothieware [U]): the oracle cannot time such a
+    /// move, so it refuses it (oracle.md §2 step 2, M7.6). G93 times a move whatever the
+    /// distance, on every profile that has it. On for RS274NGC only.
+    pub rotary_feed_per_minute: bool,
 }
 
 const SMO_UNLISTED: &str = "not in Smoothieware's list of supported codes";
@@ -261,6 +269,7 @@ impl Profile {
             arc_offplane_error: true,
             g43_loaded_tool: true,
             tool_table: false,
+            rotary_feed_per_minute: true,
         }
     }
 
@@ -291,6 +300,7 @@ impl Profile {
             arc_tolerance_setting: Some("$12"),
             arc_offplane_error: false,
             g43_loaded_tool: false,
+            rotary_feed_per_minute: false,
             ..Profile::rs274ngc()
         }
     }
@@ -335,6 +345,7 @@ impl Profile {
             g53_explicit_motion: true,
             arc_offplane_error: false,
             g43_loaded_tool: false,
+            rotary_feed_per_minute: false,
             ..Profile::rs274ngc()
         }
     }
@@ -403,6 +414,7 @@ impl Profile {
             end_required: false,
             arc_offplane_error: false,
             g43_loaded_tool: false,
+            rotary_feed_per_minute: false,
             ..Profile::rs274ngc()
         }
     }
