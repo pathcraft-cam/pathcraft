@@ -51,8 +51,14 @@ impl DropCutter<'_> {
     /// The certificate holds within the rounding of the closed forms and the bull-nose edge
     /// solve's bound ([`super::EDGE_SOLVE_TOL`]), far below a micrometre. A NaN, infinite or
     /// out-of-range end is a `BadPoint` with index 0 (`a`) or 1 (`b`); a limit that is not
-    /// finite is index 2.
+    /// finite is index 2. A drop-cutter built for a tool axis other than +Z is
+    /// `UnsupportedAxis` (`unsupported_axis_mode`).
     pub fn above_along(&self, a: Vec2, b: Vec2, limit: f64) -> Result<Option<Above>, DropError> {
+        if self.frame.is_some() {
+            return Err(DropError::UnsupportedAxis {
+                axis: self.axis.get(),
+            });
+        }
         for (index, p) in [a, b].into_iter().enumerate() {
             if !(p.is_finite() && p.x.abs() <= MAX_COORD && p.y.abs() <= MAX_COORD) {
                 return Err(DropError::BadPoint { index });
