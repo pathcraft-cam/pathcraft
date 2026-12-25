@@ -27,6 +27,7 @@ use pathcraft_oracle::heightmap::Grid;
 use pathcraft_oracle::heightmap::Heightmap;
 use pathcraft_oracle::stock_snapshots;
 use pathcraft_oracle::stock_snapshots_cancellable;
+use pathcraft_oracle::tri_dexel_snapshots;
 use pathcraft_oracle::verify_sequence_cancellable;
 use pathcraft_oracle::verify_sequence_with_stock;
 use std::collections::BTreeSet;
@@ -467,8 +468,8 @@ fn cancel_on(job: &CorpusJob) -> (Sites, bool) {
 /// run of the oracle passes the same checkpoints on any number of threads
 /// (`pathcraft_oracle::par`), so one worker per core takes the next program. Rotary setups are
 /// outside this test (the corpus helper builds no input for them, `corpus/mod.rs`): the parts
-/// it leaves out are `corpus::ROTARY_PARTS`, 49-hex-bar and 51-stepped-bar, which
-/// `check_rotary_parts` holds to the corpus. [`cancelling_the_oracle_on_a_rotary_setup`]
+/// it leaves out are those of `corpus::ROTARY_PARTS`, which `check_rotary_parts` holds to the
+/// corpus. [`cancelling_the_oracle_on_a_rotary_setup`]
 /// cancels a hand-written rotary setup.
 #[test]
 fn cancelling_the_oracle_on_every_corpus_program() {
@@ -520,11 +521,14 @@ fn cancelling_the_oracle_on_every_corpus_program() {
 /// The longest stretch between two checkpoints of a verification of each corpus program, at the
 /// owner's resolution (run with `--ignored --nocapture`, in release): how long a cancel can wait.
 /// The part is a box standing in for the corpus part, so the comparison's share is a guide.
+/// Rotary setups are left out (the corpus helper builds no input for them): the parts of
+/// `corpus::ROTARY_PARTS`, which `check_rotary_parts` holds to the corpus.
 #[test]
 #[ignore]
 // A measurement printed for people, never an output path (architecture §10).
 #[allow(clippy::disallowed_methods)]
 fn cancel_latency_on_the_corpus() {
+    check_rotary_parts();
     use std::time::Duration;
     use std::time::Instant;
     for CorpusJob {
@@ -562,69 +566,92 @@ fn cancel_latency_on_the_corpus() {
     }
 }
 
-/// The machine, stock and part of `rotary_judging.rs`: a fourth axis A about X through the WCS
-/// origin, the clearance cylinder of radius 20 mm, a 40 × 20 × 20 mm bar about the axis and a
-/// 40 × 16 × 16 mm part inside it.
-fn rotary_bar() -> VerifyInput {
-    use pathcraft_geom::UnitVec3;
-    use pathcraft_kin::Chain;
-    use pathcraft_kin::Joint;
-    use pathcraft_kin::JointKind;
-    use pathcraft_kin::Range;
-    let lin = |name: &str, d: pathcraft_geom::Vec3| Joint {
-        name: name.into(),
-        dir: UnitVec3::new(d).unwrap(),
-        kind: JointKind::Linear { limits: None },
-        max_feed: 5000.0,
-        max_accel: 500.0,
+/// The tri-dexel snapshots of a rotary setup ([`snapshots_cancel`] on the heightmap): uncancelled
+/// they are `tri_dexel_snapshots`' with a token that is never set, bit for bit; cancelled at
+/// each sampled checkpoint they are `cancelled`; past the last one they are whole.
+fn tri_snapshots_cancel(
+    what: &str,
+    files: &[ProgramFile],
+    inp: &VerifyInput,
+    at: &[SnapshotAt],
+    m: u64,
+) {
+    let bits = |t: Vec<Option<pathcraft_oracle::tridexel::TriDexel>>| -> Vec<_> {
+        t.iter().map(|t| tri_bits(t.as_ref())).collect()
     };
-    let a = Joint {
-        name: "A".into(),
-        dir: UnitVec3::X,
-        kind: JointKind::Rotary {
-            pivot: v(0.0, 0.0, 0.0),
-            range: Range::Continuous,
-        },
-        max_feed: 3600.0,
-        max_accel: 500.0,
-    };
-    let mut inp = input(
-        box_mesh(v(0.0, -8.0, -8.0), v(40.0, 8.0, 8.0)),
-        v(0.0, -10.0, -10.0),
-        v(40.0, 10.0, 10.0),
+    let want = bits(tri_dexel_snapshots(files, inp, at, &Cancel::never()).unwrap());
+    assert!(
+        want.iter().all(Option::is_some),
+        "{what}: a tri-dexel stock"
     );
-    inp.kinematics = Chain::new(
-        vec![
-            lin("X", v(1.0, 0.0, 0.0)),
-            lin("Y", v(0.0, 1.0, 0.0)),
-            lin("Z", v(0.0, 0.0, 1.0)),
-            a,
-        ],
-        &["A"],
-        &["X", "Y", "Z"],
-    )
-    .unwrap();
-    inp.limits.axes.push(pathcraft_oracle::AxisLimit {
-        name: 'A',
-        min: None,
-        max: None,
-        max_feed: 3600.0,
-    });
-    inp.expect.clearance = pathcraft_oracle::Clearance::Cylinder {
-        point: v(0.0, 0.0, 0.0),
-        axis: UnitVec3::X,
-        radius: 20.0,
-        unit_body_in_fixtures: true,
-    };
-    inp.resolution.cell = 0.25;
-    inp.start = v(0.0, 0.0, 30.0);
-    inp
+    let token = Cancel::new();
+    let got = bits(tri_dexel_snapshots(files, inp, at, &token).unwrap());
+    assert!(got == want, "{what}: uncancelled tri-dexel snapshots");
+    let n = token.checks();
+    assert!(n > 0, "{what}: no checkpoint");
+    for k in sample(n, m) {
+        let e = tri_dexel_snapshots(files, inp, at, &Cancel::after(k)).unwrap_err();
+        assert_eq!(e.code, code::CANCELLED, "{what}: checkpoint {k} of {n}");
+    }
+    assert!(tri_dexel_snapshots(files, inp, at, &Cancel::after(n)).is_ok());
 }
 
-/// A rotary setup cancelled as a corpus program is ([`cancel_on`]): the bar of
-/// `rotary_judging.rs` faced at A = 0, 90, 180 and 270, each face a zigzag at Z8 across it.
-/// Its verification, its snapshots and its player each stop at their checkpoints on the
-/// tri-dexel stock, as the table corpus does on the heightmap.
+/// A rotary setup's player advanced from `from` to `to` with a token set at sampled checkpoints
+/// ([`player_cancel`] on the heightmap): stopped or not, its tri-dexel stock is the one
+/// `tri_dexel_snapshots` gives where it stands, and advanced on it gets `to`'s.
+fn tri_player_cancel(
+    what: &str,
+    files: &[ProgramFile],
+    inp: &VerifyInput,
+    from: SnapshotAt,
+    to: SnapshotAt,
+    m: u64,
+) {
+    let at = |p: SnapshotAt| {
+        tri_bits(tri_dexel_snapshots(files, inp, &[p], &Cancel::never()).unwrap()[0].as_ref())
+    };
+    let mut base = StockPlayer::new(files, inp);
+    base.advance_to(from).unwrap();
+    let want_to = at(to);
+    assert!(want_to.is_some(), "{what}: a tri-dexel stock");
+    let token = Cancel::new();
+    let mut p = base.clone();
+    p.advance_to_cancellable(to, &token).unwrap();
+    assert!(tri_bits(p.tri_dexel()) == want_to, "{what}: uncancelled");
+    let n = token.checks();
+    let mut stops = 0;
+    for k in sample(n, m) {
+        let mut p = base.clone();
+        match p.advance_to_cancellable(to, &Cancel::after(k)) {
+            Ok(()) => assert_eq!(p.position(), to, "{what}: checkpoint {k}"),
+            Err(e) => {
+                assert_eq!(e.code, code::CANCELLED, "{what}: checkpoint {k}");
+                let here = p.position();
+                assert!(
+                    from <= here && here < to,
+                    "{what}: checkpoint {k} stopped at {here:?}"
+                );
+                stops += 1;
+            }
+        }
+        let here = p.position();
+        assert!(
+            tri_bits(p.tri_dexel()) == at(here),
+            "{what}: checkpoint {k}: the stock at {here:?} is not tri_dexel_snapshots'"
+        );
+        p.advance_to(to).unwrap();
+        assert!(
+            tri_bits(p.tri_dexel()) == want_to,
+            "{what}: checkpoint {k}, resumed"
+        );
+    }
+    assert!(stops > 0, "{what}: no checkpoint stopped the player");
+}
+
+/// A rotary setup cancelled as a corpus program is ([`cancel_on`]), on its tri-dexel stock: the
+/// bar of `rotary_judging.rs` (`rotary_bar`) faced at A = 0, 90, 180 and 270, each face a zigzag
+/// at Z8 across it. Its verification stops at each sampled checkpoint; its tri-dexel snapshots
+/// and its player stop at theirs and hold the stock `tri_dexel_snapshots` gives where they stand.
 #[test]
 fn cancelling_the_oracle_on_a_rotary_setup() {
     let mut body: Vec<String> = Vec::new();
@@ -663,14 +690,30 @@ fn cancelling_the_oracle_on_a_rotary_setup() {
     .collect();
     lines.extend(body);
     lines.extend(["G0 Z30", "M5", "M9", "M30"].iter().map(|s| s.to_string()));
-    let job = CorpusJob {
-        name: "rotary bar".to_owned(),
-        files: vec![file("rotary", &lines, None)],
-        input: rotary_bar(),
-        laser: false,
-    };
-    let r = pathcraft_oracle::verify_sequence(&job.files, &job.input);
+    let files = vec![file("rotary", &lines, None)];
+    let inp = rotary_bar();
+    let r = pathcraft_oracle::verify_sequence(&files, &inp);
     assert!(r.pass, "{:?}", blocks(&r));
-    let (sites, cancelled) = cancel_on(&job);
-    assert!(cancelled && !sites.is_empty());
+    let what = "rotary bar";
+    // Its verification, cancelled at sampled checkpoints.
+    let (n, sites) = verify_checkpoints(what, &files, &inp);
+    assert!(!sites.is_empty());
+    for k in sample(n, CORPUS).into_iter().filter(|&k| k + 1 < n) {
+        assert_eq!(
+            verify_sequence_cancellable(&files, &inp, &Cancel::after(k)).err(),
+            Some(Cancelled),
+            "{what}: checkpoint {k} of {n}"
+        );
+    }
+    // Its tri-dexel snapshots and its player.
+    let end = SnapshotAt {
+        file: 0,
+        line: lines_of(&files[0]) + 1,
+    };
+    tri_snapshots_cancel(what, &files, &inp, &spread(&files, 4), BY_HAND);
+    let a = SnapshotAt {
+        file: 0,
+        line: lines_of(&files[0]) / 3,
+    };
+    tri_player_cancel(what, &files, &inp, a, end, BY_HAND);
 }

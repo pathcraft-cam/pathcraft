@@ -408,9 +408,9 @@ fn laser_agrees(what: &str, files: &[ProgramFile], inp: &VerifyInput, at: &[Snap
 }
 
 /// Every corpus program on a table setup. Rotary setups are outside this test (the corpus
-/// helper builds no input for them, `corpus/mod.rs`): the parts it leaves out are
-/// `corpus::ROTARY_PARTS`, 49-hex-bar and 51-stepped-bar, which `check_rotary_parts` holds to
-/// the corpus. `rotary_playback.rs` plays a hand-written rotary setup back.
+/// helper builds no input for them, `corpus/mod.rs`): the parts it leaves out are those of
+/// `corpus::ROTARY_PARTS`, which `check_rotary_parts` holds to the corpus. `rotary_playback.rs`
+/// plays a hand-written rotary setup back.
 #[test]
 fn playback_matches_snapshots_on_every_corpus_program() {
     check_rotary_parts();
@@ -486,7 +486,7 @@ fn a_laser_program_leaves_the_stock_untouched() {
 fn playback_timing_on_the_hemisphere() {
     let name = "17-hemisphere-r25";
     let files = corpus_files(&repo().join("tests/golden").join(name));
-    let inp = corpus_input(&repo().join("corpus").join(name).join("job.json"), 0);
+    let inp = corpus_input(name, &repo().join("corpus").join(name).join("job.json"), 0);
     let lines = lines_of(&files[0]);
     let end = SnapshotAt {
         file: 0,

@@ -1,5 +1,5 @@
 //! Corpus programs for the oracle's tests: the golden programs in `tests/golden` with a verify
-//! input built from the setup their corpus part runs (stock, WCS, tools of any cutter kind the
+//! input built from the setup their corpus part runs (stock box, WCS, tools of any cutter kind the
 //! oracle judges, dialect; a box stands for the part), and whether the setup burns with a laser
 //! (oracle.md §2b), whose program removes no stock the oracle models.
 //!
@@ -71,13 +71,15 @@ fn part(root: &Path, name: &str) -> Part {
             panic!("{name}: golden programs without corpus/{name}/expect.json: {e}")
         }),
     )
-    .unwrap();
+    .unwrap_or_else(|e| panic!("{name}: corpus/{name}/expect.json: {e}"));
     let job = expect["job"]
         .as_str()
         .unwrap_or_else(|| panic!("{name}: expect.json names no `job`"));
     let job = corpus_job(root, name, job).unwrap_or_else(|e| panic!("{e}"));
     let j = read_job(&job);
-    let setups = j["setups"].as_array().unwrap();
+    let setups = j["setups"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{name}: {} has no `setups`", job.display()));
     let setup = match expect.get("setup") {
         None => {
             assert_eq!(
@@ -151,7 +153,7 @@ pub fn corpus_jobs_in(root: &Path) -> Vec<CorpusJob> {
         }
         let files = corpus_files(&g);
         assert!(!files.is_empty(), "{}: no program", p.name);
-        let input = corpus_input(&p.job, p.setup);
+        let input = corpus_input(&p.name, &p.job, p.setup);
         let laser = is_laser_job(&p.job, p.setup);
         out.push(CorpusJob {
             name: p.name,
@@ -168,18 +170,23 @@ pub fn corpus_jobs_in(root: &Path) -> Vec<CorpusJob> {
 /// in this tree yet (it lands with its own pull request) is skipped by [`check_rotary_parts`].
 pub const ROTARY_PARTS: [&str; 2] = ["49-hex-bar", "51-stepped-bar"];
 
-/// The rotary corpus parts are exactly [`ROTARY_PARTS`] that this tree has: every rotary part
+/// The rotary corpus parts are exactly the [`ROTARY_PARTS`] this tree has: every rotary part
 /// is listed, and every listed part in the tree is rotary.
 pub fn check_rotary_parts() {
-    let found = rotary_corpus_parts();
+    check_rotary_parts_in(&repo(), &ROTARY_PARTS);
+}
+
+/// [`check_rotary_parts`] for the corpus under `root` against the list `listed`.
+pub fn check_rotary_parts_in(root: &Path, listed: &[&str]) {
+    let found = rotary_corpus_parts_in(root);
     for f in &found {
         assert!(
-            ROTARY_PARTS.contains(&f.as_str()),
+            listed.contains(&f.as_str()),
             "{f}: a rotary corpus part the corpus tests do not list (corpus::ROTARY_PARTS)"
         );
     }
-    for p in ROTARY_PARTS {
-        if repo().join("corpus").join(p).exists() {
+    for p in listed {
+        if root.join("corpus").join(p).exists() {
             assert!(
                 found.iter().any(|f| f == p),
                 "{p}: listed in corpus::ROTARY_PARTS, but not a rotary setup"
@@ -248,45 +255,22 @@ pub fn vec3(a: &serde_json::Value) -> pathcraft_geom::Vec3 {
     v(num(&a[0]), num(&a[1]), num(&a[2]))
 }
 
-/// The box a job's stock shape spans in the job frame: a box's corners, or a cylinder's
-/// (`center` its middle, `axis` its direction, as the job format gives it) bounding box.
-pub fn stock_bounds(
-    shape: &serde_json::Value,
-    job: &Path,
-) -> (pathcraft_geom::Vec3, pathcraft_geom::Vec3) {
-    if let Some(b) = shape.get("box") {
-        return (vec3(&b["min"]), vec3(&b["max"]));
-    }
-    let Some(c) = shape.get("cylinder") else {
-        panic!("{}: stock shape {shape}", job.display());
-    };
-    let axis = pathcraft_geom::UnitVec3::new(vec3(&c["axis"]))
-        .unwrap_or_else(|| panic!("{}: cylinder axis {}", job.display(), c["axis"]))
-        .get();
-    let (centre, r, half) = (
-        vec3(&c["center"]),
-        num(&c["radius"]),
-        num(&c["length"]) / 2.0,
-    );
-    // Along each coordinate: the axis's half length projected, and the end discs' reach across.
-    let reach = |a: f64| a.abs() * half + r * (1.0 - a * a).max(0.0).sqrt();
-    let e = v(reach(axis.x), reach(axis.y), reach(axis.z));
-    (centre - e, centre + e)
-}
-
-/// The verify input of a table setup of a corpus job, enough for its stock: its stock in its
-/// WCS (a box; cylinder stock as the box it spans, as the engine gives the oracle a table
-/// setup's stock), its tools, its controller's dialect. The part only bounds the triangle
-/// count, so a box stands for it.
-pub fn corpus_input(job: &Path, setup: usize) -> VerifyInput {
+/// The verify input of a table setup of a corpus part `name`, enough for its stock: its stock
+/// box in its WCS, its tools, its controller's dialect. The part only bounds the triangle count,
+/// so a box stands for it. A rotary setup, or stock other than a box (which the job format
+/// allows on a rotary setup only), is a panic naming the part.
+pub fn corpus_input(name: &str, job: &Path, setup: usize) -> VerifyInput {
     let j = read_job(job);
     assert!(
         !is_rotary(&j, setup),
-        "{}: setup {setup} is a rotary setup, which these tests do not build an input for",
-        job.display()
+        "{name}: a rotary setup, which these tests do not build an input for"
     );
     let s = &j["setups"][setup];
-    let (min, max) = stock_bounds(&s["stock"]["shape"], job);
+    let shape = &s["stock"]["shape"];
+    let Some(b) = shape.get("box") else {
+        panic!("{name}: stock {shape} on a table setup");
+    };
+    let (min, max) = (vec3(&b["min"]), vec3(&b["max"]));
     let o = &s["wcs"]["origin"];
     let pick = |w: &serde_json::Value, lo: f64, hi: f64| match w.as_str().unwrap() {
         "min" | "bottom" => lo,

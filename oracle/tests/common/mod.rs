@@ -275,3 +275,90 @@ pub fn map_mesh(m: &Mesh, map: impl Fn(f64, f64) -> (f64, f64)) -> Mesh {
         .collect();
     Mesh::new(verts, m.triangles().to_vec()).unwrap()
 }
+
+/// A fourth axis: X, Y and Z linear, A rotary about X through the WCS origin (D63), unlimited.
+pub fn fourth_axis() -> Chain {
+    let lin = |name: &str, d: Vec3| Joint {
+        name: name.into(),
+        dir: UnitVec3::new(d).expect("a unit vector"),
+        kind: JointKind::Linear { limits: None },
+        max_feed: 5000.0,
+        max_accel: 500.0,
+    };
+    let a = Joint {
+        name: "A".into(),
+        dir: UnitVec3::X,
+        kind: JointKind::Rotary {
+            pivot: v(0.0, 0.0, 0.0),
+            range: pathcraft_kin::Range::Continuous,
+        },
+        max_feed: 3600.0,
+        max_accel: 500.0,
+    };
+    Chain::new(
+        vec![
+            lin("X", v(1.0, 0.0, 0.0)),
+            lin("Y", v(0.0, 1.0, 0.0)),
+            lin("Z", v(0.0, 0.0, 1.0)),
+            a,
+        ],
+        &["A"],
+        &["X", "Y", "Z"],
+    )
+    .expect("a valid chain")
+}
+
+/// The rotary bar of `rotary_judging.rs`: [`fourth_axis`], the clearance cylinder of radius
+/// 20 mm about X, a 40 × 20 × 20 mm bar of stock about the axis and a 40 × 16 × 16 mm part
+/// inside it (each face 2 mm under the stock's), T1 the 6 mm flat cutter, 0.25 mm cells.
+pub fn rotary_bar() -> VerifyInput {
+    let mut inp = input(
+        box_mesh(v(0.0, -8.0, -8.0), v(40.0, 8.0, 8.0)),
+        v(0.0, -10.0, -10.0),
+        v(40.0, 10.0, 10.0),
+    );
+    inp.kinematics = fourth_axis();
+    inp.limits.axes.push(AxisLimit {
+        name: 'A',
+        min: None,
+        max: None,
+        max_feed: 3600.0,
+    });
+    inp.expect.clearance = pathcraft_oracle::Clearance::Cylinder {
+        point: v(0.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 20.0,
+        unit_body_in_fixtures: true,
+    };
+    inp.resolution.cell = 0.25;
+    inp.start = v(0.0, 0.0, 30.0);
+    inp
+}
+
+/// Every ray of a tri-dexel stock in all three directions, bit for bit (`None`: no stock).
+pub fn tri_bits(t: Option<&pathcraft_oracle::tridexel::TriDexel>) -> Option<Vec<u32>> {
+    let t = t?;
+    let (nx, ny, nz) = (t.grid.nx, t.grid.ny, t.zl.nz);
+    let mut out = Vec::new();
+    let mut push = |v: Vec<[f32; 2]>| {
+        out.push(u32::MAX); // a separator, so rays cannot run together
+        for [a, b] in v {
+            out.push(a.to_bits());
+            out.push(b.to_bits());
+        }
+    };
+    for j in 0..ny {
+        for i in 0..nx {
+            push(t.z_ray(i, j));
+        }
+    }
+    for k in 0..nz {
+        for j in 0..ny {
+            push(t.x_ray(j, k));
+        }
+        for i in 0..nx {
+            push(t.y_ray(i, k));
+        }
+    }
+    Some(out)
+}

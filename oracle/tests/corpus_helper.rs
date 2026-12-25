@@ -1,7 +1,7 @@
 //! The corpus helper (`corpus/mod.rs`) on synthetic corpora in a temporary directory: a job of
 //! two setups run by two parts (one naming the other's job as `../<part>/job.json`), a rotary
-//! setup on cylinder stock, which the helper leaves out and names, and cylinder stock on a
-//! table setup, which it reads as the box the cylinder spans.
+//! setup on cylinder stock, which the helper leaves out and names, and the check that the
+//! rotary parts are the listed ones, both ways.
 
 mod common;
 mod corpus;
@@ -11,15 +11,24 @@ use pathcraft_oracle::StockShape;
 use std::path::Path;
 use std::path::PathBuf;
 
-/// A fresh directory for one synthetic corpus.
-fn scratch(what: &str) -> PathBuf {
+/// A fresh directory for one synthetic corpus, removed when the guard drops (a panicking
+/// test included).
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(what: &str) -> Scratch {
     let d = std::env::temp_dir().join(format!(
         "pathcraft-oracle-corpus-helper-{what}-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Scratch(d)
 }
 
 fn write(path: &Path, text: &str) {
@@ -68,7 +77,8 @@ const CORNER: &str = r#"{ "stock_corner": { "x": "min", "y": "min", "z": "top" }
 /// Two setups of one job: each part gets the stock of the setup its `expect.json` names.
 #[test]
 fn each_part_of_a_job_of_two_setups_gets_its_setups_stock() {
-    let root = scratch("two-setups");
+    let dir = scratch("two-setups");
+    let root = &dir.0;
     let j = job(
         "generic-grbl-300x300",
         &[
@@ -87,18 +97,18 @@ fn each_part_of_a_job_of_two_setups_gets_its_setups_stock() {
         ],
     );
     part(
-        &root,
+        root,
         "01-first",
         r#"{ "job": "job.json", "setup": "first" }"#,
         Some(&j),
     );
     part(
-        &root,
+        root,
         "02-second",
         r#"{ "job": "../01-first/job.json", "setup": "second" }"#,
         None,
     );
-    let jobs = corpus_jobs_in(&root);
+    let jobs = corpus_jobs_in(root);
     let stock: Vec<(String, StockShape)> = jobs
         .iter()
         .map(|j| (j.name.clone(), j.input.stock))
@@ -122,22 +132,22 @@ fn each_part_of_a_job_of_two_setups_gets_its_setups_stock() {
             ),
         ]
     );
-    assert!(rotary_corpus_parts_in(&root).is_empty());
-    std::fs::remove_dir_all(&root).unwrap();
+    assert!(rotary_corpus_parts_in(root).is_empty());
 }
 
 /// A job of two setups whose part names none is refused by name, never read as its first.
 #[test]
 #[should_panic(expected = "a job of 2 setups, and expect.json names none")]
 fn a_part_of_a_job_of_two_setups_must_name_its_setup() {
-    let root = scratch("no-setup");
+    let dir = scratch("no-setup");
+    let root = &dir.0;
     let b = r#"{ "box": { "min": [0, 0, 0], "max": [40, 30, 10] } }"#;
     let j = job(
         "generic-grbl-300x300",
         &[setup("a", b, CORNER, ""), setup("b", b, CORNER, "")],
     );
-    part(&root, "01-a", r#"{ "job": "job.json" }"#, Some(&j));
-    corpus_jobs_in(&root);
+    part(root, "01-a", r#"{ "job": "job.json" }"#, Some(&j));
+    corpus_jobs_in(root);
 }
 
 /// A job path that leaves the corpus is refused, as xtask refuses it.
@@ -165,49 +175,69 @@ fn a_job_path_stays_in_the_corpus() {
     }
 }
 
-/// A rotary setup on cylinder stock is left out of the jobs and named; cylinder stock on a
-/// table setup is the box the cylinder spans, in the WCS.
-#[test]
-fn rotary_setups_are_named_and_table_cylinders_are_boxes() {
-    let root = scratch("cylinder");
-    let cylinder =
-        r#"{ "cylinder": { "axis": [1, 0, 0], "center": [4, 0, 0], "radius": 4, "length": 8 } }"#;
+/// The corpus at `root`: a rotary setup on cylinder stock (`01-rotary-bar`) and a table setup
+/// (`02-table-plate`).
+fn rotary_and_table(root: &Path) {
     let rotary = job(
         "generic-linuxcnc-4axis-400x300",
         &[setup(
             "bar",
-            cylinder,
+            r#"{ "cylinder": { "axis": [1, 0, 0], "center": [4, 0, 0], "radius": 4, "length": 8 } }"#,
             r#"{ "explicit": [0, 0, 0] }"#,
             r#", "workholding": { "rotary": { "joint": "A" } }, "clearance": { "cylinder": {} }"#,
         )],
     );
     part(
-        &root,
+        root,
         "01-rotary-bar",
         r#"{ "job": "job.json" }"#,
         Some(&rotary),
     );
     let table = job(
         "generic-grbl-300x300",
-        &[setup("top", cylinder, CORNER, "")],
+        &[setup(
+            "top",
+            r#"{ "box": { "min": [0, 0, 0], "max": [40, 30, 10] } }"#,
+            CORNER,
+            "",
+        )],
     );
     part(
-        &root,
-        "02-table-bar",
+        root,
+        "02-table-plate",
         r#"{ "job": "job.json" }"#,
         Some(&table),
     );
-    assert_eq!(rotary_corpus_parts_in(&root), vec!["01-rotary-bar"]);
-    let jobs = corpus_jobs_in(&root);
-    assert_eq!(jobs.len(), 1);
-    assert_eq!(jobs[0].name, "02-table-bar");
-    // The bar spans X 0..8, Y and Z −4..4; the WCS origin is its corner at X0 Y−4 Z4.
-    assert_eq!(
-        jobs[0].input.stock,
-        StockShape::Box {
-            min: v(0.0, 0.0, -8.0),
-            max: v(8.0, 8.0, 0.0)
-        }
-    );
-    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// A rotary setup on cylinder stock is left out of the jobs and named.
+#[test]
+fn a_rotary_setup_is_named_and_left_out() {
+    let dir = scratch("rotary");
+    let root = &dir.0;
+    rotary_and_table(root);
+    assert_eq!(rotary_corpus_parts_in(root), vec!["01-rotary-bar"]);
+    let jobs = corpus_jobs_in(root);
+    let names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
+    assert_eq!(names, vec!["02-table-plate"]);
+    // Listed, and a listed part this tree does not have, pass.
+    check_rotary_parts_in(root, &["01-rotary-bar", "99-not-here"]);
+}
+
+/// A rotary part the list does not name fails the check.
+#[test]
+#[should_panic(expected = "01-rotary-bar: a rotary corpus part the corpus tests do not list")]
+fn an_unlisted_rotary_part_fails_the_check() {
+    let dir = scratch("unlisted");
+    rotary_and_table(&dir.0);
+    check_rotary_parts_in(&dir.0, &[]);
+}
+
+/// A listed part in the tree that is not rotary fails the check.
+#[test]
+#[should_panic(expected = "02-table-plate: listed in corpus::ROTARY_PARTS, but not a rotary setup")]
+fn a_listed_part_that_is_not_rotary_fails_the_check() {
+    let dir = scratch("listed");
+    rotary_and_table(&dir.0);
+    check_rotary_parts_in(&dir.0, &["01-rotary-bar", "02-table-plate"]);
 }
