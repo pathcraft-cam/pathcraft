@@ -14,6 +14,7 @@
 
 mod common;
 mod corpus;
+use common::thread::*;
 use common::*;
 use corpus::*;
 use pathcraft_geom::Cancel;
@@ -30,6 +31,7 @@ use pathcraft_oracle::stock_snapshots_cancellable;
 use pathcraft_oracle::tri_dexel_snapshots;
 use pathcraft_oracle::verify_sequence_cancellable;
 use pathcraft_oracle::verify_sequence_with_stock;
+use pathcraft_oracle::verify_threads;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -409,22 +411,73 @@ fn a_set_token_leaves_the_player_unchanged_and_errors_come_first() {
 }
 
 /// Corpus programs whose verification runs uncancelled only, the longest: the hemisphere
-/// (140 000 checkpoints, all but a few hundred between its moves), the two V-carve drawings and
-/// the inlay plug. A verification of one of them takes as long as every check of most other
-/// programs together; cancelled at its checkpoints, the plug took 101 s on one core (the chain
-/// of December 2026), against 30 to 90 s for most others. Names not in this tree yet (they land
-/// with their own pull requests) are skipped. The test checks that every checkpoint they pass
-/// is one that a program cancelled at its checkpoints passes too (the V-carve letters, 22 and
-/// 30, pass the drawings' own), so no kind of checkpoint goes without a cancelled run. Their
-/// snapshots and their players are cancelled like any other program's. 43-thread-faces (639 s)
-/// is not among them: it is the only corpus program that passes the thread mill's exact
-/// checkpoints.
-const ONCE: [&str; 4] = [
+/// (140 000 checkpoints, all but a few hundred between its moves), the two V-carve drawings,
+/// the thread mill on picked faces and the inlay plug. A verification of one of them takes as
+/// long as every check of most other programs together; cancelled at its checkpoints, the
+/// thread mill alone took 639 s and the plug 101 s on one core (the chain of December 2026),
+/// against 30 to 90 s for most others. Names not in this tree yet (they land with their own
+/// pull requests) are skipped. The test checks that every checkpoint they pass is one that a
+/// program cancelled at its checkpoints passes too (the V-carve letters, 22 and 30, pass the
+/// drawings' own; the hand-written thread of [`thread_cancel`] passes the exact thread
+/// check's), so no kind of checkpoint goes without a cancelled run. Their snapshots and their
+/// players are cancelled like any other program's.
+const ONCE: [&str; 5] = [
     "17-hemisphere-r25",
     "31-vcarve-sharp-drawing",
     "32-vcarve-flat-drawing",
+    "43-thread-faces",
     "48-inlay-plug",
 ];
+
+/// A thread mill's checkpoints, which no table corpus program but 43-thread-faces passes: the
+/// M6×1 internal thread of `thread_mill.rs` (`common::thread`, at its suite's length
+/// [`SHORT`]), bored by T1 and cut by T2 helix by helix, verified with its thread
+/// (`verify_threads`). Uncancelled it passes; cancelled at each sampled checkpoint it is
+/// `Cancelled`; past the last one it is the uncancelled report. Returns the checkpoints it
+/// passed, by where they are.
+fn thread_cancel() -> Sites {
+    let (e, z0, turns) = correct_start_at(SHORT);
+    let files = [
+        file("bore", &bore_at(SHORT), Some(1)),
+        file("thread", &thread_program(e, 1.0, z0, turns, &[]), Some(2)),
+    ];
+    let inp = m6_setup(SHORT);
+    let spec = [m6_at(SHORT)];
+    let run = |c: &Cancel| verify_threads(&files, &inp, None, &spec, c).map(|r| json(&r.0));
+    let sites: Arc<Mutex<Sites>> = Arc::default();
+    let seen = Arc::clone(&sites);
+    let token = Cancel::with_probe(Arc::new(move |at| {
+        seen.lock()
+            .unwrap()
+            .insert(format!("{}:{}", at.file(), at.line()));
+    }));
+    let want = run(&token).unwrap();
+    let r = verify_threads(&files, &inp, None, &spec, &Cancel::never())
+        .unwrap()
+        .0;
+    assert!(r.pass, "the thread: {:?}", blocks(&r));
+    assert_eq!(json(&r), want, "the thread: uncancelled");
+    let n = token.checks();
+    assert!(n > 0, "the thread: no checkpoint");
+    // The runs are independent, so they run side by side.
+    std::thread::scope(|s| {
+        for k in sample(n, CORPUS) {
+            s.spawn(move || {
+                assert_eq!(
+                    run(&Cancel::after(k)).err(),
+                    Some(Cancelled),
+                    "the thread: checkpoint {k} of {n}"
+                );
+            });
+        }
+        assert_eq!(
+            run(&Cancel::after(n)).ok(),
+            Some(want),
+            "the thread: past the last checkpoint"
+        );
+    });
+    sites.lock().unwrap().clone()
+}
 
 /// One corpus program: its verification uncancelled and, but for [`ONCE`], cancelled at its
 /// checkpoints; its snapshots and its player cancelled at theirs. Returns the checkpoints the
@@ -491,7 +544,9 @@ fn cancelling_the_oracle_on_every_corpus_program() {
     let next = AtomicUsize::new(0);
     // A worker that panics (a failed check, named by its program) fails the test when its
     // scope ends.
-    let done: Vec<(&str, Sites, bool)> = std::thread::scope(|s| {
+    // The thread program runs beside the workers.
+    let (done, thread): (Vec<(&str, Sites, bool)>, Sites) = std::thread::scope(|s| {
+        let thread = s.spawn(thread_cancel);
         let workers: Vec<_> = (0..workers.min(jobs.len()))
             .map(|_| {
                 s.spawn(|| {
@@ -504,16 +559,18 @@ fn cancelling_the_oracle_on_every_corpus_program() {
                 })
             })
             .collect();
-        workers
+        let done = workers
             .into_iter()
             .flat_map(|w| w.join().unwrap())
-            .collect()
+            .collect();
+        (done, thread.join().unwrap())
     });
     assert_eq!(done.len(), jobs.len());
     let cancelled: Sites = done
         .iter()
         .filter(|d| d.2)
         .flat_map(|d| d.1.iter().cloned())
+        .chain(thread)
         .collect();
     for (name, sites, _) in done.iter().filter(|d| !d.2) {
         assert!(!sites.is_empty(), "{name}: no checkpoint");
