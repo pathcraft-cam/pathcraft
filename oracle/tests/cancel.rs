@@ -408,17 +408,22 @@ fn a_set_token_leaves_the_player_unchanged_and_errors_come_first() {
     assert_eq!(e.code, code::INVALID_INPUT);
 }
 
-/// Corpus programs whose verification runs uncancelled only, the three longest: the hemisphere
-/// (140 000 checkpoints, all but a few hundred between its moves) and the two V-carve drawings.
-/// A verification of one of them takes as long as every check of most other programs together.
-/// The test checks that every checkpoint they pass is one that a program cancelled at its
-/// checkpoints passes too (the V-carve letters, 22 and 30, pass the drawings' own), so no kind
-/// of checkpoint goes without a cancelled run. Their snapshots and their players are cancelled
-/// like any other program's.
-const ONCE: [&str; 3] = [
+/// Corpus programs whose verification runs uncancelled only, the longest: the hemisphere
+/// (140 000 checkpoints, all but a few hundred between its moves), the two V-carve drawings,
+/// the thread mill on picked faces and the inlay plug. A verification of one of them takes as
+/// long as every check of most other programs together; cancelled at its checkpoints, the
+/// thread mill alone took 639 s and the plug 101 s on one core (the chain of December 2026),
+/// against 30 to 90 s for the others. Names not in this tree yet (they land with their own pull
+/// requests) are skipped. The test checks that every checkpoint they pass is one that a
+/// program cancelled at its checkpoints passes too (the V-carve letters, 22 and 30, pass the
+/// drawings' own), so no kind of checkpoint goes without a cancelled run. Their snapshots and
+/// their players are cancelled like any other program's.
+const ONCE: [&str; 5] = [
     "17-hemisphere-r25",
     "31-vcarve-sharp-drawing",
     "32-vcarve-flat-drawing",
+    "43-thread-faces",
+    "48-inlay-plug",
 ];
 
 /// One corpus program: its verification uncancelled and, but for [`ONCE`], cancelled at its
@@ -477,7 +482,10 @@ fn cancelling_the_oracle_on_every_corpus_program() {
     check_rotary_parts();
     assert!(jobs.len() >= 20, "{} corpus jobs", jobs.len());
     for name in ONCE {
-        assert!(jobs.iter().any(|j| j.name == name), "{name}: no such job");
+        assert!(
+            jobs.iter().any(|j| j.name == name) || !repo().join("corpus").join(name).exists(),
+            "{name}: no such job"
+        );
     }
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
     let next = AtomicUsize::new(0);
