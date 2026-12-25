@@ -409,20 +409,20 @@ fn a_set_token_leaves_the_player_unchanged_and_errors_come_first() {
 }
 
 /// Corpus programs whose verification runs uncancelled only, the longest: the hemisphere
-/// (140 000 checkpoints, all but a few hundred between its moves), the two V-carve drawings,
-/// the thread mill on picked faces and the inlay plug. A verification of one of them takes as
-/// long as every check of most other programs together; cancelled at its checkpoints, the
-/// thread mill alone took 639 s and the plug 101 s on one core (the chain of December 2026),
-/// against 30 to 90 s for the others. Names not in this tree yet (they land with their own pull
-/// requests) are skipped. The test checks that every checkpoint they pass is one that a
-/// program cancelled at its checkpoints passes too (the V-carve letters, 22 and 30, pass the
-/// drawings' own), so no kind of checkpoint goes without a cancelled run. Their snapshots and
-/// their players are cancelled like any other program's.
-const ONCE: [&str; 5] = [
+/// (140 000 checkpoints, all but a few hundred between its moves), the two V-carve drawings and
+/// the inlay plug. A verification of one of them takes as long as every check of most other
+/// programs together; cancelled at its checkpoints, the plug took 101 s on one core (the chain
+/// of December 2026), against 30 to 90 s for most others. Names not in this tree yet (they land
+/// with their own pull requests) are skipped. The test checks that every checkpoint they pass
+/// is one that a program cancelled at its checkpoints passes too (the V-carve letters, 22 and
+/// 30, pass the drawings' own), so no kind of checkpoint goes without a cancelled run. Their
+/// snapshots and their players are cancelled like any other program's. 43-thread-faces (639 s)
+/// is not among them: it is the only corpus program that passes the thread mill's exact
+/// checkpoints.
+const ONCE: [&str; 4] = [
     "17-hemisphere-r25",
     "31-vcarve-sharp-drawing",
     "32-vcarve-flat-drawing",
-    "43-thread-faces",
     "48-inlay-plug",
 ];
 
