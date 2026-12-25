@@ -131,6 +131,7 @@ fn ctx(curves: Vec<Polyline>, tool: Tool) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        part_edges: None,
     }
 }
 

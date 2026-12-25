@@ -621,6 +621,7 @@ fn edges_of_a_mesh_or_for_another_operation_are_unsupported() {
 /// fixed point, each operation's geometry as it was: no `edges` and no check value appear.
 #[test]
 fn corpus_jobs_from_before_edges_read_and_write_unchanged() {
+    const SINCE: [&str; 1] = ["45-chamfer-edges"];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let machines: BTreeMap<String, Machine> = std::fs::read_dir(root.join("machines"))
         .unwrap()
@@ -639,6 +640,10 @@ fn corpus_jobs_from_before_edges_read_and_write_unchanged() {
     let mut read = 0;
     for dir in dirs {
         let path = dir.join("job.json");
+        // Jobs written after edge selections, which pick edges.
+        if SINCE.iter().any(|d| dir.ends_with(d)) {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
