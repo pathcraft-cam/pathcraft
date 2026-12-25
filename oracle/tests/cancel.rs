@@ -27,6 +27,7 @@ use pathcraft_oracle::heightmap::Grid;
 use pathcraft_oracle::heightmap::Heightmap;
 use pathcraft_oracle::stock_snapshots;
 use pathcraft_oracle::stock_snapshots_cancellable;
+use pathcraft_oracle::tri_dexel_snapshots;
 use pathcraft_oracle::verify_sequence_cancellable;
 use pathcraft_oracle::verify_sequence_with_stock;
 use std::collections::BTreeSet;
@@ -407,17 +408,22 @@ fn a_set_token_leaves_the_player_unchanged_and_errors_come_first() {
     assert_eq!(e.code, code::INVALID_INPUT);
 }
 
-/// Corpus programs whose verification runs uncancelled only, the three longest: the hemisphere
-/// (140 000 checkpoints, all but a few hundred between its moves) and the two V-carve drawings.
-/// A verification of one of them takes as long as every check of most other programs together.
-/// The test checks that every checkpoint they pass is one that a program cancelled at its
-/// checkpoints passes too (the V-carve letters, 22 and 30, pass the drawings' own), so no kind
-/// of checkpoint goes without a cancelled run. Their snapshots and their players are cancelled
-/// like any other program's.
-const ONCE: [&str; 3] = [
+/// Corpus programs whose verification runs uncancelled only, the longest: the hemisphere
+/// (140 000 checkpoints, all but a few hundred between its moves), the two V-carve drawings and
+/// the inlay plug. A verification of one of them takes as long as every check of most other
+/// programs together; cancelled at its checkpoints, the plug took 101 s on one core (the chain
+/// of December 2026), against 30 to 90 s for most others. Names not in this tree yet (they land
+/// with their own pull requests) are skipped. The test checks that every checkpoint they pass
+/// is one that a program cancelled at its checkpoints passes too (the V-carve letters, 22 and
+/// 30, pass the drawings' own), so no kind of checkpoint goes without a cancelled run. Their
+/// snapshots and their players are cancelled like any other program's. 43-thread-faces (639 s)
+/// is not among them: it is the only corpus program that passes the thread mill's exact
+/// checkpoints.
+const ONCE: [&str; 4] = [
     "17-hemisphere-r25",
     "31-vcarve-sharp-drawing",
     "32-vcarve-flat-drawing",
+    "48-inlay-plug",
 ];
 
 /// One corpus program: its verification uncancelled and, but for [`ONCE`], cancelled at its
@@ -463,15 +469,23 @@ fn cancel_on(job: &CorpusJob) -> (Sites, bool) {
     })
 }
 
-/// Every corpus program. The programs are independent of one another, and a run of the oracle
-/// passes the same checkpoints on any number of threads (`pathcraft_oracle::par`), so one
-/// worker per core takes the next program.
+/// Every corpus program on a table setup. The programs are independent of one another, and a
+/// run of the oracle passes the same checkpoints on any number of threads
+/// (`pathcraft_oracle::par`), so one worker per core takes the next program. Rotary setups are
+/// outside this test (the corpus helper builds no input for them, `corpus/mod.rs`): the parts
+/// it leaves out are those of `corpus::ROTARY_PARTS`, which `check_rotary_parts` holds to the
+/// corpus. [`cancelling_the_oracle_on_a_rotary_setup`]
+/// cancels a hand-written rotary setup.
 #[test]
 fn cancelling_the_oracle_on_every_corpus_program() {
     let jobs = corpus_jobs();
+    check_rotary_parts();
     assert!(jobs.len() >= 20, "{} corpus jobs", jobs.len());
     for name in ONCE {
-        assert!(jobs.iter().any(|j| j.name == name), "{name}: no such job");
+        assert!(
+            jobs.iter().any(|j| j.name == name) || !repo().join("corpus").join(name).exists(),
+            "{name}: no such job"
+        );
     }
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
     let next = AtomicUsize::new(0);
@@ -515,11 +529,14 @@ fn cancelling_the_oracle_on_every_corpus_program() {
 /// The longest stretch between two checkpoints of a verification of each corpus program, at the
 /// owner's resolution (run with `--ignored --nocapture`, in release): how long a cancel can wait.
 /// The part is a box standing in for the corpus part, so the comparison's share is a guide.
+/// Rotary setups are left out (the corpus helper builds no input for them): the parts of
+/// `corpus::ROTARY_PARTS`, which `check_rotary_parts` holds to the corpus.
 #[test]
 #[ignore]
 // A measurement printed for people, never an output path (architecture §10).
 #[allow(clippy::disallowed_methods)]
 fn cancel_latency_on_the_corpus() {
+    check_rotary_parts();
     use std::time::Duration;
     use std::time::Instant;
     for CorpusJob {
@@ -555,4 +572,156 @@ fn cancel_latency_on_the_corpus() {
             s.2
         );
     }
+}
+
+/// The tri-dexel snapshots of a rotary setup ([`snapshots_cancel`] on the heightmap): uncancelled
+/// they are `tri_dexel_snapshots`' with a token that is never set, bit for bit; cancelled at
+/// each sampled checkpoint they are `cancelled`; past the last one they are whole.
+fn tri_snapshots_cancel(
+    what: &str,
+    files: &[ProgramFile],
+    inp: &VerifyInput,
+    at: &[SnapshotAt],
+    m: u64,
+) {
+    let bits = |t: Vec<Option<pathcraft_oracle::tridexel::TriDexel>>| -> Vec<_> {
+        t.iter().map(|t| tri_bits(t.as_ref())).collect()
+    };
+    let want = bits(tri_dexel_snapshots(files, inp, at, &Cancel::never()).unwrap());
+    assert!(
+        want.iter().all(Option::is_some),
+        "{what}: a tri-dexel stock"
+    );
+    let token = Cancel::new();
+    let got = bits(tri_dexel_snapshots(files, inp, at, &token).unwrap());
+    assert!(got == want, "{what}: uncancelled tri-dexel snapshots");
+    let n = token.checks();
+    assert!(n > 0, "{what}: no checkpoint");
+    for k in sample(n, m) {
+        let e = tri_dexel_snapshots(files, inp, at, &Cancel::after(k)).unwrap_err();
+        assert_eq!(e.code, code::CANCELLED, "{what}: checkpoint {k} of {n}");
+    }
+    assert!(tri_dexel_snapshots(files, inp, at, &Cancel::after(n)).is_ok());
+}
+
+/// A rotary setup's player advanced from `from` to `to` with a token set at sampled checkpoints
+/// ([`player_cancel`] on the heightmap): stopped or not, its tri-dexel stock is the one
+/// `tri_dexel_snapshots` gives where it stands, and advanced on it gets `to`'s.
+fn tri_player_cancel(
+    what: &str,
+    files: &[ProgramFile],
+    inp: &VerifyInput,
+    from: SnapshotAt,
+    to: SnapshotAt,
+    m: u64,
+) {
+    let at = |p: SnapshotAt| {
+        tri_bits(tri_dexel_snapshots(files, inp, &[p], &Cancel::never()).unwrap()[0].as_ref())
+    };
+    let mut base = StockPlayer::new(files, inp);
+    base.advance_to(from).unwrap();
+    let want_to = at(to);
+    assert!(want_to.is_some(), "{what}: a tri-dexel stock");
+    let token = Cancel::new();
+    let mut p = base.clone();
+    p.advance_to_cancellable(to, &token).unwrap();
+    assert!(tri_bits(p.tri_dexel()) == want_to, "{what}: uncancelled");
+    let n = token.checks();
+    let mut stops = 0;
+    for k in sample(n, m) {
+        let mut p = base.clone();
+        match p.advance_to_cancellable(to, &Cancel::after(k)) {
+            Ok(()) => assert_eq!(p.position(), to, "{what}: checkpoint {k}"),
+            Err(e) => {
+                assert_eq!(e.code, code::CANCELLED, "{what}: checkpoint {k}");
+                let here = p.position();
+                assert!(
+                    from <= here && here < to,
+                    "{what}: checkpoint {k} stopped at {here:?}"
+                );
+                stops += 1;
+            }
+        }
+        let here = p.position();
+        assert!(
+            tri_bits(p.tri_dexel()) == at(here),
+            "{what}: checkpoint {k}: the stock at {here:?} is not tri_dexel_snapshots'"
+        );
+        p.advance_to(to).unwrap();
+        assert!(
+            tri_bits(p.tri_dexel()) == want_to,
+            "{what}: checkpoint {k}, resumed"
+        );
+    }
+    assert!(stops > 0, "{what}: no checkpoint stopped the player");
+}
+
+/// A rotary setup cancelled as a corpus program is ([`cancel_on`]), on its tri-dexel stock: the
+/// bar of `rotary_judging.rs` (`rotary_bar`) faced at A = 0, 90, 180 and 270, each face a zigzag
+/// at Z8 across it. Its verification stops at each sampled checkpoint; its tri-dexel snapshots
+/// and its player stop at theirs and hold the stock `tri_dexel_snapshots` gives where they stand.
+#[test]
+fn cancelling_the_oracle_on_a_rotary_setup() {
+    let mut body: Vec<String> = Vec::new();
+    for a in [0.0, 90.0, 180.0, 270.0] {
+        body.push(format!("G0 A{}", f(a)));
+        body.push("G0 X-5 Y-13".to_owned());
+        body.push("G1 Z8 F300".to_owned());
+        let mut y = -13.0;
+        let mut right = true;
+        while y <= 13.0 + 1e-9 {
+            body.push(format!(
+                "G1 X{} Y{} F1000",
+                if right { 45 } else { -5 },
+                f(y)
+            ));
+            right = !right;
+            y += 4.0;
+            if y <= 13.0 + 1e-9 {
+                body.push(format!("G1 Y{}", f(y)));
+            }
+        }
+        body.push("G0 Z30".to_owned());
+    }
+    let mut lines: Vec<String> = [
+        "(PathCraft rotary cancel test)",
+        "G21",
+        "G17 G90 G91.1 G94",
+        "G40 G80 G49",
+        "G54",
+        "G0 Z30",
+        "G0 A0",
+        "M3 S18000",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    lines.extend(body);
+    lines.extend(["G0 Z30", "M5", "M9", "M30"].iter().map(|s| s.to_string()));
+    let files = vec![file("rotary", &lines, None)];
+    let inp = rotary_bar();
+    let r = pathcraft_oracle::verify_sequence(&files, &inp);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let what = "rotary bar";
+    // Its verification, cancelled at sampled checkpoints.
+    let (n, sites) = verify_checkpoints(what, &files, &inp);
+    assert!(!sites.is_empty());
+    for k in sample(n, CORPUS).into_iter().filter(|&k| k + 1 < n) {
+        assert_eq!(
+            verify_sequence_cancellable(&files, &inp, &Cancel::after(k)).err(),
+            Some(Cancelled),
+            "{what}: checkpoint {k} of {n}"
+        );
+    }
+    // Its tri-dexel snapshots and its player.
+    let end = SnapshotAt {
+        file: 0,
+        line: lines_of(&files[0]) + 1,
+    };
+    tri_snapshots_cancel(what, &files, &inp, &spread(&files, 4), BY_HAND);
+    let a = SnapshotAt {
+        file: 0,
+        line: lines_of(&files[0]) / 3,
+    };
+    tri_player_cancel(what, &files, &inp, a, end, BY_HAND);
 }

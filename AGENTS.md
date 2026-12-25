@@ -118,10 +118,11 @@ binaries, files, schema ids).
    Drafts run no CI; mark the pull request ready for review once `cargo xtask ci --quick` and
    the tests of the crates you changed pass locally. CI on a ready pull request runs the quick
    check, which must be green. The full gate (the full `cargo xtask ci` with the STEP corpus,
-   and cargo deny) runs once in the merge queue, which merges a green batch itself once the owner
-   has approved each pull request with the `merge-queue` label (D80, D83;
-   [docs/workflow.md](docs/workflow.md#merge-queue)). `main` runs the full set again after a
-   hand merge the queue did not gate. **A red `main` comes first:**
+   and cargo deny) runs once in GitHub's merge queue, which lands a green merge group itself
+   once the owner has added each pull request to it (D80, D83, D129;
+   [docs/workflow.md](docs/workflow.md#merge-queue)); pull requests that change
+   `.github/workflows/` go through it too (D140). `main` runs the full set again after a push
+   the merge queue did not land. **A red `main` comes first:**
    while CI on `main` fails, the next work is the fix (a `chore:` pull request), and no package
    starts from the red commit.
    When every open package of a milestone waits on the owner, a package of the next milestone
@@ -177,7 +178,7 @@ record (numbers, skipped gates, open items, elapsed time) follows below them.
       ready pull request's quick check is green. The full gate, the full `cargo xtask ci` (fmt,
       clippy, tests, `layers`, `wasm-check`, `assets`, `docs`, `golden`, the floors,
       `verify-corpus`, `step-corpus`) and cargo deny, runs once in the merge queue, which merges
-      the pull request when its batch passes (D80, D83). Bless golden diffs only
+      the pull request when its merge group passes (D80, D83, D129). Bless golden diffs only
       after reviewing them; raise the floors you improved (`cargo xtask floors --raise`).
 - [ ] New behaviour has tests; a crash fix has a regression test.
 - [ ] A new dependency: licence file read and recorded in `ATTRIBUTION.md`; if it influences

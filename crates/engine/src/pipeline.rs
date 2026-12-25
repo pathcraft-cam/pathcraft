@@ -1663,7 +1663,7 @@ type PickedSolid = (
 );
 
 /// The reference's view of a solid [`picked_solids`] read.
-fn solid_view(s: &PickedSolid) -> pathcraft_reference::SolidView<'_> {
+pub(crate) fn solid_view(s: &PickedSolid) -> pathcraft_reference::SolidView<'_> {
     let (mesh, runs, step, edges) = s;
     pathcraft_reference::SolidView {
         mesh,

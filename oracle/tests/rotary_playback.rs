@@ -11,11 +11,6 @@ use common::f;
 use common::*;
 use pathcraft_geom::Cancel;
 use pathcraft_geom::UnitVec3;
-use pathcraft_geom::Vec3;
-use pathcraft_kin::Chain;
-use pathcraft_kin::Joint;
-use pathcraft_kin::JointKind;
-use pathcraft_kin::Range;
 use pathcraft_oracle::AxisLimit;
 use pathcraft_oracle::Clearance;
 use pathcraft_oracle::ProgramFile;
@@ -27,39 +22,7 @@ use pathcraft_oracle::code;
 use pathcraft_oracle::region_snapshots;
 use pathcraft_oracle::stock_snapshots;
 use pathcraft_oracle::tri_dexel_snapshots;
-use pathcraft_oracle::tridexel::TriDexel;
 use pathcraft_oracle::verify_sequence_with_tri_dexel;
-
-fn fourth_axis() -> Chain {
-    let lin = |name: &str, d: Vec3| Joint {
-        name: name.into(),
-        dir: UnitVec3::new(d).expect("a unit vector"),
-        kind: JointKind::Linear { limits: None },
-        max_feed: 5000.0,
-        max_accel: 500.0,
-    };
-    let a = Joint {
-        name: "A".into(),
-        dir: UnitVec3::X,
-        kind: JointKind::Rotary {
-            pivot: v(0.0, 0.0, 0.0),
-            range: Range::Continuous,
-        },
-        max_feed: 3600.0,
-        max_accel: 500.0,
-    };
-    Chain::new(
-        vec![
-            lin("X", v(1.0, 0.0, 0.0)),
-            lin("Y", v(0.0, 1.0, 0.0)),
-            lin("Z", v(0.0, 0.0, 1.0)),
-            a,
-        ],
-        &["A"],
-        &["X", "Y", "Z"],
-    )
-    .expect("a valid chain")
-}
 
 /// The bar on the fourth axis at a 0.5 mm cell (coarse, so a pass per point stays short).
 fn bar() -> VerifyInput {
@@ -158,34 +121,6 @@ fn every_line(files: &[ProgramFile]) -> Vec<SnapshotAt> {
     at
 }
 
-/// Every ray's intervals in all three directions, bit for bit.
-fn bits(t: Option<&TriDexel>) -> Option<Vec<u32>> {
-    let t = t?;
-    let (nx, ny, nz) = (t.grid.nx, t.grid.ny, t.zl.nz);
-    let mut out = Vec::new();
-    let mut push = |v: Vec<[f32; 2]>| {
-        out.push(u32::MAX); // a separator, so rays cannot run together
-        for [a, b] in v {
-            out.push(a.to_bits());
-            out.push(b.to_bits());
-        }
-    };
-    for j in 0..ny {
-        for i in 0..nx {
-            push(t.z_ray(i, j));
-        }
-    }
-    for k in 0..nz {
-        for j in 0..ny {
-            push(t.x_ray(j, k));
-        }
-        for i in 0..nx {
-            push(t.y_ray(i, k));
-        }
-    }
-    Some(out)
-}
-
 /// Checks the snapshots and the player at every point against a pass of the point's own, and
 /// the last point against the checking run's stock. Returns the points' stocks.
 fn agrees(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> Vec<Option<Vec<u32>>> {
@@ -195,13 +130,13 @@ fn agrees(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> Vec<Option<Ve
         .iter()
         .map(|&a| {
             let r = tri_dexel_snapshots(files, inp, &[a], &never).unwrap();
-            bits(r.first().and_then(|r| r.as_ref()))
+            tri_bits(r.first().and_then(|r| r.as_ref()))
         })
         .collect();
     let one: Vec<_> = tri_dexel_snapshots(files, inp, &at, &never)
         .unwrap()
         .iter()
-        .map(|t| bits(t.as_ref()))
+        .map(|t| tri_bits(t.as_ref()))
         .collect();
     assert!(one == alone, "{what}: one pass and a pass per point differ");
     let mut p = StockPlayer::new(files, inp);
@@ -209,7 +144,7 @@ fn agrees(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> Vec<Option<Ve
     for (k, &a) in at.iter().enumerate() {
         p.advance_to(a).unwrap();
         assert!(
-            bits(p.tri_dexel()).as_ref() == alone.get(k).and_then(|x| x.as_ref()),
+            tri_bits(p.tri_dexel()).as_ref() == alone.get(k).and_then(|x| x.as_ref()),
             "{what}: the player differs at file {} line {}",
             a.file,
             a.line
@@ -222,7 +157,7 @@ fn agrees(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> Vec<Option<Ve
     for (k, &a) in at.iter().enumerate().skip(k0 + 1).step_by(3) {
         kp.advance_to(a).unwrap();
         assert!(
-            bits(kp.tri_dexel()).as_ref() == alone.get(k).and_then(|x| x.as_ref()),
+            tri_bits(kp.tri_dexel()).as_ref() == alone.get(k).and_then(|x| x.as_ref()),
             "{what}: the keyframe differs at file {} line {}",
             a.file,
             a.line
@@ -232,7 +167,7 @@ fn agrees(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> Vec<Option<Ve
     for (k, &a) in at.iter().enumerate().step_by(7) {
         q.advance_to(a).unwrap();
         assert!(
-            bits(q.tri_dexel()).as_ref() == alone.get(k).and_then(|x| x.as_ref()),
+            tri_bits(q.tri_dexel()).as_ref() == alone.get(k).and_then(|x| x.as_ref()),
             "{what}: point to point differs at file {} line {}",
             a.file,
             a.line
@@ -241,7 +176,7 @@ fn agrees(what: &str, files: &[ProgramFile], inp: &VerifyInput) -> Vec<Option<Ve
     // The checking run judged the same stock: the one stepping path (`RotaryRun::cut`).
     let (_, judged) = verify_sequence_with_tri_dexel(files, inp, &never).unwrap();
     assert!(
-        bits(judged.as_ref()) == alone.last().cloned().flatten(),
+        tri_bits(judged.as_ref()) == alone.last().cloned().flatten(),
         "{what}: the checking run's stock differs from the last snapshot"
     );
     alone
