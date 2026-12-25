@@ -1648,8 +1648,11 @@ The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tool
 25-adaptive-sharp and 26-adaptive-island (adaptive clearing); 27-rest-notch (rest machining);
 28-chamfered-block (a chamfer with a cone cutter); 29-engrave-plate, 33-engrave-barrel (onto a
 curved surface) and 36-engrave-text (single-line font); 34-pcb-isolation (isolation and
-cut-out); 35-laser-tag and 37-laser-dome (laser burning, flat and onto a curved surface).
-Each part's `README.md` says what it tests.
+cut-out); 35-laser-tag and 37-laser-dome (laser burning, flat and onto a curved surface);
+40-profile-walls (a profile on picked walls of a mesh), 41-pocket-on-faces (a pocket on a
+picked floor), 42-chamfer-picked-slopes and 46-chamfer-below-stock-top (a chamfer read from
+picked bevel faces, the second below the stock's top after facing). Each part's `README.md`
+says what it tests.
 
 `cargo xtask verify-corpus` takes every part's metrics from its committed verify reports
 (`tests/golden/<part>/[<dialect>/]expected.verify.json`), one per dialect it applies to, and

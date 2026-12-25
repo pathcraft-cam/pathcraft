@@ -826,8 +826,9 @@ fn picked_walls_that_do_not_close_or_cannot_be_read_are_refused() {
 
 /// M2j.18: a profile with `select: all` on a 3D part runs on the part's silhouette: the block's
 /// tabs are those of its outline drawn as a rectangle, the bottom the part's lowest point when
-/// `heights.bottom` is not given. (The job format does not yet take `all` for a profile on a 3D
-/// part, M2j.19; the selection is set on the parsed job here.)
+/// `heights.bottom` is not given. (The selection is set on the parsed picked-faces job here, so
+/// both jobs differ in it alone; the format takes `all` for a profile on a 3D part as well,
+/// M2j.5, D134.)
 #[test]
 fn a_profile_on_a_3d_parts_silhouette_gets_the_tabs_of_its_outline() {
     let mesh = crate::walls::tests::box_mesh(-12.0, 0.0);
