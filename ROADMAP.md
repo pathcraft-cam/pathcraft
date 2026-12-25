@@ -47,7 +47,7 @@ has every package done.
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
 | M6 | Indexed 4th axis (3+1) | under way | — |
-| M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | not started | — |
+| M7 | Wrapped and simultaneous 4th axis, wrapped laser engraving | under way | — |
 
 ## Waiting on the owner
 

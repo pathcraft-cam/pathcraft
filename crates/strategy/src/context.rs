@@ -535,7 +535,8 @@ pub fn setup_frame(
 
 /// The rigid motion from the workpiece frame of setup `setup` into the operation frame of its
 /// operation `op` (architecture §12.1): the identity for a fixed tool axis (a fixed axis other
-/// than +Z, a wrapped or simultaneous one, is refused by the strategy, `fixed_axis`); for an
+/// than +Z is refused by the strategy, `fixed_axis`); `unsupported_axis_mode` for a wrapped or
+/// simultaneous one, which turns as it cuts and has no single frame; for an
 /// indexed one, the part's motion `kin::part_motion` at the operation's angle of the setup's
 /// rotary joint, on the setup's chain (`Machine::setup_chain`: the joint turns about the WCS
 /// origin, D63). An indexed axis on a table setup, without the machine, or on a chain without
@@ -560,10 +561,30 @@ pub fn operation_motion(
             format!("setup {} has no operation {op}", s.id),
         )
     })?;
-    let ToolAxis::Indexed { joints } = &o.tool_axis else {
-        return Ok(Iso3::IDENTITY);
+    let axis_at = format!("/setups/{setup}/operations/{op}/tool_axis");
+    let joints = match &o.tool_axis {
+        ToolAxis::Fixed(_) => return Ok(Iso3::IDENTITY),
+        ToolAxis::Indexed { joints } => joints,
+        // The axis turns while it cuts: no one frame holds the operation, and it is never read
+        // as +Z (rule 7).
+        ToolAxis::Wrapped { .. } => {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                format!("{axis_at}/wrapped"),
+                "a wrapped operation turns the part as it cuts and has no single operation \
+                 frame; wrapped operations are not implemented yet",
+            ));
+        }
+        ToolAxis::Simultaneous { .. } => {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                format!("{axis_at}/simultaneous"),
+                "a simultaneous tool axis turns as it cuts and has no single operation frame; \
+                 simultaneous tool axes are not implemented yet",
+            ));
+        }
     };
-    let at = format!("/setups/{setup}/operations/{op}/tool_axis/indexed");
+    let at = format!("{axis_at}/indexed");
     let axis_mode = |msg: String| StrategyError::new(code::UNSUPPORTED_AXIS_MODE, at.clone(), msg);
     let Workholding::Rotary { joint, .. } = &s.workholding else {
         return Err(axis_mode(

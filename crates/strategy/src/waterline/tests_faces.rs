@@ -483,3 +483,17 @@ fn a_cancel_stops_the_unreached_face_pass() {
     let e = Selected::new(&m, Some(&of), &[], "/s").err().unwrap();
     assert_eq!(e.code, code::INVALID_VALUE);
 }
+
+/// The face test drops along +Z only: any other axis is `unsupported_axis_mode` (rule 7; the
+/// drop-cutter itself takes any axis since M7.9).
+#[test]
+fn the_face_test_refuses_an_axis_other_than_z() {
+    let (m, of) = floor_edge();
+    let sel = Selected::new(&m, Some(&of), &[7], "/s").unwrap();
+    let below = sel.below(1.0, "/s").unwrap();
+    for axis in [UnitVec3::X, -UnitVec3::Z] {
+        let e = Touch::new(&below, 2.0, 0.0, 0.5, axis).err().unwrap();
+        assert_eq!(e.code(), "unsupported_axis_mode", "{axis:?}");
+    }
+    assert!(Touch::new(&below, 2.0, 0.0, 0.5, UnitVec3::Z).is_ok());
+}

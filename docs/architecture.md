@@ -77,7 +77,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), the session's caches of parts, plans and judged runs (§9, "Reuse"), diagnostics | everything below |
 | L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine and job; geom and mesh for display, tool for the tool drawing (UI) |
 | L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (friendly subcommands for common commands, `call` for any registry id, `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13); the desktop app runs the engine on a thread of its own (§9.1) | L6, engine, job (the machine library); eframe, winit and rfd (the desktop app) |
-| — | `xtask` | `ci` (runs every gate below plus fmt, clippy, test and cargo deny), `consistency`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `attribution`, `docs`, `site --check`; `roadmap` prints each milestone's progress; `affected` what a change can affect, `queue` the merge queue's decisions; `acceptance` the controller acceptance sets; `fuzz` the fuzz targets; `dist` and `package` the portable zip and the installers; `site` writes the docs site to `target/site/` (§9, "The docs site") | anything (dev only) |
+| — | `xtask` | `ci` (runs every gate below plus fmt, clippy, test and cargo deny), `consistency`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `attribution`, `docs`, `site --check`; `roadmap` prints each milestone's progress; `affected` what a change can affect and which of the merge queue's gate jobs it needs; `acceptance` the controller acceptance sets; `fuzz` the fuzz targets; `dist` and `package` the portable zip and the installers; `site` writes the docs site to `target/site/` (§9, "The docs site") | anything (dev only) |
 
 Notes on the layers:
 
@@ -263,11 +263,11 @@ Job { schema: "pathcraft.job/1", $schema }
      └─ operations: [Operation]
           ├─ id (stable, user-visible, e.g. "op-3"), name, enabled, tool (a tools[].id,
           │                                        a lasers[].id for a laser operation)
-          ├─ tool_axis: fixed [x, y, z] | indexed { joints } | wrapped { joint }
-          │             | simultaneous { policy }   # default fixed +Z; §12
+          ├─ tool_axis: fixed [x, y, z] | indexed { joints } | wrapped { joint, radius? }
+          │             | simultaneous { policy: radial }   # default fixed +Z; §12
           ├─ kind: facing | profile | pocket | adaptive | chamfer | drill | engrave
           │        | vcarve | thread | dropcutter | waterline | zlevel | laser_line
-          │        | laser_fill
+          │        | laser_fill | rotary_rough | rotary_finish   # the last two: §12.1
           ├─ geometry: { part, select: all | faces | edges | curves | regions,
           │             faces_sha256, overlaps: refuse | join, text }
           ├─ feeds: { rpm, cut, plunge, ramp, lead }   # mm/min
@@ -1045,8 +1045,10 @@ index, so a result equals a linear scan's.
 a cone cutter (V-bit, chamfer mill, engraver; M5.14), touches the mesh without penetrating it,
 with its contact (vertex, edge or facet), by the inverse tool offset (Choi and Jerard,
 "Sculptured Surface Machining", 1998), on one thread (L0 builds for wasm, §11). The cutter
-drops along its axis; v1 implements +Z, and every other axis is `unsupported_axis_mode`. Queries and results are 3D points, so an indexed axis needs no
-new interface. No contact within the cutter's radius is `None`, the strategy's case to report.
+drops along its axis, any unit vector (M7.9): +Z on the mesh as it is, any other axis on the
+triangles' coordinates in an orthonormal frame about it, the index queried about the drop line;
+`above_along` takes +Z only and is `unsupported_axis_mode` otherwise. Queries and results are 3D
+points. No contact within the cutter's radius is `None`, the strategy's case to report.
 `DropCutter::above_along` certifies, rather than samples, that the cutter location stays at or
 below a height along a horizontal segment. The tests compare the drop-cutter with a dense
 sampling reference and with the oracle's own, independently computed opening
@@ -2574,9 +2576,12 @@ finding and the tolerances of the comparison are the owner's, decided in the ora
 M5.47 and M6.7–M6.10 as every tolerance is (D33).
 
 **Wrapped 2.5D (M7, D69).** `tool_axis: { "wrapped": { "joint": "A" } }`
-lays the drawing on the cylinder of the wrap radius `r_w` about the joint's axis (the stock
-radius; an optional `radius` would be additive): the drawing's first coordinate runs along the
+lays the drawing on the cylinder of the wrap radius `r_w` about the joint's axis (the
+optional `radius`, else the radius of cylinder stock lying on that axis within
+`job::rotary::ON_AXIS_TOL` at both ends): the drawing's first coordinate runs along the
 axis, the second is arc length at `r_w`, heights are radial distances from that cylinder.
+The joint is the setup's rotary workholding joint; profile, pocket, drill, engrave and the
+laser's operations wrap, the other kinds are `unsupported_axis_mode`.
 
 * The 2D strategies plan on the unrolled plane, and the result is mapped to poses with the
   tool axis through and perpendicular to the rotary axis. A wall is therefore parallel to the
@@ -2596,7 +2601,10 @@ axis, the second is arc length at `r_w`, heights are radial distances from that 
 per point (§3, "Fixed-axis by design"); `policy` names how the axis is chosen, `radial` (the
 tool axis through and perpendicular to the rotary axis) being the one a 4-axis machine with a
 fixed spindle offers. Rotary roughing and finishing drop the cutter along radial lines, so the
-drop-cutter takes any axis (§3).
+drop-cutter takes any axis (§3). They are the operation kinds `rotary_rough` (radial levels
+from cylinder stock, `stepover` a fraction of the diameter) and `rotary_finish` (`stepover`
+in mm), each with `passes: around | along`; they take the `simultaneous` axis and it takes
+nothing else.
 
 * **Joint-space subdivision.** The controller interpolates joints linearly. For one rotary
   joint the written path leaves the IR's line by at most `(Δa²·ρ + 2·Δa·|Δx|)/8` (Δa: the
