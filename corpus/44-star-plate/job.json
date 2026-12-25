@@ -1,0 +1,230 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "44-star-plate",
+    "notes": "M2j.12's star plate (STEP, exact surfaces): its pocket, its outline with tabs and the chamfers at the pocket's edge and round the outline, each picked from the part's faces."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat8",
+      "tool": {
+        "number": 1,
+        "name": "8 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 8
+        },
+        "flute_length": 25,
+        "shank_d": 8,
+        "stickout": 35,
+        "gauge_length": 75,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "chamfer12",
+      "tool": {
+        "number": 2,
+        "name": "12 mm 90 degree chamfer mill",
+        "cutter": {
+          "kind": "chamfer",
+          "d": 12,
+          "angle": 90,
+          "tip_d": 2
+        },
+        "flute_length": 6,
+        "shank_d": 12,
+        "stickout": 35,
+        "gauge_length": 75,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "star",
+      "source": {
+        "path": "part.step",
+        "sha256": "89ca6b57e2a48ffdceff3ad25a29b9da703995708186fa59493a507a67bbdc22",
+        "format": "step"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              -75,
+              -75,
+              0
+            ],
+            "max": [
+              75,
+              75,
+              18
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "operations": [
+        {
+          "id": "pocket",
+          "tool": "flat8",
+          "kind": {
+            "pocket": {}
+          },
+          "geometry": {
+            "part": "star",
+            "select": {
+              "faces": [
+                34
+              ]
+            },
+            "faces_sha256": "89ca6b57e2a48ffdceff3ad25a29b9da703995708186fa59493a507a67bbdc22"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1200,
+            "plunge": 300
+          },
+          "heights": {
+            "step_down": 3
+          }
+        },
+        {
+          "id": "outline",
+          "tool": "flat8",
+          "kind": {
+            "profile": {
+              "tabs": {
+                "count": 5,
+                "width": 10,
+                "height": 3
+              }
+            }
+          },
+          "geometry": {
+            "part": "star",
+            "select": {
+              "faces": [
+                1,
+                2,
+                3,
+                7,
+                8,
+                9,
+                13,
+                14,
+                15,
+                19,
+                20,
+                21,
+                25,
+                26,
+                27
+              ]
+            },
+            "faces_sha256": "89ca6b57e2a48ffdceff3ad25a29b9da703995708186fa59493a507a67bbdc22"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1200,
+            "plunge": 300
+          },
+          "heights": {
+            "step_down": 3
+          }
+        },
+        {
+          "id": "pocket-chamfer",
+          "tool": "chamfer12",
+          "kind": {
+            "chamfer": {
+              "width": 1,
+              "tip_offset": 0.5,
+              "side": "inside"
+            }
+          },
+          "geometry": {
+            "part": "star",
+            "select": {
+              "faces": [
+                32
+              ]
+            },
+            "faces_sha256": "89ca6b57e2a48ffdceff3ad25a29b9da703995708186fa59493a507a67bbdc22"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 800,
+            "plunge": 300
+          }
+        },
+        {
+          "id": "outline-chamfer",
+          "tool": "chamfer12",
+          "kind": {
+            "chamfer": {
+              "width": 4,
+              "tip_offset": 0.5,
+              "side": "outside"
+            }
+          },
+          "geometry": {
+            "part": "star",
+            "select": {
+              "faces": [
+                4,
+                5,
+                6,
+                10,
+                11,
+                12,
+                16,
+                17,
+                18,
+                22,
+                23,
+                24,
+                28,
+                29,
+                30
+              ]
+            },
+            "faces_sha256": "89ca6b57e2a48ffdceff3ad25a29b9da703995708186fa59493a507a67bbdc22"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 800,
+            "plunge": 300
+          },
+          "heights": {
+            "step_down": 1
+          }
+        }
+      ]
+    }
+  ]
+}

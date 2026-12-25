@@ -131,6 +131,8 @@ enum Source {
     StlNamed(&'static str, fn() -> Mesh),
     Dxf(fn() -> String),
     Svg(fn() -> String),
+    /// A STEP part (`part.step`), written in code (M2j.12's star plate).
+    Step(fn() -> String),
     /// Several parts of a job, one file of each format at most (M5.20's nested sheet of a DXF,
     /// an SVG and an STL part): `part.dxf`, `part.svg`, `part.stl`.
     Sheet(&'static [Source]),
@@ -152,6 +154,7 @@ impl Source {
             Source::StlNamed(name, _) => name,
             Source::Dxf(_) => "part.dxf",
             Source::Svg(_) => "part.svg",
+            Source::Step(_) => "part.step",
             Source::Sheet(_) => "",
         }
     }
@@ -159,7 +162,7 @@ impl Source {
     fn bytes(&self) -> Vec<u8> {
         match self {
             Source::Stl(f) | Source::StlNamed(_, f) => pathcraft_mesh::stl::write_binary(&f()),
-            Source::Dxf(f) | Source::Svg(f) => f().into_bytes(),
+            Source::Dxf(f) | Source::Svg(f) | Source::Step(f) => f().into_bytes(),
             Source::Sheet(_) => Vec::new(),
         }
     }
@@ -1883,7 +1886,28 @@ const ENTRIES_FACES: &[Entry] = &[
             )
         }),
     },
+    Entry {
+        // M2j.12: the star plate in the shape of the tealight star, as a STEP file of exact
+        // surfaces (planes, cylinders, cones), its pocket, outline and both chamfers picked.
+        name: "44-star-plate",
+        part: Source::Step(|| pathcraft_import::step::star_plate_file(&STAR_PLATE)),
+    },
 ];
+
+/// The star plate of `44-star-plate` (the measured tealight star): five tips at r 65, the inner
+/// corners at r 36 rounded R5, 18 mm thick with a 4 mm chamfer round the outline, an R30 pocket
+/// 15 mm deep with a 1 mm chamfer at its edge.
+const STAR_PLATE: pathcraft_import::step::StarPlate = pathcraft_import::step::StarPlate {
+    tips: 5,
+    tip_r: 65.0,
+    inner_r: 36.0,
+    fillet: 5.0,
+    height: 18.0,
+    chamfer: 4.0,
+    pocket_r: 30.0,
+    pocket_depth: 15.0,
+    pocket_chamfer: 1.0,
+};
 
 /// The engraved-text corpus (M5.4, D78): a line of text in the corpus font (generated in code,
 /// `crate::test_font`, written under the build directory before a run) engraved into a plate
@@ -3735,7 +3759,9 @@ fn posted_programs_read_back_as_their_ir() {
         let g = pipeline::generate(&ctx, &loaded, None).unwrap();
         let machine = pipeline::machine(&ctx, &loaded).unwrap();
         let (posted, dialect) = pipeline::post(&loaded, machine, &g).unwrap();
-        let (input, _) = pipeline::verify_input(
+        // With the context: a profile with tabs on picked walls reads its part's solid.
+        let (input, _) = pipeline::verify_input_for(
+            &ctx,
             &loaded,
             machine,
             g.setup_index,
@@ -3948,12 +3974,22 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
                     ))
                 })
                 .collect();
+            // A profile with tabs on picked walls (`44-star-plate`) reads its part's solid, as
+            // the pipeline hands it to the reference.
+            let solids = pipeline::picked_solids(Some(&ctx), &loaded, si, &parts, origin, &|op| {
+                matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
+                    && matches!(
+                        op.geometry.select,
+                        pathcraft_job::Selection::Faces(_) | pathcraft_job::Selection::All
+                    )
+            })
+            .unwrap();
             let view = |id: &str| {
                 let p = parts.get(id)?;
                 Some(pathcraft_reference::PartView {
                     curves: drawings.get(id).map(Vec::as_slice),
                     top: p.bbox().max.z - origin.z,
-                    solid: None,
+                    solid: solids.get(id).map(pipeline::solid_view),
                 })
             };
             let tabs = pathcraft_reference::tabs::setup_tabs(&loaded.job, si, &view).unwrap();
@@ -3976,9 +4012,25 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
                     .or_else(|| loaded.job.parts.first().map(|p| p.id.clone()))
                     .unwrap();
                 c.planar = drawings.get(part.as_str()).cloned();
+                // Picked walls are cut from the solid's faces, as the pipeline hands them over.
+                c.faces = crate::faces::check_selection(&ctx, &loaded, si, oi, op)
+                    .unwrap()
+                    .map(std::sync::Arc::from);
+                if c.faces.is_some() {
+                    c.solid = solids
+                        .get(part.as_str())
+                        .map(|s| std::sync::Arc::new(s.0.clone()));
+                }
                 let plan = pathcraft_strategy::plan(&op.kind, &c).unwrap();
                 // The stretches of the lowest level, which lies below every tab top.
-                let bottom = op.heights.bottom.unwrap();
+                // Picked walls give no bottom in the job; their lowest level is the plan's.
+                let bottom = op.heights.bottom.unwrap_or_else(|| {
+                    plan.toolpath
+                        .chains
+                        .iter()
+                        .flat_map(|ch| ch.points.iter().map(|q| q.z))
+                        .fold(f64::INFINITY, f64::min)
+                });
                 let stretches: Vec<_> = plan
                     .toolpath
                     .chains
