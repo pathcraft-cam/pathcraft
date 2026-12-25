@@ -2,6 +2,8 @@
 //! and hand-written GRBL-style programs in the safe subset.
 #![allow(dead_code)]
 
+pub mod thread;
+
 use pathcraft_gcode::Profile;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
