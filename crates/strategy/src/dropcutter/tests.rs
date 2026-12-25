@@ -1375,3 +1375,37 @@ fn a_link_cuts_no_deeper_below_the_stock_top_than_the_deeper_cut_it_joins() {
     // Through more than 3.5 mm of uncut stock over the ring.
     assert!(deepest > 3.5, "{deepest}");
 }
+
+/// The guard of the callers that read a drop's `tip.z` (laser `onto`, waterline, its face
+/// test): the drop-cutter takes any axis since M7.9, so they refuse every axis but +Z here with
+/// `unsupported_axis_mode` instead of reading heights along it.
+#[test]
+fn drops_read_along_z_refuse_any_other_axis() {
+    let mesh = Mesh::new(
+        vec![
+            Vec3::new(-5.0, -5.0, 1.0),
+            Vec3::new(5.0, -5.0, 1.0),
+            Vec3::new(0.0, 5.0, 1.0),
+        ],
+        vec![[0, 1, 2]],
+    )
+    .unwrap();
+    let bvh = Bvh::new(&mesh).unwrap();
+    let ball = Cutter::Ball { d: 2.0 };
+    for axis in [
+        UnitVec3::X,
+        -UnitVec3::Z,
+        UnitVec3::new(Vec3::new(0.0, 1.0, 1.0)).unwrap(),
+        UnitVec3::new(Vec3::new(1e-12, 0.0, 1.0)).unwrap(),
+    ] {
+        let e = drop_along_z(&bvh, &ball, axis).unwrap_err();
+        assert_eq!(e.code(), "unsupported_axis_mode", "{axis:?}");
+        assert!(e.to_string().contains("+Z"), "{e}");
+    }
+    let k = drop_along_z(&bvh, &ball, UnitVec3::Z)
+        .unwrap()
+        .drop_at(Vec3::new(0.0, 0.0, 0.0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(k.tip.z, 1.0);
+}

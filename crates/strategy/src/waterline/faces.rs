@@ -263,7 +263,11 @@ impl<'a> Touch<'a> {
         axis: UnitVec3,
     ) -> Result<Touch<'a>, DropError> {
         let drop = match &below.bvh {
-            Some(bvh) => Some(DropCutter::new(bvh, &shape(r + d, corner + d), axis)?),
+            Some(bvh) => Some(crate::dropcutter::drop_along_z(
+                bvh,
+                &shape(r + d, corner + d),
+                axis,
+            )?),
             None => None,
         };
         Ok(Touch {

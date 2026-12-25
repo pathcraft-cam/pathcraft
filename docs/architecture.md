@@ -77,7 +77,7 @@ L0   pathcraft-geom   pathcraft-mesh   pathcraft-tool   pathcraft-kin
 | L5 | `pathcraft-engine` | Command registry, session and undo, pipeline (strategy, linking, post, oracle), the session's caches of parts, plans and judged runs (§9, "Reuse"), diagnostics | everything below |
 | L6 | `pathcraft-ui-egui` (`crates/ui-egui`), `pathcraft-mcp` (`crates/mcp`) | Front-end libraries: the egui shell and the MCP server. No CAM logic; they parse input and call commands. The UI crate is swappable | engine and job; geom and mesh for display, tool for the tool drawing (UI) |
 | L7 | `pathcraft` (`apps/pathcraft`), `pathcraft-cli` (`apps/pathcraft-cli`) | Binaries: the desktop app, and the CLI (friendly subcommands for common commands, `call` for any registry id, `mcp` for the stdio MCP server). They provide the `Host` (§9) and the last-resort panic guard (§13); the desktop app runs the engine on a thread of its own (§9.1) | L6, engine, job (the machine library); eframe, winit and rfd (the desktop app) |
-| — | `xtask` | `ci` (runs every gate below plus fmt, clippy, test and cargo deny), `consistency`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `attribution`, `docs`, `site --check`; `roadmap` prints each milestone's progress; `affected` what a change can affect, `queue` the merge queue's decisions; `acceptance` the controller acceptance sets; `fuzz` the fuzz targets; `dist` and `package` the portable zip and the installers; `site` writes the docs site to `target/site/` (§9, "The docs site") | anything (dev only) |
+| — | `xtask` | `ci` (runs every gate below plus fmt, clippy, test and cargo deny), `consistency`, `layers`, `wasm-check`, `golden`, `verify-corpus`, `step-corpus`, `floors`, `assets`, `attribution`, `docs`, `site --check`; `roadmap` prints each milestone's progress; `affected` what a change can affect and which of the merge queue's gate jobs it needs; `acceptance` the controller acceptance sets; `fuzz` the fuzz targets; `dist` and `package` the portable zip and the installers; `site` writes the docs site to `target/site/` (§9, "The docs site") | anything (dev only) |
 
 Notes on the layers:
 
@@ -1048,8 +1048,10 @@ index, so a result equals a linear scan's.
 a cone cutter (V-bit, chamfer mill, engraver; M5.14), touches the mesh without penetrating it,
 with its contact (vertex, edge or facet), by the inverse tool offset (Choi and Jerard,
 "Sculptured Surface Machining", 1998), on one thread (L0 builds for wasm, §11). The cutter
-drops along its axis; v1 implements +Z, and every other axis is `unsupported_axis_mode`. Queries and results are 3D points, so an indexed axis needs no
-new interface. No contact within the cutter's radius is `None`, the strategy's case to report.
+drops along its axis, any unit vector (M7.9): +Z on the mesh as it is, any other axis on the
+triangles' coordinates in an orthonormal frame about it, the index queried about the drop line;
+`above_along` takes +Z only and is `unsupported_axis_mode` otherwise. Queries and results are 3D
+points. No contact within the cutter's radius is `None`, the strategy's case to report.
 `DropCutter::above_along` certifies, rather than samples, that the cutter location stays at or
 below a height along a horizontal segment. The tests compare the drop-cutter with a dense
 sampling reference and with the oracle's own, independently computed opening

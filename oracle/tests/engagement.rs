@@ -560,12 +560,15 @@ fn the_measurement_is_cancellable_and_a_token_never_set_changes_nothing() {
 }
 
 /// Measurement, not a check (run with `--ignored --nocapture`): the engagement of every corpus
-/// program taken as one operation, and what the measurement costs.
+/// program on a table setup taken as one operation, and what the measurement costs. Rotary
+/// setups are left out (the corpus helper builds no input for them, `corpus/mod.rs`): the parts
+/// of `corpus::ROTARY_PARTS`, which `check_rotary_parts` holds to the corpus.
 #[test]
 #[ignore]
 #[allow(clippy::disallowed_methods)]
 fn engagement_of_the_corpus_programs() {
     use std::time::Instant;
+    check_rotary_parts();
     for CorpusJob {
         name,
         files,
