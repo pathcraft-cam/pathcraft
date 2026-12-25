@@ -311,7 +311,7 @@ fn integrate(f: &dyn Fn(f64) -> f64, lo: f64, hi: f64) -> f64 {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#[allow(clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use pathcraft_geom::UnitVec3;
@@ -322,14 +322,14 @@ mod tests {
     fn chain(dir: Vec3, pivot: Vec3) -> Chain {
         let lin = |name: &str, d: Vec3| Joint {
             name: name.into(),
-            dir: UnitVec3::new(d).unwrap(),
+            dir: UnitVec3::new(d).expect("test data"),
             kind: JointKind::Linear { limits: None },
             max_feed: 5000.0,
             max_accel: 500.0,
         };
         let a = Joint {
             name: "A".into(),
-            dir: UnitVec3::new(dir).unwrap(),
+            dir: UnitVec3::new(dir).expect("test data"),
             kind: JointKind::Rotary {
                 pivot,
                 range: Range::Continuous,
@@ -347,7 +347,7 @@ mod tests {
             &["A"],
             &["X", "Y", "Z"],
         )
-        .unwrap()
+        .expect("test data")
     }
 
     /// A deterministic sequence in [0, 1).
@@ -396,10 +396,10 @@ mod tests {
                 from[2] + r(&mut g, 5.0),
                 from[3] + r(&mut g, 120.0),
             ];
-            let jl = JointLine::new(&c, &from, &to).unwrap();
+            let jl = JointLine::new(&c, &from, &to).expect("test data");
             let v = 12.0;
             let eps = 0.01;
-            let n = jl.sweep_count(eps, v, 1 << 20).unwrap();
+            let n = jl.sweep_count(eps, v, 1 << 20).expect("test data");
             let bound = jl.sweep_bound(n, v);
             assert!(bound <= eps);
             if n > 1 {
@@ -407,12 +407,12 @@ mod tests {
             }
             for i in 0..n.min(6) {
                 let (s0, s1) = (i as f64 / n as f64, (i + 1) as f64 / n as f64);
-                let a = jl.pose(&c, s0).unwrap();
-                let b = jl.pose(&c, s1).unwrap();
-                let m = jl.pose(&c, 0.5 * (s0 + s1)).unwrap();
+                let a = jl.pose(&c, s0).expect("test data");
+                let b = jl.pose(&c, s1).expect("test data");
+                let m = jl.pose(&c, 0.5 * (s0 + s1)).expect("test data");
                 for k in 0..=40 {
                     let t = k as f64 / 40.0;
-                    let q = jl.pose(&c, s0 + (s1 - s0) * t).unwrap();
+                    let q = jl.pose(&c, s0 + (s1 - s0) * t).expect("test data");
                     let chord = a.p + (b.p - a.p) * t;
                     // Offsets in the tool's own frame: along the axis, along the joint's
                     // direction (which the turn keeps) and across both (which it turns).
@@ -441,11 +441,13 @@ mod tests {
     #[test]
     fn speed_and_length_match_the_forward_kinematics() {
         let c = chain(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 2.0, -1.0));
-        let jl = JointLine::new(&c, &[5.0, 3.0, 12.0, -30.0], &[11.0, 1.0, 9.0, 250.0]).unwrap();
+        let jl = JointLine::new(&c, &[5.0, 3.0, 12.0, -30.0], &[11.0, 1.0, 9.0, 250.0])
+            .expect("test data");
         let h = 1e-6;
         for k in 0..=10 {
             let s = (k as f64 / 10.0).clamp(h, 1.0 - h);
-            let d = jl.pose(&c, s + h).unwrap().p - jl.pose(&c, s - h).unwrap().p;
+            let d =
+                jl.pose(&c, s + h).expect("test data").p - jl.pose(&c, s - h).expect("test data").p;
             let fd = d.length() / (2.0 * h);
             let at = jl.velocity_at(s).length();
             assert!((fd - at).abs() < 1e-5 * at.max(1.0), "{fd} {at}");
@@ -453,8 +455,8 @@ mod tests {
         let n = 100_000;
         let mut len = 0.0;
         for i in 0..n {
-            let a = jl.pose(&c, i as f64 / n as f64).unwrap().p;
-            let b = jl.pose(&c, (i + 1) as f64 / n as f64).unwrap().p;
+            let a = jl.pose(&c, i as f64 / n as f64).expect("test data").p;
+            let b = jl.pose(&c, (i + 1) as f64 / n as f64).expect("test data").p;
             len += (b - a).length();
         }
         assert!(
@@ -463,7 +465,8 @@ mod tests {
             jl.length()
         );
         // The tip passes through a standstill: a pure turn of a tip on the axis has length 0.
-        let still = JointLine::new(&c, &[0.0, 2.0, -1.0, 0.0], &[0.0, 2.0, -1.0, 90.0]).unwrap();
+        let still =
+            JointLine::new(&c, &[0.0, 2.0, -1.0, 0.0], &[0.0, 2.0, -1.0, 90.0]).expect("test data");
         assert!(still.length().abs() < 1e-12);
     }
 
@@ -472,7 +475,7 @@ mod tests {
     fn other_chains_are_refused() {
         let lin = |name: &str, d: Vec3| Joint {
             name: name.into(),
-            dir: UnitVec3::new(d).unwrap(),
+            dir: UnitVec3::new(d).expect("test data"),
             kind: JointKind::Linear { limits: None },
             max_feed: 5000.0,
             max_accel: 500.0,
@@ -497,7 +500,7 @@ mod tests {
             &[],
             &["X", "Y", "Z", "A"],
         )
-        .unwrap();
+        .expect("test data");
         assert!(JointLine::new(&c, &[0.0; 4], &[1.0, 1.0, 1.0, 10.0]).is_err());
     }
 }
