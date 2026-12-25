@@ -330,7 +330,10 @@ pub struct MoveRecord {
     /// the straight pieces between them lie within `path_error_mm` of the true tip path, and
     /// the tool axes interpolated along them within it of the true axis (radians times 1 mm).
     pub path: Vec<PathPoint>,
-    pub path_error_mm: f64,
+    /// `None` when the path could not be reconstructed; `path_missing` then says why.
+    pub path_error_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path_missing: Option<String>,
 }
 
 /// A tool pose of a [`MoveRecord`]'s path in the workpiece frame.

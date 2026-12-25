@@ -250,9 +250,34 @@ impl JointLine {
     }
 
     /// The tip's velocity per unit `s` at `s` in the machine frame (mm).
+    #[cfg(test)]
     pub fn velocity_at(&self, s: f64) -> Vec3 {
         let (a, b) = self.velocity();
         a + b * s
+    }
+
+    /// The largest of `angle` over the tip's machine-frame velocity `A + s·B` on `[s0, s1]`,
+    /// for the descent angle from the plane across +Z (the tool axis in the machine frame):
+    /// it is monotone in `down / across`, `down = −v_z` affine in `s` and `across² = Q(s)`
+    /// quadratic, and the derivative of `down/√Q` has the numerator `down′·Q − down·Q′/2`,
+    /// whose terms in `s²` cancel, so it is affine and the ratio has at most one critical
+    /// point: the ends and that point hold the largest value.
+    pub fn steepest(&self, s0: f64, s1: f64, angle: &dyn Fn(Vec3) -> f64) -> f64 {
+        let (a, b) = self.velocity();
+        let (az, bz) = (a.z, b.z);
+        let (ax, bx) = (Vec3::new(a.x, a.y, 0.0), Vec3::new(b.x, b.y, 0.0));
+        let (q0, q1, q2) = (ax.dot(ax), 2.0 * ax.dot(bx), bx.dot(bx));
+        // down = −(az + bz·s): down′·Q − down·Q′/2 = (az·q1/2 − bz·q0) + s·(az·q2 − bz·q1/2).
+        let c0 = az * q1 / 2.0 - bz * q0;
+        let c1 = az * q2 - bz * q1 / 2.0;
+        let mut best = angle(a + b * s0).max(angle(a + b * s1));
+        if c1 != 0.0 {
+            let s = -c0 / c1;
+            if s > s0 && s < s1 {
+                best = best.max(angle(a + b * s));
+            }
+        }
+        best
     }
 
     /// The least and the largest tip speed over the move, per unit `s` (mm): the norm of an
@@ -368,15 +393,18 @@ mod tests {
         p.p + p.axis.get() * l + e * w
     }
 
-    /// Every point of the true tool within `v` of the tip, at densely sampled `s`, lies within
-    /// the piece's bound of the same point of the swept piece (the true tips' chord at the
-    /// axis of the piece's middle). The tool frame turns with the part, so its offsets are
-    /// carried by the turn: across the axis in the plane of the joint's direction and the
-    /// direction normal to both.
+    /// Every point of the true tool that can lie within the material cylinder, sampled densely
+    /// on every piece, lies within the piece's bound of the same point of the swept piece (the
+    /// true tips' chord at the axis of the piece's middle). The tool is the verifier's: a
+    /// Ø6 cutter under `safe_r` 20 mm, so `V = √((20 − t_min)² + 3²)` with the tip's tangent
+    /// height `t` (its machine Z, the joint's line through the origin). The tool frame turns
+    /// with the part, so its offsets are carried by the turn: along the joint's direction it
+    /// keeps them, across the axis and that direction it turns them.
     #[test]
     fn every_tool_point_lies_within_the_bound_of_its_piece() {
+        let (safe_r, radius) = (20.0, 3.0);
         let mut g = Lcg(7);
-        for case in 0..40 {
+        for case in 0..20 {
             let dir = if case % 2 == 0 {
                 Vec3::new(1.0, 0.0, 0.0)
             } else {
@@ -387,46 +415,49 @@ mod tests {
             let from = [
                 r(&mut g, 20.0),
                 r(&mut g, 20.0),
-                r(&mut g, 15.0),
+                10.0 + r(&mut g, 5.0),
                 r(&mut g, 400.0),
             ];
             let to = [
                 from[0] + r(&mut g, 10.0),
                 from[1] + r(&mut g, 10.0),
-                from[2] + r(&mut g, 5.0),
+                from[2] + r(&mut g, 4.0),
                 from[3] + r(&mut g, 120.0),
             ];
             let jl = JointLine::new(&c, &from, &to).expect("test data");
-            let v = 12.0;
-            let eps = 0.01;
+            let reach = (safe_r - from[2].min(to[2])).max(0.0);
+            let v = (reach * reach + radius * radius).sqrt();
+            let eps = 0.05;
             let n = jl.sweep_count(eps, v, 1 << 20).expect("test data");
             let bound = jl.sweep_bound(n, v);
             assert!(bound <= eps);
             if n > 1 {
                 assert!(jl.sweep_bound(n - 1, v) > eps, "not the fewest pieces");
             }
-            for i in 0..n.min(6) {
+            let mut worst = 0.0f64;
+            for i in 0..n {
                 let (s0, s1) = (i as f64 / n as f64, (i + 1) as f64 / n as f64);
                 let a = jl.pose(&c, s0).expect("test data");
                 let b = jl.pose(&c, s1).expect("test data");
                 let m = jl.pose(&c, 0.5 * (s0 + s1)).expect("test data");
-                for k in 0..=40 {
-                    let t = k as f64 / 40.0;
+                for k in 0..=8 {
+                    let t = k as f64 / 8.0;
                     let q = jl.pose(&c, s0 + (s1 - s0) * t).expect("test data");
                     let chord = a.p + (b.p - a.p) * t;
-                    // Offsets in the tool's own frame: along the axis, along the joint's
-                    // direction (which the turn keeps) and across both (which it turns).
                     let across = |p: &Pose| p.axis.get().cross(dir);
                     for (l, wk, wn) in [
                         (0.0, 0.0, 0.0),
-                        (v, 0.0, 0.0),
-                        (0.0, v, 0.0),
-                        (0.0, 0.0, v),
-                        (7.0, 5.0, -6.0),
+                        (reach, 0.0, 0.0),
+                        (reach, 0.0, radius),
+                        (reach, 0.0, -radius),
+                        (reach, radius, 0.0),
+                        (0.0, 0.0, radius),
+                        (0.5 * reach, 0.0, -radius),
                     ] {
                         let truth = point(&q, l, wk, dir) + across(&q) * wn;
                         let approx = point(&Pose::new(chord, m.axis), l, wk, dir) + across(&m) * wn;
                         let off = (truth - approx).length();
+                        worst = worst.max(off);
                         assert!(
                             off <= bound + 1e-9,
                             "case {case} piece {i}: {off} > {bound}"
@@ -434,6 +465,44 @@ mod tests {
                     }
                 }
             }
+            // The bound is not loose by more than its rotation term's factor.
+            assert!(worst > 0.25 * bound, "case {case}: {worst} of {bound}");
+        }
+    }
+
+    /// The steepest descent from the plane across +Z of the velocity on a stretch of the
+    /// move, against dense sampling.
+    #[test]
+    fn the_steepest_descent_is_found_inside_a_piece() {
+        let c = chain(Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO);
+        let angle = |v: Vec3| {
+            let down = -v.z;
+            let across = (v.x * v.x + v.y * v.y).sqrt();
+            pathcraft_geom::m::atan2(down, across)
+        };
+        let mut g = Lcg(11);
+        for _ in 0..200 {
+            let r = |g: &mut Lcg, s: f64| (g.next() - 0.5) * 2.0 * s;
+            let from = [
+                r(&mut g, 5.0),
+                r(&mut g, 5.0),
+                r(&mut g, 10.0),
+                r(&mut g, 90.0),
+            ];
+            let to = [
+                from[0] + r(&mut g, 3.0),
+                from[1] + r(&mut g, 3.0),
+                from[2] + r(&mut g, 3.0),
+                from[3] + r(&mut g, 180.0),
+            ];
+            let jl = JointLine::new(&c, &from, &to).expect("test data");
+            let (s0, s1) = (0.2, 0.9);
+            let got = jl.steepest(s0, s1, &angle);
+            let dense = (0..=20_000)
+                .map(|k| angle(jl.velocity_at(s0 + (s1 - s0) * k as f64 / 20_000.0)))
+                .fold(f64::NEG_INFINITY, f64::max);
+            assert!(got >= dense - 1e-12, "{got} < {dense}");
+            assert!(got <= dense + 1e-6, "{got} > {dense}");
         }
     }
 

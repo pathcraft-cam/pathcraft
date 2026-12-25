@@ -266,6 +266,23 @@ fn the_rotary_rate_in_inverse_time_is_held_to_max_feed() {
     assert!((f.value.unwrap() - 3609.0).abs() < 1e-9);
 }
 
+/// A rotary axis without an entry in the machine's limits is held to the chain's own rate
+/// for the joint (3600 deg/min), never skipped.
+#[test]
+fn a_rotary_axis_without_limits_is_held_to_the_chains_rate() {
+    let mut inp = rod();
+    inp.limits.axes.retain(|a| a.name != 'A');
+    let l = groove(9.0, 90.0, 40.1);
+    let r = verify(&text(&l), &inp);
+    let f: Vec<_> = r
+        .with_code(code::FEED_LIMIT)
+        .filter(|f| f.line == the_turning_line(&l))
+        .collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&r));
+    assert!(f[0].message.contains("kinematic chain"), "{}", f[0].message);
+    assert_eq!(f[0].limit, Some(3600.0));
+}
+
 /// The tip's speed over the part is reported, not held to a limit: `max_cut_feed` limits the
 /// linear axes' speed (here 400 mm/min of X), and a limit on the workpiece-frame tip is an
 /// open owner question (M7.6).
@@ -311,6 +328,14 @@ fn per_minute_rotary_feeds_follow_the_profile() {
     assert_eq!(m.feed_mode, "per_minute");
     assert!((m.minutes - 0.05).abs() < 1e-12);
     assert!((m.joint_rates["A"] - 1800.0).abs() < 1e-9);
+    // With X: 90° over 5 mm, so A turns at 18·F deg/min; F200 is the limit, F200.1 past it.
+    assert!(verify(&text(&body("G1 X50 A90 F200")), &inp).pass);
+    let l = body("G1 X50 A90 F200.1");
+    let r = verify(&text(&l), &inp);
+    assert_eq!(blocks_at(&r, code::FEED_LIMIT), vec![l.len() - 4]);
+    let f = r.with_code(code::FEED_LIMIT).next().unwrap();
+    assert_eq!(f.detail.as_deref(), Some("axis A"));
+    assert!((f.value.unwrap() - 3601.8).abs() < 1e-9);
     // A alone: F is degrees per minute.
     let l = body("G1 A90 F3600");
     assert!(verify(&text(&l), &inp).pass);
@@ -350,7 +375,9 @@ fn the_record_matches_a_densely_sampled_move() {
     assert!((m.tip_speed_min_mm_min - lo).abs() < 1e-3 * hi);
     // The path: ends exact, every dense pose within `path_error_mm` of its piece's chord.
     let p = &m.path;
-    assert!(p.len() >= 2 && m.path_error_mm <= tolerances().arc_chord_cell_fraction * 0.5);
+    let err = m.path_error_mm.expect("a path");
+    assert!(m.path_missing.is_none());
+    assert!(p.len() >= 2 && err <= tolerances().arc_chord_cell_fraction * 0.5);
     let k = p.len() - 1;
     for i in 0..=1000 {
         let s = i as f64 / 1000.0;
@@ -366,8 +393,8 @@ fn the_record_matches_a_densely_sampled_move() {
         let q = at(s);
         let tip = chord(p[j].tip, p[j + 1].tip);
         let axis = chord(p[j].axis, p[j + 1].axis);
-        assert!((q.p - tip).length() <= m.path_error_mm + 1e-9);
-        assert!((q.axis.get() - axis).length() <= m.path_error_mm + 1e-9);
+        assert!((q.p - tip).length() <= err + 1e-9);
+        assert!((q.axis.get() - axis).length() <= err + 1e-9);
     }
 }
 

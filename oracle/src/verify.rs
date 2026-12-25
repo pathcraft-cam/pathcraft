@@ -3212,24 +3212,27 @@ impl<'a> Run<'a> {
         for (i, j) in self.input.kinematics.joints().iter().enumerate() {
             let letter = j.name.trim().to_ascii_uppercase();
             let rate = jl.change(i).abs() / minutes;
-            if j.is_rotary()
-                && let Some(ax) = limits
-                    .axes
-                    .iter()
-                    .find(|a| letter.len() == 1 && letter.starts_with(a.name.to_ascii_uppercase()))
-                && rate > ax.max_feed * rel
-            {
+            // The machine's limits entry for the axis; without one, the chain's own rate for
+            // the joint, so a missing entry never skips the check.
+            let max_feed = limits
+                .axes
+                .iter()
+                .find(|a| letter.len() == 1 && letter.starts_with(a.name.to_ascii_uppercase()))
+                .map_or((j.max_feed, " (the kinematic chain's)"), |ax| {
+                    (ax.max_feed, "")
+                });
+            if j.is_rotary() && rate > max_feed.0 * rel {
                 found.push(
                     Finding::new(
                         code::FEED_LIMIT,
                         Severity::Block,
                         format!(
-                            "rotary axis {letter} turns at {rate} deg/min, above its max_feed {}",
-                            ax.max_feed
+                            "rotary axis {letter} turns at {rate} deg/min, above its max_feed {}{}",
+                            max_feed.0, max_feed.1
                         ),
                     )
                     .value(rate)
-                    .limit(ax.max_feed)
+                    .limit(max_feed.0)
                     .detail(format!("axis {letter}")),
                 );
             }
@@ -3251,9 +3254,18 @@ impl<'a> Run<'a> {
                 let path: Result<Vec<_>, _> = (0..=n)
                     .map(|i| jl.pose(chain, i as f64 / n as f64).map(|p| path_point(&p)))
                     .collect();
-                (path.unwrap_or_default(), jl.path_bound(n))
+                match path {
+                    Ok(p) => (p, Ok(jl.path_bound(n))),
+                    Err(e) => (Vec::new(), Err(e.to_string())),
+                }
             }
-            None => (Vec::new(), f64::INFINITY),
+            None => (
+                Vec::new(),
+                Err(format!(
+                    "the path needs more than {} poses within {eps} mm",
+                    fk::MAX_PIECES
+                )),
+            ),
         };
         self.motion.push(crate::report::MoveRecord {
             file: st.fi,
@@ -3268,7 +3280,8 @@ impl<'a> Run<'a> {
             tip_speed_max_mm_min: vmax,
             joint_rates: rates,
             path,
-            path_error_mm,
+            path_error_mm: path_error_mm.as_ref().ok().copied(),
+            path_missing: path_error_mm.err(),
         });
     }
 
@@ -3304,8 +3317,8 @@ impl<'a> Run<'a> {
         }
         let chain = &self.input.kinematics;
         let eps = self.tol.arc_chord_cell_fraction * self.input.resolution.cell;
-        let (points, path_error_mm): (Vec<Joints>, f64) = match arc {
-            None => (vec![*from, *to], 0.0),
+        let (points, path_error_mm): (Vec<Joints>, Result<f64, String>) = match arc {
+            None => (vec![*from, *to], Ok(0.0)),
             Some(arc) => match arc.chord_count(eps) {
                 Ok(k) => (
                     arc.chord_angles(k)
@@ -3315,9 +3328,9 @@ impl<'a> Run<'a> {
                             ..*from
                         })
                         .collect(),
-                    eps,
+                    Ok(eps),
                 ),
-                Err(_) => (Vec::new(), f64::INFINITY),
+                Err(m) => (Vec::new(), Err(m)),
             },
         };
         let path: Vec<_> = points
@@ -3338,7 +3351,8 @@ impl<'a> Run<'a> {
             tip_speed_max_mm_min: speed,
             joint_rates: rates,
             path,
-            path_error_mm,
+            path_error_mm: path_error_mm.as_ref().ok().copied(),
+            path_missing: path_error_mm.err(),
         });
     }
 
@@ -3348,7 +3362,7 @@ impl<'a> Run<'a> {
     /// straight move between its true tip positions at the tool axis of its middle, the checks
     /// with the cutter grown by the bound as on an arc's chords, and then the tool at the
     /// move's end pose. The descent angle of a piece is the steepest of its chord and the true
-    /// tip's direction at its two ends.
+    /// tip's direction anywhere on it ([`JointLine::steepest`]).
     #[allow(clippy::too_many_arguments)]
     fn turning_feed(
         &mut self,
@@ -3428,8 +3442,7 @@ impl<'a> Run<'a> {
             };
             let u = mid.axis;
             let descent = descent_along(next.p - prev.p, u.get())
-                .max(descent_along(jl.velocity_at(s0), plus_z))
-                .max(descent_along(jl.velocity_at(s1), plus_z));
+                .max(jl.steepest(s0, s1, &|v| descent_along(v, plus_z)));
             let seg = PoseSegment {
                 from: Pose::new(prev.p, u),
                 to: Pose::new(next.p, u),
