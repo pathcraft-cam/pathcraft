@@ -11,33 +11,33 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions) has three parts (owner, 2026-12-06, D80). A
-pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick` (every gate
-but the full `cargo test`, of which it runs the job crate's integration tests that read the corpus
-jobs, and the STEP corpus; the golden gate runs every corpus job with 8 threads only and not at all when nothing the pull request changes shapes output, D111;
-`.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with the STEP corpus (read
-with a read-only deploy key; the run fails when that gate cannot run) and cargo deny, runs once per
-batch in the label-driven **merge queue** (`.github/workflows/queue.yml`,
-[workflow.md](workflow.md#merge-queue)) on the batch merged onto `main` in the runner, as parallel
-jobs on one merged tree (D96) and only for what the batch can affect (D111), and lands a green batch
-itself, in one push of the re-created merges onto the batch's base, without force and only with the
-tested tree, so that `main` gets exactly the tested tree or nothing (owner, 2026-12-06, D83: the
-owner's `merge-queue` label is the approval, because GitHub's merge queue, auto-merge and approving
-reviews are not available here). The queue's push starts no push run and needs none, since `main`'s
-tree is then exactly the tree the full gate passed. A push to `main` that a hand merge starts runs
-the full gate again as the fail-safe, unless every merge since a batch's base came from that one
-tested batch. Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the
+CI (GitHub Actions) has three parts (owner, 2026-12-06, D80). A pull request that is ready for
+review runs the **quick check**, `cargo xtask ci --quick` (every gate but the full `cargo test`, of
+which it runs the job crate's integration tests that read the corpus jobs, and the STEP corpus; the
+golden gate runs every corpus job with 8 threads only and not at all when nothing the pull request
+changes shapes output, D111; `.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask
+ci` with the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run)
+and cargo deny, runs once per merge group in GitHub's **merge queue**
+([workflow.md](workflow.md#merge-queue); D129), on the merge group's commit, as parallel jobs (D96)
+and only for what the group can affect (D111). The ruleset on `main` requires a pull request and the
+merge queue, whose required checks are `gate` and `owner-paths`; the owner adding a pull request to
+the queue is the approval (D83, D129), and GitHub lands a green merge group by moving `main` to the
+tested commit. The push run that landing starts skips the full gate, since `main`'s tree is then
+exactly the tree the full gate passed; a push the merge queue did not land runs it again as the
+fail-safe. Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the
 tests of the crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the
-same as locally; running it once per batch instead of per pull request and again on `main` keeps
-runs from repeating. The owner accepts that a partly merged batch leaves intermediate states of
-`main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request
-that mixes the oracle's paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64
-and wasm, and `main` plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on
-GitHub's standard hosted runners, which the public repository uses without a minute limit (4 vCPU on
-Linux); the merge queue's jobs run side by side on one merged tree (D96).
+same as locally; running it once per merge group instead of per pull request and again on `main`
+keeps runs from repeating. Every pull request in the queue gets a merge group of its own (its merge
+onto `main` and the pull requests ahead of it) and its own run, and with ALLGREEN the queue lands
+only green ones, so each state of `main` the queue makes was tested for what its change can affect.
+A red `main` is fixed before any other work. `owner-paths` refuses a pull request that mixes the
+oracle's paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64 and wasm, and
+`main` plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on GitHub's
+standard hosted runners, which the public repository uses without a minute limit (4 vCPU on Linux);
+the merge queue's jobs run side by side on the merge group's commit (D96).
 
-Cargo deny is part of the full gate (D80): it runs in the merge queue when a batch selects
-everything, on pushes to `main` the queue did not gate, and in the nightly full run, which runs
+Cargo deny is part of the full gate (D80): it runs in the merge queue when a merge group selects
+everything, on pushes to `main` the merge queue did not gate, and in the nightly full run, which runs
 when `main` moved since the last green one (D111).
 
 Estimates are **agent-hours** (one coding agent with tool access, tests and review fixes
@@ -997,6 +997,18 @@ Items that belong to no work package yet. Remove an item when a package takes it
   heightmap, and a rotary setup is judged on the tri-dexel stock (D68), so the oracle refuses
   operation spans there and no M6 or M7 package measures it. `job.run` passes none for a rotary
   setup and warns `engagement_not_measured` at each operation that declares a target (M6.14).
+- M7's inverse-time exit criterion ("tool-tip speed ... within 1 % of the IR feed on every
+  move"): per point or as the move's average (before M7.6; it bears on M7.6, M7.10 and M7.11).
+  `F = f / L` makes only the average tip speed equal f. Inside a joint-linear move the speed is
+  constant only while the tip's distance ρ from the axis stays constant, so a move whose ρ
+  changes varies (ρ 20 → 15 mm with 10° of turn: max/min 1.08). A per-point criterion needs a
+  split rule for speed as well as the one for deviation (M7.1).
+- The floor a flat end mill leaves in a wrapped cut (bears on M7.7 and the exit criterion
+  "depth error ≤ `tol.gouge`"): on a pass along the axis the radial tool's flat bottom is a
+  chord, shallower than the intended cylinder by up to √(ρ² + R²) − ρ at the pass edge (Ø6 at
+  ρ = 18 mm: 0.25 mm), and passes leave ridges of about s²/(8ρ) between them; passes around
+  the axis leave the exact cylinder. It is leftover, never a gouge. How the reference models
+  the floor and how depth is measured are the owner's (M7.1).
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
@@ -1006,9 +1018,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   artifact only. Where it goes (GitHub Pages, which the public repository can use, or another host),
   under which address, and from which branch or tag is the owner's decision; publishing adds a
   deploy job with its own permissions.
-- Stage 2 of the protection of `main` (D126): "pull requests only" and the required status checks
-  as ruleset rules. They come with the move to GitHub's own merge queue (below), whose "require
-  merge queue" rule fits rulesets; until then the label-driven queue pushes to `main` itself.
 - Research repository (D34): `pathcraft-cam/pathcraft-research` holds its scaffold and the LinuxCNC
   dialect facts; the owner pushes the `local/research/` notes. Until then agents put new facts in
   commit messages.
@@ -1069,9 +1078,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`); the
   engine reads LinuxCNC output with the stricter RS274NGC profile (0.002 mm). Deferred: only
   hand-written LinuxCNC files need it.
-- Move from the label-driven queue to GitHub's own merge queue (`merge_group` event, one required
-  aggregate check, the owner enqueues), which the organisation's repository offers; an owner
-  question with its D number. It brings stage 2 of the protection of `main` (D126, above).
 - D124's spindle-nose mark: an optional `holder_top_is_spindle_nose` on the tool (additive,
   D27), so that complete holder data ends the body at its top; adding a field to `Tool` or
   `HolderSection` touches the struct literals in oracle tests and `crates/reference`, so it needs
@@ -1447,6 +1453,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   spindle, such as the library's trim router, still gets an S word, which only names the speed to
   set), a spindle with discrete speeds (a trim router's dial) has no field, and a machine whose
   controller handles M6 (LinuxCNC) still gets one file per tool until a post writes M6.
+- engine `cycle_time.rs` `positive()` accepts a subnormal `max_feed`, so a rate ratio can come
+  out infinite (found in M7.4's review).
 
 **Nesting** (the job format of M5.17; architecture §3 "Nesting")
 
