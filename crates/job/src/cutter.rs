@@ -49,7 +49,9 @@ impl OpKind {
             | OpKind::Adaptive(_)
             | OpKind::Drill(_)
             | OpKind::Dropcutter(_)
-            | OpKind::Waterline(_) => end_mill,
+            | OpKind::Waterline(_)
+            | OpKind::RotaryRough(_)
+            | OpKind::RotaryFinish(_) => end_mill,
             // Adaptive passes are planned for a flat end mill, as the `adaptive` kind's.
             OpKind::Zlevel(z) if z.adaptive.is_some() => matches!(c, Cutter::Flat { .. }),
             OpKind::Zlevel(_) => end_mill,
@@ -96,9 +98,11 @@ impl OpKind {
             OpKind::Zlevel(z) if z.adaptive.is_some() => {
                 "flat end mills when it has `adaptive` passes"
             }
-            OpKind::Dropcutter(_) | OpKind::Waterline(_) | OpKind::Zlevel(_) => {
-                "flat, ball and bull-nose end mills"
-            }
+            OpKind::Dropcutter(_)
+            | OpKind::Waterline(_)
+            | OpKind::Zlevel(_)
+            | OpKind::RotaryRough(_)
+            | OpKind::RotaryFinish(_) => "flat, ball and bull-nose end mills",
             OpKind::Engrave(_) => "end mills, V-bits and engravers",
             OpKind::Vcarve(_) => "V-bits",
             OpKind::Chamfer(_) => "chamfer mills and V-bits",

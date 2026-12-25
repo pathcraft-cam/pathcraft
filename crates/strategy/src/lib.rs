@@ -529,6 +529,16 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
             format!("{}/kind", ctx.op_pointer),
             format!("{} is planned by `laser::plan`", kind.name()),
         )),
+        // They cut with a simultaneous tool axis only (`Job::validate`), which this build does
+        // not machine (roadmap M7.14, M7.15).
+        OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => Err(StrategyError::new(
+            code::UNSUPPORTED_AXIS_MODE,
+            format!("{}/tool_axis", ctx.op_pointer),
+            format!(
+                "{} turns the part under a radial tool, which this build does not machine yet",
+                kind.name()
+            ),
+        )),
     }
 }
 
@@ -554,7 +564,7 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 /// `dropcutter` and of an `engrave` projected onto a part, every chamfer (the material above
 /// picked faces below the stock top), and adaptive
 /// clearing (the `adaptive` kind and `zlevel` with `adaptive`), whose loops and entries follow
-/// the material it meets. Every other
+/// the material it meets. The rotary kinds have no planner yet (M7.14, M7.15 decide). Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
 /// cached plan of the others needs no key of the earlier operations (architecture §9 "Reuse").
 pub fn reads_material(kind: &OpKind) -> bool {
@@ -565,7 +575,9 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Waterline(_)
         | OpKind::Thread(_)
         | OpKind::LaserLine(_)
-        | OpKind::LaserFill(_) => false,
+        | OpKind::LaserFill(_)
+        | OpKind::RotaryRough(_)
+        | OpKind::RotaryFinish(_) => false,
         // A chamfer on picked faces below the stock top checks what stands above them
         // (`chamfer::faces`, D136); the kind alone does not say whether faces are picked.
         OpKind::Chamfer(_) => true,
@@ -602,7 +614,9 @@ pub fn reads_feed_cap(kind: &OpKind) -> bool {
         | OpKind::Dropcutter(_)
         | OpKind::Engrave(_)
         | OpKind::Thread(_)
-        | OpKind::Adaptive(_) => false,
+        | OpKind::Adaptive(_)
+        | OpKind::RotaryRough(_)
+        | OpKind::RotaryFinish(_) => false,
     }
 }
 
