@@ -10,11 +10,6 @@
 mod common;
 use common::*;
 use pathcraft_geom::UnitVec3;
-use pathcraft_kin::Chain;
-use pathcraft_kin::Joint;
-use pathcraft_kin::JointKind;
-use pathcraft_kin::Range;
-use pathcraft_oracle::AxisLimit;
 use pathcraft_oracle::Clearance;
 use pathcraft_oracle::FixtureFrame;
 use pathcraft_oracle::KeepOut;
@@ -22,61 +17,6 @@ use pathcraft_oracle::Report;
 use pathcraft_oracle::StockShape;
 use pathcraft_oracle::code;
 use pathcraft_oracle::verify;
-
-fn fourth_axis() -> Chain {
-    let lin = |name: &str, d: pathcraft_geom::Vec3| Joint {
-        name: name.into(),
-        dir: UnitVec3::new(d).expect("a unit vector"),
-        kind: JointKind::Linear { limits: None },
-        max_feed: 5000.0,
-        max_accel: 500.0,
-    };
-    let a = Joint {
-        name: "A".into(),
-        dir: UnitVec3::X,
-        kind: JointKind::Rotary {
-            pivot: v(0.0, 0.0, 0.0),
-            range: Range::Continuous,
-        },
-        max_feed: 3600.0,
-        max_accel: 500.0,
-    };
-    Chain::new(
-        vec![
-            lin("X", v(1.0, 0.0, 0.0)),
-            lin("Y", v(0.0, 1.0, 0.0)),
-            lin("Z", v(0.0, 0.0, 1.0)),
-            a,
-        ],
-        &["A"],
-        &["X", "Y", "Z"],
-    )
-    .expect("a valid chain")
-}
-
-fn bar() -> pathcraft_oracle::VerifyInput {
-    let mut inp = input(
-        box_mesh(v(0.0, -8.0, -8.0), v(40.0, 8.0, 8.0)),
-        v(0.0, -10.0, -10.0),
-        v(40.0, 10.0, 10.0),
-    );
-    inp.kinematics = fourth_axis();
-    inp.limits.axes.push(AxisLimit {
-        name: 'A',
-        min: None,
-        max: None,
-        max_feed: 3600.0,
-    });
-    inp.expect.clearance = Clearance::Cylinder {
-        point: v(0.0, 0.0, 0.0),
-        axis: UnitVec3::X,
-        radius: 20.0,
-        unit_body_in_fixtures: true,
-    };
-    inp.resolution.cell = 0.25;
-    inp.start = v(0.0, 0.0, 30.0);
-    inp
-}
 
 /// The report passes (kept as a helper: the tests read it as they did while the leftover and
 /// coverage judging on the rays was still refused).
@@ -146,7 +86,7 @@ fn a_square_bar_faced_at_four_indices() {
         (180.0, 8.0),
         (270.0, 8.0),
     ]));
-    let r = verify(&text(&l), &bar());
+    let r = verify(&text(&l), &rotary_bar());
     assert!(passes(&r), "{:?}", blocks(&r));
     let removed = r.metrics.removed_volume_mm3;
     let want = 16000.0 - 10240.0;
@@ -162,7 +102,7 @@ fn a_square_bar_faced_at_four_indices() {
 #[test]
 fn a_gouge_at_a_turned_index_is_found_at_its_line() {
     let l = program(&faces(&[(90.0, 7.5)]));
-    let r = verify(&text(&l), &bar());
+    let r = verify(&text(&l), &rotary_bar());
     assert!(!r.pass);
     // The rays find it too, in the final stock (no move to blame: line 0).
     let rays: Vec<_> = r
@@ -209,7 +149,7 @@ fn a_gouge_at_a_turned_index_is_found_at_its_line() {
 /// the exact check found nothing).
 #[test]
 fn a_gouge_beside_a_turned_clamp_is_found() {
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     inp.fixtures.push(KeepOut {
         name: "far clamp".into(),
         min: v(50.0, -12.0, -12.0),
@@ -231,7 +171,7 @@ fn a_gouge_beside_a_turned_clamp_is_found() {
 /// it, `fixture_contact`; at a depth that stays above it, nothing.
 #[test]
 fn a_workpiece_frame_clamp_turns_with_the_part() {
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     inp.fixtures.push(KeepOut {
         name: "end clamp".into(),
         min: v(41.0, -12.0, -12.0),
@@ -241,7 +181,7 @@ fn a_workpiece_frame_clamp_turns_with_the_part() {
     let l = program(&faces(&[(90.0, 8.0)]));
     let r = verify(&text(&l), &inp);
     assert!(r.count(code::FIXTURE_CONTACT) >= 1, "{:?}", blocks(&r));
-    let mut clear = bar();
+    let mut clear = rotary_bar();
     clear.fixtures.push(KeepOut {
         name: "far clamp".into(),
         min: v(50.0, -12.0, -12.0),
@@ -257,7 +197,7 @@ fn a_workpiece_frame_clamp_turns_with_the_part() {
 /// move that brought the tool there is found too).
 #[test]
 fn a_machine_frame_keep_out_is_judged_during_a_rotation() {
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     inp.fixtures.push(KeepOut {
         name: "unit body".into(),
         min: v(18.0, -2.0, 24.0),
@@ -292,7 +232,7 @@ fn a_descent_at_a_turned_axis_keeps_the_standoff() {
         "G0 X20 Y0".to_owned(),
         "G0 Z10.5".to_owned(),
     ]);
-    let r = verify(&text(&short), &bar());
+    let r = verify(&text(&short), &rotary_bar());
     let f: Vec<_> = r.with_code(code::RAPID_CLEARANCE).collect();
     assert_eq!(f.len(), 1, "{:?}", blocks(&r));
     assert_eq!(f[0].line, line_of(&short, "G0 Z10.5"));
@@ -306,14 +246,14 @@ fn a_descent_at_a_turned_axis_keeps_the_standoff() {
         "G0 X20 Y0".to_owned(),
         "G0 Z12".to_owned(),
     ]);
-    assert!(passes(&verify(&text(&ok), &bar())));
+    assert!(passes(&verify(&text(&ok), &rotary_bar())));
 }
 
 /// Round stock: a face cut at A = 90 on a cylinder of radius 10 about the axis removes the
 /// circular segment above the cut along the bar, without a block.
 #[test]
 fn cylinder_stock_is_cut_at_a_turned_index() {
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     inp.stock = StockShape::Cylinder {
         base: v(0.0, 0.0, 0.0),
         axis: UnitVec3::X,
@@ -342,7 +282,7 @@ fn six_faces() -> Option<Vec<u32>> {
 /// leftover, and its coverage drops.
 #[test]
 fn coverage_is_reported_per_face() {
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     inp.expect.faces = six_faces();
     let all = program(&faces(&[
         (0.0, 8.0),
@@ -401,7 +341,7 @@ fn coverage_is_reported_per_face() {
 /// A faces list that does not fit the part is `invalid_input`.
 #[test]
 fn faces_that_do_not_fit_the_part_are_invalid_input() {
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     inp.expect.faces = Some(vec![0; 11]);
     let r = verify(&text(&program(&[])), &inp);
     assert_eq!(r.count(code::INVALID_INPUT), 1, "{:?}", blocks(&r));
@@ -417,13 +357,13 @@ fn target_faces_on_a_rotary_setup_are_unsupported() {
         (180.0, 8.0),
         (270.0, 8.0),
     ]));
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     let n = inp.part.triangle_count();
     inp.expect.target_triangles = Some(vec![true; n]);
     let r = verify(&text(&l), &inp);
     assert_eq!(r.count(code::UNSUPPORTED), 1, "{:?}", blocks(&r));
     assert!(!r.pass);
-    assert!(passes(&verify(&text(&l), &bar())));
+    assert!(passes(&verify(&text(&l), &rotary_bar())));
 }
 
 /// Agreement with the heightmap where the two can be compared exactly (oracle.md §2 step 4,
@@ -436,7 +376,7 @@ fn target_faces_on_a_rotary_setup_are_unsupported() {
 fn the_rays_agree_with_the_heightmap_on_a_top_slab() {
     let part = box_mesh(v(0.0, -8.0, -8.0), v(40.0, 8.0, 8.0));
     let rotary = |z: f64| {
-        let mut inp = bar();
+        let mut inp = rotary_bar();
         inp.part = part.clone();
         inp.stock = StockShape::Box {
             min: v(0.0, -8.0, -8.0),
@@ -555,7 +495,7 @@ fn hex_bar(d: f64, len: f64) -> (pathcraft_mesh::Mesh, Vec<u32>) {
 #[test]
 fn a_hex_bar_from_round_stock_is_covered_on_every_face() {
     let (part, ids) = hex_bar(8.0, 40.0);
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     inp.part = part;
     inp.expect.faces = Some(ids);
     inp.stock = StockShape::Cylinder {
@@ -589,7 +529,7 @@ fn a_hex_bar_from_round_stock_is_covered_on_every_face() {
 /// the fix the failure ended the move, so the stock missed its cut.
 #[test]
 fn a_move_the_turned_exact_check_cannot_judge_still_cuts() {
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     let part = &inp.part;
     let mut verts = part.vertices().to_vec();
     verts.push(v(0.0, 1.7e308, 1.7e308));
@@ -627,9 +567,9 @@ fn the_rotary_limits_hold_just_past_them() {
         (tol.gouge_mm, tol.leftover_mm, tol.rapid_standoff_mm),
         (0.01, 0.02, 1.0)
     );
-    assert_eq!(bar().expect.scallop_max, 0.01);
+    assert_eq!(rotary_bar().expect.scallop_max, 0.01);
     let gouge = |z: f64| {
-        let r = verify(&text(&program(&faces(&[(90.0, z)]))), &bar());
+        let r = verify(&text(&program(&faces(&[(90.0, z)]))), &rotary_bar());
         r.count(code::GOUGE)
     };
     assert!(gouge(8.0 - 0.011) >= 1, "0.011 mm into the part");
@@ -643,7 +583,7 @@ fn the_rotary_limits_hold_just_past_them() {
                 (180.0, 8.0),
                 (270.0, 8.0),
             ]))),
-            &bar(),
+            &rotary_bar(),
         );
         r.count(code::UNEXPECTED_LEFTOVER)
     };
@@ -656,7 +596,7 @@ fn the_rotary_limits_hold_just_past_them() {
             "G0 X20 Y0".to_owned(),
             format!("G0 Z{z}"),
         ]);
-        verify(&text(&l), &bar()).count(code::RAPID_CLEARANCE)
+        verify(&text(&l), &rotary_bar()).count(code::RAPID_CLEARANCE)
     };
     assert_eq!(descent("10.999"), 1, "0.999 mm over the stock");
     assert_eq!(descent("11.001"), 0, "1.001 mm over the stock");
@@ -674,7 +614,7 @@ fn the_rotary_limits_hold_just_past_them() {
 /// its unit test). Above the clamp, outside the cylinder, the same rapid is clear.
 #[test]
 fn a_rapid_through_a_clamp_inside_its_box_is_blocked() {
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     inp.fixtures.push(KeepOut {
         name: "middle clamp".into(),
         min: v(49.0, -1.0, 10.0),
@@ -708,7 +648,7 @@ fn a_rapid_through_a_clamp_inside_its_box_is_blocked() {
 /// measure in three dimensions and cannot tell a wall from a floor.
 #[test]
 fn the_rays_take_the_smaller_allowance() {
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     inp.expect.allowance_xy = 0.3;
     inp.expect.allowance_z = 0.0;
     let l = program(&faces(&[
@@ -747,7 +687,7 @@ fn faces_on_a_table_setup_are_unsupported() {
 /// tip's flutes; at X43.99 (0.01 mm clear) it passes.
 #[test]
 fn a_descent_past_a_clamp_with_a_wide_cutter_is_blocked() {
-    let mut inp = bar();
+    let mut inp = rotary_bar();
     let t = inp.tools.get_mut(&1).expect("tool 1");
     t.cutter = pathcraft_tool::Cutter::Flat { d: 10.0 };
     t.shank_d = 6.0;
