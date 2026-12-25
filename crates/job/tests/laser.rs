@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 
 const MACHINE: &str = include_str!("../../../machines/generic-grbl-300x300.json");
 const LINUXCNC: &str = include_str!("../../../machines/generic-linuxcnc-400x300.json");
+/// The 4-axis mill of the rotary corpus (M6.18).
+const LINUXCNC_4AXIS: &str = include_str!("../../../machines/generic-linuxcnc-4axis-400x300.json");
 
 fn machines() -> BTreeMap<String, Machine> {
     let m = Machine::from_json(MACHINE).unwrap();
@@ -324,7 +326,7 @@ fn machine_files_from_before_the_laser_read_and_write_unchanged() {
 /// back without a `lasers` key, its tools as they were.
 #[test]
 fn corpus_jobs_from_before_the_laser_read_and_write_unchanged() {
-    let machines: BTreeMap<String, Machine> = [MACHINE, LINUXCNC]
+    let machines: BTreeMap<String, Machine> = [MACHINE, LINUXCNC, LINUXCNC_4AXIS]
         .iter()
         .map(|t| Machine::from_json(t).unwrap())
         .map(|m| (m.id.clone(), m))

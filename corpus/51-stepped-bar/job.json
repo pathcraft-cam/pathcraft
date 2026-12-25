@@ -1,0 +1,129 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "51-stepped-bar",
+    "notes": "A bar 32 mm long and 16 mm across with stepped ribs above and below an 8 mm body, cut from 16 mm square stock by z-level clearing from A = 0 and from A = 180."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-linuxcnc-4axis-400x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1,
+        "name": "6 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 6
+        },
+        "flute_length": 25,
+        "shank_d": 6,
+        "stickout": 35,
+        "gauge_length": 75,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "bar",
+      "source": {
+        "path": "part.stl",
+        "sha256": "cd73519c06c394e1e37e7309a980609e42cdd87cfd87d3c5353a63d4e43c1766",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "bar",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              -8,
+              -8
+            ],
+            "max": [
+              32,
+              8,
+              8
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "verify_part": "bar",
+      "operations": [
+        {
+          "id": "bosses-a0",
+          "tool": "flat6",
+          "kind": {
+            "zlevel": {}
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "tool_axis": {
+            "indexed": {
+              "joints": {
+                "A": 0
+              }
+            }
+          },
+          "heights": {
+            "step_down": 2
+          }
+        },
+        {
+          "id": "bosses-a180",
+          "tool": "flat6",
+          "kind": {
+            "zlevel": {}
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "tool_axis": {
+            "indexed": {
+              "joints": {
+                "A": 180
+              }
+            }
+          },
+          "heights": {
+            "step_down": 2
+          }
+        }
+      ],
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "explicit": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "workholding": {
+        "rotary": {
+          "joint": "A"
+        }
+      },
+      "clearance": {
+        "cylinder": {}
+      }
+    }
+  ]
+}
