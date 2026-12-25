@@ -46,6 +46,8 @@ pub mod waterline;
 pub mod zlevel;
 
 pub use context::Context;
+pub use context::PartEdge;
+pub use context::PartEdges;
 pub use context::SetupContext;
 pub use context::SetupFrame;
 pub use context::cancelled;
@@ -444,20 +446,24 @@ pub trait Strategy {
 
 /// Whether the strategy of `kind` cuts by a `faces` selection (architecture §3 "Face
 /// selections"): the waterline, the pocket (M2j.4, `pocket::faces`), the profile (its picked
-/// walls, M2j.5, `profile::walls`) and the chamfer (its picked slopes, M2j.6, `chamfer::faces`),
-/// every kind that takes faces (`pathcraft_job::OpKind::reads_faces`).
+/// walls, M2j.5, `profile::walls`), the chamfer (its picked slopes, M2j.6, `chamfer::faces`)
+/// and the thread on the cylinder its faces lie on (D139, M5.54, `Context::thread_faces`): every
+/// kind that takes faces (`pathcraft_job::OpKind::reads_faces`).
 pub fn cuts_faces(kind: &OpKind) -> bool {
     matches!(
         kind,
-        OpKind::Waterline(_) | OpKind::Pocket(_) | OpKind::Profile(_) | OpKind::Chamfer(_)
+        OpKind::Waterline(_)
+            | OpKind::Pocket(_)
+            | OpKind::Profile(_)
+            | OpKind::Chamfer(_)
+            | OpKind::Thread(_)
     )
 }
 
-/// Whether the strategy of `kind` cuts by an `edges` selection (D137): none yet. The job takes
-/// edges for the chamfer (`pathcraft_job::OpKind::reads_edges`, M2j.14), whose strategy refuses
-/// them with `unsupported` at `geometry/select` until it bevels them (M2j.16).
-pub fn cuts_edges(_kind: &OpKind) -> bool {
-    false
+/// Whether the strategy of `kind` cuts by an `edges` selection (D137): the chamfer, which
+/// bevels the loops of picked edges of a STEP part (M2j.16, `chamfer::edges`).
+pub fn cuts_edges(kind: &OpKind) -> bool {
+    matches!(kind, OpKind::Chamfer(_))
 }
 
 /// The error for a face or edge selection `select` that the strategy of `kind` does not cut

@@ -1,0 +1,31 @@
+(PathCraft job: 39-thread-stud)
+(Tool T1: 6 mm flat)
+(Load this tool, then set Z zero for it before running)
+(Controller config: arc_tolerance_mm 0.002 or smaller)
+G21
+G17 G90 G91.1 G94
+G40 G80 G49
+G54
+G0 Z5
+M3 S18000
+G4 P3
+G0 X2.102 Y12.987
+G0 Z1
+G1 Z-2.5 F300
+G2 X10.051 Y12.899 I3.897 J-6.987 F1000
+G2 X14.001 Y6 I-4.049 J-6.899
+G2 X6 Y-2.001 I-8.001 J0
+G2 X-2.001 Y6 I0 J8.001
+G2 X2.102 Y12.987 I7.999 J0
+G0 Z5
+G0 Z-1.5
+G1 Z-5 F300
+G2 X10.051 Y12.899 I3.897 J-6.987 F1000
+G2 X14.001 Y6 I-4.049 J-6.899
+G2 X6 Y-2.001 I-8.001 J0
+G2 X-2.001 Y6 I0 J8.001
+G2 X2.102 Y12.987 I7.999 J0
+G0 Z5
+M5
+M9
+M30

@@ -295,6 +295,8 @@ fn ctx(s: &Solid, entries: &[u32]) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: Some(Arc::from(of)),
+        thread_faces: None,
+        part_edges: None,
     }
 }
 

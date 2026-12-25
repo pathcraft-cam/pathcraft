@@ -124,6 +124,8 @@ fn ctx(d: f64) -> Context {
         material: None,
         feed_cap: None,
         faces: None,
+        thread_faces: None,
+        part_edges: None,
         cancel: Default::default(),
         fixtures: Vec::new(),
     }
@@ -793,6 +795,85 @@ fn a_crest_narrower_than_the_root_flat_plans_down_to_the_deepest_root() {
         )
         .is_ok()
     );
+}
+
+/// `ctx_for(side, d)` threading a 3D part's faces (D139, M5.54): no drawing, the cylinder of
+/// diameter `d` about `axis` through (20, 20), the faces from −10 to 0.
+fn faces_ctx(side: ThreadSide, d: f64, axis: Vec3) -> Context {
+    let mut c = ctx_for(side, d);
+    c.planar = None;
+    c.heights = Heights::default();
+    c.select = Selection::Faces(vec![7]);
+    c.thread_faces = Some(ThreadOnFaces {
+        cylinder: pathcraft_mesh::cylinder::Cylinder {
+            side: match side {
+                ThreadSide::Internal => pathcraft_mesh::cylinder::CylinderSide::Hole,
+                ThreadSide::External => pathcraft_mesh::cylinder::CylinderSide::Boss,
+            },
+            base: Vec3::new(20.0, 20.0, -10.0),
+            axis: pathcraft_geom::UnitVec3::new(axis).unwrap(),
+            diameter: d,
+            length: 10.0,
+        },
+        bottom: -10.0,
+        top: 0.0,
+    });
+    c
+}
+
+/// M5.54: a thread on a 3D part's faces is planned as the drawing's circle of the cylinder's
+/// diameter at its axis, with the faces' heights: the same toolpath, for a hole and a boss, and
+/// the same targets (the crest at the cylinder, D116), the faces' one target as curve 0.
+#[test]
+fn a_thread_on_faces_is_cut_as_on_its_circle() {
+    let z = Vec3::new(0.0, 0.0, 1.0);
+    for (side, d) in [(ThreadSide::Internal, 5.1), (ThreadSide::External, 5.9)] {
+        let t = m6(side);
+        let on_faces = faces_ctx(side, d, z);
+        // The drawing's circle as curve 0, as the faces' one target is.
+        let mut on_circle = ctx_for(side, d);
+        on_circle.planar = Some(vec![circle(20.0, 20.0, d)]);
+        let a = run(&t, &on_faces).unwrap();
+        let b = run(&t, &on_circle).unwrap();
+        assert_eq!(
+            format!("{:?}", a.toolpath),
+            format!("{:?}", b.toolpath),
+            "{side:?}"
+        );
+        let ta = targets(&t, &on_faces).unwrap();
+        let tb = targets(&t, &on_circle).unwrap();
+        assert_eq!(ta.len(), 1);
+        // The drawn circle's diameter is measured from its arcs, to the last bit.
+        assert!((ta[0].crest_d - tb[0].crest_d).abs() < 1e-12);
+        let mut tb0 = tb[0];
+        tb0.crest_d = ta[0].crest_d;
+        assert_eq!(ta[0], tb0, "{side:?}");
+    }
+}
+
+/// The strategy never treats a tilted cylinder as +Z (rule 7), even if handed one; a cylinder
+/// outside `diameters` is an error naming its diameter and the range; a hole too small is named as the faces'.
+#[test]
+fn a_thread_on_faces_refuses_what_it_cannot_cut() {
+    let tilted = faces_ctx(ThreadSide::Internal, 5.1, Vec3::new(0.0, 0.6, 0.8));
+    let e = run(&m6(ThreadSide::Internal), &tilted).unwrap_err();
+    assert_eq!(e.code, "unsupported_axis_mode", "{e}");
+    let mut t = m6(ThreadSide::Internal);
+    t.diameters = Some([5.5, 5.9]);
+    let c = faces_ctx(ThreadSide::Internal, 5.1, Vec3::new(0.0, 0.0, 1.0));
+    let e = run(&t, &c).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE, "{e}");
+    assert_eq!(
+        e.pointer, "/setups/0/operations/0/kind/thread/diameters",
+        "{e}"
+    );
+    assert!(
+        e.message.contains("diameter 5.1000 mm") && e.message.contains("[5.5, 5.9]"),
+        "{e}"
+    );
+    let small = faces_ctx(ThreadSide::Internal, 4.5, Vec3::new(0.0, 0.0, 1.0));
+    let e = run(&m6(ThreadSide::Internal), &small).unwrap_err();
+    assert!(e.message.contains("the selected faces' cylinder"), "{e}");
 }
 
 /// A hole drawn below D₁ (within the size fit) stands nearer the neck than the crests do: a
