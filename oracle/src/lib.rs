@@ -15,12 +15,13 @@
 //!
 //! Scope (docs/oracle.md §1–§2c): flat, ball, bull-nose and cone cutters (V-bit, chamfer mill,
 //! engraver) and thread mills ([`thread`]); line, arc and helix moves on a table setup (the
-//! [`heightmap`]) and at fixed tool axes on a rotary setup with one part-side rotary joint (the
-//! [`tridexel`] stock under the clearance cylinder); fixtures, shank and holder; leftover judged
-//! against the achievable surface; the radial engagement ([`engagement`]); laser programs
-//! ([`laser`]). What it does not simulate (a tool axis that turns during a move, the checks a
-//! rotary setup does not judge yet) is an explicit `block` finding (`invalid_input`,
-//! `unsupported_axis_mode`), never a silent pass.
+//! [`heightmap`]) and on a rotary setup with one part-side rotary joint (the [`tridexel`] stock
+//! under the clearance cylinder), at fixed tool axes and along feed moves that turn the joint
+//! (`turning`, M7.6: in pieces within a bound, timed in G93 and G94); fixtures, shank and holder;
+//! leftover judged against the achievable surface; the radial engagement ([`engagement`]);
+//! laser programs ([`laser`]). What it does not simulate (the checks a rotary setup does not
+//! judge yet, rotary motion in a laser program) is an explicit `block` finding
+//! (`invalid_input`, `unsupported_axis_mode`), never a silent pass.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -62,6 +63,7 @@ mod tilted;
 mod tolerances;
 pub mod tridexel;
 mod turned;
+mod turning;
 mod verify;
 
 pub use engagement::EngagementAt;
@@ -87,6 +89,8 @@ pub use play::StockPlayer;
 pub use report::FileReport;
 pub use report::Finding;
 pub use report::Metrics;
+pub use report::MoveRecord;
+pub use report::PathPoint;
 pub use report::Report;
 pub use report::Severity;
 pub use report::code;

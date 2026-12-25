@@ -2223,3 +2223,19 @@ fn g43_refusals() {
         );
     }
 }
+
+/// G94 feed moves with rotary motion are timed only where the documentation says which
+/// distance F is for (LinuxCNC, gcode.md §2 item 15; M7.6).
+#[test]
+fn rotary_feed_per_minute_is_documented_on_rs274ngc_only() {
+    assert!(Profile::rs274ngc().rotary_feed_per_minute);
+    for p in [
+        Profile::grbl_1_1(),
+        Profile::fluidnc(),
+        Profile::smoothieware(),
+        Profile::makera(),
+    ] {
+        assert!(!p.rotary_feed_per_minute, "{}", p.id);
+    }
+    assert!(Profile::for_dialect("linuxcnc").is_some_and(|p| p.rotary_feed_per_minute));
+}

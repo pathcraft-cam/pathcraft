@@ -55,6 +55,7 @@ use crate::thread_region::RegionStop;
 use crate::tolerances::Tolerances;
 use crate::tridexel::TriDexel;
 use crate::turned::TurnedCache;
+use crate::turning::JointLine;
 use pathcraft_gcode as gcode;
 use pathcraft_gcode::EventKind;
 use pathcraft_gcode::FeedMode;
@@ -331,8 +332,10 @@ fn verify_run_full(
         }
         section
     });
+    let motion = std::mem::take(&mut run.motion);
     let mut report = finish(col, file_reports, metrics);
     report.engagement = engagement;
+    report.motion = motion;
     let tdx = run.rotary.map(|r| r.tdx);
     Ok((report, run.hm, tdx))
 }
@@ -1181,6 +1184,7 @@ fn finish(col: Collector, per_file: Vec<(String, f64, u64)>, metrics: Metrics) -
         files,
         metrics,
         engagement: None,
+        motion: Vec::new(),
         blind_spot,
     }
 }
@@ -1279,6 +1283,9 @@ pub(crate) struct Run<'a> {
     move_ends: Option<(Pose, Pose)>,
     /// The largest joint-space subdivision bound used (mm; the report's `fk_subdivision_mm`).
     fk_bound: f64,
+    /// The timing and pose path of every feed move that turns a rotary joint or runs in G93
+    /// (M7.6), with checks only: the report's `motion`.
+    motion: Vec<crate::report::MoveRecord>,
     /// Fixtures in the WCS.
     obstacles: Vec<Obstacle>,
     /// Tools the program loads: the achievable surface is theirs.
@@ -1883,6 +1890,7 @@ impl<'a> Run<'a> {
             rotating: false,
             move_ends: None,
             fk_bound: 0.0,
+            motion: Vec::new(),
             obstacles,
             used_tools: BTreeSet::new(),
             had_arcs: false,
@@ -2633,11 +2641,8 @@ impl<'a> Run<'a> {
         // first sets an angle turns the joint from wherever it stood (D66).
         let rotating = sets_angle || from.a != to.a || from.b != to.b || from.c != to.c;
         if rotating {
-            let why = if feed.is_some() || arc.is_some() {
-                Some(
-                    "a rotary joint moves in a feed move: rotary joints turn in rapids only (D67), \
-                     rotary feeds come with M7",
-                )
+            let why = if arc.is_some() {
+                Some("a rotary joint moves in an arc, which is not verified")
             } else if self.laser.is_some() {
                 Some("a rotary joint moves in a laser program, which is not verified yet")
             } else if self.cylinder.is_none() {
@@ -2655,6 +2660,11 @@ impl<'a> Run<'a> {
                 Some(
                     "a rotary joint moves beside a machine-frame fixture or a rotary unit's body: \
                      machine-frame fixtures during a rotation are judged from M6.8",
+                )
+            } else if feed.is_some() && self.rotary.is_none() {
+                Some(
+                    "a rotary joint moves in a feed move without the tri-dexel stock that judges \
+                     it (M7.6)",
                 )
             } else {
                 None
@@ -2688,6 +2698,42 @@ impl<'a> Run<'a> {
         } else {
             None
         };
+        // A feed move that turns a rotary joint (M7.6): its timing, and its sweep below.
+        let mut turning = None;
+        if rotating && let Some((f, mode)) = feed {
+            if sets_angle {
+                col.push(at(Finding::new(
+                    code::START_UNKNOWN,
+                    Severity::Block,
+                    "a feed move sets the rotary angle: it turns the joint from wherever it \
+                     stood, which the program does not say (D66)",
+                )));
+                return;
+            }
+            let chain = &self.input.kinematics;
+            let line = fk::values(chain, from)
+                .and_then(|a| fk::values(chain, to).map(|b| (a, b)))
+                .map_err(|e| e.to_string())
+                .and_then(|(a, b)| JointLine::new(chain, &a, &b));
+            match line {
+                Ok(jl) => {
+                    self.turning_timing(st, ev, from, to, f, mode, &jl, col);
+                    turning = Some(jl);
+                }
+                Err(m) => {
+                    col.push(at(Finding::new(
+                        code::UNSUPPORTED_AXIS_MODE,
+                        Severity::Block,
+                        m,
+                    )));
+                    return;
+                }
+            }
+        } else if self.checks
+            && let Some((f, FeedMode::InverseTime)) = feed
+        {
+            self.inverse_time_record(st, ev, from, to, f, len, shares, arc);
+        }
         if self.laser.is_some() {
             self.laser_motion(st, ev, from, to, feed.is_some(), arc, col);
             return;
@@ -2777,6 +2823,17 @@ impl<'a> Run<'a> {
         let mut found: Vec<Finding> = Vec::new();
         let input = self.input.clone();
         let chain = &input.kinematics;
+        if let Some(jl) = turning {
+            if self.checks {
+                self.machine_fixtures(&tool, from, to, true, 0.0, &mut found);
+            }
+            self.turning_feed(st, &tool, &jl, tag, &mut found);
+            dedup_worst(&mut found);
+            for f in found {
+                col.push(at(f));
+            }
+            return;
+        }
         // A thread mill's feed move goes to the thread region as its exact path (oracle.md
         // §2c item 3): a line, or a G17 arc as its helix. Its tool axis must be +Z, and an arc
         // must map to the workpiece frame unchanged (no rotary joint moves it).
@@ -2932,13 +2989,7 @@ impl<'a> Run<'a> {
         }
         // An arc reports each check once, at its worst chord.
         if arc.is_some() {
-            found.sort_by(|a, b| {
-                a.code
-                    .cmp(b.code)
-                    .then(a.detail.cmp(&b.detail))
-                    .then(b.value.unwrap_or(0.0).total_cmp(&a.value.unwrap_or(0.0)))
-            });
-            found.dedup_by(|later, first| later.code == first.code && later.detail == first.detail);
+            dedup_worst(&mut found);
         }
         for f in found {
             col.push(at(f));
@@ -3097,6 +3148,321 @@ impl<'a> Run<'a> {
 
     /// The linear part of the forward kinematics at `at` (rotary joints held): joint-space
     /// directions to workpiece directions, for arc tangents.
+    /// The timing of a feed move that turns a rotary joint (M7.6, oracle.md §2 step 2, "Rotary
+    /// feeds"): its duration as the controller reads F (G93: `1/F`; G94 where the profile
+    /// documents it: the XYZ distance over F, or the turn over F in degrees per minute for a
+    /// rotary joint alone), each rotary joint's rate against its `max_feed`, the tip's largest
+    /// speed over the part against `max_cut_feed`, and the move's record.
+    #[allow(clippy::too_many_arguments)]
+    fn turning_timing(
+        &mut self,
+        st: &FileState,
+        ev: &gcode::Event,
+        from: &Joints,
+        to: &Joints,
+        f: f64,
+        mode: FeedMode,
+        jl: &JointLine,
+        col: &mut Collector,
+    ) {
+        let at = |x: Finding| x.at_line(st.fi, ev.line, ev.column);
+        if !(fin(f) && f > 0.0) {
+            return; // `feed_missing`, above
+        }
+        let dxyz = (to.xyz - from.xyz).length();
+        let turn = jl.change(jl.rotary()).abs();
+        let minutes = match mode {
+            FeedMode::InverseTime => 1.0 / f,
+            FeedMode::PerMinute if self.input.dialect.rotary_feed_per_minute => {
+                if dxyz > 0.0 {
+                    dxyz / f
+                } else {
+                    turn / f
+                }
+            }
+            FeedMode::PerMinute => {
+                col.push(at(Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    format!(
+                        "a G94 feed move that turns a rotary joint: the {} controller's \
+                         documentation does not say which distance F is for, so the move cannot \
+                         be timed; use G93",
+                        self.input.dialect.id
+                    ),
+                )));
+                return;
+            }
+            FeedMode::PerRevolution => {
+                col.push(at(Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    "a feed move per revolution (G95) that turns a rotary joint is not verified",
+                )));
+                return;
+            }
+        };
+        if !(minutes.is_finite() && minutes > 0.0) {
+            return;
+        }
+        let rel = 1.0 + self.tol.feed_relative;
+        let limits = &self.input.limits;
+        let mut rates = BTreeMap::new();
+        let mut found = Vec::new();
+        for (i, j) in self.input.kinematics.joints().iter().enumerate() {
+            let letter = j.name.trim().to_ascii_uppercase();
+            let rate = jl.change(i).abs() / minutes;
+            if j.is_rotary()
+                && let Some(ax) = limits
+                    .axes
+                    .iter()
+                    .find(|a| letter.len() == 1 && letter.starts_with(a.name.to_ascii_uppercase()))
+                && rate > ax.max_feed * rel
+            {
+                found.push(
+                    Finding::new(
+                        code::FEED_LIMIT,
+                        Severity::Block,
+                        format!(
+                            "rotary axis {letter} turns at {rate} deg/min, above its max_feed {}",
+                            ax.max_feed
+                        ),
+                    )
+                    .value(rate)
+                    .limit(ax.max_feed)
+                    .detail(format!("axis {letter}")),
+                );
+            }
+            rates.insert(letter, rate);
+        }
+        let (lo, hi) = jl.speed_range();
+        let (vmin, vmax) = (lo / minutes, hi / minutes);
+        let length = jl.length();
+        let max = limits.max_cut_feed;
+        if vmax > max * rel {
+            found.push(
+                Finding::new(
+                    code::FEED_LIMIT,
+                    Severity::Block,
+                    format!(
+                        "the tool tip moves over the part at up to {vmax} mm/min, above the \
+                         machine's max_cut_feed {max}"
+                    ),
+                )
+                .point(to.xyz.x, to.xyz.y, to.xyz.z)
+                .value(vmax)
+                .limit(max)
+                .detail("tip speed"),
+            );
+        }
+        for x in found {
+            col.push(at(x));
+        }
+        if !self.checks {
+            return;
+        }
+        let eps = self.tol.arc_chord_cell_fraction * self.input.resolution.cell;
+        let chain = &self.input.kinematics;
+        let (path, path_error_mm) = match jl.path_count(eps, fk::MAX_PIECES) {
+            Some(n) => {
+                let path: Result<Vec<_>, _> = (0..=n)
+                    .map(|i| jl.pose(chain, i as f64 / n as f64).map(|p| path_point(&p)))
+                    .collect();
+                (path.unwrap_or_default(), jl.path_bound(n))
+            }
+            None => (Vec::new(), f64::INFINITY),
+        };
+        self.motion.push(crate::report::MoveRecord {
+            file: st.fi,
+            line: ev.line,
+            column: ev.column,
+            feed_mode: feed_mode_name(mode),
+            f,
+            minutes,
+            tip_length_mm: length,
+            tip_speed_mm_min: length / minutes,
+            tip_speed_min_mm_min: vmin,
+            tip_speed_max_mm_min: vmax,
+            joint_rates: rates,
+            path,
+            path_error_mm,
+        });
+    }
+
+    /// The record of an inverse-time feed move that turns no rotary joint (M7.6): its tip
+    /// speed is its length times F throughout.
+    #[allow(clippy::too_many_arguments)]
+    fn inverse_time_record(
+        &mut self,
+        st: &FileState,
+        ev: &gcode::Event,
+        from: &Joints,
+        to: &Joints,
+        f: f64,
+        len: f64,
+        shares: [f64; 3],
+        arc: Option<&ArcPath>,
+    ) {
+        if !(fin(f) && f > 0.0) {
+            return;
+        }
+        let minutes = 1.0 / f;
+        let speed = len * f;
+        let mut rates = BTreeMap::new();
+        for j in self.input.kinematics.joints() {
+            let letter = j.name.trim().to_ascii_uppercase();
+            let rate = match letter.as_str() {
+                "X" => shares[0] * speed,
+                "Y" => shares[1] * speed,
+                "Z" => shares[2] * speed,
+                _ => 0.0,
+            };
+            rates.insert(letter, rate);
+        }
+        let chain = &self.input.kinematics;
+        let eps = self.tol.arc_chord_cell_fraction * self.input.resolution.cell;
+        let (points, path_error_mm): (Vec<Joints>, f64) = match arc {
+            None => (vec![*from, *to], 0.0),
+            Some(arc) => match arc.chord_count(eps) {
+                Ok(k) => (
+                    arc.chord_angles(k)
+                        .into_iter()
+                        .map(|t| Joints {
+                            xyz: arc.point(t),
+                            ..*from
+                        })
+                        .collect(),
+                    eps,
+                ),
+                Err(_) => (Vec::new(), f64::INFINITY),
+            },
+        };
+        let path: Vec<_> = points
+            .iter()
+            .filter_map(|j| fk::pose_of(chain, j).ok())
+            .map(|p| path_point(&p))
+            .collect();
+        self.motion.push(crate::report::MoveRecord {
+            file: st.fi,
+            line: ev.line,
+            column: ev.column,
+            feed_mode: feed_mode_name(FeedMode::InverseTime),
+            f,
+            minutes,
+            tip_length_mm: len,
+            tip_speed_mm_min: speed,
+            tip_speed_min_mm_min: speed,
+            tip_speed_max_mm_min: speed,
+            joint_rates: rates,
+            path,
+            path_error_mm,
+        });
+    }
+
+    /// A feed move that turns a rotary joint, on the tri-dexel stock (M7.6; [`crate::turning`]):
+    /// split evenly in joint space into the fewest pieces whose bound stays within the sweep
+    /// tolerance (`arc_chord_cell_fraction · cell`, the arc chords' value), each swept as a
+    /// straight move between its true tip positions at the tool axis of its middle, the checks
+    /// with the cutter grown by the bound as on an arc's chords, and then the tool at the
+    /// move's end pose. The descent angle of a piece is the steepest of its chord and the true
+    /// tip's direction at its two ends.
+    #[allow(clippy::too_many_arguments)]
+    fn turning_feed(
+        &mut self,
+        st: &mut FileState,
+        tool: &ToolModel,
+        jl: &JointLine,
+        tag: u32,
+        found: &mut Vec<Finding>,
+    ) {
+        let input = self.input.clone();
+        let chain = &input.kinematics;
+        let Some(cyl) = self.cylinder else {
+            return; // refused in `motion`
+        };
+        let pose = |s: f64| jl.pose(chain, s).map_err(|e| e.to_string());
+        let ends = pose(0.0).and_then(|a| pose(1.0).map(|b| (a, b)));
+        let (p0, p1) = match ends {
+            Ok(e) => e,
+            Err(m) => {
+                found.push(Finding::new(code::INVALID_INPUT, Severity::Block, m));
+                return;
+            }
+        };
+        let (Some(h0), Some(h1)) = (cyl.height(&p0), cyl.height(&p1)) else {
+            found.push(Finding::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                Severity::Block,
+                "a tool axis not perpendicular to the rotary axis: only such axes are judged \
+                 against the clearance cylinder (architecture §12.1)",
+            ));
+            return;
+        };
+        // The tool's farthest point from its tip that can lie within the material cylinder.
+        let reach = (cyl.radius - h0.min(h1)).max(0.0);
+        let mut r = tool.shape.radius().max(tool.shape.shank_radius());
+        if let Some(t) = input.tools.get(&tool.number)
+            && let Ok(pieces) = crate::holder::pieces(t, 0.0)
+        {
+            for p in pieces.iter().filter(|p| p.z0 < reach) {
+                r = r.max(p.rmax());
+            }
+        }
+        let v = (reach * reach + r * r).sqrt();
+        let cell = self
+            .hm
+            .as_ref()
+            .map_or(self.input.resolution.cell, |h| h.grid.cell);
+        let eps = self.tol.arc_chord_cell_fraction * cell;
+        let Some(n) = jl.sweep_count(eps, v, fk::MAX_PIECES) else {
+            found.push(Finding::new(
+                code::UNSUPPORTED,
+                Severity::Block,
+                format!(
+                    "the move turns the tool too far to be judged in at most {} pieces within \
+                     {eps} mm",
+                    fk::MAX_PIECES
+                ),
+            ));
+            return;
+        };
+        let bound = jl.sweep_bound(n, v);
+        self.fk_bound = self.fk_bound.max(bound);
+        let plus_z = Vec3::new(0.0, 0.0, 1.0);
+        let mut prev = p0;
+        for i in 0..n {
+            if self.stop() {
+                return;
+            }
+            let (s0, s1) = (i as f64 / n as f64, (i + 1) as f64 / n as f64);
+            let next = if i + 1 == n { Ok(p1) } else { pose(s1) };
+            let (next, mid) = match next.and_then(|b| pose(0.5 * (s0 + s1)).map(|m| (b, m))) {
+                Ok(x) => x,
+                Err(m) => {
+                    found.push(Finding::new(code::INVALID_INPUT, Severity::Block, m));
+                    return;
+                }
+            };
+            let u = mid.axis;
+            let descent = descent_along(next.p - prev.p, u.get())
+                .max(descent_along(jl.velocity_at(s0), plus_z))
+                .max(descent_along(jl.velocity_at(s1), plus_z));
+            let seg = PoseSegment {
+                from: Pose::new(prev.p, u),
+                to: Pose::new(next.p, u),
+            };
+            if self.feed(st, tool, &seg, tag, bound, Some(descent), found) {
+                return;
+            }
+            prev = next;
+        }
+        // The tool at the move's end, at its own axis: the last piece cut it at the axis of
+        // its middle, so a retract from here would meet a sliver of the bound's width the
+        // true tool does not leave. A pose of the true path, so no bound.
+        let end = PoseSegment { from: p1, to: p1 };
+        self.feed(st, tool, &end, tag, 0.0, None, found);
+    }
+
     fn linear_map(&self, at: &Joints) -> Option<impl Fn(Vec3) -> Vec3 + use<>> {
         let chain = &self.input.kinematics;
         let p = |d: Vec3| -> Option<Vec3> {
@@ -5535,6 +5901,51 @@ fn holder_solids(
     }
     if let Some(e) = unsupported {
         out.push(Finding::new(e.code, Severity::Block, e.message));
+    }
+}
+
+/// A pose as a report's path point.
+fn path_point(p: &Pose) -> crate::report::PathPoint {
+    let a = p.axis.get();
+    crate::report::PathPoint {
+        tip: [p.p.x, p.p.y, p.p.z],
+        axis: [a.x, a.y, a.z],
+    }
+}
+
+/// The report's name of a feed mode.
+fn feed_mode_name(m: FeedMode) -> &'static str {
+    match m {
+        FeedMode::PerMinute => "per_minute",
+        FeedMode::InverseTime => "inverse_time",
+        FeedMode::PerRevolution => "per_revolution",
+    }
+}
+
+/// One finding per code and detail, the one of the largest value: a move judged in many
+/// pieces (an arc's chords, a turning move's pieces) reports each check once, at its worst.
+fn dedup_worst(found: &mut Vec<Finding>) {
+    found.sort_by(|a, b| {
+        a.code
+            .cmp(b.code)
+            .then(a.detail.cmp(&b.detail))
+            .then(b.value.unwrap_or(0.0).total_cmp(&a.value.unwrap_or(0.0)))
+    });
+    found.dedup_by(|later, first| later.code == first.code && later.detail == first.detail);
+}
+
+/// The descent angle (degrees) of a tip velocity `v` from the plane across the tool axis `u`,
+/// `-∞` when it does not descend along `u`.
+fn descent_along(v: Vec3, u: Vec3) -> f64 {
+    let down = -v.dot(u);
+    if down <= 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    let across = (v - u * v.dot(u)).length();
+    if across == 0.0 {
+        90.0
+    } else {
+        m::atan2(down, across) * (180.0 / m::PI)
     }
 }
 

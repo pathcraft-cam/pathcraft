@@ -294,7 +294,50 @@ pub struct Report {
     /// ([`crate::verify_operations`]); omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engagement: Option<crate::engagement::EngagementReport>,
+    /// The timing and the reconstructed pose path of every feed move that turns a rotary
+    /// joint or runs in inverse time (`G93`), in program order (M7.6, oracle.md §2 step 2,
+    /// "Rotary feeds"); omitted when there is none, so a 3-axis report is unchanged.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub motion: Vec<MoveRecord>,
     pub blind_spot: &'static str,
+}
+
+/// One feed move's timing and path as the oracle reads them (M7.6). Speeds are the tool tip's
+/// in the workpiece frame; the controller interpolates the joints linearly, so each joint's
+/// rate is constant over the move.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MoveRecord {
+    pub file: usize,
+    pub line: usize,
+    pub column: usize,
+    /// `per_minute` (G94) or `inverse_time` (G93).
+    pub feed_mode: &'static str,
+    /// The F word as read (mm/min, or 1/min in inverse time).
+    pub f: f64,
+    /// How long the move takes as the controller reads F (minutes).
+    pub minutes: f64,
+    /// The tip's path length in the workpiece frame (mm).
+    pub tip_length_mm: f64,
+    /// The tip's speed: its length over the duration, and its least and largest value along
+    /// the move (mm/min). The three are equal unless the tip's distance from the rotary axis
+    /// or the share of the turn in its motion changes along the move.
+    pub tip_speed_mm_min: f64,
+    pub tip_speed_min_mm_min: f64,
+    pub tip_speed_max_mm_min: f64,
+    /// Each joint's rate by axis letter (mm/min, or degrees per minute for a rotary joint).
+    pub joint_rates: BTreeMap<String, f64>,
+    /// The poses along the move at equal steps of joint-space interpolation, ends included:
+    /// the straight pieces between them lie within `path_error_mm` of the true tip path, and
+    /// the tool axes interpolated along them within it of the true axis (radians times 1 mm).
+    pub path: Vec<PathPoint>,
+    pub path_error_mm: f64,
+}
+
+/// A tool pose of a [`MoveRecord`]'s path in the workpiece frame.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct PathPoint {
+    pub tip: [f64; 3],
+    pub axis: [f64; 3],
 }
 
 impl Report {

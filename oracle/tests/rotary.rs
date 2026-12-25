@@ -196,14 +196,17 @@ fn a_outside_its_range_is_envelope_at_its_line() {
     }
 }
 
-/// What stays `unsupported_axis_mode` at its line: a feed that turns A (D67) and a rotary
-/// rapid under a plane clearance. A feed at a turned tool axis is judged on the tri-dexel stock
+/// What stays refused at its line: a `G94` feed that turns A on GRBL, whose documentation does
+/// not say which distance F is for (`unsupported`, M7.6; a feed that turns A is judged from
+/// M7.6, `rotary_feed.rs`), and a rotary rapid under a plane clearance
+/// (`unsupported_axis_mode`). A feed at a turned tool axis is judged on the tri-dexel stock
 /// (M6.8), and so is a rotary rapid beside a machine-frame fixture.
 #[test]
 fn what_is_not_judged_is_unsupported_axis_mode_at_its_line() {
     let inp = bar(None);
     let (r, l) = run(&["G0 X20 Y0", "G1 A90 F360"], &inp);
-    one_at(&r, code::UNSUPPORTED_AXIS_MODE, &l, "G1 A90 F360");
+    one_at(&r, code::UNSUPPORTED, &l, "G1 A90 F360");
+    assert_eq!(r.count(code::UNSUPPORTED_AXIS_MODE), 0, "{:?}", blocks(&r));
     let (r, _) = run(&["G0 X20 Y0", "G0 A90", "G1 Z12 F300", "G0 Z30"], &inp);
     assert_eq!(r.count(code::UNSUPPORTED_AXIS_MODE), 0, "{:?}", blocks(&r));
     assert!(passes(&r), "{:?}", blocks(&r));

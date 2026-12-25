@@ -271,8 +271,9 @@ fn hostile_input_is_an_error_not_a_panic() {
         let _ = td.cut(&c, &seg(a, b), 0.0);
         let _ = line_chord(&c, a, b, 1.0, -1.0);
     }
-    // A fixed axis other than +Z is swept (M6.7, `tridexel_tilted.rs`); one that turns during
-    // the move is `unsupported_axis_mode` (M7.6).
+    // A fixed axis other than +Z is swept (M6.7, `tridexel_tilted.rs`); a segment whose axis
+    // turns is `unsupported_axis_mode` (the verifier sweeps a turning move in pieces at fixed
+    // axes, M7.6).
     let tilted = PoseSegment {
         from: Pose::new(v(1.0, 1.0, 0.0), UnitVec3::X),
         to: Pose::new(v(2.0, 1.0, 0.0), UnitVec3::X),
