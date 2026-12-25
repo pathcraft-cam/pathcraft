@@ -114,31 +114,6 @@
           }
         },
         {
-          "id": "pocket-chamfer",
-          "tool": "chamfer12",
-          "kind": {
-            "chamfer": {
-              "width": 1,
-              "tip_offset": 0.5,
-              "side": "inside"
-            }
-          },
-          "geometry": {
-            "part": "star",
-            "select": {
-              "faces": [
-                32
-              ]
-            },
-            "faces_sha256": "89ca6b57e2a48ffdceff3ad25a29b9da703995708186fa59493a507a67bbdc22"
-          },
-          "feeds": {
-            "rpm": 18000,
-            "cut": 800,
-            "plunge": 300
-          }
-        },
-        {
           "id": "outline",
           "tool": "flat8",
           "kind": {
@@ -180,6 +155,31 @@
           },
           "heights": {
             "step_down": 3
+          }
+        },
+        {
+          "id": "pocket-chamfer",
+          "tool": "chamfer12",
+          "kind": {
+            "chamfer": {
+              "width": 1,
+              "tip_offset": 0.5,
+              "side": "inside"
+            }
+          },
+          "geometry": {
+            "part": "star",
+            "select": {
+              "faces": [
+                32
+              ]
+            },
+            "faces_sha256": "89ca6b57e2a48ffdceff3ad25a29b9da703995708186fa59493a507a67bbdc22"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 800,
+            "plunge": 300
           }
         },
         {

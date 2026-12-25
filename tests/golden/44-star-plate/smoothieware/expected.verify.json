@@ -26,6 +26,23 @@
         "name": "pocket"
       },
       {
+        "cutting_moves": 3160,
+        "max": {
+          "at": [
+            116.138,
+            33.78,
+            -18.0
+          ],
+          "axial_depth_mm": 18.0,
+          "column": 1,
+          "deg": 180.0,
+          "file": 0,
+          "line": 10546,
+          "mean_axial_depth_mm": 4.25615763546798
+        },
+        "name": "outline"
+      },
+      {
         "cutting_moves": 174,
         "max": {
           "at": [
@@ -43,23 +60,6 @@
         "name": "pocket-chamfer"
       },
       {
-        "cutting_moves": 3160,
-        "max": {
-          "at": [
-            116.138,
-            33.78,
-            -18.0
-          ],
-          "axial_depth_mm": 18.0,
-          "column": 1,
-          "deg": 180.0,
-          "file": 2,
-          "line": 2661,
-          "mean_axial_depth_mm": 4.25615763546798
-        },
-        "name": "outline"
-      },
-      {
         "cutting_moves": 844,
         "max": {
           "at": [
@@ -70,8 +70,8 @@
           "axial_depth_mm": 0.0,
           "column": 1,
           "deg": 0.0,
-          "file": 3,
-          "line": 15,
+          "file": 1,
+          "line": 194,
           "mean_axial_depth_mm": 0.0
         },
         "name": "outline-chamfer"
@@ -85,31 +85,17 @@
         "ignored_leftover": 58,
         "unexpected_leftover": 96
       },
-      "moves": 7886,
-      "name": "1.T1",
+      "moves": 11082,
+      "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 42399.300000000374
+      "removed_volume_mm3": 105353.8875001186
     },
     {
       "counts": {},
-      "moves": 180,
-      "name": "2.T2",
+      "moves": 1661,
+      "name": "T2",
       "pass": true,
-      "removed_volume_mm3": 93.19899425169385
-    },
-    {
-      "counts": {},
-      "moves": 3197,
-      "name": "3.T1",
-      "pass": true,
-      "removed_volume_mm3": 62954.587500117384
-    },
-    {
-      "counts": {},
-      "moves": 1482,
-      "name": "4.T2",
-      "pass": true,
-      "removed_volume_mm3": 2880.1650298343634
+      "removed_volume_mm3": 2973.364024086058
     }
   ],
   "findings": [

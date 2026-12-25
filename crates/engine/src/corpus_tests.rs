@@ -3759,7 +3759,9 @@ fn posted_programs_read_back_as_their_ir() {
         let g = pipeline::generate(&ctx, &loaded, None).unwrap();
         let machine = pipeline::machine(&ctx, &loaded).unwrap();
         let (posted, dialect) = pipeline::post(&loaded, machine, &g).unwrap();
-        let (input, _) = pipeline::verify_input(
+        // With the context: a profile with tabs on picked walls reads its part's solid.
+        let (input, _) = pipeline::verify_input_for(
+            &ctx,
             &loaded,
             machine,
             g.setup_index,
@@ -3972,12 +3974,22 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
                     ))
                 })
                 .collect();
+            // A profile with tabs on picked walls (`44-star-plate`) reads its part's solid, as
+            // the pipeline hands it to the reference.
+            let solids = pipeline::picked_solids(Some(&ctx), &loaded, si, &parts, origin, &|op| {
+                matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some())
+                    && matches!(
+                        op.geometry.select,
+                        pathcraft_job::Selection::Faces(_) | pathcraft_job::Selection::All
+                    )
+            })
+            .unwrap();
             let view = |id: &str| {
                 let p = parts.get(id)?;
                 Some(pathcraft_reference::PartView {
                     curves: drawings.get(id).map(Vec::as_slice),
                     top: p.bbox().max.z - origin.z,
-                    solid: None,
+                    solid: solids.get(id).map(pipeline::solid_view),
                 })
             };
             let tabs = pathcraft_reference::tabs::setup_tabs(&loaded.job, si, &view).unwrap();
@@ -4000,9 +4012,25 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
                     .or_else(|| loaded.job.parts.first().map(|p| p.id.clone()))
                     .unwrap();
                 c.planar = drawings.get(part.as_str()).cloned();
+                // Picked walls are cut from the solid's faces, as the pipeline hands them over.
+                c.faces = crate::faces::check_selection(&ctx, &loaded, si, oi, op)
+                    .unwrap()
+                    .map(std::sync::Arc::from);
+                if c.faces.is_some() {
+                    c.solid = solids
+                        .get(part.as_str())
+                        .map(|s| std::sync::Arc::new(s.0.clone()));
+                }
                 let plan = pathcraft_strategy::plan(&op.kind, &c).unwrap();
                 // The stretches of the lowest level, which lies below every tab top.
-                let bottom = op.heights.bottom.unwrap();
+                // Picked walls give no bottom in the job; their lowest level is the plan's.
+                let bottom = op.heights.bottom.unwrap_or_else(|| {
+                    plan.toolpath
+                        .chains
+                        .iter()
+                        .flat_map(|ch| ch.points.iter().map(|q| q.z))
+                        .fold(f64::INFINITY, f64::min)
+                });
                 let stretches: Vec<_> = plan
                     .toolpath
                     .chains
