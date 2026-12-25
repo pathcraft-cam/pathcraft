@@ -71,6 +71,8 @@ fn ctx(flute_length: f64, shank_d: f64) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        thread_faces: None,
+        part_edges: None,
     }
 }
 

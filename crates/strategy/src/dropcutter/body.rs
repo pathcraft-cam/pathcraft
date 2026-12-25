@@ -36,7 +36,7 @@ pub const MAX_HOLDER_SECTIONS: usize = 64;
 const GRID_CELLS: usize = 128;
 /// The most cell visits building the grid may make; beyond it the grid is one cell (the part's
 /// highest point everywhere), which is slower to use but never wrong.
-const MAX_GRID_WORK: usize = 50_000_000;
+pub(crate) const MAX_GRID_WORK: usize = 50_000_000;
 
 /// Which part of the tool a section is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

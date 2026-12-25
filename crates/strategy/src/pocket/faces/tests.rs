@@ -77,6 +77,8 @@ fn ctx(l: &Lathe, entries: &[u32], bottom: Option<f64>) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: Some(Arc::from(of)),
+        thread_faces: None,
+        part_edges: None,
     }
 }
 
