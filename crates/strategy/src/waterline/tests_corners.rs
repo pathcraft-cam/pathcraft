@@ -10,6 +10,7 @@ use super::*;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::m;
 use pathcraft_job::Heights;
+use pathcraft_mesh::DropCutter;
 
 /// The corners of the regular polygon of `n` sides with the inradius `rho` about `centre`,
 /// turned by `deg`, counter-clockwise.

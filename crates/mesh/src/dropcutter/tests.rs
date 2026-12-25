@@ -912,8 +912,10 @@ fn the_index_and_the_linear_scan_agree_exactly() {
 
 // ---- hostile input --------------------------------------------------------------------------
 
+/// Every unit axis builds a drop-cutter (M7.9, `axis_tests`); feeding it along a segment is
+/// +Z only, and any other axis is `unsupported_axis_mode` there, never treated as +Z.
 #[test]
-fn other_tool_axes_are_unsupported() {
+fn other_tool_axes_are_unsupported_along_a_segment() {
     let mesh = flat_plane();
     let bvh = index(&mesh);
     for axis in [
@@ -922,7 +924,10 @@ fn other_tool_axes_are_unsupported() {
         UnitVec3::new(v(0.0, 0.1, 1.0)).unwrap(),
         UnitVec3::new(v(1e-12, 0.0, 1.0)).unwrap(),
     ] {
-        let e = DropCutter::new(&bvh, &BALL, axis).unwrap_err();
+        let dc = DropCutter::new(&bvh, &BALL, axis).unwrap();
+        let e = dc
+            .above_along(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 0.0)
+            .unwrap_err();
         assert_eq!(e.code(), "unsupported_axis_mode", "{axis:?}");
         assert!(e.to_string().contains("+Z"));
     }
@@ -1373,3 +1378,5 @@ fn cones_on_random_triangles_match_a_brute_force_search() {
     }
     eprintln!("cones on random triangles: largest CL - brute force {worst}");
 }
+
+mod axis;
