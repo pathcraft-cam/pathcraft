@@ -336,10 +336,11 @@ on fresh stock would let a rapid through remaining material pass as a move throu
      degrees per minute when no linear axis moves. On the other profiles the documentation does
      not say which distance F is for, so the move is `unsupported`, and so is one in `G95`. Each
      joint's rate, `|Δv|` over the duration, constant along the move, is held to its axis's
-     `max_feed` (`feed_limit`, `detail` `axis A`). The tip's largest speed in the workpiece frame
-     over the move is held to `max_cut_feed` (`feed_limit`, `detail` `tip speed`), as well as
-     the XYZ speed of the check above. For one rotary joint the tip's speed is `|A + s·B|/T`, the
-     norm of an affine vector, so its largest value is at an end of the move.
+     `max_feed` (`feed_limit`, `detail` `axis A`). `max_cut_feed` keeps its meaning, a limit on
+     the linear axes' speed (the check above); the tip's speed in the workpiece frame is
+     reported in the motion record, not held to a limit (whether it should be, and to which, is
+     an open owner question). For one rotary joint the tip's speed is `|A + s·B|/T`, the norm of
+     an affine vector, so its largest value is at an end of the move.
    * **The motion record** (M7.6). The report's `motion` lists every feed move that turns a
      rotary joint or runs in `G93`, in program order: its feed mode, F, its duration, the tip's
      path length in the workpiece frame (by Gauss–Legendre quadrature of the speed), its

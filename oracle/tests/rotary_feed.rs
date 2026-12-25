@@ -266,27 +266,23 @@ fn the_rotary_rate_in_inverse_time_is_held_to_max_feed() {
     assert!((f.value.unwrap() - 3609.0).abs() < 1e-9);
 }
 
-/// The tip's largest speed over the part is held to `max_cut_feed`: set the limit just below
-/// and just above the record's largest speed.
+/// The tip's speed over the part is reported, not held to a limit: `max_cut_feed` limits the
+/// linear axes' speed (here 400 mm/min of X), and a limit on the workpiece-frame tip is an
+/// open owner question (M7.6).
 #[test]
-fn the_tip_speed_is_held_to_max_cut_feed() {
+fn the_tip_speed_is_reported_not_held_to_max_cut_feed() {
     let mut inp = rod();
     let l = groove(9.0, 90.0, 10.0);
     let r = verify(&text(&l), &inp);
-    let max = r.motion[0].tip_speed_max_mm_min;
-    inp.limits.max_cut_feed = max * (1.0 + 1e-6);
-    assert!(verify(&text(&l), &inp).pass);
-    inp.limits.max_cut_feed = max * (1.0 - 1e-6);
+    let m = &r.motion[0];
+    assert!(m.tip_speed_max_mm_min > 400.0 * 1.01);
+    inp.limits.max_cut_feed = 400.0;
+    let r = verify(&text(&l), &inp);
+    assert!(r.pass, "{:?}", blocks(&r));
+    // The linear axes' speed is still held to it.
+    inp.limits.max_cut_feed = 399.0;
     let r = verify(&text(&l), &inp);
     assert_eq!(blocks_at(&r, code::FEED_LIMIT), vec![the_turning_line(&l)]);
-    assert_eq!(
-        r.with_code(code::FEED_LIMIT)
-            .next()
-            .unwrap()
-            .detail
-            .as_deref(),
-        Some("tip speed")
-    );
 }
 
 /// G94 with rotary motion: on RS274NGC, F over the XYZ distance (A starts and stops with X),
@@ -416,7 +412,8 @@ fn snapshots_cut_turning_moves_as_the_checking_run_does() {
     }
 }
 
-/// A 3-axis program's report has no `motion` section, so its JSON is unchanged.
+/// A 3-axis or indexed program's report has no `motion` section, so its JSON (and every
+/// golden of such programs) is unchanged (D27: the section is additive).
 #[test]
 fn a_three_axis_report_has_no_motion_section() {
     let inp = input(
@@ -427,5 +424,13 @@ fn a_three_axis_report_has_no_motion_section() {
     let l = program(&facing(0.0, 20.0, 0.0, 20.0, 5.0, 4.0));
     let r = verify(&text(&l), &inp);
     assert!(r.motion.is_empty());
+    assert!(!r.to_json().contains("\"motion\""));
+    // Nor has an indexed (M6) program, whose rotary joint turns in rapids only.
+    let mut b = vec!["G0 A90".to_owned()];
+    b.extend(lead_in(9.0));
+    b.push("G1 X45 F300".to_owned());
+    let l = rotary_program(&b);
+    let r = verify(&text(&l), &rod());
+    assert!(r.pass, "{:?}", blocks(&r));
     assert!(!r.to_json().contains("\"motion\""));
 }

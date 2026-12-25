@@ -3146,13 +3146,13 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// The linear part of the forward kinematics at `at` (rotary joints held): joint-space
-    /// directions to workpiece directions, for arc tangents.
     /// The timing of a feed move that turns a rotary joint (M7.6, oracle.md §2 step 2, "Rotary
     /// feeds"): its duration as the controller reads F (G93: `1/F`; G94 where the profile
     /// documents it: the XYZ distance over F, or the turn over F in degrees per minute for a
-    /// rotary joint alone), each rotary joint's rate against its `max_feed`, the tip's largest
-    /// speed over the part against `max_cut_feed`, and the move's record.
+    /// rotary joint alone), each rotary joint's rate against its `max_feed`, and the move's
+    /// record. The tip's speed in the workpiece frame is reported, not held to a limit:
+    /// `max_cut_feed` limits the linear axes (the check in `motion`), and a limit on the tip
+    /// is the owner's open question (M7.6).
     #[allow(clippy::too_many_arguments)]
     fn turning_timing(
         &mut self,
@@ -3238,23 +3238,6 @@ impl<'a> Run<'a> {
         let (lo, hi) = jl.speed_range();
         let (vmin, vmax) = (lo / minutes, hi / minutes);
         let length = jl.length();
-        let max = limits.max_cut_feed;
-        if vmax > max * rel {
-            found.push(
-                Finding::new(
-                    code::FEED_LIMIT,
-                    Severity::Block,
-                    format!(
-                        "the tool tip moves over the part at up to {vmax} mm/min, above the \
-                         machine's max_cut_feed {max}"
-                    ),
-                )
-                .point(to.xyz.x, to.xyz.y, to.xyz.z)
-                .value(vmax)
-                .limit(max)
-                .detail("tip speed"),
-            );
-        }
         for x in found {
             col.push(at(x));
         }
@@ -3463,6 +3446,8 @@ impl<'a> Run<'a> {
         self.feed(st, tool, &end, tag, 0.0, None, found);
     }
 
+    /// The linear part of the forward kinematics at `at` (rotary joints held): joint-space
+    /// directions to workpiece directions, for arc tangents.
     fn linear_map(&self, at: &Joints) -> Option<impl Fn(Vec3) -> Vec3 + use<>> {
         let chain = &self.input.kinematics;
         let p = |d: Vec3| -> Option<Vec3> {
