@@ -108,7 +108,10 @@ const FRAME_ROUNDING: f64 = 1e-9;
 /// How far a chord's end, searched to `T_ACCURACY_MM` of travel along the move, may lie from
 /// the same surface's end on a ray (mm): the measured agreement of the general sweep with the
 /// +Z path, where a chord's end moves faster than the tip near tangency (`tilted`'s tests).
-/// Not a tolerance on motion: it only tells a touch from an overlap.
+/// It tells a touch from an overlap in a cut, and, through [`touch`], how far a rapid's tool
+/// may reach across its axis into stock before that is contact (#140, an existing value in a
+/// new use for the owner): on a ray across the axis that is the ends' rounding, on a ray along
+/// it (the Z rays at a tool axis of +Z) a real allowance of about 1e-5 mm.
 const CHORD_END_MM: f64 = 2e-6;
 
 /// The longest overlap of a ray's material `[m0, m1]` (f32) with a searched chord `[l, h]` that
@@ -1627,8 +1630,10 @@ impl TriDexel {
     /// rotary angle a turned box). As the +Z path, conservatively: the tool's cylinder of
     /// `radius` (and the shank's of `shank_radius` from `flute_length` up) over that box's
     /// outline across `u`, from the box's lowest point along `u` up. Stock reaching more than
-    /// `noise` into it is contact; the penetration is its height along `u` above the tool's
-    /// bottom there (the shank's above the flutes).
+    /// `noise` into it along `u`, and further across `u` than the rounding of its ray's ends
+    /// ([`touch`]; #140: a wall the tool cut ends on the footprint's edge), is contact; the
+    /// penetration is its height along `u` above the tool's bottom there (the shank's above the
+    /// flutes).
     pub fn rapid_contact_frame(
         &self,
         cutter: &CutterShape,
@@ -1722,16 +1727,29 @@ impl TriDexel {
             let mut pen_ray = f64::NEG_INFINITY;
             let mut at = None;
             for &[m0, m1] in &buf {
-                let (p, q) = (f64::from(m0), f64::from(m1));
                 // Along the material: the distance across u is convex, the height affine.
                 for (reach, floor) in [(r, zl), (rs, zl + fl)] {
+                    // Only the material more than `noise` above the floor can reach into the
+                    // tool: the stretch of the ray where its height along u passes it.
+                    let Some((p, q)) =
+                        above_floor(&ray, f64::from(m0), f64::from(m1), u, floor + noise)
+                    else {
+                        continue;
+                    };
                     let dfun = |s: f64| dist(ray.at(s)) - reach;
                     let sm = tilted::golden(p, q, 1.0, T_ACCURACY_MM, &dfun);
                     let best = [p, q, sm]
                         .into_iter()
                         .min_by(|x, y| dfun(*x).total_cmp(&dfun(*y)))
                         .unwrap_or(sm);
-                    if dfun(best) > 0.0 {
+                    // Material that reaches no further across u into the tool's footprint than
+                    // [`touch`] only touches it (#140): a wall the tool cut ends on the
+                    // footprint's edge, within the rounding of its ray's ends, as the heightmap's
+                    // cells beside the tool carry the height its cut left them. Across u the
+                    // distance changes no faster than along the ray, so stock reaching further
+                    // in is still contact. On a ray along u the distance across it is exact, and
+                    // `touch` there is an allowance of its own (about 1e-5 mm), not rounding.
+                    if -dfun(best) <= touch(m0, m1, p, q) {
                         continue;
                     }
                     let l = if dfun(p) <= 0.0 {
@@ -1894,6 +1912,27 @@ fn stock_box(shape: &StockShape) -> Result<(Vec3, Vec3), Unsupported> {
             Ok((base.min(end) - e, base.max(end) + e))
         }
     }
+}
+
+/// The stretch of a ray's material `[p, q]` whose height along `u` passes `floor` (the height
+/// is affine along the ray), or `None` when none does.
+fn above_floor(ray: &Ray, p: f64, q: f64, u: Vec3, floor: f64) -> Option<(f64, f64)> {
+    let (h0, slope) = (ray.o.dot(u) - floor, ray.d.dot(u));
+    let (p, q) = if slope == 0.0 {
+        if h0 <= 0.0 {
+            return None;
+        }
+        (p, q)
+    } else {
+        // The height passes the floor past `s`, upward along the ray or downward.
+        let s = -h0 / slope;
+        if slope > 0.0 {
+            (p.max(s), q)
+        } else {
+            (p, q.min(s))
+        }
+    };
+    (p <= q && p.is_finite() && q.is_finite()).then_some((p, q))
 }
 
 /// Whether a point across `u` lies in the convex hull of `pts` (all across `u`): on the inner
