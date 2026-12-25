@@ -459,18 +459,23 @@ fn thread_cancel() -> Sites {
     assert_eq!(json(&r), want, "the thread: uncancelled");
     let n = token.checks();
     assert!(n > 0, "the thread: no checkpoint");
-    for k in sample(n, CORPUS) {
+    // The runs are independent, so they run side by side.
+    std::thread::scope(|s| {
+        for k in sample(n, CORPUS) {
+            s.spawn(move || {
+                assert_eq!(
+                    run(&Cancel::after(k)).err(),
+                    Some(Cancelled),
+                    "the thread: checkpoint {k} of {n}"
+                );
+            });
+        }
         assert_eq!(
-            run(&Cancel::after(k)).err(),
-            Some(Cancelled),
-            "the thread: checkpoint {k} of {n}"
+            run(&Cancel::after(n)).ok(),
+            Some(want),
+            "the thread: past the last checkpoint"
         );
-    }
-    assert_eq!(
-        run(&Cancel::after(n)).ok(),
-        Some(want),
-        "the thread: past the last checkpoint"
-    );
+    });
     sites.lock().unwrap().clone()
 }
 
@@ -539,7 +544,9 @@ fn cancelling_the_oracle_on_every_corpus_program() {
     let next = AtomicUsize::new(0);
     // A worker that panics (a failed check, named by its program) fails the test when its
     // scope ends.
-    let done: Vec<(&str, Sites, bool)> = std::thread::scope(|s| {
+    // The thread program runs beside the workers.
+    let (done, thread): (Vec<(&str, Sites, bool)>, Sites) = std::thread::scope(|s| {
+        let thread = s.spawn(thread_cancel);
         let workers: Vec<_> = (0..workers.min(jobs.len()))
             .map(|_| {
                 s.spawn(|| {
@@ -552,17 +559,18 @@ fn cancelling_the_oracle_on_every_corpus_program() {
                 })
             })
             .collect();
-        workers
+        let done = workers
             .into_iter()
             .flat_map(|w| w.join().unwrap())
-            .collect()
+            .collect();
+        (done, thread.join().unwrap())
     });
     assert_eq!(done.len(), jobs.len());
     let cancelled: Sites = done
         .iter()
         .filter(|d| d.2)
         .flat_map(|d| d.1.iter().cloned())
-        .chain(thread_cancel())
+        .chain(thread)
         .collect();
     for (name, sites, _) in done.iter().filter(|d| !d.2) {
         assert!(!sites.is_empty(), "{name}: no checkpoint");
