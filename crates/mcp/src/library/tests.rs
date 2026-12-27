@@ -248,6 +248,127 @@ fn the_built_in_examples_are_the_corpus_jobs_and_open_from_the_binary() {
     assert!(note.unwrap().contains("PATHCRAFT_EXAMPLES"));
 }
 
+/// Opens `e` and runs each of its setups: every program passes the oracle; the errors are
+/// returned as (example, code).
+fn run_example(r: &Registry, lib: &Library, e: &ExampleJob) -> Vec<(String, String)> {
+    let mut ctx = Ctx::new(
+        Box::new(WithBuiltins(
+            crate::host::RootedHost::new::<&str>(&[]).unwrap(),
+        )),
+        lib.machines.clone(),
+    );
+    let opened = r
+        .invoke(&mut ctx, "job.open", json!({ "path": e.job }))
+        .unwrap_or_else(|err| panic!("{}: {err:?}", e.name));
+    let setups: Vec<String> = opened["value"]["job"]["setups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(!setups.is_empty(), "{}", e.name);
+    let mut needs = Vec::new();
+    for setup in setups {
+        match r.invoke(
+            &mut ctx,
+            "job.run",
+            json!({ "path": e.job, "setup": setup }),
+        ) {
+            Ok(run) => assert_eq!(
+                run["value"]["report"]["pass"],
+                json!(true),
+                "{} {setup}",
+                e.name
+            ),
+            Err(err) => needs.push((e.name.clone(), err.code)),
+        }
+    }
+    needs
+}
+
+/// The built-in examples that cannot compute without something PathCraft does not carry, and
+/// the error code each gets: 36's font comes from `PATHCRAFT_FONTS_DIR` (D153).
+const EXAMPLES_THAT_NEED: &[(&str, &str)] = &[("36-engrave-text", "font_missing")];
+
+/// Every setup of every built-in example computes, posts and passes the oracle, from the
+/// binary alone; an example that needs an input that is not there gets the error naming it
+/// (M2l.1).
+#[test]
+fn every_built_in_example_computes_or_names_what_it_needs() {
+    let lib = load_library(None, &env(&[]));
+    let examples = builtin_examples();
+    // Each example on a thread of its own pool's share: one example is one session.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let mut needs: Vec<(String, String)> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut needs = Vec::new();
+                    let r = Registry::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(e) = examples.get(i) else {
+                            return needs;
+                        };
+                        needs.extend(run_example(&r, &lib, e));
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect()
+    });
+    needs.sort();
+    let expected: Vec<(String, String)> = EXAMPLES_THAT_NEED
+        .iter()
+        .map(|(n, c)| ((*n).to_owned(), (*c).to_owned()))
+        .collect();
+    assert_eq!(needs, expected);
+    // The example that needs a font names it, so the start screen can say so.
+    let text = builtin_examples()
+        .into_iter()
+        .find(|e| e.name == "36-engrave-text")
+        .unwrap();
+    assert_eq!(text.fonts, ["pathcraft-corpus-lines"]);
+    assert_eq!(text.kind, ExampleKind::Engraving);
+}
+
+#[test]
+fn an_examples_kind_and_fonts_come_from_its_job() {
+    let kinds: BTreeMap<String, ExampleKind> = builtin_examples()
+        .into_iter()
+        .map(|e| (e.name, e.kind))
+        .collect();
+    for (name, kind) in [
+        ("01-block", ExampleKind::Milling2d),
+        ("09-drill-grid", ExampleKind::Milling2d),
+        ("17-hemisphere-r25", ExampleKind::Surfaces3d),
+        ("22-vcarve-letters", ExampleKind::Engraving),
+        ("33-engrave-barrel", ExampleKind::Engraving),
+        ("35-laser-tag", ExampleKind::Laser),
+        ("37-laser-dome", ExampleKind::Laser),
+        ("49-hex-bar", ExampleKind::Rotary),
+        ("52-mounted-plate", ExampleKind::Milling2d),
+    ] {
+        assert_eq!(kinds[name], kind, "{name}");
+    }
+    // A job that is not one has no kind and names no font.
+    let odd = ExampleJob::new(
+        "x".into(),
+        "x".into(),
+        Some(b"{\"meta\": {\"notes\": \"n\"}}"),
+    );
+    assert_eq!(
+        (odd.kind, odd.fonts.len(), odd.notes.as_str()),
+        (ExampleKind::Other, 0, "n")
+    );
+    let none = ExampleJob::new("x".into(), "x".into(), None);
+    assert_eq!((none.kind, none.notes.as_str()), (ExampleKind::Other, ""));
+}
+
 #[test]
 fn built_in_files_are_read_only_and_unknown_ones_are_errors() {
     let mut h = WithBuiltins(crate::host::RootedHost::new::<&str>(&[]).unwrap());

@@ -120,18 +120,39 @@ impl Settings for ConfigStore {
 }
 
 /// The start screen's examples (`pathcraft_mcp::library::examples`): the jobs of
-/// `$PATHCRAFT_EXAMPLES` when it is set, else the built-in ones. With none, why.
-pub fn examples(given: Option<String>) -> (Vec<Example>, Option<String>) {
-    let (list, note) = pathcraft_mcp::library::examples(given);
+/// `$PATHCRAFT_EXAMPLES` when it is set, else the built-in ones, grouped by kind (M2l.1), each
+/// with the fonts it names that `fonts_dir` (`$PATHCRAFT_FONTS_DIR`) does not hold. With none,
+/// why.
+pub fn examples(given: Option<String>, fonts_dir: Option<&Path>) -> (Vec<Example>, Option<String>) {
+    let (mut list, note) = pathcraft_mcp::library::examples(given);
+    // Stable: in name order within a group.
+    list.sort_by_key(|e| e.kind);
     let list = list
         .into_iter()
         .map(|e| Example {
+            missing_fonts: e
+                .fonts
+                .iter()
+                .filter(|f| !font_present(fonts_dir, f))
+                .cloned()
+                .collect(),
+            group: e.kind.label().to_owned(),
             name: e.name,
             job: e.job,
             notes: e.notes,
         })
         .collect();
     (list, note)
+}
+
+/// Whether `dir` holds the single-line font `stem` as the engine reads it (`<stem>.svg` or
+/// `<stem>.jhf`).
+fn font_present(dir: Option<&Path>, stem: &str) -> bool {
+    dir.is_some_and(|d| {
+        ["svg", "jhf"]
+            .iter()
+            .any(|ext| d.join(format!("{stem}.{ext}")).is_file())
+    })
 }
 
 #[cfg(test)]
