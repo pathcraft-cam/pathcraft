@@ -999,7 +999,12 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         ),
     ] {
         click(&mut h, button);
-        let mut all: Vec<&str> = base.to_vec();
+        // A drill has no cut feed (M2l.7): its plunge feed is the one it drills at.
+        let mut all: Vec<&str> = base
+            .iter()
+            .copied()
+            .filter(|l| button != "Add drill" || *l != "Cut feed (mm/min)")
+            .collect();
         all.extend(essential);
         check(&h, button, op, &all, &hidden);
         click(&mut h, "Close new operation");

@@ -740,7 +740,7 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     // Created in the editor, it validates with its cut feed the plunge feed (M2l.7).
     assert_eq!(
         op["feeds"],
-        json!({ "rpm": 18000, "cut": 200, "plunge": 200 })
+        json!({ "rpm": 18000.0, "cut": 200.0, "plunge": 200.0 })
     );
     // Editing the plunge feed writes the cut feed too.
     type_into(&mut h, "Plunge feed (mm/min)", "250");
@@ -748,7 +748,7 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     let op = &h.state().job().unwrap()["setups"][0]["operations"][2];
     assert_eq!(
         op["feeds"],
-        json!({ "rpm": 18000, "cut": 250, "plunge": 250 })
+        json!({ "rpm": 18000.0, "cut": 250.0, "plunge": 250.0 })
     );
 
     // Rotary workholding is in the format (golden rule 7) but not machinable in v1.
