@@ -187,7 +187,7 @@ fn around(to: Pose, up: bool, hint: Option<f64>) -> Item {
 /// a quarter turn on to 540.0004°, off the 0.001° grid (written rounded, within the rounding
 /// budget), and a slot there; then back to A = 360. The last slot's angle is a multiple of 90°
 /// as written: the oracle blocks a retract along the tool axis over the stock at other angles
-/// (oracle finding reported to the owner; `engine::corpus_rotary_tests`).
+/// (oracle issue #160; `engine::corpus_rotary_tests`).
 fn wrapped_slots() -> Vec<Item> {
     vec![
         Item::ToolChange {

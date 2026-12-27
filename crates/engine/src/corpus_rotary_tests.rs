@@ -316,6 +316,30 @@ fn a_simultaneous_program_is_judged_on_the_setups_chain() {
 /// cuts at A 0, 90 and 540 (written A540 for 540.0004°) and the unwrapped words included.
 #[test]
 fn the_simultaneous_golden_passes_the_oracle() {
+    let (file, input) = golden_input();
+    let text = include_str!("../../post/tests/golden/linuxcnc/simultaneous-wrapped-slots.nc");
+    let report = verify(&file, text.to_owned(), &input);
+    assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
+    assert!(text.contains("\nG0 X20 A90\n") && text.contains("\nG0 X15 A450\n"));
+}
+
+/// Oracle issue #160: a retract along the tool axis over the stock at an angle other than a
+/// multiple of 90° is blocked as a rapid across the part, since the oracle compares the
+/// retract's distance from the tool axis, a round-off residual, with exactly 0. The golden with
+/// its last slot at A450.5 instead of A540: its retract (`G0 Z30` at line 28) must pass once
+/// #160 is fixed; un-ignore this test then.
+#[test]
+#[ignore = "oracle #160"]
+fn a_retract_along_the_tool_axis_at_any_angle_passes_the_oracle() {
+    let (file, input) = golden_input();
+    let text = include_str!("../../post/tests/golden/linuxcnc/simultaneous-wrapped-slots.nc")
+        .replace("\nG0 A540\n", "\nG0 A450.5\n");
+    let report = verify(&file, text, &input);
+    assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
+}
+
+/// The oracle's input for M7.10's simultaneous golden (above).
+fn golden_input() -> (ProgramFile, VerifyInput) {
     use pathcraft_geom::UnitVec3;
     use pathcraft_geom::Vec3;
     use pathcraft_oracle::Clearance;
@@ -333,8 +357,5 @@ fn the_simultaneous_golden_passes_the_oracle() {
     };
     *radius = 30.0;
     input.start = Vec3::new(0.0, 0.0, 30.0);
-    let text = include_str!("../../post/tests/golden/linuxcnc/simultaneous-wrapped-slots.nc");
-    let report = verify(&file, text.to_owned(), &input);
-    assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
-    assert!(text.contains("\nG0 X20 A90\n") && text.contains("\nG0 X15 A450\n"));
+    (file, input)
 }
