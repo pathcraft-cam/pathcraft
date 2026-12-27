@@ -38,6 +38,8 @@ pub mod plan_cache;
 pub mod play;
 pub mod pose;
 pub mod preview;
+pub mod progress;
+pub use progress::Progress;
 pub mod reuse;
 pub mod sha256;
 pub mod sim;
@@ -350,6 +352,10 @@ pub struct Ctx {
     /// command runs. Never set by default. A command stopped by it returns `cancelled` and has
     /// changed nothing and written nothing ([`Ctx::checkpoint`]).
     pub cancel: Cancel,
+    /// Where the running command reports its stage (M2l.3, [`progress`]): a front end that
+    /// shows it sets a fresh one before each command and reads it from another thread. Never
+    /// set by default; reporting never changes a result.
+    pub progress: Progress,
     /// The directory of single-line fonts engraved text names by stem (`PATHCRAFT_FONTS_DIR`,
     /// set by the front end; D78). Read through `host`; unset, text cannot be engraved.
     pub fonts_dir: Option<String>,
@@ -364,6 +370,7 @@ impl Ctx {
             machine_sources: BTreeMap::new(),
             tool_libraries: Vec::new(),
             cancel: Cancel::never(),
+            progress: Progress::none(),
             fonts_dir: None,
         }
     }

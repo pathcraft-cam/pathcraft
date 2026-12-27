@@ -864,3 +864,32 @@ fn a_feed_edit_plans_adaptive_z_level_again_and_nothing_else() {
     run(&mut ctx).unwrap();
     assert_eq!(planned(), ["rough"]);
 }
+
+/// M2l.3: a `job.run` reports its stages to the context's progress handle, ending in the
+/// verification after every operation; the operations whose plans the cache held are named.
+#[test]
+fn a_run_reports_its_stages_and_the_cached_plans() {
+    use crate::progress::Progress;
+    use crate::progress::Stage;
+    let mut ctx = plate(&[]);
+    ctx.progress = Progress::new();
+    run(&mut ctx).unwrap();
+    tests_hook::take();
+    let s = ctx.progress.get().unwrap();
+    assert_eq!(s.stage, Stage::Verify);
+    assert_eq!((s.step, s.steps), (5, 6));
+    assert!(s.cached.is_empty(), "{s:?}");
+
+    // A feed: no strategy reads it, so every plan comes from the cache.
+    ok(
+        &mut ctx,
+        "op.update",
+        json!({ "id": "outline", "changes": { "feeds": { "cut": 900 } } }),
+    );
+    ctx.progress = Progress::new();
+    run(&mut ctx).unwrap();
+    assert_eq!(planned(), Vec::<String>::new());
+    let s = ctx.progress.get().unwrap();
+    assert_eq!(s.cached, ["face", "holes", "pocket", "outline"]);
+    assert_eq!(s.stage, Stage::Verify);
+}
