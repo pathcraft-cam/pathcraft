@@ -57,6 +57,7 @@ pub mod keep_out;
 pub mod laser;
 pub mod minimum;
 pub mod order;
+pub mod pose;
 
 use pathcraft_geom::Pose;
 use pathcraft_geom::Side;
@@ -91,6 +92,10 @@ pub use laser::link_laser;
 pub use minimum::KeepDownFixture;
 pub use minimum::KeepDownRapids;
 pub use minimum::MINIMUM_RETRACTS;
+pub use pose::PoseLinkParams;
+pub use pose::PoseLinked;
+pub use pose::limit_pose_feeds;
+pub use pose::link_poses;
 
 /// A rapid descent stops this far above the remaining material (oracle.md §3, rapid clearance).
 pub const RAPID_STANDOFF: f64 = 1.0;
