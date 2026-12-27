@@ -121,6 +121,9 @@ pub mod code {
     /// A Z-level left out its pass along the stock edge, or cut only the stock's corners with
     /// it, where the passes inside it had cut the rest (an info, with the first level and place).
     pub const EDGE_PASS_REDUCED: &str = "edge_pass_reduced";
+    /// A Z-level left out small closed passes whose material the level's other passes cut
+    /// (an info, with the count, the first level and place).
+    pub const SLIVER_PASSES: &str = "sliver_passes";
     /// Feed modulation's scale reached a bound: moves that would need less than the smallest
     /// scale (a warning: their chip is above the nominal one), or more than the largest (an
     /// info), with the count and the first move.

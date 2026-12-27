@@ -81,6 +81,7 @@
 //! be read (an info each).
 
 mod faces;
+mod join;
 mod leftover;
 mod order;
 #[cfg(test)]
@@ -393,6 +394,7 @@ impl Strategy for Pocket {
                 angle: self.angle,
                 reverse,
                 helix_r: ctx.helix_r,
+                join: true,
             };
             let clear_err = |e| match e {
                 ClearError::Geom(e) => geo(format!("region {ri}: {e}")),
@@ -1197,6 +1199,7 @@ fn rest_chains(
     let clearing = Clearing {
         base: 0.0,
         helix_r: None,
+        join: false,
         ..rr.clearing
     };
     let zigzag = rr.clearing.pattern == PocketPattern::Zigzag;
@@ -1495,6 +1498,9 @@ pub(crate) struct Clearing {
     pub reverse: bool,
     /// The radius of a helix entry, if the operation asks for one.
     pub helix_r: Option<f64>,
+    /// Join the passes into chains where the tool reaches the next through what the level has
+    /// cut (`join`).
+    pub join: bool,
 }
 
 /// Why [`clear`] failed.
@@ -1568,16 +1574,72 @@ pub(crate) fn clear(
         }
     };
     cancel.check().map_err(stop)?;
-    let mut paths = paths;
+    let bounds: Vec<&[Vec2]> = rings
+        .iter()
+        .filter(|r| r.depth == 0)
+        .map(|r| r.path.lin.as_slice())
+        .collect();
+    Ok(finish(paths, &[], zone, &edges, bounds, c))
+}
+
+/// The passes of one level's zone joined into chains where `c.join` asks for it, each with a
+/// helix entry where `c` asks for one (but for a chain that starts with a pass `fixed` marks)
+/// and the room a helix entry may use at its start.
+fn finish(
+    paths: Vec<Track>,
+    fixed: &[bool],
+    zone: &[Region],
+    edges: &Edges,
+    bounds: Vec<&[Vec2]>,
+    c: &Clearing,
+) -> Vec<(Track, f64)> {
+    let joined: Vec<(Track, usize)> = if c.join {
+        let z = join::Zone {
+            regions: zone,
+            edges,
+            rings: bounds,
+        };
+        join::join(paths, &z, c.over, c.pattern == PocketPattern::Zigzag)
+    } else {
+        paths.into_iter().enumerate().map(|(i, t)| (t, i)).collect()
+    };
+    let skip: Vec<bool> = joined
+        .iter()
+        .map(|(_, i)| fixed.get(*i).copied().unwrap_or(false))
+        .collect();
+    let mut paths: Vec<Track> = joined.into_iter().map(|(t, _)| t).collect();
     if let Some(r) = c.helix_r {
-        helix_entries(&mut paths, zone, &edges, r, &[]);
+        helix_entries(&mut paths, zone, edges, r, &skip);
     }
     // Room for a helix at each path's start: its distance to the zone's edges.
     let rooms: Vec<f64> = paths
         .iter()
         .map(|p| p.first().map_or(0.0, |s| edges.room(s)))
         .collect();
-    Ok(paths.into_iter().zip(rooms).collect())
+    paths.into_iter().zip(rooms).collect()
+}
+
+/// The passes `paths` of the zone `zone` (in the order they are cut) finished as [`clear`]
+/// finishes its own: joined into chains where `c.join` asks for it, with helix entries where
+/// `c` asks for them (not for a chain that starts with a pass marked `true`, which enters as it
+/// is), each with the room at its start. For callers that change [`clear`]'s passes (asked with
+/// neither) before they are cut.
+pub(crate) fn settle(
+    paths: Vec<(Track, bool)>,
+    zone: &[Region],
+    c: &Clearing,
+    budget: &mut usize,
+) -> Result<Vec<(Track, f64)>, ClearError> {
+    let mut rings = Vec::new();
+    for z in zone {
+        for b in std::iter::once(z.outer()).chain(z.holes()) {
+            rings.push(ring(b, c.reverse, budget).map_err(ClearError::TooLarge)?);
+        }
+    }
+    let edges = Edges(rings.iter().flat_map(|r| r.edges()).collect());
+    let bounds: Vec<&[Vec2]> = rings.iter().map(|r| r.lin.as_slice()).collect();
+    let (paths, fixed): (Vec<Track>, Vec<bool>) = paths.into_iter().unzip();
+    Ok(finish(paths, &fixed, zone, &edges, bounds, c))
 }
 
 /// A helix entry of radius `r` needs room at the start; zigzag passes start on the zone's
