@@ -20,11 +20,14 @@
 //! Brunn–Minkowski Theory", 2nd ed., Cambridge 2014, §3.1), and its walls are the cutter's side,
 //! parallel to the tool axis where it cut (architecture §12.1), not radial: a slot keeps its
 //! width at every depth and so widens in s below the surface. Across the axis the footprint
-//! spans r_w·asin(R/ρ) instead of R; since asin is convex, s ≤ k·t on the footprint with
-//! k = r_w·asin(R/ρ)/R, so the footprint lies inside the ellipse of semi-axes R and k·R, which
-//! is used instead (it touches the footprint at its four extremes; [`chain`]). The drawn region
-//! is read as the cutter's centres grown by R (the plane's reading, D36), so each edge moves out
-//! by the ellipse's support less R.
+//! spans r_w·asin(R/ρ) instead of R. The drawn region is read as the cutter's centres grown by
+//! R (the plane's reading, D36), so each edge moves out by the footprint's support less R, in
+//! closed form ([`chain`]).
+//!
+//! What the reference adds to a removal beyond the cut, from the wrap: at most
+//! [`derive::LINEAR_TOL`] at every wall (a material corner's bound, a facet's departure from the
+//! cylinder, the facets between two radii; [`chain::SHARE`], [`chain::LEVEL_SHARE`]), never
+//! less than the cut. A drawing's arcs and a profile's band add what they add on the plane.
 //!
 //! The floor is the cylinder ρ = r_w − d ([`floor_radius`], D144): what a pass along
 //! the axis leaves above it (the flat bottom is a chord) is leftover, never a gouge.
@@ -39,6 +42,7 @@
 mod build;
 pub mod chain;
 
+use pathcraft_geom::POINT_EPS;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
@@ -58,6 +62,7 @@ use crate::PartView;
 use crate::code;
 use crate::derive::LINEAR_TOL;
 use crate::derive::MAX_POINTS_PER_CURVE;
+use crate::derive::MAX_SEGMENTS;
 use crate::derive::Removal as PlaneRemoval;
 use crate::select;
 
@@ -249,6 +254,43 @@ pub fn setup_cylinder(job: &Job, setup: usize, machine: &Machine) -> Result<Cyli
             "the stock has no length along the rotary axis",
         ));
     }
+    // The part is the wrap cylinder: it must lie in the stock, or the reference would hold
+    // material the stock never had (a false gouge). Inside it, the stock beyond is leftover.
+    let past = || {
+        Error::new(
+            code::UNSUPPORTED,
+            format!("{sp}/stock/shape"),
+            format!(
+                "the wrap cylinder (radius {rw} mm) reaches past the stock; the wrapped \
+                 reference derives a part inside the stock"
+            ),
+        )
+    };
+    match stock {
+        rotary::StockSolid::Cylinder { radius, .. } => {
+            let off = rotary::cylinder_off_axis(s, machine);
+            if !(off.is_some_and(|o| o <= rotary::ON_AXIS_TOL) && rw <= radius) {
+                return Err(past());
+            }
+        }
+        rotary::StockSolid::Box { min, max } => {
+            let mid = (x0 + x1) / 2.0;
+            let wrap = rotary::StockSolid::Cylinder {
+                axis: ua,
+                center: [
+                    origin[0] + ua[0] * mid,
+                    origin[1] + ua[1] * mid,
+                    origin[2] + ua[2] * mid,
+                ],
+                radius: rw,
+                length: x1 - x0,
+            };
+            let (lo, hi) = wrap.bbox();
+            if (0..3).any(|i| lo[i] < min[i] || hi[i] > max[i]) {
+                return Err(past());
+            }
+        }
+    }
     Ok(Cylinder {
         axis: u,
         radius: rw,
@@ -349,7 +391,7 @@ pub fn wrapped_removals<'p>(
                 ));
             }
         }
-        for r in oriented(drawn) {
+        for r in oriented(drawn).map_err(|e| Error::new(code::TOO_LARGE, &geometry, e))? {
             rings.extend(close_seam(r, l).map_err(|e| unsupported(&e))?);
         }
         for r in &mut rings {
@@ -358,6 +400,14 @@ pub fn wrapped_removals<'p>(
                     code::INVALID_VALUE,
                     &geometry,
                     "the drawing has a NaN or infinite coordinate",
+                ));
+            }
+            // A coordinate so large that its neighbouring numbers lie further apart than
+            // `geom`'s coincidence distance has lost its place around the cylinder.
+            let coarse = |v: f64| f64::from_bits(v.abs().to_bits() + 1) - v.abs() > POINT_EPS;
+            if r.pts.iter().any(|p| coarse(p.x) || coarse(p.y)) {
+                return Err(unsupported(
+                    "a drawing coordinate too large to place around the cylinder",
                 ));
             }
             if r.period == 0.0 {
@@ -473,23 +523,42 @@ fn inside(r: &[Vec2], p: Vec2) -> bool {
 }
 
 /// Closed rings (even-odd) with the region on the left: an outer boundary (inside an even
-/// number of the others) counter-clockwise, a hole clockwise.
-fn oriented(rings: Vec<Vec<Vec2>>) -> Vec<Ring> {
-    let first: Vec<Option<Vec2>> = rings.iter().map(|r| r.first().copied()).collect();
-    let depth: Vec<usize> = first
+/// number of the others) counter-clockwise, a hole clockwise. The points tested against rings
+/// whose boxes hold them are capped at [`MAX_SEGMENTS`].
+fn oriented(rings: Vec<Vec<Vec2>>) -> Result<Vec<Ring>, String> {
+    let boxes: Vec<Option<pathcraft_geom::Aabb2>> = rings
         .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            p.map_or(0, |p| {
-                rings
-                    .iter()
-                    .enumerate()
-                    .filter(|&(k, r)| k != i && inside(r, p))
-                    .count()
-            })
-        })
+        .map(|r| pathcraft_geom::Aabb2::from_points(r.iter().copied()))
         .collect();
-    rings
+    let mut work = 0usize;
+    let mut depth = Vec::with_capacity(rings.len());
+    for (i, r) in rings.iter().enumerate() {
+        let mut d = 0;
+        if let Some(&p) = r.first() {
+            for (k, other) in rings.iter().enumerate() {
+                if k == i
+                    || !boxes
+                        .get(k)
+                        .copied()
+                        .flatten()
+                        .is_some_and(|b| b.contains(p))
+                {
+                    continue;
+                }
+                work = work.saturating_add(other.len());
+                if work > MAX_SEGMENTS {
+                    return Err(format!(
+                        "nesting its curves takes more than {MAX_SEGMENTS} edge tests"
+                    ));
+                }
+                if inside(other, p) {
+                    d += 1;
+                }
+            }
+        }
+        depth.push(d);
+    }
+    Ok(rings
         .into_iter()
         .zip(depth)
         .map(|(mut r, d)| {
@@ -502,7 +571,7 @@ fn oriented(rings: Vec<Vec<Vec2>>) -> Vec<Ring> {
                 period: 0.0,
             }
         })
-        .collect()
+        .collect())
 }
 
 /// A closed ring as it lies on the cylinder: unchanged, or, where two of its edges lie one
@@ -519,12 +588,21 @@ fn close_seam(r: Ring, l: f64) -> Result<Vec<Ring>, String> {
     let at = |i: usize| p.get(i % n).copied().unwrap_or_default();
     let near = |a: Vec2, b: Vec2| (a - b).length() <= LINEAR_TOL;
     let mut pairs = Vec::new();
-    for i in 0..n {
+    // Only edges at the bottom and at the top can pair: each scan is linear.
+    let low: Vec<usize> = (0..n)
+        .filter(|&i| at(i).y - lo <= LINEAR_TOL && at(i + 1).y - lo <= LINEAR_TOL)
+        .collect();
+    let high: Vec<usize> = (0..n)
+        .filter(|&j| hi - at(j).y <= LINEAR_TOL && hi - at(j + 1).y <= LINEAR_TOL)
+        .collect();
+    if low.len().saturating_mul(high.len()) > MAX_SEGMENTS {
+        return Err(format!(
+            "matching its edges across the seam takes more than {MAX_SEGMENTS} pairs"
+        ));
+    }
+    for &i in &low {
         let (a, b) = (at(i), at(i + 1));
-        if !(a.y - lo <= LINEAR_TOL && b.y - lo <= LINEAR_TOL) {
-            continue;
-        }
-        for j in 0..n {
+        for &j in &high {
             let (c, d) = (at(j), at(j + 1));
             let w = Vec2::new(0.0, l);
             if near(c, b + w) && near(d, a + w) {

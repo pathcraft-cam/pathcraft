@@ -5,9 +5,12 @@
 //! The faces: the cylinder's surface where nothing is removed (ρ = r_w), each removal's floor,
 //! its walls (between consecutive radii, every edge of the ring at one radius joined to the same
 //! edge at the next by two triangles), and the two end discs. The unrolled cylinder is cut into
-//! strips of equal angle, so that no facet spans more than one strip and none strays from the
-//! cylinder by more than [`SHARE`] (a chord of angle θ at radius r stands r·θ²/8 inside the arc;
-//! the bound used, r·θ²/2, also covers a facet's mixed angle–radius extent). Every edge is cut at
+//! strips of equal angle θ, so that no facet spans more than one strip: a chord of angle θ at
+//! radius r stands r·θ²/8 inside the arc, and r_w·θ²/2 ≤ [`SHARE`]. On a wall facet between two
+//! radii Δρ apart, linear interpolation of ρ·(cos φ, sin φ) adds a mixed term of about Δρ·θ/4
+//! along the cylinder's tangent, which this bound does not cover; the facet's vertices lie on
+//! the wall moved out by the shift (`chain`), and the tests measure the walls against the swept
+//! tool to 1e-4 mm (`wrap::tests`). Every edge is cut at
 //! every strip line it crosses, by one computation shared by both faces beside the edge, so the
 //! faces meet without gaps; the surface and the floors are split by the strips with
 //! `geom::arrange` and triangulated by ear clipping, as the plane's derived part is
@@ -264,6 +267,24 @@ pub(super) fn part(cyl: &Cylinder, removals: &[Removal], at: &str) -> Result<Mes
         }
         built.push((levels, walls));
     }
+    for (_, walls) in &mut built {
+        for w in walls.iter_mut() {
+            // In the first turn at the top (a boundary that runs around, by its first vertex),
+            // so that the copies cover the window and the checks compare like with like.
+            let top = w.verts.first();
+            let y = if w.period == 0.0 {
+                top.map_or(0.0, |v| v.iter().map(|p| p.y).fold(f64::INFINITY, f64::min))
+            } else {
+                top.and_then(|v| v.first()).map_or(0.0, |p| p.y)
+            };
+            let turns = (y / l).floor();
+            if turns.is_finite() && turns != 0.0 {
+                for v in w.verts.iter_mut().flatten() {
+                    v.y -= turns * l;
+                }
+            }
+        }
+    }
     check(removals, &built, l)?;
 
     // The strips: r_w·θ²/2 ≤ SHARE.
@@ -304,22 +325,8 @@ pub(super) fn part(cyl: &Cylinder, removals: &[Removal], at: &str) -> Result<Mes
         ));
     }
     for (_, walls) in &mut built {
-        for w in walls.iter_mut() {
-            // In the first turn at the top (a boundary that runs around, by its first vertex),
-            // so that the copies cover the window.
-            let top = w.verts.first();
-            let y = if w.period == 0.0 {
-                top.map_or(0.0, |v| v.iter().map(|p| p.y).fold(f64::INFINITY, f64::min))
-            } else {
-                top.and_then(|v| v.first()).map_or(0.0, |p| p.y)
-            } - phase;
-            let turns = (y / l).floor();
-            for v in w.verts.iter_mut().flatten() {
-                v.y -= phase;
-                if turns.is_finite() && turns != 0.0 {
-                    v.y -= turns * l;
-                }
-            }
+        for v in walls.iter_mut().flat_map(|w| w.verts.iter_mut().flatten()) {
+            v.y -= phase;
         }
     }
 
@@ -618,7 +625,8 @@ fn check(removals: &[Removal], built: &[(Vec<f64>, Vec<Wall>)], l: f64) -> Resul
     for (r, (levels, walls)) in removals.iter().zip(built) {
         for j in 0..levels.len() {
             let rings = rings_at(walls, j, 0.0, l);
-            if let Some(p) = crossing(&rings) {
+            let big = |e: String| Error::new(code::TOO_LARGE, format!("{}/geometry", r.at), e);
+            if let Some(p) = crossing(&rings).map_err(big)? {
                 return Err(Error::new(
                     code::UNSUPPORTED,
                     format!("{}/geometry", r.at),
@@ -648,7 +656,9 @@ fn check(removals: &[Removal], built: &[(Vec<f64>, Vec<Wall>)], l: f64) -> Resul
                         .is_some_and(|v| contains(y, Vec2::new(v.x, v.s)))
                 })
             };
-            if crossing(&both).is_some() || inside(&a, &b) || inside(&b, &a) {
+            let met = crossing(&both)
+                .map_err(|e| Error::new(code::TOO_LARGE, format!("{}/geometry", rj.at), e))?;
+            if met.is_some() || inside(&a, &b) || inside(&b, &a) {
                 return Err(Error::new(
                     code::UNSUPPORTED,
                     format!("{}/geometry", rj.at),
@@ -691,7 +701,7 @@ fn interpolated(levels: &[f64], walls: &[Wall], rho: f64, l: f64) -> Vec<Vec<V>>
 
 /// A point where two segments of `rings` (closed, or open polylines) cross or touch, other than
 /// where consecutive segments of one ring meet.
-fn crossing(rings: &[Vec<V>]) -> Option<Vec2> {
+fn crossing(rings: &[Vec<V>]) -> Result<Option<Vec2>, String> {
     struct S {
         a: Vec2,
         b: Vec2,
@@ -741,11 +751,18 @@ fn crossing(rings: &[Vec<V>]) -> Option<Vec2> {
             || (d3 == 0.0 && on(p.a, p.b, q.a))
             || (d4 == 0.0 && on(p.a, p.b, q.b))
     };
+    let mut work = 0usize;
     for (i, p) in segs.iter().enumerate() {
         let top = p.a.y.max(p.b.y);
         for q in segs.iter().skip(i + 1) {
             if q.a.y.min(q.b.y) > top {
                 break;
+            }
+            work += 1;
+            if work > MAX_SEGMENTS {
+                return Err(format!(
+                    "checking its walls takes more than {MAX_SEGMENTS} segment pairs"
+                ));
             }
             if p.a.x.max(p.b.x) < q.a.x.min(q.b.x) || q.a.x.max(q.b.x) < p.a.x.min(p.b.x) {
                 continue;
@@ -754,9 +771,9 @@ fn crossing(rings: &[Vec<V>]) -> Option<Vec2> {
                 continue;
             }
             if meet(p, q) {
-                return Some(p.a);
+                return Ok(Some(p.a));
             }
         }
     }
-    None
+    Ok(None)
 }

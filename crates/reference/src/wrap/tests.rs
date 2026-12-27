@@ -150,6 +150,11 @@ fn at(x: f64, s: f64, h: f64, t: f64) -> Vec3 {
     Vec3::new(x, 0.0, 0.0) + er * h + et * t
 }
 
+/// How far the reference may stand outside the cut: [`LINEAR_TOL`] from the wrap, twice that
+/// from a profile's band (grown by it, and its arcs circumscribed within it), and a margin for
+/// the probe.
+const BOUND: f64 = 3.0 * LINEAR_TOL + 1e-4;
+
 fn circumference() -> f64 {
     2.0 * std::f64::consts::PI * R_STOCK
 }
@@ -188,21 +193,25 @@ fn a_wrapped_slot_keeps_its_width_at_every_depth() {
     let (j, m) = job(&[(r#"{ "profile": { "side": "on" } }"#, -2.0)]);
     let curves = [line(Vec2::new(30.0, 20.0), Vec2::new(70.0, 20.0))];
     let mesh = part(&j, &m, &curves).unwrap();
+    // The reference stands within BOUND outside the cut, never inside it.
     for h in [14.6, 14.0, 13.1] {
         // Within the tool's radius (3) of the radial line through the slot's centre: cut.
-        assert!(!solid(&mesh, at(50.0, 20.0, h, 2.99)), "h {h}");
-        assert!(!solid(&mesh, at(50.0, 20.0, h, -2.99)), "h {h}");
-        // Past it: material, at every depth (a radial wall would stand 3·h/15 out).
-        assert!(solid(&mesh, at(50.0, 20.0, h, 3.01)), "h {h}");
-        assert!(solid(&mesh, at(50.0, 20.0, h, -3.01)), "h {h}");
+        assert!(!solid(&mesh, at(50.0, 20.0, h, 3.0 - 1e-4)), "h {h}");
+        assert!(!solid(&mesh, at(50.0, 20.0, h, -3.0 + 1e-4)), "h {h}");
+        // Past it: material, at every depth (a radial wall would stand 3·(1 − h/15) inside).
+        assert!(solid(&mesh, at(50.0, 20.0, h, 3.0 + BOUND)), "h {h}");
+        assert!(solid(&mesh, at(50.0, 20.0, h, -3.0 - BOUND)), "h {h}");
     }
-    // The floor: the cylinder 13 from the axis.
-    assert!(!solid(&mesh, at(50.0, 20.0, 13.01, 0.0)));
-    assert!(solid(&mesh, at(50.0, 20.0, 12.99, 0.0)));
+    // The floor: the cylinder 13 from the axis (its chords stand up to SHARE inside).
+    assert!(!solid(&mesh, at(50.0, 20.0, 13.0 + 1e-4, 0.0)));
+    assert!(solid(
+        &mesh,
+        at(50.0, 20.0, 13.0 - chain::SHARE - 1e-4, 0.0)
+    ));
     // The ends of the slot: the footprint about its end points.
-    assert!(!solid(&mesh, at(72.99, 20.0, 14.0, 0.0)));
-    assert!(solid(&mesh, at(73.01, 20.0, 14.0, 0.0)));
-    assert!(solid(&mesh, at(26.99, 20.0, 14.0, 0.0)));
+    assert!(!solid(&mesh, at(73.0 - 1e-4, 20.0, 14.0, 0.0)));
+    assert!(solid(&mesh, at(73.0 + BOUND, 20.0, 14.0, 0.0)));
+    assert!(solid(&mesh, at(27.0 - BOUND, 20.0, 14.0, 0.0)));
     // Elsewhere the stock.
     assert!(solid(&mesh, at(50.0, 40.0, 14.9, 0.0)));
     assert!(!solid(&mesh, at(50.0, 40.0, 15.01, 0.0)));
@@ -412,13 +421,13 @@ fn a_profile_all_the_way_round_and_a_hole_beside_it() {
     // The groove is 6 mm wide (plus the arcs' allowance) all round. The hole is the drill's
     // cylinder of radius 3 out from 10 from the axis to the surface (between 4.4 and 5 mm along
     // its axis), plus what the floor's cylinder (D144) takes below the drill's flat
-    // bottom, ∫ t²/(2·10) over its disc = π·3⁴/80, and at most 1 mm³ of the ellipse's
-    // allowance around the footprint.
+    // bottom, ∫ t²/(2·10) over its disc = π·3⁴/80, and what the walls' allowance (≤ 3 µm over
+    // a 19 mm round, 5 mm deep) adds: under 0.3 mm³.
     let groove = pi * ((15.0 * 15.0) - (13.0 * 13.0)) * (6.0 + 2.0 * LINEAR_TOL);
     let cyl = pi * (15.0 * 15.0) * 100.0;
     let got = volume(&mesh);
     let hole_lo = pi * 9.0 * (15.0 - 3.0 * 3.0 / 15.0 - 10.0);
-    let hole_hi = pi * 9.0 * 5.0 + pi * 81.0 / 80.0 + 1.0;
+    let hole_hi = pi * 9.0 * 5.0 + pi * 81.0 / 80.0 + 0.3;
     assert!(
         got < cyl - groove - hole_lo + 0.05 && got > cyl - groove - hole_hi - 0.05,
         "{got}: {} .. {}",
@@ -456,4 +465,132 @@ fn a_sharp_material_corner_the_walls_would_round_is_refused() {
         "{}",
         e.message
     );
+}
+
+/// Whether the point at drawing (`x`, `s`), radius `rho` lies in the true cut of a tool of
+/// radius 3 whose centre runs from `a` to `b` (radial axis, floor below `rho`): the footprint
+/// about the nearest of 2 000 centres, refined by golden-section search.
+fn in_true_slot(a: Vec2, b: Vec2, x: f64, s: f64, rho: f64) -> bool {
+    let f = |t: f64| {
+        let c = a + (b - a) * t;
+        let sn = m::sin((s - c.y) / R_STOCK);
+        (x - c.x) * (x - c.x) + rho * rho * sn * sn
+    };
+    let n = 2_000;
+    let best = (0..=n)
+        .map(|i| i as f64 / n as f64)
+        .min_by(|p, q| f(*p).total_cmp(&f(*q)))
+        .unwrap();
+    let (mut lo, mut hi) = (
+        (best - 1.0 / n as f64).max(0.0),
+        (best + 1.0 / n as f64).min(1.0),
+    );
+    for _ in 0..60 {
+        let (p, q) = (lo + (hi - lo) * 0.382, lo + (hi - lo) * 0.618);
+        if f(p) < f(q) {
+            hi = q;
+        } else {
+            lo = p;
+        }
+    }
+    f((lo + hi) / 2.0).min(f(best)) <= 9.0
+}
+
+#[test]
+fn a_diagonal_slot_matches_the_swept_tool_within_the_bound() {
+    // A slot at 45° on the unrolled plane (a helix), 3 mm deep: its walls twist with depth.
+    let (a, b) = (Vec2::new(30.0, 10.0), Vec2::new(60.0, 40.0));
+    let (j, mm) = job(&[(r#"{ "profile": { "side": "on" } }"#, -3.0)]);
+    let mesh = part(&j, &mm, &[line(a, b)]).unwrap();
+    let mid = (a + b) * 0.5;
+    let n = Vec2::new(1.0, -1.0) * (1.0 / 2.0f64.sqrt());
+    for rho in [14.8, 13.5, 12.2] {
+        for side in [1.0, -1.0] {
+            // The true wall along the plane's normal through the middle, by bisection.
+            let pt = |d: f64| mid + n * (side * d);
+            let (mut lo, mut hi) = (0.0, 6.0);
+            for _ in 0..60 {
+                let d = (lo + hi) / 2.0;
+                let p = pt(d);
+                if in_true_slot(a, b, p.x, p.y, rho) {
+                    lo = d;
+                } else {
+                    hi = d;
+                }
+            }
+            let probe = |d: f64| {
+                let p = pt(d);
+                let th = p.y / R_STOCK;
+                Vec3::new(p.x, rho * m::sin(th), rho * m::cos(th))
+            };
+            assert!(
+                !solid(&mesh, probe(lo - 1e-4)),
+                "rho {rho} side {side} wall {lo}"
+            );
+            assert!(
+                solid(&mesh, probe(lo + BOUND)),
+                "rho {rho} side {side} wall {lo}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_ring_round_the_cylinder_beside_a_hole_is_no_overlap() {
+    // A tool-wide groove all the way round at x 85, and a hole at x 60 (the groove at +x of
+    // the other removal).
+    let l = circumference();
+    let (mut j, m) = job(&[
+        (r#"{ "drill": {} }"#, -4.0),
+        (r#"{ "profile": { "side": "on" } }"#, -2.0),
+    ]);
+    j.setups[0].operations[0].geometry.select = pathcraft_job::Selection::Curves(vec![0]);
+    j.setups[0].operations[1].geometry.select = pathcraft_job::Selection::Curves(vec![1]);
+    let curves = [
+        circle(60.0, 10.0, 6.0),
+        line(Vec2::new(85.0, 0.0), Vec2::new(85.0, l)),
+    ];
+    let mesh = part(&j, &m, &curves).unwrap();
+    assert!(!solid(&mesh, at(85.0, 3.0, 13.5, 0.0)));
+    assert!(!solid(&mesh, at(60.0, 10.0, 12.0, 0.0)));
+    assert!(solid(&mesh, at(72.0, 10.0, 13.5, 0.0)));
+}
+
+#[test]
+fn a_wrap_cylinder_past_the_stock_or_a_lost_angle_is_refused() {
+    let curves = [rect(30.0, 0.0, 50.0, 20.0)];
+    // A `radius` larger than the stock's.
+    let (mut j, m) = job(&[(r#"{ "pocket": {} }"#, -2.0)]);
+    j.setups[0].operations[0].tool_axis = ToolAxis::Wrapped {
+        joint: "A".into(),
+        radius: Some(20.0),
+    };
+    let e = part(&j, &m, &curves).unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (code::UNSUPPORTED, "/setups/0/stock/shape"),
+        "{e:?}"
+    );
+    // A smaller one is the part: the stock beyond it is leftover.
+    let (mut j, m) = job(&[(r#"{ "pocket": {} }"#, -2.0)]);
+    j.setups[0].operations[0].tool_axis = ToolAxis::Wrapped {
+        joint: "A".into(),
+        radius: Some(14.0),
+    };
+    assert!(part(&j, &m, &curves).is_ok());
+    // A drawing so far round that its angle is lost to rounding.
+    let (j, m) = job(&[(r#"{ "pocket": {} }"#, -2.0)]);
+    let e = part(&j, &m, &[rect(30.0, 1e17, 50.0, 1e17 + 1e3)]).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
+}
+
+#[test]
+fn slots_at_any_angle_are_derived() {
+    // Slots in the review's directions, shorter: where a cap meets a side the two edges are
+    // collinear only up to rounding.
+    for (d, depth) in [((8.0, 8.0), -1.0), ((8.0, 8.0), -6.0), ((10.0, 1.0), -2.0)] {
+        let (j, m) = job(&[(r#"{ "profile": { "side": "on" } }"#, depth)]);
+        let c = [line(Vec2::new(20.0, 5.0), Vec2::new(20.0 + d.0, 5.0 + d.1))];
+        assert!(part(&j, &m, &c).is_ok(), "{d:?} at {depth}");
+    }
 }
