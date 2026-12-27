@@ -90,19 +90,28 @@ mod tests {
     use super::crossing;
 
     #[test]
-    fn a_square_and_a_concave_star_are_simple() {
+    fn a_square_and_a_concave_cross_are_simple() {
         assert_eq!(
             crossing(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
             None
         );
-        let star: Vec<[f64; 2]> = (0..10)
-            .map(|k| {
-                let a = std::f64::consts::PI * k as f64 / 5.0;
-                let r = if k % 2 == 0 { 10.0 } else { 4.0 };
-                [r * a.cos(), r * a.sin()]
-            })
-            .collect();
-        assert_eq!(crossing(&star), None);
+        // A concave cross, with collinear points along two of its edges.
+        let cross = [
+            [1.0, 0.0],
+            [2.0, 0.0],
+            [2.0, 1.0],
+            [3.0, 1.0],
+            [3.0, 2.0],
+            [2.0, 2.0],
+            [2.0, 3.0],
+            [1.0, 3.0],
+            [1.0, 2.0],
+            [0.0, 2.0],
+            [0.0, 1.5],
+            [0.0, 1.0],
+            [1.0, 1.0],
+        ];
+        assert_eq!(crossing(&cross), None);
     }
 
     #[test]
