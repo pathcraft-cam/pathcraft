@@ -160,16 +160,16 @@ fn refused_by_name(r: &Report) {
     }
 }
 
-/// With the part at A0 throughout, only the move that first commands A is refused: it turns the
-/// joint from wherever it stood (D66). Every other move is judged as on a table, the burnt
-/// track among them.
+/// With the part at A0 throughout, only the retract before the first A word and the move that
+/// first commands A are refused: until then the joint stands anywhere (D66). Every other move
+/// is judged as on a table, the burnt track among them.
 #[test]
 fn a_program_at_a0_is_refused_only_where_it_sets_the_angle() {
     let l = program(&["G1 X20 S500 F1000"]);
     let r = run(&l);
     assert_eq!(
         lines_of(&r, code::UNSUPPORTED_AXIS_MODE),
-        vec![line_of(&l, "G0 A0")],
+        vec![line_of(&l, "G0 Z30"), line_of(&l, "G0 A0")],
         "{:?}",
         blocks(&r)
     );
@@ -200,16 +200,21 @@ fn a_rotary_rapid_with_the_beam_on_is_found() {
     let l = program(&["G1 X20 S500 F1000", "G1 S0", "G0 A90"]);
     let r = run(&l);
     assert_eq!(r.count(code::BEAM_ON_RAPID), 0, "{:?}", blocks(&r));
-    // The move setting A, the rotation, and the retract at A90.
+    // The retract before A is set, the move setting A, the rotation, and the retract at A90.
     assert_eq!(
         lines_of(&r, code::UNSUPPORTED_AXIS_MODE),
-        vec![line_of(&l, "G0 A0"), line_of(&l, "G0 A90"), l.len() - 1]
+        vec![
+            line_of(&l, "G0 Z30"),
+            line_of(&l, "G0 A0"),
+            line_of(&l, "G0 A90"),
+            l.len() - 1
+        ]
     );
 }
 
 /// Every move with the part turned is refused by name: the rotation, a burning feed at a fixed
-/// A90, a feed that turns A in inverse time and the rapid back, besides the move that first
-/// commands A; the burning move at A0 after them is judged (on the drawing, so no finding).
+/// A90, a feed that turns A in inverse time and the rapid back, besides the moves up to the one
+/// that first commands A; the burning move at A0 after them is judged (on the drawing, so no finding).
 #[test]
 fn every_move_with_the_part_turned_is_refused_by_name() {
     let l = program(&[
@@ -222,6 +227,7 @@ fn every_move_with_the_part_turned_is_refused_by_name() {
     ]);
     let r = run(&l);
     let want: Vec<usize> = [
+        "G0 Z30",
         "G0 A0",
         "G0 A90",
         "G1 X15 S500 F1000",
@@ -310,5 +316,121 @@ fn a_rotation_under_a_plane_clearance_stays_refused() {
             .any(|f| f.line == at && f.message.contains("plane clearance")),
         "{:?}",
         blocks(&r)
+    );
+}
+
+/// Before the program first commands A the part may stand at any angle (D66): every move there
+/// is refused by name, the burning one included, never judged as if A were 0.
+#[test]
+fn moves_before_the_first_a_word_are_refused() {
+    let l: Vec<String> = [
+        "(PathCraft rotary laser test)",
+        "G21",
+        "G17 G90 G91.1 G94",
+        "G54",
+        "G0 Z30",
+        "M4 S0",
+        "G0 X10 Y0",
+        "G1 X20 S500 F1000",
+        "G1 S0",
+        "M5",
+        "M2",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let r = run(&l);
+    assert!(!r.pass);
+    let want: Vec<usize> = ["G0 Z30", "G0 X10 Y0", "G1 X20 S500 F1000"]
+        .iter()
+        .map(|s| line_of(&l, s))
+        .collect();
+    assert_eq!(
+        lines_of(&r, code::UNSUPPORTED_AXIS_MODE),
+        want,
+        "{:?}",
+        blocks(&r)
+    );
+    for f in r.with_code(code::UNSUPPORTED_AXIS_MODE) {
+        assert!(
+            f.message.contains("D66") && f.message.contains("track"),
+            "{}",
+            f.message
+        );
+    }
+    assert_eq!(r.count(code::BEAM_ON_AT_END), 0);
+}
+
+/// A rapid with the beam on before A is commanded is still `beam_on_rapid`, without a point:
+/// the part's frame is unknown there.
+#[test]
+fn a_burning_rapid_before_the_first_a_word_has_no_point() {
+    let l: Vec<String> = [
+        "(PathCraft rotary laser test)",
+        "G21",
+        "G17 G90 G91.1 G94",
+        "G54",
+        "G0 Z30",
+        "M4 S500",
+        "G0 X10 Y0",
+        "S0",
+        "M5",
+        "M2",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let r = run(&l);
+    let f: Vec<_> = r.with_code(code::BEAM_ON_RAPID).collect();
+    assert_eq!(f.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(f[0].line, line_of(&l, "G0 X10 Y0"));
+    assert_eq!(f[0].at, None);
+}
+
+/// A feed that turns A with the beam off raises no beam finding; it is refused by name, and the
+/// beam ends off, so there is no `beam_on_at_end`.
+#[test]
+fn a_turning_feed_with_the_beam_off_raises_no_beam_finding() {
+    let l = program(&["G0 A90", "G93 G1 X20 A180 S0 F10", "G94"]);
+    let r = run(&l);
+    for c in [code::BEAM_ON_RAPID, code::BEAM_ON_AT_END, code::POWER_LIMIT] {
+        assert_eq!(r.count(c), 0, "{c}: {:?}", blocks(&r));
+    }
+    assert!(
+        lines_of(&r, code::UNSUPPORTED_AXIS_MODE).contains(&line_of(&l, "G93 G1 X20 A180 S0 F10"))
+    );
+    refused_by_name(&r);
+}
+
+/// A−0.0 and A360 put the part where A0 does, exactly: after the move that sets or turns to
+/// them, the burnt track is judged again (one off the drawing is `burn_outside`).
+#[test]
+fn a_minus_zero_and_a_full_turn_are_judged_as_a0() {
+    let mut l = program(&["G1 X20 S500 F1000"]);
+    let i = l.iter().position(|s| s == "G0 A0").expect("the A0 line");
+    l[i] = "G0 A-0.0".to_owned();
+    let r = run(&l);
+    assert_eq!(
+        lines_of(&r, code::UNSUPPORTED_AXIS_MODE),
+        vec![line_of(&l, "G0 Z30"), line_of(&l, "G0 A-0.0")],
+        "{:?}",
+        blocks(&r)
+    );
+    assert_eq!(r.count(code::BURN_OUTSIDE), 0);
+    let l = program(&["G1 S0", "G0 A360", "G1 X25 S500 F1000"]);
+    let r = run(&l);
+    assert_eq!(
+        lines_of(&r, code::UNSUPPORTED_AXIS_MODE),
+        vec![
+            line_of(&l, "G0 Z30"),
+            line_of(&l, "G0 A0"),
+            line_of(&l, "G0 A360")
+        ],
+        "{:?}",
+        blocks(&r)
+    );
+    assert_eq!(
+        lines_of(&r, code::BURN_OUTSIDE),
+        vec![line_of(&l, "G1 X25 S500 F1000")]
     );
 }

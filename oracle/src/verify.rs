@@ -2749,7 +2749,22 @@ impl<'a> Run<'a> {
                 fk::pose_of(chain, j)
                     .is_ok_and(|p| p.p == j.xyz && p.axis == pathcraft_geom::UnitVec3::Z)
             };
-            let turned = rotating || !plain(from) || !plain(to);
+            // A rotary joint the program has not commanded yet stands anywhere (D66), the
+            // move that first commands it included: the part's frame is unknown there.
+            let unset = [
+                (from.a.is_some(), st.rotary_set[0]),
+                (from.b.is_some(), st.rotary_set[1]),
+                (from.c.is_some(), st.rotary_set[2]),
+            ]
+            .iter()
+            .any(|&(on, set)| on && set.is_none_or(|i| st.index <= i));
+            let turned = if unset {
+                Some(PartFrame::Unknown)
+            } else if rotating || !plain(from) || !plain(to) {
+                Some(PartFrame::Turned)
+            } else {
+                None
+            };
             self.laser_motion(st, ev, from, to, feed.is_some(), arc, turned, col);
             return;
         }
@@ -3024,7 +3039,7 @@ impl<'a> Run<'a> {
         to: &Joints,
         feed: bool,
         arc: Option<&ArcPath>,
-        turned: bool,
+        turned: Option<PartFrame>,
         col: &mut Collector,
     ) {
         let (fi, line, column) = (st.fi, ev.line, ev.column);
@@ -3033,34 +3048,48 @@ impl<'a> Run<'a> {
             return;
         };
         let burning = st.spindle_on && st.rpm > 0.0;
-        // A move with the part turned (M7.8): the beam is judged as on any move (a rapid with
-        // it on is `beam_on_rapid`; the power and the end are judged at their own events), and
-        // the geometric checks are refused by name: the head against the part and the
-        // fixtures, and the burnt track and coverage against the drawing, which lies in the
-        // WCS XY plane. Its burning pieces are not added to the track.
-        if turned {
-            // The focus at the move's end in the workpiece frame.
-            let end = fk::pose_of(&self.input.kinematics, to)
-                .map_or(Vec3::new(f64::NAN, 0.0, 0.0), |p| p.p);
+        // A move with the part turned or its angle unknown (M7.8): the beam is judged as on
+        // any move (a rapid with it on is `beam_on_rapid`; the power and the end are judged at
+        // their own events), and the geometric checks are refused by name: the head against
+        // the part and the fixtures, and the burnt track and coverage against the drawing,
+        // which lies in the WCS XY plane. Its burning pieces are not added to the track.
+        if let Some(frame) = turned {
             if !feed && burning {
-                col.push(
-                    at(Finding::new(
-                        code::BEAM_ON_RAPID,
-                        Severity::Block,
-                        format!(
-                            "a rapid with the beam on (S{}): turn it off with S0 or M5 before every rapid",
-                            st.rpm
-                        ),
-                    ))
-                    .point(end.x, end.y, end.z),
+                let f = Finding::new(
+                    code::BEAM_ON_RAPID,
+                    Severity::Block,
+                    format!(
+                        "a rapid with the beam on (S{}): turn it off with S0 or M5 before every rapid",
+                        st.rpm
+                    ),
                 );
+                // The focus at the move's end in the workpiece frame, where the part's frame
+                // is known.
+                let end = match frame {
+                    PartFrame::Turned => fk::pose_of(&self.input.kinematics, to).ok(),
+                    PartFrame::Unknown => None,
+                };
+                col.push(at(match end {
+                    Some(p) => f.point(p.p.x, p.p.y, p.p.z),
+                    None => f,
+                }));
             }
             col.push(at(Finding::new(
                 code::UNSUPPORTED_AXIS_MODE,
                 Severity::Block,
-                "a laser program's move with the part turned: the head against the part and \
-                 the fixtures, and the burnt track and coverage against the drawing, are not \
-                 judged on a rotary move yet (M7.8)",
+                match frame {
+                    PartFrame::Turned => {
+                        "a laser program's move with the part turned: the head against the \
+                         part and the fixtures, and the burnt track and coverage against the \
+                         drawing, are not judged on a rotary move yet (M7.8)"
+                    }
+                    PartFrame::Unknown => {
+                        "a laser program's move before the program commands every rotary \
+                         joint (D66): the part may stand at any angle, so the head against the \
+                         part and the fixtures, and the burnt track and coverage against the \
+                         drawing, cannot be judged (M7.8)"
+                    }
+                },
             )));
             return;
         }
@@ -5829,6 +5858,15 @@ pub(crate) struct FileState {
     ended: bool,
     /// The file's arcs were reported as cut to an unstated accuracy (D94): once per file.
     arc_chords_reported: bool,
+}
+
+/// Why a laser program's move cannot be judged in the WCS as on a table (M7.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PartFrame {
+    /// The part is turned at either end of the move, or turns during it.
+    Turned,
+    /// A rotary joint the program has not commanded yet stands anywhere (D66).
+    Unknown,
 }
 
 /// What the clearance cylinder's rules leave of a rapid's piece (M6.6).

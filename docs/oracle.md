@@ -621,8 +621,8 @@ pub trait HeightField: StockModel {
      the move's ends) touches no stock and needs no stock sweep; one inside it, and every feed,
      is judged on the tri-dexel stock (below, M6.8), and the machine-frame fixtures, the unit's
      body among them, are judged on the joints of every move wherever it runs (below). A rotary
-     rapid under a plane clearance is `unsupported_axis_mode`; in a laser program see §2b item 6. Under the
-     cylinder, a program's first moves are known from its top. A rotary joint may stand
+     rapid under a plane clearance is `unsupported_axis_mode`; in a laser program see §2b
+     item 6. Under the cylinder, a program's first moves are known from its top. A rotary joint may stand
      anywhere when a file starts (D66), so until the program's first word for it
      (`gcode::Program::rotary_set`, absolute mode) its angle is the reader's assumption: before
      then only a move along Z to the cylinder's top, or one wholly at that height or above
@@ -1087,7 +1087,9 @@ material are not used; its part is what the head must not enter.
    Items 4 and 5 read the joints' XYZ as workpiece points with the head along +Z, and the
    drawing lies in the WCS XY plane, which holds only where the forward kinematics is the
    identity (exactly, at a rotary angle of 0). So a move with the part turned at either end,
-   or turning, is `unsupported_axis_mode` by name (the head, the fixtures, the burnt track and
+   or turning, or made before the program has commanded every rotary joint (D66: the joint
+   stands anywhere until then, the move that commands it included), is
+   `unsupported_axis_mode` by name (the head, the fixtures, the burnt track and
    coverage), and its burning pieces are not added to the track: every rotary laser program
    stays blocked until an oracle package judges the head on a turning move and the track
    against the wrapped drawing (M7.7's reference), before M7.18. Tests:
