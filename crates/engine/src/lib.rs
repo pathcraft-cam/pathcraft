@@ -587,6 +587,8 @@ mod step_tests;
 
 #[cfg(test)]
 mod faces_tests;
+#[cfg(test)]
+mod verify_ignore_tests;
 
 #[cfg(test)]
 mod threemf_tests;
