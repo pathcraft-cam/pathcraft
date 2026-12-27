@@ -33,6 +33,13 @@ probing, hold and resume) adds failure modes the oracle cannot see, such as lost
 overruns or a resume from the wrong line; if one comes after 1.0, it is a separate crate, not
 reachable from MCP, with its own safety review and owner decision.
 
+**Send to machine (D148, the owner, 2026-12-27)** is no sender: the desktop app writes the
+verified program, the bytes *Export* writes, to a file in its cache folder and starts the user's
+own G-code sender with it, as a preference's command line with a `{file}` placeholder, started
+directly (no shell). It is enabled exactly when *Export* is, reaches no network, exists in the
+desktop app only (never in the CLI, MCP or the control channel, so no agent starts a program)
+and leaves the file in place, since the sender may read it after PathCraft closes.
+
 ---
 
 ## 2. Crate map and layers

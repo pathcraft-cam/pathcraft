@@ -641,6 +641,22 @@ Exit criteria:
 - [ ] In the app, each of the four operations is made by picking in the 3D view, the edge chamfer too (an action test each).
 - [ ] The owner's run on the tealight star, signed off in the pull request that closes M2j.
 
+## M2k — Send to machine and triangular tabs (≈ 15 h)
+
+Blocked by: —
+
+Goal: the owner's requests from the review of the examples (2026-12-27): the verified program
+opened in the user's own G-code sender in one step (D148), and tabs whose section is a triangle,
+easier to break off and climbed at feed instead of stepped (D149). M2k.2 is the oracle's (D33)
+and lands before M2k.3.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2k.1 | Send to machine (D148): a preference for the sender's command line with a `{file}` placeholder (argument splitting without a shell, a missing placeholder an error at the preference), *Send to machine* in the ribbon and the Program's inspector, enabled exactly when *Export* is; the program's bytes as *Export* writes them into a file in the cache folder named after the job; the program started directly, a start failure shown with the OS's message; desktop only (no command, no MCP or control-channel method); action tests with a stand-in program that records its argument | 6 | |
+
+Exit criteria:
+- [ ] *Send to machine* starts the configured program with a file byte-identical to *Export*'s, only for a verified program (action tests), and is reachable from no command.
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
