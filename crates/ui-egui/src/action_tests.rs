@@ -55,6 +55,20 @@ const BLOCK_PATH: &str = crate::abs!("/w/block.stl");
 const EXAMPLE_JOB: &str = crate::abs!("/w/examples/07-pocket-rect/job.json");
 const EXAMPLE_PART: &str = crate::abs!("/w/examples/07-pocket-rect/part.dxf");
 
+/// The send host of the sessions (M2k.1): the cache folder in memory, and a start that starts
+/// nothing (`send_tests` starts a stand-in sender).
+struct NoteSend;
+
+impl crate::send::SendHost for NoteSend {
+    fn folder(&mut self) -> Result<String, String> {
+        Ok(crate::abs!("/cache").to_owned())
+    }
+
+    fn start(&mut self, _program: &str, _args: &[String]) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// One command as the engine saw it: id, params and result.
 type Call = (String, Value, Result<Value, CommandError>);
 
@@ -614,6 +628,10 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     dialog.pick(crate::abs!("/w/out4.nc"));
     s.click("Export G-code…");
     s.click(crate::export::RECALCULATE);
+    // Send to machine (M2k.1, D148): the program written to the cache folder as Export
+    // writes it, then the sender started (the session's host notes it, starting nothing).
+    s.click("Job");
+    s.click(crate::send::SEND);
 
     // Save as, Save, Open: the native dialogs pick the paths (M2b.5).
     s.click("Job");
@@ -763,6 +781,15 @@ fn session_with(
     let dialog = FakeDialog::default();
     let folders = FakeFolders::default();
     let settings = MemSettings::over(&files);
+    // A G-code sender for *Send to machine* (M2k.1).
+    settings.store.borrow_mut().insert(
+        crate::prefs::PREFS_NAME.into(),
+        serde_json::to_vec(&json!({
+            "schema": crate::prefs::PREFS_SCHEMA,
+            "sender": "sender {file}",
+        }))
+        .unwrap_or_default(),
+    );
     if !recent.entries().is_empty() {
         settings
             .store
@@ -778,6 +805,7 @@ fn session_with(
         .with_dialog(Box::new(dialog.clone()))
         .with_settings(Box::new(settings))
         .with_file_manager(Box::new(folders.clone()))
+        .with_send_host(Box::new(NoteSend))
         .with_examples(vec![example], None);
     let shell = match autosave {
         Some(a) => shell.with_autosave(Box::new(a)),
@@ -1037,6 +1065,14 @@ fn every_ui_action_maps_to_a_registry_id() {
     ] {
         assert!(main.files.contains_key(f), "{f}");
     }
+    // Send to machine wrote its file to the cache folder (M2k.1).
+    assert!(
+        main.files
+            .keys()
+            .any(|f| f.starts_with(crate::abs!("/cache")) && f.ends_with(".nc")),
+        "{:?}",
+        main.files.keys().collect::<Vec<_>>()
+    );
     // Each start screen session ended with a job open and no error, but the one before the
     // last, whose calculation is refused for its drawing's crossing curves (issue 467).
     let crossing = sessions.len() - 2;

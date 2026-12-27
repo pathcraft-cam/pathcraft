@@ -109,10 +109,10 @@ mod tests {
             .join(format!("pathcraft-cache-{}", std::process::id()))
             .join("pathcraft");
         let mut host = NativeSend::new(Ok(dir.clone()));
-        assert_eq!(host.folder().as_deref(), dir.to_str());
+        assert_eq!(host.folder().ok().as_deref(), dir.to_str());
         assert!(dir.is_dir());
         assert_eq!(
-            host.folder().as_deref(),
+            host.folder().ok().as_deref(),
             dir.to_str(),
             "made once, then used"
         );

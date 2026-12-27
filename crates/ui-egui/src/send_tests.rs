@@ -30,12 +30,12 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
-use std::time::Instant;
 
 /// The argument that tells [`stand_in`] where to record what it was given.
 const RECORD: &str = "pathcraft-record:";
-/// How long a test waits for the stand-in to have recorded its arguments.
-const STAND_IN_WAIT: Duration = Duration::from_secs(60);
+/// How often, and how far apart, a test looks for what the stand-in recorded: a minute at most.
+const STAND_IN_POLLS: u32 = 3000;
+const STAND_IN_POLL: Duration = Duration::from_millis(20);
 /// The cache folder of the tests, with a space in it.
 const CACHE: &str = crate::abs!("/cache dir/pathcraft");
 
@@ -54,12 +54,15 @@ fn stand_in() {
     std::fs::rename(&tmp, record).unwrap();
 }
 
+/// A sender started: its program and arguments.
+type Start = (String, Vec<String>);
+
 /// The send host of the tests: the cache folder in memory (the engine writes the file through
 /// the test's `Files`), the sender started as the desktop app starts it, and each start noted.
 #[derive(Clone)]
 struct TestSend {
     folder: Result<String, String>,
-    started: Rc<RefCell<Vec<(String, Vec<String>)>>>,
+    started: Rc<RefCell<Vec<Start>>>,
 }
 
 impl TestSend {
@@ -106,13 +109,14 @@ fn stand_in_line(record: &std::path::Path) -> String {
 
 /// What the stand-in recorded, once it has.
 fn recorded(record: &std::path::Path) -> Vec<String> {
-    let start = Instant::now();
+    let mut polls = 0;
     while !record.exists() {
+        polls += 1;
         assert!(
-            start.elapsed() < STAND_IN_WAIT,
+            polls < STAND_IN_POLLS,
             "the stand-in sender recorded nothing"
         );
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(STAND_IN_POLL);
     }
     let text = std::fs::read_to_string(record).unwrap();
     text.lines().map(str::to_owned).collect()
@@ -207,7 +211,10 @@ fn the_sender_gets_a_file_byte_identical_to_the_export() {
     // Again, from the Program's inspector: the file is written over, the sender starts again.
     std::fs::remove_file(&record).unwrap();
     click(&mut h, "Program of top");
-    Script::new(&mut h).click_button(SEND);
+    // The ribbon's is drawn first, the inspector's second.
+    assert_eq!(h.get_all_by_label(SEND).count(), 2);
+    h.get_all_by_label(SEND).nth(1).unwrap().click();
+    h.run();
     assert_eq!(recorded(&record).last(), Some(&sent_path));
     assert_eq!(send.started.borrow().len(), 2);
     assert_eq!(files.get(&sent_path).unwrap(), exported);
@@ -226,7 +233,10 @@ fn send_is_disabled_for_an_unverified_program() {
     let why = h.state().export_lock().unwrap();
     assert_eq!(h.state().send_ready(), Err(format!("Export locked: {why}")));
     click(&mut h, "Job");
-    assert!(h.get_by_label(SEND).accesskit_node().is_disabled());
+    assert!(
+        h.get_all_by_label(SEND)
+            .all(|n| n.accesskit_node().is_disabled())
+    );
 
     // The clamp in the facing passes' way: the oracle blocks the program.
     click(&mut h, "Calculate all");
@@ -241,9 +251,16 @@ fn send_is_disabled_for_an_unverified_program() {
         .unwrap();
     assert_eq!(h.state().send_ready(), export, "Export's reason");
     click(&mut h, "Job");
-    assert!(h.get_by_label(SEND).accesskit_node().is_disabled());
     click(&mut h, "Program of top");
-    assert!(h.get_by_label(SEND).accesskit_node().is_disabled());
+    assert_eq!(
+        h.get_all_by_label(SEND).count(),
+        2,
+        "the ribbon's and the inspector's"
+    );
+    assert!(
+        h.get_all_by_label(SEND)
+            .all(|n| n.accesskit_node().is_disabled())
+    );
 
     // Called anyway: refused with the lock, nothing written, nothing started.
     h.state_mut().send_to_machine();
@@ -260,7 +277,10 @@ fn send_is_disabled_for_an_unverified_program() {
     assert_eq!(h.state().export_lock(), None);
     assert!(h.state().send_ready().is_err());
     click(&mut h, "Job");
-    assert!(h.get_by_label(SEND).accesskit_node().is_disabled());
+    assert!(
+        h.get_all_by_label(SEND)
+            .all(|n| n.accesskit_node().is_disabled())
+    );
 }
 
 /// A command line without `{file}` is an error at the preference: the dialog shows it under
@@ -287,7 +307,7 @@ fn a_missing_placeholder_is_an_error_at_the_preference() {
     s.type_into(SENDER, "\"/opt/my sender/run\" --open");
     let error = "G-code sender: The command line has no {file}";
     assert!(
-        h.query_by_label_contains(error).is_some(),
+        h.query_all_by_label_contains(error).count() >= 1,
         "the error is shown at the field"
     );
     assert!(
@@ -297,7 +317,7 @@ fn a_missing_placeholder_is_an_error_at_the_preference() {
     );
     // An empty program is the field's error too.
     Script::new(&mut h).type_into(SENDER, "\"\" {file}");
-    assert!(h.query_by_label_contains("is empty").is_some());
+    assert!(h.query_all_by_label_contains("is empty").count() >= 1);
     // With {file} it applies.
     Script::new(&mut h).type_into(SENDER, "\"/opt/my sender/run\" --open {file}");
     click(&mut h, crate::prefs::APPLY);

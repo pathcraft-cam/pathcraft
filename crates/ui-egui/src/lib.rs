@@ -985,8 +985,6 @@ mod reuse_tests;
 #[cfg(test)]
 mod ribbon_tests;
 #[cfg(test)]
-mod send_tests;
-#[cfg(test)]
 mod rotary_tests;
 #[cfg(test)]
 mod selection_body_tests;
@@ -994,6 +992,8 @@ mod selection_body_tests;
 mod selection_filter_tests;
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod send_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

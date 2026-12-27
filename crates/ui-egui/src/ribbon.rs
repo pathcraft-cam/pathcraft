@@ -36,7 +36,7 @@
 //! * Job: New (New job; the machine it is for in its tooltip), File (Open… with the file dialog, Save,
 //!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup; a setup is removed by the
 //!   bin on its row in the job tree, D62), Tools
-//!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Machine (Send to
+//!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Send (Send to
 //!   machine: the verified program opened in the user's G-code sender, enabled exactly when
 //!   the program bar's Export is, [`crate::send`], D148), Preferences (Preferences…, the dialog
 //!   of [`crate::prefs`]);
@@ -128,7 +128,7 @@ pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
             "History",
             "Setups",
             "Tools",
-            "Machine",
+            "Send",
             "Preferences",
         ],
         RibbonTab::Geometry => vec!["Import", "Arrange", "Nest"],
@@ -631,7 +631,7 @@ impl Shell {
         // The Preferences dialog (M2c.4), with or without a job.
         // D148 (M2k.1): the verified program opened in the user's own G-code sender, enabled
         // exactly when Export is ([`crate::send`]).
-        theme::ribbon_group(ui, "Machine", |ui| {
+        theme::ribbon_group(ui, "Send", |ui| {
             let ready = self.send_ready();
             if ribbon_button(
                 ui,
