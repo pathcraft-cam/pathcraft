@@ -321,17 +321,21 @@ mod tests {
     #[test]
     fn the_examples_are_the_corpus_jobs() {
         let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus");
-        let (list, note) = examples(Some(corpus.to_owned()));
+        let (list, note) = examples(Some(corpus.to_owned()), None);
         assert_eq!(note, None);
         let names: Vec<&str> = list.iter().map(|e| e.name.as_str()).collect();
         assert!(names.contains(&"07-pocket-rect"), "{names:?}");
-        assert!(names.windows(2).all(|w| w[0] < w[1]));
+        // In name order within each group (M2l.1).
+        assert!(
+            list.windows(2)
+                .all(|w| w[0].group != w[1].group || w[0].name < w[1].name)
+        );
         for e in &list {
             assert!(Path::new(&e.job).is_absolute() && Path::new(&e.job).is_file());
         }
         let pocket = list.iter().find(|e| e.name == "07-pocket-rect").unwrap();
         assert!(pocket.notes.contains("pocket"), "{}", pocket.notes);
-        let (list, note) = examples(Some("/no/such/corpus".into()));
+        let (list, note) = examples(Some("/no/such/corpus".into()), None);
         assert!(list.is_empty());
         assert!(note.unwrap().contains("PATHCRAFT_EXAMPLES"));
     }
