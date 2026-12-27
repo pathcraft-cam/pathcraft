@@ -111,6 +111,63 @@ pub(crate) fn holes(
     Ok((holes, diags))
 }
 
+/// How much smaller than the tool a drawn hole may be before drilling it is refused: the
+/// tolerance of the comparison, not a fit (a drill cuts its own diameter).
+const HOLE_SMALLER: f64 = 1e-3;
+
+/// Refuses holes the tool is larger than, before anything is planned: drilling them would cut
+/// them oversized, a gouge the verifier reports only as unnamed findings after the whole program
+/// is computed. The error names both diameters and every such contour, each as a detail at its
+/// curve and centre.
+fn too_small(holes: &[(usize, Vec3, f64)], d_tool: f64, op: &str) -> Result<(), StrategyError> {
+    let small: Vec<_> = holes
+        .iter()
+        .filter(|&&(_, _, d)| d < d_tool - HOLE_SMALLER)
+        .collect();
+    let Some(&&(first, _, d_first)) = small.first() else {
+        return Ok(());
+    };
+    let mm = crate::engrave::mm;
+    let what = if small.len() == 1 {
+        format!(
+            "the hole of contour {} (diameter {} mm)",
+            crate::contour_number(first),
+            mm(d_first)
+        )
+    } else {
+        format!(
+            "{} selected holes, the first of them contour {} (diameter {} mm)",
+            small.len(),
+            crate::contour_number(first),
+            mm(d_first)
+        )
+    };
+    let mut e = StrategyError::new(
+        code::HOLE_SMALLER_THAN_TOOL,
+        format!("{op}/tool"),
+        format!(
+            "the tool cuts {} mm, larger than {what}. Choose a tool no larger than the hole, or \
+             leave the hole out of the selection",
+            mm(d_tool)
+        ),
+    );
+    e.details = small
+        .iter()
+        .map(|&&(i, p, d)| crate::ErrorDetail {
+            code: code::HOLE_SMALLER_THAN_TOOL,
+            message: format!(
+                "contour {} is a hole of diameter {} mm; the tool cuts {} mm",
+                crate::contour_number(i),
+                mm(d),
+                mm(d_tool)
+            ),
+            curves: vec![i],
+            at: Some(pathcraft_geom::Vec2::new(p.x, p.y)),
+        })
+        .collect();
+    Err(e)
+}
+
 impl Strategy for Drill {
     fn plan(&self, ctx: &Context) -> Result<Plan, StrategyError> {
         let op = ctx.op_pointer.as_str();
@@ -126,6 +183,15 @@ impl Strategy for Drill {
                 "drilling plunges straight down; this tool cannot cut at its centre".to_owned(),
             );
         }
+        let (holes, mut diagnostics) = holes(self, ctx)?;
+        if holes.is_empty() {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/geometry/select",
+                "no full circles to drill among the selected curves".to_owned(),
+            );
+        }
+        too_small(&holes, d_tool, op)?;
         let top = ctx.heights.top.unwrap_or(ctx.stock.max.z);
         let Some(bottom) = ctx.heights.bottom else {
             return err(
@@ -192,30 +258,9 @@ impl Strategy for Drill {
             _ => None,
         };
 
-        let (holes, mut diagnostics) = holes(self, ctx)?;
-        if holes.is_empty() {
-            return err(
-                code::NOTHING_TO_CUT,
-                "/geometry/select",
-                "no full circles to drill among the selected curves".to_owned(),
-            );
-        }
         let mut chains = Vec::with_capacity(holes.len() * depths.len());
         for (i, p, d) in holes {
-            if d < d_tool - 1e-3 {
-                diagnostics.push(Diagnostic {
-                    severity: Severity::Warning,
-                    code: code::HOLE_SMALLER_THAN_TOOL,
-                    pointer: format!("{op}/geometry/select"),
-                    message: format!(
-                        "contour {no} is a hole of diameter {d} mm at ({:.3}, {:.3}); the tool cuts \
-                         {d_tool} mm",
-                        p.x,
-                        p.y,
-                        no = crate::contour_number(i)
-                    ),
-                });
-            } else if d > d_tool + HOLE_FIT {
+            if d > d_tool + HOLE_FIT {
                 // D48: drilling cuts the tool's diameter, so the hole comes out undersized.
                 diagnostics.push(Diagnostic {
                     severity: Severity::Warning,
@@ -223,8 +268,8 @@ impl Strategy for Drill {
                     pointer: format!("{op}/geometry/select"),
                     message: format!(
                         "contour {no} is a hole of diameter {d} mm at ({:.3}, {:.3}); drilling cuts \
-                         it at the tool's {d_tool} mm. Use a drill of the hole's diameter, or a \
-                         pocket or helical operation",
+                         it at the tool's {d_tool} mm. Use a drill of the hole's diameter, or cut \
+                         the hole with a pocket or a profile",
                         p.x,
                         p.y,
                         no = crate::contour_number(i)

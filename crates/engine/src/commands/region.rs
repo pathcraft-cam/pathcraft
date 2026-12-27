@@ -62,7 +62,7 @@ pub struct RegionParams {
     pub setup: Option<String>,
     /// The operation as in the job file, as it would be: an operation of the setup with the
     /// same `id` is replaced by it, otherwise it is added after the setup's operations (without
-    /// an `id` it gets the first free `op-<n>`). Nothing is changed in the job.
+    /// an `id` it is named by its kind, as `op.add` names it). Nothing is changed in the job.
     pub op: Value,
     /// Tools to add to the job's tools for this call, as in the job file (`{ "id", "tool" }`):
     /// a tool the operation names that the job does not have yet (one of the user's library).
@@ -303,16 +303,16 @@ impl Command for Region {
                 );
             }
             None => {
-                let used: std::collections::BTreeSet<String> = loaded
-                    .job
-                    .setups
-                    .iter()
-                    .flat_map(|s| s.operations.iter().map(|o| o.id.clone()))
-                    .collect();
-                let n = (1..=used.len().saturating_add(1))
-                    .find(|n| !used.contains(&format!("op-{n}")))
-                    .unwrap_or(1);
-                let id = format!("op-{n}");
+                let id = super::edit::free_op_id(
+                    |id| {
+                        loaded
+                            .job
+                            .setups
+                            .iter()
+                            .any(|s| s.operations.iter().any(|o| o.id == id))
+                    },
+                    &op.get("kind").cloned().unwrap_or_default(),
+                );
                 op.insert("id".into(), Value::String(id.clone()));
                 id
             }

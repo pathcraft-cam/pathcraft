@@ -58,18 +58,29 @@ fn offered<'a>(job: &'a Value, library: &'a [Value]) -> impl Iterator<Item = &'a
 /// with the words it shows: "flat6.35 (from your tool library, demo)", or, where the job uses
 /// its id, "flat6 (from your tool library, added as flat6-2)"; with tools of several
 /// libraries, each names its own ("from Shop"). A job tool shows its id.
-pub(crate) fn tool_choices(job: &Value, library: &[Value]) -> (Vec<String>, Vec<(String, String)>) {
+///
+/// Only the tools an operation of `kind` (as in the job file) plans with are offered
+/// (`pathcraft_engine::commands::tools::operation_takes_tool`, M2l.7), and the tool `chosen`,
+/// so a choice made before stays shown and planning names what is wrong with it.
+pub(crate) fn tool_choices(
+    job: &Value,
+    library: &[Value],
+    kind: &Value,
+    chosen: &str,
+) -> (Vec<String>, Vec<(String, String)>) {
+    let takes = |t: &Value| pathcraft_engine::commands::tools::operation_takes_tool(kind, t);
     let mut values: Vec<String> = job["tools"]
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|t| takes(t) || t["id"] == chosen)
         .filter_map(|t| t["id"].as_str().map(str::to_owned))
         .collect();
     let several = library
         .first()
         .is_some_and(|f| library.iter().any(|t| library_of(t) != library_of(f)));
     let mut texts = Vec::new();
-    for t in offered(job, library) {
+    for t in offered(job, library).filter(|t| takes(t) || library_choice(t) == chosen) {
         let id = t["id"].as_str().unwrap_or_default();
         let entry = crate::tool_library::entry_for_job(job, library_of(t), t);
         let mut notes = vec![if several {
@@ -180,7 +191,7 @@ mod tests {
             { "id": "ball6", "library": "Shop", "tool": { "number": 7, "name": "ball6",
               "cutter": { "kind": "flat", "d": 6.0 } } },
         ] });
-        let (values, texts) = tool_choices(&job, &library);
+        let (values, texts) = tool_choices(&job, &library, &Value::Null, "");
         assert_eq!(
             values,
             ["flat6", "ball6", "library:flat3@Shop", "library:flat6@Shop"]
@@ -199,7 +210,7 @@ mod tests {
             ]
         );
         // No job tools: the library's alone.
-        let (values, _) = tool_choices(&json!({ "tools": [] }), &library);
+        let (values, _) = tool_choices(&json!({ "tools": [] }), &library, &Value::Null, "");
         assert_eq!(
             values,
             [
@@ -219,7 +230,7 @@ mod tests {
             lib_tool("Bench @ home", "flat6", 6.0, true),
         ];
         let job = json!({ "tools": [] });
-        let (values, texts) = tool_choices(&job, &library);
+        let (values, texts) = tool_choices(&job, &library, &Value::Null, "");
         assert_eq!(values, ["library:flat6@Shop", "library:flat6@Bench @ home"]);
         assert_eq!(texts[0].1, "flat6 (from Shop)");
         assert_eq!(texts[1].1, "flat6 (from Bench @ home, demo)");
@@ -230,7 +241,7 @@ mod tests {
         // With Shop's copy in the job, Bench's is still offered, under a free id.
         let job = json!({ "tools": [{ "id": "flat6", "library": "Shop",
             "tool": { "number": 1, "cutter": { "kind": "flat", "d": 6.0 } } }] });
-        let (values, texts) = tool_choices(&job, &library);
+        let (values, texts) = tool_choices(&job, &library, &Value::Null, "");
         assert_eq!(values, ["flat6", "library:flat6@Bench @ home"]);
         assert_eq!(
             texts[0].1,
@@ -287,5 +298,41 @@ mod tests {
         let op = json!({ "tool": "library:x" });
         let (_, entry) = with_library_tool(&job, &bare, &op).unwrap().unwrap();
         assert!(entry.get("library").is_none());
+    }
+
+    /// An operation is offered only the tools it plans with, and the one already chosen.
+    #[test]
+    fn only_the_tools_the_operation_takes_are_offered() {
+        let library = [
+            lib_tool("Shop", "flat3", 3.0, false),
+            lib_tool("Shop", "ball6", 6.0, false),
+        ];
+        let mut ball = lib_tool("", "ball-job", 6.0, false);
+        ball["tool"]["cutter"] = json!({ "kind": "ball", "d": 6.0 });
+        let mut lib_ball = library[1].clone();
+        lib_ball["tool"]["cutter"] = json!({ "kind": "ball", "d": 6.0 });
+        let library = [library[0].clone(), lib_ball];
+        let job = json!({ "tools": [
+            { "id": "flat6", "tool": { "number": 1, "cutter": { "kind": "flat", "d": 6.0 } } },
+            ball,
+        ] });
+        let drill = json!({ "drill": {} });
+        let (values, _) = tool_choices(&job, &library, &drill, "");
+        assert_eq!(values, ["flat6", "library:flat3@Shop"]);
+        // A 3D finish takes the ball end mills.
+        let raster = json!({ "dropcutter": {} });
+        let (values, _) = tool_choices(&job, &library, &raster, "");
+        assert_eq!(
+            values,
+            [
+                "flat6",
+                "ball-job",
+                "library:flat3@Shop",
+                "library:ball6@Shop"
+            ]
+        );
+        // The chosen tool stays, though the drill refuses it.
+        let (values, _) = tool_choices(&job, &library, &drill, "ball-job");
+        assert_eq!(values, ["flat6", "ball-job", "library:flat3@Shop"]);
     }
 }

@@ -1034,6 +1034,33 @@ pub(crate) fn apply_and_validate(
     validate(ctx, &v, origin)
 }
 
+/// The id an operation of `kind` (as in the job file: `{ "drill": { … } }`) gets when it is
+/// added without one: its kind's name (`drill`), or with the first free number from 2 where the
+/// job uses that (`drill-2`), so the job tree reads what each operation is. A kind whose name is
+/// no id (an invalid kind, which validation then reports) is named `op`. `used` says whether the
+/// job has an operation of an id. The one rule for `op.add`, `region.preview` and the shell.
+pub fn free_op_id(used: impl Fn(&str) -> bool, kind: &Value) -> String {
+    let name = kind
+        .as_object()
+        .and_then(|m| m.keys().next().map(String::as_str))
+        .or_else(|| kind.as_str())
+        .filter(|k| {
+            !k.is_empty()
+                && k.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+        .unwrap_or("op");
+    if !used(name) {
+        return name.to_owned();
+    }
+    // At most as many ids are used as the job has operations, which a job's size bounds, and
+    // one of the first `u32::MAX` numbers is free long before.
+    (2..=u32::MAX)
+        .map(|n| format!("{name}-{n}"))
+        .find(|id| !used(id))
+        .unwrap_or_else(|| name.to_owned())
+}
+
 pub struct OpAdd;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1042,7 +1069,7 @@ pub struct OpAddParams {
     /// The setup id. Default: the job's only setup.
     #[serde(default)]
     pub setup: Option<String>,
-    /// The operation, as in the job file. Without `id` it gets the first free `op-<n>`.
+    /// The operation, as in the job file. Without `id` it is named by its kind (`drill`, `drill-2`).
     pub op: Value,
     /// Its place in the setup's run order (0 = first). Default: last.
     #[serde(default)]
@@ -1060,8 +1087,8 @@ impl Command for OpAdd {
             body: "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and \
                    validated with the whole job; an invalid one changes nothing and every problem \
                    is located in the job as the edit would have left it. Without `setup` it goes \
-                   to the job's only setup; without an `id` it gets the first free \
-                   `op-<n>`, returned as `op_id`; without `index` it runs last.\n\n\
+                   to the job's only setup; without an `id` it is named by its kind \
+                   (`facing`, or `facing-2` where the job has a `facing`), returned as `op_id`; without `index` it runs last.\n\n\
                    Errors: `invalid_job` when the operation or the job with it is invalid (an \
                    unknown tool, a field out of range): fix the fields the diagnostics point at; \
                    `no_open_job`: call `job.open` or `job.new` first."
@@ -1077,7 +1104,7 @@ impl Command for OpAdd {
                     } }),
                     expect: Expect::Ok(Some(json!({
                         "changed": ["/setups/0/operations"], "modified": true,
-                        "undo": 1, "redo": 0, "op_id": "op-2"
+                        "undo": 1, "redo": 0, "op_id": "facing"
                     }))),
                 },
                 Example {
@@ -1131,15 +1158,14 @@ impl Command for OpAdd {
                 );
             }
             None => {
-                let used: std::collections::BTreeSet<&str> = job
-                    .setups
-                    .iter()
-                    .flat_map(|s| s.operations.iter().map(|o| o.id.as_str()))
-                    .collect();
-                let n = (1..=used.len().saturating_add(1))
-                    .find(|n| !used.contains(format!("op-{n}").as_str()))
-                    .unwrap_or(1);
-                let id = format!("op-{n}");
+                let id = free_op_id(
+                    |id| {
+                        job.setups
+                            .iter()
+                            .any(|s| s.operations.iter().any(|o| o.id == id))
+                    },
+                    &m.get("kind").cloned().unwrap_or_default(),
+                );
                 m.insert("id".into(), Value::String(id.clone()));
                 id
             }

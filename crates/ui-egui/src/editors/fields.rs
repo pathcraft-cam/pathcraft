@@ -159,14 +159,14 @@ fn name_tooltip(named_by: &str) -> String {
     )
 }
 
-/// An operation's Name (its id, M2c.1); a new operation's may be left empty for the first
-/// free `op-<n>`.
+/// An operation's Name (its id, M2c.1); a new operation's may be left empty to be named by its
+/// kind.
 pub(crate) fn op_name_field(new: bool) -> Field {
     let f = Field::new("Operation name", "/id", Kind::Text { required: !new })
         .hint("A short name, unique in the job: pocket, outline");
     if new {
-        f.default_text("next free op-<n>").tooltip(&format!(
-            "{} Left empty, the engine gives the first free op-1, op-2, …",
+        f.default_text("named by its kind").tooltip(&format!(
+            "{} Left empty, it is named by its kind: drill, or drill-2 where the job has a drill.",
             name_tooltip("operations")
         ))
     } else {
@@ -648,6 +648,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         // Adaptive clearing (M4.4, M4.11): its engagement target and stepover first; the radii
         // default to the tool's, so they are advanced.
         "adaptive" => adaptive_fields(&k),
+        // The holes' diameter range in the main section: which circles a drill takes is its
+        // first question (M2l.7).
         "drill" => (
             vec![
                 Field::new(
@@ -686,8 +688,6 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      (G82). Peck: in steps, retracting after each (G83). Written as plain \
                      moves.",
                 ),
-            ],
-            vec![
                 Field::new(
                     "Hole diameters (mm)",
                     &format!("{k}/diameters"),
@@ -701,6 +701,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     "Leave both empty to drill every full circle of the selection. Circles \
                      outside the range are reported, never skipped silently.",
                 ),
+            ],
+            vec![
                 Field::num("R plane above top (mm)", &format!("{k}/clearance"))
                     .default_text(&c.units.num(2.0))
                     .hint("Where each hole starts at feed, above the top")

@@ -138,8 +138,8 @@ pub(crate) enum Place {
     At(String),
     /// Appended to the array at this pointer (a new tool or setup).
     Append(String),
-    /// A new operation appended to setup `n`; the engine gives it the first free `op-<n>` id
-    /// when it has none.
+    /// A new operation appended to setup `n`; the engine names it by its kind when it has no
+    /// id (`drill`, `drill-2`).
     NewOp(usize),
     /// No value of the job: the parameters of a command (the *Nest* editor's, M5.20,
     /// `crate::nest`), which the command checks itself. Leaving a field checks nothing against
@@ -794,7 +794,8 @@ impl Shell {
                     && let Some(m) = op.as_object_mut()
                 {
                     // The id the engine picks.
-                    m.insert("id".into(), Value::String(free_op_id(&job)));
+                    let id = free_op_id(&job, &value);
+                    m.insert("id".into(), Value::String(id));
                 }
                 let ptr = format!("/setups/{s}/operations");
                 match job.pointer_mut(&ptr).and_then(Value::as_array_mut) {
@@ -1005,9 +1006,9 @@ impl Shell {
             });
     }
 
-    /// What an operation of setup `s` with tool `tool` (a tool choice: the job's, or one of
-    /// the user's library, M2b.18) shows besides itself.
-    fn op_context(&self, s: usize, tool: &str) -> OpContext {
+    /// What an operation of setup `s` of kind `kind` (as in the job file) with tool `tool` (a
+    /// tool choice: the job's, or one of the user's library, M2b.18) shows besides itself.
+    fn op_context(&self, s: usize, kind: &Value, tool: &str) -> OpContext {
         let Some(j) = &self.ws.job else {
             return OpContext::default();
         };
@@ -1028,7 +1029,7 @@ impl Shell {
             }
             _ => None,
         };
-        let (tools, tool_texts) = tool_choice::tool_choices(&j.job, library);
+        let (tools, tool_texts) = tool_choice::tool_choices(&j.job, library, kind, tool);
         // A setup held on a rotary axis: the index angle on its joint (M6.16).
         let index = j
             .setups()
@@ -1075,7 +1076,7 @@ impl Shell {
             Some(t) => t.trim().to_owned(),
             None => form.source["tool"].as_str().unwrap_or_default().to_owned(),
         };
-        let mut ctx = self.op_context(s, &tool);
+        let mut ctx = self.op_context(s, &form.source["kind"], &tool);
         self.choice_context(&mut ctx, key, &form.source);
         let mut fields = op_fields(&kind, &ctx);
         if key == "new-op" {
@@ -1153,7 +1154,7 @@ impl Shell {
             );
         }
         ui.add_space(theme::space::XS);
-        let mut ctx = self.op_context(s, op["tool"].as_str().unwrap_or_default());
+        let mut ctx = self.op_context(s, &op["kind"], op["tool"].as_str().unwrap_or_default());
         self.choice_context(&mut ctx, &key, &shown);
         // The feeds against the tool's library preset (M2d.9): a row of buttons under them.
         let fields = op_fields(&kind, &ctx);
@@ -1436,8 +1437,8 @@ impl Shell {
         );
     }
 
-    /// A new operation: its form starts from the kind's defaults, the job's first tool and that
-    /// tool's preset for the stock's material, if it has one ([`follow_tool`]); feeds are
+    /// A new operation: its form starts from the kind's defaults, the job's first tool the kind
+    /// plans with and that tool's preset for the stock's material, if it has one ([`follow_tool`]); feeds are
     /// never made up. A job without tools starts with none chosen: a tool of the user's library
     /// is the user's choice, never taken for granted (M2b.18).
     fn new_op_editor(&mut self, ui: &mut Ui, kind: &str) {
@@ -1465,9 +1466,19 @@ impl Shell {
             .filter(|p| p.kind == kind && j.find_op(&p.before).is_some());
         let tool = match &preset {
             Some(p) => p.template["tool"].clone(),
-            None => job[if laser { "lasers" } else { "tools" }]
+            None if laser => job["lasers"]
                 .get(0)
                 .map_or(Value::Null, |t| t["id"].clone()),
+            // The job's first tool the operation plans with (M2l.7); none chosen without one.
+            None => {
+                let new = json!({ kind: new_kind(kind) });
+                job["tools"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|t| pathcraft_engine::commands::tools::operation_takes_tool(&new, t))
+                    .map_or(Value::Null, |t| t["id"].clone())
+            }
         };
         // The stock top in the setup's workpiece frame (for a new isolation's depth, M5.9),
         // from the job, not the 3D view's scene, which may still show an earlier stock.
@@ -1513,7 +1524,8 @@ impl Shell {
         let filled = match &preset {
             Some(_) => BTreeMap::new(),
             None => {
-                let probe = op_fields(kind, &self.op_context(s, tool.as_str().unwrap_or_default()));
+                let ctx = self.op_context(s, &template["kind"], tool.as_str().unwrap_or_default());
+                let probe = op_fields(kind, &ctx);
                 let mut ptrs = std::collections::BTreeSet::new();
                 crate::form::walk(&probe, false, &mut |f, _| {
                     ptrs.insert(f.ptr.clone());
@@ -1583,7 +1595,7 @@ impl Shell {
             .filter(|f| f.source == template)
             .and_then(|f| f.values.get("/tool").cloned())
             .unwrap_or_else(|| tool.as_str().unwrap_or_default().to_owned());
-        let mut ctx = self.op_context(s, &chosen);
+        let mut ctx = self.op_context(s, &template["kind"], &chosen);
         self.choice_context(&mut ctx, "new-op", &template);
         let mut fields = op_fields(kind, &ctx);
         // A new operation's name may be left empty: the engine gives it the first free one.
@@ -1648,7 +1660,7 @@ impl Shell {
             // The id the engine would give it (`op.add`), which the selection follows.
             let id = match op["id"].as_str() {
                 Some(id) => id.to_owned(),
-                None => free_op_id(&job),
+                None => free_op_id(&job, &op),
             };
             op["id"] = json!(id);
             let place = at.map_or("-".to_owned(), |o| o.to_string());
@@ -1674,7 +1686,7 @@ impl Shell {
             let mut op = op;
             let id = match op["id"].as_str() {
                 Some(id) => id.to_owned(),
-                None => free_op_id(&job),
+                None => free_op_id(&job, &op),
             };
             op["id"] = json!(id);
             let patch = json!([
@@ -2059,14 +2071,11 @@ impl Shell {
 /// The new tool editor's cancel button; it runs nothing.
 pub const CLOSE_NEW_TOOL: &str = "Close new tool";
 
-/// The first `op-<n>` that `job` does not use, as `op.add` picks it for an operation without
-/// an id.
-fn free_op_id(job: &Value) -> String {
+/// The id `op.add` gives operation `op` of `job` without an id: named by its kind
+/// (`pathcraft_engine::commands::edit::free_op_id`).
+fn free_op_id(job: &Value, op: &Value) -> String {
     let used = all_op_ids(job);
-    (1..=used.len().saturating_add(1))
-        .map(|n| format!("op-{n}"))
-        .find(|id| !used.contains(id))
-        .unwrap_or_default()
+    pathcraft_engine::commands::edit::free_op_id(|id| used.contains(id), &op["kind"])
 }
 
 /// Every operation id of the job.
