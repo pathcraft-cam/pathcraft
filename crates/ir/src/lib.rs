@@ -314,13 +314,18 @@ pub fn arc_turned_axis(
 /// Checks the invariants of architecture §4 for a machine without rotary joints: every hint is
 /// an error. `start` is the setup's start pose on its clearance surface. Returns every problem
 /// found.
+///
+/// A `Simultaneous` block is judged here as geometry only: its poses' reach, its hints against
+/// its moves, and how near two axes of a line may come to opposite are the machine's, and only
+/// [`validate_on_chain`] judges such a block in full.
 pub fn validate(program: &Program, start: Pose) -> Result<(), Vec<IrError>> {
     validate_with_joints(program, start, &[])
 }
 
 /// [`validate`] for a machine whose rotary joints are named `joints`: a hint in an `Indexed` or a
 /// `Simultaneous` block must name one of them, once per move, with a finite angle. What the
-/// machine's chain says about the hints is [`validate_on_chain`]'s.
+/// machine's chain says about the hints is [`validate_on_chain`]'s, which alone judges a
+/// `Simultaneous` block in full.
 pub fn validate_with_joints(
     program: &Program,
     start: Pose,
@@ -571,11 +576,28 @@ fn check_simultaneous_move(m: &Move, from: Pose, joints: &[&str]) -> Vec<(&'stat
         e.push((code::INVALID_IR, h));
     }
     e.extend(check_feed(m));
-    // A line's two axes have to define its great circle, which the machine's chain decides
-    // (`validate_on_chain`: not opposite within the angle of D143 at the tip's distance from
-    // the joint's axis).
-    if let Shape::Arc { center, normal, .. } = m.shape {
-        e.extend(turning_arc_problem(from, m.to, center, normal).map(|p| (code::INVALID_IR, p)));
+    // A line's two axes have to define its great circle. Without the chain only exactly
+    // opposite axes are certain to break it (a dot product of −1, or rounding past it: an exact
+    // comparison, no tolerance); how near counts as opposite is `validate_on_chain`'s (D143).
+    match m.shape {
+        Shape::Line => {
+            if m.to.axis.get().dot(from.axis.get()) <= -1.0 {
+                e.push((
+                    code::INVALID_IR,
+                    format!(
+                        "tool axis {} is exactly opposite the start axis {}: no great circle \
+                         turns one into the other",
+                        m.to.axis.get(),
+                        from.axis.get()
+                    ),
+                ));
+            }
+        }
+        Shape::Arc { center, normal, .. } => {
+            e.extend(
+                turning_arc_problem(from, m.to, center, normal).map(|p| (code::INVALID_IR, p)),
+            );
+        }
     }
     e
 }
@@ -1184,10 +1206,15 @@ mod tests {
             *center = Vec3::new(0.0, f64::INFINITY, 0.0);
         }
         assert_eq!(sim_codes(vec![arc]), vec!["invalid_ir"]);
-        // A line to the opposite axis has no great circle, which the machine's chain decides
-        // (`on_chain`'s tests); without it the line is geometry like any other.
+        // A line to the exactly opposite axis has no great circle; how near counts as opposite
+        // is the machine chain's (`on_chain`'s tests), so a nearly opposite one is geometry
+        // like any other here.
         let flipped = Pose::new(Vec3::new(0.0, 0.0, 30.0), -UnitVec3::Z);
-        assert_eq!(sim_codes(vec![sim_line(flipped)]), Vec::<&str>::new());
+        assert_eq!(sim_codes(vec![sim_line(flipped)]), vec!["invalid_ir"]);
+        assert!(sim_messages(vec![sim_line(flipped)])[0].contains("exactly opposite"));
+        let nearly = UnitVec3::new(Vec3::new(0.0, 1e-6, -1.0)).unwrap();
+        let near = Pose::new(Vec3::new(0.0, 0.0, 30.0), nearly);
+        assert_eq!(sim_codes(vec![sim_line(near)]), Vec::<&str>::new());
         // Hints name the machine's rotary joints, with finite angles.
         let hinted = |joint: &str, deg: f64| {
             sim_arc(

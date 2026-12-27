@@ -236,9 +236,9 @@ fn a_nearly_opposite_axis_turns_the_way_its_great_circle_goes() {
         let (q, to) = short_of_opposite(k * tol);
         refused(
             vec![line(to, hint(q.to_degrees()))],
-            "is opposite the start axis",
+            "opposite the start axis",
         );
-        refused(vec![line(to, vec![])], "is opposite the start axis");
+        refused(vec![line(to, vec![])], "opposite the start axis");
     }
     // Just past the angle the great circle passes +Y, so A turns +180° less a little, and a
     // hint the other way round is refused.
