@@ -432,6 +432,23 @@ fn profile_pocket_and_drill_parse_with_defaults() {
         parse(&serde_json::from_str(&job.to_json()).unwrap()).unwrap(),
         job
     );
+    // Tabs are rectangular unless they say otherwise (D149); `triangle` reads back.
+    let OpKind::Profile(p) = op(&full) else {
+        panic!()
+    };
+    assert_eq!(p.tabs.map(|t| t.shape), Some(TabShape::Rect));
+    let tri = planar(json!({ "profile": {
+        "tabs": { "count": 2, "width": 8, "height": 2, "shape": "triangle" }
+    }}));
+    let OpKind::Profile(p) = op(&tri) else {
+        panic!()
+    };
+    assert_eq!(p.tabs.map(|t| t.shape), Some(TabShape::Triangle));
+    let job = parse(&tri).unwrap();
+    assert_eq!(
+        parse(&serde_json::from_str(&job.to_json()).unwrap()).unwrap(),
+        job
+    );
     let drill = planar(json!({ "drill": {
         "cycle": { "peck": { "depth": 2 } }, "diameters": [3, 6.5], "clearance": 1
     }}));

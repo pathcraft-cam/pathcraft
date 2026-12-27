@@ -2946,6 +2946,21 @@
         }
       ]
     },
+    "TabShape": {
+      "description": "The section of a profile's tab along the curve (D149).",
+      "oneOf": [
+        {
+          "description": "`height` over the whole `width`: the cut stops at the tab and resumes beyond it.",
+          "type": "string",
+          "const": "rect"
+        },
+        {
+          "description": "A triangle on the tab's span: from `heights.bottom` at both ends of `width` to `height`\nat the middle. The tool climbs and descends its flanks at feed, so a flank must be no\nsteeper than the tool's `max_ramp_angle`.",
+          "type": "string",
+          "const": "triangle"
+        }
+      ]
+    },
     "Tabs": {
       "type": "object",
       "properties": {
@@ -2959,6 +2974,11 @@
           "description": "Height above `heights.bottom` (mm).",
           "type": "number",
           "format": "double"
+        },
+        "shape": {
+          "description": "The tab's section along the curve. Default: `rect`.",
+          "$ref": "#/$defs/TabShape",
+          "default": "rect"
         },
         "width": {
           "description": "Length along the curve (mm), measured at the tool centre.",
