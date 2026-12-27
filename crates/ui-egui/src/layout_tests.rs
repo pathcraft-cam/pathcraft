@@ -369,7 +369,6 @@ fn the_bottom_panel_is_one_line_high_until_there_is_a_verification() {
 }
 
 fn one_line_until_verified(size: [f32; 2]) {
-    use crate::harness::NodeT;
     use crate::harness::Queryable;
     let mut h = harness_sized(shell_with(host()), size);
     let line = crate::BOTTOM_MIN;

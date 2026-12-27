@@ -971,7 +971,7 @@ impl Shell {
         let job = self.ws.selection == Selection::None;
         // Another node's editor opens at its top too (M2l.2: a new operation's opened where the
         // setup's editor had been scrolled to, its main section above the fold).
-        let shown_id = egui::Id::new("pathcraft_inspector_shows");
+        let shown_id = egui::Id::unique("pathcraft_inspector_shows");
         let before: Option<Selection> = ui.data(|d| d.get_temp(shown_id));
         let other = before.as_ref() != Some(&self.ws.selection);
         if other {
