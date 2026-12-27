@@ -208,7 +208,11 @@ impl<'a> DropCutter<'a> {
                 }
                 r
             }
-            Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => 0.0,
+            // A drill's point is a cone from a sharp tip, as a V-bit's.
+            Cutter::Vbit { .. }
+            | Cutter::Chamfer { .. }
+            | Cutter::Engraver { .. }
+            | Cutter::Drill { .. } => 0.0,
             // A drop along the axis finds where the lower envelope first touches; the thread
             // mill's neck is narrower than its teeth, so what the envelope clears is not what
             // the tool clears (the `thread` operation, roadmap M5.44, models it).
@@ -590,7 +594,8 @@ impl<'a> DropCutter<'a> {
             Cutter::Bull { .. }
             | Cutter::Vbit { .. }
             | Cutter::Chamfer { .. }
-            | Cutter::Engraver { .. } => {
+            | Cutter::Engraver { .. }
+            | Cutter::Drill { .. } => {
                 let (t, upper) = max_concave(lo, hi, g)?;
                 Some(Cand {
                     z: upper,

@@ -689,6 +689,15 @@ pub fn flat_end_mill(ctx: &Context, operation: &str) -> Result<f64, StrategyErro
                 tool.number, tool.name
             ),
         )),
+        pathcraft_tool::Cutter::Drill { .. } => Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/tool", ctx.op_pointer),
+            format!(
+                "{operation} cuts with a flat end mill only: tool T{} ({}) is a drill (cutter \
+                 kind `drill`), which no operation takes yet",
+                tool.number, tool.name
+            ),
+        )),
     }
 }
 

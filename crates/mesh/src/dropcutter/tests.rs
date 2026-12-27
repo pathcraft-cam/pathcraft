@@ -66,6 +66,7 @@ fn prof(c: &Cutter, rho: f64) -> f64 {
             }
         }
         // The tip flat of radius a, then the flank at the half angle up to the body's radius.
+        Cutter::Drill { point_angle, .. } => cone_prof(rho, 0.0, point_angle),
         Cutter::Vbit { angle, tip_d, .. } | Cutter::Chamfer { angle, tip_d, .. } => {
             cone_prof(rho, tip_d / 2.0, angle)
         }
