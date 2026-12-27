@@ -793,10 +793,10 @@ fn a_hidden_part_is_left_out_of_the_draw_calls() {
     assert_eq!(dim.mesh, vec![0..36]);
     assert_eq!(dim.lines, [0..8, 12..36]);
     assert!(dim.dim_mesh.is_empty());
-    assert_eq!(dim.dim_lines, [8..12]);
+    assert_eq!(dim.dim_lines, vec![8..12]);
     let dim = b.draw_ranges(0, &[], &["cube".to_owned()]);
     assert!(dim.mesh.is_empty());
-    assert_eq!(dim.dim_mesh, [0..36]);
+    assert_eq!(dim.dim_mesh, vec![0..36]);
     assert!(dim.dim_lines.is_empty());
     let both = b.draw_ranges(0, &["cube".to_owned()], &["cube".to_owned()]);
     assert!(both.mesh.is_empty() && both.dim_mesh.is_empty());
