@@ -411,7 +411,7 @@ fn a_profile_all_the_way_round_and_a_hole_beside_it() {
     let pi = std::f64::consts::PI;
     // The groove is 6 mm wide (plus the arcs' allowance) all round. The hole is the drill's
     // cylinder of radius 3 out from 10 from the axis to the surface (between 4.4 and 5 mm along
-    // its axis), plus what the floor's cylinder (pending D144) takes below the drill's flat
+    // its axis), plus what the floor's cylinder (D144) takes below the drill's flat
     // bottom, ∫ t²/(2·10) over its disc = π·3⁴/80, and at most 1 mm³ of the ellipse's
     // allowance around the footprint.
     let groove = pi * ((15.0 * 15.0) - (13.0 * 13.0)) * (6.0 + 2.0 * LINEAR_TOL);

@@ -5,7 +5,7 @@
 //!
 //! Source: the map is the unrolling of a cylinder, an isometry of the plane onto it (M. P. do
 //! Carmo, "Differential Geometry of Curves and Surfaces", Prentice-Hall 1976, §4-2, Example 2):
-//! drawing point (x, s) at height h lies at `O + x·u + (r_w + h)·R_u(−s/r_w)·Ẑ`, with u the
+//! drawing point (x, s) at depth d lies at `O + x·u + (r_w − d)·R_u(−s/r_w)·Ẑ` (D145), with u the
 //! rotary joint's unit direction (sign included), O the WCS origin on the axis (D63) and
 //! R_u(a) the right-hand turn about u. That is the point under the tool when the joint stands at
 //! s/r_w rad (pathcraft-kin: the tool axis of a part-side joint at angle a is R_u(−a)·Ẑ), s = 0 is
@@ -26,7 +26,7 @@
 //! is read as the cutter's centres grown by R (the plane's reading, D36), so each edge moves out
 //! by the ellipse's support less R.
 //!
-//! The floor is the cylinder ρ = r_w − d ([`floor_radius`], pending D144): what a pass along
+//! The floor is the cylinder ρ = r_w − d ([`floor_radius`], D144): what a pass along
 //! the axis leaves above it (the flat bottom is a chord) is leftover, never a gouge.
 //!
 //! Where it stops: every wrapped operation of the setup is a pocket, an inside profile, a
@@ -79,7 +79,7 @@ impl Cylinder {
         2.0 * std::f64::consts::PI * self.radius
     }
 
-    /// The point of drawing coordinates (`x`, `s`) at distance `rho` from the axis.
+    /// The point of drawing coordinates (`x`, `s`) at distance `rho` from the axis (D145).
     pub fn point(&self, x: f64, s: f64, rho: f64) -> Vec3 {
         let u = self.axis;
         let z = Vec3::new(0.0, 0.0, 1.0);
@@ -95,9 +95,8 @@ impl Cylinder {
 }
 
 /// The radius of a wrapped operation's floor: the cylinder ρ = r_w + `bottom` (`bottom` a radial
-/// height below the wrap cylinder, negative). Pending D144 (how the reference models the floor a
-/// flat end mill leaves and how depth is measured): this is its option (a), the exact
-/// cylinder, depth measured radially.
+/// height below the wrap cylinder, negative). D144: the floor is the exact cylinder and depth is
+/// measured radially; what a flat end mill's chord-shaped bottom leaves above it is leftover.
 pub fn floor_radius(radius: f64, bottom: f64) -> f64 {
     radius + bottom
 }
