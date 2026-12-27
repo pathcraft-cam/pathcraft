@@ -37,6 +37,7 @@ pub mod planar;
 pub mod pocket;
 pub mod pose;
 pub mod profile;
+pub mod rotary_finish;
 pub mod rest;
 pub mod rest3d;
 pub mod slope;
