@@ -59,7 +59,8 @@
 //!
 //! **Shank and holder.** No in-process material is read for a turned tool axis, so the material
 //! before the operation is taken as the whole stock: the cylinder of the stock's reach `r_s`
-//! about the axis, which holds the stock and the part. The shank and holder pieces
+//! about the axis, which holds the stock and the part (a part reaching further than the stock,
+//! by more than `ARC_RADIUS_TOL`, is an error at the setup's stock). The shank and holder pieces
 //! (`dropcutter::body::pieces`) stay outside it: the tip stays at least
 //! `r_s − lowest + BODY_CLEARANCE` from the axis, `lowest` being the lowest piece's height above
 //! the tip (the flute length). Then every piece lies beyond everything the stock and the part
@@ -86,7 +87,10 @@
 //! passes, an angle `Δq` apart, leave the cusp between two cutters touching a cylinder of the
 //! tip's radius ρ at angles `Δq` apart, where their profiles cross on the bisector; it grows with
 //! ρ, so the plan declares it at the stock's reach plus `allowance_z`. Passes whose profiles do
-//! not cross there (a stepover too wide for that cylinder) are an error at the stepover.
+//! not cross there (a stepover too wide for that cylinder) are an error at the stepover. As for
+//! the 3-axis finishes, the declaration is the cusp on that design surface: a sharper convex
+//! curvature across the passes (a lobe's nose) or a face inclined to them leaves more, which the
+//! verifier's coverage shows.
 //!
 //! **Heights.** `allowance_xy` and `allowance_z` as for `dropcutter` (from 0 to
 //! `dropcutter::MAX_ALLOWANCE`); `top`, `bottom` and `step_down` do not apply and are errors.
@@ -226,6 +230,10 @@ enum Stop {
     Budget,
     /// A tip within `ARC_RADIUS_TOL` of the axis, or beyond it, at this place.
     OnAxis(Param, f64),
+    /// No unit tool axis at this joint angle (radians).
+    NoAxis(f64),
+    /// The command's cancellation token (or another error of `checkpoint`).
+    Cancelled(StrategyError),
 }
 
 impl From<DropError> for Stop {
@@ -245,6 +253,7 @@ struct Lift {
 /// The tracer: samples the pass path, refines the moves and collects the runs.
 struct Tracer<'a> {
     bvh: &'a Bvh,
+    ctx: &'a Context,
     turn: &'a Turn,
     grown: Cutter,
     a_z: f64,
@@ -282,10 +291,9 @@ impl<'a> Tracer<'a> {
         if self.drops > dropcutter::MAX_DROPS {
             return Err(Stop::Budget);
         }
-        let w = self
-            .turn
-            .unit(q)
-            .ok_or(Stop::Drop(DropError::Numerical { triangle: 0 }))?;
+        // Every drop: one long segment may take many.
+        self.ctx.checkpoint().map_err(Stop::Cancelled)?;
+        let w = self.turn.unit(q).ok_or(Stop::NoAxis(q))?;
         let dc = DropCutter::new(self.bvh, &self.grown, w)?;
         let Some(c) = dc.drop_at(through)? else {
             return Ok(None);
@@ -677,6 +685,21 @@ pub fn plan(
             "the part has no vertices".to_owned(),
         ));
     }
+    // The part lies inside the stock: a part beyond it would hold more material than the
+    // stock's cylinder, which the entries, exits and the shank's floor are measured from. Within
+    // `ARC_RADIUS_TOL` (a part as wide as its round stock) the part's reach counts.
+    if reach > stock_r + ARC_RADIUS_TOL {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{}/stock", ctx.setup_pointer),
+            format!(
+                "the part reaches {} mm from the rotary axis, beyond the stock's {} mm: the \
+                 stock must hold the part",
+                num(reach),
+                num(stock_r)
+            ),
+        ));
+    }
     let r_s = stock_r.max(reach);
     let bvh = Bvh::new(part).map_err(|e| StrategyError::new(e.code(), geo_at, e.to_string()))?;
     let grown = surface::grow(cutter, a_xy).ok_or_else(|| {
@@ -843,7 +866,9 @@ pub fn plan(
                     ),
                 ));
             }
-            0.0_f64.clamp(min, max - span)
+            // Not `f64::clamp`: `max - span` may round one ulp below `min` after the check
+            // above, and `clamp` panics on that (rule 3); kin's limits allow the ulp.
+            0.0_f64.max(min).min(max - span)
         }
     };
     let path: Vec<Param> = path
@@ -858,6 +883,7 @@ pub fn plan(
     let spacing = dropcutter::sample_spacing(grown, grown.diameter() / 2.0);
     let mut tracer = Tracer {
         bvh: &bvh,
+        ctx,
         turn: &turn,
         grown,
         a_z,
@@ -880,6 +906,12 @@ pub fn plan(
                 dropcutter::MAX_DROPS
             ),
         ),
+        Stop::Cancelled(e) => e,
+        Stop::NoAxis(q) => fail(
+            code::INVALID_VALUE,
+            "/tool_axis/simultaneous",
+            format!("the machine's chain gives no tool axis at {}°", num(deg(q))),
+        ),
         Stop::OnAxis(at, rho) => fail(
             code::INVALID_VALUE,
             "/geometry/part",
@@ -898,7 +930,6 @@ pub fn plan(
     let mut last = None;
     for pair in path.windows(2) {
         let [a, b] = pair else { continue };
-        ctx.checkpoint()?;
         last = Some(tracer.segment(last, *a, *b, spacing).map_err(stop)?);
     }
     tracer.close(false);

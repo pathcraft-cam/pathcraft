@@ -193,21 +193,122 @@ fn closest(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     a + ab * (vb * denom) + ac * (vc * denom)
 }
 
-/// The distance of `p` from the nearest triangle of `mesh`, by a scan of every triangle (the
-/// boxes only skip triangles farther than the nearest so far).
-fn distance(mesh: &Mesh, p: Vec3) -> f64 {
+/// The distance of `p` from the nearest triangle of `mesh`, by a scan of every triangle.
+fn scan_distance(mesh: &Mesh, p: Vec3) -> f64 {
     let v = mesh.vertices();
-    let mut best = f64::INFINITY;
-    for t in mesh.triangles() {
-        let [a, b, c] = t.map(|i| v[i as usize]);
-        let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
-        let out = (lo - p).max(p - hi).max(Vec3::ZERO);
-        if out.length() >= best {
-            continue;
+    mesh.triangles()
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| v[i as usize]);
+            (closest(p, a, b, c) - p).length()
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// Triangles bucketed by x (1 mm slabs) and by angle about X (`SECTORS` sectors from +Z
+/// towards +Y), for the dense check's distance queries. A triangle within 1 mm of the axis, or
+/// whose corners span half a turn or more, is in every sector of its slabs.
+struct Near<'m> {
+    mesh: &'m Mesh,
+    cells: std::collections::BTreeMap<(i64, i64), Vec<usize>>,
+    every: std::collections::BTreeMap<i64, Vec<usize>>,
+}
+
+const SECTORS: i64 = 32;
+
+fn angle(p: Vec3) -> f64 {
+    m::atan2(p.y, p.z)
+}
+
+fn sector(a: f64) -> i64 {
+    ((a / (2.0 * m::PI) * SECTORS as f64).floor() as i64).rem_euclid(SECTORS)
+}
+
+impl<'m> Near<'m> {
+    fn new(mesh: &'m Mesh) -> Near<'m> {
+        let v = mesh.vertices();
+        let mut near = Near {
+            mesh,
+            cells: Default::default(),
+            every: Default::default(),
+        };
+        for (i, t) in mesh.triangles().iter().enumerate() {
+            let c = t.map(|k| v[k as usize]);
+            let (x0, x1) = (
+                c.iter().map(|p| p.x).fold(f64::INFINITY, f64::min),
+                c.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max),
+            );
+            let close = c.iter().any(|p| v3(0.0, p.y, p.z).length() < 1.0);
+            let a0 = angle(c[0]);
+            let rel: Vec<f64> = c
+                .iter()
+                .map(|p| {
+                    let mut d = angle(*p) - a0;
+                    while d > m::PI {
+                        d -= 2.0 * m::PI;
+                    }
+                    while d <= -m::PI {
+                        d += 2.0 * m::PI;
+                    }
+                    d
+                })
+                .collect();
+            let lo = rel.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = rel.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            for slab in (x0.floor() as i64)..=(x1.floor() as i64) {
+                if close || hi - lo >= m::PI {
+                    near.every.entry(slab).or_default().push(i);
+                    continue;
+                }
+                let step = 2.0 * m::PI / SECTORS as f64;
+                let (s0, s1) = (
+                    ((a0 + lo) / step).floor() as i64,
+                    ((a0 + hi) / step).floor() as i64,
+                );
+                for k in s0..=s1 {
+                    near.cells
+                        .entry((slab, k.rem_euclid(SECTORS)))
+                        .or_default()
+                        .push(i);
+                }
+            }
         }
-        best = best.min((closest(p, a, b, c) - p).length());
+        near
     }
-    best
+
+    /// The distance of `p` from the nearest triangle when it is below `within`, else at least
+    /// `within` (infinite when no triangle lies that near).
+    fn distance(&self, p: Vec3, within: f64) -> f64 {
+        let rho = v3(0.0, p.y, p.z).length();
+        let all = rho <= within + 1.0;
+        let k = if all {
+            SECTORS
+        } else {
+            let half = m::atan2(within, (rho * rho - within * within).sqrt());
+            (half / (2.0 * m::PI / SECTORS as f64)).ceil() as i64 + 1
+        };
+        let s = sector(angle(p));
+        let mut ids = Vec::new();
+        for slab in ((p.x - within).floor() as i64)..=((p.x + within).floor() as i64) {
+            if let Some(e) = self.every.get(&slab) {
+                ids.extend_from_slice(e);
+            }
+            for d in -k..=k {
+                if let Some(c) = self.cells.get(&(slab, (s + d).rem_euclid(SECTORS))) {
+                    ids.extend_from_slice(c);
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let v = self.mesh.vertices();
+        ids.iter()
+            .map(|&i| {
+                let [a, b, c] = self.mesh.triangles()[i].map(|k| v[k as usize]);
+                (closest(p, a, b, c) - p).length()
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
 }
 
 fn hint(p: &PosePoint) -> f64 {
@@ -248,24 +349,31 @@ fn assert_radial(plan: &PosePlan, kin: &KinChain, r_s: f64) {
     }
 }
 
-/// Walks every move densely (the tip on the chord, the joint turning linearly with it) and
-/// returns the least distance of the ball's centre from the part less its radius, and the
-/// greatest such distance at the chains' points on the surface (not the entries and exits).
+/// Steps per move of the dense check.
+const DENSE: usize = 64;
+
+/// Walks every move densely (`DENSE` steps, the tip on the chord, the joint turning linearly
+/// with it, as the controller turns it) and returns the least distance of the ball's centre
+/// from the part less its radius, and the greatest such distance at the chains' points on the
+/// surface (not the entries and exits). Distances of 1 mm and more beyond the radius are not
+/// resolved (the result is then at least 1).
 fn ball_clearance(plan: &PosePlan, kin: &KinChain, part: &Mesh, big_r: f64) -> (f64, f64) {
+    let near = Near::new(part);
+    let within = big_r + 1.0;
     let mut least = f64::INFINITY;
     let mut most = f64::NEG_INFINITY;
     for c in &plan.toolpath.chains {
         let n = c.points.len();
         for (k, pair) in c.points.windows(2).enumerate() {
             let (a, b) = (&pair[0], &pair[1]);
-            for s in 0..=4 {
-                let t = s as f64 / 4.0;
+            for s in 0..=DENSE {
+                let t = s as f64 / DENSE as f64;
                 let tip = a.pose.p + (b.pose.p - a.pose.p) * t;
                 let w = fk_axis(kin, hint(a) + (hint(b) - hint(a)) * t);
-                least = least.min(distance(part, tip + w * big_r) - big_r);
+                least = least.min(near.distance(tip + w * big_r, within) - big_r);
             }
             if k + 1 < n - 1 && k + 1 > 0 {
-                let d = distance(part, b.pose.p + b.pose.axis.get() * big_r) - big_r;
+                let d = near.distance(b.pose.p + b.pose.axis.get() * big_r, within) - big_r;
                 most = most.max(d);
             }
         }
@@ -369,7 +477,7 @@ fn around_passes_over_a_cam_do_not_gouge_it() {
     let kin = machine();
     let part = cam();
     let plan = super::plan(
-        &finish(1.5, RotaryPasses::Around),
+        &finish(3.0, RotaryPasses::Around),
         &ctx(BALL),
         &kin,
         &part,
@@ -857,4 +965,119 @@ fn the_parameters_of_a_job_operation() {
         passes: RotaryPasses::Along,
     });
     assert_eq!(r, finish(1.5, RotaryPasses::Along));
+}
+
+/// A sharp ridge along the axis: 2 mm high, its crest at θ = 0 between flanks 0.2 rad wide.
+fn ridge(x1: f64) -> Mesh {
+    revolved_rows(&[(0.0, 0.0), (x1, 0.0)], 120, |t| {
+        let t = if t > m::PI { t - 2.0 * m::PI } else { t };
+        10.0 + 2.0 * (1.0 - t.abs() / 0.2).max(0.0)
+    })
+}
+
+/// A sharp V-groove around the axis: 1.5 mm deep at x = 8, 1 mm wide at each side.
+fn vgroove() -> Mesh {
+    let rows: Vec<(f64, f64)> = (0..=16)
+        .map(|i| (i as f64, if i == 8 { 1.5 } else { 0.0 }))
+        .collect();
+    revolved_rows(&rows, 64, |_| 10.0)
+}
+
+#[test]
+fn sharp_ridges_and_grooves_are_not_gouged_between_samples() {
+    let kin = machine();
+    for (name, part, r_s) in [("ridge", ridge(15.0), 12.5), ("groove", vgroove(), 12.0)] {
+        for passes in [RotaryPasses::Around, RotaryPasses::Along] {
+            let plan = super::plan(&finish(3.0, passes), &ctx(BALL), &kin, &part, r_s).unwrap();
+            assert_radial(&plan, &kin, r_s);
+            let (least, most) = ball_clearance(&plan, &kin, &part, 3.0);
+            assert!(
+                least >= -E,
+                "{name} {passes:?}: the ball enters by {}",
+                -least
+            );
+            assert!(most <= E, "{name} {passes:?}: {most}");
+        }
+    }
+    // A small ball follows the ridge's crest more closely.
+    let small = Cutter::Ball { d: 1.0 };
+    let part = ridge(3.0);
+    for passes in [RotaryPasses::Around, RotaryPasses::Along] {
+        let plan = super::plan(&finish(0.5, passes), &ctx(small), &kin, &part, 12.5).unwrap();
+        let (least, most) = ball_clearance(&plan, &kin, &part, 0.5);
+        assert!(least >= -E, "{passes:?}: the ball enters by {}", -least);
+        assert!(most <= E, "{passes:?}: {most}");
+    }
+}
+
+#[test]
+fn a_joint_range_of_exactly_the_passes_turn_does_not_panic() {
+    // max − 2π rounds one ulp below min here: `f64::clamp` panicked on it.
+    let min = -0.9999;
+    let max = min + 2.0 * m::PI;
+    assert!(max - min >= 2.0 * m::PI && max - 2.0 * m::PI < min);
+    let kin = machine_about(UnitVec3::X, Range::Limited { min, max });
+    let plan = super::plan(
+        &finish(3.0, RotaryPasses::Around),
+        &ctx(BALL),
+        &kin,
+        &cylinder(),
+        12.0,
+    )
+    .unwrap();
+    assert_radial(&plan, &kin, 12.0);
+}
+
+#[test]
+fn a_part_beyond_its_stock_is_an_error() {
+    let e = plan_err(
+        &finish(3.0, RotaryPasses::Around),
+        &ctx(BALL),
+        &machine(),
+        &cylinder(),
+        9.0,
+    );
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (code::INVALID_VALUE, "/setups/0/stock")
+    );
+    assert!(
+        e.message.contains("beyond the stock's 9 mm"),
+        "{}",
+        e.message
+    );
+}
+
+#[test]
+fn a_cancel_is_seen_between_drops_within_a_pass() {
+    // Six passes and their steps are 11 segments: a check per segment would never reach the
+    // hundredth checkpoint.
+    let mut c = ctx(BALL);
+    c.cancel = pathcraft_geom::Cancel::after(100);
+    let e = plan_err(
+        &finish(6.0, RotaryPasses::Around),
+        &c,
+        &machine(),
+        &cylinder(),
+        12.0,
+    );
+    assert_eq!(e.code, code::CANCELLED);
+}
+
+#[test]
+fn the_dense_checks_index_finds_what_a_scan_of_every_triangle_finds() {
+    let part = cam();
+    let near = Near::new(&part);
+    for i in 0..400 {
+        let k = i as f64;
+        let t = k * 0.7;
+        let r = 8.0 + (k * 0.37) % 8.0;
+        let p = v3((k * 0.53) % 32.0 - 1.0, r * m::sin(t), r * m::cos(t));
+        let (got, want) = (near.distance(p, 4.0), scan_distance(&part, p));
+        if want < 4.0 {
+            assert_eq!(got, want, "at {p}");
+        } else {
+            assert!(got >= 4.0, "at {p}: {got}");
+        }
+    }
 }
