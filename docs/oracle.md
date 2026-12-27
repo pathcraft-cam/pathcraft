@@ -924,8 +924,8 @@ pub trait HeightField: StockModel {
      part's projected triangles as labelled faces of their arrangement, through-holes kept; its
      bottom is `heights.bottom` or else the part's lowest point.
    * **Target faces** (M2h.13, `Expectations::target_triangles`): when the job finishes only
-     some faces of the part (a face-limited waterline, architecture §3 "Face selections"; a
-     profile, pocket or chamfer on picked faces, D135), the
+     some faces of the part (a face-limited waterline or raster, architecture §3 "Face
+     selections"; a profile, pocket or chamfer on picked faces, D135), the
      mask over the part's triangles says which are the target. A cell that ignore regions do not
      excuse, with stock above its target by more than `scallop_max + tol.leftover`, is
      attributed to the part triangle nearest its stock top `(x, y, stock_h)`, the point the
