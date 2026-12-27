@@ -1637,7 +1637,8 @@ fn the_tool_is_drawn_with_its_profile() {
         // radius at its height.
         for p in &v {
             let h = p[2] - 3.0;
-            let rho = ((p[0] - 1.0).powi(2) + (p[1] - 2.0).powi(2)).sqrt();
+            let (dx, dy) = (p[0] - 1.0, p[1] - 2.0);
+            let rho = (dx * dx + dy * dy).sqrt();
             let on = o
                 .points
                 .iter()
