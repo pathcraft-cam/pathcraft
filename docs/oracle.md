@@ -621,7 +621,7 @@ pub trait HeightField: StockModel {
      the move's ends) touches no stock and needs no stock sweep; one inside it, and every feed,
      is judged on the tri-dexel stock (below, M6.8), and the machine-frame fixtures, the unit's
      body among them, are judged on the joints of every move wherever it runs (below). A rotary
-     rapid under a plane clearance or in a laser program is `unsupported_axis_mode`. Under the
+     rapid under a plane clearance is `unsupported_axis_mode`; in a laser program see §2b item 6. Under the
      cylinder, a program's first moves are known from its top. A rotary joint may stand
      anywhere when a file starts (D66), so until the program's first word for it
      (`gcode::Program::rotary_set`, absolute mode) its angle is the reader's assumption: before
@@ -1077,6 +1077,21 @@ material are not used; its part is what the head must not enter.
    on a grid of half the spot, each point burnt when a burning move passes within half the spot
    plus `laser_track_mm`; the rest is the warning `unburnt` and lowers `laser_coverage_pct` (by
    length and area). More than 2²⁶ samples is `unsupported`, never a coarser judgement.
+
+6. **The part turned (M7.8).** On a rotary setup (the clearance cylinder; under a plane a rotary
+   move stays `unsupported_axis_mode`, as in §2 step 3) a laser program's moves are read as
+   any program's: a move that turns a rotary joint is timed as §2 step 2 says ("Rotary feeds"),
+   and the move that first commands a joint turns it from wherever it stood (D66). The beam is
+   judged on every move: a rapid with the beam on, a rotation among them, is `beam_on_rapid`,
+   and the power (item 3) and the beam at the end (item 2) are judged at their own events.
+   Items 4 and 5 read the joints' XYZ as workpiece points with the head along +Z, and the
+   drawing lies in the WCS XY plane, which holds only where the forward kinematics is the
+   identity (exactly, at a rotary angle of 0). So a move with the part turned at either end,
+   or turning, is `unsupported_axis_mode` by name (the head, the fixtures, the burnt track and
+   coverage), and its burning pieces are not added to the track: every rotary laser program
+   stays blocked until an oracle package judges the head on a turning move and the track
+   against the wrapped drawing (M7.7's reference), before M7.18. Tests:
+   `oracle/tests/laser_rotary.rs`.
 
 Tests: `oracle/tests/laser.rs` (every check with an injected fault; a burn 0.06 mm off the
 drawing is reported, 0.04 mm is not), the reader's laser mode in `crates/gcode`, and
