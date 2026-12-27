@@ -2583,6 +2583,16 @@ axis, the second is arc length at `r_w`, heights are radial distances from that 
 The joint is the setup's rotary workholding joint; profile, pocket, drill, engrave and the
 laser's operations wrap, the other kinds are `unsupported_axis_mode`.
 
+* **The map (D145).** The drawing's point `(x, σ)` at height `h` lies at
+  `O + x·u + (r_w − h)·R_u(−σ/r_w)·Ẑ`: `O` is the WCS origin, which lies on the axis (D63),
+  `u` the joint's unit direction from the machine with its sign, `R_u(θ)` the turn by θ about
+  `u`. So `σ = 0` is the top (+Z), and the point at `σ` is under the tool when the joint stands
+  at `a = σ/r_w` rad, kin's convention for a part-side joint (tool axis `R_u(−a)·Ẑ`). Seen from
+  outside, the drawing is never mirrored whatever the sign of `u`. A joint not perpendicular to
+  Z cannot hold the tool radial and is `unsupported_axis_mode`. The strategies (M7.13) and the
+  reference (M7.7) read this one map; a fixed frame independent of `u` was rejected because it
+  mirrors the drawing against the joint's motion on an RS274 part-side A.
+
 * The 2D strategies plan on the unrolled plane, and the result is mapped to poses with the
   tool axis through and perpendicular to the rotary axis. A wall is therefore parallel to the
   tool axis where it was cut, not radial: a slot keeps its width at every depth.
