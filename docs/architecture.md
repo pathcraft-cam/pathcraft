@@ -1111,8 +1111,10 @@ that cuts at its centre.
 the plane the arcs lie in. That covers 3-axis work and indexed 3+1 (an indexed operation's
 `Toolpath` has +Z of its operation frame as its axis, the part turned to its index; §12.1). Simultaneous and wrapped work (M7) needs a `Pose` per point and
 clearance as a surface: its chain type is `strategy::PoseChain`, a `Pose` and joint hints per
-point, its moves the IR's in a `Simultaneous` block (§4), checked on the machine's kinematic
-chain (`crates/strategy/src/pose.rs`). Until a strategy plans such work, strategies match the
+point, with its room (the material above its entry, the waste side and the lead room)
+measured along each point's tool axis and on the plane its leads are laid out in, never along
+a fixed axis; its moves the IR's in a `Simultaneous` block (§4), checked on the machine's
+kinematic chain (`crates/strategy/src/pose.rs`). Until a strategy plans such work, strategies match the
 full tool-axis policy and return `unsupported_axis_mode` for the rest (golden rule 7, §12).
 
 **In-process material (strategy input).** A strategy's `Context` carries the setup's material
