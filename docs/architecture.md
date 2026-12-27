@@ -2555,7 +2555,14 @@ dialect is `unsupported`.
 * **Rounding (M7).** In a `Simultaneous` block a rounded angle moves the tip by up to
   `ρ · 0.0005° · π/180` at distance ρ from the axis. The post checks, per move, that this, the
   linear rounding and the subdivision bound together stay within `linearize_tol`, and returns
-  an error otherwise.
+  an error otherwise. **(D146)** `linearize_tol` stays the §6 value, 0.002 mm, with the
+  decimals of §6. The linear rounding is half the grid diagonal, `√3/2 · 10^-dec` mm (0.00087
+  at 3 decimals), so inch output (4 decimals, 0.0022) leaves no budget: a `Simultaneous` move
+  with rotary motion in inch is an error that says to post in mm. In mm the budget runs out
+  near ρ ≈ 130 mm, and such a move is an error naming ρ; close to that limit the subdivision
+  is very fine. More decimals were rejected because every rotary controller would first have to
+  be checked to read them, and a larger tolerance because it loosens a cut's accuracy for parts
+  a hobby 4th axis rarely holds.
 * **Feed (D67).** M6 writes no rotary feed: rotary joints move in rapids only.
   M7 writes a feed move with rotary motion in inverse time: `G93` before a run of such moves,
   `F = f / L` on every line (f: the IR's tip feed, L: the move's tip path length in the
