@@ -1695,6 +1695,49 @@ const ENTRIES_CARVED: &[Entry] = &[
     },
 ];
 
+/// The inlay design of `47-inlay-pocket` and `48-inlay-plug` (mm; the job places it on the
+/// 64 × 40 board): a
+/// block letter A with a triangular counter, which stands as an island in the pocket and is a
+/// hole in the plug, and a four-pointed star with points of 44°, every corner sharp. Every
+/// stroke is at least 3.7 mm wide, so the 1 mm end mill clears the floor beside the 60° bit's
+/// walls (1 mm + 2 · 2 mm · tan 30°) wherever a round tool fits. Original shapes, drawn here.
+fn inlay_design() -> Vec<Vec<(f64, f64, f64)>> {
+    let at = |pts: &[(f64, f64)]| {
+        pts.iter()
+            .map(|&(x, y)| (6.0 + 1.25 * x, 5.5 + 1.25 * y, 0.0))
+            .collect::<Vec<_>>()
+    };
+    vec![
+        at(&[
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (5.0, 4.0),
+            (11.0, 4.0),
+            (12.0, 0.0),
+            (16.0, 0.0),
+            (10.0, 20.0),
+            (6.0, 20.0),
+        ]),
+        at(&[(6.2, 7.0), (9.8, 7.0), (8.0, 13.0)]),
+        star(42.0, 18.0, 4, 11.0, 4.5),
+    ]
+}
+
+/// The inlay pair (M5.41, D79): one job with two boards, `47-inlay-pocket` running the pocket's
+/// and `48-inlay-plug` the plug's (its `expect.json` names the pocket's job). The plug's part is
+/// the pocket's drawing placed mirrored, so it has no file of its own.
+const ENTRIES_INLAY: &[Entry] = &[
+    Entry {
+        name: "47-inlay-pocket",
+        part: Source::Dxf(|| dxf(4, &inlay_design(), &[])),
+    },
+    Entry {
+        // No file of its own (`the_plug_part_has_no_file_of_its_own`).
+        name: "48-inlay-plug",
+        part: Source::Sheet(&[]),
+    },
+];
+
 /// The M4 corpus (M4.12): pockets cleared by `adaptive` within its engagement target (open
 /// beside the stock, a slot, sharp corners, around an island) and a pocket for rest machining
 /// (a 6 mm rough, a 2 mm rest pass). M4's exit criteria on them are in `corpus_m4_tests`.
@@ -1859,6 +1902,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
         .chain(ENTRIES_FACES)
+        .chain(ENTRIES_INLAY)
         .chain(ENTRIES_ROTARY)
 }
 
@@ -2413,8 +2457,80 @@ fn the_flat_and_sharp_models_are_the_analytic_v() {
     }
 }
 
+/// The job an entry runs, relative to the root: its `expect.json` `job`, read from the part's
+/// directory. A part that runs a setup of another part's job (M5.41's inlay plug, whose job is
+/// the pocket's: one job holds both boards) names that job as `../<part>/job.json`.
 fn job_path(e: &Entry) -> String {
-    format!("corpus/{}/job.json", e.name)
+    let job = expect_json(e)["job"].as_str().unwrap().to_owned();
+    corpus_job(e.name, &job).unwrap()
+}
+
+/// `corpus/<name>/<job>` for a file name `job` of the part's directory, `corpus/<part>/job.json`
+/// for `../<part>/job.json`; anything else is an error, so the path never leaves `corpus/`
+/// (xtask's `corpus_job` reads it alike).
+fn corpus_job(name: &str, job: &str) -> Result<String, String> {
+    let plain = |s: &str| !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\\', ':']);
+    let other = job
+        .strip_prefix("../")
+        .and_then(|rest| rest.strip_suffix("/job.json"));
+    match other {
+        Some(dir) if plain(dir) => Ok(format!("corpus/{dir}/job.json")),
+        None if plain(job) => Ok(format!("corpus/{name}/{job}")),
+        _ => Err(format!(
+            "corpus/{name}/expect.json: `job` {job:?} is neither a file of the part's directory \
+             nor `../<part>/job.json`"
+        )),
+    }
+}
+
+#[test]
+fn a_corpus_job_stays_in_the_corpus() {
+    assert_eq!(
+        corpus_job("01-block", "job.json"),
+        Ok("corpus/01-block/job.json".to_owned())
+    );
+    assert_eq!(
+        corpus_job("48-inlay-plug", "../47-inlay-pocket/job.json"),
+        Ok("corpus/47-inlay-pocket/job.json".to_owned())
+    );
+    for bad in [
+        "../../../etc/x",
+        "../../job.json",
+        "../47-inlay-pocket/../../x/job.json",
+        "../47-inlay-pocket/expect.json",
+        "../../47-inlay-pocket/job.json",
+        ".././job.json",
+        "/etc/job.json",
+        "sub/job.json",
+        "..",
+        "",
+        "..\\x\\job.json",
+    ] {
+        assert!(corpus_job("48-inlay-plug", bad).is_err(), "{bad}");
+    }
+    // Every part's `setup` is a setup's id where it is given.
+    for e in all_entries() {
+        let expect = expect_json(e);
+        if let Some(s) = expect.get("setup") {
+            assert!(s.is_string(), "corpus/{}: `setup` {s}", e.name);
+        }
+    }
+}
+
+/// The setup an entry runs: its `expect.json` `setup`, needed where the job has several.
+fn entry_setup(e: &Entry) -> Option<String> {
+    expect_json(e)
+        .get("setup")
+        .map(|s| s.as_str().expect("`setup` is a setup's id").to_owned())
+}
+
+/// `job.run`'s (or `toolpath.generate`'s) parameters for an entry: its job and setup.
+fn run_params(e: &Entry) -> Value {
+    let mut p = json!({ "path": job_path(e) });
+    if let Some(s) = entry_setup(e) {
+        p["setup"] = json!(s);
+    }
+    p
 }
 
 /// Every corpus directory has an entry here, and the other way round.
@@ -2433,11 +2549,14 @@ fn corpus_directories_match_the_entries() {
     names.sort_unstable();
     assert_eq!(dirs, names);
     for e in all_entries() {
+        assert!(
+            root().join(job_path(e)).is_file(),
+            "corpus/{}: its job {} is missing",
+            e.name,
+            job_path(e)
+        );
         let parts = e.part.files().into_iter().map(Source::file);
-        for f in ["job.json", "expect.json", "README.md"]
-            .into_iter()
-            .chain(parts)
-        {
+        for f in ["expect.json", "README.md"].into_iter().chain(parts) {
             assert!(
                 root().join("corpus").join(e.name).join(f).is_file(),
                 "corpus/{}/{f} is missing",
@@ -2725,7 +2844,7 @@ fn the_verifier_judges_the_machines_arc_tolerance() {
 /// The run's program files, its verify report (without `runtime_ms`) and its diagnostics.
 fn run_entry(e: &Entry, dialect: Option<&str>) -> (Vec<(u64, String)>, Value, Vec<Value>) {
     let mut ctx = ctx_on(dialect);
-    let v = match Registry::new().invoke(&mut ctx, "job.run", json!({ "path": job_path(e) })) {
+    let v = match Registry::new().invoke(&mut ctx, "job.run", run_params(e)) {
         Ok(v) => v,
         Err(err) => panic!(
             "{}{}: {err}\n{}",
@@ -2995,18 +3114,21 @@ fn case(e: &Entry) -> Case {
             job: None,
             session: false,
         },
+        entry_setup(e).as_deref(),
     )
 }
 
-/// [`case`] of a job from `source`, named `name`.
-fn case_of(name: &'static str, source: load::JobSource) -> Case {
+/// [`case`] of a job from `source`, named `name`, for its setup `setup`.
+fn case_of(name: &'static str, source: load::JobSource, setup: Option<&str>) -> Case {
     let ctx = ctx();
     let loaded = load::load_job(&ctx, &source).unwrap();
-    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
-    let machine = pipeline::machine(&ctx, &loaded).unwrap();
-    let (posted, _) = pipeline::post(&loaded, machine, &g).unwrap();
+    let resolved = crate::inlay::resolve(&ctx, &loaded).unwrap();
+    let loaded = resolved.as_ref().unwrap_or(&loaded);
+    let g = pipeline::generate(&ctx, loaded, setup).unwrap();
+    let machine = pipeline::machine(&ctx, loaded).unwrap();
+    let (posted, _) = pipeline::post(loaded, machine, &g).unwrap();
     let (input, _) = pipeline::verify_input(
-        &loaded,
+        loaded,
         machine,
         g.setup_index,
         &g.context,
@@ -3693,6 +3815,7 @@ fn injected_faults_3d(e: &Entry) {
                 job: Some(crate::corpus_3d_tests::hemisphere_rough_job()),
                 session: false,
             },
+            None,
         )
     } else {
         case(e)
@@ -3859,11 +3982,13 @@ fn posted_programs_read_back_as_their_ir() {
         if pipeline::is_rotary(&loaded, 0) {
             continue;
         }
-        let g = pipeline::generate(&ctx, &loaded, None).unwrap();
-        let machine = pipeline::machine(&ctx, &loaded).unwrap();
-        let (posted, dialect) = pipeline::post(&loaded, machine, &g).unwrap();
+        let resolved = crate::inlay::resolve(&ctx, &loaded).unwrap();
+        let loaded = resolved.as_ref().unwrap_or(&loaded);
+        let g = pipeline::generate(&ctx, loaded, entry_setup(e).as_deref()).unwrap();
+        let machine = pipeline::machine(&ctx, loaded).unwrap();
+        let (posted, dialect) = pipeline::post(loaded, machine, &g).unwrap();
         let (input, _) = pipeline::verify_input(
-            &loaded,
+            loaded,
             machine,
             g.setup_index,
             &g.context,
@@ -4522,6 +4647,7 @@ fn c36_engrave_text_faults_are_gouges() {
                 job: Some(job),
                 session: false,
             },
+            None,
         );
         gouged(what, &first_stroke(&program(&c)));
     };
@@ -4536,5 +4662,175 @@ fn c36_engrave_text_faults_are_gouges() {
     gouged(
         "the stroke 0.05 mm too deep",
         &first_stroke(&program(&good)).replace("G1 Z-0.2 ", "G1 Z-0.25 "),
+    );
+}
+
+/// The plug's corpus part reads the pocket's job and drawing: its directory holds no job and no
+/// part file, so nothing there can differ from the one job that holds both boards.
+#[test]
+fn the_plug_part_has_no_file_of_its_own() {
+    let dir = root().join("corpus/48-inlay-plug");
+    for f in ["job.json", "part.dxf", "part.svg", "part.stl"] {
+        assert!(!dir.join(f).exists(), "corpus/48-inlay-plug/{f}");
+    }
+    let [pocket, plug] = ENTRIES_INLAY else {
+        panic!("the inlay pair is two entries");
+    };
+    assert!(plug.part.files().iter().all(|f| f.file().is_empty()));
+    assert_eq!(job_path(plug), job_path(pocket));
+}
+
+/// M5.41 (D79): the inlay pair fits. The plug board's plan reports the fit check's `inlay_fit`
+/// (a smallest gap of 0 mm with the sharp bit, no `inlay_interference`), and the shapes the
+/// oracle judged the two programs against (the parts the reference derives, the plug's from its
+/// resolved carving) fit on their own: with the plug turned over into the pocket, mirrored about
+/// the board's middle and its face `S` below the pocket board's surface, no point of its
+/// material inside the margin lies deeper than the pocket's surface by more than the oracle's
+/// gouge tolerance, and along the pocket's walls above the plug's face the two surfaces meet
+/// within it, depth by depth.
+#[test]
+fn the_inlay_plug_fits_its_pocket() {
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_mesh::Bvh;
+    use pathcraft_mesh::DropCutter;
+    let [pocket, plug] = ENTRIES_INLAY else {
+        panic!("the inlay pair is two entries");
+    };
+    assert_eq!(
+        job_path(pocket),
+        job_path(plug),
+        "one job holds both boards"
+    );
+    let job: Value =
+        serde_json::from_str(&std::fs::read_to_string(root().join(job_path(plug))).unwrap())
+            .unwrap();
+    let ops = |s: usize| job["setups"][s]["operations"].as_array().unwrap().clone();
+    let carving = ops(0).into_iter().find(|o| o["id"] == "pocket").unwrap();
+    let link =
+        ops(1).into_iter().find(|o| o["id"] == "plug").unwrap()["kind"]["vcarve"]["inlay"].clone();
+    let df = -carving["heights"]["bottom"].as_f64().unwrap();
+    let s = df - link["glue_gap"].as_f64().unwrap();
+    let margin = link["margin"].as_f64().unwrap();
+    // The boards (one stock for both) and the two placements of the design: x on the pocket
+    // board is x − tx_pocket in the drawing and tx_plug − that on the plug board (the mirror).
+    let board = &job["setups"][0]["stock"]["shape"]["box"]["max"];
+    assert_eq!(board, &job["setups"][1]["stock"]["shape"]["box"]["max"]);
+    let (width, depth_y) = (board[0].as_f64().unwrap(), board[1].as_f64().unwrap());
+    let placed = |i: usize| {
+        let t = &job["parts"][i]["transform"];
+        let at = |r: usize, c: usize| t[r][c].as_f64().unwrap();
+        assert_eq!(job["parts"][i]["source"]["path"], json!("part.dxf"));
+        (at(0, 0), at(0, 3), at(1, 1), at(1, 3))
+    };
+    let (p_xx, p_tx, p_yy, p_ty) = placed(0);
+    let (q_xx, q_tx, q_yy, q_ty) = placed(1);
+    assert_eq!(
+        (p_xx, p_yy, q_xx, q_yy),
+        (1.0, 1.0, -1.0, 1.0),
+        "the plug is mirrored in x"
+    );
+    assert_eq!(p_ty, q_ty);
+    let mirrored = |x: f64| q_tx - (x - p_tx);
+
+    // The fit check of the plug's plan.
+    let fit = |e: &Entry| {
+        let mut ctx = ctx();
+        let v = Registry::new()
+            .invoke(&mut ctx, "toolpath.generate", run_params(e))
+            .unwrap();
+        v["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"].as_str().is_some_and(|c| c.starts_with("inlay_")))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fit(pocket), Vec::<Value>::new());
+    let found = fit(plug);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["code"], json!("inlay_fit"), "{found:?}");
+    assert_eq!(found[0]["severity"], json!("info"), "{found:?}");
+    let message = found[0]["message"].as_str().unwrap();
+    assert!(message.contains("start depth S = 1.5 mm"), "{message}");
+    assert!(message.contains("smallest gap of 0 mm"), "{message}");
+
+    // The derived shapes, in each board's workpiece frame (the stock's corner, its top at 0).
+    let tolerances = pathcraft_oracle::Tolerances::owner().unwrap();
+    let tol = tolerances.gouge_mm;
+    // Within one cell of the verifier's grid of a place where two faces of the derived shapes
+    // meet (the margin's outline, the stock top, the plug's face at S) a sample tells nothing
+    // the oracle could: such points are left out of the wall and margin tests.
+    let cell = tolerances.cell_mm;
+    let p_case = case(pocket);
+    let q_case = case(plug);
+    let p_bvh = Bvh::new(&p_case.input.part).unwrap();
+    let q_bvh = Bvh::new(&q_case.input.part).unwrap();
+    let needle = pathcraft_tool::Cutter::Ball { d: 1e-4 };
+    let p_top = DropCutter::new(&p_bvh, &needle, UnitVec3::Z).unwrap();
+    let q_top = DropCutter::new(&q_bvh, &needle, UnitVec3::Z).unwrap();
+    let top =
+        |dc: &DropCutter, x: f64, y: f64| dc.drop_at(Vec3::new(x, y, 0.0)).unwrap().unwrap().tip.z;
+    // The design on the pocket board, and the plug's margin around it: the plug is cut free
+    // along it before gluing, so its board beyond the margin is no part of the fit.
+    let design: Vec<Vec<(f64, f64)>> = inlay_design()
+        .iter()
+        .map(|p| p.iter().map(|&(x, y, _)| (x + p_tx, y + p_ty)).collect())
+        .collect();
+    let inside_margin = |x: f64, y: f64| {
+        let mut inside = false;
+        let mut d = f64::INFINITY;
+        for poly in &design {
+            for (k, &(ax, ay)) in poly.iter().enumerate() {
+                let (bx, by) = poly[(k + 1) % poly.len()];
+                if (ay > y) != (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay) {
+                    inside = !inside;
+                }
+                let (ex, ey) = (bx - ax, by - ay);
+                let t = (((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey)).clamp(0.0, 1.0);
+                let (dx, dy) = (x - ax - t * ex, y - ay - t * ey);
+                d = d.min((dx * dx + dy * dy).sqrt());
+            }
+        }
+        inside || d < margin - cell
+    };
+    let (mut overlap, mut wall_gap, mut walls, mut sampled) = (f64::MIN, 0.0_f64, 0, 0);
+    let mut glue = (f64::INFINITY, f64::NEG_INFINITY);
+    let step = 0.2;
+    for i in 0..=(width / step) as usize {
+        for j in 0..=(depth_y / step) as usize {
+            let (x, y) = (0.1 + i as f64 * step, 0.1 + j as f64 * step);
+            if !inside_margin(x, y) {
+                continue;
+            }
+            sampled += 1;
+            // The pocket's surface `depth` below its top; the plug's material reaches down to
+            // `S + h` below it, `h` the plug's surface over the mirrored point.
+            let depth = -top(&p_top, x, y);
+            let reach = s + top(&q_top, mirrored(x), y);
+            let gap = depth - reach;
+            overlap = overlap.max(-gap);
+            if depth > cell && depth < s - cell {
+                walls += 1;
+                wall_gap = wall_gap.max(gap.abs());
+            }
+            if depth > df - 1e-6 {
+                glue = (glue.0.min(gap), glue.1.max(gap));
+            }
+        }
+    }
+    assert!(
+        sampled > 10_000 && walls > 1_000,
+        "{sampled} points, {walls} on the walls"
+    );
+    assert!(overlap <= tol, "the plug enters the pocket by {overlap} mm");
+    assert!(wall_gap <= tol, "the walls are up to {wall_gap} mm apart");
+    // On the pocket's whole floor the plug's face leaves the glue gap: no part of the face
+    // lies lower (less glue) or higher (a plug that sinks short of its walls).
+    assert!(
+        (glue.0 - (df - s)).abs() <= tol && (glue.1 - (df - s)).abs() <= tol,
+        "the glue gap ranges from {} to {} mm",
+        glue.0,
+        glue.1
     );
 }
