@@ -971,6 +971,8 @@ mod pocket_picking_tests;
 mod profile_picking_tests;
 #[cfg(test)]
 mod program_bar_tests;
+#[cfg(test)]
+mod unused_parts_tests;
 
 #[cfg(test)]
 mod cut_region_tests;
