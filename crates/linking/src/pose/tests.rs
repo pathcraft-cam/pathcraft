@@ -86,6 +86,7 @@ fn groove(x0: f64, a0: f64, x1: f64, a1: f64, r: f64) -> PoseChain {
         }],
         feed_scale: vec![],
         group: 0,
+        ..Default::default()
     }
 }
 
@@ -110,6 +111,7 @@ fn params() -> PoseLinkParams {
         },
         linking: Linking::default(),
         ramp_limit: 90.0,
+        wrap_radius: None,
     }
 }
 
@@ -312,6 +314,7 @@ fn a_hint_with_whole_turns_makes_the_link_wind_the_joint() {
         }],
         feed_scale: vec![],
         group: 0,
+        ..Default::default()
     };
     let l = link(&toolpath(vec![first]));
     pathcraft_ir::validate_on_chain(&program(l.items.clone()), start().pose, &machine()).unwrap();
@@ -341,6 +344,7 @@ fn a_hint_with_whole_turns_makes_the_link_wind_the_joint() {
         }],
         feed_scale: vec![],
         group: 0,
+        ..Default::default()
     };
     let l = link(&toolpath(vec![first]));
     pathcraft_ir::validate_on_chain(&program(l.items.clone()), start().pose, &machine()).unwrap();
@@ -430,6 +434,7 @@ fn a_tip_beside_the_axis_crosses_at_the_tangent_height() {
         bends: vec![],
         feed_scale: vec![],
         group: 0,
+        ..Default::default()
     };
     let l = link(&toolpath(vec![chain]));
     pathcraft_ir::validate_on_chain(&program(l.items.clone()), start().pose, &machine()).unwrap();
@@ -495,11 +500,34 @@ fn what_pose_chains_cannot_take_is_an_error_naming_it() {
     let e = err(&p, &machine(), &tp);
     assert_eq!(e.code, code::INVALID_VALUE);
     assert!(e.message.contains("cannot plunge"));
-    // Leads: no room is reported for them.
+    // Lead arcs are not chorded; line leads need a wrapped operation's unrolled plane and
+    // the room the chain reports.
     let mut p = params();
+    p.wrap_radius = Some(9.0);
     p.linking.lead_in = Some(Lead::Arc { r: 2.0 });
     let e = err(&p, &machine(), &tp);
-    assert!(e.pointer.ends_with("/linking/lead_in"), "{}", e.pointer);
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert!(e.pointer.ends_with("/linking/lead_in/arc"), "{}", e.pointer);
+    let mut p = params();
+    p.linking.lead_out = Some(Lead::Line { length: 2.0 });
+    let e = err(&p, &machine(), &tp);
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert!(
+        e.pointer.ends_with("/linking/lead_out/line/length"),
+        "{}",
+        e.pointer
+    );
+    p.wrap_radius = Some(9.0);
+    let e = err(&p, &machine(), &tp);
+    assert_eq!(e.code, code::INVALID_VALUE);
+    assert!(e.message.contains("room for 0.000 mm"), "{}", e.message);
+    for r in [0.0, -9.0, f64::NAN] {
+        p.wrap_radius = Some(r);
+        let mut room = tp.clone();
+        room.chains[0].line_room = [5.0; 2];
+        let e = err(&p, &machine(), &room);
+        assert!(e.message.contains("wrap radius"), "{}", e.message);
+    }
     // A safe_r that is not a radius.
     for r in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         let mut p = params();
@@ -531,6 +559,7 @@ fn what_pose_chains_cannot_take_is_an_error_naming_it() {
         bends: vec![],
         feed_scale: vec![],
         group: 0,
+        ..Default::default()
     };
     let e = err(&params(), &machine(), &toolpath(vec![along]));
     assert_eq!(e.code, code::INVALID_VALUE);
@@ -623,4 +652,139 @@ fn a_turning_moves_linear_speed_is_held_to_max_cut() {
     let a = m::PI / 180.0;
     let length = ((a * 9.0) * (a * 9.0) + 400.0 * 400.0).sqrt();
     assert!((f * 400.0 / length - 1000.0).abs() < 1e-9, "{f}");
+}
+
+/// A chain that reports the material above its entry is entered by a rapid down its tool axis
+/// to the standoff above that material and a plunge from there; one that starts clear of the
+/// material by a rapid alone, which a tool that cannot plunge may take.
+#[test]
+fn the_material_above_the_entry_stops_the_rapid_at_the_standoff() {
+    let mut g = groove(5.0, 0.0, 45.0, 90.0, 9.0);
+    g.material_above = Some(1.0);
+    let l = link(&toolpath(vec![g.clone()]));
+    pathcraft_ir::validate_on_chain(&program(l.items.clone()), start().pose, &machine()).unwrap();
+    let ms = moves(&l.items);
+    assert_eq!(ms[2].kind, MoveKind::Rapid);
+    assert!((ms[2].to.p - v(5.0, 0.0, 9.0 + 1.0 + crate::RAPID_STANDOFF)).length() < 1e-12);
+    assert!(matches!(
+        ms[3].kind,
+        MoveKind::Feed {
+            class: FeedClass::Plunge,
+            ..
+        }
+    ));
+    assert!((ms[3].to.p - v(5.0, 0.0, 9.0)).length() < 1e-12);
+    assert_rapids_clear(&l.items, start().pose);
+    // Clear of the material: straight down by rapid, for any tool.
+    g.material_above = Some(-1.5);
+    let mut p = params();
+    p.ramp_limit = 10.0;
+    let l = link_poses(&toolpath(vec![g.clone()]), &p, &machine(), &start()).unwrap();
+    let ms = moves(&l.items);
+    assert_eq!(ms[2].kind, MoveKind::Rapid);
+    assert!((ms[2].to.p - v(5.0, 0.0, 9.0)).length() < 1e-12);
+    assert!(matches!(
+        ms[3].kind,
+        MoveKind::Feed {
+            class: FeedClass::Cut,
+            ..
+        }
+    ));
+    // Material within the standoff of the cylinder: an error at safe_r.
+    g.material_above = Some(SAFE_R - 9.0 - 0.5);
+    let e = link_poses(&toolpath(vec![g]), &params(), &machine(), &start()).unwrap_err();
+    assert_eq!(e.pointer, params().clearance_pointer);
+}
+
+/// Line leads on the unrolled plane of a wrapped groove: the groove's straight line on the
+/// plane carried on before and after it, so each lead is a helix about the axis at the
+/// groove's radius, fed at the lead feed, and the program stays valid on the chain.
+#[test]
+fn line_leads_continue_the_groove_on_the_unrolled_plane() {
+    let r_w = 9.0;
+    let mut g = groove(5.0, 0.0, 25.0, 90.0, r_w);
+    g.line_room = [3.0, 3.0];
+    g.points[0].hint.clear();
+    let mut p = params();
+    p.wrap_radius = Some(r_w);
+    p.feeds.lead = Some(250.0);
+    p.linking.lead_in = Some(Lead::Line { length: 2.0 });
+    p.linking.lead_out = Some(Lead::Line { length: 3.0 });
+    let l = link_poses(&toolpath(vec![g]), &p, &machine(), &start()).unwrap();
+    pathcraft_ir::validate_on_chain(&program(l.items.clone()), start().pose, &machine()).unwrap();
+    assert_rapids_clear(&l.items, start().pose);
+    // On the plane: 20 mm along X and 9·π/2 mm around.
+    let (dx, ds) = (20.0, r_w * m::PI / 2.0);
+    let len = (dx * dx + ds * ds).sqrt();
+    let deg = |s: f64| s / r_w * 180.0 / m::PI;
+    let ms = moves(&l.items);
+    let lead_in = ms
+        .iter()
+        .position(|mv| {
+            matches!(
+                mv.kind,
+                MoveKind::Feed {
+                    class: FeedClass::LeadIn,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    // The plunge ends where the lead starts, 2 mm back on the plane.
+    let start_at = radial(5.0 - 2.0 * dx / len, r_w, -deg(2.0 * ds / len));
+    assert!((ms[lead_in - 1].to.p - start_at.p).length() < 1e-9);
+    assert!(ms[lead_in - 1].to.axis.approx_eq(start_at.axis, 1e-12));
+    let li = ms[lead_in];
+    assert_eq!(
+        li.kind,
+        MoveKind::Feed {
+            f: 250.0,
+            class: FeedClass::LeadIn
+        }
+    );
+    assert!(matches!(
+        li.shape,
+        Shape::Arc {
+            ccw: false,
+            turns: 0,
+            ..
+        }
+    ));
+    assert!((li.to.p - radial(5.0, r_w, 0.0).p).length() < 1e-9);
+    let lo = ms[lead_in + 2];
+    assert!(matches!(
+        lo.kind,
+        MoveKind::Feed {
+            class: FeedClass::LeadOut,
+            ..
+        }
+    ));
+    let end_at = radial(25.0 + 3.0 * dx / len, r_w, 90.0 + deg(3.0 * ds / len));
+    assert!((lo.to.p - end_at.p).length() < 1e-9);
+    assert!((lo.hint[0].deg - (90.0 + deg(3.0 * ds / len))).abs() < 1e-9);
+    // A lead along the axis alone turns nothing: a line.
+    let mut along = PoseChain {
+        points: vec![
+            point(radial(5.0, r_w, 30.0)),
+            point(radial(25.0, r_w, 30.0)),
+        ],
+        line_room: [3.0, 3.0],
+        ..Default::default()
+    };
+    along.bends = vec![PoseBend::Straight];
+    let l = link_poses(&toolpath(vec![along]), &p, &machine(), &start()).unwrap();
+    pathcraft_ir::validate_on_chain(&program(l.items.clone()), start().pose, &machine()).unwrap();
+    let lead = moves(&l.items)
+        .into_iter()
+        .find(|mv| {
+            matches!(
+                mv.kind,
+                MoveKind::Feed {
+                    class: FeedClass::LeadIn,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert_eq!(lead.shape, Shape::Line);
 }

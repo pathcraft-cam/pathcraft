@@ -219,6 +219,7 @@ fn groove(x0: f64, a0: f64, x1: f64, a1: f64, r: f64) -> PoseChain {
         }],
         feed_scale: vec![],
         group: 0,
+        ..Default::default()
     }
 }
 
@@ -247,6 +248,7 @@ fn params(safe_r: f64, cut: f64) -> PoseLinkParams {
         },
         linking: Linking::default(),
         ramp_limit: 90.0,
+        wrap_radius: None,
     }
 }
 
@@ -518,4 +520,46 @@ fn a_gouge_along_a_turning_cut_is_found_at_the_cut() {
         .collect();
     assert!(!gouges.is_empty(), "{:?}", blocks(&r));
     assert!(gouges.iter().all(|l| cut_lines.contains(l)), "{gouges:?}");
+}
+
+/// The grooves as a wrapped operation reports them: the material 1 mm above each entry (the
+/// stock's radius 10 over a groove at 9). The entry's rapid stops 1 mm above the stock and
+/// the oracle passes the program.
+#[test]
+fn a_rapid_to_the_standoff_above_the_reported_material_passes_the_oracle() {
+    let mut tp = grooves(9.0);
+    for c in &mut tp.chains {
+        c.material_above = Some(1.0);
+    }
+    let items = linked(&tp, &params(SAFE_R, 400.0));
+    let (lines, _) = write(&items, &start(), &machine());
+    let r = judge(&lines);
+    assert!(r.pass, "{:?}\n{}", blocks(&r), lines.join("\n"));
+    // The entry's rapid ends 1 mm above the stock (Z 11 at A 0 and A 180).
+    assert_eq!(
+        lines.iter().filter(|l| l.starts_with("G0 Z11.000")).count(),
+        2,
+        "{}",
+        lines.join("\n")
+    );
+}
+
+/// Line leads on the unrolled plane of the grooves: helices that continue each groove, fed at
+/// a feed that turns the joint. The oracle passes the program.
+#[test]
+fn line_leads_on_the_unrolled_plane_pass_the_oracle() {
+    let mut tp = grooves(9.0);
+    for c in &mut tp.chains {
+        c.line_room = [2.0, 2.0];
+    }
+    let mut p = params(SAFE_R, 400.0);
+    p.wrap_radius = Some(9.0);
+    p.linking.lead_in = Some(pathcraft_job::Lead::Line { length: 2.0 });
+    p.linking.lead_out = Some(pathcraft_job::Lead::Line { length: 2.0 });
+    let items = linked(&tp, &p);
+    let (lines, _) = write(&items, &start(), &machine());
+    let r = judge(&lines);
+    assert!(r.pass, "{:?}\n{}", blocks(&r), lines.join("\n"));
+    // Each groove has a lead-in, its cut and a lead-out that turn the joint at a feed.
+    assert_eq!(r.motion.len(), 6, "{:?}", r.motion);
 }

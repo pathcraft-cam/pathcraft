@@ -9,12 +9,22 @@
 //! the joint. Every rapid keeps to the strict rapid policy's rotary case (§3, D64): it moves
 //! only along the tool axis, or with the tip at the tangent height.
 //!
-//! * **Entries along the tool axis.** A chain is entered from the point above its first one
-//!   at the tangent height, straight down its tool axis at the plunge feed. A pose chain
-//!   reports no material under its entry, so the descent is a plunge from the cylinder, never a
-//!   rapid into it. Ramps and helices are a fixed-axis chain's (they run along the chain's
-//!   first moves in the plane normal to one axis): on a pose chain they are `unsupported`, and a
-//!   tool that cannot plunge is an error, as on a fixed axis.
+//! * **Entries along the tool axis.** A chain is entered from the point above its entry (its
+//!   first point, or its lead-in's start) at the tangent height, straight down its tool axis:
+//!   by a rapid to [`RAPID_STANDOFF`] above the material the chain reports over its entry
+//!   (`material_above`, measured along that point's tool axis), then a plunge. A chain that
+//!   reports none is plunged into from the cylinder; one that starts clear of its material is
+//!   reached by the rapid alone. Ramps and helices are a fixed-axis chain's (they run along the
+//!   chain's first moves in the plane normal to one axis): on a pose chain they are
+//!   `unsupported`, and a tool that cannot plunge is an error where the entry enters material.
+//! * **Leads on the unrolled plane.** A wrapped operation's leads (`wrap_radius` given) are
+//!   laid out on its unrolled plane (along the axis, and arc length at `r_w`), within the
+//!   `line_room` the chain reports: a line lead carries the chain's end point on along its end
+//!   move's unrolled direction, so it is a helix about the joint's line at the end point's
+//!   radius (a line along it where the joint stands still), as a wrapped straight is. A lead
+//!   arc is a circle on that plane, no single move of the machine's: it would be chorded, and
+//!   its chord tolerance is not decided, so it is `unsupported`; so is a lead of an operation
+//!   that is not wrapped.
 //! * **Links on the clearance cylinder.** After a chain the tool retracts up its axis to the
 //!   tangent height. Between two points at the tangent height the link turns the joint and moves
 //!   the linear axis along the joint's line together, the tip keeping its distance from that
@@ -48,6 +58,7 @@
 //! angle between two vectors seen across an axis is the atan2 of the projections' cross and dot
 //! products (ibid., Paden-Kahan Subproblem 1). The joint rates are `kin::joint_rates` (M7.4).
 
+use crate::RAPID_STANDOFF;
 use crate::feed::FeedLimits;
 use crate::feed::Limited;
 use pathcraft_geom::ClearanceSurface;
@@ -66,6 +77,7 @@ use pathcraft_ir::Shape;
 use pathcraft_ir::Turns;
 use pathcraft_job::Entry;
 use pathcraft_job::Feeds;
+use pathcraft_job::Lead;
 use pathcraft_job::Linking;
 use pathcraft_kin::Chain as KinChain;
 use pathcraft_kin::JointKind;
@@ -93,6 +105,9 @@ pub struct PoseLinkParams {
     pub linking: Linking,
     /// The tool's steepest ramp into material, degrees (90: it can plunge).
     pub ramp_limit: f64,
+    /// A wrapped operation's wrap radius `r_w` (mm), whose unrolled plane its leads are laid
+    /// out on; `None` for other operations, which take no lead.
+    pub wrap_radius: Option<f64>,
 }
 
 /// The linked moves of a `Simultaneous` block and where they end: on the clearance cylinder,
@@ -254,26 +269,6 @@ pub fn link_poses(
             ));
         }
     }
-    if p.ramp_limit < 90.0 && !toolpath.chains.is_empty() {
-        return Err(StrategyError::new(
-            code::INVALID_VALUE,
-            format!("{op}/linking/entry"),
-            "this tool cannot plunge into material (it does not cut at its centre), and a chain \
-             whose tool axis turns is entered along its tool axis",
-        ));
-    }
-    for (name, lead) in [
-        ("lead_in", &p.linking.lead_in),
-        ("lead_out", &p.linking.lead_out),
-    ] {
-        if lead.is_some() {
-            return Err(StrategyError::new(
-                code::INVALID_VALUE,
-                format!("{op}/linking/{name}"),
-                "this operation reports no room for a lead beside its chains",
-            ));
-        }
-    }
     toolpath
         .check(kin)
         .map_err(|e| StrategyError::new(code::INVALID_VALUE, op, e))?;
@@ -288,11 +283,11 @@ pub fn link_poses(
         turns: &turns,
         op,
     };
-    let rapid = MoveKind::Rapid;
     let plunge = MoveKind::Feed {
         f: p.feeds.plunge,
         class: FeedClass::Plunge,
     };
+    let lead_feed = p.feeds.lead.unwrap_or(p.feeds.cut);
     // Onto the cylinder along the start's axis.
     retract(
         &mut b,
@@ -303,31 +298,87 @@ pub fn link_poses(
         let Some(first) = chain.points.first() else {
             continue;
         };
-        let u0 = first.pose.axis;
-        let t0 = tangent(&rot, u0, op, &format!("chain {i}'s first point"))?;
-        let above = Pose::new(at_height(first.pose.p, u0, t0), u0);
-        link_on_cylinder(&mut b, &rot, above, &first.hint, i)?;
-        // Down the tool axis onto the chain (up it, for a chain that starts beyond the
-        // cylinder: a rapid).
-        let height = first.pose.p.dot(u0.get());
-        if height < t0 {
+        let (lead_in, lead_out) = leads(chain, p, &rot, &turns, i)?;
+        // The tool enters where the lead-in starts, or at the chain's first point; a hint on
+        // the chain's first point carries over to the lead's start, turned with it.
+        let lead_start = lead_in.map(|(pose, turn)| PosePoint {
+            pose,
+            hint: first
+                .hint
+                .iter()
+                .map(|h| JointHint {
+                    joint: h.joint.clone(),
+                    deg: if h.joint == rot.name {
+                        h.deg + turn * 180.0 / m::PI
+                    } else {
+                        h.deg
+                    },
+                })
+                .collect(),
+        });
+        let entry = lead_start.as_ref().unwrap_or(first);
+        let u0 = entry.pose.axis;
+        let t0 = tangent(&rot, u0, op, &format!("chain {i}'s entry"))?;
+        let above = Pose::new(at_height(entry.pose.p, u0, t0), u0);
+        link_on_cylinder(&mut b, &rot, above, &entry.hint, i)?;
+        // Down the tool axis: a rapid to the standoff above the material the chain reports,
+        // a plunge from there (from the cylinder when it reports none).
+        let height = entry.pose.p.dot(u0.get());
+        let stop = match chain.material_above {
+            Some(a) => {
+                let stop = height + a + RAPID_STANDOFF;
+                if stop > t0 {
+                    return Err(StrategyError::new(
+                        code::INVALID_VALUE,
+                        p.clearance_pointer.clone(),
+                        format!(
+                            "the clearance cylinder (safe_r {}) is less than {RAPID_STANDOFF} \
+                             mm above the material over chain {i}'s entry",
+                            p.safe_r
+                        ),
+                    ));
+                }
+                stop.max(height)
+            }
+            None => t0.max(height),
+        };
+        let what = format!("the entry of chain {i}");
+        if stop < t0 || height > t0 {
             b.push(
-                plunge,
+                MoveKind::Rapid,
                 Shape::Line,
-                first.pose,
-                first.hint.clone(),
-                &format!("the entry of chain {i}"),
-            )?;
-        } else if height > t0 {
-            b.push(
-                rapid,
-                Shape::Line,
-                first.pose,
-                first.hint.clone(),
-                &format!("the entry of chain {i}"),
+                Pose::new(at_height(entry.pose.p, u0, stop), u0),
+                entry.hint.clone(),
+                &what,
             )?;
         }
+        if height < stop {
+            // Into material, unless the chain starts clear of it.
+            if p.ramp_limit < 90.0 && chain.material_above.is_none_or(|a| a > 0.0) {
+                return Err(StrategyError::new(
+                    code::INVALID_VALUE,
+                    format!("{op}/linking/entry"),
+                    "this tool cannot plunge into material (it does not cut at its centre), and \
+                     a chain whose tool axis turns is entered along its tool axis",
+                ));
+            }
+            b.push(plunge, Shape::Line, entry.pose, entry.hint.clone(), &what)?;
+        }
+        if let Some((_, turn)) = lead_in {
+            let kind = MoveKind::Feed {
+                f: lead_feed,
+                class: FeedClass::LeadIn,
+            };
+            lead_move(&mut b, &rot, first.pose, -turn, kind, i)?;
+        }
         cut(&mut b, chain, p.feeds.cut, i)?;
+        if let Some((pose, turn)) = lead_out {
+            let kind = MoveKind::Feed {
+                f: lead_feed,
+                class: FeedClass::LeadOut,
+            };
+            lead_move(&mut b, &rot, pose, turn, kind, i)?;
+        }
         retract(&mut b, &rot, &format!("the retract after chain {i}"))?;
     }
     let angle = rot.angle(&b.q);
@@ -339,6 +390,160 @@ pub fn link_poses(
         items: b.items,
         diagnostics: Vec::new(),
     })
+}
+
+/// A lead's move to `to` at the lead feed, the joint turning by `turn` (radians): straight on
+/// the unrolled plane, so a helix about the joint's line (an arc that turns the joint), or a
+/// line along it where the joint stands still. Its end carries the joint's angle as a hint.
+fn lead_move(
+    b: &mut Block,
+    rot: &Rotary,
+    to: Pose,
+    turn: f64,
+    kind: MoveKind,
+    i: usize,
+) -> Result<(), StrategyError> {
+    let shape = if turn == 0.0 {
+        Shape::Line
+    } else {
+        Shape::Arc {
+            center: rot.c,
+            normal: rot.dir,
+            ccw: turn < 0.0,
+            turns: 0,
+        }
+    };
+    let hint = rot.hint(rot.angle(&b.q) + turn);
+    b.push(kind, shape, to, hint, &format!("a lead of chain {i}"))
+}
+
+/// A lead's far end and the joint's turn from the chain's end to it (radians).
+type LeadEnd = (Pose, f64);
+
+/// The chain's line leads on the unrolled plane (module note): the lead-in's start and the
+/// lead-out's end, each the chain's end point carried along its end move's unrolled
+/// direction, a rigid turn about the joint's line and a shift along it.
+fn leads(
+    chain: &PoseChain,
+    p: &PoseLinkParams,
+    rot: &Rotary,
+    turns: &Turns,
+    i: usize,
+) -> Result<(Option<LeadEnd>, Option<LeadEnd>), StrategyError> {
+    let op = p.op_pointer.as_str();
+    let mut out = (None, None);
+    for (k, lead) in [&p.linking.lead_in, &p.linking.lead_out]
+        .into_iter()
+        .enumerate()
+    {
+        let name = if k == 0 { "lead_in" } else { "lead_out" };
+        let length = match lead {
+            None => continue,
+            Some(Lead::Arc { .. }) => {
+                return Err(StrategyError::new(
+                    code::UNSUPPORTED,
+                    format!("{op}/linking/{name}/arc"),
+                    "a lead arc on the unrolled plane is no move of the machine's (it would be \
+                     chorded, and its chord tolerance is not decided); use a line lead",
+                ));
+            }
+            Some(Lead::Line { length }) => *length,
+        };
+        let at = format!("{op}/linking/{name}/line/length");
+        let Some(r_w) = p.wrap_radius else {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                at,
+                "a lead of a chain whose tool axis turns is laid out on the unrolled plane of a \
+                 wrapped operation; this operation has none",
+            ));
+        };
+        if !(r_w.is_finite() && r_w > 0.0) {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                op,
+                format!("the wrap radius {r_w} mm must be finite and above 0"),
+            ));
+        }
+        let room = chain.line_room.get(k).copied().unwrap_or(0.0);
+        if room < length {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                format!(
+                    "a line lead {length} mm long does not fit at chain {i}'s {}; there is room \
+                     for {room:.3} mm",
+                    if k == 0 { "start" } else { "end" }
+                ),
+            ));
+        }
+        // The end move, from its first point to its second (k = 0) or the chain's last move.
+        let n = chain.points.len();
+        let (j0, j1) = if k == 0 {
+            (0, 1)
+        } else {
+            (n.saturating_sub(2), n.saturating_sub(1))
+        };
+        let (Some(a), Some(c)) = (chain.points.get(j0), chain.points.get(j1)) else {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                "a lead needs a chain with a move",
+            ));
+        };
+        let bend = chain.bend(j0);
+        let path = match bend {
+            PoseBend::Straight => Path::Line,
+            PoseBend::Arc {
+                center,
+                normal,
+                ccw,
+            } => Path::Arc {
+                center,
+                normal,
+                ccw,
+                turns: 0,
+            },
+        };
+        let fail = |e: String| StrategyError::new(code::INVALID_VALUE, op, e);
+        let qa = turns.start(a.pose, &a.hint).map_err(fail)?;
+        let qc = turns
+            .step(a.pose, &qa, c.pose, &c.hint, path)
+            .map_err(fail)?;
+        // Unrolled: along the axis, and arc length at the wrap radius.
+        let dx = (c.pose.p - a.pose.p).dot(rot.d);
+        let ds = (rot.angle(&qc) - rot.angle(&qa)) * r_w;
+        let len = (dx * dx + ds * ds).sqrt();
+        if !(len.is_finite() && len > 0.0) {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                at,
+                "the chain's end move has no length on the unrolled plane",
+            ));
+        }
+        // Back along the first move, on along the last.
+        let sign = if k == 0 { -1.0 } else { 1.0 };
+        let end = if k == 0 { a } else { c };
+        let shift = dx / len * length * sign;
+        let turn = ds / len * length * sign / r_w;
+        // The joint turning by `turn` turns the tool by −turn about d.
+        let point = rot.c + rot.d * shift + turned(end.pose.p - rot.c, rot.d, -turn);
+        let axis = UnitVec3::new(turned(end.pose.axis.get(), rot.d, -turn))
+            .ok_or_else(|| fail("a lead's tool axis turns to nothing".to_owned()))?;
+        let lead = (Pose::new(point, axis), turn);
+        if k == 0 {
+            out.0 = Some(lead);
+        } else {
+            out.1 = Some(lead);
+        }
+    }
+    Ok(out)
+}
+
+/// `v` turned about the unit vector `d` by `phi` radians (Rodrigues' formula).
+fn turned(v: Vec3, d: Vec3, phi: f64) -> Vec3 {
+    let (s, c) = (m::sin(phi), m::cos(phi));
+    v * c + d.cross(v) * s + d * (d.dot(v) * (1.0 - c))
 }
 
 /// The chain's own moves at the cut feed times their scales.

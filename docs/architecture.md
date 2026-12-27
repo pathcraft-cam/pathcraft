@@ -2654,12 +2654,14 @@ nothing else.
 * Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
 * **Linking pose chains** (`linking::pose`) writes the `Simultaneous` block in the workpiece
   frame, every move checked on the machine's chain as it is built. A chain is entered down
-  its tool axis from the cylinder's tangent height. A pose chain reports no material under its
-  entry, so the entry is a plunge, never a rapid into the cylinder; ramps and helices are
-  `unsupported`. A link runs at the tangent height as an arc about the joint's line: the joint
-  and the linear axis along the line move together, and the post writes it as one line. The
-  link's end carries the joint's angle as a hint. Feeds are lowered to the joints' rates with
-  `feed_limited`.
+  its tool axis from the cylinder's tangent height: a rapid to the standoff above the material
+  the chain reports over its entry, then a plunge (from the cylinder when it reports none).
+  Ramps and helices are `unsupported`. A link runs at the tangent height as an arc about the
+  joint's line: the joint and the linear axis along the line move together, and the post
+  writes it as one line. The link's end carries the joint's angle as a hint. A wrapped
+  operation's line leads continue the chain on the unrolled plane, as helices; lead arcs are
+  `unsupported` until their chord tolerance is decided. Feeds are lowered to the joints' rates
+  with `feed_limited`.
 * A G2/G3 block never carries a rotary word (§7).
 
 **Research first.** M6.1 and M7.1 collect, from controller documentation and papers only
