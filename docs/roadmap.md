@@ -564,7 +564,7 @@ Exit criteria:
 - [ ] No preference changes a program: the corpus jobs give byte-identical G-code under non-default preferences (D120).
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2i.
 
-## M2j — Machining picked faces (≈ 100 h)
+## M2j — Machining picked faces (≈ 107 h)
 
 Blocked by: —
 
@@ -625,7 +625,7 @@ outline, a 4 mm × 45° chamfer on the outline's top edge, a Ø60 × 15 mm centr
 | M2j.9 | Pocket picking in the geometry selection mode: the faces chip for a pocket on a 3D part; a click on a floor picks it with the walls bounding it; the editor fills in the depth from the floor, which stays editable; a click on a face a pocket cannot use is refused with the reason in the banner (after M2j.4 and M2j.8) | 4 | |
 | M2j.10 | Profile picking: a click on a wall picks its whole loop of walls, hovering shows the loop; the editor fills in the side and bottom from the walls, which stay editable, and the tabs as on a drawing (after M2j.5 and M2j.8) | 4 | |
 | M2j.11 | Chamfer picking: a click on a slope picks its band, hovering shows the band; the editor fills in the width and side from the band, which stay editable, and warns of a tool whose angle is not the face's. A cone whose facets lie at one angle, up to its tessellation's spread, is a slope in `picked`'s face kinds and so in `view.scene`, so that a part's conical chamfer faces (the star plate's corner cones and its pocket's cone, M2j.12) are offered as a band (after M2j.6 and M2j.8) | 5 | |
-| M2j.12 | Corpus: a star plate with a centre pocket, a chamfer on the outline and one at the pocket's edge, written as a STEP file in code (planes, a cylinder, a cone; original, CC0); a job with the pocket, the profile with tabs and both chamfers picked from its faces, verified, with its floors (after M2j.4–M2j.7 and M2j.11) | 5 | |
+| M2j.12 | Corpus: a star plate with a centre pocket, a chamfer on the outline and one at the pocket's edge, written as a STEP file in code (planes, a cylinder, a cone; original, CC0); a job with the pocket, the profile with tabs and both chamfers picked from its faces, its frame declared in `verify_ignore`, verified, with its floors (after M2j.4–M2j.7, M2j.11 and M2j.20) | 5 | |
 | M2j.13 | Edges of a STEP part in the import: each B-rep edge with its index, its polyline as the tessellation of its two faces shares it, and its two faces, the order read from the file and independent of the tessellation; `view.scene` gives them (each edge's points and faces) with the file's check value. Tests: a box's 12 edges, a cylinder's, the order stable across tessellation tolerances, the STEP corpus importing as before | 6 | |
 | M2j.14 | Shared change: `select: edges` in the format (additive, D27): the entries name a STEP part's edges by M2j.13's index, with the file's check value `faces_sha256`; `OpKind::reads_edges` (`chamfer`); `Job::validate` and the engine check each index against the part's edges (`invalid_job` past them); a mesh part's edges and every other operation's stay `unsupported`; the schema and the round trip of every old file (after M2j.1 and M2j.13) | 3 | |
 | M2j.15 | Oracle (oracle-only session, D33; assigned by the owner): the part a chamfer on picked edges is judged against is the model with the bevel the job asks for taken off, derived by `pathcraft-reference` from the job alone (the picked edges, the `width`, the tool's angle; D36), so the bevel is no gouge, a cut past it still is, and a bevel left uncut is leftover (after M2j.14) | 8 | |
@@ -633,6 +633,8 @@ outline, a 4 mm × 45° chamfer on the outline's top edge, a Ø60 × 15 mm centr
 | M2j.17 | Edge picking: the edges chip in the geometry selection mode for a chamfer on a STEP part, the edges drawn and highlighted on hover, a click picking the edge's whole chain round the outline, the width field required (after M2j.8 and M2j.16) | 5 | |
 | M2j.18 | Oracle (oracle-only session, D33; assigned by the owner): `reference::tabs` reads a profile's `select: all` on a 3D part as the part's silhouette along Z, the union of its projected triangles with the holes it encloses, built in the reference from the job alone (after M2j.3) | 5 | |
 | M2j.19 | Tabs on a silhouette profile: M2j.5's `unsupported` for tabs on a 3D part's silhouette lifted, a corpus job with tabs on a silhouette verified (after M2j.5 and M2j.18) | 1 | |
+| M2j.20 | Declared regions (D141): a setup's `verify_ignore`, polygons with an optional `top`, in the format and schema (additive, D27); the engine hands each to the oracle as an ignore region; `invalid_value` at its pointer for a bad polygon; tests that leftover inside a region is excused and reported, and that a gouge inside one is still a block | 5 | |
+| M2j.21 | Oracle (oracle-only session, D33; assigned by the owner): oracle.md says a job may declare ignore regions as well as tabs (D141), and the floor on the area of declared regions (oracle.md §5) | 2 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; every refusal (a tool axis other than +Z, a face turned away, an undercut, an open loop of walls) has one, and so has every warning of a value the faces contradict (a side, a width, a bottom, a tool's angle).
