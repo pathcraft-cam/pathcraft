@@ -343,7 +343,11 @@ or only across it at `safe_z`, never both: some controllers move each axis indep
 G0 ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height rapid cannot
 dog-leg into anything. On a rotary setup a G0 may also move its axes in any order while the
 whole tool stays on or beyond the clearance surface, and an index rotation is a G0 with the
-rotary word alone (D64, §12.1). `retract: keep_down` links (D77) are feed moves (G1, within the
+rotary word alone (D64, §12.1). A laser setup's XY rapids, beam off, run at the highest focus
+height on their way instead (**D161**, the owner, 2026-12-27): the head, `focus_distance` above
+the focus, then stays at least that far above all stock, part and fixtures under the rapid's
+dog-leg box, which the oracle checks on every rapid ([oracle.md](oracle.md) §2b step 4); each
+rapid still moves along Z or across at one height, never both. `retract: keep_down` links (D77) are feed moves (G1, within the
 machine's feed limits) between two consecutive cuts of one drop-cutter, waterline or pocket
 operation, which the oracle checks like any cut. A link follows the drop-cutter surface of the
 part plus its allowance, never a chord across it; beside a near-vertical wall a waterline link
@@ -1044,8 +1048,8 @@ limit, and a cutter has no beam. A job and the tool library list lasers in `lase
   `feeds.rpm` is 0 and `feeds.plunge` is the focus steps' feed; a cutter's fields (a bottom,
   a step down, allowances, leads, a ramp or helix entry, keep-down links) are `unsupported`,
   never dropped. A laser operation is planned with its own context (`LaserContext`, no cutter
-  stands in for the laser) and linked by `link_laser`: up to `safe_z`, across and down to the
-  focus by rapids, the beam off; beam feeds are never lowered to the machine's limits (with
+  stands in for the laser) and linked by `link_laser`: up to the highest focus height on the
+  way, across and down to the focus by rapids, the beam off (D161, §3 "Rapid policy"); beam feeds are never lowered to the machine's limits (with
   dynamic power a lower programmed feed burns more), and one above them is an error.
   `laser_line` with `onto` (a 3D part and a focus tolerance, M5.15,
   `strategy::laser::projected`) projects the curves along the tool axis (+Z only) onto that

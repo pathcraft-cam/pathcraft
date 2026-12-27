@@ -1153,9 +1153,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
   must be off for a spindle ([gcode.md](gcode.md) §1 "Laser"); naming it changes every GRBL
   golden of such machines. Air assist (coolant words in a laser file) is refused, not modelled.
 - Laser work (M5.13) leaves open: spindle and laser operations in one setup, and two lasers in
-  one (each `unsupported`; a setup per head instead); rapids at the focus height instead of up to
-  `safe_z` between curves (the post's rapid policy allows XY rapids only at the clearance
-  height); the desktop UI's way to add a laser to a job or copy one from the tool library (the
+  one (each `unsupported`; a setup per head instead); the desktop UI's way to add a laser to a job or copy one from the tool library (the
   laser operations' editor chooses among the job's lasers); and laser plans in the session's plan
   cache.
 - Projected laser lines (M5.15) leave open: the laser head is checked against the stock box
