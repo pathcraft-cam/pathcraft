@@ -1111,8 +1111,10 @@ that cuts at its centre.
 the plane the arcs lie in. That covers 3-axis work and indexed 3+1 (an indexed operation's
 `Toolpath` has +Z of its operation frame as its axis, the part turned to its index; §12.1). Simultaneous and wrapped work (M7) needs a `Pose` per point and
 clearance as a surface: its chain type is `strategy::PoseChain`, a `Pose` and joint hints per
-point, its moves the IR's in a `Simultaneous` block (§4), checked on the machine's kinematic
-chain (`crates/strategy/src/pose.rs`). Until a strategy plans such work, strategies match the
+point, with its room (the material above its entry, the waste side and the lead room)
+measured along each point's tool axis and on the plane its leads are laid out in, never along
+a fixed axis; its moves the IR's in a `Simultaneous` block (§4), checked on the machine's
+kinematic chain (`crates/strategy/src/pose.rs`). Until a strategy plans such work, strategies match the
 full tool-axis policy and return `unsupported_axis_mode` for the rest (golden rule 7, §12).
 
 **In-process material (strategy input).** A strategy's `Context` carries the setup's material
@@ -2604,6 +2606,16 @@ axis, the second is arc length at `r_w`, heights are radial distances from that 
 The joint is the setup's rotary workholding joint; profile, pocket, drill, engrave and the
 laser's operations wrap, the other kinds are `unsupported_axis_mode`.
 
+* **The map (D145).** The drawing's point `(x, σ)` at height `h` lies at
+  `O + x·u + (r_w − h)·R_u(−σ/r_w)·Ẑ`: `O` is the WCS origin, which lies on the axis (D63),
+  `u` the joint's unit direction from the machine with its sign, `R_u(θ)` the turn by θ about
+  `u`. So `σ = 0` is the top (+Z), and the point at `σ` is under the tool when the joint stands
+  at `a = σ/r_w` rad, kin's convention for a part-side joint (tool axis `R_u(−a)·Ẑ`). Seen from
+  outside, the drawing is never mirrored whatever the sign of `u`. A joint not perpendicular to
+  Z cannot hold the tool radial and is `unsupported_axis_mode`. The strategies (M7.13) and the
+  reference (M7.7) read this one map; a fixed frame independent of `u` was rejected because it
+  mirrors the drawing against the joint's motion on an RS274 part-side A.
+
 * The 2D strategies plan on the unrolled plane, and the result is mapped to poses with the
   tool axis through and perpendicular to the rotary axis. A wall is therefore parallel to the
   tool axis where it was cut, not radial: a slot keeps its width at every depth.
@@ -2612,6 +2624,12 @@ laser's operations wrap, the other kinds are `unsupported_axis_mode`.
   when the difference, about `R³/(6·r_w²)`, exceeds 0.005 mm, naming the largest tool that fits.
 * What a wrapped job without `verify_part` is verified against is the reference's (D36, an
   oracle path): the cylinder minus the wrapped removals with such walls.
+* **The floor (D144)** of a wrapped removal at depth `d` is the cylinder `ρ = r_w − d`, and
+  depth is measured radially against it. A flat end mill on passes along the axis leaves a
+  chord, shallower by up to `√(ρ² + R²) − ρ` at the pass edge (Ø6 at ρ = 18 mm: 0.25 mm), with
+  ridges of about `s²/(8ρ)` between passes; that shortfall is leftover, never a gouge, and the
+  strategy clears it. The reference cannot model the chord floor because the pass direction is
+  the strategy's (D33), and a band accepting either floor would hide a 0.25 mm shortfall.
 * A straight unrolled move at one depth is a helix about the rotary axis with the tool axis
   turning with it. The IR writes it as an arc about that axis whose `to.axis` is the start
   axis turned by the arc's angle (§4, invariant 3 extended to `Simultaneous` blocks); the post

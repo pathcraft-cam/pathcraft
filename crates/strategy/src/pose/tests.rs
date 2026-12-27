@@ -101,6 +101,7 @@ fn wound() -> PoseChain {
         ],
         feed_scale: vec![],
         group: 0,
+        ..Default::default()
     }
 }
 
@@ -349,6 +350,7 @@ fn hints_must_turn_the_joint_the_way_the_move_turns_the_tool() {
         bends: vec![],
         feed_scale: vec![],
         group: 0,
+        ..Default::default()
     };
     assert_eq!(line(None).check(&machine()), Ok(()));
     assert_eq!(line(Some(-90.0)).check(&machine()), Ok(()));
@@ -381,6 +383,7 @@ fn a_nearly_opposite_axis_follows_its_great_circle() {
         bends: vec![],
         feed_scale: vec![],
         group: 0,
+        ..Default::default()
     };
     let half = 180.0 - (0.5 * tol).to_degrees();
     assert!(
@@ -424,6 +427,7 @@ fn unreachable_poses_foreign_arcs_and_whole_turns_are_errors() {
         }],
         feed_scale: vec![],
         group: 0,
+        ..Default::default()
     };
     assert!(
         c.check(&machine())
@@ -439,6 +443,36 @@ fn unreachable_poses_foreign_arcs_and_whole_turns_are_errors() {
         bends: vec![about_axis(false)],
         feed_scale: vec![],
         group: 0,
+        ..Default::default()
     };
     assert!(c.check(&machine()).unwrap_err().contains("ends coincide"));
+}
+
+/// The room fields default to no room, and a room that is not a length is an error.
+#[test]
+fn the_room_defaults_to_none_and_must_be_a_length() {
+    let c = wound();
+    assert_eq!(
+        (c.material_above, c.waste, c.lead_room, c.line_room),
+        (None, None, [0.0; 2], [0.0; 2])
+    );
+    let mut ok = wound();
+    ok.material_above = Some(-2.5);
+    ok.waste = Some(pathcraft_geom::Side::Left);
+    ok.lead_room = [3.0, 0.0];
+    ok.line_room = [0.0, 4.0];
+    ok.check(&machine()).unwrap();
+    for bad in [f64::NAN, f64::INFINITY] {
+        let mut c = wound();
+        c.material_above = Some(bad);
+        assert!(c.check(&machine()).unwrap_err().contains("material above"));
+    }
+    for bad in [-1.0, f64::NAN, f64::INFINITY] {
+        let mut c = wound();
+        c.lead_room = [0.0, bad];
+        assert!(c.check(&machine()).unwrap_err().contains("room"));
+        let mut c = wound();
+        c.line_room = [bad, 0.0];
+        assert!(c.check(&machine()).unwrap_err().contains("room"));
+    }
 }
