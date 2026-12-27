@@ -46,7 +46,8 @@
 //!   A part's position and rotation are typed in its inspector, which holds its pose only;
 //! * Toolpaths: Add 2D, Add 3D and Add laser (one button per operation kind; a 3D kind greyed
 //!   while the job has no 3D part, a laser kind while the machine or the job has no laser, the
-//!   reason in its tooltip, M2l.16). The run order is
+//!   reason in its tooltip, M2l.16), and Operation (*Duplicate operation*, *Copy to setup…*:
+//!   copies of the selected operation, [`crate::op_copy`]). The run order is
 //!   the job tree's (M2c.7: an operation's row dragged, its bin, *Alt+Up*, *Alt+Down* and
 //!   *Delete*), so the ribbon has no buttons for it.
 //!
@@ -131,6 +132,7 @@ pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
             if OP_KINDS.iter().any(|(k, _)| KINDS_LASER.contains(k)) {
                 g.push("Add laser");
             }
+            g.push("Operation");
             g
         }
     }
@@ -174,6 +176,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add waterline" => Icon::Waterline,
         "Add laser line" => Icon::LaserLine,
         "Add laser fill" => Icon::LaserFill,
+        crate::op_copy::DUPLICATE | crate::op_copy::COPY_TO_SETUP => Icon::Copy,
         "Calculate setup" | "Calculate all" => Icon::Calculate,
         "Export G-code…" => Icon::Export,
         crate::view3d::SIMULATE => Icon::Simulate,
@@ -226,6 +229,13 @@ pub fn what(label: &str) -> Option<&'static str> {
              changed in its inspector, and Align puts it on the stock"
         }
         "Add facing" => "Opens the editor of a new facing operation: flattens the stock's top",
+        crate::op_copy::DUPLICATE => {
+            "Adds a copy of the selected operation right after it, and selects it"
+        }
+        crate::op_copy::COPY_TO_SETUP => {
+            "Asks which other setup gets a copy of the selected operation, at the end of its \
+             run order"
+        }
         "Add profile" => {
             "Opens the editor of a new profile operation: cuts along a contour of the drawing"
         }
@@ -868,5 +878,9 @@ impl Shell {
                 theme::ribbon_group(ui, group, |ui| add(ui, self, group));
             }
         }
+        // Copies of the selected operation (M2l.16, `crate::op_copy`).
+        theme::ribbon_group(ui, "Operation", |ui| {
+            ui.vertical(|ui| self.operation_group(ui));
+        });
     }
 }

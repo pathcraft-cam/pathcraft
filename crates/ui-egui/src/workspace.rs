@@ -408,6 +408,8 @@ pub(crate) struct Workspace {
     /// pockets): its starting value and the operation it goes before. Any other selection drops
     /// it.
     pub new_op_preset: Option<crate::editors::floor_clearing::NewOpPreset>,
+    /// The operation whose *Copy to setup…* prompt is open (M2l.16, `crate::op_copy`).
+    pub copy_op: Option<String>,
 }
 
 pub(crate) fn location_text(l: &Location) -> String {

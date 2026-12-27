@@ -9,7 +9,8 @@
 //! * an operation: the bin (*Remove operation pocket*), the eye (*Hide operation pocket*, *Show
 //!   …*, M2g.2), the *In program* switch (*Switch off operation pocket*, *Switch on …*) and the
 //!   run order (*Move operation up*, *Move operation down*) of the job tree, the 3D view's
-//!   *Operations shown* (*Show only this operation*, *Show all operations*), and for a
+//!   *Operations shown* (*Show only this operation*, *Show all operations*), the Toolpaths tab's
+//!   *Duplicate operation* and *Copy to setup…* (M2l.16), and for a
 //!   V-carving its editor's *Make an inlay plug…* (M5.40);
 //! * a part: its bin and its eye (*Hide part plate*, *Show part plate*);
 //! * a tool, a setup (with two or more): its bin;
@@ -105,6 +106,12 @@ impl Shell {
                     job_tree::MOVE_DOWN,
                     ready(last.map_or(Ok(()), Err)),
                 ));
+                // The Toolpaths tab's Operation group (M2l.16), for this operation.
+                // A job of one setup offers no copy to another (M2c.10).
+                out.push(Entry::when(crate::op_copy::DUPLICATE, ready(Ok(()))));
+                if !self.quiet_setup() {
+                    out.push(Entry::when(crate::op_copy::COPY_TO_SETUP, ready(Ok(()))));
+                }
                 // The 3D view's Operations shown (M2b.21), for this operation.
                 let drawn = self.view.operations().iter().any(|o| o.op == *id);
                 let why = "Calculate first: the 3D view has no toolpath of this operation";
@@ -250,6 +257,15 @@ impl Shell {
                 }
                 crate::view3d::SHOW_ALL_OPS => {
                     self.view.set_focus(None);
+                    return;
+                }
+                crate::op_copy::DUPLICATE => {
+                    self.duplicate_op(id);
+                    return;
+                }
+                crate::op_copy::COPY_TO_SETUP => {
+                    self.select(node.clone());
+                    self.ws.copy_op = Some(id.clone());
                     return;
                 }
                 crate::inlay::MAKE_PLUG => {
