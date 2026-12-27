@@ -794,7 +794,7 @@ impl Shell {
                     && let Some(m) = op.as_object_mut()
                 {
                     // The id the engine picks.
-                    let id = free_op_id(&job, &value);
+                    let id = free_op_id(&job, value);
                     m.insert("id".into(), Value::String(id));
                 }
                 let ptr = format!("/setups/{s}/operations");

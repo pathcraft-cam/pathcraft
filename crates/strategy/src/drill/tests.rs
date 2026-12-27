@@ -234,14 +234,11 @@ fn a_tool_larger_than_a_hole_is_refused_naming_both_diameters_and_the_contour() 
     // Left out by the diameter filter, the small holes are not refused.
     let mut c = ctx();
     c.tool = tool(8.0);
-    let OpKind::Drill(mut d) = drill(DrillKind::Simple) else {
-        unreachable!()
-    };
-    d.diameters = Some([9.0, 11.0]);
-    assert_eq!(
-        plan(&OpKind::Drill(d), &c).unwrap().toolpath.chains.len(),
-        1
-    );
+    let d = OpKind::Drill(Drill {
+        diameters: Some([9.0, 11.0]),
+        ..Drill::default()
+    });
+    assert_eq!(plan(&d, &c).unwrap().toolpath.chains.len(), 1);
 }
 
 #[test]
