@@ -61,6 +61,7 @@ pub(crate) fn table() -> Dialect {
             seconds: 3,
         },
         arcs: false,
+        linearize_tol: super::LINEARIZE_TOL_MM,
         arc_segments: None,
         comments: Comments::Semicolon,
         max_line_len: 70,
