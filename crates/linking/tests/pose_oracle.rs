@@ -563,3 +563,99 @@ fn line_leads_on_the_unrolled_plane_pass_the_oracle() {
     // Each groove has a lead-in, its cut and a lead-out that turn the joint at a feed.
     assert_eq!(r.motion.len(), 6, "{:?}", r.motion);
 }
+
+/// A chain that understates its material (5 mm clear of it, where the stock stands 1 mm
+/// above the groove): the entry's rapid runs into the stock, and the oracle finds it at that
+/// rapid. With a lead-in the entry is the lead's start, where nothing was measured: linking
+/// plunges from the cylinder there whatever the chain says, and the program passes.
+#[test]
+fn an_understated_material_is_found_and_a_lead_ins_entry_plunges_from_the_cylinder() {
+    let mut tp = grooves(9.0);
+    for c in &mut tp.chains {
+        c.material_above = Some(-5.0);
+        c.line_room = [2.0, 2.0];
+    }
+    let items = linked(&tp, &params(SAFE_R, 400.0));
+    let (lines, at) = write(&items, &start(), &machine());
+    let r = judge(&lines);
+    // The rapid straight down onto the first groove's start, inside the stock.
+    let entry = items
+        .iter()
+        .zip(&at)
+        .find(|(i, _)| {
+            matches!(i, Item::Move(m) if m.kind == MoveKind::Rapid
+            && (m.to.p - v(5.0, 0.0, 9.0)).length() < 1e-9)
+        })
+        .map(|(_, &l)| l)
+        .expect("the rapid onto the groove");
+    let found: Vec<usize> = r
+        .blocking()
+        .filter(|f| f.code == code::RAPID_CONTACT || f.code == code::RAPID_CLEARANCE)
+        .map(|f| f.line)
+        .collect();
+    assert!(
+        found.contains(&entry),
+        "{:?}\n{}",
+        blocks(&r),
+        lines.join("\n")
+    );
+    let mut p = params(SAFE_R, 400.0);
+    p.wrap_radius = Some(9.0);
+    p.linking.lead_in = Some(pathcraft_job::Lead::Line { length: 2.0 });
+    let items = linked(&tp, &p);
+    let (lines, _) = write(&items, &start(), &machine());
+    let r = judge(&lines);
+    assert!(r.pass, "{:?}\n{}", blocks(&r), lines.join("\n"));
+    // Every descent onto a lead's start is a plunge from the cylinder: no rapid ends below
+    // Z 20, and each groove is entered by one plunge to Z 9.
+    assert!(
+        lines
+            .iter()
+            .filter(|l| l.starts_with("G0") && l.contains('Z'))
+            .all(|l| l.contains("Z20.000") || l.contains("Z30")),
+        "{}",
+        lines.join("\n")
+    );
+    assert_eq!(
+        lines.iter().filter(|l| l.starts_with("G1 Z9.000")).count(),
+        2,
+        "{}",
+        lines.join("\n")
+    );
+}
+
+/// A lead that runs into the part: a groove beyond the stock's end at radius 6.3, turning A from
+/// 0° to 6°, whose lead-out of 6 mm, within the room the chain (wrongly) reports, carries the
+/// tilted tool back over the bar's top face. The oracle finds the gouge at the lead-out's line.
+#[test]
+fn a_lead_into_the_part_is_found_at_the_lead() {
+    let r = 6.3;
+    let mut g = groove(50.0, 0.0, 44.0, 6.0, r);
+    g.line_room = [0.0, 6.0];
+    let tp = PoseToolpath {
+        chains: vec![g],
+        reorder: false,
+    };
+    let mut p = params(SAFE_R, 400.0);
+    p.wrap_radius = Some(r);
+    p.linking.lead_out = Some(pathcraft_job::Lead::Line { length: 6.0 });
+    let items = linked(&tp, &p);
+    let (lines, at) = write(&items, &start(), &machine());
+    let report = judge(&lines);
+    let lead = items
+        .iter()
+        .zip(&at)
+        .find(|(i, _)| {
+            matches!(i, Item::Move(m) if matches!(m.kind, MoveKind::Feed {
+                class: pathcraft_ir::FeedClass::LeadOut, .. }))
+        })
+        .map(|(_, &l)| l)
+        .expect("a lead-out");
+    let gouges: Vec<usize> = report.with_code(code::GOUGE).map(|f| f.line).collect();
+    assert!(
+        gouges.contains(&lead),
+        "{gouges:?} {lead} {:?}\n{}",
+        blocks(&report),
+        lines.join("\n")
+    );
+}

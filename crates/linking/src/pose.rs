@@ -13,8 +13,9 @@
 //!   first point, or its lead-in's start) at the tangent height, straight down its tool axis:
 //!   by a rapid to [`RAPID_STANDOFF`] above the material the chain reports over its entry
 //!   (`material_above`, measured along that point's tool axis), then a plunge. A chain that
-//!   reports none is plunged into from the cylinder; one that starts clear of its material is
-//!   reached by the rapid alone. Ramps and helices are a fixed-axis chain's (they run along the
+//!   reports none, or whose entry is a lead-in's start (where nothing was measured), is
+//!   plunged into from the cylinder; one that starts clear of its material is reached by the
+//!   rapid alone. Ramps and helices are a fixed-axis chain's (they run along the
 //!   chain's first moves in the plane normal to one axis): on a pose chain they are
 //!   `unsupported`, and a tool that cannot plunge is an error where the entry enters material.
 //! * **Leads on the unrolled plane.** A wrapped operation's leads (`wrap_radius` given) are
@@ -35,16 +36,21 @@
 //!   way the arc turns the tool (`ir::validate_on_chain`). A tip beside the line through the
 //!   joint's axis along the tool axis (machine Y off the axis, for A about X) is then brought
 //!   across at the tangent height with the axis standing still. The joint turns the least way
-//!   to the next chain's first pose, or as that pose's hint says (whole turns included, and a
-//!   limited joint's way round its range), and the link's end carries the angle as a hint, so
-//!   the turn count never depends on a guess.
+//!   to the next chain's first pose, or as that pose's hint says (whole turns included), and
+//!   the link's end carries the angle as a hint, so the turn count never depends on a guess.
+//!   The least turn is taken on a limited joint too: a strategy hints the way round its range
+//!   (`PoseChain::check` refuses a chain whose angles leave it), and a link that would leave it
+//!   is the post's error (the rotary range along a move, M7.10).
 //! * **Feeds within the joints' rates** ([`limit_pose_feeds`]): a feed move whose joint rates
 //!   (`kin::joint_rates`, the time being the IR path's length over its feed, as the post's
 //!   inverse time `F = f / L` makes it) pass a joint's `max_feed`, whose linear axes together
 //!   move faster than the machine's `max_cut`, or that plunges along the tool axis faster than
 //!   `max_plunge`, runs at the most the limits allow, and the engine says so with
 //!   `feed_limited`. A move that turns no joint is capped in its operation frame as a fixed-axis
-//!   move is ([`crate::feed`]).
+//!   move is ([`crate::feed`]). The rates are the move's averages, exact for an arc about the
+//!   joint's line (one joint-linear move). A turning straight move, which the post splits into
+//!   parts (M7.10), runs its joints faster in some parts than on average: holding each written
+//!   part to the joints' limits is the post's, with the inverse time it writes (M7.11).
 //!
 //! Every move is checked on the machine's kinematic chain as it is built (`ir::Turns`, the rule
 //! `ir::validate_on_chain` applies), so a link the chain would refuse is an error here, never
@@ -82,7 +88,6 @@ use pathcraft_job::Linking;
 use pathcraft_kin::Chain as KinChain;
 use pathcraft_kin::JointKind;
 use pathcraft_kin::Joints;
-use pathcraft_strategy::Diagnostic;
 use pathcraft_strategy::PoseBend;
 use pathcraft_strategy::PoseChain;
 use pathcraft_strategy::PosePoint;
@@ -117,7 +122,6 @@ pub struct PoseLinkParams {
 pub struct PoseLinked {
     pub items: Vec<Item>,
     pub end: PosePoint,
-    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// The machine's one part-side rotary joint and its clearance cylinder.
@@ -170,9 +174,16 @@ impl Rotary {
         })
     }
 
-    /// The angle of the joint in `q`, radians.
-    fn angle(&self, q: &Joints) -> f64 {
-        q.0.get(self.index).copied().unwrap_or(0.0)
+    /// The angle of the joint in `q`, radians; an error where `q` lacks it (never from
+    /// `Turns`, which gives every joint's value).
+    fn angle(&self, q: &Joints, op: &str) -> Result<f64, StrategyError> {
+        q.0.get(self.index).copied().ok_or_else(|| {
+            StrategyError::new(
+                code::INVALID_VALUE,
+                op,
+                format!("the joint values lack joint {}", self.name),
+            )
+        })
     }
 
     fn hint(&self, rad: f64) -> Vec<JointHint> {
@@ -324,7 +335,10 @@ pub fn link_poses(
         // Down the tool axis: a rapid to the standoff above the material the chain reports,
         // a plunge from there (from the cylinder when it reports none).
         let height = entry.pose.p.dot(u0.get());
-        let stop = match chain.material_above {
+        // The material is measured over the chain's first point; nothing is known over a
+        // lead-in's start, so that entry plunges from the cylinder.
+        let material = chain.material_above.filter(|_| lead_in.is_none());
+        let stop = match material {
             Some(a) => {
                 let stop = height + a + RAPID_STANDOFF;
                 if stop > t0 {
@@ -354,7 +368,7 @@ pub fn link_poses(
         }
         if height < stop {
             // Into material, unless the chain starts clear of it.
-            if p.ramp_limit < 90.0 && chain.material_above.is_none_or(|a| a > 0.0) {
+            if p.ramp_limit < 90.0 && material.is_none_or(|a| a > 0.0) {
                 return Err(StrategyError::new(
                     code::INVALID_VALUE,
                     format!("{op}/linking/entry"),
@@ -381,14 +395,45 @@ pub fn link_poses(
         }
         retract(&mut b, &rot, &format!("the retract after chain {i}"))?;
     }
-    let angle = rot.angle(&b.q);
+    let angle = rot.angle(&b.q, op)?;
     Ok(PoseLinked {
         end: PosePoint {
             pose: b.at,
             hint: rot.hint(angle),
         },
         items: b.items,
-        diagnostics: Vec::new(),
+    })
+}
+
+/// The shape of a move from `a` to `b` that turns the joint by `turn` (radians) with the tip
+/// keeping its distance from the joint's line: an arc about that line sweeping |turn|,
+/// counter-clockwise about its direction when the joint turns negatively (a positive joint
+/// turn turns the tool by minus its angle). Ends that coincide across the line make an arc of
+/// a whole turn (as in G-code), and `turns` counts the turns beyond its first; a turn below
+/// half a turn whose ends coincide across the line is a line along it, the axis turning by at
+/// most the radius tolerance's angle.
+fn about_line(rot: &Rotary, a: Vec3, b: Vec3, turn: f64) -> Result<Shape, String> {
+    let d = rot.d;
+    let v = b - a;
+    let short = (v - d * v.dot(d)).length() <= ARC_RADIUS_TOL;
+    if short && turn.abs() < m::PI {
+        return Ok(Shape::Line);
+    }
+    let whole = if short {
+        (turn.abs() / TURN).round() - 1.0
+    } else {
+        (turn.abs() / TURN).floor()
+    };
+    if !(whole >= 0.0 && whole <= f64::from(u32::MAX)) {
+        return Err(format!("the joint's turn of {turn} rad is too large"));
+    }
+    // A whole number in the range of u32, so the conversion is exact.
+    let turns = whole as u32;
+    Ok(Shape::Arc {
+        center: rot.c,
+        normal: rot.dir,
+        ccw: turn < 0.0,
+        turns,
     })
 }
 
@@ -403,18 +448,11 @@ fn lead_move(
     kind: MoveKind,
     i: usize,
 ) -> Result<(), StrategyError> {
-    let shape = if turn == 0.0 {
-        Shape::Line
-    } else {
-        Shape::Arc {
-            center: rot.c,
-            normal: rot.dir,
-            ccw: turn < 0.0,
-            turns: 0,
-        }
-    };
-    let hint = rot.hint(rot.angle(&b.q) + turn);
-    b.push(kind, shape, to, hint, &format!("a lead of chain {i}"))
+    let what = format!("a lead of chain {i}");
+    let shape = about_line(rot, b.at.p, to.p, turn)
+        .map_err(|e| StrategyError::new(code::INVALID_VALUE, b.op, format!("{what}: {e}")))?;
+    let hint = rot.hint(rot.angle(&b.q, b.op)? + turn);
+    b.push(kind, shape, to, hint, &what)
 }
 
 /// A lead's far end and the joint's turn from the chain's end to it (radians).
@@ -512,7 +550,7 @@ fn leads(
             .map_err(fail)?;
         // Unrolled: along the axis, and arc length at the wrap radius.
         let dx = (c.pose.p - a.pose.p).dot(rot.d);
-        let ds = (rot.angle(&qc) - rot.angle(&qa)) * r_w;
+        let ds = (rot.angle(&qc, op)? - rot.angle(&qa, op)?) * r_w;
         let len = (dx * dx + ds * ds).sqrt();
         if !(len.is_finite() && len > 0.0) {
             return Err(StrategyError::new(
@@ -609,7 +647,7 @@ fn link_on_cylinder(
     let what = format!("the link to chain {i}");
     let (d, c) = (rot.d, rot.c);
     let (u0, u1) = (b.at.axis.get(), to.axis.get());
-    let a0 = rot.angle(&b.q);
+    let a0 = rot.angle(&b.q, b.op)?;
     // The joint's turn: as the next pose's hint says, else the least, minus the turn about d
     // that takes the tool axis from u0 to u1 (a positive joint turn turns the tool by minus
     // its angle, architecture §12.1).
@@ -643,43 +681,12 @@ fn link_on_cylinder(
     } else {
         mid
     };
-    let short = flat(mid - b.at.p).length() <= ARC_RADIUS_TOL;
-    if !short || turn.abs() >= m::PI {
-        // The arc sweeps |turn| about d, counter-clockwise when the joint turns negatively.
-        // Ends that coincide across the axis make an arc of a whole turn (as in G-code), and
-        // `turns` counts the turns beyond its first.
-        let whole = if short {
-            (turn.abs() / TURN).round() - 1.0
-        } else {
-            (turn.abs() / TURN).floor()
-        };
-        if !(whole >= 0.0 && whole <= f64::from(u32::MAX)) {
-            return Err(StrategyError::new(
-                code::INVALID_VALUE,
-                b.op,
-                format!("{what}: the joint's turn of {turn} rad is too large"),
-            ));
-        }
-        // A whole number in the range of u32, so the conversion is exact.
-        let turns = whole as u32;
+    let shape = about_line(rot, b.at.p, mid, turn)
+        .map_err(|e| StrategyError::new(code::INVALID_VALUE, b.op, format!("{what}: {e}")))?;
+    if shape != Shape::Line || mid != b.at.p || !b.at.axis.approx_eq(to.axis, 0.0) {
         b.push(
             MoveKind::Rapid,
-            Shape::Arc {
-                center: c,
-                normal: rot.dir,
-                ccw: turn < 0.0,
-                turns,
-            },
-            Pose::new(mid, to.axis),
-            end_hint.clone(),
-            &what,
-        )?;
-    } else if mid != b.at.p || !b.at.axis.approx_eq(to.axis, 0.0) {
-        // A turn too small for an arc: straight along the joint's line, the axis turning by
-        // at most the radius tolerance's angle.
-        b.push(
-            MoveKind::Rapid,
-            Shape::Line,
+            shape,
             Pose::new(mid, to.axis),
             end_hint.clone(),
             &what,

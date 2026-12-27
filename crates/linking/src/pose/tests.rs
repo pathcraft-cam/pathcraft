@@ -788,3 +788,104 @@ fn line_leads_continue_the_groove_on_the_unrolled_plane() {
         .unwrap();
     assert_eq!(lead.shape, Shape::Line);
 }
+
+/// The limit holds the move's average joint rates. A turning straight move between two radial
+/// poses at one radius moves no linear joint across the axis on average, yet split into
+/// parts along the tip's line, as the post may write it, its Z sinks to the chord's middle and
+/// rises again: the parts run Z well past the average the limit saw. Holding each written
+/// part is the post's (M7.11); this test pins the gap down so that it stays visible.
+#[test]
+fn a_turning_straight_moves_parts_run_the_joints_unevenly() {
+    let chain = PoseChain {
+        points: vec![
+            point(radial(5.0, 12.0, 0.0)),
+            point(radial(25.0, 12.0, 60.0)),
+        ],
+        bends: vec![PoseBend::Straight],
+        ..Default::default()
+    };
+    let mut p = params();
+    p.feeds.cut = 3000.0;
+    let mut l = link_poses(&toolpath(vec![chain]), &p, &machine(), &start()).unwrap();
+    let mut lim = limits();
+    lim.max_plunge = 1000.0;
+    limit_pose_feeds(&mut l.items, &start(), &machine(), &lim).unwrap();
+    let ms = moves(&l.items);
+    let cut = ms
+        .iter()
+        .position(|mv| {
+            matches!(
+                mv.kind,
+                MoveKind::Feed {
+                    class: FeedClass::Cut,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let (a, b) = (ms[cut - 1].to, ms[cut].to);
+    let MoveKind::Feed { f, .. } = ms[cut].kind else {
+        panic!()
+    };
+    let length = (b.p - a.p).length();
+    // On average A turns 60° in length / f minutes, its limit of 3600 deg/min, and Z stands.
+    assert!((60.0 * f / length - 3600.0).abs() < 1e-6, "{f}");
+    // The IR path: the tip on its line, the axis on its great circle.
+    let (u0, u1) = (a.axis.get(), b.axis.get());
+    let w = m::acos(u0.dot(u1));
+    let pose = |s: f64| {
+        let u = (u0 * m::sin((1.0 - s) * w) + u1 * m::sin(s * w)) * (1.0 / m::sin(w));
+        Pose::new(a.p + (b.p - a.p) * s, UnitVec3::new(u).unwrap())
+    };
+    let kin = machine();
+    let n = 8;
+    let minutes = length / n as f64 / f;
+    let mut q = pathcraft_kin::ik(&kin, a, &Joints(vec![0.0; 4]), &[]).unwrap();
+    let (z0, mut fastest_z) = (q.0[2], 0.0f64);
+    for k in 1..=n {
+        let next = pathcraft_kin::ik(&kin, pose(k as f64 / n as f64), &q, &[]).unwrap();
+        fastest_z = fastest_z.max((next.0[2] - q.0[2]).abs() / minutes);
+        q = next;
+    }
+    assert!((q.0[2] - z0).abs() < 1e-9);
+    // The chord's middle stands 12·(1 − cos 30°) ≈ 1.6 mm lower: its first part alone moves Z
+    // at hundreds of mm/min.
+    assert!(fastest_z > 100.0, "{fastest_z}");
+}
+
+/// The material is measured over the chain's first point, so with a lead-in (whose start
+/// nobody measured) the entry plunges from the cylinder, whatever the chain reports.
+#[test]
+fn a_lead_ins_entry_plunges_from_the_cylinder() {
+    let mut g = groove(5.0, 0.0, 25.0, 90.0, 9.0);
+    g.line_room = [3.0, 0.0];
+    g.material_above = Some(-4.0);
+    let mut p = params();
+    p.wrap_radius = Some(9.0);
+    p.linking.lead_in = Some(Lead::Line { length: 2.0 });
+    let l = link_poses(&toolpath(vec![g]), &p, &machine(), &start()).unwrap();
+    let ms = moves(&l.items);
+    let i = ms
+        .iter()
+        .position(|mv| matches!(mv.kind, MoveKind::Feed { .. }))
+        .unwrap();
+    assert!(matches!(
+        ms[i].kind,
+        MoveKind::Feed {
+            class: FeedClass::Plunge,
+            ..
+        }
+    ));
+    let from = ms[i - 1].to;
+    assert!(
+        (from.p.dot(from.axis.get()) - SAFE_R).abs() < 1e-9,
+        "{from:?}"
+    );
+    // A tool that cannot plunge cannot take that entry either.
+    p.ramp_limit = 10.0;
+    let mut g = groove(5.0, 0.0, 25.0, 90.0, 9.0);
+    g.line_room = [3.0, 0.0];
+    g.material_above = Some(-4.0);
+    let e = link_poses(&toolpath(vec![g]), &p, &machine(), &start()).unwrap_err();
+    assert!(e.message.contains("cannot plunge"), "{}", e.message);
+}
