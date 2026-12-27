@@ -55,6 +55,7 @@ use pathcraft_mesh::cylinder::CylinderSide;
 use pathcraft_mesh::cylinder::RADIAL_TOL;
 use pathcraft_mesh::cylinder::fit;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// The faces of a solid: a STEP part's as runs of its triangles in face order, or a mesh's
 /// planar faces as sets of its triangles.
@@ -79,13 +80,7 @@ pub struct Faces {
     of_surface: Vec<Option<usize>>,
 }
 
-/// One B-rep edge of a STEP part: its chain of the mesh's vertices (indices, which a placement
-/// keeps) and the faces whose bounds use it, ascending.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PartEdge {
-    pub vertices: Vec<u32>,
-    pub faces: Vec<usize>,
-}
+pub use pathcraft_strategy::PartEdge;
 
 impl Faces {
     /// The faces whose runs are `runs` triangles long, in order, of a mesh of `triangles`
@@ -412,18 +407,21 @@ fn selected_part<'a>(
     Ok((part, read))
 }
 
-/// Checks the `edges` selection `selected` of operation `op` (operation `j` of setup `setup`,
-/// D137, M2j.14) against its part's B-rep edges, read again here: every index names an edge of
-/// the part (M2j.13's order). An index past them, and a part without edges, are `invalid_job`
-/// at the index or the selection; nothing is clamped or dropped (rule 2).
-fn check_edges(
+/// Checks the `edges` selection of operation `op` (operation `j` of setup `setup`, D137,
+/// M2j.14) against its part's B-rep edges, read again here: every index names an edge of the
+/// part (M2j.13's order). An index past them, and a part without edges, are `invalid_job` at the
+/// index or the selection; nothing is clamped or dropped (rule 2). Gives the part's edges and
+/// face runs for the strategy (M2j.16); `None` for another selection.
+pub(crate) fn check_edges(
     ctx: &Ctx,
     loaded: &Loaded,
     setup: usize,
     j: usize,
     op: &Operation,
-    selected: &[u32],
-) -> Result<(), CommandError> {
+) -> Result<Option<Arc<pathcraft_strategy::PartEdges>>, CommandError> {
+    let Selection::Edges(selected) = &op.geometry.select else {
+        return Ok(None);
+    };
     let select = format!("/setups/{setup}/operations/{j}/geometry/select/edges");
     let (part, read) = selected_part(ctx, loaded, op, &select)?;
     let n = read.faces.edges().len();
@@ -452,7 +450,10 @@ fn check_edges(
             .at(loaded.locate(&format!("{select}/{i}"))));
         }
     }
-    Ok(())
+    Ok(Some(Arc::new(pathcraft_strategy::PartEdges {
+        edges: read.faces.edges().to_vec(),
+        face_runs: read.faces.runs(),
+    })))
 }
 
 /// Checks the `faces` selection of operation `op` (operation `j` of setup `setup`) against the
@@ -468,10 +469,6 @@ pub(crate) fn check_selection(
     j: usize,
     op: &Operation,
 ) -> Result<Option<Vec<Option<u32>>>, CommandError> {
-    if let Selection::Edges(selected) = &op.geometry.select {
-        check_edges(ctx, loaded, setup, j, op, selected)?;
-        return Ok(None);
-    }
     let Selection::Faces(selected) = &op.geometry.select else {
         return Ok(None);
     };
