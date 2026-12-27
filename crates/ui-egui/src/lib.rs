@@ -707,6 +707,9 @@ impl Shell {
                 .response
                 .rect
         };
+        // The stock a setup's editor gives while it is edited (M2l.5): set again by that editor
+        // when the inspector shows it.
+        self.view.set_draft_stock(None);
         let inspector = if self.is_collapsed(Pane::Inspector) {
             egui::Panel::right("inspector_collapsed")
                 .frame(panels::strip_frame())
