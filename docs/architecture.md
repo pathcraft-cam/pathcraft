@@ -185,7 +185,7 @@ local/                  # gitignored: research notes, STEP corpus (docs/workflow
   (M5.29: a per-user NSIS setup, a `.deb` and an AppImage, with cargo-packager, a build tool
   listed in `ATTRIBUTION.md`). Every package carries the licence texts under `licences/`
   (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the licences of egui's fonts,
-  D45, and jagua-rs's MPL-2.0 text with a note naming where its source is, AGENTS.md rule 5) and
+  D45, the Hershey Fonts notice and `OFL.txt` of the bundled single-line fonts, D153, and jagua-rs's MPL-2.0 text with a note naming where its source is, AGENTS.md rule 5) and
   icons rendered from the one drawn in code; the Linux packages register the job type
   `application/x-pathcraft-job` (`*.pcjob.json`), and the app opens files given on its command
   line. xtask reads each package back and fails if a licence text is missing.
@@ -582,9 +582,13 @@ mm), spacing, alignment and position in the setup's workpiece frame. The text is
 curves that `engrave` follows as it follows a drawing's (`engine/src/text.rs`).
 
 * `font` is a file stem. The engine resolves it under `PATHCRAFT_FONTS_DIR` through its host's
-  file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`. An
-  unset directory or no font file of that stem is a `font_missing` error naming the stem: fonts
-  are never committed (rule 8), so there is no fallback.
+  file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`, and
+  then among the bundled single-line fonts (**D153**, the owner, 2026-12-27): the nine Hershey
+  and nine EMS SVG fonts, committed unmodified under rule 8's exception and built into every
+  front end, wasm included. A font in the directory overrides a bundled one of the same stem. No
+  font of that stem in either is a `font_missing` error naming the stem. Shipping our
+  code-generated test font was rejected as crude next to the Hershey set, and shipping no font
+  because text engraving should work out of the box.
 * The file's extension chooses the reader: `.svg` is an SVG 1.1 font (`<font>` with `<glyph d
   horiz-adv-x>`, W3C SVG 1.1 §20), its path data parsed as the SVG import parses paths; `.jhf`
   is Hershey's fixed-column format. A stem with a file of each format is an error naming both,

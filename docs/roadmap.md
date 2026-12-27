@@ -660,7 +660,7 @@ Exit criteria:
 - [ ] *Send to machine* starts the configured program with a file byte-identical to *Export*'s, only for a verified program (action tests), and is reachable from no command.
 - [ ] The corpus job with triangular tabs passes the oracle with no gouge, its leftover at the tabs only.
 
-## M2l — The owner's review of the examples and the usability review (≈ 117 h)
+## M2l — The owner's review of the examples and the usability review (≈ 121 h)
 
 Blocked by: —
 
@@ -674,7 +674,7 @@ and lands before M2l.23.
 
 | ID | Work package | h | Done |
 |---|---|---|---|
-| M2l.1 | Built-in examples: every file a job's `parts[].source.path` names is packed (33 and 37 load), a test loads every built-in example's parts and computes it or gets the error it names; an example that needs a font is marked so on the start screen with how to set `PATHCRAFT_FONTS_DIR` (36, D153); the start screen groups examples by kind with a line of their notes; `corpus/README.md` says numbers are package claims and gaps stay reserved; 17's `foot` waterline links `keep_down` | 4 | |
+| M2l.1 | Built-in examples: every file a job's `parts[].source.path` names is packed (33 and 37 load), a test loads every built-in example's parts and computes it or gets the error it names; an example whose font is missing is marked so on the start screen with how to set `PATHCRAFT_FONTS_DIR`; the start screen groups examples by kind with a line of their notes; `corpus/README.md` says numbers are package claims and gaps stay reserved; 17's `foot` waterline links `keep_down` | 4 | |
 | M2l.2 | The layout at 1280×800: the ribbon's Add buttons carry short labels (or a categorised strip), the bottom panel takes only the height of what it shows until there is a verification, the inspector gets the rest; a snapshot test at 1280×800 shows an operation editor's main section | 5 | |
 | M2l.3 | Calculation progress: the busy overlay and the program bar name the stage (planning operation k of n by name, linking, posting, verifying) with a progress bar, and which operations came from the cache | 4 | |
 | M2l.4 | Adaptive planning time: the morph field's wall bounds computed once and its outer edges looked up in the existing spatial index; output byte-identical (goldens unchanged), 17's planning time measured before and after | 2 | |
@@ -698,6 +698,7 @@ and lands before M2l.23.
 | M2l.22 | Oracle (oracle-only session, D33; assigned by the owner): a drill's cone tip in the sweep (D151) and any move in material that is not along the tool axis refused, with tests for a correct hole, a hole cut too deep at the tip and a sideways move in material | 8 | |
 | M2l.23 | A drill tool kind (D151): `drill { d, point_angle }` in the tool format (additive, D27), schema regenerated, refused by every operation but `drill`, its depth to the tip; the library's editor and drawing; a corpus job drilling with it, verified (after M2l.22) | 7 | |
 | M2l.24 | The control channel's `job.open` and `job.close` refresh the window's workspace, as the user's own actions do | 1 | |
+| M2l.25 | Bundled single-line fonts (D153): the nine Hershey and nine EMS SVG fonts committed unmodified from Evil Mad Scientist's distribution, each file's licence read, with their `ATTRIBUTION.md` rows, the Hershey notice and `OFL.txt`; the engine finds them after `PATHCRAFT_FONTS_DIR` on every front end; the licences in every package and the About box; example 36 engraves with a bundled font and runs without a font directory | 4 | |
 
 Exit criteria:
 - [ ] Every built-in example loads and computes, or names the font or input it needs (the example test of M2l.1).
