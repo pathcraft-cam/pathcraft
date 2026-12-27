@@ -10,8 +10,11 @@
 //! **Contours.** The wall loops, projected along the tool axis, are read as a drawing's closed
 //! curves: their even-odd regions are what the profile runs round, outside or inside, as on a
 //! drawing, tabs included. That is the reading the verification reference rebuilds the tabs
-//! from (`reference::tabs`, D36). A picked face that is no wall is refused, naming it; walls
-//! that do not close round the part are `strategy::picked`'s error naming their ends.
+//! from (`reference::tabs`, D36). The silhouette's regions are profiled the same way, tabs
+//! included (M2j.19): the reference rebuilds them on its own silhouette
+//! (`reference::silhouette`, M2j.18), their height above the part's lowest point. A picked
+//! face that is no wall is refused, naming it; walls that do not close round the part are
+//! `strategy::picked`'s error naming their ends.
 //!
 //! **Side.** A loop's walls face away from the material, so each loop gives the side its tool
 //! runs on: round material (the tool outside) or round a cavity (inside). Read with the loop's
@@ -68,13 +71,10 @@ pub(crate) struct FromPart<'a> {
     pub silhouette: bool,
 }
 
-/// The contours of `p` from its 3D part, or `None` for a drawing (or no part), which is read as
-/// before. Errors: a picked face that is no wall, walls that do not close, a tool axis other
-/// than +Z, and the outline's errors for the silhouette.
-pub(crate) fn read<'a>(
-    p: &Profile,
-    ctx: &'a Context,
-) -> Result<Option<FromPart<'a>>, StrategyError> {
+/// The contours of the profile from its 3D part, or `None` for a drawing (or no part), which is
+/// read as before. Errors: a picked face that is no wall, walls that do not close, a tool axis
+/// other than +Z, and the outline's errors for the silhouette.
+pub(crate) fn read(ctx: &Context) -> Result<Option<FromPart<'_>>, StrategyError> {
     let op = ctx.op_pointer.as_str();
     if ctx.planar.is_some() {
         return Ok(None);
@@ -118,15 +118,8 @@ pub(crate) fn read<'a>(
             }))
         }
         Selection::All => {
-            if p.tabs.is_some() {
-                return Err(StrategyError::new(
-                    code::UNSUPPORTED,
-                    format!("{op}/kind/profile/tabs"),
-                    "tabs on a 3D part's silhouette (`select: all`) are not verified yet (the \
-                     verification reads them from M2j.18 on); pick the part's walls (`faces`) \
-                     for a profile with tabs",
-                ));
-            }
+            // Tabs as on a drawing of the outline (M2j.19): their height counts from the
+            // part's lowest point, the bottom below.
             let axis = crate::fixed_axis(&ctx.tool_axis, op)?;
             let o = outline::outline(
                 outline::Part::Mesh(mesh),

@@ -2037,6 +2037,12 @@ const ENTRIES_FACES: &[Entry] = &[
         part: Source::Stl(profile_walls_plate),
     },
     Entry {
+        // A 60 x 40 x 10 mm plate, cut out round its silhouette (`select: all`) with tabs
+        // (M2j.19).
+        name: "53-profile-silhouette-tabs",
+        part: Source::Stl(|| columns(&[0.0, 60.0], &[0.0, 40.0], |_, _| 10.0)),
+    },
+    Entry {
         // A 60 x 40 x 12 mm plate with a 30 x 20 mm pocket 6 mm deep, its floor at z 6.
         name: "41-pocket-on-faces",
         part: Source::Stl(|| {
@@ -3987,7 +3993,9 @@ fn posted_programs_read_back_as_their_ir() {
         let g = pipeline::generate(&ctx, loaded, entry_setup(e).as_deref()).unwrap();
         let machine = pipeline::machine(&ctx, loaded).unwrap();
         let (posted, dialect) = pipeline::post(loaded, machine, &g).unwrap();
-        let (input, _) = pipeline::verify_input(
+        // As `job.run` builds it, with the files it reads (a 3D part's tabs, M2j.19).
+        let (input, _) = pipeline::verify_input_for(
+            &ctx,
             loaded,
             machine,
             g.setup_index,
@@ -4212,12 +4220,23 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
                     ))
                 })
                 .collect();
+            // A profile with tabs on a 3D part's walls or silhouette (M2j.19): the reference
+            // reads the part's solid, as `job.run` hands it over (`pipeline::tab_regions`).
+            let solids = pipeline::picked_solids(
+                Some(&ctx),
+                &loaded,
+                si,
+                &parts,
+                origin,
+                &|op| matches!(&op.kind, pathcraft_job::OpKind::Profile(p) if p.tabs.is_some()),
+            )
+            .unwrap();
             let view = |id: &str| {
                 let p = parts.get(id)?;
                 Some(pathcraft_reference::PartView {
                     curves: drawings.get(id).map(Vec::as_slice),
                     top: p.bbox().max.z - origin.z,
-                    solid: None,
+                    solid: solids.get(id).map(pipeline::solid_view),
                 })
             };
             let tabs = pathcraft_reference::tabs::setup_tabs(&loaded.job, si, &view).unwrap();
@@ -4240,9 +4259,19 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
                     .or_else(|| loaded.job.parts.first().map(|p| p.id.clone()))
                     .unwrap();
                 c.planar = drawings.get(part.as_str()).cloned();
+                c.solid = solids
+                    .get(part.as_str())
+                    .map(|s| std::sync::Arc::new(s.0.clone()));
                 let plan = pathcraft_strategy::plan(&op.kind, &c).unwrap();
-                // The stretches of the lowest level, which lies below every tab top.
-                let bottom = op.heights.bottom.unwrap();
+                // The stretches of the lowest level, which lies below every tab top: the
+                // operation's bottom, or on a 3D part the lowest point the profile cuts to.
+                let bottom = op.heights.bottom.unwrap_or_else(|| {
+                    plan.toolpath
+                        .chains
+                        .iter()
+                        .flat_map(|ch| ch.points.iter().map(|q| q.z))
+                        .fold(f64::INFINITY, f64::min)
+                });
                 let stretches: Vec<_> = plan
                     .toolpath
                     .chains

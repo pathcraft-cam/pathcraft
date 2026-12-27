@@ -1,0 +1,88 @@
+{
+  "blind_spot": "Heightmap blind spot: a defect that contains no cell centre is missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and coverage the blind spot remains (up to half a cell wide on walls parallel to the grid), and the achievable surface counts a strip up to half a cell diagonal wide along walls as out of the tool's reach.",
+  "counts": {
+    "ignored_leftover": 2
+  },
+  "engagement": {
+    "edge_offset_mm": 0.03535533905932738,
+    "operations": [
+      {
+        "cutting_moves": 47,
+        "max": {
+          "at": [
+            64.501,
+            16.5,
+            -10.0
+          ],
+          "axial_depth_mm": 10.0,
+          "column": 1,
+          "deg": 60.39318479685452,
+          "file": 0,
+          "line": 69,
+          "mean_axial_depth_mm": 3.583984375
+        },
+        "name": "cut-out"
+      }
+    ]
+  },
+  "files": [
+    {
+      "counts": {
+        "ignored_leftover": 2
+      },
+      "moves": 74,
+      "name": "T1",
+      "pass": true,
+      "removed_volume_mm3": 3033.1199999989076
+    }
+  ],
+  "findings": [
+    {
+      "at": [
+        1.475,
+        16.925,
+        -7.0
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=9.480000000000002",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 9.480000000000002 mm², up to 3 mm above the target",
+      "severity": "metric",
+      "value": 3.0
+    },
+    {
+      "at": [
+        61.525000000000006,
+        16.925,
+        -7.0
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=9.480000000000002",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 9.480000000000002 mm², up to 3 mm above the target",
+      "severity": "metric",
+      "value": 3.0
+    }
+  ],
+  "metrics": {
+    "achievable_surface": true,
+    "cell_coarsened": false,
+    "cell_mm": 0.05,
+    "coverage_pct": 100.0,
+    "fk_subdivision_mm": 0.0,
+    "grid_cells": 1352400,
+    "ignored_leftover_area_mm2": 18.960000000000004,
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 0.0,
+    "part_closed": true,
+    "removed_volume_mm3": 3033.120000000001,
+    "sweep_error_mm": 0.0025000000000000005,
+    "tol_gouge_mm": 0.01,
+    "tol_leftover_mm": 0.02
+  },
+  "pass": true
+}
