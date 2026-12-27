@@ -14,9 +14,10 @@
 //! whole turn, so its ends differ), every pose reachable, and hints that name a rotary joint
 //! once, are finite, reach their pose and turn the joint the way each move turns the tool
 //! (`pathcraft_ir::Turns`, the rule `ir::validate_on_chain` applies to the IR). A tool axis is a
-//! //! `UnitVec3`, so a zero, NaN or non-unit axis cannot be built into a chain at all. No strategy
-//! returns pose chains yet: wrapped and simultaneous operations are `unsupported_axis_mode`
-//! (`fixed_axis`) until M7.13 and M7.14 plan them, and linking takes them from M7.12 on.
+//! `UnitVec3`, so a zero, NaN or non-unit axis cannot be built into a chain at all. Rotary
+//! finishing returns pose chains (`crate::rotary_finish::plan`); wrapped operations stay
+//! `unsupported_axis_mode` (`fixed_axis`) until M7.13 plans them, and linking takes pose chains
+//! from M7.12 on.
 //!
 //! Source: the moves are the IR's (architecture §4, §12.1); a hint is checked by the inverse
 //! kinematics of one part-side rotary joint, R. M. Murray, Z. Li, S. S. Sastry, "A Mathematical
