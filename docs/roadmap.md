@@ -933,7 +933,7 @@ Exit criteria:
 - [ ] Round trip: IR pose → post (`ik`) → parser → `oracle::fk` reproduces every pose within 1e-6 mm (M6.14's engine test over every rotary corpus program, against the pose of the joint values as written; M6.4's `fk`∘`ik` tests).
 - [ ] Owner hardware sign-off on the owner's Smoothieware machine with its rotary A axis. Before its rotary post is written, Smoothieware's rotary behaviour is verified on that machine (axis word, wrap and rollover, feed units for rotary moves) and recorded in gcode.md. LinuxCNC's simulator serves as the second reference (M6.2 before M6.15; M6.19).
 
-## M7 — Wrapped and simultaneous 4th axis (≈ 204 h, ±100 %)
+## M7 — Wrapped and simultaneous 4th axis (≈ 216 h, ±100 %)
 
 Blocked by: —
 
@@ -967,8 +967,9 @@ setups, tri-dexel stock and rotary post.
 | M7.16 | Engine, CLI and MCP: wrapped and simultaneous operations through `job.run`, the oracle's inputs, the tests that compare the oracle's reconstructed path and tip speeds with the IR, cycle time of moves with rotary motion, `op.region` and `view.scene` for wrapped operations (after M7.6, M7.10–M7.13) | 12 | |
 | M7.17 | Desktop UI: the tool-axis editor for `wrapped` and `simultaneous`, the rotary operations, the wrapped drawing shown on the cylinder, playback of a turning part with a turning tool axis (after M7.16) | 14 | |
 | M7.18 | Laser engraving wrapped onto a cylinder: M5's laser operation through M7.13's wrap, focus on the surface (after M5's laser, M7.8, M7.13) | 8 | |
-| M7.19 | Corpus: a wrapped slot on cylinders of three diameters, a wrapped pocket with an island and a ring of holes, a part roughed and finished around the axis (a cam generated in code), a wrapped laser engraving; goldens, floors, injected faults (a rotary feed above its limit, a rapid inside the clearance cylinder) and the exit-criterion tests (after M7.14–M7.16, M7.18) | 14 | |
+| M7.19 | Corpus: a wrapped slot on cylinders of three diameters, a wrapped pocket with an island and a ring of holes, a part roughed and finished around the axis (a cam generated in code), a wrapped laser engraving; goldens, floors, injected faults (a rotary feed above its limit, a rapid inside the clearance cylinder) and the exit-criterion tests (after M7.14–M7.16, M7.18, M7.21) | 14 | |
 | M7.20 | Owner sign-off: the wrapped slot and the cam cut on the owner's machine, the corpus programs run in LinuxCNC's simulator; results in gcode.md (waits on the owner; after M7.19) | 6 | |
+| M7.21 | Oracle (oracle-only session, D33; assigned by the owner): the tri-dexel sweep's time (D157), findings unchanged on every corpus program, `job.run` of examples 49 and 51 measured before and after (before M7.19) | 10 | |
 | M7.23 | Oracle (oracle-only session, D33; assigned by the owner): each move's per-point tool-tip spread (the highest and lowest tip speed along it over its average) reported as an info in the result, beside M7.6's tip speeds (D156) | 2 | |
 
 Exit criteria:
