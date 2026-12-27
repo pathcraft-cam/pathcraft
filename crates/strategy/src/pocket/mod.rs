@@ -12,9 +12,17 @@
 //! connector does not hold (it runs along an edge, or would cut into an island) they are joined
 //! along the ring both ends lie on, the shorter way, if that is at most [`MAX_DETOUR`]
 //! stepovers longer than the straight connector; else the zigzag ends there (a long way round,
-//! such as across the gap between two prongs, is a new chain).
+//! such as across the gap between two prongs, is a new piece).
 //! A join runs along the uncut strip between two lines, so it engages up to about a half-slot
 //! (101–130° in an adversarial review of 100 shapes), never a full slot.
+//!
+//! **One chain per level where the cut allows** (`join`). A level's pieces (zigzag pieces,
+//! offset spirals, the finishing rings) continue one chain wherever the tool reaches the next
+//! through what the chain has cut: a move inside the zone every point of which lies within the
+//! stepover of the chain's own moves. A finishing ring starts where the chain ends, a zigzag
+//! piece may run backwards, and a closed pass no chain's end reaches goes into the chain that
+//! passes nearest to it, out and back from that point. What no join reaches starts a chain of its
+//! own, with its entry.
 //!
 //! The rings keep their arcs (`track`); they are measured (nearest points, crossings, rooms) on
 //! their straight edges that never leave the zone (`linearize_avoiding`), and a ring entered
@@ -57,8 +65,9 @@
 //! across at the level's depth to above its first point, then straight down to it. The way across
 //! stays inside the area (`Area::holds`, on its boundaries traced inside it), which that level
 //! has just cut entirely, every point of the area within the tool's reach from the tip up; so the
-//! tool crosses no island and no wall. Chains of one level get no link: between them a zigzag
-//! leaves strips uncut. The descent replaces the next chain's plunge and runs at its feed;
+//! tool crosses no island and no wall. Chains of one level get no link: the level's own joins
+//! (`join`) took every way between them through cut area. The descent replaces the next chain's
+//! plunge and runs at its feed;
 //! linking refuses it where the entry is a ramp or a helix (steeper than the entry allows) or the
 //! ends lie farther apart than its budget, and the tool retracts as before.
 //!
@@ -82,6 +91,8 @@
 
 mod faces;
 mod join;
+#[cfg(test)]
+mod join_tests;
 mod leftover;
 mod order;
 #[cfg(test)]

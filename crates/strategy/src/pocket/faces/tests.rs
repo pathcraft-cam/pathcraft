@@ -225,8 +225,11 @@ fn an_island_that_rises_from_the_floor_stays_standing() {
     let floor = segment(4);
     let p = plan(&pocket(), &ctx(&l, &floor, None)).unwrap();
     assert_eq!(lowest(&p), 4.0);
+    // The boss is the square of half-width 2: every point stays the radius 3 from it (round its
+    // corners too, where a pass may start on the arc).
     for q in points(&p) {
-        assert!(q.x.abs().max(q.y.abs()) >= 5.0 - 1e-6, "{q}");
+        let (dx, dy) = ((q.x.abs() - 2.0).max(0.0), (q.y.abs() - 2.0).max(0.0));
+        assert!(dx.hypot(dy) >= 3.0 - 1e-6, "{q}");
     }
 }
 

@@ -822,14 +822,28 @@ fn zigzag_never_joins_across_a_gap_by_a_long_way_round() {
         (0.0, 60.0),
     ]);
     let c = ctx(vec![u.clone()]);
-    let p = plan(&zigzag(0.0, 0.45), &c).unwrap();
-    for ch in first_level_zigzags(&p) {
+    // The zigzag pieces before the level's passes are joined (`join`).
+    let region = regions_from_loops(std::slice::from_ref(&u)).unwrap().remove(0);
+    let base = centre_inset(&c, 6.0);
+    let zone = region.offset(-base, OffsetLimits::default()).unwrap();
+    let clearing = Clearing {
+        base,
+        over: 0.45 * 6.0,
+        pattern: PocketPattern::Zigzag,
+        angle: 0.0,
+        reverse: false,
+        helix_r: None,
+        join: false,
+    };
+    let mut budget = MAX_POINTS;
+    let pieces = clear(&region, &zone, &clearing, &mut budget, &c.cancel).unwrap();
+    for (piece, _) in pieces.iter().filter(|(t, _)| !t.is_closed()) {
         // Near the bar a join along its top edge is barely longer than the straight connector
         // and is taken; higher up the way round is long, so no zigzag holds both prongs there
         // (a bound relative to the straight connector alone took the 80 mm way round the U
         // for a 40 mm connector).
-        let upper: Vec<f64> = ch
-            .points
+        let upper: Vec<f64> = piece
+            .pts
             .iter()
             .filter(|q| q.y > 30.0)
             .map(|q| q.x)
@@ -960,4 +974,30 @@ fn an_unresolved_clears_link_is_refused_at_the_link() {
             format!("{}/kind/pocket/clears", c.op_pointer).as_str()
         )
     );
+}
+
+/// A level's pieces and finishing rings continue one chain where the way between them runs
+/// through what the chain has cut (`join`): round an island, a zigzag needs one entry per level
+/// (corpus 08 entered 4 times a level before, each with a helix), an offset pocket one for each
+/// of its two spirals (each starts in uncut stock, on either side of the island), and both
+/// still clear everything without a gouge.
+#[test]
+fn a_level_round_an_island_is_one_chain() {
+    let curves = vec![rect(0.0, 0.0, 70.0, 50.0), circle(35.0, 25.0, 8.0)];
+    for (kind, per_level) in [
+        (zigzag(30.0, 0.45), 1),
+        (pocket(PocketPattern::Offset, 0.45), 2),
+    ] {
+        let mut c = ctx(curves.clone());
+        c.helix_r = Some(2.0);
+        let p = plan(&kind, &c).unwrap();
+        let mut levels: Vec<f64> = p.toolpath.chains.iter().map(|c| c.points[0].z).collect();
+        levels.dedup();
+        assert_eq!(
+            p.toolpath.chains.len(),
+            per_level * levels.len(),
+            "{kind:?}"
+        );
+        check_in(c, curves.clone(), kind, 1500);
+    }
 }

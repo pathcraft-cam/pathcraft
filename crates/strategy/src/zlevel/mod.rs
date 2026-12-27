@@ -26,6 +26,11 @@
 //! assumed: at points around the chain's start, the lowest a cutter of an earlier level reached
 //! (its tip height plus its profile at the point's distance from that level's path).
 //!
+//! A level's passes are cleared as a pocket's: sliver rings the other passes make redundant are
+//! left out (`sliver`), then the edge ring is checked (`edge`), and the passes left are joined
+//! into chains as the pocket joins them (`pocket::settle`), so a level needs an entry only where
+//! no join reaches.
+//!
 //! **Rest roughing** (`rest`): each level clears only the material the earlier operations of
 //! the setup left there, grown by the tool's reach (`leftover`, [`crate::rest3d`]); the
 //! material under an entry is also bounded by the in-process heightfield.

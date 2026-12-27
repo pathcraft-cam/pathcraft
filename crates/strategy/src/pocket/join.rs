@@ -291,7 +291,7 @@ enum Start {
 }
 
 /// The zone a level's passes stay in, for testing joins.
-pub(super) struct Zone<'a> {
+pub(crate) struct Zone<'a> {
     pub regions: &'a [Region],
     pub edges: &'a Edges,
     /// The zone's boundaries, linearised (each closed, its first point repeated).

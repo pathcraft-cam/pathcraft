@@ -118,3 +118,75 @@ pub(super) fn drop(
         .collect();
     Ok((out, n, first))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(x: f64, y: f64) -> Vec2 {
+        Vec2::new(x, y)
+    }
+
+    fn square(x0: f64, y0: f64, x1: f64, y1: f64) -> Track {
+        Track::lines(vec![v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1), v(x0, y0)])
+    }
+
+    /// Lines across the region 2 mm apart, from y = 0 up to `top`.
+    fn lines(top: f64) -> Track {
+        let mut pts = Vec::new();
+        let mut y = 0.0;
+        let mut k = 0;
+        while y <= top {
+            if k % 2 == 0 {
+                pts.extend([v(0.0, y), v(30.0, y)]);
+            } else {
+                pts.extend([v(30.0, y), v(0.0, y)]);
+            }
+            y += 2.0;
+            k += 1;
+        }
+        Track::lines(pts)
+    }
+
+    fn region() -> Region {
+        let pl = Polyline::new(
+            [v(0.0, 0.0), v(30.0, 0.0), v(30.0, 30.0), v(0.0, 30.0)]
+                .into_iter()
+                .map(Vertex::line)
+                .collect(),
+            true,
+        )
+        .unwrap();
+        Region::new(pl, Vec::new()).unwrap()
+    }
+
+    /// A small ring whose material the other passes cut is left out; one beside material no
+    /// other pass reaches stays, as does a ring too large for the tool's sweep to fill; a pass
+    /// that may not count (`counted`) covers nothing.
+    #[test]
+    fn only_rings_the_other_passes_make_redundant_are_left_out() {
+        let all = |t: &Track| Some(t.clone());
+        let small = square(10.0, 10.0, 10.5, 10.5);
+        let paths = vec![(lines(30.0), 0.0), (small.clone(), 0.0)];
+        let (out, n, first) = drop(paths, &region(), 3.0, &all).unwrap();
+        assert_eq!((out.len(), n, first), (1, 1, Some(v(10.0, 10.0))));
+
+        // The lines stop at y = 18: the ring at y = 25 cuts what nothing else does.
+        let high = square(10.0, 25.0, 10.5, 25.5);
+        let paths = vec![(lines(18.0), 0.0), (high, 0.0)];
+        let (out, n, _) = drop(paths, &region(), 3.0, &all).unwrap();
+        assert_eq!((out.len(), n), (2, 0));
+
+        // A ring the tool's sweep does not fill is a pass of its own, never a sliver.
+        let big = square(5.0, 5.0, 25.0, 25.0);
+        let paths = vec![(lines(30.0), 0.0), (big, 0.0)];
+        let (out, n, _) = drop(paths, &region(), 3.0, &all).unwrap();
+        assert_eq!((out.len(), n), (2, 0));
+
+        // Lines that may not count leave the small ring standing.
+        let none = |_: &Track| None;
+        let paths = vec![(lines(30.0), 0.0), (small, 0.0)];
+        let (out, n, _) = drop(paths, &region(), 3.0, &none).unwrap();
+        assert_eq!((out.len(), n), (2, 0));
+    }
+}
