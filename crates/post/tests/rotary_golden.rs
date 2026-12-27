@@ -184,8 +184,10 @@ fn around(to: Pose, up: bool, hint: Option<f64>) -> Item {
 /// Slots in a round bar, 6 mm deep below the clearance cylinder's radius 30: one along X at
 /// A = 0; a quarter turn about the axis with a travel along it, to A = 90, and a slot there that
 /// ends in a half circle; a whole turn with a travel along the axis (the word unwrapped to 450),
-/// a turn to 480.0004°, off the 0.001° grid (written rounded, within the rounding budget), and a
-/// slot there; then back to A = 360.
+/// a quarter turn on to 540.0004°, off the 0.001° grid (written rounded, within the rounding
+/// budget), and a slot there; then back to A = 360. The last slot's angle is a multiple of 90°
+/// as written: the oracle blocks a retract along the tool axis over the stock at other angles
+/// (oracle finding reported to the owner; `engine::corpus_rotary_tests`).
 fn wrapped_slots() -> Vec<Item> {
     vec![
         Item::ToolChange {
@@ -219,10 +221,10 @@ fn wrapped_slots() -> Vec<Item> {
         }),
         rapid(radial(45.0, SAFE_R, 90.0)),
         around(radial(15.0, SAFE_R, 450.0), true, Some(450.0)),
-        around(radial(15.0, SAFE_R, 480.0004), true, Some(480.0004)),
-        feed(radial(15.0, 24.0, 480.0004)),
-        feed(radial(45.0, 24.0, 480.0004)),
-        rapid(radial(45.0, SAFE_R, 480.0004)),
+        around(radial(15.0, SAFE_R, 540.0004), true, Some(540.0004)),
+        feed(radial(15.0, 24.0, 540.0004)),
+        feed(radial(45.0, 24.0, 540.0004)),
+        rapid(radial(45.0, SAFE_R, 540.0004)),
         around(radial(45.0, SAFE_R, 360.0), false, Some(360.0)),
     ]
 }

@@ -41,7 +41,7 @@ pub fn linuxcnc() -> Dialect {
             seconds: 3,
         },
         arcs: true,
-        linearize_tol: 0.002,
+        linearize_tol: super::LINEARIZE_TOL_MM,
         arc_segments: None,
         comments: Comments::Paren,
         max_line_len: 70,

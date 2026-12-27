@@ -1601,6 +1601,12 @@ fn rotate_to(
     out.line(format!("G0 {}{word}", r.letter))
 }
 
+/// How far (degrees) an angle may lie from the grid of rotary words and still count as on it:
+/// the round-off of an exact degree value carried through radians and back (about 1e-14° for
+/// angles of a few turns), far below the 0.001° grid. An exact index angle (`angle_word`) and
+/// an angle a Simultaneous block leaves (`simultaneous::on_grid`) are judged by it.
+pub(crate) const ANGLE_GRID_TOL_DEG: f64 = 1e-7;
+
 /// The rotary word of an angle (radians) in degrees with `decimals.deg` places. An angle off that
 /// grid is an error naming the nearest angles on it: a rounded index angle would turn every cut
 /// of the operation (architecture §12.1, "Exact index angles").
@@ -1608,9 +1614,7 @@ fn angle_word(d: &Dialect, angle: f64) -> Result<String, PostError> {
     let deg = angle * 180.0 / pathcraft_geom::m::PI;
     let dec = d.decimals.deg;
     let s = fmt_fixed(deg, dec).ok_or_else(|| err(code::INVALID_IR, "angle is not finite"))?;
-    // 1e-7° covers the round-off of an exact degree value carried through radians and back
-    // (about 1e-14° for angles of a few turns), far below the 0.001° grid.
-    let on_grid = rounded(deg, dec).is_some_and(|r| (r - deg).abs() <= 1e-7);
+    let on_grid = rounded(deg, dec).is_some_and(|r| (r - deg).abs() <= ANGLE_GRID_TOL_DEG);
     if !on_grid {
         let mut scale = 1.0;
         for _ in 0..dec {
@@ -1670,7 +1674,11 @@ fn rapid_to(
                     if moves_z {
                         "and move along Z on one line".to_owned()
                     } else {
-                        format!("at Z {low_z}, below the clearance height")
+                        format!(
+                            "with Z written at {}, below the clearance height",
+                            out.written('Z')
+                                .map_or("no value".to_owned(), |z| z.to_string())
+                        )
                     },
                     c.safe_z
                 ),

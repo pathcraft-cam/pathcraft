@@ -66,6 +66,16 @@ use pathcraft_kin::Range;
 /// (`arc::MAX_PIECES`).
 const MAX_PARTS: usize = crate::arc::MAX_PIECES;
 
+/// The relative slack of a part's own check against what is left of the tolerance
+/// (`check_part`): the round-off of computing the same bound twice, once from the move's
+/// values and once from the part's joint values; the feed check's slack (`MoveCtx::feed`).
+const PART_SLACK: f64 = 1e-9;
+
+/// The slack (radians) of the range check of a written angle (`angle_word`): `kin::ik`'s own
+/// slack at a limited joint's range ends, so an angle `ik` accepts at an end and written there
+/// exactly is not refused for round-off.
+const RANGE_SLACK_RAD: f64 = 1e-9;
+
 /// The IR's tip at a fraction of its move.
 type Tip = Box<dyn Fn(f64) -> Vec3>;
 
@@ -311,7 +321,7 @@ fn check_part(
         return Ok(());
     }
     let dev = pathcraft_kin::deviation_bound(c.chain, from, to).map_err(kin_error)? + sagitta;
-    if dev <= left * (1.0 + 1e-9) {
+    if dev <= left * (1.0 + PART_SLACK) {
         return Ok(());
     }
     Err(err(
@@ -337,7 +347,7 @@ pub fn angle_word(c: &MoveCtx<'_>, index: usize, angle: f64) -> Result<String, P
             range: Range::Limited { min, max },
             ..
         } = joint.kind
-        && !(written >= min - 1e-9 && written <= max + 1e-9)
+        && !(written >= min - RANGE_SLACK_RAD && written <= max + RANGE_SLACK_RAD)
     {
         return Err(err(
             code::ENVELOPE,
@@ -355,7 +365,8 @@ pub fn angle_word(c: &MoveCtx<'_>, index: usize, angle: f64) -> Result<String, P
 /// Whether `angle` (radians) is on the dialect's grid of rotary words.
 pub fn on_grid(c: &MoveCtx<'_>, angle: f64) -> bool {
     let deg = angle * 180.0 / m::PI;
-    super::rounded(deg, c.d.decimals.deg).is_some_and(|r| (r - deg).abs() <= 1e-7)
+    super::rounded(deg, c.d.decimals.deg)
+        .is_some_and(|r| (r - deg).abs() <= super::ANGLE_GRID_TOL_DEG)
 }
 
 #[cfg(test)]

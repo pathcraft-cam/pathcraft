@@ -304,3 +304,37 @@ fn a_simultaneous_program_is_judged_on_the_setups_chain() {
     let e = pipeline::validate_program(&valid, g.start, None, setup).unwrap_err();
     assert_eq!(e.code, crate::code::UNSUPPORTED_AXIS_MODE, "{e:?}");
 }
+
+/// M7.10's simultaneous golden (`crates/post/tests/golden/linuxcnc/simultaneous-wrapped-slots.nc`)
+/// verified by the oracle, so a change to it is gated: the hex bar's rotary setup on the
+/// corpus's 4-axis LinuxCNC machine (A about -X, as the golden's machine), with the stock and
+/// clearance the golden was written for: round stock of radius 26 from x 5 to 50 on the A axis,
+/// the clearance cylinder at radius 30, the program starting on it above the origin. The part
+/// (the hex bar, within radius 4.1) lies inside the slots' floor at radius 24, so nothing may
+/// gouge; the slots leave stock the part does not ask for (`unexpected_leftover` warnings).
+/// No finding blocks: the turns on the clearance cylinder (`G0 X.. A..`, one line each), the
+/// cuts at A 0, 90 and 540 (written A540 for 540.0004°) and the unwrapped words included.
+#[test]
+fn the_simultaneous_golden_passes_the_oracle() {
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_geom::Vec3;
+    use pathcraft_oracle::Clearance;
+    use pathcraft_oracle::StockShape;
+
+    let (file, mut input) = hex_bar(|_| {});
+    input.stock = StockShape::Cylinder {
+        base: Vec3::new(5.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 26.0,
+        length: 45.0,
+    };
+    let Clearance::Cylinder { radius, .. } = &mut input.expect.clearance else {
+        panic!("a rotary setup has a clearance cylinder");
+    };
+    *radius = 30.0;
+    input.start = Vec3::new(0.0, 0.0, 30.0);
+    let text = include_str!("../../post/tests/golden/linuxcnc/simultaneous-wrapped-slots.nc");
+    let report = verify(&file, text.to_owned(), &input);
+    assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
+    assert!(text.contains("\nG0 X20 A90\n") && text.contains("\nG0 X15 A450\n"));
+}
