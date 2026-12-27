@@ -477,6 +477,8 @@ pub const LOCAL: &[&str] = &[
     "Advanced tool fields",
     // A tool's list of feed presets (M2b.4): an item added to the form; *Apply tool* sends it.
     "Add preset",
+    // A setup's list of fixtures (M2l.6): an item added to the form; *Apply setup* sends it.
+    "Add fixture",
     "Hide",
     "Show",
     // Empties the 3D view's selection (M2b.6); picking itself is a click on the canvas, no
@@ -566,6 +568,7 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::view3d::KEY_FOLD,
     crate::view3d::KEY_UNFOLD,
     "Remove preset ",
+    "Remove fixture ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
     "Reset ",

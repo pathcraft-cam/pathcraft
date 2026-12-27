@@ -1856,12 +1856,11 @@ pub(crate) fn setup_fields_in(
                         position: "Fixture position".to_owned(),
                     },
                 )
-                .hint(
-                    "Position: its front left bottom corner, in the coordinates of the setup's \
-                     origin. Size: its length along X, Y and Z, each above 0",
-                )
+                .hint("Position: its front left bottom corner. Size: X, Y and Z, each above 0")
                 .tooltip(
-                    "A box around the clamp, vise jaw or bolt. Verification reports every move \
+                    "A box around the clamp, vise jaw or bolt: its position is its front left \
+                     bottom corner, measured from the setup's coordinate origin (in machine \
+                     coordinates for a machine-frame fixture). Verification reports every move \
                      that touches it, and the default safe height clears its top.",
                 ),
                 Field::choice_or_default("Fixture frame", "/frame", &["workpiece", "machine"])
