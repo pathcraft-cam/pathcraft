@@ -162,8 +162,9 @@ impl Shell {
                         .map(|_| ())
                         .ok_or_else(|| "Choose the stock and origin first".to_owned()),
                 );
-                for (_, label) in crate::ribbon::OP_KINDS {
-                    out.push(Entry::when(label, ok.clone()));
+                for (kind, label) in crate::ribbon::OP_KINDS {
+                    let why = self.kind_unusable(kind).map_or(Ok(()), Err);
+                    out.push(Entry::when(label, ok.clone().and(why)));
                 }
                 out.extend(eye(node));
             }

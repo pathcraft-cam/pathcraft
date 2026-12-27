@@ -11118,7 +11118,10 @@
           "required": [
             "name",
             "kind",
-            "dir"
+            "dir",
+            "continuous",
+            "part_side",
+            "removable"
           ],
           "type": "object"
         },
@@ -11346,6 +11349,10 @@
             "id": {
               "type": "string"
             },
+            "laser": {
+              "description": "The machine has a laser (its definition's `laser`): laser operations need one (M2l.16).\nAbsent: none.",
+              "type": "boolean"
+            },
             "name": {
               "type": "string"
             },
@@ -11372,6 +11379,7 @@
             "name",
             "dialect",
             "axes",
+            "laser",
             "notes",
             "shadows"
           ],

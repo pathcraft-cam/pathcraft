@@ -529,19 +529,20 @@ fn each_operation_shows_the_shared_fields_its_strategy_reads() {
             &["/heights/top", "/linking/retract"],
         ),
         (
+            // Its allowances with its depth (M2l.16).
             "zlevel",
             &[
                 "/geometry/part",
                 "/heights/bottom",
                 "/heights/step_down",
+                "/heights/allowance_xy",
+                "/heights/allowance_z",
                 "/linking/entry",
                 "/feeds/rpm",
             ],
             &[
                 "/geometry/select",
                 "/heights/top",
-                "/heights/allowance_xy",
-                "/heights/allowance_z",
                 "/feeds/ramp",
                 "/linking/retract",
             ],
@@ -840,6 +841,22 @@ fn a_new_setup_asks_for_its_material_and_origin() {
     }
 }
 
+/// Opens the editor of a new operation by its Add button; a 3D operation's editor, whose button
+/// is greyed in a job without a 3D part (M2l.16), the way the button would.
+fn add(h: &mut Harness<'_, Shell>, button: &str) {
+    let kind = crate::ribbon::OP_KINDS
+        .iter()
+        .find(|(_, b)| *b == button)
+        .map(|(k, _)| *k);
+    match kind.filter(|k| h.state().kind_unusable(k).is_some()) {
+        Some(k) => {
+            h.state_mut().select(Selection::NewOp(k.to_owned()));
+            h.run();
+        }
+        None => click(h, button),
+    }
+}
+
 /// Opens each editor of the pocket job and checks its essential fields are shown above its
 /// collapsed Advanced section, whose fields are not.
 #[test]
@@ -943,6 +960,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
             ],
         ),
         // The 3D operations (M3.10).
+        // Its allowances with its depth (M2l.16).
         (
             "Add Z-level roughing",
             vec![
@@ -950,16 +968,17 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
                 "Stepover (× Ø)",
                 "Pattern",
                 "Rest machining",
+                "Adaptive passes",
                 "Step down (mm)",
                 "Entry",
+                "Allowance XY (mm)",
+                "Allowance Z (mm)",
             ],
             vec![
                 "Selection",
                 "Pattern angle (deg)",
                 "Direction",
                 "Top (mm)",
-                "Allowance XY (mm)",
-                "Allowance Z (mm)",
                 "Ramp feed (mm/min)",
                 "Retract",
             ],
@@ -1001,7 +1020,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
             ],
         ),
     ] {
-        click(&mut h, button);
+        add(&mut h, button);
         let mut all: Vec<&str> = base.to_vec();
         all.extend(essential);
         check(&h, button, op, &all, &hidden);
@@ -1038,7 +1057,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         ),
         ("Add waterline", &["Lead-out"][..]),
     ] {
-        click(&mut h, button);
+        add(&mut h, button);
         click(&mut h, op);
         for l in unread {
             assert!(!shown(&h, l), "{button}: {l}");
@@ -1058,7 +1077,7 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         ),
         ("Add pocket", "default (Full (to the safe height))"),
     ] {
-        click(&mut h, button);
+        add(&mut h, button);
         click(&mut h, op);
         assert_eq!(
             h.get_by_label("Retract").value().as_deref(),

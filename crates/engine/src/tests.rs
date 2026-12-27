@@ -2171,3 +2171,24 @@ fn a_roughing_only_setup_keeps_its_allowance() {
     assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_xy), 0.4);
     assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_z), 0.25);
 }
+
+/// M2l.16: `machine.list` says which machines have a laser, for the front ends to grey laser
+/// operations on the others; a machine without one leaves `laser` out.
+#[test]
+fn machine_list_says_which_machines_have_a_laser() {
+    let r = Registry::new();
+    let laser = Machine::from_json(include_str!(
+        "../../../machines/generic-grbl-dc-laser-400x400.json"
+    ))
+    .unwrap();
+    let plain = Machine::from_json(MACHINE).unwrap();
+    let mut ctx = Ctx::new(
+        Box::new(MemHost::default()),
+        BTreeMap::from([(laser.id.clone(), laser), (plain.id.clone(), plain)]),
+    );
+    let v = r.invoke(&mut ctx, "machine.list", json!({})).unwrap();
+    let list = v["value"].as_array().unwrap();
+    let of = |id: &str| list.iter().find(|m| m["id"] == id).unwrap().clone();
+    assert_eq!(of("generic-grbl-dc-laser-400x400")["laser"], json!(true));
+    assert!(of("generic-grbl-300x300").get("laser").is_none());
+}

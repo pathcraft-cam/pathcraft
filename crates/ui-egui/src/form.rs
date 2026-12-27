@@ -294,6 +294,10 @@ pub(crate) struct Field {
     /// An optional text whose format leaves it out when there is none (a wood's or a
     /// plastic's kind, M2h.2): left empty, it is written absent, never as an empty text.
     pub omit_empty: bool,
+    /// Shown, built and counted only while the optional group at this pointer (relative to
+    /// the field's parent) is on: the rest of a group whose switch and first fields stand in
+    /// the main section, under *Advanced* (M2l.16). While it is off the field writes nothing.
+    pub while_on: Option<String>,
 }
 
 /// A number field's value shown in a second unit as well (M2b.20): a stepover as a fraction of
@@ -357,7 +361,14 @@ impl Field {
             omit_false: false,
             absent_on: false,
             omit_empty: false,
+            while_on: None,
         }
+    }
+
+    /// Shown and built only while the optional group at `ptr` is on ([`Field::while_on`]).
+    pub fn while_on(mut self, ptr: &str) -> Self {
+        self.while_on = Some(ptr.to_owned());
+        self
     }
 
     /// An optional text the format leaves out when empty ([`Field::omit_empty`]).
@@ -789,8 +800,19 @@ impl Form {
     /// The labels of the changed fields among `fields` (at `base`) as they are drawn: in the
     /// chosen variant, an optional group switched on, every list item (M2d.5: a folded section
     /// names them on its header). Each label once, in form order.
+    /// Whether `field` stands off because the group it follows is off ([`Field::while_on`]).
+    fn off(&self, field: &Field, base: &str) -> bool {
+        field
+            .while_on
+            .as_ref()
+            .is_some_and(|p| self.text(&format!("{base}{p}#")) != "true")
+    }
+
     fn changed_labels(&self, fields: &[Field], base: &str, out: &mut Vec<String>) {
         for field in fields {
+            if self.off(field, base) {
+                continue;
+            }
             let key = format!("{base}{}", field.ptr);
             let ckey = format!("{key}#");
             let mut add = |changed: bool| {
@@ -1208,6 +1230,9 @@ impl Form {
     }
 
     fn build_field(&mut self, field: &Field, base: &str, out: &mut Value) {
+        if self.off(field, base) {
+            return;
+        }
         let key = format!("{base}{}", field.ptr);
         let s = self.text(&key).to_owned();
         match &field.kind {
@@ -2050,6 +2075,9 @@ impl Form {
     /// Draws `field` at `base`; a click on its reset arrow (M2g.5) puts its saved value back
     /// once it is drawn.
     fn field_ui(&mut self, ui: &mut Ui, salt: &str, field: &Field, base: &str) {
+        if self.off(field, base) {
+            return;
+        }
         let value = matches!(
             field.kind,
             Kind::Num { .. } | Kind::Int { .. } | Kind::Text { .. } | Kind::Bool | Kind::Choice(_)

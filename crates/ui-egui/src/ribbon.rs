@@ -44,7 +44,9 @@
 //!   [`crate::arrange`]), Nest (Nest parts…: the nesting editor of the active setup in the
 //!   inspector, whose *Nest* runs `job.nest`, [`crate::nest`]).
 //!   A part's position and rotation are typed in its inspector, which holds its pose only;
-//! * Toolpaths: Add 2D, Add 3D and Add laser (one button per operation kind). The run order is
+//! * Toolpaths: Add 2D, Add 3D and Add laser (one button per operation kind; a 3D kind greyed
+//!   while the job has no 3D part, a laser kind while the machine or the job has no laser, the
+//!   reason in its tooltip, M2l.16). The run order is
 //!   the job tree's (M2c.7: an operation's row dragged, its bin, *Alt+Up*, *Alt+Down* and
 //!   *Delete*), so the ribbon has no buttons for it.
 //!
@@ -794,6 +796,53 @@ impl Shell {
         added
     }
 
+    /// Why the job or its machine cannot use an operation of `kind` (M2l.16): a 3D operation
+    /// needs a 3D part (STL, 3MF or STEP), a laser operation a machine with a laser and a
+    /// laser in the job. `None`: it can, or there is no job to say.
+    pub(crate) fn kind_unusable(&self, kind: &str) -> Option<String> {
+        let job = &self.ws.job.as_ref()?.job;
+        if KINDS_3D.contains(&kind) {
+            let solid = job["parts"].as_array().is_some_and(|parts| {
+                parts
+                    .iter()
+                    .any(|p| matches!(p["source"]["format"].as_str(), Some("stl" | "3mf" | "step")))
+            });
+            if !solid {
+                return Some(
+                    "The job has no 3D part: import an STL, 3MF or STEP part first".to_owned(),
+                );
+            }
+        }
+        if KINDS_LASER.contains(&kind) {
+            let machine = &job["machine"];
+            let laser = match machine["inline"].as_object() {
+                Some(m) => Some(m.get("laser").is_some_and(serde_json::Value::is_object)),
+                None => machine["ref"]["id"].as_str().and_then(|id| {
+                    self.ws
+                        .machines
+                        .iter()
+                        .find(|m| m["id"] == id)
+                        .map(|m| m["laser"] == true)
+                }),
+            };
+            if laser == Some(false) {
+                return Some(
+                    "The machine has no laser: choose a machine with one on the job tree's \
+                     Machine node"
+                        .to_owned(),
+                );
+            }
+            if job["lasers"].as_array().is_none_or(Vec::is_empty) {
+                return Some(
+                    "The job has no laser: add it to the job file's `lasers` (its spot \
+                     diameter and focus distance)"
+                        .to_owned(),
+                );
+            }
+        }
+        None
+    }
+
     fn toolpaths_tab(&mut self, ui: &mut Ui) {
         let setup = match (&self.ws.job, self.setup_index()) {
             (None, _) => Err("Open a job first"),
@@ -805,7 +854,9 @@ impl Shell {
                 if add_group(kind) != group {
                     continue;
                 }
-                if ribbon_button(ui, label, Size::Large, setup) {
+                let why = shell.kind_unusable(kind);
+                let enabled = setup.and(why.as_deref().map_or(Ok(()), Err));
+                if ribbon_button(ui, label, Size::Large, enabled) {
                     shell.ws.forms.remove("new-op");
                     shell.select(Selection::NewOp(kind.to_owned()));
                 }

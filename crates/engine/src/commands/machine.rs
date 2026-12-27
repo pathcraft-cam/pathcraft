@@ -39,15 +39,15 @@ pub struct AxisSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range_deg: Option<[f64; 2]>,
     /// A rotary axis that turns without limit.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub continuous: bool,
     /// A rotary axis that turns the part (on the part side of the kinematic chain), which a
     /// setup can hold its part on (`workholding.rotary.joint`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub part_side: bool,
     /// A rotary unit that can be taken off the table (D44): a setup says whether it is mounted
     /// (`rotary_mounted`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub removable: bool,
 }
 
@@ -60,6 +60,10 @@ pub struct MachineSummary {
     pub dialect: String,
     /// Every axis, in the order of the machine file.
     pub axes: Vec<AxisSummary>,
+    /// The machine has a laser (its definition's `laser`): laser operations need one (M2l.16).
+    /// Absent: none.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub laser: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notes: String,
     /// Where the front end found it: `builtin:machines/<file>` for the built-in library, else
@@ -168,6 +172,7 @@ impl Command for List {
                                 },
                             })
                             .collect(),
+                        laser: m.laser.is_some(),
                         notes: m.notes.clone(),
                         source: source.map(|s| s.from.clone()),
                         shadows: source.map(|s| s.shadows.clone()).unwrap_or_default(),

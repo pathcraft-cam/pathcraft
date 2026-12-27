@@ -371,3 +371,39 @@ mod cylinder {
         );
     }
 }
+
+/// M2l.16: fields that follow an optional group from elsewhere (`while_on`, under Advanced)
+/// are built while the group is on and write nothing while it is off, a value typed in them
+/// included; a group switched off is absent.
+#[test]
+fn fields_that_follow_a_group_write_only_while_it_is_on() {
+    let f = vec![
+        Field::new(
+            "Passes",
+            "/a",
+            Kind::Group {
+                optional: true,
+                fields: vec![Field::num("Engagement (deg)", "/deg")],
+            },
+        ),
+        Field::advanced(vec![
+            Field::section("Passes", vec![Field::num("Radius (mm)", "/a/r")]).while_on("/a"),
+        ]),
+    ];
+    let on = json!({ "a": { "deg": 90.0, "r": 1.0 } });
+    let mut form = Form::load(&f, &on);
+    assert_eq!(form.values["/a/r"], "1");
+    assert_eq!(form.build(&f), Some(on));
+    form.values.insert("/a/r".into(), "2".into());
+    assert_eq!(
+        form.build(&f),
+        Some(json!({ "a": { "deg": 90.0, "r": 2.0 } }))
+    );
+    // Off: the group is absent, the radius typed in it with it.
+    form.values.insert("/a#".into(), "false".into());
+    assert_eq!(form.build(&f), Some(json!({})));
+    // Never on: a radius typed writes nothing.
+    let mut form = Form::load(&f, &json!({}));
+    form.values.insert("/a/r".into(), "3".into());
+    assert_eq!(form.build(&f), Some(json!({})));
+}
