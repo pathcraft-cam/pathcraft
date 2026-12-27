@@ -798,19 +798,69 @@ pub(crate) fn generate(
         setup: setup.id.clone(),
         blocks,
     };
-    // Hints name the machine's rotary joints.
-    let joints: Vec<&str> = machine
-        .map(|m| {
-            m.axes
-                .iter()
-                .filter_map(|a| match a {
-                    Axis::Rotary { name, .. } => Some(name.as_str()),
-                    Axis::Linear { .. } => None,
+    validate_program(&program, start, machine, setup)?;
+    Ok(Generated {
+        setup_index,
+        setup_id: setup.id.clone(),
+        program,
+        start,
+        context: first,
+        parts,
+        summaries,
+        diagnostics,
+    })
+}
+
+/// A generated program's IR checks (architecture §4): hints name the machine's rotary joints,
+/// and a program with a `Simultaneous` block is judged on the setup's kinematic chain
+/// (`ir::validate_on_chain`), the only check that judges such a block in full (invariant 2);
+/// without a machine to give the chain it is `unsupported_axis_mode`. A failure is a PathCraft
+/// bug (`invalid_toolpath`), with the IR's errors as diagnostics.
+pub(crate) fn validate_program(
+    program: &Program,
+    start: Pose,
+    machine: Option<&Machine>,
+    setup: &pathcraft_job::Setup,
+) -> Result<(), CommandError> {
+    let simultaneous = program
+        .blocks
+        .iter()
+        .any(|b| b.axis_mode == AxisMode::Simultaneous);
+    let result = match (simultaneous, machine) {
+        (true, Some(m)) => {
+            let origin = m.wcs_hint.get(&setup.wcs.register).copied();
+            let chain = m.setup_chain(&setup.workholding, origin).map_err(|e| {
+                CommandError::new(
+                    code::INVALID_JOB,
+                    format!("the machine's kinematic chain: {e}"),
+                )
+            })?;
+            pathcraft_ir::validate_on_chain(program, start, &chain)
+        }
+        (true, None) => {
+            return Err(CommandError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                "a toolpath whose tool axis turns on its moves (a Simultaneous block) is checked \
+                 on the machine's kinematic chain, and the job names no machine",
+            ));
+        }
+        (false, _) => {
+            // Hints name the machine's rotary joints.
+            let joints: Vec<&str> = machine
+                .map(|m| {
+                    m.axes
+                        .iter()
+                        .filter_map(|a| match a {
+                            Axis::Rotary { name, .. } => Some(name.as_str()),
+                            Axis::Linear { .. } => None,
+                        })
+                        .collect()
                 })
-                .collect()
-        })
-        .unwrap_or_default();
-    pathcraft_ir::validate_with_joints(&program, start, &joints).map_err(|errs| {
+                .unwrap_or_default();
+            pathcraft_ir::validate_with_joints(program, start, &joints)
+        }
+    };
+    result.map_err(|errs| {
         let mut e = CommandError::new(
             code::INVALID_TOOLPATH,
             "the generated toolpath breaks an IR invariant (a PathCraft bug)",
@@ -829,16 +879,6 @@ pub(crate) fn generate(
             })
             .collect();
         e
-    })?;
-    Ok(Generated {
-        setup_index,
-        setup_id: setup.id.clone(),
-        program,
-        start,
-        context: first,
-        parts,
-        summaries,
-        diagnostics,
     })
 }
 

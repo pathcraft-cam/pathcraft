@@ -1212,9 +1212,9 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    the way each move turns the tool: a line the short way along its great circle, an arc by its
    sweep about the joint's direction (an arc whose axis turns about another line is an error).
    A hint fixes the turn count where the nearest angle would not, as at the end of an arc over
-   half a turn. A `Reorient`, a tilted axis or a hint in a `Fixed` block returns
-   `unsupported_axis_mode` from `ir::validate`, and the post returns it for a `Simultaneous`
-   block until it writes one (M7.10); nothing is silently dropped or flattened.
+   half a turn. The post and the engine judge a program with a `Simultaneous` block on the
+   setup's chain. A `Reorient`, a tilted axis or a hint in a `Fixed` block returns
+   `unsupported_axis_mode` from `ir::validate`; nothing is silently dropped or flattened.
    `Program::moved` carries a program into another frame (§12.1, the operation frame).
 3. Arcs: `|to − center| ≈ |from − center|` within 1e-6 mm after projection onto the arc plane.
    `normal` is ±`axis` (the arc lies in the plane normal to the tool axis). The post emits G17
@@ -1480,8 +1480,13 @@ Dialect {
   clearance surface unless the block is `Simultaneous`. Built (M6.13): on a dialect with a
   verified `rotary` entry (LinuxCNC), a rotary setup's file sets the joint's angle in a `G0` of
   its own right after its retract, and a `Reorient` is a `G0` with the rotary word alone, both at
-  or above the clearance height (`crates/post/src/lib.rs`); any other move that turns a rotary
-  joint is `unsupported_axis_mode`, and a dialect without the entry is `unsupported`.
+  or above the clearance height (`crates/post/src/lib.rs`); outside a `Simultaneous` block any
+  other move that turns a rotary joint is `unsupported_axis_mode`, and a dialect without the
+  entry is `unsupported`. Built (M7.10): in a `Simultaneous` block a move that turns the joint
+  is written in parts with the unwrapped rotary word (§12.1; `crates/post/src/simultaneous.rs`),
+  a rapid's parts as `G0`s that turn the joint only with Z at or above the clearance height and
+  move no Z while it turns; a feed move that turns it is `unsupported` until inverse-time feed
+  (M7.11).
 * **Errors, never omissions**: unsupported tool axis, rotary axis, inch output on a dialect
   without G20, or a feed above machine limits all return `PostError` with the op id and IR
   index.
@@ -2650,7 +2655,13 @@ nothing else.
   joint's turn in radians, ρ: the largest distance of the move's tip from the axis, Δx: the
   move's linear travel). The post splits a move into the fewest equal parts for which this
   bound and the rounding stay within `linearize_tol`: a count from a closed form, never a
-  search (§10). Every written end point is the `ik` of a point of the IR path.
+  search (§10). Every written end point is the `ik` of a point of the IR path, so a part's
+  linear travel is bounded by the IR's travel plus the turn at ρ (`Δx ≤ |Δp| + Δa·ρ`), and an
+  arc's parts add their chords' sagitta. The rounding is the written grid's: half its diagonal
+  for X, Y and Z, and the angle's half step at ρ; the parts get what is left of
+  `linearize_tol` (the dialect table's), and a move with nothing left is an error, as is every
+  move that turns the joint in inch output (4 decimals: 0.0022 mm of linear rounding; D146,
+  open).
 * Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
 * A G2/G3 block never carries a rotary word (§7).
 
