@@ -294,35 +294,29 @@ fn the_path_turns_the_part_by_the_programs_a_values() {
 
 /// A rotary setup whose chain has no single part-side rotary joint (here a second rotary joint
 /// on the tool side) is refused as `unsupported_axis_mode`, never played back without its
-/// turn; and the tri-dexel stock's Z rays, which go out whole as `region`, are bounded by
-/// `max_cells`.
+/// turn; and a tri-dexel stock whose Z rays fit `max_cells` at no stride is refused at
+/// `/max_cells`, never a region cut short.
 #[test]
 fn a_rotary_setup_playback_cannot_turn_or_hold_is_refused() {
     let mut ctx = session();
     let reg = Registry::new();
-    let e = reg
-        .invoke(
-            &mut ctx,
+    for (cmd, params) in [
+        (
             "sim.stock",
-            json!({ "path": "w/job.json", "include_path": false, "max_cells": 1000, "stride": 256 }),
-        )
-        .unwrap_err();
-    assert_eq!(e.code, code::INVALID_PARAMS, "{e}");
-    assert!(
-        matches!(&e.location, Some(Location::Param { pointer }) if pointer == "/max_cells"),
-        "{e:?}"
-    );
-    let e = reg
-        .invoke(
-            &mut ctx,
+            json!({ "path": "w/job.json", "include_path": false, "max_cells": 1 }),
+        ),
+        (
             "sim.advance",
-            json!({ "path": "w/job.json", "to": 0, "max_cells": 1000, "stride": 256 }),
-        )
-        .unwrap_err();
-    assert!(
-        matches!(&e.location, Some(Location::Param { pointer }) if pointer == "/max_cells"),
-        "{e:?}"
-    );
+            json!({ "path": "w/job.json", "to": 0, "max_cells": 1 }),
+        ),
+    ] {
+        let e = reg.invoke(&mut ctx, cmd, params).unwrap_err();
+        assert_eq!(e.code, code::INVALID_PARAMS, "{cmd}: {e}");
+        assert!(
+            matches!(&e.location, Some(Location::Param { pointer }) if pointer == "/max_cells"),
+            "{cmd}: {e:?}"
+        );
+    }
     // A B axis on the tool side as well: two rotary joints.
     let sim = ctx.session.simulations.values_mut().next().unwrap();
     let chain = &sim.input.kinematics;
@@ -454,4 +448,116 @@ fn sim_render_png_draws_the_rotary_stock_from_above() {
     let cut = px.iter().filter(|p| **p != bg && p[2] > p[0]).count();
     assert!(background > 0 && cut > 0, "{background} {cut}");
     assert_eq!(background + cut, px.len());
+}
+
+/// M2l.11: a tri-dexel stock with more Z rays than `max_cells` plays thinned: its region's
+/// columns are the lattice's `ray_stride × ray_stride` blocks, each holding the material every
+/// ray of the block holds, within `max_cells`; `sim.advance` gives the same region.
+#[test]
+fn more_z_rays_than_max_cells_go_out_thinned() {
+    let mut ctx = session();
+    let oracle = oracle_stock(&ctx, usize::MAX);
+    let g = oracle.grid;
+    let rays = g.nx * g.ny;
+    let cap = rays - 1;
+    let v = Registry::new()
+        .invoke(
+            &mut ctx,
+            "sim.stock",
+            json!({ "path": "w/job.json", "include_path": false, "max_cells": cap }),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    let region = &v["value"]["stock"]["region"];
+    let stride = region["ray_stride"].as_u64().unwrap() as u32;
+    assert!(stride >= 2, "{region:#}");
+    let drawn = decode(region);
+    assert!(drawn.columns.len() <= cap);
+    let want = crate::sim_rotary::thinned(&crate::sim_rotary::columns(&oracle).unwrap(), stride);
+    assert_eq!(drawn.cell, want.cell);
+    assert_eq!(
+        drawn.columns.keys().collect::<Vec<_>>(),
+        want.columns.keys().collect::<Vec<_>>()
+    );
+    for (k, iv) in &want.columns {
+        let got = &drawn.columns[k];
+        assert_eq!(got.len(), iv.len(), "{k:?}");
+        for (a, b) in got.iter().zip(iv) {
+            assert_eq!((a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32), "{k:?}");
+        }
+    }
+    let a = Registry::new()
+        .invoke(
+            &mut ctx,
+            "sim.advance",
+            json!({ "path": "w/job.json", "to": v["value"]["steps"], "max_cells": cap }),
+        )
+        .unwrap();
+    assert_eq!(a["value"]["region"], *region);
+    // Every ray fits: none thinned.
+    let v = Registry::new()
+        .invoke(
+            &mut ctx,
+            "sim.stock",
+            json!({ "path": "w/job.json", "include_path": false, "max_cells": rays }),
+        )
+        .unwrap();
+    assert!(v["value"]["stock"]["region"].get("ray_stride").is_none());
+}
+
+/// M2l.11: thinning keeps, per aligned block of rays, the material all of them hold; a block
+/// that is not whole, or holds a ray without material, has no column; stride 1 changes nothing.
+#[test]
+fn thinning_intersects_the_rays_of_a_block() {
+    use crate::sim_region::RegionColumns;
+    let mut columns = std::collections::BTreeMap::new();
+    // Block (0, 0) of stride 2: cells 0..2 × 0..2, all with material.
+    columns.insert((0, 0), vec![(0.0, 5.0)]);
+    columns.insert((1, 0), vec![(1.0, 4.0), (4.5, 6.0)]);
+    columns.insert((0, 1), vec![(0.0, 3.0), (3.5, 9.0)]);
+    columns.insert((1, 1), vec![(0.5, 10.0)]);
+    // Block (-1, 0): cell -1 only, not whole.
+    columns.insert((-1, 0), vec![(0.0, 5.0)]);
+    let c = RegionColumns {
+        cell: 0.5,
+        columns,
+        unsupported: None,
+    };
+    assert_eq!(crate::sim_rotary::thinned(&c, 1), c);
+    let t = crate::sim_rotary::thinned(&c, 2);
+    assert_eq!(t.cell, 1.0);
+    assert_eq!(t.columns.len(), 1);
+    assert_eq!(t.columns[&(0, 0)], vec![(1.0, 3.0), (3.5, 4.0), (4.5, 5.0)]);
+    assert_eq!(crate::sim_rotary::thinned_count(-1, 0, 3, 2, 2), 2);
+    assert_eq!(crate::sim_rotary::thinned_count(0, 0, 4, 4, 2), 4);
+    assert_eq!(crate::sim_rotary::thinned_count(0, 0, 0, 4, 2), 0);
+}
+
+/// M2l.11: example 51's stock, more Z rays than the app's cell cap (`1 << 18`, the 3D view's
+/// `VIEW_MAX_CELLS`), plays within it: its region comes thinned.
+#[test]
+fn example_51_plays_within_the_view_s_cell_cap() {
+    let mut ctx = crate::corpus_tests::ctx();
+    let cap = 1usize << 18;
+    let v = Registry::new()
+        .invoke(
+            &mut ctx,
+            "sim.stock",
+            json!({ "path": "corpus/51-stepped-bar/job.json", "include_path": false, "at": 0, "max_cells": cap }),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    let stock = &v["value"]["stock"];
+    let region = &stock["region"];
+    assert!(region.get("unsupported").is_none(), "{region:#}");
+    assert!(region["ray_stride"].as_u64().unwrap() >= 2, "{region:#}");
+    let cells = stock["nx"].as_u64().unwrap() * stock["ny"].as_u64().unwrap();
+    assert!(cells as usize <= cap);
+    assert!(region["columns"].as_u64().unwrap() as usize <= cap);
+    let a = Registry::new()
+        .invoke(
+            &mut ctx,
+            "sim.advance",
+            json!({ "path": "corpus/51-stepped-bar/job.json", "from": 0, "to": 1, "max_cells": cap }),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(a["value"]["at"], json!(1));
 }

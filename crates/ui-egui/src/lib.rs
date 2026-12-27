@@ -113,6 +113,23 @@ pub trait Dispatch {
         None
     }
 
+    /// Starts `id` beside the frames (M2l.11: playback's `sim.advance`, which a step at a
+    /// tilted index makes take seconds): [`Started::Done`] when it finished within `wait`
+    /// seconds (the default runs it here), [`Started::Running`] when it runs on and
+    /// [`Dispatch::poll_background`] returns its result. Unlike [`Dispatch::start`] the shell is
+    /// not busy meanwhile: a command invoked or started after it waits for it on the engine's
+    /// thread, which keeps its result for [`Dispatch::poll_background`].
+    fn start_background(&mut self, id: &str, params: Value, _wait: f64) -> Started {
+        Started::Done(self.invoke(id, params))
+    }
+
+    /// The result of the command [`Dispatch::start_background`] left running, once it is in
+    /// (with `block`, once it is done); `None` while it runs, or when none does. A dispatcher
+    /// that can no longer deliver it returns an error, never `None` for ever.
+    fn poll_background(&mut self, _block: bool) -> Option<Result<Value, CommandError>> {
+        None
+    }
+
     /// Whether [`Dispatch::cancel`] can stop a command this dispatcher left running (M2e.9).
     /// The default runs every command at once, so there is never one to stop.
     fn can_cancel(&self) -> bool {
@@ -234,6 +251,9 @@ pub struct Shell {
     /// The front end's clock for a frame's work budget; without one, playback's stock gets to
     /// the clock's step in one call each frame.
     work_clock: Option<Box<dyn WorkClock>>,
+    /// The params of playback's `sim.advance` running beside the frames (M2l.11), for the
+    /// Commands tab once its result is in.
+    advance_params: Option<Value>,
     /// Frames shown so far, and the frame of the last call logged as a run of [`COLLAPSED`]
     /// calls: a call of the same id in that frame or the next joins its entry.
     frame: u64,
@@ -353,6 +373,7 @@ impl Shell {
             setup: None,
             log: Vec::new(),
             work_clock: None,
+            advance_params: None,
             frame: 0,
             collapsed_at: None,
             notices: Vec::new(),

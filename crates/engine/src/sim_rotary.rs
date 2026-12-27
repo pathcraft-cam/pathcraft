@@ -162,6 +162,82 @@ pub fn columns(t: &TriDexel) -> Result<RegionColumns, String> {
     })
 }
 
+/// The columns of `c` thinned by `stride` (M2l.11), so a stock with more Z rays than a caller's
+/// cell cap still plays: the lattice's `stride × stride` blocks, aligned to its cell 0, become
+/// one column of `stride` times the cell, centred where the block's centre is, holding the
+/// material every ray of the block holds (the intersection of their intervals, as the grid's
+/// reduction takes the lowest height of a block: a cut narrower than a block still shows). A
+/// block with a ray without material, or without a ray, has no column. Stride 1 is `c`.
+pub fn thinned(c: &RegionColumns, stride: u32) -> RegionColumns {
+    if stride <= 1 {
+        return c.clone();
+    }
+    let s = i64::from(stride);
+    let block = |(i, j): (i64, i64)| (i.div_euclid(s), j.div_euclid(s));
+    // Each block's rays so far and their intersection.
+    let mut blocks: BTreeMap<(i64, i64), (u64, Vec<(f64, f64)>)> = BTreeMap::new();
+    for (&key, iv) in &c.columns {
+        match blocks.entry(block(key)) {
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert((1, iv.clone()));
+            }
+            std::collections::btree_map::Entry::Occupied(mut e) => {
+                let (n, common) = e.get_mut();
+                *n = n.saturating_add(1);
+                *common = intersect(common, iv);
+            }
+        }
+    }
+    let full = u64::from(stride).saturating_mul(u64::from(stride));
+    RegionColumns {
+        cell: c.cell * f64::from(stride),
+        columns: blocks
+            .into_iter()
+            .filter(|(_, (n, iv))| *n == full && !iv.is_empty())
+            .map(|(k, (_, iv))| (k, iv))
+            .collect(),
+        unsupported: c.unsupported.clone(),
+    }
+}
+
+/// The intersection of two rising lists of disjoint intervals.
+fn intersect(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let (mut x, mut y) = (0, 0);
+    while let (Some(&(a0, a1)), Some(&(b0, b1))) = (a.get(x), b.get(y)) {
+        let (lo, hi) = (a0.max(b0), a1.min(b1));
+        if lo < hi {
+            out.push((lo, hi));
+        }
+        if a1 < b1 {
+            x += 1;
+        } else {
+            y += 1;
+        }
+    }
+    out
+}
+
+/// The columns a lattice of `nx × ny` rays from cell `(i0, j0)` has thinned by `stride`
+/// ([`thinned`]'s blocks), at most.
+pub fn thinned_count(i0: i64, j0: i64, nx: usize, ny: usize, stride: u32) -> usize {
+    let s = i64::from(stride.max(1));
+    let blocks = |k0: i64, n: usize| -> usize {
+        let Some(last) = i64::try_from(n)
+            .ok()
+            .and_then(|n| k0.checked_add(n))
+            .and_then(|e| e.checked_sub(1))
+        else {
+            return usize::MAX;
+        };
+        if n == 0 {
+            return 0;
+        }
+        usize::try_from(last.div_euclid(s) - k0.div_euclid(s) + 1).unwrap_or(usize::MAX)
+    };
+    blocks(i0, nx).saturating_mul(blocks(j0, ny))
+}
+
 /// How the part turns in playback (module docs): the rotary joint that turns it and its axis
 /// in the workpiece frame. A point's scene turns by the joint's angle about this line, by the
 /// right-hand rule about `dir`.
