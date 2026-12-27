@@ -533,7 +533,10 @@ by index, counted by the import from the file and independent of the tessellatio
 file's check value `geometry.faces_sha256` (additive, D27); only `chamfer` reads them, and a mesh
 part has none. A chamfer on picked edges bevels a sharp edge the model keeps, its width the
 operation's `width`, so the oracle judges it against the model with that bevel taken off, which
-the reference derives from the job alone (D36).
+the reference derives from the job alone (D36). The strategy cuts only what that model covers
+(`strategy::chamfer::edges`, M2j.16): closed loops of picked edges where a vertical wall below
+meets a horizontal face above at the stock top, each bevelled as a drawing's edge; anything else
+is `unsupported` with the reference's reason.
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
