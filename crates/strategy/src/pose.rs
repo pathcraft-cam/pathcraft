@@ -10,7 +10,8 @@
 //! motions in a `Simultaneous` block (architecture §4), so linking writes them as they are.
 //!
 //! [`PoseChain::check`] is the chain's validation on the machine's kinematic chain: at least one
-//! move, finite positions, bends and feed factors that fit, moves the IR can hold (an arc below a
+//! move, finite positions, bends and feed factors that fit, room that is a finite length (the
+//! material above the entry, and lead room at least 0), moves the IR can hold (an arc below a
 //! whole turn, so its ends differ), every pose reachable, and hints that name a rotary joint
 //! once, are finite, reach their pose and turn the joint the way each move turns the tool
 //! (`pathcraft_ir::Turns`, the rule `ir::validate_on_chain` applies to the IR). A tool axis is a
@@ -67,7 +68,12 @@ pub enum PoseBend {
 
 /// One continuous cut whose tool axis may turn: the tool enters at `points[0]` and feeds
 /// through every point.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// The room fields say what the strategy knows around the chain, as [`crate::Chain`]'s do,
+/// and linking decides only within it (architecture §3, "The strategy measures, linking
+/// decides"). Each is measured where linking uses it, never along a fixed axis. Their defaults
+/// report no room at all, so linking plunges from the clearance surface and places no lead.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct PoseChain {
     pub points: Vec<PosePoint>,
     /// The shape of each move: `bends[k]` runs from `points[k]` to `points[k + 1]`, so there are
@@ -78,6 +84,22 @@ pub struct PoseChain {
     pub feed_scale: Vec<f64>,
     /// Consecutive chains with the same group belong together.
     pub group: usize,
+    /// How far the highest remaining material under the entry stands above `points[0]`,
+    /// measured along that point's tool axis (mm): 0 for a chain that starts on the material's
+    /// surface, negative for one that starts above it, positive for one that starts in it. A
+    /// rapid along the axis may stop this far above the first point plus linking's standoff.
+    /// `None`: not known, so the entry plunges from the clearance surface.
+    pub material_above: Option<f64>,
+    /// The side of the travel where a lead may go, seen down the tool axis at each end of the
+    /// chain (from the spindle towards the tip), as [`crate::Chain::waste`]; `None` for no side.
+    pub waste: Option<pathcraft_geom::Side>,
+    /// The largest lead-arc radius (mm) at the first and the last move, measured in the plane
+    /// the leads are laid out in: for a wrapped chain the unrolled plane (along the axis and arc
+    /// length at the wrap radius, architecture §12.1); 0 for no room.
+    pub lead_room: [f64; 2],
+    /// The longest straight lead (mm) before the first and after the last move, in the same
+    /// plane as `lead_room`; 0 for no room.
+    pub line_room: [f64; 2],
 }
 
 /// Cutting chains whose tool axis turns: the counterpart of [`crate::Toolpath`].
@@ -125,6 +147,23 @@ impl PoseChain {
             .find(|(_, s)| !(s.is_finite() && **s > 0.0))
         {
             return Err(format!("move {k}: feed factor {s} must be above 0"));
+        }
+        if let Some(a) = self.material_above
+            && !a.is_finite()
+        {
+            return Err(format!(
+                "the material above the entry ({a} mm) is not finite"
+            ));
+        }
+        if let Some(r) = self
+            .lead_room
+            .iter()
+            .chain(&self.line_room)
+            .find(|r| !(r.is_finite() && **r >= 0.0))
+        {
+            return Err(format!(
+                "a lead's room of {r} mm must be finite and at least 0"
+            ));
         }
         if let Some((k, p)) = self
             .points

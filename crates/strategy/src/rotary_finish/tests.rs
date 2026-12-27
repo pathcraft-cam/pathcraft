@@ -333,6 +333,12 @@ fn fk_axis(kin: &KinChain, deg: f64) -> Vec3 {
 fn assert_radial(plan: &PosePlan, kin: &KinChain, r_s: f64) {
     for (i, c) in plan.toolpath.chains.iter().enumerate() {
         assert!(c.bends.is_empty() && c.feed_scale.is_empty());
+        // Every chain starts on the stock's reach: the material's surface.
+        assert_eq!(c.material_above, Some(0.0));
+        assert_eq!(
+            (c.waste, c.lead_room, c.line_room),
+            (None, [0.0; 2], [0.0; 2])
+        );
         assert_eq!(c.group, i);
         for p in &c.points {
             let (tip, w) = (p.pose.p, p.pose.axis.get());

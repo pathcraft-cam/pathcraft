@@ -78,8 +78,10 @@
 //! surface, and ends with a radial move from its last point back out to `r_s`: the cutter's own
 //! profile leaves material around it above its tip, which a rapid retract would sweep through.
 //! Linking then reaches each chain's first point along its tool axis without entering material.
-//! Chains have no bends (every move straight), no feed factors and one group each; linking
-//! keeps their order (`reorder` off).
+//! `material_above` says so: 0, or less than 0 by how far a first point beyond `r_s` lies out.
+//! Chains have no waste side and no lead room (no lead on the radial surface), no bends (every
+//! move straight), no feed factors and one group each; linking keeps their order (`reorder`
+//! off).
 //!
 //! **Scallop** ([`scallop`]). `around` passes leave the cusp of a straight cut between two
 //! parallel passes `s` apart, as a raster's on a flat floor (a ball R: `R − √(R² − (s/2)²)`; a
@@ -1022,11 +1024,16 @@ pub fn plan(
             // A lone point at or beyond the stock's reach cuts nothing.
             continue;
         }
+        // The chain starts at the stock's reach, on the material's surface, or beyond it at
+        // its first point (above the material by the difference).
+        let material_above = first.rho.map_or(0.0, |r| (r_s - r).min(0.0));
         chains.push(PoseChain {
             points,
             bends: Vec::new(),
             feed_scale: Vec::new(),
             group: chains.len(),
+            material_above: Some(material_above),
+            ..Default::default()
         });
     }
     if chains.is_empty() {
