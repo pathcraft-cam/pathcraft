@@ -103,6 +103,13 @@ fn every_kind() -> Vec<(&'static str, Value)> {
         ("vcarve", json!({ "vcarve": {} })),
         ("chamfer", json!({ "chamfer": { "width": 1 } })),
         ("thread", json!({ "thread": { "major_d": 6, "pitch": 1 } })),
+        // On this table setup they are refused at their tool axis too (tests/turning.rs); the
+        // cutter check is the same.
+        ("rotary_rough", json!({ "rotary_rough": {} })),
+        (
+            "rotary_finish",
+            json!({ "rotary_finish": { "stepover": 1 } }),
+        ),
     ];
     for (name, kind) in &kinds {
         let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
@@ -123,6 +130,8 @@ fn every_kind() -> Vec<(&'static str, Value)> {
             // is left out of the list.
             OpKind::LaserLine(_) => "laser_line",
             OpKind::LaserFill(_) => "laser_fill",
+            OpKind::RotaryRough(_) => "rotary_rough",
+            OpKind::RotaryFinish(_) => "rotary_finish",
         };
         assert_eq!(listed, *name);
     }
@@ -220,7 +229,7 @@ fn every_operation_kind_refuses_the_cutters_it_does_not_cut_with_at_its_tool() {
     ];
     for (name, kind) in every_kind() {
         let (taken, takes): (&str, &[&str]) = match name {
-            "dropcutter" | "waterline" | "zlevel" => (
+            "dropcutter" | "waterline" | "zlevel" | "rotary_rough" | "rotary_finish" => (
                 "flat, ball and bull-nose end mills",
                 &["flat6", "ball6", "bull6"],
             ),
@@ -350,7 +359,7 @@ fn tool_entry_flat() -> ToolEntry {
 /// since for the operations that cut with a cone are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
-    const SINCE: [&str; 10] = [
+    const SINCE: [&str; 11] = [
         "22-vcarve-letters",
         "28-chamfered-block",
         "29-engrave-plate",
@@ -361,6 +370,7 @@ fn files_from_before_the_cone_kinds_read_unchanged() {
         "34-pcb-isolation",
         "36-engrave-text",
         "42-chamfer-picked-slopes",
+        "46-chamfer-below-stock-top",
     ];
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     let mut read = 0;

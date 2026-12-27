@@ -5,14 +5,14 @@
 //!   heading, rows `| Mn.k | description | hours | done |`.
 //! - A package is done when its Done cell holds a ✓, or when a pull request for it is merged on
 //!   the first-parent history of HEAD and of the last `main` commit HEAD contains (a feature
-//!   branch that merged `main` holds main's merges off its own first parents): a merge `Merge pull request #N from
-//!   <owner>/<ID>-<slug>` (the ID taken from the pull request's title, the merge's body, else
-//!   from the branch), a merge of the merge queue `Merge pull request #N (merge queue batch …)`
-//!   (no body: the ID taken from the pull request's own commits, the oldest `<ID>: …` subject
-//!   that is not a shared change, since every commit subject starts with its package ID), or a
-//!   squash `<ID>: … (#N)`. A pull request titled as a shared change (AGENTS.md, "Picking
-//!   work") lands before its package and does not count; for a queue merge, its commits stand
-//!   in for the title (a shared change by its subject or by its body starting with `Shared
+//!   branch that merged `main` holds main's merges off its own first parents): a merge `Merge
+//!   pull request #N from <owner>/<ID>-<slug>` (the ID taken from the pull request's title, the
+//!   merge's body, else from the branch), a merge of the retired label queue in older history,
+//!   `Merge pull request #N (merge queue batch …)` (no body: the ID taken from the pull
+//!   request's own commits, the oldest `<ID>: …` subject that is not a shared change, since
+//!   every commit subject starts with its package ID), or a squash `<ID>: … (#N)`. A pull
+//!   request titled as a shared change (AGENTS.md, "Picking work") lands before its package and
+//!   does not count; for such a label-queue merge, its commits stand in for the title (a shared change by its subject or by its body starting with `Shared
 //!   change`). A package whose own row is a shared change (its description starts with
 //!   `Shared change`, as M6.5's) is the shared change: its pull request counts for it
 //!   ([`Merged::counted`]).
@@ -272,8 +272,9 @@ pub fn merged(log: &str, pr_side: &dyn Fn(&str) -> Option<String>) -> Merged {
     out
 }
 
-/// `Merge pull request #N (merge queue batch …)`, a merge the merge queue made (D80): no
-/// branch, no body.
+/// `Merge pull request #N (merge queue batch …)`, a merge the retired label queue made (D80)
+/// in older history: no branch, no body. GitHub's merge queue (D129) merges with the method
+/// `merge`, whose subject is expected in the branch form `Merge pull request #N from …`.
 fn queue_merge(subject: &str) -> Option<u32> {
     let rest = subject.strip_prefix("Merge pull request #")?;
     let (n, rest) = rest.split_once(' ')?;

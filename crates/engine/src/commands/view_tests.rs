@@ -152,7 +152,10 @@ fn only_an_operation_along_its_frames_z_has_face_kinds() {
     assert!(along(&indexed));
     assert!(along(&ToolAxis::Fixed([0.0, 0.0, 1.0])));
     assert!(!along(&ToolAxis::Fixed([0.0, -1.0, 0.0])));
-    assert!(!along(&ToolAxis::Wrapped { joint: "A".into() }));
+    assert!(!along(&ToolAxis::Wrapped {
+        joint: "A".into(),
+        radius: None,
+    }));
     assert!(!along(&ToolAxis::Simultaneous {
         policy: "lead".into()
     }));

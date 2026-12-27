@@ -35,6 +35,15 @@ use pathcraft_geom::m;
 use std::collections::BTreeSet;
 use std::fmt;
 
+mod joint_move;
+
+pub use joint_move::RotaryMove;
+pub use joint_move::deviation_bound;
+pub use joint_move::joint_rates;
+pub use joint_move::rate_ratio;
+pub use joint_move::rotary_move;
+pub use joint_move::split_count;
+
 /// The allowed values of a rotary joint, radians.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Range {
@@ -97,8 +106,9 @@ pub enum KinError {
         got: usize,
     },
     NonFinite,
-    /// Reaching the pose needs a rotary joint to move, on a chain whose rotary motion `ik` does
-    /// not solve (two rotary joints, or one on the tool side; architecture §12.1).
+    /// Reaching the pose needs a rotary joint to move, or a move turns one, on a chain whose
+    /// rotary motion `ik` does not solve (two rotary joints, or one on the tool side;
+    /// architecture §12.1).
     NeedsRotaryMotion,
     /// The linear joints cannot reach the pose (their directions are dependent), or the pose's
     /// tool axis lies along the rotary axis and the previous angle is not allowed.
@@ -121,6 +131,18 @@ pub enum KinError {
         value: f64,
         min: f64,
         max: f64,
+    },
+    /// A caller's parameter (a tolerance, a duration, a count or a rate) is not finite or not
+    /// positive.
+    BadParameter {
+        name: &'static str,
+        value: f64,
+    },
+    /// Splitting a move within the tolerance needs more parts than the caller allows; `needed`
+    /// is the count the bound asks for (infinite when it overflows), at least `max + 1`.
+    TooManyParts {
+        needed: f64,
+        max: u32,
     },
 }
 
@@ -161,6 +183,13 @@ impl fmt::Display for KinError {
             } => write!(
                 f,
                 "joint {joint} would move to {value}, outside {min} to {max}"
+            ),
+            KinError::BadParameter { name, value } => {
+                write!(f, "{name} {value} must be finite and positive")
+            }
+            KinError::TooManyParts { max, .. } => write!(
+                f,
+                "the move needs more than {max} parts to stay within the tolerance"
             ),
         }
     }

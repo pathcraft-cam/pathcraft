@@ -81,7 +81,6 @@ use pathcraft_job::Selection;
 use pathcraft_job::Slope;
 use pathcraft_job::WaterlineOrder;
 use pathcraft_mesh::Bvh;
-use pathcraft_mesh::DropCutter;
 use pathcraft_mesh::DropError;
 use pathcraft_mesh::Mesh;
 use pathcraft_tool::Cutter;
@@ -390,7 +389,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     let bvh =
         Bvh::new(part).map_err(|e| StrategyError::new(e.code(), geo_at.clone(), e.to_string()))?;
     let new = |c: &Cutter| {
-        DropCutter::new(&bvh, c, axis)
+        crate::dropcutter::drop_along_z(&bvh, c, axis)
             .map_err(|e| StrategyError::new(e.code(), format!("{op}/tool"), e.to_string()))
     };
     let (base, vertex, check, arc) = (new(&base_c)?, new(&vertex_c)?, new(&check_c)?, new(&arc_c)?);

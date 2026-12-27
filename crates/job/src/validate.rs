@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 mod links;
+mod turning;
 pub use links::OpAt;
 
 /// The most characters of an engraved text (`geometry.text.content`).
@@ -322,6 +323,7 @@ impl Job {
                 e.id(ptr(&oa, "id"), &op.id, &mut op_ids, "operation");
                 self.check_operation(&mut e, &oa, op, machine);
                 self.check_indexed(&mut e, &oa, s, op, machine);
+                self.check_turning(&mut e, &oa, s, op, machine);
                 self.isolation_top(&mut e, &oa, s, op);
             }
             self.check_setup_heads(&mut e, &at, s);
@@ -1202,6 +1204,47 @@ impl Job {
         }
     }
 
+    /// A finish that follows the part in one pass (`dropcutter`, `rotary_finish`), described
+    /// as `what`: its `stepover` at `field` is in mm, above 0 and at most the tool's diameter,
+    /// and it takes no `top` or `step_down`.
+    fn one_pass_finish(
+        &self,
+        e: &mut Errors,
+        at: &str,
+        op: &Operation,
+        field: &str,
+        stepover: f64,
+        what: &str,
+    ) {
+        let dia = self.tool(&op.tool).map(|t| t.tool.effective_diameter());
+        if !(stepover.is_finite() && stepover > 0.0) {
+            e.invalid(
+                field.to_owned(),
+                format!("must be above 0 mm, is {stepover}"),
+            );
+        } else if let Some(dia) = dia
+            && stepover > dia
+        {
+            e.invalid(
+                field.to_owned(),
+                format!(
+                    "{stepover} mm is more than the tool diameter {dia} mm (the stepover of \
+                     {what} is in mm, not a fraction); wider passes leave strips the cutter \
+                     never touches"
+                ),
+            );
+        }
+        let ha = ptr(at, "heights");
+        for (name, v) in [("top", op.heights.top), ("step_down", op.heights.step_down)] {
+            if v.is_some() {
+                e.invalid(
+                    ptr(&ha, name),
+                    format!("{what} follows the part in one pass; `{name}` does not apply"),
+                );
+            }
+        }
+    }
+
     fn check_operation(&self, e: &mut Errors, at: &str, op: &Operation, machine: Option<&Machine>) {
         if self.tool_ref(&op.tool).is_none() {
             e.push(
@@ -1266,18 +1309,9 @@ impl Job {
                     );
                 }
             }
-            // Checked with the setup it turns (`check_indexed`).
-            ToolAxis::Indexed { .. } => {}
-            ToolAxis::Wrapped { .. } => e.push(
-                code::UNSUPPORTED_AXIS_MODE,
-                ptr(&axis, "wrapped"),
-                "wrapped operations are not implemented yet (roadmap M7)",
-            ),
-            ToolAxis::Simultaneous { .. } => e.push(
-                code::UNSUPPORTED_AXIS_MODE,
-                ptr(&axis, "simultaneous"),
-                "simultaneous tool axes are not implemented yet (roadmap M7)",
-            ),
+            // Checked with the setup they turn (`check_indexed`, `check_turning`).
+            ToolAxis::Indexed { .. } | ToolAxis::Wrapped { .. } | ToolAxis::Simultaneous { .. } => {
+            }
         }
 
         let kind = ptr(at, "kind");
@@ -1316,42 +1350,29 @@ impl Job {
         let planar = match &op.kind {
             OpKind::Dropcutter(d) => {
                 let da = ptr(&kind, "dropcutter");
-                let dia = self.tool(&op.tool).map(|t| t.tool.effective_diameter());
-                if !(d.stepover.is_finite() && d.stepover > 0.0) {
-                    e.invalid(
-                        ptr(&da, "stepover"),
-                        format!("must be above 0 mm, is {}", d.stepover),
-                    );
-                } else if let Some(dia) = dia
-                    && d.stepover > dia
-                {
-                    e.invalid(
-                        ptr(&da, "stepover"),
-                        format!(
-                            "{} mm is more than the tool diameter {dia} mm (the stepover of a \
-                             raster is in mm, not a fraction); wider passes leave strips the \
-                             cutter never touches",
-                            d.stepover
-                        ),
-                    );
-                }
+                self.one_pass_finish(e, at, op, &ptr(&da, "stepover"), d.stepover, "a raster");
                 finite(e, ptr(&da, "angle"), d.angle);
                 slope(e, ptr(&da, "slope"), &d.slope);
-                let ha = ptr(at, "heights");
-                for (name, v) in [("top", op.heights.top), ("step_down", op.heights.step_down)] {
-                    if v.is_some() {
-                        e.invalid(
-                            ptr(&ha, name),
-                            format!(
-                                "a raster follows the part in one pass; `{name}` does not apply"
-                            ),
-                        );
-                    }
-                }
                 false
             }
             OpKind::Waterline(w) => {
                 slope(e, ptr(&ptr(&kind, "waterline"), "slope"), &w.slope);
+                false
+            }
+            OpKind::RotaryRough(r) => {
+                stepover(e, ptr(&ptr(&kind, "rotary_rough"), "stepover"), r.stepover);
+                false
+            }
+            OpKind::RotaryFinish(r) => {
+                let ra = ptr(&kind, "rotary_finish");
+                self.one_pass_finish(
+                    e,
+                    at,
+                    op,
+                    &ptr(&ra, "stepover"),
+                    r.stepover,
+                    "a rotary finish",
+                );
                 false
             }
             OpKind::Zlevel(z) => {

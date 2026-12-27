@@ -26325,7 +26325,7 @@
               "type": "string"
             },
             "operations": {
-              "description": "Each operation of the setup, in the job's order, at its index position.",
+              "description": "Each operation of the setup, in the job's order, at its index position. An operation\nwhose tool axis turns as it cuts (`wrapped`, `simultaneous`) stands at no one angle and\nis left out: unplaced, never shown at 0°.",
               "items": {
                 "$ref": "#/$defs/IndexView"
               },

@@ -289,7 +289,10 @@ fn other_tool_axes_are_unsupported() {
         joints: [("A".to_owned(), 90.0)].into(),
     };
     assert_eq!(plan(&facing(), &c).unwrap().toolpath, z.toolpath);
-    c.tool_axis = ToolAxis::Wrapped { joint: "A".into() };
+    c.tool_axis = ToolAxis::Wrapped {
+        joint: "A".into(),
+        radius: None,
+    };
     let e = plan(&facing(), &c).unwrap_err();
     assert_eq!(
         (e.code, e.pointer.as_str()),

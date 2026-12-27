@@ -159,91 +159,52 @@ Pushing the tag and publishing the release are the owner's steps.
 
 ## Merge queue
 
-The full gate runs once per batch of pull requests in `.github/workflows/queue.yml` (D80), not
-on each pull request; a ready pull request's own CI is the quick check. The owner's
-`merge-queue` label is the approval, and the queue merges a green batch itself (D83): approving
-reviews do not work when every pull request comes from the owner's account, and GitHub's own
-merge queue is not set up for this repository yet (`docs/roadmap.md`, Open). A ruleset on `main`
-blocks force pushes and restricts deletion, with repository admins on its bypass list (D126); it
-requires no review, and `CODEOWNERS` stays advisory while `owner-paths` enforces the oracle split.
-`ci.yml` also runs on GitHub's `merge_group` event: the same parts of the full gate, selected
-the same way (D111.7), on the merge group's commit, and the check `gate`, which is green only
-when every selected job passed and, on a ready pull request, when the quick check passed. Once
-the ruleset turns the merge queue on, it requires `gate` and `owner-paths`, which also reports
-on a merge group. The label queue below is
-retired (D129): `queue.yml` starts no batch, and pull requests are merged by hand until the
-ruleset turns the merge queue on. Its labels:
-
-| Label | Set by | Meaning |
-|---|---|---|
-| `merge-queue` | the owner | approved: test it and merge it when its batch passes |
-| `queue-single` | the queue | it failed in a batch of several; it is tested alone next, before any batch |
-| `queue-passed` | the queue | its batch passed: the queue merged it, or the owner merges it by hand when it changes `.github/workflows/` |
-| `queue-failed` | the queue | tested alone, it failed the full gate |
+The full gate runs once per merge group in GitHub's merge queue (D129), not on each pull request;
+a ready pull request's own CI is the quick check. The ruleset on `main` requires a pull request,
+merged with the method `merge` only, and the merge queue; it blocks force pushes and restricts
+deletion, with repository admins on its bypass list (D126), and requires no review. `CODEOWNERS`
+stays advisory while `owner-paths` enforces the oracle split. The merge queue merges with
+`merge`, builds one merge group at a time, of up to 5 pull requests, and requires every required
+check to be green on it (180 minutes at most). Its required checks, both from GitHub Actions, are
+`gate` (`ci.yml`) and `owner-paths`, which report on the pull request and on the merge group.
 
 How the owner uses it:
 
-1. **Approve:** add `merge-queue` to a pull request that is ready and whose checks
-   `gates (ubuntu-24.04)` and `owner-paths` are green (`owner-paths` is green on a mixed pull
-   request once the owner labels it `oracle-mixed`, D35). A pull request whose checks are still
-   running or red is left out (the run summary says why). The label may come early: the queue
-   starts again when the pull request's CI run ends, and takes it once `gates (ubuntu-24.04)`
-   is green (D96).
-2. Nothing else. The queue merges up to 5 labelled pull requests, in the order they were
-   labelled, onto `main` in the runner and runs the full gate on the result, as seven jobs side
-   by side that each re-create that merged tree and check it is the same one (D96): the parts
+1. **Approve:** add a ready pull request whose `gate` and `owner-paths` checks are green to the
+   merge queue (`owner-paths` is green on a mixed pull request once the owner labels it
+   `oracle-mixed`, D35). Adding it is the approval: approving reviews do not work when every
+   pull request comes from the owner's account. Agents never add a pull request to the queue.
+2. Nothing else. GitHub merges the queued pull requests, in queue order, onto `main` as a merge
+   group and runs `ci.yml` on its commit (`merge_group`), as parts side by side (D96): the parts
    of `cargo xtask ci` (`--part checks`, `golden`, `corpus`, and `cargo test` in three parts by
    test binary and, within the engine's unit tests, by module, `test-a`, `test-b` and `test-c`)
-   and cargo deny. The batch is green only when
-   all seven passed. A green batch lands whole, in one push: the queue re-creates the same
-   merges of the same heads onto the batch's
-   base, checks that the tree is the one it tested, and pushes it to `main` without force, so
-   `main` gets exactly the tested tree or nothing; GitHub then shows each pull request merged.
-   Each one carries the commit status `merge-queue` (`batch <run> base <main> prs <numbers>`), a
-   comment and `queue-passed`. Nothing lands, and the batch stays in the queue, when:
-   - `main` moved meanwhile (the push is rejected): the next run tests it on the new `main`;
-   - a pull request was closed or pushed to after testing: that one leaves the queue;
-   - the re-created tree differs, or the push is refused otherwise: the run fails and the queue
-     waits for the owner;
-   - a pull request changes `.github/workflows/`, which the workflow's token may not push: that
-     one gets `queue-passed` and the owner merges it by hand with its tested head.
-
-   A pull request that does not merge cleanly in the runner is dropped with a comment and loses
-   its label.
-   A batch runs only the jobs its change can affect (D111.7; `cargo xtask affected` maps the
-   files that differ between the batch's base and its merged tree): the test parts for the changed packages and every package that depends
-   on them, golden and corpus only when code or data that shapes output changed, cargo deny only
-   when everything is selected, and `checks` always, so a documentation-only batch runs `checks`
-   alone. The lockfile, any `Cargo.toml`, the toolchain and build configuration, `.github/`,
-   `xtask/` and every unknown path select everything, and data no test is known to read selects
-   every package's tests. A job the selection skips passes; a test part passes only when the
-   packages it tested cover the selection the report recomputes. The rules, the
+   and cargo deny. `gate` is green only when every selected part passed. A green merge group
+   lands: GitHub moves `main` to the commit the gate passed. A red one takes its pull request
+   out of the queue; the ones behind it are tested again without it.
+   A merge group runs only the parts its change can affect (D111.7; `cargo xtask affected` maps
+   the files that differ between the group's base and its commit): the test parts for the
+   changed packages and every package that depends on them, golden and corpus only when code or
+   data that shapes output changed, cargo deny only when everything is selected, and `checks`
+   always, so a documentation-only group runs `checks` alone. The lockfile, any `Cargo.toml`,
+   the toolchain and build configuration, `.github/`, `xtask/` and every unknown path select
+   everything, and data no test is known to read selects every package's tests. The rules, the
    output-shaping set and the data directories are in `xtask/src/affected.rs`.
-3. A batch is red as soon as one of the seven jobs fails: the run stops the others and reports at
-   once. A red batch of several gives each pull request `queue-single`, and the following runs
-   test them one at a time; nothing is needed from the owner. A pull request with
-   `queue-failed` needs a fix: once its checks are green again, add `merge-queue`.
-4. **Decline:** close the pull request, or remove its label and say why in a comment.
+3. A pull request that left the queue red needs a fix; once its checks are green again, the
+   owner adds it again.
+4. **Decline:** close the pull request, or take it out of the queue and say why in a comment.
 
-The queue pushes with the workflow's token, so its landings start no push run of `ci.yml`, and
-need none: `main`'s tree is then the tree the full gate passed for what its batches changed. The
-nightly run of `ci.yml` runs the full gate in full on `main` when `main` moved since the last
-green nightly run, as the safety net for what a selection missed; a red one opens or updates the
-issue "Nightly full CI is red on main". A pull request
-the owner merges by hand starts the push run, which skips its full check only while every merge
-since a batch's base came from that one tested batch (`cargo xtask queue gated`); a merge from
-outside the batch in between, a head pushed after testing, or a second batch on the same base
-runs the full gate again, and a partly merged batch still counts as gated.
+A pull request that changes `.github/workflows/` goes through the merge queue like any other: the
+owner adds it, and nobody merges it by hand (D140). Why: GitHub's merge queue can merge workflow
+files, and the full gate then tests them before they land. Changes to the oracle's guards
+(`owner-paths.yml`, `CODEOWNERS`) still need the owner's approval (D33, D35); D140 changes only how
+a pull request lands.
 
-The queue starts when `merge-queue` or `queue-single` is added, when the CI run of a labelled pull request ends
-with a green `gates (ubuntu-24.04)` (D96), and by hand (Actions → queue → Run workflow, on
-`main`). After reporting a batch, a run starts the next one, which takes the next batch while
-labels remain. A start while a batch runs waits for it; of several waiting starts GitHub keeps
-the newest, which loses nothing, because every run picks its batch from the labels and checks as
-they are when it starts. A CI run that ends for a pull request without a queue label, or with a
-red check, starts a run that ends in its first step without building anything, unless another
-pull request carries a queue label: then it selects, because it may have replaced that one's
-waiting start.
+The landing of a merge group starts a push run of `ci.yml`, whose `gated` job finds the green
+`merge_group` run on the pushed commit and skips the full check and cargo deny: `main`'s tree is
+then the tree the full gate passed for what the group changed. A push the merge queue did not land
+(an admin's bypass of the ruleset) has no such run, and runs the full check and cargo deny again. The nightly run of `ci.yml` runs the full gate
+in full on `main` when `main` moved since the last green nightly run, as the safety net for what a
+selection missed; a red one opens or updates the issue "Nightly full CI is red on main".
 
 ## Worktrees
 

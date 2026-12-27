@@ -5,6 +5,7 @@ use pathcraft_geom::UnitVec3;
 use pathcraft_geom::m;
 use pathcraft_job::Heights;
 use pathcraft_job::ToolAxis;
+use pathcraft_mesh::DropCutter;
 use pathcraft_tool::Tool;
 
 pub(super) fn v3(x: f64, y: f64, z: f64) -> Vec3 {

@@ -386,8 +386,17 @@ pub trait HeightField: StockModel {
      start. Cylinder stock too thin for the lattice (a family of rays without material) is
      `unsupported`. A rapid is judged over the box it spans in machine coordinates (a turned box in the
      workpiece frame at a fixed rotary angle), from its lowest point along `u`
-     (`TriDexel::rapid_contact_frame`). The cell, the ray cap and `sweep_search_mm` are the
-     existing values, in new uses for the owner. The verifier judges rotary setups on this
+     (`TriDexel::rapid_contact_frame`): the tool's circle across `u` swept over that box, so a
+     move along `u` sweeps the circle alone. Material counts when it lies more than
+     `height_noise_mm` above the floor along `u` and reaches into the circle across `u` further
+     than `touch`: the f32 spacing at the ray's ends plus `CHORD_END_MM`, the margin a cut uses
+     to tell a touch from an overlap. A wall the tool cut ends on the circle's edge, as a
+     heightmap cell beside the tool carries the height its cut left it, so a retract or re-entry
+     beside it passes on both models (#140; `oracle/tests/rotary_rapids.rs`,
+     `a_pockets_final_retract_passes` and the other `…_passes` tests). On a ray along `u`
+     (the Z rays at a tool axis of +Z) the distance across `u` is exact, so there `touch` is an
+     allowance of about 1e-5 mm, not rounding. The cell, the ray cap, `sweep_search_mm` and
+     `touch` in the rapid check are the existing values, in new uses for the owner. The verifier judges rotary setups on this
      stock from M6.8 (D68).
    * A ray of more than `dexel_intervals_max` intervals is `unsupported`, never truncated; more
      than `tridexel_rays_max` rays coarsens the cell along the heightmap's ladder.
@@ -1639,8 +1648,11 @@ The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tool
 25-adaptive-sharp and 26-adaptive-island (adaptive clearing); 27-rest-notch (rest machining);
 28-chamfered-block (a chamfer with a cone cutter); 29-engrave-plate, 33-engrave-barrel (onto a
 curved surface) and 36-engrave-text (single-line font); 34-pcb-isolation (isolation and
-cut-out); 35-laser-tag and 37-laser-dome (laser burning, flat and onto a curved surface).
-Each part's `README.md` says what it tests.
+cut-out); 35-laser-tag and 37-laser-dome (laser burning, flat and onto a curved surface);
+40-profile-walls (a profile on picked walls of a mesh), 41-pocket-on-faces (a pocket on a
+picked floor), 42-chamfer-picked-slopes and 46-chamfer-below-stock-top (a chamfer read from
+picked bevel faces, the second below the stock's top after facing). Each part's `README.md`
+says what it tests.
 
 `cargo xtask verify-corpus` takes every part's metrics from its committed verify reports
 (`tests/golden/<part>/[<dialect>/]expected.verify.json`), one per dialect it applies to, and

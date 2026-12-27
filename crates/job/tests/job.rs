@@ -204,6 +204,8 @@ fn multi_axis_readiness_tool_axis_indexed() {
             "/setups/0/operations/0/tool_axis/fixed"
         )
     );
+    // Wrapped and simultaneous axes validate in full since M7.5 (crates/job/tests/turning.rs):
+    // on this table setup a facing is neither wrapped nor turned, said once.
     assert_eq!(
         errors(|v| v["setups"][0]["operations"][0]["tool_axis"] =
             json!({ "wrapped": { "joint": "A" } })),
@@ -212,13 +214,14 @@ fn multi_axis_readiness_tool_axis_indexed() {
             "/setups/0/operations/0/tool_axis/wrapped"
         )
     );
+    let simultaneous = "/setups/0/operations/0/tool_axis/simultaneous".to_owned();
     assert_eq!(
         errors(|v| v["setups"][0]["operations"][0]["tool_axis"] =
             json!({ "simultaneous": { "policy": "x" } })),
-        one(
-            "unsupported_axis_mode",
-            "/setups/0/operations/0/tool_axis/simultaneous"
-        )
+        vec![
+            ("invalid_value", format!("{simultaneous}/policy")),
+            ("unsupported_axis_mode", simultaneous)
+        ]
     );
 }
 
