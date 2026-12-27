@@ -1698,6 +1698,20 @@ pub(crate) fn tab_regions(
         .collect())
 }
 
+/// A setup's declared regions (`verify_ignore`, D141) as the oracle's ignore regions: each
+/// polygon as it is written, in the workpiece XY plane, up to its top. The job's validation
+/// has refused a bad polygon and a setup not cut along +Z.
+pub(crate) fn declared_regions(
+    s: &pathcraft_job::Setup,
+) -> impl Iterator<Item = pathcraft_oracle::IgnoreRegion> + '_ {
+    s.verify_ignore
+        .iter()
+        .map(|r| pathcraft_oracle::IgnoreRegion {
+            shape: pathcraft_oracle::RegionShape::Polygon(r.polygon.clone()),
+            top: r.top,
+        })
+}
+
 /// A 3D part for the reference's reading of its picked faces: its mesh in the workpiece frame,
 /// its face runs, whether it is a STEP part, and a STEP part's edges ([`picked_solids`]).
 type PickedSolid = (
@@ -2174,10 +2188,14 @@ fn verify_input_part(
             } else {
                 pathcraft_oracle::RapidPolicy::Retract
             },
-            ignore_regions: if laser {
-                Vec::new()
-            } else {
-                tab_regions(ctx, loaded, setup, context, parts)?
+            ignore_regions: {
+                let mut regions = if laser {
+                    Vec::new()
+                } else {
+                    tab_regions(ctx, loaded, setup, context, parts)?
+                };
+                regions.extend(declared_regions(s));
+                regions
             },
             // Set by `verify_input_for` for a rotary setup's part (`part_faces`).
             faces: None,
