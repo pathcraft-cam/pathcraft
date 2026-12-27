@@ -34,6 +34,7 @@ use crate::Item;
 use crate::JointHint;
 use crate::Program;
 use crate::Shape;
+use crate::angle_between;
 use crate::angle_to_line;
 use crate::arc_axis_tol;
 use crate::code;
@@ -225,7 +226,9 @@ fn resolve(chain: &Chain, hint: &[JointHint]) -> Result<Vec<(usize, f64)>, Strin
 /// joint turns about the line through `pivot` along `d`.
 ///
 /// Directions are compared at the angle [`arc_axis_tol`] of a radius (D143): on an arc its
-/// radius; at an end of a line the tip's distance ρ from the joint's axis line, so the angle
+/// radius; on a line (an axis along the joint's direction at either end, two axes opposite)
+/// the tip's distance ρ from the joint's axis line, the smaller of the ends' for the pair, so
+/// the angle
 /// is the one by which the joint's turn moves the tip by `ARC_RADIUS_TOL`, as on an arc. A tip
 /// within `ARC_RADIUS_TOL` of that line is an error, as an arc of no radius is: the angle
 /// would not bound anything there.
@@ -241,6 +244,7 @@ fn expected_turn(
         Path::Line => {
             let across = |v: Vec3| v - dv * v.dot(dv);
             let mut free = false;
+            let mut nearest = f64::INFINITY;
             for end in [from, to] {
                 let rho = across(end.p - pivot).length();
                 if rho.is_nan() || rho <= ARC_RADIUS_TOL {
@@ -251,6 +255,20 @@ fn expected_turn(
                     ));
                 }
                 free |= angle_to_line(end.axis.get(), dv) <= arc_axis_tol(rho);
+                nearest = nearest.min(rho);
+            }
+            // Opposite axes define no great circle; the angle is the larger of the two ends'.
+            let apart = angle_between(from.axis.get(), to.axis.get());
+            let tol = arc_axis_tol(nearest);
+            if apart >= m::PI - tol {
+                return Err(format!(
+                    "tool axis {} is opposite the start axis {} ({:e} rad short of it, at most \
+                     {tol:e} rad with the tip {nearest} mm from the joint's axis): no great \
+                     circle turns one into the other",
+                    to.axis.get(),
+                    from.axis.get(),
+                    m::PI - apart
+                ));
             }
             if free {
                 return Ok(None);

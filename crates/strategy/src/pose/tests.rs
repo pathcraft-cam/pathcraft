@@ -370,9 +370,10 @@ fn hints_must_turn_the_joint_the_way_the_move_turns_the_tool() {
 
 #[test]
 fn a_nearly_opposite_axis_follows_its_great_circle() {
-    // 1e-10 rad short of opposite, through +Y: A turns +180° less a little, not −180°.
-    let q = 180.0 - 1e-10_f64.to_degrees();
-    let chain = |deg: f64| PoseChain {
+    // Axes within ARC_RADIUS_TOL / ρ of opposite (ρ = 20 mm, the tip's distance from A's axis)
+    // define no great circle (D143 by analogy).
+    let tol = pathcraft_ir::arc_axis_tol(20.0);
+    let chain_at = |q: f64, deg: f64| PoseChain {
         points: vec![
             PosePoint::new(about_x(0.0, 0.0)),
             hinted(about_x(0.0, q), "A", deg),
@@ -381,6 +382,16 @@ fn a_nearly_opposite_axis_follows_its_great_circle() {
         feed_scale: vec![],
         group: 0,
     };
+    let half = 180.0 - (0.5 * tol).to_degrees();
+    assert!(
+        chain_at(half, half)
+            .check(&machine())
+            .unwrap_err()
+            .contains("is opposite")
+    );
+    // Just past the angle, through +Y: A turns +180° less a little, not −180°.
+    let q = 180.0 - (1.01 * tol).to_degrees();
+    let chain = |deg: f64| chain_at(q, deg);
     assert_eq!(chain(q).check(&machine()), Ok(()));
     assert!(
         chain(q - 360.0)

@@ -221,13 +221,28 @@ fn a_line_turns_the_joint_the_short_way() {
 
 #[test]
 fn a_nearly_opposite_axis_turns_the_way_its_great_circle_goes() {
-    // 1e-10 rad short of opposite: the great circle passes +Y, so A turns +180° less a little.
-    let eps = 1e-10;
-    let q = m::PI - eps;
-    let to = Pose::new(
-        Vec3::new(0.0, 20.0 * m::sin(q), 20.0 * m::cos(q)),
-        UnitVec3::new(Vec3::new(0.0, m::sin(q), m::cos(q))).unwrap(),
-    );
+    // D143 by analogy: axes within ARC_RADIUS_TOL / ρ of opposite define no great circle, ρ the
+    // tip's distance from the joint's axis (20 mm here at both ends).
+    let tol = crate::arc_axis_tol(20.0);
+    let short_of_opposite = |eps: f64| {
+        let q = m::PI - eps;
+        let to = Pose::new(
+            Vec3::new(0.0, 20.0 * m::sin(q), 20.0 * m::cos(q)),
+            UnitVec3::new(Vec3::new(0.0, m::sin(q), m::cos(q))).unwrap(),
+        );
+        (q, to)
+    };
+    for k in [0.0, 0.5] {
+        let (q, to) = short_of_opposite(k * tol);
+        refused(
+            vec![line(to, hint(q.to_degrees()))],
+            "is opposite the start axis",
+        );
+        refused(vec![line(to, vec![])], "is opposite the start axis");
+    }
+    // Just past the angle the great circle passes +Y, so A turns +180° less a little, and a
+    // hint the other way round is refused.
+    let (q, to) = short_of_opposite(1.01 * tol);
     ok(vec![line(to, hint(q.to_degrees()))]);
     ok(vec![line(to, vec![])]);
     refused(
@@ -390,4 +405,24 @@ fn a_lines_axis_along_the_joint_is_compared_at_the_tips_distance() {
         )],
         "lies on the rotary joint's axis",
     );
+}
+
+/// Two axes near opposite on a line whose ends lie 1 mm and 20 mm from the joint's axis are
+/// compared at the angle of the nearer end, the larger one.
+#[test]
+fn opposite_axes_are_compared_at_the_nearer_ends_distance() {
+    let d = UnitVec3::X;
+    let tol = crate::arc_axis_tol(1.0);
+    let pair = |eps: f64| {
+        let q = m::PI - eps;
+        let from = Pose::new(Vec3::new(0.0, 0.0, 1.0), UnitVec3::Z);
+        let to = Pose::new(
+            Vec3::new(3.0, 20.0 * m::sin(q), 20.0 * m::cos(q)),
+            UnitVec3::new(Vec3::new(0.0, m::sin(q), m::cos(q))).unwrap(),
+        );
+        expected_turn(from, to, d, Vec3::ZERO, Path::Line)
+    };
+    let e = pair(0.5 * tol).unwrap_err();
+    assert!(e.contains("is opposite") && e.contains("tip 1 mm"), "{e}");
+    assert!(pair(1.01 * tol).unwrap().is_some());
 }

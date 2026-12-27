@@ -144,7 +144,8 @@ impl PoseChain {
             let [a, b] = pair else { continue };
             let bend = self.bend(k);
             let problem = match bend {
-                PoseBend::Straight => pathcraft_ir::turning_line_problem(a.pose, b.pose),
+                // Opposite axes are the chain's question (`Turns::step` below).
+                PoseBend::Straight => None,
                 PoseBend::Arc { center, normal, .. } => {
                     let n = normal.get();
                     let chord = b.pose.p - a.pose.p;

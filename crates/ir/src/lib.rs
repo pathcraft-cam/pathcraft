@@ -14,7 +14,8 @@
 //!
 //! **Simultaneous work** (architecture §4, §12.1). A `Simultaneous` block may turn its tool axis
 //! on any move. A line turns it along the great circle from the start axis to `to.axis`, so the
-//! two must not be opposite (the circle would be undefined). An arc is a rigid turn about the
+//! two must not be opposite (the circle would be undefined; how near counts as opposite is the
+//! machine chain's question, [`validate_on_chain`]). An arc is a rigid turn about the
 //! line through `center` along `normal`: the tip keeps its distance from that line and the tool
 //! axis turns with it, by the angle the tip turns ([`arc_turned_axis`]); an arc whose normal is
 //! along the tool axis turns nothing, as in the other modes. Hints name the machine's rotary
@@ -558,8 +559,8 @@ fn check_indexed_move(m: &Move, from: Pose, joints: &[&str]) -> Vec<(&'static st
     e
 }
 
-/// A move of a `Simultaneous` block: the axis may turn (a line along the great circle, so not
-/// to the opposite axis; an arc with the tip), hints naming known joints.
+/// A move of a `Simultaneous` block: the axis may turn (a line along the great circle, an arc
+/// with the tip), hints naming known joints.
 fn check_simultaneous_move(m: &Move, from: Pose, joints: &[&str]) -> Vec<(&'static str, String)> {
     let mut e = Vec::new();
     if !m.to.p.is_finite() {
@@ -570,26 +571,13 @@ fn check_simultaneous_move(m: &Move, from: Pose, joints: &[&str]) -> Vec<(&'stat
         e.push((code::INVALID_IR, h));
     }
     e.extend(check_feed(m));
-    let problem = match m.shape {
-        Shape::Line => turning_line_problem(from, m.to),
-        Shape::Arc { center, normal, .. } => turning_arc_problem(from, m.to, center, normal),
-    };
-    e.extend(problem.map(|p| (code::INVALID_IR, p)));
+    // A line's two axes have to define its great circle, which the machine's chain decides
+    // (`validate_on_chain`: not opposite within the angle of D143 at the tip's distance from
+    // the joint's axis).
+    if let Shape::Arc { center, normal, .. } = m.shape {
+        e.extend(turning_arc_problem(from, m.to, center, normal).map(|p| (code::INVALID_IR, p)));
+    }
     e
-}
-
-/// Why a straight move from `from` to `to` cannot turn the tool axis (a `Simultaneous` block,
-/// and a pose chain of the strategy output): the axis turns along the great circle from the
-/// start axis to the end axis, which opposite axes do not define. `None` when it can.
-pub fn turning_line_problem(from: Pose, to: Pose) -> Option<String> {
-    to.axis.approx_eq(-from.axis, AXIS_TOL).then(|| {
-        format!(
-            "tool axis {} is opposite the start axis {}: no great circle turns one into the \
-             other",
-            to.axis.get(),
-            from.axis.get()
-        )
-    })
 }
 
 /// Why an arc from `from` to `to` about the line through `center` along `normal` is not a
@@ -1196,9 +1184,10 @@ mod tests {
             *center = Vec3::new(0.0, f64::INFINITY, 0.0);
         }
         assert_eq!(sim_codes(vec![arc]), vec!["invalid_ir"]);
-        // A line to the opposite axis has no great circle.
+        // A line to the opposite axis has no great circle, which the machine's chain decides
+        // (`on_chain`'s tests); without it the line is geometry like any other.
         let flipped = Pose::new(Vec3::new(0.0, 0.0, 30.0), -UnitVec3::Z);
-        assert_eq!(sim_codes(vec![sim_line(flipped)]), vec!["invalid_ir"]);
+        assert_eq!(sim_codes(vec![sim_line(flipped)]), Vec::<&str>::new());
         // Hints name the machine's rotary joints, with finite angles.
         let hinted = |joint: &str, deg: f64| {
             sim_arc(

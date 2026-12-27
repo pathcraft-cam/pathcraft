@@ -1221,7 +1221,8 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    with `normal` = ±`axis` keeps its axis as in the other modes. The stored `to.axis` may differ
    from the turned one by the angle `ARC_RADIUS_TOL / r`, r being the arc's radius, and the
    chain's checks (invariant 2) compare directions by the same angle: on an arc with its
-   radius, at a line's end with the tip's distance from the joint's axis, where a tip within
+   radius, on a line (an axis along the joint's direction, two axes opposite) with the tip's
+   distance from the joint's axis, the nearer end's for the pair, where a tip within
    `ARC_RADIUS_TOL` of that axis is an error (D143). Reason: an axis that far off moves a point
    at radius r by no more than the radius check accepts, while a fixed angle refused valid arcs,
    whose end points' rounding grows as their coordinates' ulp over r.
