@@ -581,7 +581,8 @@ fn operations_are_ordered_and_removed_in_the_job_tree() {
         type_into(&mut h, label, text);
     }
     click(&mut h, "Add the operation");
-    assert_eq!(h.state().selection(), &Selection::Op("op-1".into()));
+    // Named by its kind (M2l.7).
+    assert_eq!(h.state().selection(), &Selection::Op("facing".into()));
     h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowUp);
     h.run();
     let order = |h: &Harness<'_, Shell>| -> Vec<String> {
@@ -592,8 +593,8 @@ fn operations_are_ordered_and_removed_in_the_job_tree() {
             .map(|o| o["id"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(order(&h), ["op-1", "pocket"]);
-    click(&mut h, "Remove operation op-1");
+    assert_eq!(order(&h), ["facing", "pocket"]);
+    click(&mut h, "Remove operation facing");
     assert_eq!(order(&h), ["pocket"]);
     assert_eq!(h.state().selection(), &Selection::None);
     let tail: Vec<&str> = ids(h.state()).into_iter().rev().take(3).collect();

@@ -60,15 +60,26 @@ fn offered<'a>(job: &'a Value, library: &'a [Value]) -> impl Iterator<Item = &'a
 /// libraries, each names its own ("from Shop"). A job tool shows its id.
 ///
 /// Only the tools an operation of `kind` (as in the job file) plans with are offered
-/// (`pathcraft_engine::commands::tools::operation_takes_tool`, M2l.7), and the tool `chosen`,
-/// so a choice made before stays shown and planning names what is wrong with it.
+/// (`pathcraft_engine::commands::tools::operation_takes_tool`, M2l.7), as it is or with its
+/// kind's defaults, and the tool `chosen`, so a choice made before stays shown and planning
+/// names what is wrong with it.
 pub(crate) fn tool_choices(
     job: &Value,
     library: &[Value],
     kind: &Value,
     chosen: &str,
 ) -> (Vec<String>, Vec<(String, String)>) {
-    let takes = |t: &Value| pathcraft_engine::commands::tools::operation_takes_tool(kind, t);
+    // The kind as saved, or with its defaults: a switch in the form (adaptive passes, isolation)
+    // may change what it takes before it is applied, so the chooser offers both, and planning
+    // names a tool the edited operation refuses.
+    let plain = kind
+        .as_object()
+        .and_then(|m| m.keys().next())
+        .map(|name| serde_json::json!({ name: {} }));
+    let takes = |t: &Value| {
+        let takes = |k: &Value| pathcraft_engine::commands::tools::operation_takes_tool(k, t);
+        takes(kind) || plain.as_ref().is_some_and(takes)
+    };
     let mut values: Vec<String> = job["tools"]
         .as_array()
         .into_iter()
@@ -331,6 +342,11 @@ mod tests {
                 "library:ball6@Shop"
             ]
         );
+        // Z-level roughing with adaptive passes takes flat end mills only, without them the ball
+        // too: both are offered, the form's switch decides.
+        let adaptive = json!({ "zlevel": { "adaptive": {} } });
+        let (values, _) = tool_choices(&job, &library, &adaptive, "");
+        assert!(values.contains(&"ball-job".to_owned()), "{values:?}");
         // The chosen tool stays, though the drill refuses it.
         let (values, _) = tool_choices(&job, &library, &drill, "ball-job");
         assert_eq!(values, ["flat6", "ball-job", "library:flat3@Shop"]);

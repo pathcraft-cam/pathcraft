@@ -935,12 +935,9 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
         ),
         (
             "Add drill",
-            vec!["Cycle", "Selection"],
-            vec![
-                "Hole diameters (mm) min",
-                "R plane above top (mm)",
-                "Top (mm)",
-            ],
+            // The holes' diameters are a drill's first question (M2l.7).
+            vec!["Cycle", "Hole diameters (mm) min", "Selection"],
+            vec!["R plane above top (mm)", "Top (mm)"],
         ),
         // The 3D operations (M3.10).
         (
