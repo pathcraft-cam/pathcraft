@@ -25,8 +25,9 @@
 //!   way the arc turns the tool (`ir::validate_on_chain`). A tip beside the line through the
 //!   joint's axis along the tool axis (machine Y off the axis, for A about X) is then brought
 //!   across at the tangent height with the axis standing still. The joint turns the least way
-//!   to the next chain's first pose, or as that pose's hint says (whole turns included), and the
-//!   link's end carries the angle as a hint, so the turn count never depends on a guess.
+//!   to the next chain's first pose, or as that pose's hint says (whole turns included, and a
+//!   limited joint's way round its range), and the link's end carries the angle as a hint, so
+//!   the turn count never depends on a guess.
 //! * **Feeds within the joints' rates** ([`limit_pose_feeds`]): a feed move whose joint rates
 //!   (`kin::joint_rates`, the time being the IR path's length over its feed, as the post's
 //!   inverse time `F = f / L` makes it) pass a joint's `max_feed`, whose linear axes together
