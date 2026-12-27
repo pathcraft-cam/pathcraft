@@ -794,7 +794,16 @@ centred at (k + ½)·L/n and spans `width` along the loop.
   the fields a tab already has and needs no new value. The tool climbs and descends its flanks at
   feed; a flank steeper than the tool's `max_ramp_angle` (when the tool has one) is refused
   (`invalid_value` at `tabs/shape`, naming both angles). The reference reads the same triangle
-  from the job.
+  from the job. Its material is what a flat end mill leaves with its tip on the triangle along
+  the tool-centre loop (the flat bottom reaches ahead of the centre on the rising flank, as at a
+  rectangular tab's ends); material cut more than `gouge_mm` below that is a blocking `gouge`
+  (**D150**, the owner, 2026-12-27), while a rectangular tab stays judged by the hold check
+  alone. A triangular tab is therefore planned for flat end mills only (`unsupported` at
+  `tabs/shape` for any other cutter), and its flanks are checked against the tool's ramp limit
+  as the oracle reads it (`max_ramp_angle`, else 90° for a centre-cutting tool and 0° for one
+  that is not). A warning only, as for a rectangular tab, was rejected because a flank cut too low
+  weakens the tab with no further sign; the same block finding for rectangular tabs was rejected
+  for now because it tightens a check existing jobs pass.
 
 Placement and the wall measure are `strategy::profile::tabs`. The reference places every tab at the
 rule's place, per region, without the move off a barrier and without shared loops, so it
