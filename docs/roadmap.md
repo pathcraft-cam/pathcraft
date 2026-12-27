@@ -695,8 +695,8 @@ and lands before M2l.23.
 | M2l.19 | A chip-load helper in the feeds section: chip load × flutes × rpm, capped by the machine's spindle range, marked "estimate"; preset values per D154 | 4 | |
 | M2l.20 | Pocket and Z-level links within a level: a pocket's finishing passes continue the clearing's chain, a level's pieces link through cleared area without a retract, sliver loops whose material the neighbouring passes remove are left out (08, 18, 20); architecture §3's link rule follows | 12 | |
 | M2l.21 | Smoother roughing on the upper levels: adaptive per D152 (17), and offset rings grown from the part and clipped to the stock with slivers filtered (18, 20) | 13 | |
-| M2l.22 | Oracle (oracle-only session, D33; assigned by the owner; after D151): a drill's cone tip in the sweep and a sideways move in material refused | 8 | |
-| M2l.23 | A drill tool kind per D151, used only by the drill operation, with its library entry and editor (after M2l.22) | 7 | |
+| M2l.22 | Oracle (oracle-only session, D33; assigned by the owner): a drill's cone tip in the sweep (D151) and any move in material that is not along the tool axis refused, with tests for a correct hole, a hole cut too deep at the tip and a sideways move in material | 8 | |
+| M2l.23 | A drill tool kind (D151): `drill { d, point_angle }` in the tool format (additive, D27), schema regenerated, refused by every operation but `drill`, its depth to the tip; the library's editor and drawing; a corpus job drilling with it, verified (after M2l.22) | 7 | |
 | M2l.24 | The control channel's `job.open` and `job.close` refresh the window's workspace, as the user's own actions do | 1 | |
 
 Exit criteria:
@@ -1111,9 +1111,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - D42: whether automatic recalculation is fast enough for large jobs (manual until then), and how
   much simulation and verification productive use needs.
 - Patent freedom-to-operate review before adaptive Stage B (the owner commissions it).
-- The `drill` cutter kind: architecture §3 names it with the M5 kinds, the M5 oracle work does
-  not (V-bit, chamfer mill, engraver); drilling takes flat end mills until the owner decides
-  whether a drill's sweep joins the oracle (an oracle package of its own).
 - A laser-only machine (an engraver without a spindle): `spindle` is required in
   `pathcraft.machine/1`, so the machine library's laser machines are routers with a spindle and a
   laser module; a machine without a spindle needs a format change (D27).

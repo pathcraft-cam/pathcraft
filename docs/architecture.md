@@ -957,8 +957,14 @@ thread mill is a row of form teeth on a neck narrower than them:
 angle (60 for ISO metric threads), a crest that is flat (`crest_flat`, 0 for sharp) or rounded
 (`crest_r`), one of the two, `teeth` (1 for single-form) and, for more than one, their `pitch`;
 `neck_d` is below `d`, the flute length covers the teeth and the stickout the teeth and the
-neck. There is no drill kind: `drill` takes flat end mills until the owner decides whether a
-drill's sweep joins the oracle ([roadmap](roadmap.md), "Open").
+neck. **A drill (D151, the owner, 2026-12-27)** is a kind of its own, `{"kind": "drill", "d": 5,
+"point_angle": 118}`, with `point_angle` the tip's included angle (required: no default); only
+the `drill` operation takes it, and a hole's depth is the tip's, as a drill cycle reads Z. The
+oracle sweeps its cone tip and refuses any move in material that is not along the tool axis
+(an oracle package of its own, before the kind). Until the kind lands (M2l.22, M2l.23),
+`drill` takes flat end mills. Depth to the full diameter was rejected because the drill cycles
+and the drill operation's `bottom` both read the tip, and keeping end mills only (no kind)
+because a twist drill is the tool most holes are made with.
 
 `Cutter::profile(ρ) -> Option<z>` gives the height of the cutter's lower envelope above the tip
 at radial distance ρ, `None` beyond the radius; `Cutter::radius_at(h)` is its inverse, the
