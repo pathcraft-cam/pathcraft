@@ -706,6 +706,40 @@ Exit criteria:
 - [ ] Every diagnostic that names a point is located by *Locate* (findings tests).
 - [ ] Examples 08, 18 and 20 enter each level's area once per connected region, and their goldens verify.
 
+## M2m — The owner's ruler: picked-face raster, projected laser in the app (≈ 103 h)
+
+Blocked by: —
+
+Goal: the findings of a test of the owner's ruler (2026-12-27; a STEP ruler with two sloped
+faces and an SVG of its markings): its side slopes finished with a ball end mill on the faces
+picked in the 3D view, its markings engraved by a laser projected onto its top and slopes, and
+its outline cut out with tabs, each made in the desktop app alone and verified, with the laser's
+focus judged against the surface. M2m.6, M2m.7 and M2m.11 are the oracle's (D33), each in an
+oracle-only session the owner assigns; M2m.6 lands before M2m.5.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2m.1 | Import keeps operations valid: when a part joins a job of one part, the operations that named no part get the existing part's id in the same undo step, and the message says so; importing a second part never fails on "the only part" | 4 | |
+| M2m.2 | *Bottom* optional ("part bottom") for profile, pocket and chamfer on a 3D part in the editor, as the job format defaults it; the Verify panel says a ball's engagement is measured above its equator only | 3 | |
+| M2m.3 | Lasers in the app: the job's lasers added, edited and removed under *Tools*, copied from the tool library, listed in the job tree; *Add tool* offers a laser on a machine with a laser head | 10 | |
+| M2m.4 | Projection in the app: *Project onto* (a 3D part) with the focus tolerance for a laser line and the depth for an engraving, *Focus height* hidden while it is set; a test builds a projected laser job in the app alone and verifies it (after M2m.3) | 7 | |
+| M2m.5 | Raster finishing on picked faces: `dropcutter` reads `faces` (additive, D27; the field a shared change first) and keeps a cutter location only where its contact lies on a picked face, faces no pass reaches a warning as in waterline (after M2m.6) | 14 | |
+| M2m.6 | Oracle (oracle-only session, D33): the reference takes a raster's picked faces as its target, as for waterline (D135), with a test | 3 | |
+| M2m.7 | Oracle (oracle-only session, D33): a projected laser line's focus against the `onto` part's surface, beyond the job's `focus_tolerance` a blocking `focus_off_surface` (D159); injected faults: the focus 2 mm high, 2 mm low, one mark off | 10 | |
+| M2m.8 | Slope regions by contact (D160): a slope-limited raster or waterline keeps a cutter position only where its contact with the part lies on a facet in the range; goldens of slope-limited jobs re-blessed after review | 8 | |
+| M2m.9 | Waterline on shallow faces: an optional `stepover` along the surface (additive, D27) sets the level spacing from each picked face's slope; a faces waterline's bottom defaults to the picked faces' lowest point | 8 | |
+| M2m.10 | Laser travel at the highest focus height on the way (D161): the head keeps its focus distance above all material and fixtures, in place of `safe_z`; the laser corpus jobs' cycle times measured before and after | 8 | |
+| M2m.11 | Oracle (oracle-only session, D33): stock a through-cut separates from the part is scrap, an info with its area, left out of coverage (D162); `part_not_held` names the operations that cut the stock at the tab's top | 9 | |
+| M2m.12 | Session edits on job files from the CLI: `pathcraft-cli call --job <file> -o <file>` opens the job, runs `part.transform`, `op.update` or `job.edit` and saves it | 4 | |
+| M2m.13 | A drawing's page as its anchor: `page` (an SVG's viewBox, a DXF's extents; additive, D27) for *Align with stock* | 5 | |
+| M2m.14 | A ruler corpus part generated in code (a bar with two sloped faces and a tick drawing): its milling and laser setups as goldens and floors, the slot of a footprint slope region and the focus faults as tests (after M2m.5, M2m.7, M2m.8, M2m.11) | 4 | |
+| M2m.15 | Polish: head kinds in the machine list, *Add setup* prefilled from the current setup, a face's tooltip with its kind and slope and *select all faces like this*, the part box's "default" label with several parts, keys outside a field leaving the view alone, `off_part` as a length, relative part paths on *Save as* checked | 6 | |
+
+Exit criteria:
+- [ ] The ruler corpus part's slopes are finished by a ball end mill on its picked faces only, and its markings engraved by a projected laser line, each made in the app alone (M2m.4's test and M2m.14's jobs) and verified with 0 blocking findings.
+- [ ] A projected laser program with its focus 2 mm off the surface is blocked (M2m.7's injected faults).
+- [ ] A slope-limited raster on the ruler leaves the stock beside the part uncut (M2m.8, M2m.14).
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
