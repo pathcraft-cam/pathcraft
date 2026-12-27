@@ -630,7 +630,9 @@ pub trait HeightField: StockModel {
      line, the height the value and `safe_r` the limit (`height_noise_mm` is an existing value
      in a new use, for the owner). The joint-space bound does not enter: the move's ends hold
      the height's least value exactly. A rapid along the tool axis alone (an approach, a
-     retract) is the standoff's. A piece wholly beyond the cylinder (judged, as the rule is, at
+     retract: its part across the axis at most `height_noise_mm`, which the forward
+     kinematics' rounding at an angle that is no multiple of 90° stays far within; the owner's
+     option (a) in issue #160) is the standoff's. A piece wholly beyond the cylinder (judged, as the rule is, at
      the move's ends) touches no stock and needs no stock sweep; one inside it, and every feed,
      is judged on the tri-dexel stock (below, M6.8), and the machine-frame fixtures, the unit's
      body among them, are judged on the joints of every move wherever it runs (below). A rotary

@@ -3644,8 +3644,13 @@ impl<'a> Run<'a> {
         let low = h0.min(h1);
         let u0 = s.from.axis.get();
         let d = s.to.p - s.from.p;
-        let along_axis_only =
-            !self.rotating && s.from.axis == s.to.axis && (d - u0 * d.dot(u0)).length() == 0.0;
+        // Along the tool axis within the height noise (issue #160, the owner's option (a)): the
+        // forward kinematics at an angle that is no multiple of 90° leaves about 1e-15 mm
+        // across the axis on a move straight along it. A move whose part across the axis
+        // exceeds `height_noise_mm` is no retract or approach, and stays judged as crossing.
+        let along_axis_only = !self.rotating
+            && s.from.axis == s.to.axis
+            && (d - u0 * d.dot(u0)).length() <= self.tol.height_noise_mm;
         let r = tool.shape.radius().max(tool.shape.shank_radius());
         let over = self.rotating || cyl.crossed_by(s.from.p, s.to.p, u0, r);
         // The joint-space subdivision bound (`fk_subdivision_mm`) does not enter here. This
@@ -4358,9 +4363,11 @@ impl<'a> Run<'a> {
             Ok(_) => {}
         }
         // A descent along the tool axis stops the standoff short of the stock: the stock may
-        // not reach above the end lowered by the standoff.
+        // not reach above the end lowered by the standoff. Along the axis within the height
+        // noise, as `cylinder_rapid` reads it (#160), so every descent it lets through as an
+        // approach keeps the standoff check.
         let d = b - a;
-        let along = (d - ua * d.dot(ua)).length() == 0.0 && d.dot(ua) < 0.0;
+        let along = (d - ua * d.dot(ua)).length() <= self.tol.height_noise_mm && d.dot(ua) < 0.0;
         if along {
             let stand = self.tol.rapid_standoff_mm;
             let low = b - ua * (stand - noise);
