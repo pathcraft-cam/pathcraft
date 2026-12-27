@@ -70,6 +70,7 @@ fn session() -> Ctx {
             final_stock: None,
             limits: crate::cycle_time::Limits::of_machine(&machine),
             play: None,
+            line_moves: Default::default(),
         },
     );
     ctx

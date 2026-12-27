@@ -574,6 +574,7 @@ fn block_sim_with(text: &str) -> sim::Simulation {
         tool: Some(1),
     }]
     .into();
+    s.line_moves = Default::default();
     s
 }
 
@@ -686,4 +687,119 @@ fn without_an_estimate_playback_runs_by_length_over_feed() {
         "{timing}"
     );
     assert!((seconds_of(&v["value"]["path"]) - timing["total_s"].as_f64().unwrap()).abs() < 2e-3);
+}
+
+/// M2l.8: the path carries each segment's move class from the post's line map: rapids are
+/// rapids, feeds take the class of the operation's move that wrote their line, and the classes
+/// are the preview's own (the same program draws the same kinds of move).
+#[test]
+fn the_path_carries_the_move_class_of_each_line() {
+    use crate::preview::MoveClass;
+    let (mut ctx, _) = block_ctx(&[]);
+    Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "path": JOB }))
+        .unwrap();
+    let v = call(&mut ctx, json!({ "path": JOB })).unwrap();
+    let path = &v["value"]["path"];
+    let segments = path["segments"].as_u64().unwrap() as usize;
+    let classes = base64::decode(path["classes_u8"].as_str().unwrap()).unwrap();
+    let moves = base64::decode(path["moves_u8"].as_str().unwrap()).unwrap();
+    assert_eq!(moves.len(), segments);
+    for (c, m) in classes.iter().zip(&moves) {
+        let rapid = c & !sim::ARC_FLAG == sim::seg::RAPID;
+        assert_eq!(rapid, *m == MoveClass::Rapid.id(), "{c} {m}");
+    }
+    let program = ctx.session.programs.values().next().unwrap();
+    let preview = crate::preview::segments(
+        program,
+        pathcraft_geom::Pose::new(
+            pathcraft_geom::Vec3::new(0.0, 0.0, 5.0),
+            pathcraft_geom::UnitVec3::Z,
+        ),
+        0.01,
+        1 << 24,
+    )
+    .map(|s| s.classes)
+    .unwrap_or_default();
+    let kinds = |bytes: &[u8]| -> std::collections::BTreeSet<u8> {
+        bytes.iter().map(|b| b & !sim::ARC_FLAG).collect()
+    };
+    let path_kinds = kinds(&moves);
+    assert!(
+        path_kinds.is_subset(&kinds(&preview)),
+        "{path_kinds:?} {:?}",
+        kinds(&preview)
+    );
+    // More than rapids and cuts: the block's entries or plunges are told apart.
+    assert!(path_kinds.len() > 2, "{path_kinds:?}");
+    assert!(path_kinds.contains(&MoveClass::Cut.id()));
+}
+
+/// M2l.8: a line takes the class of the item that wrote it; lines no moving item wrote, and
+/// entries past the file's end, are left out, never a panic.
+#[test]
+fn line_moves_follow_the_post_s_line_map() {
+    use crate::preview::MoveClass;
+    use pathcraft_ir::Block;
+    use pathcraft_ir::FeedClass;
+    use pathcraft_ir::Item;
+    use pathcraft_ir::Move;
+    use pathcraft_ir::MoveKind;
+    use pathcraft_ir::Shape;
+    use pathcraft_post::ItemLines;
+    let items = vec![
+        Item::Comment("x".into()),
+        Item::Move(Move {
+            kind: MoveKind::Feed {
+                class: FeedClass::Plunge,
+                f: 100.0,
+            },
+            shape: Shape::Line,
+            to: pathcraft_geom::Pose::new(
+                pathcraft_geom::Vec3::new(0.0, 0.0, 5.0),
+                pathcraft_geom::UnitVec3::Z,
+            ),
+            hint: vec![],
+        }),
+    ];
+    let program = pathcraft_ir::Program {
+        setup: "s".into(),
+        blocks: vec![Block {
+            source: pathcraft_ir::OpRef {
+                op_id: "op".into(),
+                region: None,
+            },
+            axis_mode: pathcraft_ir::AxisMode::Fixed,
+            items,
+        }],
+    };
+    let file = pathcraft_oracle::ProgramFile {
+        name: "T1".into(),
+        text: b"G21\n(x)\nG1 Z-1 F100\nM30\n".to_vec(),
+        tool: Some(1),
+    };
+    let at = |item, first, count| ItemLines {
+        block: 0,
+        item,
+        file: 0,
+        first,
+        count,
+    };
+    let lines = [
+        at(0, 2, 1),
+        at(1, 3, 1),
+        at(1, 4, 99),
+        at(1, 0, 1),
+        at(7, 1, 1),
+    ];
+    let bad_file = ItemLines {
+        file: 5,
+        ..at(1, 1, 1)
+    };
+    let mut all = lines.to_vec();
+    all.push(bad_file);
+    let m = sim::line_moves(&program, &all, &[file]);
+    let plunge = MoveClass::Plunge.id();
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0][..4], [sim::NO_MOVE, sim::NO_MOVE, plunge, plunge]);
 }

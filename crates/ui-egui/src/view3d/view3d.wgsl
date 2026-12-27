@@ -6,7 +6,7 @@ struct Uniforms {
     // Unit vector towards the eye (headlight), w unused.
     eye: vec4<f32>,
     part_color: vec4<f32>,
-    palette: array<vec4<f32>, 16>,
+    palette: array<vec4<f32>, 32>,
     // x: bit n set = line class n is drawn; y: 1 = draw the meshes.
     flags: vec4<u32>,
     // The simulated stock (playback): x its top, y its bottom (relative z), z 1 = drawn.
@@ -36,7 +36,7 @@ struct Uniforms {
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
-// A line vertex's code: the class number in the low 4 bits, the operation's slot above them
+// A line vertex's code: the class number in the low 5 bits, the operation's slot above them
 // (buffers.rs, `line_code`). Flat values come from a segment's first vertex.
 struct LineOut {
     @builtin(position) pos: vec4<f32>,
@@ -59,8 +59,8 @@ fn vs_line(@location(0) p: vec3<f32>, @location(1) cls: u32) -> LineOut {
 
 @fragment
 fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
-    let c = i.cls & 15u;
-    let slot = i.cls >> 4u;
+    let c = i.cls & 31u;
+    let slot = i.cls >> 5u;
     if ((u.flags.x >> c) & 1u) == 0u {
         discard;
     }

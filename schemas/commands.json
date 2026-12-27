@@ -19928,6 +19928,10 @@
               "description": "Base64, one byte per segment: 0 rapid, 1 feed, 2 a jump to the next file's start (not\na move), plus 16 for a chord of an arc.",
               "type": "string"
             },
+            "moves_u8": {
+              "description": "Base64, one byte per segment (M2l.8): the move class of the program line that drew it,\nas the post's line map gives it and the preview numbers it (0 rapid, 1 cut, 2 plunge,\n3 ramp, 4 lead-in, 5 lead-out, 6 link, 7 drill, 8 reorient); a feed on a line no\noperation's move wrote is a cut, a jump is 255.",
+              "type": "string"
+            },
             "points_f32": {
               "description": "Base64 of little-endian `f32`, six per point: the tip x, y, z and the tool axis x, y, z\nin the workpiece frame. Point 0 is the program start; segment `i` runs from point `i` to\npoint `i + 1`.",
               "type": "string"
@@ -19991,6 +19995,7 @@
             "segments",
             "points_f32",
             "classes_u8",
+            "moves_u8",
             "step_ends_u32",
             "step_files_u32",
             "step_lines_u32",

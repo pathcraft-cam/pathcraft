@@ -24,14 +24,15 @@ pub const CLASS_DRAWING: u32 = 13;
 pub const CLASS_STOCK: u32 = 14;
 /// The rotary axis and its clearance cylinder (M6.16), shown with the stock.
 pub const CLASS_ROTARY: u32 = 15;
-/// Number of palette entries.
-pub const PALETTE_LEN: usize = 16;
+/// Number of palette entries: the classes above, and from 16 on the playback's path, one per
+/// move class (`playback::sim_class`).
+pub const PALETTE_LEN: usize = 32;
 
 /// Bytes of one line vertex: position (3 × f32) and its code (u32): the class number in the
 /// low [`CLASS_BITS`] bits, the operation's slot above them ([`line_code`]).
 pub const LINE_VERTEX_BYTES: usize = 16;
 /// Bits of a line vertex's code that hold its class number.
-pub const CLASS_BITS: u32 = 4;
+pub const CLASS_BITS: u32 = 5;
 /// Most operations a scene tells apart (far more than a setup has); the segments of any
 /// further ones get no slot and are never hidden by [`OpFocus`].
 pub const MAX_OP_SLOTS: usize = 1 << 16;
@@ -116,7 +117,7 @@ pub fn shade(code: u32, visible: u32, focus: OpFocus) -> Shade {
 /// The classes drawn dashed: rapids, of the preview and of the playback (M2b.21; not by colour
 /// alone, review K3).
 pub fn dashed_mask() -> u32 {
-    1 << MoveClass::Rapid.id() | 1 << super::playback::CLASS_SIM_RAPID
+    1 << MoveClass::Rapid.id() | 1 << super::playback::sim_class(MoveClass::Rapid)
 }
 
 /// The dash pattern of a dashed line, in points: its period and the part of it drawn.
@@ -164,6 +165,9 @@ pub fn palette() -> [[f32; 4]; PALETTE_LEN] {
     let mut p = [[0.5, 0.5, 0.5, 1.0]; PALETTE_LEN];
     for c in MoveClass::ALL {
         if let Some(e) = p.get_mut(usize::from(c.id())) {
+            *e = class_color(c);
+        }
+        if let Some(e) = p.get_mut(super::playback::sim_class(c) as usize) {
             *e = class_color(c);
         }
     }

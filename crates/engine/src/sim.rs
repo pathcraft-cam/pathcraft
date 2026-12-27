@@ -84,6 +84,46 @@ pub struct Simulation {
     /// Playback's resumable stock (`sim.advance`), made on its first call; it goes with the
     /// simulation when `job.run` replaces it.
     pub play: Option<Box<crate::play::Play>>,
+    /// The move class of each line of each file, from the post's line map ([`line_moves`]);
+    /// empty when there is none (the timeline then tells only rapids from feeds).
+    pub line_moves: Arc<[Vec<u8>]>,
+}
+
+/// A line's entry in [`line_moves`] when no item with motion wrote it (the preamble, a tool
+/// change, the program's end), and a segment's in [`Timeline::moves`] for a jump.
+pub const NO_MOVE: u8 = u8::MAX;
+
+/// The move class (`preview::MoveClass::id`) of each line of each of `files`, by the item of
+/// `program` that wrote it (`lines`, the post's map, M2l.8): `moves[file][line - 1]`, or
+/// [`NO_MOVE`] where no item with motion wrote the line. Entries past a file's lines are left
+/// out.
+pub fn line_moves(
+    program: &pathcraft_ir::Program,
+    lines: &[pathcraft_post::ItemLines],
+    files: &[ProgramFile],
+) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = files
+        .iter()
+        .map(|f| vec![NO_MOVE; f.text.split(|&b| b == b'\n').count()])
+        .collect();
+    for l in lines {
+        let class = program
+            .blocks
+            .get(l.block)
+            .and_then(|b| b.items.get(l.item))
+            .and_then(crate::preview::MoveClass::of_item);
+        let (Some(class), Some(file)) = (class, out.get_mut(l.file)) else {
+            continue;
+        };
+        let Some(first) = l.first.checked_sub(1) else {
+            continue;
+        };
+        let last = first.saturating_add(l.count).min(file.len());
+        if let Some(run) = file.get_mut(first..last) {
+            run.fill(class.id());
+        }
+    }
+    out
 }
 
 /// One step of the timeline: a line of a file with at least one move.
@@ -107,6 +147,10 @@ pub struct Timeline {
     /// subdivided move by `kin::ik` nearest the piece before it); empty on any other chain.
     pub angles: Vec<f64>,
     pub classes: Vec<u8>,
+    /// One per segment: the move class (`preview::MoveClass::id`) of the line that drew it,
+    /// from [`Simulation::line_moves`]: a rapid is always a rapid, a feed takes its line's
+    /// class (a cut where the line has none), a jump is [`NO_MOVE`].
+    pub moves: Vec<u8>,
     pub steps: Vec<Step>,
     /// `(first step, T number)`: the tool from that step on.
     pub tools: Vec<(usize, u32)>,
@@ -396,6 +440,28 @@ impl Builder<'_> {
 }
 
 impl Builder<'_> {
+    /// The move classes of the segments from `from` on, drawn by a line whose class is `tag`
+    /// ([`Timeline::moves`]).
+    fn tag_moves(&mut self, from: usize, tag: u8) {
+        use crate::preview::MoveClass;
+        let feed = match tag {
+            NO_MOVE => MoveClass::Cut.id(),
+            t if t == MoveClass::Rapid.id() => MoveClass::Cut.id(),
+            t => t,
+        };
+        let new = self.t.classes.get(from..).unwrap_or_default();
+        let tags: Vec<u8> = new
+            .iter()
+            .map(|&c| match c & !ARC_FLAG {
+                seg::RAPID => MoveClass::Rapid.id(),
+                seg::FEED => feed,
+                _ => NO_MOVE,
+            })
+            .collect();
+        self.t.moves.truncate(from);
+        self.t.moves.extend(tags);
+    }
+
     /// The time of event `ev` (index `i` of file `fi`) whose segments are `from..` (a jump among
     /// them takes none): the estimate's or length over feed, spread over the segments by their
     /// length; a time without a segment to spread it on is a rest where the tool is.
@@ -608,6 +674,13 @@ fn build(
             let from = b.t.classes.len();
             let moved = b.event(ev, tol, &file.name)?;
             b.time(fi, i, ev, from);
+            let tag = sim
+                .line_moves
+                .get(fi)
+                .and_then(|m| m.get(ev.line.wrapping_sub(1)))
+                .copied()
+                .unwrap_or(NO_MOVE);
+            b.tag_moves(from, tag);
             if moved {
                 let end = b.t.classes.len();
                 match b.t.steps.last_mut() {

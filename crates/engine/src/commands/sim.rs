@@ -116,6 +116,11 @@ pub struct SimPath {
     /// Base64, one byte per segment: 0 rapid, 1 feed, 2 a jump to the next file's start (not
     /// a move), plus 16 for a chord of an arc.
     pub classes_u8: String,
+    /// Base64, one byte per segment (M2l.8): the move class of the program line that drew it,
+    /// as the post's line map gives it and the preview numbers it (0 rapid, 1 cut, 2 plunge,
+    /// 3 ramp, 4 lead-in, 5 lead-out, 6 link, 7 drill, 8 reorient); a feed on a line no
+    /// operation's move wrote is a cut, a jump is 255.
+    pub moves_u8: String,
     /// Base64 of little-endian `u32`, one per step: the number of segments once it has run.
     pub step_ends_u32: String,
     /// Base64 of little-endian `u32`, one per step: its file (index into `files`).
@@ -847,6 +852,7 @@ impl Command for Stock {
                 segments: timeline.classes.len(),
                 points_f32: base64::encode(&pts),
                 classes_u8: base64::encode(&timeline.classes),
+                moves_u8: base64::encode(&timeline.moves),
                 step_ends_u32: base64::encode(&u32_le(timeline.steps.iter().map(|s| s.end))?),
                 step_files_u32: base64::encode(&u32_le(timeline.steps.iter().map(|s| s.file))?),
                 step_lines_u32: base64::encode(&u32_le(timeline.steps.iter().map(|s| s.line))?),

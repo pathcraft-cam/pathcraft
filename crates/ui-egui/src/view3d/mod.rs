@@ -1233,10 +1233,13 @@ impl View3d {
             return mask;
         }
         let preview = MoveClass::ALL.iter().fold(0u32, |m, c| m | 1 << c.id());
-        let mut sim = 1 << playback::CLASS_SIM_FEED | 1 << playback::CLASS_TOOL;
-        if !self.is_hidden(MoveClass::Rapid) {
-            sim |= 1 << playback::CLASS_SIM_RAPID;
-        }
+        // The oracle's path in its move classes (M2l.8), hidden with the preview's.
+        let sim = MoveClass::ALL
+            .into_iter()
+            .filter(|&c| !self.is_hidden(c))
+            .fold(1 << playback::CLASS_TOOL, |m, c| {
+                m | 1 << playback::sim_class(c)
+            });
         (mask & !preview) | sim
     }
 
