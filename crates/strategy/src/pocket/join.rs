@@ -124,12 +124,20 @@ impl Cut {
     /// Whether every point of the segment `a`–`b` lies within the reach of a cut move.
     fn covers(&self, a: Vec2, b: Vec2) -> bool {
         let d = b - a;
-        let (x0, y0) = cell_of(a.min(b), self.cell);
-        let (x1, y1) = cell_of(a.max(b), self.cell);
+        // The cells along the move: its points a cell apart and the cells round each, which
+        // hold every cell the move passes through. Past the pocket's point cap the points lie
+        // further apart: cells are missed, which can only refuse a join.
+        let steps = (d.length() / self.cell)
+            .ceil()
+            .clamp(1.0, super::MAX_POINTS as f64);
         let mut ids: Vec<u32> = Vec::new();
-        for x in x0..=x1 {
-            for y in y0..=y1 {
-                if let Some(v) = self.grid.get(&(x, y)) {
+        for i in 0..=(steps as usize) {
+            let (x, y) = cell_of(a + d * (i as f64 / steps), self.cell);
+            for (dx, dy) in [-1, 0, 1]
+                .into_iter()
+                .flat_map(|dx| [(dx, -1), (dx, 0), (dx, 1)])
+            {
+                if let Some(v) = self.grid.get(&(x.saturating_add(dx), y.saturating_add(dy))) {
                     ids.extend_from_slice(v);
                 }
             }

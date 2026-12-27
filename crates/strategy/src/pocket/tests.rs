@@ -823,7 +823,9 @@ fn zigzag_never_joins_across_a_gap_by_a_long_way_round() {
     ]);
     let c = ctx(vec![u.clone()]);
     // The zigzag pieces before the level's passes are joined (`join`).
-    let region = regions_from_loops(std::slice::from_ref(&u)).unwrap().remove(0);
+    let region = regions_from_loops(std::slice::from_ref(&u))
+        .unwrap()
+        .remove(0);
     let base = centre_inset(&c, 6.0);
     let zone = region.offset(-base, OffsetLimits::default()).unwrap();
     let clearing = Clearing {
