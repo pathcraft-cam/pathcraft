@@ -768,14 +768,19 @@ fn the_tool_outline_follows_the_tool_axis() {
         number: 1,
         diameter: 6.0,
         flute_length: 20.0,
+        profile: Vec::new(),
     };
     let s = std::f32::consts::FRAC_1_SQRT_2;
     let pose = PathPoint {
         tip: [1.0, 2.0, 3.0],
         axis: [s, 0.0, s],
     };
-    let bytes = tool_lines(pose, tool, [0.0; 3]);
-    assert_eq!(bytes.len(), TOOL_VERTICES * buffers::LINE_VERTEX_BYTES);
+    let bytes = tool_lines(pose, &tool, [0.0; 3]);
+    // Without a profile, a cylinder: two rings and four lines along the axis.
+    assert_eq!(
+        bytes.len(),
+        (2 * 48 + 4 * 2 * 2) * buffers::LINE_VERTEX_BYTES
+    );
     // The first circle: every point 3 mm from the tip, across the axis.
     for k in 0..48 {
         let at = k * buffers::LINE_VERTEX_BYTES;
@@ -1587,4 +1592,105 @@ fn the_camera_sees_the_scene_turned() {
     let t = w[0] * ray.dir[0] + w[1] * ray.dir[1] + w[2] * ray.dir[2];
     let q = ray.at(t);
     assert!((0..3).all(|k| (q[k] - p[k]).abs() < 1e-9), "{q:?}");
+}
+
+/// M2l.9: the tool is drawn with its own shape: its half outline in four planes through the
+/// axis and rings where its end flat ends, where it reaches its diameter and at its top, for
+/// every cutter kind; a profile that is no outline is refused.
+#[test]
+fn the_tool_is_drawn_with_its_profile() {
+    use pathcraft_tool::Cutter;
+    let vertices = |bytes: &[u8]| -> Vec<[f64; 3]> {
+        bytes
+            .chunks(buffers::LINE_VERTEX_BYTES)
+            .map(|c| {
+                [0, 1, 2]
+                    .map(|i| f64::from(f32::from_le_bytes(c[4 * i..4 * i + 4].try_into().unwrap())))
+            })
+            .collect()
+    };
+    let cutters = [
+        Cutter::Flat { d: 6.0 },
+        Cutter::Ball { d: 6.0 },
+        Cutter::Bull { d: 6.0, r: 1.0 },
+        Cutter::Vbit {
+            d: 6.0,
+            angle: 90.0,
+            tip_d: 0.0,
+        },
+    ];
+    for cutter in cutters {
+        let o = pathcraft_tool::outline::outline(&cutter, 3.0, 12.0).unwrap();
+        let tool = SimTool {
+            number: 1,
+            diameter: 6.0,
+            flute_length: 12.0,
+            profile: o.points.clone(),
+        };
+        let pose = PathPoint {
+            tip: [1.0, 2.0, 3.0],
+            axis: [0.0, 0.0, 1.0],
+        };
+        let v = vertices(&tool_lines(pose, &tool, [0.0; 3]));
+        assert!(v.len() <= TOOL_VERTICES, "{cutter:?}");
+        // Every vertex lies on the outline: its distance from the axis is the outline's
+        // radius at its height.
+        for p in &v {
+            let h = p[2] - 3.0;
+            let rho = ((p[0] - 1.0).powi(2) + (p[1] - 2.0).powi(2)).sqrt();
+            let on = o
+                .points
+                .iter()
+                .any(|q| (q[1] - h).abs() < 1e-4 && (q[0] - rho).abs() < 1e-4);
+            assert!(on, "{cutter:?}: {p:?} is off the outline");
+        }
+        // The silhouette reaches the tip on the axis and the top at the diameter.
+        assert!(
+            v.iter()
+                .any(|p| (p[0] - 1.0).abs() < 1e-6 && (p[2] - 3.0).abs() < 1e-6)
+        );
+        assert!(
+            v.iter()
+                .any(|p| (p[2] - 15.0).abs() < 1e-4 && (p[0] - 4.0).abs() < 1e-4)
+        );
+        let rings = (v.len() - 4 * 2 * (o.points.len() - 1)) / 48;
+        // A bull-nose's flat end ends before its corner reaches the diameter.
+        let want = if matches!(cutter, Cutter::Bull { .. }) {
+            3
+        } else {
+            2
+        };
+        assert_eq!(rings, want, "{cutter:?}");
+    }
+    // A flat end mill's tip ring is where it reaches its diameter; a V-bit with a tip flat has
+    // three rings: the flat, the diameter, the top.
+    let flat = pathcraft_tool::outline::outline(
+        &Cutter::Vbit {
+            d: 6.0,
+            angle: 90.0,
+            tip_d: 1.0,
+        },
+        3.0,
+        12.0,
+    )
+    .unwrap();
+    assert_eq!(tool_rings(&flat.points).len(), 3);
+
+    // A profile that is no outline is refused.
+    let mut bad = sim_value(3);
+    for (profile, why) in [
+        (json!("x"), "not a list"),
+        (json!([[0.0, 0.0], [1.0]]), "not a point"),
+        (json!([[0.0, -1.0]]), "not a point"),
+        (json!([[0.0, "1"]]), "not a point"),
+    ] {
+        bad["tools"][0]["profile"] = profile;
+        let e = SimData::from_value(&bad).unwrap_err();
+        assert!(e.contains("/tools/0/profile") && e.contains(why), "{e}");
+    }
+    bad["tools"][0]["profile"] = json!(vec![[0.0, 0.0]; pathcraft_tool::outline::MAX_POINTS + 1]);
+    assert!(SimData::from_value(&bad).unwrap_err().contains("more than"));
+    bad["tools"][0]["profile"] = json!([[0.0, 0.0], [3.0, 0.0], [3.0, 20.0]]);
+    let d = SimData::from_value(&bad).unwrap();
+    assert_eq!(d.tool_at(1).unwrap().profile.len(), 3);
 }

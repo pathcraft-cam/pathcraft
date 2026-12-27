@@ -33,6 +33,7 @@
 )]
 
 mod laser;
+pub mod outline;
 mod thread;
 
 pub use laser::Laser;

@@ -97,6 +97,28 @@ pub struct SimTool {
     /// Cutting diameter, mm (the measured one when set).
     pub diameter: f64,
     pub flute_length: f64,
+    /// The cutter's half outline (M2l.9): `[ρ, h]` points, mm, ρ from the axis and h above
+    /// the tip, from the axis at the tip up to the flute length (a thread mill's up to its neck
+    /// top), as the tool's own shape functions give it (`pathcraft_tool::outline`, the tool
+    /// drawing's outline); empty when the tool's values give no shape.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub profile: Vec<[f64; 2]>,
+}
+
+/// The playback's tool for `t` ([`SimTool`]).
+fn sim_tool(t: &pathcraft_tool::Tool) -> SimTool {
+    let cutter = t.effective_cutter();
+    let top = cutter
+        .thread_form()
+        .map_or(t.flute_length, |f| f.neck_top());
+    SimTool {
+        number: t.number,
+        diameter: t.effective_diameter(),
+        flute_length: t.flute_length,
+        profile: pathcraft_tool::outline::outline(&cutter, t.effective_diameter() / 2.0, top)
+            .map(|o| o.points)
+            .unwrap_or_default(),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -819,16 +841,7 @@ impl Command for Stock {
                     }
                 })
                 .collect();
-        let tools = sim
-            .input
-            .tools
-            .values()
-            .map(|t| SimTool {
-                number: t.number,
-                diameter: t.effective_diameter(),
-                flute_length: t.flute_length,
-            })
-            .collect();
+        let tools = sim.input.tools.values().map(sim_tool).collect();
         let path = if include_path {
             let mut pts = Vec::with_capacity(timeline.points.len().saturating_mul(24));
             for q in &timeline.points {
