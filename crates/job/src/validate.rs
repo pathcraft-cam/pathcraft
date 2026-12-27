@@ -726,11 +726,8 @@ impl Job {
                     pa,
                     format!("{} point(s); a region has at least 3", r.polygon.len()),
                 );
-            } else if let Some((a, b)) = region::crossing(&r.polygon) {
-                e.invalid(
-                    pa,
-                    format!("the polygon crosses itself: its edges from points {a} and {b} meet"),
-                );
+            } else if let Some(why) = region::problem(&r.polygon) {
+                e.invalid(pa, why);
             }
         }
         for (i, f) in s.fixtures.iter().enumerate() {

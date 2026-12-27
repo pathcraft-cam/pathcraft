@@ -138,3 +138,32 @@ fn a_region_needs_a_setup_cut_along_z() {
         "{e:?}"
     );
 }
+
+/// A polygon of 10⁵ points (a comb whose teeth run up from a base) validates in bounded time:
+/// the crossing search goes through a spatial grid, not every pair of edges. The same comb with
+/// one tooth bent across its neighbour is refused.
+#[test]
+fn a_polygon_of_a_hundred_thousand_points_is_checked_quickly() {
+    let teeth = 25_000;
+    let comb = |bent: Option<usize>| -> Vec<Value> {
+        let mut p = Vec::with_capacity(4 * teeth);
+        for k in 0..teeth {
+            let x = 2.0 * k as f64;
+            let lean = if bent == Some(k) { 2.5 } else { 0.0 };
+            p.push(json!([x, 0.0]));
+            p.push(json!([x + lean, 10.0]));
+            p.push(json!([x + 1.0 + lean, 10.0]));
+            p.push(json!([x + 1.0, 1.0]));
+        }
+        // Round the base back to the start.
+        p.push(json!([2.0 * teeth as f64, 1.0]));
+        p.push(json!([2.0 * teeth as f64, -1.0]));
+        p.push(json!([0.0, -1.0]));
+        p
+    };
+    let start = std::time::Instant::now();
+    assert_eq!(errors(&job(json!([{ "polygon": comb(None) }]))), vec![]);
+    let e = errors(&job(json!([{ "polygon": comb(Some(500)) }])));
+    assert_eq!(e, vec![("invalid_value", format!("{AT}/0/polygon"))]);
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
