@@ -1,6 +1,6 @@
 //! The parts of a turning move against densely sampled paths: the path the controller follows
 //! between the written values (each joint linear, through `kin::fk`) stays within
-//! `LINEARIZE_TOL` of the IR's path, with the words exact and as rounded.
+//! the dialect's `linearize_tol` of the IR's path, with the words exact and as rounded.
 
 use super::*;
 use crate::MoveCtx;
@@ -197,10 +197,10 @@ fn a_turning_line_stays_within_the_tolerance_exact_and_as_written() {
             let rho = 30.0;
             assert!(n > 1, "{n}");
             assert!(
-                exact <= LINEARIZE_TOL - rounding(c, rho),
+                exact <= c.d.linearize_tol - rounding(c, rho),
                 "{exact} in {n} parts"
             );
-            assert!(rounded <= LINEARIZE_TOL, "{rounded} in {n} parts");
+            assert!(rounded <= c.d.linearize_tol, "{rounded} in {n} parts");
         }
     });
 }
@@ -224,7 +224,7 @@ fn an_arc_about_the_joints_axis_is_one_line() {
         let (n, exact, rounded) = check(c, &q0, &mv, None);
         assert_eq!(n, 1);
         assert!(exact <= 1e-9, "{exact}");
-        assert!(rounded <= LINEARIZE_TOL, "{rounded}");
+        assert!(rounded <= c.d.linearize_tol, "{rounded}");
         // Two whole turns and a quarter, by hint.
         let mv = feed_move(
             to,
@@ -259,8 +259,8 @@ fn an_arc_about_a_line_beside_the_axis_is_cut_into_parts() {
         );
         let (n, exact, rounded) = check(c, &q0, &mv, None);
         assert!(n > 1, "{n}");
-        assert!(exact <= LINEARIZE_TOL - rounding(c, 27.0), "{exact}");
-        assert!(rounded <= LINEARIZE_TOL, "{rounded}");
+        assert!(exact <= c.d.linearize_tol - rounding(c, 27.0), "{exact}");
+        assert!(rounded <= c.d.linearize_tol, "{rounded}");
     });
 }
 
@@ -280,7 +280,7 @@ fn the_count_is_the_fewest_the_bound_allows() {
         let rho = 20.0;
         let cross = (to.p - from.p - Vec3::new(1.0, 0.0, 0.0) * (to.p - from.p).x).length();
         let bound = (a * a * rho + 2.0 * a * (cross + a * rho)) / 8.0;
-        let left = LINEARIZE_TOL - rounding(c, rho);
+        let left = c.d.linearize_tol - rounding(c, rho);
         assert!(bound / (n * n) <= left);
         assert!(bound / ((n - 1.0) * (n - 1.0)) > left, "{n}");
     });
@@ -297,19 +297,23 @@ fn a_move_whose_rounding_leaves_no_budget_is_an_error() {
         let to = pathcraft_kin::fk(c.chain, &q1).unwrap();
         let e = parts(c, &q0, from, &q1, &feed_move(to, Shape::Line)).unwrap_err();
         assert_eq!(e.code, "unsupported");
-        assert!(e.message.contains("rounding"), "{e}");
+        assert!(
+            e.message.contains("200.000 mm from the rotary axis") && e.message.contains("129.9 mm"),
+            "{e}"
+        );
     });
     // Inch output: half the diagonal of a 0.0001 in grid is 0.0022 mm.
     let mut inch = dialects::linuxcnc();
     inch.units = Units::Inch;
     with_ctx(&inch, |c| {
-        assert!(rounding(c, 0.0) > LINEARIZE_TOL);
+        assert!(rounding(c, 0.0) > c.d.linearize_tol);
         let q0 = q(c, 0.0, 0.0, 20.0, 0.0);
         let q1 = q(c, 0.0, 0.0, 20.0, 10.0);
         let from = pathcraft_kin::fk(c.chain, &q0).unwrap();
         let to = pathcraft_kin::fk(c.chain, &q1).unwrap();
         let e = parts(c, &q0, from, &q1, &feed_move(to, Shape::Line)).unwrap_err();
         assert_eq!(e.code, "unsupported");
+        assert!(e.message.contains("post this program in mm"), "{e}");
     });
 }
 

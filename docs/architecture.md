@@ -2641,9 +2641,9 @@ nothing else.
   linear travel is bounded by the IR's travel plus the turn at ρ (`Δx ≤ |Δp| + Δa·ρ`), and an
   arc's parts add their chords' sagitta. The rounding is the written grid's: half its diagonal
   for X, Y and Z, and the angle's half step at ρ; the parts get what is left of
-  `linearize_tol` (`post::LINEARIZE_TOL`, the dialect table's value), and a move with nothing
-  left is an error, as is every move that turns the joint in inch output (4 decimals: 0.0022 mm
-  of linear rounding).
+  `linearize_tol` (the dialect table's), and a move with nothing left is an error, as is every
+  move that turns the joint in inch output (4 decimals: 0.0022 mm of linear rounding; D146,
+  open).
 * Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
 * A G2/G3 block never carries a rotary word (§7).
 

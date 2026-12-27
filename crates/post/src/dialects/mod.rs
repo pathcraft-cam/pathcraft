@@ -77,6 +77,11 @@ pub struct Dialect {
     /// Whether the controller's arc semantics are verified (architecture §6): IR arcs are then
     /// written as G2/G3 in the G17 plane with incremental I/J, otherwise as chords.
     pub arcs: bool,
+    /// How far (mm) the path the controller follows for a move that turns a rotary joint in a
+    /// `Simultaneous` block may lie from the IR's path: the joint-space subdivision bound and the
+    /// rounding of the written words together (architecture §6's dialect table, §12.1). 0.002
+    /// on every dialect.
+    pub linearize_tol: f64,
     /// The controller setting for how closely it cuts an arc, if it has one the machine
     /// definition must state: `None` asks nothing of the machine.
     pub arc_segments: Option<ArcSegments>,

@@ -34,7 +34,7 @@
 //! **Simultaneous blocks (M7.10, module `simultaneous`).** A program with one is judged on the
 //! setup's chain first (`ir::validate_on_chain`). A move in such a block may turn the joint: it
 //! is written in the fewest equal parts whose path, joints linear between the rounded words,
-//! stays within [`LINEARIZE_TOL`] of the IR's, each with the unwrapped rotary word, rounded; an
+//! stays within the dialect's `linearize_tol` of the IR's, each with the unwrapped rotary word, rounded; an
 //! arc about the joint's own axis is one line. Each written point is checked against the travel
 //! and the rotary range. A rapid's parts are `G0`s that turn the joint only with Z at or above
 //! the clearance height and move no Z while it turns. A feed move that turns the joint needs
@@ -55,8 +55,6 @@ mod arc;
 pub mod dialects;
 mod fmt;
 mod simultaneous;
-
-pub use simultaneous::LINEARIZE_TOL;
 
 pub use dialects::Dialect;
 pub use fmt::fmt_fixed;

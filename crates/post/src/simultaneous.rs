@@ -1,6 +1,6 @@
 //! Moves of a `Simultaneous` block that turn the rotary joint (architecture §4, §12.1): the
 //! joint values the post writes for them, and the check that the path the controller follows
-//! stays within [`LINEARIZE_TOL`] of the IR's path.
+//! stays within the dialect's `linearize_tol` of the IR's path.
 //!
 //! Source: the deviation bound of a joint-linear move with one part-side rotary joint,
 //! `pathcraft_kin::joint_move` (the error of linear interpolation in its integral form, Burden
@@ -42,7 +42,10 @@
 //! places, which moves a point at `ρ + l` from the axis by `(ρ + l)·δ`. Both ends' errors are
 //! interpolated linearly along the line in joint space, so the written path lies within
 //! `l + (ρ + l)·δ` of the exact one. That budget comes first; the parts get `t`, what is left
-//! of [`LINEARIZE_TOL`], and a move with nothing left is an error (architecture §12.1).
+//! of `linearize_tol`, and a move with nothing left is an error (architecture §12.1). At
+//! 0.002 mm that is every turning move in inch output (4 places: `l` = 0.0022 mm) and, in mm at
+//! 3 places, a tip more than about 130 mm from the axis; whether to keep that is owner question
+//! D146 (#167).
 
 use super::MoveCtx;
 use super::PostError;
@@ -59,14 +62,12 @@ use pathcraft_kin::JointKind;
 use pathcraft_kin::Joints;
 use pathcraft_kin::Range;
 
-/// How far (mm) the path the controller follows for a move of a `Simultaneous` block may lie
-/// from the IR's path: the subdivision bound and the rounding together (architecture §6, the
-/// dialect table's `linearize_tol`; §12.1).
-pub const LINEARIZE_TOL: f64 = 0.002;
-
 /// The most parts one move is cut into: the chord count the post allows an arc
 /// (`arc::MAX_PIECES`).
 const MAX_PARTS: usize = crate::arc::MAX_PIECES;
+
+/// The IR's tip at a fraction of its move.
+type Tip = Box<dyn Fn(f64) -> Vec3>;
 
 /// The rotary joint of the setup: its index, its direction and a point of its axis.
 #[derive(Debug, Clone, Copy)]
@@ -120,26 +121,56 @@ fn step(places: usize) -> f64 {
 /// The most rounding the written words add to the path of a move whose tip stays within `rho`
 /// of the joint's axis (module docs, "Rounding"), mm.
 pub fn rounding(c: &MoveCtx<'_>, rho: f64) -> f64 {
-    let linear = 0.5 * 3.0_f64.sqrt() * step(c.dec) / c.k;
-    let angle = 0.5 * step(c.d.decimals.deg) * m::PI / 180.0;
-    linear + (rho + linear) * angle
+    let linear = rounding_linear(c);
+    linear + (rho + linear) * rounding_angle(c)
 }
 
-/// What is left of [`LINEARIZE_TOL`] after the rounding at `rho`; an error when nothing is.
+/// What is left of the dialect's `linearize_tol` after the rounding at `rho`; an error when
+/// nothing is: in inch output, whose X, Y and Z grid alone takes more, one that says to post in
+/// mm; otherwise one that names `rho` and the budget.
 fn budget(c: &MoveCtx<'_>, rho: f64) -> Result<f64, PostError> {
+    let tol = c.d.linearize_tol;
+    let linear = rounding(c, 0.0);
     let round = rounding(c, rho);
-    let left = LINEARIZE_TOL - round;
-    if !(left > 0.0) {
+    let left = tol - round;
+    if linear >= tol {
         return Err(err(
             code::UNSUPPORTED,
             format!(
-                "rounding the words of this move to the output grid moves its path by up to \
-                 {round:.6} mm (the tip up to {rho:.3} mm from the rotary axis), more than the \
-                 {LINEARIZE_TOL} mm the written path may leave the toolpath"
+                "a move that turns the rotary axis cannot be written in {} output: rounding X, Y \
+                 and Z to {} places moves its path by up to {linear:.4} mm, more than the \
+                 {tol} mm the written path may leave the toolpath; post this program in mm",
+                match c.d.units {
+                    crate::dialects::Units::Inch => "inch",
+                    crate::dialects::Units::Mm => "mm",
+                },
+                c.dec
+            ),
+        ));
+    }
+    if left.is_nan() || left <= 0.0 {
+        return Err(err(
+            code::UNSUPPORTED,
+            format!(
+                "the tip lies up to {rho:.3} mm from the rotary axis, where rounding the words to \
+                 the output grid moves the path by up to {round:.6} mm, more than the {tol} mm \
+                 the written path may leave the toolpath (the budget runs out near {:.1} mm from \
+                 the axis)",
+                (tol - linear) / rounding_angle(c) - linear
             ),
         ));
     }
     Ok(left)
+}
+
+/// Half the step of the rotary words, radians.
+fn rounding_angle(c: &MoveCtx<'_>) -> f64 {
+    0.5 * step(c.d.decimals.deg) * m::PI / 180.0
+}
+
+/// Half the diagonal of the X, Y and Z grid, mm.
+fn rounding_linear(c: &MoveCtx<'_>) -> f64 {
+    0.5 * 3.0_f64.sqrt() * step(c.dec) / c.k
 }
 
 /// The check of a move that keeps the joint's angle in a `Simultaneous` block, where the angle
@@ -177,44 +208,43 @@ pub fn parts(
     let turn = a1 - a0;
     let to = mv.to.p;
     // The IR's tip at s, the turn's share, what the parts' count rests on.
-    let (tip, rho, cross, sagitta, one_line): (Box<dyn Fn(f64) -> Vec3>, f64, f64, f64, f64) =
-        match mv.shape {
-            Shape::Line => {
-                let p0 = from.p;
-                (
-                    Box::new(move |s| p0 + (to - p0) * s),
-                    j.distance(p0).max(j.distance(to)),
-                    j.across(to - p0).length(),
-                    0.0,
-                    f64::INFINITY,
-                )
-            }
-            Shape::Arc {
+    let (tip, rho, cross, sagitta, one_line): (Tip, f64, f64, f64, f64) = match mv.shape {
+        Shape::Line => {
+            let p0 = from.p;
+            (
+                Box::new(move |s| p0 + (to - p0) * s),
+                j.distance(p0).max(j.distance(to)),
+                j.across(to - p0).length(),
+                0.0,
+                f64::INFINITY,
+            )
+        }
+        Shape::Arc {
+            center,
+            normal,
+            ccw,
+            turns,
+        } => {
+            let arc = WpArc {
+                from: from.p,
+                to,
                 center,
                 normal,
                 ccw,
                 turns,
-            } => {
-                let arc = WpArc {
-                    from: from.p,
-                    to,
-                    center,
-                    normal,
-                    ccw,
-                    turns,
-                };
-                let (r, _, _, _) = arc.geometry();
-                let e = j.distance(center);
-                let a = turn.abs();
-                (
-                    Box::new(move |s| arc.point(s)),
-                    e + r,
-                    r * a,
-                    r * a * a / 8.0,
-                    2.0 * e,
-                )
-            }
-        };
+            };
+            let (r, _, _, _) = arc.geometry();
+            let e = j.distance(center);
+            let a = turn.abs();
+            (
+                Box::new(move |s| arc.point(s)),
+                e + r,
+                r * a,
+                r * a * a / 8.0,
+                2.0 * e,
+            )
+        }
+    };
     let left = budget(c, rho)?;
     if !(rho.is_finite() && cross.is_finite() && sagitta.is_finite()) {
         return Err(err(code::INVALID_IR, "the move is not finite"));
@@ -235,8 +265,9 @@ pub fn parts(
             code::UNSUPPORTED,
             format!(
                 "the move turns the rotary axis by {:.3}° and needs more than {MAX_PARTS} lines \
-                 to stay within {LINEARIZE_TOL} mm of the toolpath",
-                turn * 180.0 / m::PI
+                 to stay within {} mm of the toolpath",
+                turn * 180.0 / m::PI,
+                c.d.linearize_tol
             ),
         ));
     }
@@ -287,7 +318,8 @@ fn check_part(
         code::INVALID_IR,
         format!(
             "a part of the move leaves the toolpath by up to {dev} mm, more than the {left} mm \
-             left of {LINEARIZE_TOL} mm after rounding"
+             left of {} mm after rounding",
+            c.d.linearize_tol
         ),
     ))
 }
