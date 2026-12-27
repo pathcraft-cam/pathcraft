@@ -20,3 +20,7 @@ pathcraft-tool = { path = "../tool" }
 
 [dev-dependencies]
 serde_json.workspace = true
+# The oracle judges linked output in the tests (crates/linking/tests/pose_oracle.rs).
+pathcraft-gcode = { path = "../gcode" }
+pathcraft-mesh = { path = "../mesh" }
+pathcraft-oracle = { path = "../../oracle" }

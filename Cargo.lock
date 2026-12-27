@@ -2117,10 +2117,13 @@ dependencies = [
 name = "pathcraft-linking"
 version = "0.0.0"
 dependencies = [
+ "pathcraft-gcode",
  "pathcraft-geom",
  "pathcraft-ir",
  "pathcraft-job",
  "pathcraft-kin",
+ "pathcraft-mesh",
+ "pathcraft-oracle",
  "pathcraft-strategy",
  "pathcraft-tool",
  "serde_json",
