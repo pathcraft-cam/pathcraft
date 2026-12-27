@@ -2657,6 +2657,11 @@ nothing else.
   bound and the rounding stay within `linearize_tol`: a count from a closed form, never a
   search (§10). Every written end point is the `ik` of a point of the IR path.
 * Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
+* **Leads on pose chains (D147).** Linking lays a pose chain's leads out on the unrolled plane,
+  within the room the chain reports. A lead arc there is no single machine move once wrapped,
+  so linking chords it into joint-linear lines within the dialect's `linearize_tol`, the
+  budget every other joint-linear approximation uses. The oracle's arc chord limit was rejected
+  because the generator does not take the oracle's tolerances (D33).
 * A G2/G3 block never carries a rotary word (§7).
 
 **Research first.** M6.1 and M7.1 collect, from controller documentation and papers only
