@@ -279,6 +279,7 @@ pub fn plan(
                       the tool axis), so the focus follows the surface at any slope and no \
                       slope is held to the Z axis"
                 .to_owned(),
+            at: None,
         });
     }
     let mut off_curve = Found::default();
@@ -327,6 +328,7 @@ pub fn plan(
                     "contour {no} has no length; it is not burnt",
                     no = crate::contour_number(ci)
                 ),
+                at: None,
             });
             continue;
         }
@@ -690,6 +692,7 @@ pub fn plan(
                 num(p.x),
                 num(p.y)
             ),
+            at: None,
         });
     }
     if let Some(p) = gaps.first {
@@ -707,6 +710,7 @@ pub fn plan(
                 num(p.x),
                 num(p.y)
             ),
+            at: None,
         });
     }
     if let (Some(p), Some(fz)) = (lifted.first, ctx.z_feed) {
@@ -738,6 +742,7 @@ pub fn plan(
                 num(p.y),
                 num(lifted.most)
             ),
+            at: None,
         });
     }
     if let Some(p) = defocused.first {
@@ -755,6 +760,7 @@ pub fn plan(
                 num(p.y),
                 num(defocused.most)
             ),
+            at: None,
         });
     }
     Ok(Plan {

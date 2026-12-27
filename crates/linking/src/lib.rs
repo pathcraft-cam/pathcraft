@@ -292,6 +292,7 @@ fn link_with(
             message: "minimum: no model of the material is given here, so the tool retracts \
                       fully between every pair of cuts"
                 .to_owned(),
+            at: None,
         });
     }
     // Whether the chain being linked was reached by a keep-down link (it is then entered there).
@@ -644,6 +645,7 @@ fn link_with(
                 code: MINIMUM_RETRACTS,
                 pointer: format!("{}/linking/retract", p.op_pointer),
                 message,
+                at: None,
             });
         }
     }
@@ -742,6 +744,7 @@ fn taken_links<'a>(
         code: KEEP_DOWN_RETRACTS,
         pointer: format!("{}/linking/retract", p.op_pointer),
         message,
+        at: None,
     };
     // Reordered cuts keep only the links within a group; an operation that offers none is told
     // so as before.
