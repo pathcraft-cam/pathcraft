@@ -1003,12 +1003,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   constant only while the tip's distance ρ from the axis stays constant, so a move whose ρ
   changes varies (ρ 20 → 15 mm with 10° of turn: max/min 1.08). A per-point criterion needs a
   split rule for speed as well as the one for deviation (M7.1).
-- The floor a flat end mill leaves in a wrapped cut (bears on M7.7 and the exit criterion
-  "depth error ≤ `tol.gouge`"): on a pass along the axis the radial tool's flat bottom is a
-  chord, shallower than the intended cylinder by up to √(ρ² + R²) − ρ at the pass edge (Ø6 at
-  ρ = 18 mm: 0.25 mm), and passes leave ridges of about s²/(8ρ) between them; passes around
-  the axis leave the exact cylinder. It is leftover, never a gouge. How the reference models
-  the floor and how depth is measured are the owner's (M7.1).
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a

@@ -2601,6 +2601,12 @@ laser's operations wrap, the other kinds are `unsupported_axis_mode`.
   when the difference, about `R³/(6·r_w²)`, exceeds 0.005 mm, naming the largest tool that fits.
 * What a wrapped job without `verify_part` is verified against is the reference's (D36, an
   oracle path): the cylinder minus the wrapped removals with such walls.
+* **The floor (D144)** of a wrapped removal at depth `d` is the cylinder `ρ = r_w − d`, and
+  depth is measured radially against it. A flat end mill on passes along the axis leaves a
+  chord, shallower by up to `√(ρ² + R²) − ρ` at the pass edge (Ø6 at ρ = 18 mm: 0.25 mm), with
+  ridges of about `s²/(8ρ)` between passes; that shortfall is leftover, never a gouge, and the
+  strategy clears it. The reference cannot model the chord floor because the pass direction is
+  the strategy's (D33), and a band accepting either floor would hide a 0.25 mm shortfall.
 * A straight unrolled move at one depth is a helix about the rotary axis with the tool axis
   turning with it. The IR writes it as an arc about that axis whose `to.axis` is the start
   axis turned by the arc's angle (§4, invariant 3 extended to `Simultaneous` blocks); the post
