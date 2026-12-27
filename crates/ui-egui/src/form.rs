@@ -294,6 +294,10 @@ pub(crate) struct Field {
     /// An optional text whose format leaves it out when there is none (a wood's or a
     /// plastic's kind, M2h.2): left empty, it is written absent, never as an empty text.
     pub omit_empty: bool,
+    /// A number written at this pointer of the same value too, where the value had none or
+    /// the number changed (a drill's cut feed, its plunge feed, M2l.7): a value loaded with
+    /// its own number there keeps it until this field is edited.
+    pub copy_to: Option<String>,
 }
 
 /// A number field's value shown in a second unit as well (M2b.20): a stepover as a fraction of
@@ -357,7 +361,14 @@ impl Field {
             omit_false: false,
             absent_on: false,
             omit_empty: false,
+            copy_to: None,
         }
+    }
+
+    /// A number also written at `ptr` ([`Field::copy_to`]).
+    pub fn copy_to(mut self, ptr: &str) -> Self {
+        self.copy_to = Some(ptr.to_owned());
+        self
     }
 
     /// An optional text the format leaves out when empty ([`Field::omit_empty`]).
@@ -1215,7 +1226,17 @@ impl Form {
                 (true, true) => self.fail(&field.label, &key, "required"),
                 (true, false) => remove(out, &key),
                 (false, _) => match self.read_num(&key, &s, scale(field)) {
-                    Ok(n) => set(out, &key, n),
+                    Ok(n) => {
+                        if let Some(to) = &field.copy_to {
+                            let to = format!("{base}{to}");
+                            let source = &self.source;
+                            let was = source.pointer(&key).and_then(Value::as_f64);
+                            if source.pointer(&to).is_none() || was != n.as_f64() {
+                                set(out, &to, n.clone());
+                            }
+                        }
+                        set(out, &key, n)
+                    }
                     Err(e) => self.fail(&field.label, &key, &e),
                 },
             },

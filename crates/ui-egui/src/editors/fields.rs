@@ -1175,6 +1175,20 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         depth.push(entry.clone());
     }
     out.push(Field::section("Depth", depth));
+    // A drill only plunges (M2l.7): no cut feed of its own; the plunge feed writes it as well,
+    // so the format's required `cut` holds a feed the machine takes.
+    if kind == "drill" {
+        feeds.retain(|f| f.ptr != "/feeds/cut");
+        for f in &mut feeds {
+            if f.ptr == "/feeds/plunge" {
+                *f = f.clone().copy_to("/feeds/cut").tooltip(
+                    "The feed each hole is drilled at, at most the machine's max_plunge feed. \
+                     The operation's cut feed takes the same value: a drill does not cut \
+                     sideways. A feed preset of the tool fills it in.",
+                );
+            }
+        }
+    }
     feeds.extend(c.library_feeds.clone());
     out.push(Field::section("Feeds and speeds", feeds));
 
