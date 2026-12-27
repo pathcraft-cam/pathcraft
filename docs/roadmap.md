@@ -969,11 +969,12 @@ setups, tri-dexel stock and rotary post.
 | M7.18 | Laser engraving wrapped onto a cylinder: M5's laser operation through M7.13's wrap, focus on the surface (after M5's laser, M7.8, M7.13) | 8 | |
 | M7.19 | Corpus: a wrapped slot on cylinders of three diameters, a wrapped pocket with an island and a ring of holes, a part roughed and finished around the axis (a cam generated in code), a wrapped laser engraving; goldens, floors, injected faults (a rotary feed above its limit, a rapid inside the clearance cylinder) and the exit-criterion tests (after M7.14–M7.16, M7.18) | 14 | |
 | M7.20 | Owner sign-off: the wrapped slot and the cam cut on the owner's machine, the corpus programs run in LinuxCNC's simulator; results in gcode.md (waits on the owner; after M7.19) | 6 | |
+| M7.23 | Oracle (oracle-only session, D33; assigned by the owner): each move's per-point tool-tip spread (the highest and lowest tip speed along it over its average) reported as an info in the result, beside M7.6's tip speeds (D156) | 2 | |
 
 Exit criteria:
 - [ ] Wrapped slot on cylinders of 3 diameters: depth error ≤ `tol.gouge`, width error ≤ 0.02 mm (M7.19's three corpus parts, measured by the oracle against M7.7's reference).
 - [ ] Every emitted rotary move: the oracle-reconstructed path stays within `linearize_tol` of the IR path (M7.16's engine test over every rotary corpus program, on M7.6's reconstructed path; M7.10's tests of the bound).
-- [ ] Inverse-time feed: tool-tip speed reconstructed by the oracle within 1 % of the IR feed on every move (M7.16's engine test on M7.6's tip speeds; M7.11's rounding tests).
+- [ ] Inverse-time feed: each move's average tool-tip speed, reconstructed by the oracle, within 1 % of the IR feed (D156; M7.16's engine test on M7.6's tip speeds; M7.11's rounding tests), and each move's per-point spread reported (M7.23).
 
 ## Open
 
@@ -999,12 +1000,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   heightmap, and a rotary setup is judged on the tri-dexel stock (D68), so the oracle refuses
   operation spans there and no M6 or M7 package measures it. `job.run` passes none for a rotary
   setup and warns `engagement_not_measured` at each operation that declares a target (M6.14).
-- M7's inverse-time exit criterion ("tool-tip speed ... within 1 % of the IR feed on every
-  move"): per point or as the move's average (before M7.6; it bears on M7.6, M7.10 and M7.11).
-  `F = f / L` makes only the average tip speed equal f. Inside a joint-linear move the speed is
-  constant only while the tip's distance ρ from the axis stays constant, so a move whose ρ
-  changes varies (ρ 20 → 15 mm with 10° of turn: max/min 1.08). A per-point criterion needs a
-  split rule for speed as well as the one for deviation (M7.1).
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
