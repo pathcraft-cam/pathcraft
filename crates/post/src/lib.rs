@@ -1071,7 +1071,7 @@ fn rotary_setup(
             code::UNSUPPORTED,
             format!(
                 "dialect {} moves its rotary axes the {:?} way; the posts write for continuous \
-                 axes only (D66)",
+                 axes only",
                 d.id, out.wrap
             ),
         ));

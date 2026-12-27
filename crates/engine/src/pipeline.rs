@@ -476,6 +476,14 @@ pub(crate) fn generate(
             Context::from_job_parts(job, machine, setup_index, j, &bbox, &top_by).map_err(fail)?;
         let motion =
             pathcraft_strategy::operation_motion(job, machine, setup_index, j).map_err(fail)?;
+        // A diagnostic's place, from the operation frame the strategy planned in to the
+        // workpiece frame (M2l.12); a place that is not finite is left out.
+        let to_workpiece = motion.inverse();
+        let in_workpiece = |at: Option<Vec3>| {
+            at.map(|p| to_workpiece.point(p))
+                .filter(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+                .map(|p| [p.x, p.y, p.z])
+        };
         let frame = frame_key(&op.tool_axis);
         c.cancel = ctx.cancel.clone();
         c.feed_cap = feed_cap(job.resolve_machine(&ctx.machines), op);
@@ -623,7 +631,7 @@ pub(crate) fn generate(
                 severity,
                 d.code,
                 d.message.clone(),
-                Some(loaded.locate(&d.pointer)),
+                Some(loaded.locate_at(&d.pointer, in_workpiece(d.at))),
             ));
         }
         let mut items = Vec::new();
@@ -692,7 +700,7 @@ pub(crate) fn generate(
                 severity,
                 d.code,
                 d.message.clone(),
-                Some(loaded.locate(&d.pointer)),
+                Some(loaded.locate_at(&d.pointer, in_workpiece(d.at))),
             ));
         }
         // The operation frame's axes are the machine's linear axes, so the feed limits apply as
@@ -1362,6 +1370,7 @@ pub(crate) fn plan_states(
                 t,
                 &Location::Job {
                     pointer: String::new(),
+                    at: None,
                 },
             )
             .ok()
@@ -1499,8 +1508,8 @@ fn verification_part(
                 return Err(CommandError::new(
                     code::UNSUPPORTED,
                     "this setup turns the part on a rotary axis and its operations work on \
-                     drawings only: no part to verify against can be derived for a rotary setup \
-                     (D65); set the setup's `verify_part` to an STL, STEP or 3MF model of the \
+                     drawings only: no part to verify against can be derived for a rotary setup; \
+                     set the setup's `verify_part` to an STL, STEP or 3MF model of the \
                      finished shape. Without a part to verify against no G-code is written",
                 )
                 .at(at("/verify_part")));
@@ -1596,7 +1605,7 @@ fn verification_part(
             Ok((
                 mesh,
                 note(format!(
-                    "verified against a part derived from the drawing and the operations ({n} triangles); `verify_part` with a model of the finished shape checks more (D30)"
+                    "verified against a part derived from the drawing and the operations ({n} triangles); `verify_part` with a model of the finished shape checks more"
                 )),
                 None,
             ))

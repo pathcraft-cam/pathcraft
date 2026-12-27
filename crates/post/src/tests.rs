@@ -1019,7 +1019,7 @@ fn smoothieware_posts_a_small_program_exactly() {
 ; PathCraft job: block
 ; Tool T1: 6 mm flat _2F_
 ; Load this tool, then set Z zero for it before running
-; Not accepted on hardware: written from Smoothieware's docs, D100
+; Not accepted on hardware: written from Smoothieware's docs
 ; Controller config: grbl_mode true
 G21
 G17 G90 G94

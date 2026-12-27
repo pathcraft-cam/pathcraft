@@ -430,7 +430,16 @@ impl Shell {
         self.msgs.set_notices(
             notices
                 .into_iter()
-                .map(|n| (n.code, n.text, Location::Job { pointer: n.pointer }))
+                .map(|n| {
+                    (
+                        n.code,
+                        n.text,
+                        Location::Job {
+                            pointer: n.pointer,
+                            at: None,
+                        },
+                    )
+                })
                 .collect(),
         );
     }

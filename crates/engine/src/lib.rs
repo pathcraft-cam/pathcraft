@@ -163,8 +163,14 @@ pub enum Location {
     /// A line of a G-code program (1-based).
     GcodeLine { line: u32 },
     /// A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into
-    /// the job as the edit would have left it.
-    Job { pointer: String },
+    /// the job as the edit would have left it. `at`: the place in the workpiece frame (mm) a
+    /// diagnostic of an operation is about, where it has one (a piece of material the tool
+    /// cannot reach, a drilled hole's centre, M2l.12).
+    Job {
+        pointer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[f64; 3]>,
+    },
     /// Curves of a drawing, by their indices over every curve of it as the setup reads it
     /// (`geometry.select.curves`, counted from 0), and a place on them: a point in the
     /// workpiece frame (mm). A message names the same curves as contours, numbered from 1
