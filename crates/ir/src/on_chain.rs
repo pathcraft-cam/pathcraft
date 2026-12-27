@@ -28,13 +28,14 @@
 //! vectors seen across an axis is the atan2 of the projections' cross and dot products).
 
 use crate::ARC_RADIUS_TOL;
-use crate::AXIS_TOL;
 use crate::AxisMode;
 use crate::IrError;
 use crate::Item;
 use crate::JointHint;
 use crate::Program;
 use crate::Shape;
+use crate::angle_to_line;
+use crate::arc_axis_tol;
 use crate::code;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
@@ -84,8 +85,9 @@ impl From<Shape> for Path {
 pub struct Turns {
     /// The chain without linear travel limits: the envelope is not this check's question.
     chain: Chain,
-    /// The part-side rotary joint and its direction, on a chain with exactly one rotary joint.
-    rotary: Option<(usize, UnitVec3)>,
+    /// The part-side rotary joint, its direction and its pivot, on a chain with exactly one
+    /// rotary joint.
+    rotary: Option<(usize, UnitVec3, Vec3)>,
 }
 
 impl Turns {
@@ -113,9 +115,12 @@ impl Turns {
             &tool.iter().map(String::as_str).collect::<Vec<_>>(),
         )
         .map_err(|e| format!("the machine's kinematic chain: {e}"))?;
-        let rotary = unlimited
-            .single_part_rotary()
-            .and_then(|r| unlimited.joints().get(r).map(|j| (r, j.dir)));
+        let rotary = unlimited.single_part_rotary().and_then(|r| {
+            match unlimited.joints().get(r).map(|j| (j.dir, j.kind)) {
+                Some((dir, JointKind::Rotary { pivot, .. })) => Some((r, dir, pivot)),
+                _ => None,
+            }
+        });
         Ok(Turns {
             chain: unlimited,
             rotary,
@@ -139,7 +144,7 @@ impl Turns {
         path: Path,
     ) -> Result<Joints, String> {
         let next = self.reach(to, q, hint)?;
-        let Some((r, d)) = self.rotary else {
+        let Some((r, d, pivot)) = self.rotary else {
             return Ok(next);
         };
         let (Some(&q0), Some(&q1)) = (q.0.get(r), next.0.get(r)) else {
@@ -147,7 +152,7 @@ impl Turns {
         };
         let name = self.chain.joints().get(r).map_or("?", |j| j.name.as_str());
         let turn = q1 - q0;
-        let Some((expected, what)) = expected_turn(from, to, d, path)? else {
+        let Some((expected, what)) = expected_turn(from, to, d, pivot, path)? else {
             return Ok(next);
         };
         if (turn - expected).abs() < m::PI {
@@ -216,21 +221,41 @@ fn resolve(chain: &Chain, hint: &[JointHint]) -> Result<Vec<(usize, f64)>, Strin
 }
 
 /// The joint's turn (radians) the move asks for, with what asks it; `None` where the move
-/// leaves the angle free (an axis along the joint's direction at either end of a line).
+/// leaves the angle free (an axis along the joint's direction at either end of a line). The
+/// joint turns about the line through `pivot` along `d`.
+///
+/// Directions are compared at the angle [`arc_axis_tol`] of a radius (D143): on an arc its
+/// radius; at an end of a line the tip's distance ρ from the joint's axis line, so the angle
+/// is the one by which the joint's turn moves the tip by `ARC_RADIUS_TOL`, as on an arc. A tip
+/// within `ARC_RADIUS_TOL` of that line is an error, as an arc of no radius is: the angle
+/// would not bound anything there.
 fn expected_turn(
     from: Pose,
     to: Pose,
     d: UnitVec3,
+    pivot: Vec3,
     path: Path,
 ) -> Result<Option<(f64, &'static str)>, String> {
     let dv = d.get();
     match path {
         Path::Line => {
             let across = |v: Vec3| v - dv * v.dot(dv);
-            let (a, b) = (across(from.axis.get()), across(to.axis.get()));
-            if a.length() <= AXIS_TOL || b.length() <= AXIS_TOL {
+            let mut free = false;
+            for end in [from, to] {
+                let rho = across(end.p - pivot).length();
+                if rho.is_nan() || rho <= ARC_RADIUS_TOL {
+                    return Err(format!(
+                        "the tip {} lies on the rotary joint's axis ({rho} mm from it), where the \
+                         tool axis's direction about the joint is not defined",
+                        end.p
+                    ));
+                }
+                free |= angle_to_line(end.axis.get(), dv) <= arc_axis_tol(rho);
+            }
+            if free {
                 return Ok(None);
             }
+            let (a, b) = (across(from.axis.get()), across(to.axis.get()));
             let alpha = m::atan2(dv.dot(a.cross(b)), a.dot(b));
             Ok(Some((-alpha, "the line's great circle")))
         }
@@ -241,22 +266,20 @@ fn expected_turn(
             turns,
         } => {
             let n = normal.get();
-            let a0 = from.axis;
-            if a0.approx_eq(normal, AXIS_TOL) || a0.approx_eq(-normal, AXIS_TOL) {
+            let flat = |v: Vec3| v - n * v.dot(n);
+            // Directions are compared at the arc's angular tolerance (D143).
+            let tol = arc_axis_tol(flat(from.p - center).length());
+            if angle_to_line(from.axis.get(), n) <= tol {
                 return Ok(Some((0.0, "the arc (its axis along the tool axis)")));
             }
-            let along = if normal.approx_eq(d, AXIS_TOL) {
-                1.0
-            } else if normal.approx_eq(-d, AXIS_TOL) {
-                -1.0
-            } else {
+            if angle_to_line(n, dv) > tol {
                 return Err(format!(
                     "the arc turns the tool axis about {}, which is not the direction {} of the \
                      machine's rotary joint",
                     n, dv
                 ));
-            };
-            let flat = |v: Vec3| v - n * v.dot(n);
+            }
+            let along = if n.dot(dv) > 0.0 { 1.0 } else { -1.0 };
             let (u0, u1) = (flat(from.p - center), flat(to.p - center));
             let s = m::atan2(n.dot(u0.cross(u1)), u0.dot(u1));
             let full = flat(to.p - from.p).length() <= ARC_RADIUS_TOL;

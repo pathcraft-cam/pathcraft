@@ -50,6 +50,7 @@ use pathcraft_geom::Iso3;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
+use pathcraft_geom::m;
 use std::fmt;
 
 mod on_chain;
@@ -257,6 +258,24 @@ impl std::error::Error for IrError {}
 pub const ARC_RADIUS_TOL: f64 = 1e-6;
 /// Tolerance for comparing unit vectors component-wise.
 pub(crate) const AXIS_TOL: f64 = 1e-12;
+
+/// The angle (radians) a tool axis may differ from where an arc of radius `r` (mm) turns it, in a
+/// `Simultaneous` block (D143): an axis that far off moves a point at the arc's radius by at most
+/// [`ARC_RADIUS_TOL`], the scale the radius check accepts, while the rounding of an arc's end
+/// points grows as their coordinates' ulp over `r`, which no fixed angle covers at every radius.
+pub fn arc_axis_tol(r: f64) -> f64 {
+    ARC_RADIUS_TOL / r
+}
+
+/// The angle (radians, 0 to π) between two directions; accurate near 0 and π.
+pub(crate) fn angle_between(a: Vec3, b: Vec3) -> f64 {
+    m::atan2(a.cross(b).length(), a.dot(b))
+}
+
+/// The angle (radians, 0 to π/2) between the lines along two directions.
+pub(crate) fn angle_to_line(a: Vec3, line: Vec3) -> f64 {
+    m::atan2(a.cross(line).length(), a.dot(line).abs())
+}
 
 /// The tool axis at the end of an arc from `from` to `to` about the line through `center` along
 /// `normal`, when the axis turns rigidly with the tip (a `Simultaneous` block, architecture
@@ -576,8 +595,8 @@ pub fn turning_line_problem(from: Pose, to: Pose) -> Option<String> {
 /// Why an arc from `from` to `to` about the line through `center` along `normal` is not a
 /// rigid turn about that line (a `Simultaneous` block, and a pose chain of the strategy
 /// output): a centre that is not finite, a radius that differs between the ends or is zero
-/// (invariant 3), a tool axis at the end that is not the start axis turned with the tip
-/// ([`arc_turned_axis`]). `None` when it is one.
+/// (invariant 3), a tool axis at the end further than [`arc_axis_tol`] of the arc's radius from
+/// the start axis turned with the tip ([`arc_turned_axis`]). `None` when it is one.
 pub fn turning_arc_problem(from: Pose, to: Pose, center: Vec3, normal: UnitVec3) -> Option<String> {
     if !center.is_finite() {
         return Some(format!("arc centre {center} is not finite"));
@@ -588,14 +607,18 @@ pub fn turning_arc_problem(from: Pose, to: Pose, center: Vec3, normal: UnitVec3)
     {
         return Some(p);
     }
+    let n = normal.get();
+    let r = (from.p - center - n * (from.p - center).dot(n)).length();
+    let tol = arc_axis_tol(r);
     match arc_turned_axis(from, to.p, center, normal) {
-        Ok(axis) if axis.approx_eq(to.axis, AXIS_TOL) => None,
+        Ok(axis) if angle_between(axis.get(), to.axis.get()) <= tol => None,
         Ok(axis) => Some(format!(
             "tool axis {} at the arc's end does not turn with the arc: turning {} with the tip \
-             gives {}",
+             gives {}, {:e} rad away (at most {tol:e} rad on an arc of radius {r} mm)",
             to.axis.get(),
             from.axis.get(),
-            axis.get()
+            axis.get(),
+            angle_between(axis.get(), to.axis.get())
         )),
         Err(p) => Some(p),
     }
@@ -814,6 +837,9 @@ impl Program {
         })
     }
 }
+
+#[cfg(test)]
+mod arc_axis_tests;
 
 #[cfg(test)]
 mod tests {

@@ -304,3 +304,90 @@ fn fixed_and_indexed_blocks_are_unchanged() {
     assert_eq!(validate_on_chain(&p, a(0.0, 0.0), &fourth_axis()), Ok(()));
     assert_eq!(validate_on_chain(&p, a(0.0, 0.0), &three_axis()), Ok(()));
 }
+
+/// `v` turned by `angle` towards a direction across it.
+fn tilted(v: Vec3, angle: f64) -> UnitVec3 {
+    let across = UnitVec3::new(v.cross(Vec3::new(0.3, -0.5, 0.8)))
+        .unwrap()
+        .get();
+    UnitVec3::new(v * m::cos(angle) + across * m::sin(angle)).unwrap()
+}
+
+/// D143: on an arc of radius `r`, the normal is along the joint's direction, and the tool axis
+/// along the normal, within `ARC_RADIUS_TOL / r`, and not past it.
+#[test]
+fn an_arcs_directions_are_compared_at_its_angular_tolerance() {
+    let d = UnitVec3::X;
+    for r in [0.01, 1.0, 20.0] {
+        let tol = crate::arc_axis_tol(r);
+        let arc = |normal: UnitVec3, axis: UnitVec3| {
+            let from = Pose::new(Vec3::new(700.0, 0.0, r), axis);
+            let to = Pose::new(Vec3::new(700.0, r, 0.0), axis);
+            let path = Path::Arc {
+                center: Vec3::new(700.0, 0.0, 0.0),
+                normal,
+                ccw: false,
+                turns: 0,
+            };
+            expected_turn(from, to, d, Vec3::ZERO, path)
+        };
+        // The normal off the joint's direction.
+        for k in [0.5, -0.5] {
+            let (turn, _) = arc(tilted(d.get(), k * tol), UnitVec3::Z).unwrap().unwrap();
+            // Clockwise about +X from +Z to +Y: A turns a quarter turn positive.
+            assert!((turn - m::PI / 2.0).abs() < tol, "r = {r}: {turn}");
+        }
+        let past = arc(tilted(d.get(), 1.01 * tol), UnitVec3::Z).unwrap_err();
+        assert!(past.contains("not the direction"), "r = {r}: {past}");
+        // The tool axis along the normal: no joint turns, also for an arc about another line.
+        let normal = UnitVec3::Y;
+        let along = arc(normal, tilted(normal.get(), 0.5 * tol))
+            .unwrap()
+            .unwrap();
+        assert_eq!(along.0, 0.0);
+        let off = arc(normal, tilted(normal.get(), 1.01 * tol)).unwrap_err();
+        assert!(off.contains("not the direction"), "r = {r}: {off}");
+    }
+}
+
+/// D143 by analogy on a straight move: at each end the tool axis is along the joint's direction
+/// within `ARC_RADIUS_TOL / ρ`, ρ the tip's distance from the joint's axis line; a tip on that
+/// line is an error.
+#[test]
+fn a_lines_axis_along_the_joint_is_compared_at_the_tips_distance() {
+    let d = UnitVec3::X;
+    let pivot = Vec3::new(0.0, 3.0, -2.0);
+    for rho in [0.01, 1.0, 20.0] {
+        let tol = crate::arc_axis_tol(rho);
+        let tip = pivot + Vec3::new(400.0, 0.0, rho);
+        let line = |axis: UnitVec3| {
+            let from = Pose::new(tip, axis);
+            let to = Pose::new(tip + Vec3::new(5.0, 0.0, 0.0), UnitVec3::Z);
+            expected_turn(from, to, d, pivot, Path::Line)
+        };
+        assert_eq!(line(tilted(d.get(), 0.5 * tol)), Ok(None), "ρ = {rho}");
+        assert!(
+            line(tilted(d.get(), 1.01 * tol)).unwrap().is_some(),
+            "ρ = {rho}"
+        );
+    }
+    // The tip on the joint's axis, within ARC_RADIUS_TOL of it.
+    let on = pivot + Vec3::new(10.0, 0.0, 0.5e-6);
+    let e = expected_turn(
+        Pose::new(on, UnitVec3::Z),
+        Pose::new(on + Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z),
+        d,
+        pivot,
+        Path::Line,
+    )
+    .unwrap_err();
+    assert!(e.contains("lies on the rotary joint's axis"), "{e}");
+    // In a program: a plunge to the axis of the part.
+    refused(
+        vec![line(
+            Pose::new(Vec3::new(5.0, 0.0, 0.0), UnitVec3::Z),
+            vec![],
+        )],
+        "lies on the rotary joint's axis",
+    );
+}
