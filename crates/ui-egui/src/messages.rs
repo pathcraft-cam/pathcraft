@@ -92,6 +92,9 @@ pub mod code {
     pub const LIBRARY_SAVED: &str = "library_saved";
     /// The open job's linked tools were refreshed from their tool libraries (M2i.7).
     pub const TOOLS_REFRESHED: &str = "tools_refreshed";
+    /// A part joined a job of one part, and the operations that named no part took the
+    /// existing part's id in the same edit (M2m.1).
+    pub const OPS_NAME_PART: &str = "ops_name_part";
     /// An imported tool library holds laser heads, which an import leaves out (M5.10).
     pub const LASERS_NOT_IMPORTED: &str = "lasers_not_imported";
     /// A required editor field is empty; nothing was sent (headline "Required: <field>").
@@ -125,7 +128,7 @@ pub mod code {
     /// An autosave file offered for recovery did not open (M2i.10).
     pub const RECOVERY_FAILED: &str = "recovery_failed";
 
-    pub const ALL: [&str; 34] = [
+    pub const ALL: [&str; 35] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -147,6 +150,7 @@ pub mod code {
         LIBRARY_NOT_SAVED,
         LIBRARY_SAVED,
         TOOLS_REFRESHED,
+        OPS_NAME_PART,
         LASERS_NOT_IMPORTED,
         REQUIRED_FIELD,
         FIELDS_TO_FIX,
@@ -332,6 +336,15 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          is not written until you save.",
         "Check the changes and calculate the job again. Undo takes the whole refresh back; \
          Detach from library in a tool's inspector keeps a tool as the job's alone.",
+    ),
+    ui(
+        code::OPS_NAME_PART,
+        "Operations name their part",
+        "An operation that names no part works on the job's only part. A second part was \
+         imported, so those operations now name the part they worked on, in the same edit as \
+         the import; what they cut does not change.",
+        "Nothing to do. To cut the new part, choose it in an operation's Part field. Undo \
+         takes the import and the names back together.",
     ),
     ui(
         code::LASERS_NOT_IMPORTED,
