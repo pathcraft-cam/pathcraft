@@ -33,6 +33,13 @@ probing, hold and resume) adds failure modes the oracle cannot see, such as lost
 overruns or a resume from the wrong line; if one comes after 1.0, it is a separate crate, not
 reachable from MCP, with its own safety review and owner decision.
 
+**Send to machine (D148, the owner, 2026-12-27)** is no sender: the desktop app writes the
+verified program, the bytes *Export* writes, to a file in its cache folder and starts the user's
+own G-code sender with it, as a preference's command line with a `{file}` placeholder, started
+directly (no shell). It is enabled exactly when *Export* is, reaches no network, exists in the
+desktop app only (never in the CLI, MCP or the control channel, so no agent starts a program)
+and leaves the file in place, since the sender may read it after PathCraft closes.
+
 ---
 
 ## 2. Crate map and layers
@@ -783,6 +790,14 @@ centred at (k + ½)·L/n and spans `width` along the loop.
   profile with tabs and a lead in or out is refused (`unsupported` at `linking`, naming the
   tabs), and a stretch between two tabs reports no room for a lead (`lead_room` and
   `line_room` 0).
+
+* **Tab shape (D149, the owner, 2026-12-27).** `tabs.shape` is `rect` (default) or
+  `triangle`. A triangular tab's section along the loop is a triangle on the tab's span: it
+  rises from the bottom at both ends of `width` to `height` at the middle, so it is defined by
+  the fields a tab already has and needs no new value. The tool climbs and descends its flanks at
+  feed; a flank steeper than the tool's `max_ramp_angle` (when the tool has one) is refused
+  (`invalid_value` at `tabs/shape`, naming both angles). The reference reads the same triangle
+  from the job.
 
 Placement and the wall measure are `strategy::profile::tabs`. The reference places every tab at the
 rule's place, per region, without the move off a barrier and without shared loops, so it
