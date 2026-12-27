@@ -126,6 +126,9 @@ pub struct Waterline {
     pub slope: Option<Slope>,
     /// The order of the loops (M2h.14): level by level, or stack by stack ([`region_order`]).
     pub order: WaterlineOrder,
+    /// The distance between levels along the surface (mm, M2m.9); only `None` is planned so
+    /// far.
+    pub stepover: Option<f64>,
 }
 
 impl Default for Waterline {
@@ -135,6 +138,7 @@ impl Default for Waterline {
             flat_levels: true,
             slope: None,
             order: WaterlineOrder::default(),
+            stepover: None,
         }
     }
 }
@@ -147,6 +151,7 @@ impl Waterline {
             flat_levels: w.flat_levels,
             slope: w.slope,
             order: w.order,
+            stepover: w.stepover,
         }
     }
 }
@@ -227,6 +232,17 @@ struct Spot {
 pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyError> {
     let op = ctx.op_pointer.as_str();
     let axis = fixed_axis(&ctx.tool_axis, op)?;
+    // The stepover along the surface is M2m.9's; until then it is refused, never planned as
+    // evenly spread levels.
+    if w.stepover.is_some() {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{op}/kind/waterline/stepover"),
+            "a waterline's stepover along the surface is not supported yet; leave it out and \
+             set `heights.step_down`"
+                .to_owned(),
+        ));
+    }
     let err =
         |code, field: &str, msg: String| Err(StrategyError::new(code, format!("{op}{field}"), msg));
     let geo_at = format!("{op}/geometry/part");

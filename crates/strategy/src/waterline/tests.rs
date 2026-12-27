@@ -571,6 +571,15 @@ fn open_degenerate_and_bad_input_are_errors() {
         code_at(super::plan(&w, &sel, &good)),
         (code::UNSUPPORTED, format!("{op}/geometry/select/curves"))
     );
+    // A stepover along the surface, until M2m.9 plans it.
+    let along = Waterline {
+        stepover: Some(0.5),
+        ..w.clone()
+    };
+    assert_eq!(
+        code_at(super::plan(&along, &c, &good)),
+        (code::UNSUPPORTED, format!("{op}/kind/waterline/stepover"))
+    );
     // Bad heights.
     for (heights, field) in [
         (step(0.0), "/heights/step_down"),
