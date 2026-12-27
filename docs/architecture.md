@@ -430,8 +430,8 @@ touches nothing else; the variant extends `pathcraft.job/1` (D27).
 vcarve, thread, laser_line, laser_fill) read the curves of a drawing (DXF or SVG), so their part
 must be one; the 3D operations (zlevel, waterline, dropcutter)
 machine a 3D part (STL, STEP or 3MF), the whole of it (`select` `all`; a drawing is
-`unsupported` at `geometry/part`) or, for the waterline, faces of it ("Face selections"
-below); the thread also takes a 3D part's cylindrical faces ("A thread's faces", D139). With several parts in the job, `geometry.part` names the
+`unsupported` at `geometry/part`) or, for the waterline and the raster, faces of it ("Face
+selections" below); the thread also takes a 3D part's cylindrical faces ("A thread's faces", D139). With several parts in the job, `geometry.part` names the
 part. `select` is `all`, `curves` (indices over every curve of the file, closed and open, in the
 order they start in the file) or `regions` (indices over the regions the closed curves nest
 into, even-odd, in the order of their outer curves). The strategies (`strategy::planar`) and the
@@ -470,7 +470,7 @@ part's transform. The check is on the file, not on a face's shape: a changed fil
 every face selection on it, and a change of the tessellation invalidates none.
 
 Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline,
-on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j, and the thread, D139; a strategy
+the raster (`dropcutter`, M2m.5), on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j, and the thread, D139; a strategy
 that does not cut faces, `strategy::cuts_faces`, refuses them with `unsupported` at
 `geometry/select`, naming itself); every other operation returns `unsupported` at
 `geometry/select`, naming itself. Before
