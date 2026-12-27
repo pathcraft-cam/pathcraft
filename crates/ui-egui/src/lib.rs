@@ -57,6 +57,7 @@ pub mod messages;
 pub mod move_turn;
 pub mod nest;
 pub mod panels;
+pub mod path_prompt;
 pub mod pcb;
 pub mod placement;
 pub mod prefs;
@@ -864,6 +865,8 @@ impl Shell {
         self.feeds_prompt_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
         self.recovery_ui(ui.ctx());
+        // Over whatever dialog's action it stands in for (M2l.14).
+        self.path_prompt_ui(ui.ctx());
         self.title_ui(ui.ctx());
         // The keyboard focus, visible on whatever widget has it (M2b.24).
         theme::focus_ring(ui.ctx());

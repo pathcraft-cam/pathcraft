@@ -194,6 +194,10 @@ fn cancel_does_nothing_and_a_failed_dialog_is_an_error() {
         f.message()
     );
     f.h.get_by_label_contains("file dialog failed: no portal");
+    // The path prompt opened (M2l.14); cancelled, it runs nothing.
+    f.click(crate::path_prompt::PATH_CANCEL);
+    assert!(f.ran(from).is_empty());
+    assert!(f.h.state().files.path_prompt.is_none());
     // A relative path from a dialog is refused before any command.
     f.dialog.pick("job.json");
     f.click("Open…");
@@ -826,4 +830,93 @@ fn files_given_at_start_open_as_a_drop() {
     let from = f.log_len();
     f.h.run();
     assert!(!f.ran(from).contains(&"job.open".to_owned()));
+}
+
+/// Where the native dialog fails, the path prompt opens with the dialog's title and starting
+/// place, and the typed path goes on as the dialog's would have (M2l.14): open, import, save
+/// as and export; a path that is not absolute is refused in the prompt.
+#[test]
+fn a_failed_dialog_opens_the_path_prompt() {
+    use crate::path_prompt::PATH_CANCEL;
+    use crate::path_prompt::PATH_FIELD;
+    use crate::path_prompt::PATH_OK;
+    let mut f = Fixture::new(None);
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Open…");
+    f.h.get_by_label("Open a job");
+    assert!(
+        f.message().contains("type the path instead"),
+        "{}",
+        f.message()
+    );
+    // Not absolute: refused in the prompt, which stays open.
+    Script::new(&mut f.h).type_into(PATH_FIELD, "07/job.json");
+    f.click(PATH_OK);
+    assert!(f.ran(from).is_empty());
+    f.h.get_by_label_contains("is not a full path");
+    Script::new(&mut f.h).type_into(PATH_FIELD, JOB);
+    f.click(PATH_OK);
+    assert_eq!(f.ran(from), ["job.open"]);
+    assert!(f.h.state().files.path_prompt.is_none());
+    assert_eq!(paths(&f.stored()), [JOB]);
+
+    // Import part…: filled with the folder it would have started in.
+    f.click("Geometry");
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Import part…");
+    let prompt = f.h.state().files.path_prompt.clone().unwrap();
+    assert_eq!(prompt.title, "Import a part");
+    assert!(
+        prompt.text.starts_with(crate::abs!("/w/07")),
+        "{}",
+        prompt.text
+    );
+    Script::new(&mut f.h).type_into(PATH_FIELD, crate::abs!("/w/block.stl"));
+    f.click(PATH_OK);
+    assert_eq!(f.ran(from), ["part.import", "job.edit"]);
+    f.click("Job");
+
+    // Save as…: filled with the folder and the suggested name; `.pcjob.json` added.
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Save as…");
+    let prompt = f.h.state().files.path_prompt.clone().unwrap();
+    assert!(prompt.text.ends_with("job.json"), "{}", prompt.text);
+    Script::new(&mut f.h).type_into(PATH_FIELD, crate::abs!("/w/out/copy"));
+    f.click(PATH_OK);
+    assert_eq!(f.ran(from), ["job.save"]);
+    assert!(
+        f.files
+            .files()
+            .contains_key(crate::abs!("/w/out/copy.pcjob.json"))
+    );
+
+    // Export G-code…: `.nc` added, exported through job.run.
+    let mut f = Fixture::new(None);
+    f.click("Example: 07-pocket-rect");
+    f.click("Calculate all");
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Export G-code…");
+    Script::new(&mut f.h).type_into(PATH_FIELD, crate::abs!("/w/out/pocket"));
+    f.click(PATH_OK);
+    assert_eq!(f.ran(from), ["job.run"]);
+    assert!(
+        f.files
+            .files()
+            .contains_key(crate::abs!("/w/out/pocket.nc")),
+        "{}",
+        f.message()
+    );
+
+    // Cancel runs nothing.
+    f.click("Geometry");
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Import part…");
+    f.click(PATH_CANCEL);
+    assert!(f.ran(from).is_empty());
+    assert!(f.h.state().files.path_prompt.is_none());
 }
