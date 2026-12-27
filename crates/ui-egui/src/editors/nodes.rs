@@ -453,6 +453,8 @@ impl Shell {
     /// it can be exported and why not, with links to the bottom panel's G-code and Verify tabs
     /// where it is shown at length. A program is a result of its setup, so its inspector
     /// changes nothing: calculating, simulating and exporting are the program bar's (M2g.10).
+    /// It offers *Send to machine* (M2k.1, D148), enabled exactly when Export is, for the
+    /// selected setup's program.
     pub(super) fn program_inspector(&mut self, ui: &mut Ui, id: &str) {
         let quiet = self.quiet_setup();
         let heading = if quiet {
@@ -551,6 +553,21 @@ impl Shell {
                 self.show_tab(BottomTab::Verify);
             }
         });
+        // The selected setup's program goes to the sender, as the ribbon's button sends it.
+        if self.setup.as_deref() == Some(id) {
+            let ready = self.send_ready();
+            let r = ui.add_enabled(
+                ready.is_ok(),
+                ActionButton::new(crate::send::SEND).icon(Icon::Machine),
+            );
+            let r = match &ready {
+                Ok(()) => r.on_hover_text(crate::ribbon::what(crate::send::SEND).unwrap_or("")),
+                Err(why) => r.on_disabled_hover_text(why),
+            };
+            if r.clicked() {
+                self.send_to_machine();
+            }
+        }
     }
 }
 
