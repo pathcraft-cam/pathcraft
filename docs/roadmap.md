@@ -1564,6 +1564,7 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - M6.18: part 51's bosses narrower than the bar, after #140 (the retract from a clean-up pass
   beside such a boss is blocked as contact on the tri-dexel stock; the part has ribs across
   the whole bar until then).
+- M7.10: the post and the engine validate Simultaneous programs with `ir::validate_on_chain`.
 
 **Code structure** (tech-debt review of `main` at #286, 2026-11-18)
 

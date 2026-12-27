@@ -55,6 +55,7 @@ use dialects::Units;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
+use pathcraft_ir::AxisMode;
 use pathcraft_ir::Item;
 use pathcraft_ir::LaserMode;
 use pathcraft_ir::Move;
@@ -393,6 +394,29 @@ fn no_laser(d: &Dialect) -> PostError {
     )
 }
 
+/// Refuses a program with a `Simultaneous` block, which `ir::validate` accepts (M7.3) and no
+/// dialect writes yet (joint-space subdivision and inverse-time feed, roadmap M7.10 and M7.11):
+/// `unsupported_axis_mode` at the block, before anything is written.
+fn refuse_simultaneous(program: &Program) -> Result<(), PostError> {
+    match program
+        .blocks
+        .iter()
+        .enumerate()
+        .find(|(_, b)| b.axis_mode == AxisMode::Simultaneous)
+    {
+        Some((b, block)) => Err(PostError {
+            code: code::UNSUPPORTED_AXIS_MODE,
+            op_id: Some(block.source.op_id.clone()),
+            block: Some(b),
+            item: Some(0),
+            message: "a block whose tool axis turns on its moves (Simultaneous) is not written \
+                      yet"
+            .to_owned(),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// Refuses a program with laser work (an `Item::Laser`, a `MoveKind::Beam`) for a dialect
 /// without a laser mode, at its first such item, before anything is written.
 fn refuse_laser(program: &Program, d: &Dialect) -> Result<(), PostError> {
@@ -641,6 +665,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
             message: e.map_or_else(String::new, |e| e.message),
         }
     })?;
+    refuse_simultaneous(input.program)?;
     refuse_laser(input.program, d)?;
     let arc_note = arc_segments_note(d, m)?;
     match (m.tool_change.procedure, d.tool_change) {
