@@ -42,6 +42,9 @@ use serde_json::Value;
 /// The grid a worked-out side of the stock is rounded to, mm.
 pub const GRID: f64 = 1e-6;
 
+/// The decimals of the [`GRID`].
+pub const GRID_DECIMALS: usize = 6;
+
 /// How close a loaded box must lie to a placement to be shown as it, mm (ten grid steps).
 pub const MATCH: f64 = 1e-5;
 

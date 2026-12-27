@@ -187,6 +187,14 @@ pub(crate) enum Kind {
     SizedCylinder {
         around: Around,
     },
+    /// A box `{min, max}` given by its low corner and its sizes along X, Y and Z (a fixture,
+    /// M2l.6): the corner under `at/0` to `at/2` on a row named `position` (the field's unit
+    /// after it), the sizes under `size/0` to `size/2` on the field's own row. A box whose
+    /// corner and sizes are as loaded keeps the value's numbers exactly; a size must be above
+    /// 0. A problem the validator finds at the box's `min` or `max` marks the row of its axis.
+    CornerBox {
+        position: String,
+    },
 }
 
 /// One button of a [`Kind::Buttons`] row.
@@ -820,6 +828,9 @@ impl Form {
                 Kind::SizedCylinder { .. } => {
                     add(cylinder_keys(&key).iter().any(|k| self.differs(k)))
                 }
+                Kind::CornerBox { .. } => {
+                    add(corner_box_keys(&key).iter().any(|k| self.differs(k)))
+                }
                 Kind::Variant { absent, variants } => {
                     let none = field.placeholder.as_deref().unwrap_or("none");
                     add(self
@@ -1001,6 +1012,18 @@ impl Form {
                 self.load_num(format!("{key}/size/0"), d.as_ref(), scale(field));
                 self.load_num(format!("{key}/size/1"), len.as_ref(), scale(field));
                 self.cylinders.push(key);
+            }
+            Kind::CornerBox { .. } => {
+                let corners = stock_size::corners(v);
+                for i in 0..3 {
+                    let lo = corners.map(|(lo, _)| number(lo[i]));
+                    // The size on the stock's grid, as it reads back.
+                    let size = corners
+                        .map(|(lo, hi)| units::trimmed(hi[i] - lo[i], stock_size::GRID_DECIMALS))
+                        .and_then(|t| parse_num(&t).ok());
+                    self.load_num(format!("{key}/at/{i}"), lo.as_ref(), scale(field));
+                    self.load_num(format!("{key}/size/{i}"), size.as_ref(), scale(field));
+                }
             }
             Kind::List { fields, .. } => {
                 let n = v.and_then(Value::as_array).map_or(0, Vec::len);
@@ -1428,6 +1451,7 @@ impl Form {
                 }
             }
             Kind::SizedBox { around } => self.build_sized(field, &key, around, out),
+            Kind::CornerBox { .. } => self.build_corner_box(field, &key, out),
             Kind::SizedCylinder { around } => self.build_cylinder(field, &key, around, out),
             Kind::List { fields, .. } => {
                 let n = self.count(&key);
@@ -1543,6 +1567,70 @@ impl Form {
         let (lo, hi): (Vec<Value>, Vec<Value>) = [x, y, z].into_iter().unzip();
         set(out, &format!("{key}/min"), Value::Array(lo));
         set(out, &format!("{key}/max"), Value::Array(hi));
+    }
+
+    /// Writes corner box `key` ([`Kind::CornerBox`]) into `out`: as loaded, number for number,
+    /// while its corner and sizes are; else the corner and the corner plus the sizes.
+    fn build_corner_box(&mut self, field: &Field, key: &str, out: &mut Value) {
+        let keys = corner_box_keys(key);
+        let old = out.pointer(key);
+        if stock_size::corners(old).is_some() && !keys.iter().any(|k| self.differs(k)) {
+            return;
+        }
+        let Kind::CornerBox { position } = &field.kind else {
+            return;
+        };
+        let unit = theme::split_unit(&field.label).1;
+        let at_label = with_unit(position, unit.map(|u| format!("({u})")).as_deref());
+        let mut lo = [0.0; 3];
+        let mut hi = [0.0; 3];
+        let mut ok = true;
+        for i in 0..3 {
+            let (ak, sk) = (format!("{key}/at/{i}"), format!("{key}/size/{i}"));
+            let at = self.read_num(&ak, self.text(&ak), scale(field));
+            let size = self.read_num(&sk, self.text(&sk), scale(field));
+            match at.map(|v| v.as_f64()) {
+                Ok(Some(x)) => lo[i] = x,
+                Ok(None) => {
+                    self.fail(&at_label, &ak, "not a number");
+                    ok = false;
+                }
+                Err(e) => {
+                    self.fail(&at_label, &ak, &e);
+                    ok = false;
+                }
+            }
+            match size.map(|v| v.as_f64()) {
+                Ok(Some(x)) if x > 0.0 => hi[i] = x,
+                Ok(Some(_)) => {
+                    self.fail(&field.label, &sk, "above 0");
+                    ok = false;
+                }
+                Ok(None) => {
+                    self.fail(&field.label, &sk, "not a number");
+                    ok = false;
+                }
+                Err(e) => {
+                    self.fail(&field.label, &sk, &e);
+                    ok = false;
+                }
+            }
+        }
+        if !ok {
+            return;
+        }
+        let max: [f64; 3] = [0, 1, 2].map(|i| lo[i] + hi[i]);
+        if max.iter().any(|x| !x.is_finite()) {
+            self.fail(
+                &field.label,
+                &keys[3],
+                "the box's sides are not finite numbers",
+            );
+            return;
+        }
+        let arr = |p: [f64; 3]| Value::Array(p.into_iter().map(round_number).collect());
+        set(out, &format!("{key}/min"), arr(lo));
+        set(out, &format!("{key}/max"), arr(max));
     }
 
     /// Writes sized cylinder `key` ([`Kind::SizedCylinder`]) into `out`: as loaded when its
@@ -1664,6 +1752,26 @@ impl Form {
             }
             if at("/axis") || at("/center") {
                 return Some(format!("{b}/axis"));
+            }
+        }
+        // A corner box's corners ([`Kind::CornerBox`]): `min` marks the corner, `max` the
+        // sizes, of the axis named or else of X.
+        for (end, row) in [("/min", "at"), ("/max", "size")] {
+            let Some(i) = pointer.rfind(end) else {
+                continue;
+            };
+            let (base, rest) = pointer.split_at(i);
+            let axis = match rest.strip_prefix(end) {
+                Some("") => Some(0),
+                Some(r) => r.strip_prefix('/').and_then(|a| a.parse::<usize>().ok()),
+                None => None,
+            };
+            if let Some(a) = axis.filter(|a| *a < 3) {
+                let k = format!("{base}/{row}/{a}");
+                if self.values.contains_key(&format!("{base}/at/0")) && self.values.contains_key(&k)
+                {
+                    return Some(k);
+                }
             }
         }
         if self.values.contains_key(pointer) {
@@ -1833,6 +1941,7 @@ impl Form {
                 self.reset_keys(&keys);
             }
             Kind::SizedCylinder { .. } => self.reset_keys(&cylinder_keys(key)),
+            Kind::CornerBox { .. } => self.reset_keys(&corner_box_keys(key)),
             _ => self.reset_under(key),
         }
     }
@@ -2452,6 +2561,15 @@ impl Form {
             Kind::SizedCylinder { around } => {
                 self.cylinder_ui(ui, salt, field, &key, hint, around);
             }
+            Kind::CornerBox { position } => {
+                let keys = corner_box_keys(&key);
+                let unit = theme::split_unit(&field.label).1;
+                let mut at = field.clone();
+                at.label = with_unit(position, unit.map(|u| format!("({u})")).as_deref());
+                at.hint = None;
+                self.parts_ui(ui, &at, None, true, &["x", "y", "z"], &keys[..3]);
+                self.parts_ui(ui, field, hint, true, &["x", "y", "z"], &keys[3..]);
+            }
             Kind::List { item, fields } => {
                 let (name, _) = theme::split_unit(&field.label);
                 let note = self.list_note(&key, item);
@@ -2946,6 +3064,14 @@ const PLACEMENT_TIP: &str = "Where the part sits in the stock along this axis of
      side, centred its middle on the stock's middle. Custom: the stock keeps where it is, and a \
      new size grows it from its left, front or bottom side.";
 
+/// The value keys of corner box `key` ([`Kind::CornerBox`]): its corner's X, Y and Z, then
+/// its sizes'.
+fn corner_box_keys(key: &str) -> Vec<String> {
+    let at = (0..3).map(|i| format!("{key}/at/{i}"));
+    at.chain((0..3).map(|i| format!("{key}/size/{i}")))
+        .collect()
+}
+
 /// The label of the field whose value key is `key` (fields at `base`).
 fn label_of(fields: &[Field], base: &str, key: &str) -> Option<String> {
     for f in fields {
@@ -2959,6 +3085,18 @@ fn label_of(fields: &[Field], base: &str, key: &str) -> Option<String> {
                 .and_then(|i| i.parse::<usize>().ok())
                 .and_then(|i| stock_size::LABELS.get(i));
             return Some(place.map_or_else(|| f.label.clone(), |l| (*l).to_owned()));
+        }
+        if let Kind::CornerBox { position } = &f.kind
+            && let Some(rest) = key.strip_prefix(&format!("{k}/"))
+        {
+            if rest.starts_with("at/") {
+                let unit = theme::split_unit(&f.label).1;
+                return Some(with_unit(
+                    position,
+                    unit.map(|u| format!("({u})")).as_deref(),
+                ));
+            }
+            return Some(f.label.clone());
         }
         let own = key == k
             || key == format!("{k}#")
