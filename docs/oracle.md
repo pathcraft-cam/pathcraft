@@ -615,7 +615,9 @@ pub trait HeightField: StockModel {
      tool's radius, within `safe_r` of the axis and within the stock's extent along it), is
      judged at its lower end: below `safe_r − height_noise_mm` it is `rapid_clearance` at its
      line, the height the value and `safe_r` the limit (`height_noise_mm` is an existing value
-     in a new use, for the owner). The joint-space bound does not enter: the move's ends hold
+     in a new use, for the owner). A rapid across the part reported so is still judged against
+     the stock, as one below a table's clearance plane is, so stock it touches is also
+     `rapid_contact` on either model (#153); a turning one is judged at its lower end alone. The joint-space bound does not enter: the move's ends hold
      the height's least value exactly. A rapid along the tool axis alone (an approach, a
      retract) is the standoff's. A piece wholly beyond the cylinder (judged, as the rule is, at
      the move's ends) touches no stock and needs no stock sweep; one inside it, and every feed,
