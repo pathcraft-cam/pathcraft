@@ -229,6 +229,7 @@ fn tabs_that_cannot_hold_are_refused() {
             count: u32::MAX,
             width: 1e-12,
             height: 2.0,
+            shape: pathcraft_job::TabShape::Rect,
         }),
     });
     let e = plan(&k, &ctx(vec![rect(0.0, 0.0, 40.0, 20.0)])).unwrap_err();
@@ -491,6 +492,7 @@ fn tabbed(side: ProfileSide, count: u32, width: f64) -> OpKind {
             count,
             width,
             height: 2.0,
+            shape: pathcraft_job::TabShape::Rect,
         }),
     })
 }
