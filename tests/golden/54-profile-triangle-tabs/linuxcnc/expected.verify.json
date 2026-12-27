@@ -1,0 +1,269 @@
+{
+  "blind_spot": "Heightmap blind spot: a defect that contains no cell centre is missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and coverage the blind spot remains (up to half a cell wide on walls parallel to the grid), and the achievable surface counts a strip up to half a cell diagonal wide along walls as out of the tool's reach.",
+  "counts": {
+    "ignored_leftover": 12,
+    "part_not_held": 1
+  },
+  "engagement": {
+    "edge_offset_mm": 0.03535533905932738,
+    "operations": [
+      {
+        "cutting_moves": 130,
+        "descending_max": {
+          "at": [
+            3.047374820288608,
+            0.5921295273051385,
+            -5.918179487179487
+          ],
+          "axial_depth_mm": 5.918179487179487,
+          "column": 1,
+          "deg": 136.5923984272608,
+          "file": 0,
+          "line": 125,
+          "mean_axial_depth_mm": 2.097799521721801
+        },
+        "max": {
+          "at": [
+            82.41591302999335,
+            3.0591548335671965,
+            -6.0
+          ],
+          "axial_depth_mm": 6.0,
+          "column": 1,
+          "deg": 137.30013106159896,
+          "file": 0,
+          "line": 109,
+          "mean_axial_depth_mm": 2.2061855670103094
+        },
+        "name": "profile"
+      }
+    ]
+  },
+  "files": [
+    {
+      "counts": {
+        "ignored_leftover": 12,
+        "part_not_held": 1
+      },
+      "moves": 139,
+      "name": "T1",
+      "pass": true,
+      "removed_volume_mm3": 2693.947830352209
+    }
+  ],
+  "findings": [
+    {
+      "at": [
+        78.625,
+        49.625,
+        0.0
+      ],
+      "code": "part_not_held",
+      "column": 1,
+      "detail": "area_mm2=3945.0925000000007",
+      "file": 0,
+      "limit": -4.0,
+      "line": 106,
+      "message": "a part beside a tab is cut free: its material at the tab's top (z = -4 mm) does not reach the stock's edge (3945.0925000000007 mm² free)",
+      "severity": "warn",
+      "value": 3945.0925000000007
+    },
+    {
+      "at": [
+        74.325,
+        1.475,
+        -4.249495506286621
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=11.012500000000003",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 11.012500000000003 mm², up to 1.750504493713379 mm above the target",
+      "severity": "metric",
+      "value": 1.750504493713379
+    },
+    {
+      "at": [
+        8.675,
+        1.475,
+        -4.2494964599609375
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=11.012500000000003",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 11.012500000000003 mm², up to 1.7505035400390625 mm above the target",
+      "severity": "metric",
+      "value": 1.7505035400390625
+    },
+    {
+      "at": [
+        74.325,
+        51.525000000000006,
+        -4.249499320983887
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=11.012500000000003",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 11.012500000000003 mm², up to 1.7505006790161133 mm above the target",
+      "severity": "metric",
+      "value": 1.7505006790161133
+    },
+    {
+      "at": [
+        8.675,
+        51.525000000000006,
+        -4.249500274658203
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=11.012500000000003",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 11.012500000000003 mm², up to 1.7504997253417969 mm above the target",
+      "severity": "metric",
+      "value": 1.7504997253417969
+    },
+    {
+      "at": [
+        5.025,
+        2.825,
+        -5.963879585266113
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 0.0025000000000000005 mm², up to 0.03612041473388672 mm above the target",
+      "severity": "metric",
+      "value": 0.03612041473388672
+    },
+    {
+      "at": [
+        77.97500000000001,
+        2.825,
+        -5.963879585266113
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 0.0025000000000000005 mm², up to 0.03612041473388672 mm above the target",
+      "severity": "metric",
+      "value": 0.03612041473388672
+    },
+    {
+      "at": [
+        5.025,
+        50.175000000000004,
+        -5.963879585266113
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 0.0025000000000000005 mm², up to 0.03612041473388672 mm above the target",
+      "severity": "metric",
+      "value": 0.03612041473388672
+    },
+    {
+      "at": [
+        77.97500000000001,
+        50.175000000000004,
+        -5.963879585266113
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 0.0025000000000000005 mm², up to 0.03612041473388672 mm above the target",
+      "severity": "metric",
+      "value": 0.03612041473388672
+    },
+    {
+      "at": [
+        5.075,
+        2.7750000000000004,
+        -5.964395999908447
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 0.0025000000000000005 mm², up to 0.035604000091552734 mm above the target",
+      "severity": "metric",
+      "value": 0.035604000091552734
+    },
+    {
+      "at": [
+        77.92500000000001,
+        2.7750000000000004,
+        -5.964395999908447
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 0.0025000000000000005 mm², up to 0.035604000091552734 mm above the target",
+      "severity": "metric",
+      "value": 0.035604000091552734
+    },
+    {
+      "at": [
+        5.075,
+        50.225,
+        -5.964395999908447
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 0.0025000000000000005 mm², up to 0.035604000091552734 mm above the target",
+      "severity": "metric",
+      "value": 0.035604000091552734
+    },
+    {
+      "at": [
+        77.92500000000001,
+        50.225,
+        -5.964395999908447
+      ],
+      "code": "ignored_leftover",
+      "column": 0,
+      "detail": "area_mm2=0.0025000000000000005",
+      "file": 0,
+      "line": 0,
+      "message": "leftover in a declared ignore region: 0.0025000000000000005 mm², up to 0.035604000091552734 mm above the target",
+      "severity": "metric",
+      "value": 0.035604000091552734
+    }
+  ],
+  "metrics": {
+    "achievable_surface": true,
+    "cell_coarsened": false,
+    "cell_mm": 0.05,
+    "coverage_pct": 100.0,
+    "fk_subdivision_mm": 0.0,
+    "grid_cells": 2100400,
+    "ignored_leftover_area_mm2": 44.07000000000002,
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 0.0,
+    "part_closed": true,
+    "removed_volume_mm3": 2693.9478303527835,
+    "sweep_error_mm": 0.0025000000000000005,
+    "tol_gouge_mm": 0.01,
+    "tol_leftover_mm": 0.02
+  },
+  "pass": true
+}

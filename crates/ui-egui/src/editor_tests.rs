@@ -696,6 +696,8 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     type_into(&mut h, "Tabs per curve", "4");
     type_into(&mut h, "Tab width (mm)", "5");
     type_into(&mut h, "Tab height (mm)", "1.5");
+    // Triangular tabs (D149), from the choice in words.
+    choose(&mut h, "Tab shape", "Triangle");
     click(&mut h, "Advanced operation fields");
     choose(&mut h, "Direction", "Climb");
     choose(&mut h, "Lead-in", "Arc");
@@ -706,7 +708,8 @@ fn profile_drill_and_rotary_values_go_through_the_engine() {
     assert_eq!(
         op["kind"],
         json!({ "profile": { "side": "inside", "direction": "climb",
-                             "tabs": { "count": 4, "width": 5.0, "height": 1.5 } } })
+                             "tabs": { "count": 4, "width": 5.0, "height": 1.5,
+                                       "shape": "triangle" } } })
     );
     assert_eq!(op["linking"]["lead_in"], json!({ "arc": { "r": 2.0 } }));
 
