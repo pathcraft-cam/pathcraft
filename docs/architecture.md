@@ -2583,8 +2583,8 @@ axis, the second is arc length at `r_w`, heights are radial distances from that 
 The joint is the setup's rotary workholding joint; profile, pocket, drill, engrave and the
 laser's operations wrap, the other kinds are `unsupported_axis_mode`.
 
-* **The map (D145).** The drawing's point `(x, σ)` at height `h` lies at
-  `O + x·u + (r_w − h)·R_u(−σ/r_w)·Ẑ`: `O` is the WCS origin, which lies on the axis (D63),
+* **The map (D145).** The drawing's point `(x, σ)` at height `h` (radial, negative below the
+  surface) lies at `O + x·u + (r_w + h)·R_u(−σ/r_w)·Ẑ`: `O` is the WCS origin, on the axis (D63),
   `u` the joint's unit direction from the machine with its sign, `R_u(θ)` the turn by θ about
   `u`. So `σ = 0` is the top (+Z), and the point at `σ` is under the tool when the joint stands
   at `a = σ/r_w` rad, kin's convention for a part-side joint (tool axis `R_u(−a)·Ẑ`). Seen from
