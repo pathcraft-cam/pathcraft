@@ -877,9 +877,12 @@ the whole tool. Planning sizes are capped (`too_large`), never truncated.
 
 **Slope regions** (D53, `strategy::slope`). `slope: { min_deg, max_deg }` limits a raster or a
 waterline to where the part has that slope (a raster for the shallow part, a waterline for the
-steep rest). A cutter position belongs to the region when its footprint covers a facet in the
-range, so the region is conservative: an operation keeps every cut it would make on those
-facets, and two ranges that meet overlap along the dividing slope.
+steep rest). A cutter position belongs to the region when its contact with the part lies on a
+facet in the range (**D160**, the owner, 2026-12-27): a position whose cutter touches no facet in
+the range, beside the part or over a facet outside it, is left out, so a slope range never cuts
+below the part's surface beside it. Two ranges that meet share the positions whose contact lies
+on the dividing slope. (A footprint rule, every position whose footprint covers a facet in the
+range, would cut a slot round a part's foot down to `heights.bottom` and can free the part.)
 
 **What a 3D operation declares.** The oracle's `scallop_max` (oracle.md §3: "from the
 operation") is, for the setup, the largest an enabled operation declares, at least the default
