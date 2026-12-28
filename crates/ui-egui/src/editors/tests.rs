@@ -2023,10 +2023,20 @@ fn a_preset_without_a_material_is_edited_as_the_default() {
 }
 
 /// M2m.15: a setup added beside another starts from the current setup: its stock, material,
-/// work offset and origin are filled in, and its name is all a user has to give.
+/// work offset and origin, workholding and clearance are filled in, and its name is all a user has to give.
 #[test]
 fn a_new_setup_starts_from_the_current_one() {
     let mut h = pocket_job();
+    // A clearance of its own on the current setup, to be copied with the rest.
+    let clearance = json!({ "plane": { "clearance_z": 25.0, "safe_z": 30.0 } });
+    let p =
+        json!({ "patch": [{ "op": "add", "path": "/setups/0/clearance", "value": clearance }] });
+    assert!(
+        h.state_mut().edit("job.edit", p).is_some(),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    h.run();
     click(&mut h, "Job");
     let sent = edits_sent(&h);
     click(&mut h, "Add setup");
@@ -2036,9 +2046,10 @@ fn a_new_setup_starts_from_the_current_one() {
     let job = h.state().job().unwrap();
     let (top, second) = (&job["setups"][0], &job["setups"][1]);
     assert_eq!(second["id"], "second");
-    for key in ["stock", "wcs"] {
+    for key in ["stock", "wcs", "workholding", "clearance"] {
         assert_eq!(second[key], top[key], "{key}");
     }
+    assert_eq!(second["clearance"], clearance);
     assert_eq!(second["operations"], json!([]));
 }
 

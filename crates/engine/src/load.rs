@@ -156,9 +156,21 @@ pub(crate) fn no_open_job() -> CommandError {
     )
 }
 
-/// A path from the root (`/…`, `\\…`) or with a drive letter (`C:…`).
+/// A path from the root (`/…`, `\\…`), with a drive letter (`C:…`), or with a front end's
+/// own scheme of more than one letter before any separator (`builtin:examples/…`, the built-in
+/// examples, M2m.15): none is read beside the job file.
 pub(crate) fn is_absolute(path: &str) -> bool {
-    path.starts_with('/') || path.starts_with('\\') || path.get(1..2) == Some(":")
+    path.starts_with('/')
+        || path.starts_with('\\')
+        || path.get(1..2) == Some(":")
+        || has_scheme(path)
+}
+
+/// Whether `path` starts with a scheme of more than one letter (`builtin:`), before any
+/// separator; one letter is a drive.
+fn has_scheme(path: &str) -> bool {
+    let head = path.split(['/', '\\']).next().unwrap_or_default();
+    head.find(':').is_some_and(|i| i > 1)
 }
 
 /// `rel` resolved against the directory of `base` (a file path); absolute paths stay. Under a

@@ -856,30 +856,56 @@ fn save_names_the_parts_relative_to_the_new_file() {
     r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
         .unwrap();
 
-    // An absolute part path: relative to the job's file once saved.
-    let mut job = base();
-    job["parts"][0]["source"]["path"] = json!("/w/parts/part.dxf");
-    job["parts"][0]["source"]["sha256"] = json!(sha256::hex(dxf));
-    host.0
-        .borrow_mut()
-        .insert("/w/parts/part.dxf".into(), dxf.to_vec());
-    r.invoke(&mut ctx, "job.open", json!({ "job": job, "discard": true }))
+    // An absolute part path in the job's folder: relative to the job's file once saved; one
+    // outside it stays absolute (a `..` path would resolve elsewhere under a linked folder).
+    for (part, want) in [
+        ("/w/jobs/parts/part.dxf", "parts/part.dxf"),
+        ("/w/parts/part.dxf", "/w/parts/part.dxf"),
+    ] {
+        let mut job = base();
+        job["parts"][0]["source"]["path"] = json!(part);
+        job["parts"][0]["source"]["sha256"] = json!(sha256::hex(dxf));
+        host.0.borrow_mut().insert(part.into(), dxf.to_vec());
+        r.invoke(&mut ctx, "job.open", json!({ "job": job, "discard": true }))
+            .unwrap();
+        let v = r
+            .invoke(&mut ctx, "job.save", json!({ "path": "/w/jobs/a.json" }))
+            .unwrap();
+        assert!(!v["diagnostics"].to_string().contains("part_paths_relative"));
+        let saved: Value = serde_json::from_slice(&host.0.borrow()["/w/jobs/a.json"]).unwrap();
+        assert_eq!(saved["parts"][0]["source"]["path"], want);
+        r.invoke(
+            &mut ctx,
+            "job.open",
+            json!({ "path": "/w/jobs/a.json", "discard": true }),
+        )
         .unwrap();
-    r.invoke(&mut ctx, "job.save", json!({ "path": "/w/jobs/a.json" }))
-        .unwrap();
-    let saved: Value = serde_json::from_slice(&host.0.borrow()["/w/jobs/a.json"]).unwrap();
-    assert_eq!(saved["parts"][0]["source"]["path"], "../parts/part.dxf");
-    host.0
-        .borrow_mut()
-        .insert("/w/jobs/../parts/part.dxf".into(), dxf.to_vec());
+        r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+            .unwrap();
+    }
+
+    // A job opened from a relative path saved to an absolute one: no path between them is
+    // known, so the part path stays and the warning says it is now read beside the new file.
     r.invoke(
         &mut ctx,
         "job.open",
-        json!({ "path": "/w/jobs/a.json", "discard": true }),
+        json!({ "path": JOB_PATH, "discard": true }),
     )
     .unwrap();
-    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.save",
+            json!({ "path": "/abs/out/plate.json" }),
+        )
         .unwrap();
+    let saved: Value = serde_json::from_slice(&host.0.borrow()["/abs/out/plate.json"]).unwrap();
+    assert_eq!(saved["parts"][0]["source"]["path"], "part.dxf");
+    let d = v["diagnostics"].to_string();
+    assert!(
+        d.contains("part_paths_relative") && d.contains("now read from the folder of /abs/out"),
+        "{d}"
+    );
 
     // Another drive: written as it is, said.
     let mut job = base();
@@ -993,4 +1019,51 @@ fn an_undo_after_save_as_still_finds_the_part() {
         .unwrap();
     r.invoke(&mut ctx, "job.redo", json!({})).unwrap();
     assert_eq!(path(&ctx), "../jobs/copy.dxf");
+}
+
+/// M2m.15: a built-in example saved elsewhere names its part by its `builtin:` path, which is
+/// absolute (never read beside the new file), and the saved job opens again and generates.
+#[test]
+fn a_saved_example_reads_its_built_in_part() {
+    let r = Registry::new();
+    let dxf = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+    let (mut ctx, host, _) = open_ctx();
+    let mut job = base_job();
+    job["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    job["parts"][0]["source"]["sha256"] = json!(sha256::hex(dxf));
+    let example = "builtin:examples/x/job.json";
+    host.0
+        .borrow_mut()
+        .insert(example.into(), serde_json::to_vec(&job).unwrap());
+    host.0
+        .borrow_mut()
+        .insert("builtin:examples/x/part.dxf".into(), dxf.to_vec());
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "path": example, "discard": true }),
+    )
+    .unwrap();
+    let v = r
+        .invoke(&mut ctx, "job.save", json!({ "path": "/w/x.json" }))
+        .unwrap();
+    assert!(v["diagnostics"].to_string().contains("part_paths_relative"));
+    let saved: Value = serde_json::from_slice(&host.0.borrow()["/w/x.json"]).unwrap();
+    assert_eq!(
+        saved["parts"][0]["source"]["path"],
+        "builtin:examples/x/part.dxf"
+    );
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "path": "/w/x.json", "discard": true }),
+    )
+    .unwrap();
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+    assert!(crate::load::is_absolute("builtin:examples/x/part.dxf"));
+    assert!(!crate::load::is_absolute("part.dxf"));
 }
