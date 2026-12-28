@@ -1607,7 +1607,9 @@ tests of a tri-dexel feed move's rays (each Z ray's new height and shank excess,
 ray's chord, all read from the stock before the move) and the cuts of its X and Y rays, one
 layer an item (a layer's rays are its own; the removed lengths are summed afterwards in the
 reference's order, and a move one of whose rays could pass `dexel_intervals_max` is cut on the
-calling thread in that order, where the reference stops), the
+calling thread in that order, where the reference stops), the chords of a tilted move's rays
+(`TriDexel::cut_tilted`, M7.21: geometry of the cutter, the move and the ray alone; the rays are
+then read and cut on the calling thread in their order), the
 per-cell values of the comparison with the part (step 4), the dilation of the part's envelope by
 `allowance_xy` (the same disc filter; a part with a height of −0.0 keeps the per-cell loop, where
 the order of the operands decides the sign of a zero), the disc filter of the flat closing
