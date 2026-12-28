@@ -242,9 +242,7 @@ pub fn plan(
         for run in &traced.runs {
             for stretch in kept(run, top) {
                 let first = stretch.first().and_then(|s| s.rho).unwrap_or(level);
-                if let Some(c) =
-                    radial.chain(stretch, false, top + top_cusp - first, chains.len())?
-                {
+                if let Some(c) = radial.chain(stretch, top + top_cusp - first, chains.len())? {
                     chains.push(c);
                 }
             }
