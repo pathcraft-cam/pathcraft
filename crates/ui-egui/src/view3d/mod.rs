@@ -1836,7 +1836,11 @@ impl View3d {
             } else {
                 "click to add"
             };
-            let text = format!("{} · {what}", h.describe());
+            // Its kind and slope against the tool axis (M2m.15), where the scene reads them.
+            let text = match scene.face_kind(&c.part, face) {
+                Some(k) => format!("{} · {} · {what}", h.describe(), groups::kind_words(k)),
+                None => format!("{} · {what}", h.describe()),
+            };
             let font = egui::FontId::proportional(crate::theme::size::SMALL + 1.0);
             let galley = painter.layout_no_wrap(text, font, crate::theme::color::HEADING);
             let pos = at + egui::vec2(14.0, 10.0);

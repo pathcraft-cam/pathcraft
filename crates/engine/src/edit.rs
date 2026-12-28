@@ -406,6 +406,15 @@ impl JobDoc {
         self.saved != Some(self.state)
     }
 
+    /// Takes `paths` (one per part, in order) as the parts' source paths, with no undo step:
+    /// `job.save` names the same files relative to the job's new file (M2m.15). A step undone
+    /// past the save sets the paths it recorded.
+    pub fn set_part_paths(&mut self, paths: &[String]) {
+        for (part, p) in self.job.parts.iter_mut().zip(paths) {
+            p.clone_into(&mut part.source.path);
+        }
+    }
+
     pub fn mark_saved(&mut self, path: String) {
         self.path = Some(path);
         self.saved = Some(self.state);

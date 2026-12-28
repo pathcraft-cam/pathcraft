@@ -60,6 +60,8 @@ pub struct MachineSummary {
     pub dialect: String,
     /// Every axis, in the order of the machine file.
     pub axes: Vec<AxisSummary>,
+    /// The kinds of head it carries (M2m.15): `spindle`, then `laser` when it has one.
+    pub heads: Vec<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notes: String,
     /// Where the front end found it: `builtin:machines/<file>` for the built-in library, else
@@ -109,6 +111,7 @@ impl Command for List {
                         { "name": "Y", "kind": "linear", "dir": [0.0, 1.0, 0.0], "min": 0.0, "max": 300.0 },
                         { "name": "Z", "kind": "linear", "dir": [0.0, 0.0, 1.0], "min": -80.0, "max": 0.0 }
                     ],
+                    "heads": ["spindle"],
                     "notes": "A generic 3-axis desktop router for tests and examples; not a product. Limits are typical values, check your machine."
                 }]))),
             }],
@@ -167,6 +170,10 @@ impl Command for List {
                                     removable: *removable,
                                 },
                             })
+                            .collect(),
+                        heads: std::iter::once("spindle")
+                            .chain(m.laser.as_ref().map(|_| "laser"))
+                            .map(str::to_owned)
                             .collect(),
                         notes: m.notes.clone(),
                         source: source.map(|s| s.from.clone()),

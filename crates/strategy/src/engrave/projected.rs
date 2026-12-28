@@ -24,11 +24,11 @@
 //! **What is not engraved is said.** The tool engraves only where the part lies under the
 //! curve (a needle finds its surface there, the part's edges found by bisection): where the
 //! curve leaves the part the run feeds out at the edge and the next starts where the curve meets
-//! the part again (`off_part`, with the first place and the count). Riding the part's edge
-//! there instead would take the tool down the part's side into the stock beside it, as deep as
-//! its flutes reach, where no surface bounds the depth. Where the cutter has no part within its
-//! radius on the part's stretches the tool lifts out too (`off_part`, with the first stretch and
-//! the total length). Where the lowered tip stays above the surface under the curve (a wall
+//! the part again (`off_part`, with the first place and the length of curve off the part).
+//! Riding the part's edge there instead would take the tool down the part's side into the stock
+//! beside it, as deep as its flutes reach, where no surface bounds the depth. Where the cutter
+//! has no part within its radius on the part's stretches the tool lifts out too (`off_part`,
+//! with the first stretch and the total length). Where the lowered tip stays above the surface under the curve (a wall
 //! steeper than the tool cuts holds its rim up, or the bottom does) the tool cuts the depth into
 //! that wall and the line under the curve is missing there, and shallower than the depth beside
 //! it: `unreachable`, with the first place, the count of samples and the most the tip stays
@@ -83,12 +83,14 @@ const REACH_TOL: f64 = 0.001;
 /// most 0.5 mm) halved 40 times, below 1e-12 mm.
 const EDGE_STEPS: usize = 40;
 
-/// Places of a kind along the curves: the first, how many samples, the most (mm).
+/// Places of a kind along the curves: the first, how many samples, the most (mm), and the
+/// length of curve they stand for (mm, M2m.15: each sample its step along the chord).
 #[derive(Debug, Clone, Copy, Default)]
 struct Found {
     first: Option<Vec2>,
     count: usize,
     most: f64,
+    along: f64,
 }
 
 impl Found {
@@ -96,6 +98,12 @@ impl Found {
         self.first.get_or_insert(p);
         self.count = self.count.saturating_add(1);
         self.most = self.most.max(by);
+    }
+
+    /// A sample at `p` standing for `step` mm of the curve.
+    fn add_along(&mut self, p: Vec2, step: f64) {
+        self.add(p, 0.0);
+        self.along += step;
     }
 }
 
@@ -330,7 +338,7 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
                 match surface {
                     None => {
                         if i < k {
-                            off_curve.add(p, 0.0);
+                            off_curve.add_along(p, (b - a).length() / k as f64);
                         }
                     }
                     Some(z) => {
@@ -491,11 +499,11 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
             code: dropcutter::OFF_PART,
             pointer: format!("{op}/geometry"),
             message: format!(
-                "the curves leave part `{}` at {} samples, the first at ({}, {}): the tool \
+                "the curves leave part `{}` along {} mm, the first at ({}, {}): the tool \
                  feeds out at the part's edge and comes back down where the curve meets the \
                  part again; beyond the edge nothing is engraved",
                 onto.part,
-                off_curve.count,
+                num(off_curve.along),
                 num(p.x),
                 num(p.y)
             ),

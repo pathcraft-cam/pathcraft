@@ -64,6 +64,9 @@ pub(crate) struct OpContext {
     /// An inlay's plug (M5.40): its row of what it shares with its pocket
     /// (`crate::inlay::plug_row`), shown in place of the values the plug takes from it.
     pub plug: Option<Field>,
+    /// The operation reads no part (M2m.15): engraved text, or a pocket that clears a
+    /// V-carving; its part choice is never required.
+    pub reads_no_part: bool,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
@@ -196,7 +199,15 @@ pub(crate) const FACES_NOTE: &str = "The waterline cuts only near the chosen fac
 /// The fields of an operation of `kind`.
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let k = format!("/kind/{kind}");
-    let mut part_options = vec![String::new()];
+    // With several parts the validator needs the part named (M2m.15): every kind but facing,
+    // and but engraved text and a pocket clearing a V-carving, which read none.
+    let several = c.parts.len() > 1;
+    let part_required = several && kind != "facing" && !c.reads_no_part;
+    let mut part_options = if part_required {
+        Vec::new()
+    } else {
+        vec![String::new()]
+    };
     part_options.extend(c.parts.iter().cloned());
 
     let mut tool = Field::new("Tool", "/tool", Kind::Choice(c.tools.to_vec()))
@@ -339,7 +350,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         "/geometry/part",
         Kind::Choice(part_options),
     )
-    .default_text("default (the only part)")
+    .default_text(if several {
+        "none: choose a part"
+    } else {
+        "default (the only part)"
+    })
     .hint("The part whose geometry is cut")
     .tooltip(
         "Needed when the job has more than one part. Profile, pocket, chamfer and drill read \

@@ -804,3 +804,144 @@ fn close_leaves_no_job_open_and_guards_unsaved_edits() {
     r.invoke(&mut ctx, "job.open", json!({ "path": JOB_PATH }))
         .unwrap();
 }
+
+/// M2m.15: `job.save` names each part file relative to the job's new file, so a job saved
+/// into a sibling directory reads the same part (same hash) when opened again; an absolute part
+/// path becomes relative too, and where none leads there (another drive) it stays absolute
+/// with a `part_paths_relative` warning. The open job takes the paths written.
+#[test]
+fn save_names_the_parts_relative_to_the_new_file() {
+    let r = Registry::new();
+    let dxf = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+    let (mut ctx, host, _) = open_ctx();
+    host.0
+        .borrow_mut()
+        .insert("jobs/part.dxf".into(), dxf.to_vec());
+    // The facing alone: it reads the part, and cuts whatever the drawing is.
+    let base = || {
+        let mut job = base_job();
+        job["setups"][0]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        job
+    };
+    let mut job = base();
+    job["parts"][0]["source"]["sha256"] = json!(sha256::hex(dxf));
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "job": job, "path": JOB_PATH, "discard": true }),
+    )
+    .unwrap();
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+    let to = "other/plate.pcjob.json";
+    let v = r
+        .invoke(&mut ctx, "job.save", json!({ "path": to }))
+        .unwrap();
+    assert!(!v["diagnostics"].to_string().contains("part_paths_relative"));
+    let saved: Value = serde_json::from_slice(&host.0.borrow()[to]).unwrap();
+    assert_eq!(saved["parts"][0]["source"]["path"], "../jobs/part.dxf");
+    assert_eq!(saved["parts"][0]["source"]["sha256"], sha256::hex(dxf));
+    let open = &ctx.session.job.as_ref().unwrap().job().parts[0].source.path;
+    assert_eq!(open, "../jobs/part.dxf");
+    // Opened again from there, the part loads with the same hash. (The test host is a map: it
+    // does not resolve `..` as a file system does, so the file is put where it looks.)
+    host.0
+        .borrow_mut()
+        .insert("other/../jobs/part.dxf".into(), dxf.to_vec());
+    r.invoke(&mut ctx, "job.open", json!({ "path": to, "discard": true }))
+        .unwrap();
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+
+    // An absolute part path: relative to the job's file once saved.
+    let mut job = base();
+    job["parts"][0]["source"]["path"] = json!("/w/parts/part.dxf");
+    job["parts"][0]["source"]["sha256"] = json!(sha256::hex(dxf));
+    host.0
+        .borrow_mut()
+        .insert("/w/parts/part.dxf".into(), dxf.to_vec());
+    r.invoke(&mut ctx, "job.open", json!({ "job": job, "discard": true }))
+        .unwrap();
+    r.invoke(&mut ctx, "job.save", json!({ "path": "/w/jobs/a.json" }))
+        .unwrap();
+    let saved: Value = serde_json::from_slice(&host.0.borrow()["/w/jobs/a.json"]).unwrap();
+    assert_eq!(saved["parts"][0]["source"]["path"], "../parts/part.dxf");
+    host.0
+        .borrow_mut()
+        .insert("/w/jobs/../parts/part.dxf".into(), dxf.to_vec());
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "path": "/w/jobs/a.json", "discard": true }),
+    )
+    .unwrap();
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+
+    // Another drive: written as it is, said.
+    let mut job = base();
+    job["parts"][0]["source"]["path"] = json!("C:/parts/part.dxf");
+    r.invoke(&mut ctx, "job.open", json!({ "job": job, "discard": true }))
+        .unwrap();
+    let v = r
+        .invoke(&mut ctx, "job.save", json!({ "path": "D:/jobs/a.json" }))
+        .unwrap();
+    let saved: Value = serde_json::from_slice(&host.0.borrow()["D:/jobs/a.json"]).unwrap();
+    assert_eq!(saved["parts"][0]["source"]["path"], "C:/parts/part.dxf");
+    let d = v["diagnostics"].to_string();
+    assert!(
+        d.contains("part_paths_relative") && d.contains("C:/parts/part.dxf"),
+        "{d}"
+    );
+}
+
+/// The relative path from a job file to a part file (M2m.15).
+#[test]
+fn relative_paths_lead_from_the_job_to_its_parts() {
+    use crate::load::relative_path as rel;
+    let some = |s: &str| Some(s.to_owned());
+    assert_eq!(rel("/w/a/job.json", "/w/a/part.stl"), some("part.stl"));
+    assert_eq!(rel("/w/b/job.json", "/w/a/part.stl"), some("../a/part.stl"));
+    assert_eq!(rel("/w/job.json", "/w/a/b/part.stl"), some("a/b/part.stl"));
+    assert_eq!(
+        rel("/w/b/c/job.json", "/w/a/../a/./part.stl"),
+        some("../../a/part.stl")
+    );
+    assert_eq!(
+        rel(r"C:\w\b\job.json", r"c:\w\a\part.stl"),
+        some("../a/part.stl")
+    );
+    assert_eq!(
+        rel(r"\\?\C:\w\job.json", r"C:\w\part.stl"),
+        some("part.stl")
+    );
+    assert_eq!(
+        rel(r"\\srv\share\job.json", r"\\SRV\share\p\part.stl"),
+        some("p/part.stl")
+    );
+    assert_eq!(rel("jobs/job.json", "jobs/part.dxf"), some("part.dxf"));
+    assert_eq!(
+        rel("jobs/job.json", "other/part.dxf"),
+        some("../other/part.dxf")
+    );
+    // No relative path: another drive or share, absolute against relative, climbing above
+    // the root, a base that climbs.
+    assert_eq!(rel("D:/jobs/a.json", "C:/parts/part.dxf"), None);
+    assert_eq!(rel(r"\\a\s\job.json", r"\\b\s\part.stl"), None);
+    assert_eq!(rel("/w/job.json", "part.stl"), None);
+    assert_eq!(rel("/w/job.json", "/../part.stl"), None);
+    assert_eq!(rel("../job.json", "part.stl"), None);
+    // A built-in example's part has no path from a file on disk: it keeps its own.
+    assert_eq!(rel("/w/job.json", "builtin:examples/07/part.dxf"), None);
+    assert_eq!(rel("sub/job.json", "builtin:examples/07/part.dxf"), None);
+    assert_eq!(
+        rel(
+            "builtin:examples/07/job.json",
+            "builtin:examples/07/part.dxf"
+        ),
+        some("part.dxf")
+    );
+}

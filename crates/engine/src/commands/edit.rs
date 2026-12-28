@@ -29,6 +29,8 @@ use crate::load::JobSource;
 use crate::load::is_absolute;
 use crate::load::load_job;
 use crate::load::no_open_job;
+use crate::load::relative_path;
+use crate::load::sibling;
 use crate::sha256;
 use pathcraft_job::ItemKind;
 use pathcraft_job::JOB_SCHEMA;
@@ -792,6 +794,55 @@ pub(crate) fn part_path_warnings(job: &Job, old: Option<&str>, path: &str) -> Ve
     diagnostics
 }
 
+/// The part paths of `job` written to `path` (M2m.15, architecture §3: relative to the job
+/// file), one per part in order, and the warnings: each part's file, found from `old` (the
+/// file the job came from, if any), is named relative to `path`, so the job saved anywhere
+/// keeps reading the same files. Where no relative path leads there (another drive or share)
+/// the path is written as it is, absolute, with a `part_paths_relative` warning; a relative
+/// path of a job that has no file yet stays as it is, with the warning of
+/// [`part_path_warnings`].
+pub(crate) fn rebased_part_paths(
+    job: &Job,
+    old: Option<&str>,
+    path: &str,
+) -> (Vec<String>, Vec<Diagnostic>) {
+    let mut paths = Vec::with_capacity(job.parts.len());
+    let mut diagnostics = Vec::new();
+    for (i, part) in job.parts.iter().enumerate() {
+        let now = &part.source.path;
+        let file = if is_absolute(now) {
+            Some(now.clone())
+        } else {
+            old.map(|o| sibling(Some(o), now))
+        };
+        let Some(file) = file else {
+            paths.push(now.clone());
+            continue;
+        };
+        match relative_path(path, &file) {
+            Some(rel) => paths.push(rel),
+            None => {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    code::PART_PATHS_RELATIVE,
+                    format!(
+                        "part path `{file}` has no path relative to {path} (another drive or \
+                         share, or a built-in example's file); it is written as it is"
+                    ),
+                    Some(Location::Job {
+                        pointer: format!("/parts/{i}/source/path"),
+                    }),
+                ));
+                paths.push(file);
+            }
+        }
+    }
+    if old.is_none() {
+        diagnostics.extend(part_path_warnings(job, old, path));
+    }
+    (paths, diagnostics)
+}
+
 impl Command for Save {
     const ID: &'static str = "job.save";
     type Params = SaveParams;
@@ -802,9 +853,12 @@ impl Command for Save {
             summary: "Write the open job to its file (or to `path`).".into(),
             body: "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a \
                    final newline), so saving the same job always gives the same bytes. The \
-                   history stays; `modified` becomes false. Part paths are kept as they are, so \
-                   saving into another directory warns (`part_paths_relative`) when a part path \
-                   is relative. Returns the path written, its size and its SHA-256.\n\n\
+                   history stays; `modified` becomes false. Each part path is written relative \
+                   to the job file, so the job saved anywhere reads the same part files (their \
+                   `sha256` unchanged), and the open job takes those paths; where no relative \
+                   path leads to a part (another drive or share) it is written absolute, with a \
+                   `part_paths_relative` warning, as is a relative path of a job that had no \
+                   file yet. Returns the path written, its size and its SHA-256.\n\n\
                    Errors: `invalid_params` when the job has no file yet (a new or inline job, \
                    or a built-in example) and no `path` is given; `io` when the file cannot be \
                    written (a built-in path, or outside the MCP server's workspace roots); \
@@ -834,8 +888,12 @@ impl Command for Save {
             CommandError::new(code::INVALID_PARAMS, "the job has no file yet; give `path`")
                 .at(param("/path"))
         })?;
-        let diagnostics = part_path_warnings(d.job(), d.path.as_deref(), &path);
-        let text = d.job().to_json();
+        let (paths, diagnostics) = rebased_part_paths(d.job(), d.path.as_deref(), &path);
+        let mut job = d.job().clone();
+        for (part, p) in job.parts.iter_mut().zip(&paths) {
+            p.clone_into(&mut part.source.path);
+        }
+        let text = job.to_json();
         ctx.host.write(&path, text.as_bytes()).map_err(|e| {
             CommandError::new(code::IO, format!("cannot write {path}: {e}")).at(Location::File {
                 path: path.clone(),
@@ -845,6 +903,7 @@ impl Command for Save {
             })
         })?;
         if let Some(d) = ctx.session.job.as_mut() {
+            d.set_part_paths(&paths);
             d.mark_saved(path.clone());
         }
         Ok(Output {

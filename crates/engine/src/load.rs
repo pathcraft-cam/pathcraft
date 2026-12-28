@@ -181,6 +181,77 @@ pub(crate) fn sibling(base: Option<&str>, rel: &str) -> String {
 /// The prefix of a Windows verbatim path.
 const VERBATIM: &str = r"\\?\";
 
+/// A path's root and its components, `.` and `..` resolved: the root is the drive (`c:`, in
+/// lower case), a UNC share (`//server/share`), a front end's own scheme (`builtin:`, the
+/// built-in examples), `/` for any other absolute path, or empty for a relative one. `None`
+/// when `..` climbs above an absolute root.
+fn components(path: &str) -> Option<(String, Vec<String>)> {
+    // A scheme of more than one letter before any separator (one letter is a drive).
+    let head = path.split(['/', '\\']).next().unwrap_or_default();
+    if let Some(i) = head.find(':').filter(|&i| i > 1) {
+        let (scheme, rest) = path.split_at(i + 1);
+        let (_, parts) = components(&format!("/{rest}"))?;
+        return Some((scheme.to_owned(), parts));
+    }
+    let (p, unc) = match path.strip_prefix(VERBATIM) {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(share) => (share, true),
+            None => (rest, false),
+        },
+        None => (path, path.starts_with(r"\\") || path.starts_with("//")),
+    };
+    let mut parts = p.split(['/', '\\']).filter(|c| !c.is_empty() && *c != ".");
+    let root = if unc {
+        let server = parts.next()?;
+        let share = parts.next()?;
+        format!("//{}/{}", server.to_lowercase(), share.to_lowercase())
+    } else if p.get(1..2) == Some(":") {
+        let drive = parts.next()?;
+        drive.to_lowercase()
+    } else if is_absolute(p) {
+        "/".to_owned()
+    } else {
+        String::new()
+    };
+    let mut out: Vec<String> = Vec::new();
+    for c in parts {
+        if c == ".." {
+            match out.last() {
+                Some(last) if last != ".." => {
+                    out.pop();
+                }
+                _ if root.is_empty() => out.push(c.to_owned()),
+                _ => return None,
+            }
+        } else {
+            out.push(c.to_owned());
+        }
+    }
+    Some((root, out))
+}
+
+/// The path of the file `target` relative to the directory of the file `base`, with `/`
+/// between its parts (M2m.15: part paths relative to the job file, architecture §3); `None`
+/// when no relative path leads there: another drive or share, or one path absolute and the
+/// other not.
+pub(crate) fn relative_path(base: &str, target: &str) -> Option<String> {
+    let (base_root, mut dir) = components(base)?;
+    let (target_root, to) = components(target)?;
+    if base_root != target_root || to.is_empty() {
+        return None;
+    }
+    dir.pop();
+    // A relative base that climbs (`../job.json`) cannot be followed back down.
+    if dir.iter().any(|c| c == "..") {
+        return None;
+    }
+    let common = dir.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let up = dir.len().saturating_sub(common);
+    let mut out: Vec<&str> = std::iter::repeat_n("..", up).collect();
+    out.extend(to.iter().skip(common).map(String::as_str));
+    Some(out.join("/"))
+}
+
 /// Imports a part of a loaded job and moves it into the job frame. `strict` makes a changed file
 /// an error (running a job) instead of a warning (reading one), as architecture §3 requires.
 pub(crate) fn load_part(
