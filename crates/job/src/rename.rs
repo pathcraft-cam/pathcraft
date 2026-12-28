@@ -1,13 +1,14 @@
 //! Renaming an item of a job: its id and every field that names it (M2c.1).
 //!
 //! An item's id is its one name (tools, parts, setups and operations; the UI shows it as
-//! "Name"). Ids are unique per kind, operations across the whole job. Only tools and parts are
-//! named by other fields: an operation's `tool`; a setup's `verify_part`, its `from_part` stock
-//! and `part_point` origin, its nesting instances' `part`, and its operations' `geometry.part`
-//! and the `onto.part` of a projected engraving or laser line.
-//! Nothing names a setup or an operation. A rename changes the id and every one of those fields together, so the job stays
-//! valid; [`Job::references`] lists the fields, so that a front end can put the rename in the
-//! same edit as other changes (one undo step).
+//! "Name"). Ids are unique per kind, operations across the whole job. Tools, parts and
+//! operations are named by other fields: an operation's `tool`; a setup's `verify_part`, its
+//! `from_part` stock and `part_point` origin, its nesting instances' `part`, and its
+//! operations' `geometry.part` and the `onto.part` of a projected engraving or laser line; an
+//! operation by the links of D79, the `pocket.clears` of a pocket that clears its floor and the
+//! `vcarve.inlay.of` of its plug. Nothing names a setup. A rename changes the id and every one
+//! of those fields together, so the job stays valid; [`Job::references`] lists the fields, so
+//! that a front end can put the rename in the same edit as other changes (one undo step).
 
 use crate::DataError;
 use crate::error::code;
@@ -87,8 +88,7 @@ impl Job {
     }
 
     /// Every field that names item `id` of `kind`, as JSON pointers into the job file (the
-    /// item's own id not among them), in file order. Empty for a setup or an operation:
-    /// nothing names them.
+    /// item's own id not among them), in file order. Empty for a setup: nothing names one.
     pub fn references(&self, kind: ItemKind, id: &str) -> Vec<String> {
         let mut out = Vec::new();
         for (i, s) in self.setups.iter().enumerate() {
@@ -116,7 +116,8 @@ impl Job {
                         out.push(ptr(&ptr(&instances, k), "part"));
                     }
                 }
-                ItemKind::Setup | ItemKind::Operation => return out,
+                ItemKind::Setup => return out,
+                ItemKind::Operation => {}
             }
             for (j, op) in s.operations.iter().enumerate() {
                 let oa = ptr(&ptr(&at, "operations"), j);
@@ -132,6 +133,17 @@ impl Job {
                             out.push(ptr(&ptr(&ptr(&ptr(&oa, "kind"), kind), "onto"), "part"));
                         }
                     }
+                    // The links between operations (D79, `validate/links.rs`).
+                    ItemKind::Operation => match &op.kind {
+                        OpKind::Pocket(p) if p.clears.as_deref() == Some(id) => {
+                            out.push(ptr(&ptr(&ptr(&oa, "kind"), "pocket"), "clears"));
+                        }
+                        OpKind::Vcarve(v) if v.inlay.as_ref().is_some_and(|l| l.of == id) => {
+                            let inlay = ptr(&ptr(&ptr(&oa, "kind"), "vcarve"), "inlay");
+                            out.push(ptr(&inlay, "of"));
+                        }
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
@@ -220,8 +232,15 @@ impl Job {
             }
             ItemKind::Setup => self.setups.iter_mut().for_each(|s| rename(&mut s.id)),
             ItemKind::Operation => {
-                for s in &mut self.setups {
-                    s.operations.iter_mut().for_each(|o| rename(&mut o.id));
+                for o in self.setups.iter_mut().flat_map(|s| &mut s.operations) {
+                    rename(&mut o.id);
+                    match &mut o.kind {
+                        OpKind::Pocket(p) => p.clears.iter_mut().for_each(&rename),
+                        OpKind::Vcarve(v) => {
+                            v.inlay.iter_mut().for_each(|l| rename(&mut l.of));
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
