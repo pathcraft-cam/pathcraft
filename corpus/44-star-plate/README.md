@@ -27,3 +27,9 @@ the slot, which the tabs hold the star to, is left on purpose and declared in th
 4 mm beyond the star's outline (the middle of the 8 mm slot), the outline taken from the tips and
 the corner fillets of `part.step`. The oracle excuses the frame and reports it as
 `ignored_leftover`; leftover on the part itself is judged as anywhere else.
+
+The leftover that stays round the outline (about 1541 mm², up to 14.2 mm) is the outline
+chamfer's known shortfall: the face chamfer places the tool for the whole band by its narrowest
+facet (the chords of the corner cones), so on the planar strips it runs about 0.2 mm short of
+the bevel. The floors hold it as measured until the chamfer places the tool by the facet it runs
+along.
