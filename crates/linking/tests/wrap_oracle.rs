@@ -84,8 +84,15 @@ fn machine_json() -> Value {
     m
 }
 
-/// The setup with one operation of `kind`, wrapped about A, `depth` mm deep.
+/// The setup with one operation of `kind`, wrapped about A, `depth` mm deep. A pocket leaves
+/// [`ALLOW`] on the walls and floor; a drill reads no allowance (its holes move only along the
+/// tool axis, which the oracle does not grow the cutter on), and the job refuses one it ignores.
 fn job(kind: Value, depth: f64) -> Job {
+    let heights = if kind.get("drill").is_some() {
+        json!({ "bottom": -depth })
+    } else {
+        json!({ "bottom": -depth, "allowance_xy": ALLOW, "allowance_z": ALLOW })
+    };
     let v = json!({
         "schema": "pathcraft.job/1",
         "machine": { "inline": machine_json() },
@@ -107,7 +114,7 @@ fn job(kind: Value, depth: f64) -> Job {
                              "tool_axis": { "wrapped": { "joint": "A" } },
                              "geometry": { "part": "d" },
                              "feeds": { "rpm": 18000, "cut": 600, "plunge": 200 },
-                             "heights": { "bottom": -depth, "allowance_xy": ALLOW, "allowance_z": ALLOW } }]
+                             "heights": heights }]
         }]
     });
     Job::from_json(&v.to_string(), &BTreeMap::new()).unwrap()
