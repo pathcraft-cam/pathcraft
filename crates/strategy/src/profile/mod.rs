@@ -545,6 +545,7 @@ impl Strategy for Profile {
                 code: code::TAB_NOT_BRIDGED,
                 pointer: format!("{op}/kind/profile/tabs/height"),
                 message,
+                at: None,
             });
         }
         let mut budget = MAX_POINTS;
@@ -612,6 +613,7 @@ impl Strategy for Profile {
                              corners, holes and gaps narrower than the tool) could not be \
                              located ({e}); the verification reports what stays"
                         ),
+                        at: None,
                     }),
                 }
                 // Boundaries have the area on their left. Climb keeps the remaining material
@@ -682,6 +684,7 @@ impl Strategy for Profile {
                                 "region {ri} ({} to {}) is narrower than the tool ({d} mm) plus allowance; it is not cut",
                                 b.min, b.max
                             ),
+                            at: None,
                         });
                     }
                     // Corners the round tool cannot follow: the region's convex corners keep
@@ -934,6 +937,7 @@ impl Strategy for Profile {
                              it; only the uncut material between the regions holds it",
                             b.min, b.max
                         ),
+                        at: None,
                     });
                 }
             }
@@ -1094,6 +1098,7 @@ impl Strategy for Profile {
                         "the cut is too large to check on a raster of {bridge} mm that its \
                          tabs join every part to the stock; tabs narrower than the tool do not"
                     ),
+                    at: None,
                 }),
                 Ok(land) => {
                     let free: Vec<String> = pieces
@@ -1148,6 +1153,7 @@ impl Strategy for Profile {
                             code: code::TAB_NOT_BRIDGED,
                             pointer: format!("{op}/kind/profile/tabs/width"),
                             message,
+                            at: None,
                         });
                     }
                 }

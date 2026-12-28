@@ -349,6 +349,7 @@ pub fn report(pieces: &[(Vec2, f64)], pointer: &str, what: &str) -> Vec<Diagnost
             code: code::UNREACHABLE,
             pointer: pointer.to_owned(),
             message: format!("about {a:.2} mm² {what} near {p}"),
+            at: None,
         })
         .collect();
     if big.len() > MAX_REPORTED {
@@ -357,6 +358,7 @@ pub fn report(pieces: &[(Vec2, f64)], pointer: &str, what: &str) -> Vec<Diagnost
             code: code::UNREACHABLE,
             pointer: pointer.to_owned(),
             message: format!("{} more such places", big.len() - MAX_REPORTED),
+            at: None,
         });
     }
     out
