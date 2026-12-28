@@ -45,6 +45,8 @@ pub(crate) struct GateState {
     pub too_late: bool,
     /// Long commands the dispatcher runs at once (as the worker does within its grace).
     pub quick: Vec<&'static str>,
+    /// What the pending command reports as its progress (M2l.3).
+    pub progress: Option<pathcraft_engine::progress::Snapshot>,
 }
 
 #[derive(Clone, Default)]
@@ -118,6 +120,11 @@ impl Dispatch for Deferred {
         self.gate.0.borrow_mut().cancels.push(id.clone());
         self.cancelled = true;
         true
+    }
+
+    fn progress(&self) -> Option<pathcraft_engine::progress::Snapshot> {
+        self.pending.as_ref()?;
+        self.gate.0.borrow().progress.clone()
     }
 
     fn poll(&mut self) -> Option<Result<Value, CommandError>> {
@@ -589,4 +596,69 @@ fn without_a_worker_nothing_waits() {
     h.step();
     assert!(!h.state().busy());
     assert!(h.state().verdict("top").is_some());
+}
+
+/// M2l.3: once the running `job.run` reports its stage, the overlay names it with a progress
+/// bar and the operations whose plans came from the cache, and the program bar and the status
+/// bar name it too; before its first report they show what runs and its time alone.
+#[test]
+fn the_overlay_and_the_program_bar_name_the_stage() {
+    use crate::busy::FROM_CACHE;
+    use pathcraft_engine::progress::Snapshot;
+    use pathcraft_engine::progress::Stage;
+    let files = block_files();
+    let (mut h, gate) = deferred_ui(&files);
+    open(&mut h, block_job(100.0, false));
+    press(&mut h, "Calculate all");
+    assert!(h.state().busy());
+    assert_eq!(h.state().busy_stage(), None);
+    assert_eq!(h.state().program_bar().unwrap().progress, None);
+    gate.0.borrow_mut().progress = Some(Snapshot {
+        stage: Stage::Plan {
+            k: 2,
+            n: 3,
+            name: "rough".to_owned(),
+        },
+        step: 1,
+        steps: 5,
+        cached: vec!["face".to_owned()],
+    });
+    h.step();
+    h.step();
+    let stage = h.state().busy_stage().unwrap();
+    assert_eq!(stage.words, "Planning operation 2 of 3: rough");
+    assert_eq!(stage.fraction, 0.2);
+    let cached = format!("{FROM_CACHE}face");
+    assert_eq!(stage.cached.as_deref(), Some(cached.as_str()));
+    h.get_by_label("Planning operation 2 of 3: rough");
+    h.get_by_label(&cached);
+    let status = h.state().busy_status().unwrap();
+    assert!(
+        status.starts_with("Calculating toolpaths… ")
+            && status.ends_with(" · Planning operation 2 of 3: rough"),
+        "{status}"
+    );
+    let bar = h.state().program_bar().unwrap();
+    assert_eq!(bar.progress, Some(0.2));
+    assert_eq!(bar.state, status);
+
+    gate.0.borrow_mut().progress = Some(Snapshot {
+        stage: Stage::Verify,
+        step: 4,
+        steps: 5,
+        cached: Vec::new(),
+    });
+    h.step();
+    let stage = h.state().busy_stage().unwrap();
+    assert_eq!(stage.words, "Verifying the G-code");
+    assert_eq!(stage.cached, None);
+
+    // Done: no stage is left over.
+    gate.release();
+    for _ in 0..4 {
+        h.step();
+    }
+    assert!(!h.state().busy());
+    assert_eq!(h.state().busy_stage(), None);
+    assert_eq!(h.state().program_bar().unwrap().progress, None);
 }

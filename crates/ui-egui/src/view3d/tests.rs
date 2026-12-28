@@ -57,7 +57,8 @@ fn value() -> Value {
                 "lines_f32": f32_b64(&[0.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 10.0, 10.0]),
                 "lines": 2,
                 "curve_lines": [1, 1],
-                "curve_circles": [1]
+                "curve_circles": [1],
+                "curve_circle_diameters": [4.0]
             }
         ],
         "toolpath": {
@@ -106,6 +107,12 @@ fn a_scene_decodes_with_every_part() {
     assert_eq!(d.chords_of(2), None);
     // M2c.12: which curves are full circles.
     assert_eq!(d.circles, [1]);
+    // M2l.15: their diameters, and the circles of one diameter (radii within CIRCLE_TOL).
+    assert_eq!(d.diameters, [4.0]);
+    assert_eq!((d.diameter(1), d.diameter(0)), (Some(4.0), None));
+    assert_eq!(d.circles_of_diameter(4.0), [1]);
+    assert_eq!(d.circles_of_diameter(4.0 + 1e-7), [1]);
+    assert!(d.circles_of_diameter(4.1).is_empty());
     assert!(!d.is_circle(0) && d.is_circle(1) && !d.is_circle(2));
     assert_eq!(t.line_of(0), Some((0, 9)));
     assert_eq!(t.line_of(2), Some((1, 11)));
@@ -216,6 +223,23 @@ fn bad_scene_data_is_rejected() {
         (
             "curve_circles",
             Box::new(|v| v["parts"][1]["curve_circles"] = json!("0")),
+        ),
+        // M2l.15: one positive diameter per circle.
+        (
+            "curve_circle_diameters",
+            Box::new(|v| v["parts"][1]["curve_circle_diameters"] = json!([4.0, 2.0])),
+        ),
+        (
+            "curve_circle_diameters/0",
+            Box::new(|v| v["parts"][1]["curve_circle_diameters"] = json!([0.0])),
+        ),
+        (
+            "curve_circle_diameters/0",
+            Box::new(|v| v["parts"][1]["curve_circle_diameters"] = json!(["4"])),
+        ),
+        (
+            "curve_circle_diameters",
+            Box::new(|v| v["parts"][1]["curve_circle_diameters"] = json!(4.0)),
         ),
         (
             "lines_u32",

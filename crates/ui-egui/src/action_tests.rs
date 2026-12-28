@@ -789,6 +789,7 @@ fn session_with(
         name: "07-pocket-rect".into(),
         job: EXAMPLE_JOB.into(),
         notes: String::new(),
+        ..Example::default()
     };
     let shell = Shell::new(Box::new(recorder))
         .with_dialog(Box::new(dialog.clone()))
