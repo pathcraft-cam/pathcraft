@@ -20262,7 +20262,7 @@
               "type": "integer"
             },
             "profile": {
-              "description": "The cutter's half outline (M2l.9): `[ρ, h]` points, mm, ρ from the axis and h above\nthe tip, from the axis at the tip up to the flute length (a thread mill's up to its neck\ntop), as the tool's own shape functions give it (`pathcraft_tool::outline`, the tool\ndrawing's outline); empty when the tool's values give no shape.",
+              "description": "The cutter's half outline (M2l.9): `[ρ, h]` points, mm, ρ from the axis and h above\nthe tip, from the axis at the tip up to the flute length (a thread mill's up to its neck\ntop), as the tool's own shape functions give it (`pathcraft_tool::outline`, the tool\ndrawing's outline); empty (`[]`) when the tool's values give no shape.",
               "items": {
                 "items": {
                   "format": "double",

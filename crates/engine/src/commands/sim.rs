@@ -100,8 +100,7 @@ pub struct SimTool {
     /// The cutter's half outline (M2l.9): `[ρ, h]` points, mm, ρ from the axis and h above
     /// the tip, from the axis at the tip up to the flute length (a thread mill's up to its neck
     /// top), as the tool's own shape functions give it (`pathcraft_tool::outline`, the tool
-    /// drawing's outline); empty when the tool's values give no shape.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// drawing's outline); empty (`[]`) when the tool's values give no shape.
     pub profile: Vec<[f64; 2]>,
 }
 
