@@ -33,6 +33,13 @@ probing, hold and resume) adds failure modes the oracle cannot see, such as lost
 overruns or a resume from the wrong line; if one comes after 1.0, it is a separate crate, not
 reachable from MCP, with its own safety review and owner decision.
 
+**Send to machine (D148, the owner, 2026-12-27)** is no sender: the desktop app writes the
+verified program, the bytes *Export* writes, to a file in its cache folder and starts the user's
+own G-code sender with it, as a preference's command line with a `{file}` placeholder, started
+directly (no shell). It is enabled exactly when *Export* is, reaches no network, exists in the
+desktop app only (never in the CLI, MCP or the control channel, so no agent starts a program)
+and leaves the file in place, since the sender may read it after PathCraft closes.
+
 ---
 
 ## 2. Crate map and layers
@@ -533,7 +540,10 @@ by index, counted by the import from the file and independent of the tessellatio
 file's check value `geometry.faces_sha256` (additive, D27); only `chamfer` reads them, and a mesh
 part has none. A chamfer on picked edges bevels a sharp edge the model keeps, its width the
 operation's `width`, so the oracle judges it against the model with that bevel taken off, which
-the reference derives from the job alone (D36).
+the reference derives from the job alone (D36). The strategy cuts only what that model covers
+(`strategy::chamfer::edges`, M2j.16): closed loops of picked edges where a vertical wall below
+meets a horizontal face above at the stock top, each bevelled as a drawing's edge; anything else
+is `unsupported` with the reference's reason.
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
@@ -780,6 +790,14 @@ centred at (k + ½)·L/n and spans `width` along the loop.
   profile with tabs and a lead in or out is refused (`unsupported` at `linking`, naming the
   tabs), and a stretch between two tabs reports no room for a lead (`lead_room` and
   `line_room` 0).
+
+* **Tab shape (D149, the owner, 2026-12-27).** `tabs.shape` is `rect` (default) or
+  `triangle`. A triangular tab's section along the loop is a triangle on the tab's span: it
+  rises from the bottom at both ends of `width` to `height` at the middle, so it is defined by
+  the fields a tab already has and needs no new value. The tool climbs and descends its flanks at
+  feed; a flank steeper than the tool's `max_ramp_angle` (when the tool has one) is refused
+  (`invalid_value` at `tabs/shape`, naming both angles). The reference reads the same triangle
+  from the job.
 
 Placement and the wall measure are `strategy::profile::tabs`. The reference places every tab at the
 rule's place, per region, without the move off a barrier and without shared loops, so it
@@ -2562,7 +2580,14 @@ dialect is `unsupported`.
 * **Rounding (M7).** In a `Simultaneous` block a rounded angle moves the tip by up to
   `ρ · 0.0005° · π/180` at distance ρ from the axis. The post checks, per move, that this, the
   linear rounding and the subdivision bound together stay within `linearize_tol`, and returns
-  an error otherwise.
+  an error otherwise. **(D146)** `linearize_tol` stays the §6 value, 0.002 mm, with the
+  decimals of §6. The linear rounding is half the grid diagonal, `√3/2 · 10^-dec` mm (0.00087
+  at 3 decimals), so inch output (4 decimals, 0.0022) leaves no budget: a `Simultaneous` move
+  with rotary motion in inch is an error that says to post in mm. In mm the budget runs out
+  near ρ ≈ 130 mm, and such a move is an error naming ρ; close to that limit the subdivision
+  is very fine. More decimals were rejected because every rotary controller would first have to
+  be checked to read them, and a larger tolerance because it loosens a cut's accuracy for parts
+  a hobby 4th axis rarely holds.
 * **Feed (D67).** M6 writes no rotary feed: rotary joints move in rapids only.
   M7 writes a feed move with rotary motion in inverse time: `G93` before a run of such moves,
   `F = f / L` on every line (f: the IR's tip feed, L: the move's tip path length in the
@@ -2663,6 +2688,11 @@ nothing else.
   move that turns the joint in inch output (4 decimals: 0.0022 mm of linear rounding; D146,
   open).
 * Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
+* **Leads on pose chains (D147).** Linking lays a pose chain's leads out on the unrolled plane,
+  within the room the chain reports. A lead arc there is no single machine move once wrapped,
+  so linking chords it into joint-linear lines within the dialect's `linearize_tol`, the
+  budget every other joint-linear approximation uses. The oracle's arc chord limit was rejected
+  because the generator does not take the oracle's tolerances (D33).
 * A G2/G3 block never carries a rotary word (§7).
 
 **Research first.** M6.1 and M7.1 collect, from controller documentation and papers only

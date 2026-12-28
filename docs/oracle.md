@@ -24,6 +24,19 @@ intended leftover (§2 step 4); for that alone it may call `geom`'s offsetting (
 offsetting bug could at worst excuse leftover inside a tab-sized band, or change which parts the tab
 hold check judges (§2 step 4b, a `warn` finding), never a `block` finding.
 
+**Wrapped jobs (M7.7, D69).** A setup whose operations are all wrapped onto a cylinder (architecture
+§12.1) is judged against `reference::wrap::wrapped_part`: the stock cylinder (or the `radius`
+cylinder) minus each removal, read from the job with the reference's own map of the unrolled plane
+onto the cylinder (D145), never `strategy::wrap`. A removal's walls are the cutter's side, parallel
+to the tool axis where it cut (a slot keeps its width at every depth); its own approximations (the
+footprint's exact support function, a bound at each material corner, facets between radii and around
+the cylinder) put each wall at most `derive::LINEAR_TOL` outside the true one, on top of what a
+drawing's arcs and a profile's band add as on the plane, and never inside it: they can hide leftover
+of that size but never make a gouge. The floor is the cylinder `r_w + bottom`, depth measured
+radially (D144). What it cannot represent (removals that overlap or reach the cylinder's ends, walls
+that meet below the surface, an outside profile, engraving and laser operations) is `unsupported`,
+never approximated.
+
 **Nested sheets (issue #305).** On a setup with nesting instances
 the derived part keeps every instance of every part standing against the other parts'
 operations (`reference::setup_standing`, `derive::derived_part_standing`): each cut records the
