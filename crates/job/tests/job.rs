@@ -768,12 +768,12 @@ fn vcarve_parses_and_is_validated_at_its_fields() {
             )),
             one("unsupported", &format!("{op}/heights/{name}"))
         );
-        // Zero leaves nothing and is fine.
+        // Zero leaves nothing, and is still a field V-carving does not read (D165).
         assert_eq!(
             codes(&carve(
                 &|v| v["setups"][0]["operations"][0]["heights"][name] = json!(0)
             )),
-            vec![]
+            one("ignored_field", &format!("{op}/heights/{name}"))
         );
     }
 }
