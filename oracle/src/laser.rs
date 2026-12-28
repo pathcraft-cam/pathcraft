@@ -429,12 +429,53 @@ pub struct TrackResult {
 
 /// The burnt track against the drawing (module docs). `Err(Ok(message))`: the track cannot be
 /// judged within the bounds (`unsupported`); `Err(Err(Cancelled))`: cancelled.
+///
+/// `period` (M7.22): the drawing and the pieces lie in a wrapped drawing's unrolled plane, whose
+/// `y` (the arc length `s`) repeats every `period`. Each piece is shifted by whole periods so
+/// its middle lies within half a period of the drawing's middle in `y`, and every distance is
+/// the least over the point and its copies one period either way, so a piece or a line that
+/// crosses the seam is judged against the drawing on both sides of it.
 pub fn judge_track(
     pieces: &[BurnPiece],
     laser: &LaserInput,
     tol: f64,
+    period: Option<f64>,
     cancel: &Cancel,
 ) -> Result<TrackResult, Result<String, Cancelled>> {
+    let period = period.filter(|c| c.is_finite() && *c > 0.0);
+    let shifted: Vec<BurnPiece>;
+    let pieces: &[BurnPiece] = match period {
+        None => pieces,
+        Some(c) => {
+            let ys = laser
+                .lines
+                .iter()
+                .flat_map(|l| l.points.iter())
+                .chain(laser.fills.iter().flatten())
+                .map(|p| p.y);
+            let (lo, hi) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), y| {
+                (l.min(y), h.max(y))
+            });
+            let mid = if lo <= hi { 0.5 * (lo + hi) } else { 0.0 };
+            shifted = pieces
+                .iter()
+                .map(|p| {
+                    let k = ((0.5 * (p.a.y + p.b.y) - mid) / c).round();
+                    let d = Vec3::new(0.0, k * c, 0.0);
+                    BurnPiece {
+                        a: p.a - d,
+                        b: p.b - d,
+                        ..*p
+                    }
+                })
+                .collect();
+            &shifted
+        }
+    };
+    let copies: Vec<f64> = match period {
+        None => vec![0.0],
+        Some(c) => vec![0.0, c, -c],
+    };
     let spot = laser.head.spot_d;
     let g = index_cell(tol, spot);
     let flat = |v: Vec3| Vec2::new(v.x, v.y);
@@ -445,7 +486,7 @@ pub fn judge_track(
     let fills = Fills::new(&laser.fills, g).map_err(Ok)?;
     let mut out = TrackResult::default();
     // Off the drawing: the distance to the drawn lines, or to a filled region (0 inside).
-    let off = |p: Vec2| -> Option<f64> {
+    let off_one = |p: Vec2| -> Option<f64> {
         if fills.inside(p) {
             return Some(0.0);
         }
@@ -453,6 +494,12 @@ pub fn judge_track(
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
+    };
+    let off = |p: Vec2| -> Option<f64> {
+        copies
+            .iter()
+            .filter_map(|&dy| off_one(Vec2::new(p.x, p.y + dy)))
+            .reduce(f64::min)
     };
     let h = tol / 10.0;
     out.sampling_mm = h / 2.0;
@@ -500,7 +547,13 @@ pub fn judge_track(
     let burnt =
         SegIndex::new(g, pieces.iter().map(|p| (flat(p.a), flat(p.b))).collect()).map_err(Ok)?;
     let reach = spot / 2.0 + tol;
-    let is_burnt = |q: Vec2| burnt.near(q).is_some_and(|d| d <= reach);
+    let is_burnt = |q: Vec2| {
+        copies.iter().any(|&dy| {
+            burnt
+                .near(Vec2::new(q.x, q.y + dy))
+                .is_some_and(|d| d <= reach)
+        })
+    };
     let (mut total, mut missed) = (0.0f64, 0.0f64);
     let step = (spot / 4.0).max(1e-3);
     for (k, &(a, b)) in drawn.iter().enumerate() {
