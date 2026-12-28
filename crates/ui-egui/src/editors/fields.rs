@@ -2175,6 +2175,20 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                     Variant::with("chamfer", vec![body_d(), angle(), tip("/tip_d")]),
                     Variant::with("engraver", vec![body_d(), angle(), tip("/tip_flat")]),
                     Variant::with("thread_mill", thread_mill_fields()),
+                    // A twist drill (D151): its diameter and the point's included angle, which
+                    // has no default.
+                    Variant::with(
+                        "drill",
+                        vec![
+                            d(),
+                            Field::req("Point angle (deg)", "/point_angle")
+                                .hint("The point's included angle: 118, 135")
+                                .tooltip(
+                                    "Above 0 and below 180 degrees, as the drill maker states \
+                                     it. No operation drills with a drill yet.",
+                                ),
+                        ],
+                    ),
                 ],
             },
         )

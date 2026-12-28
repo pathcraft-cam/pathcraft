@@ -305,7 +305,8 @@ pub fn plan_with_report(
         c @ (Cutter::Vbit { .. }
         | Cutter::Chamfer { .. }
         | Cutter::Engraver { .. }
-        | Cutter::ThreadMill { .. }) => {
+        | Cutter::ThreadMill { .. }
+        | Cutter::Drill { .. }) => {
             return err(
                 code::UNSUPPORTED,
                 "/tool",
