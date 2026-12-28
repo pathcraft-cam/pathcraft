@@ -37,6 +37,7 @@ pub fn linuxcnc() -> Dialect {
             deg: 3,
             feed_mm: 1,
             feed_inch: 2,
+            feed_inverse: 3,
             rpm: 0,
             seconds: 3,
         },
@@ -65,7 +66,9 @@ pub fn linuxcnc() -> Dialect {
         rotary: Some(RotaryOutput {
             letters: &["A", "B", "C"],
             wrap: Wrap::Continuous,
-            inverse_time: true,
+            // G93 is documented (gcode.md §2 item 15, LC-G); it is enabled once M7.2 has run it
+            // in LinuxCNC's simulator (roadmap M7.2, before M7.11 enables a dialect).
+            inverse_time: false,
             config_note: "[AXIS_{axis}] WRAPPED_ROTARY = 0",
         }),
     }
