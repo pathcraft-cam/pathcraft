@@ -899,7 +899,7 @@ impl Job {
     fn adaptive_entry(&self, e: &mut Errors, at: &str, op: &Operation) {
         let why = "adaptive clearing enters closed material with two vertical plunges \
                    of its own, or where the tool is free of material, since a level move \
-                   after a ramp or a helix cuts at full width (D71)";
+                   after a ramp or a helix cuts at full width";
         match op.linking.entry {
             Entry::Plunge => {}
             Entry::Ramp { .. } | Entry::Helix { .. } => e.push(
@@ -1317,7 +1317,7 @@ impl Job {
                 e.push(
                     code::UNSUPPORTED,
                     ptr(&ptr(at, "geometry"), "overlaps"),
-                    "`join` is not implemented yet (D97)",
+                    "`join` is not implemented yet",
                 );
             } else {
                 e.push(
@@ -2248,7 +2248,7 @@ mod rotary_setup {
                             ptr(&ptr(&at, "wcs"), "origin"),
                             format!(
                                 "the machine places this WCS origin {} mm from the axis of \
-                                 {joint}; a rotary setup zeroes on the axis (D63), or its \
+                                 {joint}; a rotary setup zeroes on the axis, or its \
                                  program turns about the wrong line",
                                 (off * 1000.0).round() / 1000.0
                             ),
