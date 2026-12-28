@@ -1,4 +1,4 @@
-//! A projected laser line's focus against its surface (docs/oracle.md §2b item 6, D159).
+//! A projected laser line's focus against its surface (docs/oracle.md §2b item 7, D159).
 //!
 //! A `laser_line` with `onto` keeps the beam's focus on the surface of a 3D part under the
 //! drawn curves: the part's highest point along the tool axis (+Z), lowered by `focus_step`

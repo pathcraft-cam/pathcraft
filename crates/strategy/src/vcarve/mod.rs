@@ -980,6 +980,7 @@ impl Strategy for Vcarve {
                                     p.x,
                                     p.y
                                 ),
+                                at: None,
                             });
                         }
                     }
@@ -1012,6 +1013,7 @@ impl Strategy for Vcarve {
                          it",
                         b.min, b.max
                     ),
+                    at: None,
                 });
             }
         }
@@ -1112,6 +1114,7 @@ fn report(
                     "at the plunge in its centre".to_owned()
                 }
             ),
+            at: None,
         });
         // At the limit the bit is this much narrower than the region, on each side.
         let strip = (d.h - limit) * bit.t;
@@ -1131,6 +1134,7 @@ fn report(
                 d.wall,
                 d.p
             ),
+            at: None,
         });
     }
     if let Some(p) = left.flat_at {
@@ -1168,6 +1172,7 @@ fn report(
                     }
                 )
             },
+            at: None,
         });
     }
 }

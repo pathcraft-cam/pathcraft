@@ -253,6 +253,14 @@ fn a_slope_the_z_axis_cannot_follow_holds_the_focus_above_it_or_is_refused() {
     let e = plan_op(&kind(1, 0.0, 0.2), &c).unwrap_err();
     assert_eq!(e.code, code::FOCUS_ERROR);
     assert_eq!(e.pointer, format!("{OP}/feeds/cut"));
+    // The first place as a detail, for the app's *Locate*.
+    assert!(
+        e.details
+            .iter()
+            .any(|d| d.code == code::FOCUS_ERROR && d.at.is_some()),
+        "{:?}",
+        e.details
+    );
     for part in [
         "tolerance 0.2 mm",
         "max_feed 300 mm/min",

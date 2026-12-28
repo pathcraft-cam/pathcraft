@@ -20,7 +20,8 @@
 //! (`turning`, M7.6: in pieces within a bound, timed in G93 and G94); fixtures, shank and holder;
 //! leftover judged against the achievable surface; the radial engagement ([`engagement`]);
 //! laser programs ([`laser`]). What it does not simulate (the checks a rotary setup does not
-//! judge yet, rotary motion in a laser program) is an explicit `block` finding
+//! judge yet, the head and the burnt track of a laser program with the part turned, M7.8) is an
+//! explicit `block` finding
 //! (`invalid_input`, `unsupported_axis_mode`), never a silent pass.
 #![forbid(unsafe_code)]
 #![deny(
