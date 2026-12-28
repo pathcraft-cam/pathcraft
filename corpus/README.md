@@ -29,7 +29,10 @@ repository, with its source and licence (golden rule 8).
   `max_gouge_mm`, `max_leftover_mm`, `max_warnings`; a laser part, whose report measures the
   drawing it burns, `min_laser_coverage_pct`, `max_laser_off_track_mm` and `max_warnings`; a
   rotary part, whose report gives the coverage of each face of the part (`coverage_by_face`),
-  also `min_face_coverage_pct`, the lowest of them as the report gives it) on
+  also `min_face_coverage_pct`, the lowest of them as the report gives it; a part whose ignore
+  regions (tabs, declared `verify_ignore` regions) excuse leftover, also
+  `max_ignored_leftover_area_mm2`, a ceiling on the report's `ignored_leftover_area_mm2`, oracle.md
+  §5) on
   the job's machine's own dialect, and in
   `dialects`, for every other dialect of the build, either the floors of the same job on the
   same machine with that controller (`{ "floors": { ... } }`) or why it does not apply there
