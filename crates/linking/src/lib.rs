@@ -551,6 +551,9 @@ fn link_with(
                                  plunge there",
                                 chain.entry_room
                             ),
+                            // `start` is in the operation frame; the place a front end shows
+                            // is the workpiece frame's, which linking does not know here.
+                            at: None,
                         });
                         items.push(mv(plunge, start));
                     } else if chain.entry_room < need {
