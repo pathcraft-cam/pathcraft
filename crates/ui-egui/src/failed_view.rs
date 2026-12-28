@@ -130,6 +130,10 @@ impl Shell {
         self.view.set_ops_hidden(off);
         self.view
             .set_parts_hidden(self.ws.hidden_parts.iter().cloned().collect());
+        // The parts the setup shown does not use (M2l.17): none of its operations, its stock
+        // or its verify_part names them. A setup that names none uses every part.
+        let dimmed = self.unused_parts();
+        self.view.set_parts_dimmed(dimmed);
         let parts = self.eye_shows(&Selection::Parts);
         let stock = self
             .setup

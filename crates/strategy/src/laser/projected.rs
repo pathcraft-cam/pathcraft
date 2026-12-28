@@ -43,10 +43,11 @@
 //!
 //! **What is not burnt is said.** The beam burns only where the part lies under the curve:
 //! where the curve leaves the part the run ends at the part's edge and the next starts where
-//! the curve meets the part again, linked above the clearance height with the beam off
-//! (`off_part`, with the first place and the length of curve off the part). A gap in the part
-//! narrower than the sample spacing, found only half-way between two samples, is burnt across,
-//! and said (`off_part` too). A closed curve whose loop leaves the part is burnt as open runs; one that
+//! the curve meets the part again, linked by rapids with the beam off (`link_laser`, at the
+//! highest focus height on the way, D161) (`off_part`, with the first place and the length of
+//! curve off the part). A gap in the part narrower than the sample spacing, found only half-way
+//! between two samples, is burnt across, and said (`off_part` too). A closed curve whose loop
+//! leaves the part is burnt as open runs; one that
 //! stays on the part is one chain with the focus steps at its start, as on a flat line.
 //!
 //! **Bounds.** At most [`MAX_SAMPLES`] samples of all the curves (`too_large` before any is
@@ -287,6 +288,7 @@ pub fn plan(
                       the tool axis), so the focus follows the surface at any slope and no \
                       slope is held to the Z axis"
                 .to_owned(),
+            at: None,
         });
     }
     let mut off_curve = Found::default();
@@ -335,6 +337,7 @@ pub fn plan(
                     "contour {no} has no length; it is not burnt",
                     no = crate::contour_number(ci)
                 ),
+                at: None,
             });
             continue;
         }
@@ -700,6 +703,7 @@ pub fn plan(
                 num(p.x),
                 num(p.y)
             ),
+            at: None,
         });
     }
     if let Some(p) = gaps.first {
@@ -717,6 +721,7 @@ pub fn plan(
                 num(p.x),
                 num(p.y)
             ),
+            at: None,
         });
     }
     if let (Some(p), Some(fz)) = (lifted.first, ctx.z_feed) {
@@ -748,6 +753,7 @@ pub fn plan(
                 num(p.y),
                 num(lifted.most)
             ),
+            at: None,
         });
     }
     if let Some(p) = defocused.first {
@@ -765,6 +771,7 @@ pub fn plan(
                 num(p.y),
                 num(defocused.most)
             ),
+            at: None,
         });
     }
     Ok(Plan {

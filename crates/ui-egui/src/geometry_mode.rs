@@ -11,13 +11,21 @@
 //! empty space does not end the mode). What can be picked is decided in one place,
 //! [`crate::view3d::Choosing::pick`].
 //!
-//! The selection filter (M2c.12): between the banner's title and *Done* / *Cancel*, one chip
-//! per kind the operation can use ([`crate::view3d::filter::usable_by`]: a drill's or a thread
-//! milling's circles and contours), all on when the mode starts and forgotten when it ends. A chip switched off
-//! leaves its kind out of the click and the hover: the view greys its contours and a click
-//! passes through them to the nearest contour of a kind still on. With one usable kind there
-//! is no chip, and the banner says what a click adds ("Click contours to add or remove them").
-//! The chips are the mode's own state: they run no command (`crate::actions::LOCAL`).
+//! The selection filter (M2c.12): between the banner's title and *Done* / *Cancel*, what a
+//! click adds ("Click circles and contours to add or remove them"), then *Pickable:* and one
+//! check box ("chip") per kind the operation can use ([`crate::view3d::filter::usable_by`]: a
+//! drill's or a thread milling's circles and contours), all on when the mode starts and
+//! forgotten when it ends. They are check boxes so that they read as a filter, not as actions
+//! (M2l.15). A chip switched off leaves its kind out of the click and the hover: the view greys
+//! its contours and a click passes through them to the nearest contour of a kind still on.
+//! With one usable kind there is no chip. The chips are the mode's own state: they run no
+//! command (`crate::actions::LOCAL`).
+//!
+//! Every circle of one diameter (M2l.15): while the current contour (the last one clicked or
+//! reached by the keyboard) is a full circle of the drawing, the banner offers *Every Ø d
+//! circle*, which adds every circle of the drawing whose radius agrees with it as closely as a
+//! circle's arcs do (`pathcraft_strategy::planar::CIRCLE_TOL`) and that a click could pick;
+//! none is removed. The diameters are `view.scene`'s `curve_circle_diameters`.
 //!
 //! The keyboard (the banner's tooltip says so): Up and Down move a current contour, drawn with
 //! a halo, through the drawing's contours a click can choose (greyed ones are skipped); Space or Enter adds or removes it; Escape cancels.
@@ -122,6 +130,13 @@ pub const DONE: &str = "Done choosing geometry";
 pub const CANCEL: &str = "Cancel choosing geometry";
 /// The banner's *All faces like this* (M2m.15): the faces like the current one.
 pub const LIKE_THIS: &str = "All faces like this";
+
+/// The banner's button that adds every circle of the current circle's diameter (M2l.15).
+pub const SAME_DIAMETER: &str = "Pick every circle of this diameter";
+
+/// The words before the banner's filter (M2l.15: the chips read as actions after "Click to add
+/// or remove:").
+pub const FILTER: &str = "Pickable:";
 
 /// The form keys the mode writes: the Selection's choice and its contour list (as the editor
 /// shows them, from 1).
@@ -239,6 +254,35 @@ impl GeometryMode {
             }
         }
         self.refused = None;
+        added
+    }
+
+    /// The diameter of the current contour (the last one clicked or reached by the keyboard)
+    /// when it is a full circle of the drawing, mm (M2l.15).
+    pub fn current_diameter(&self, scene: &PickScene) -> Option<f64> {
+        if self.faces.is_some() {
+            return None;
+        }
+        scene.drawing(&self.part)?.diameter(self.current?)
+    }
+
+    /// Adds every circle of the drawing of diameter `d` a click could pick (its chip on) and
+    /// not chosen yet; how many it added (M2l.15). One chosen stays chosen.
+    pub fn choose_diameter(&mut self, scene: &PickScene, d: f64) -> usize {
+        let Some(drawing) = scene.drawing(&self.part) else {
+            return 0;
+        };
+        let choosing = self.choosing();
+        let mut added = 0usize;
+        for c in drawing.circles_of_diameter(d) {
+            if self.chosen.binary_search(&c).is_err()
+                && c < self.count
+                && choosing.pickable(scene, &choosing.picked(c))
+            {
+                self.toggle(c);
+                added = added.saturating_add(1);
+            }
+        }
         added
     }
 
@@ -433,9 +477,14 @@ impl GeometryMode {
         self.kinds = self.kinds.with(kind, on).and(self.usable);
     }
 
-    /// What a click adds, said while there is no chip: "Click contours to add or remove them".
+    /// What a click adds, the kinds whose filter is on: "Click contours to add or remove them".
     pub fn click_hint(&self) -> String {
-        format!("Click {} to add or remove them", self.usable.words())
+        let on = self.usable.and(self.kinds);
+        if on.is_empty() {
+            format!("{FILTER} nothing: tick a kind to pick it")
+        } else {
+            format!("Click {} to add or remove them", on.words())
+        }
     }
 
     /// What is chosen, one and many: a contour of a drawing, or a face of a solid.
@@ -1003,6 +1052,8 @@ impl Shell {
             ))
         });
         let mut like_clicked = false;
+        let diameter = self.view.pick_scene().and_then(|s| m.current_diameter(s));
+        let units = crate::units::of(ui.ctx());
         // Along the top, right of the view cube (it stays in view), centred in the room left
         // there, or under the cube where that room is narrow (M2g.11).
         let builder = egui::UiBuilder::new()
@@ -1010,6 +1061,7 @@ impl Shell {
             .layout(egui::Layout::top_down(egui::Align::Min));
         let (mut done, mut cancel) = (false, false);
         let mut switched: Option<(PickKind, bool)> = None;
+        let mut same_diameter: Option<f64> = None;
         let shown = ui.scope_builder(builder, |ui| {
             ui.set_clip_rect(canvas.intersect(ui.clip_rect()));
             let frame = theme::group_frame()
@@ -1049,18 +1101,35 @@ impl Shell {
                         }
                     });
                 });
-                // The selection filter (M2c.12): a chip per usable kind, or what a click adds.
-                if chips.is_empty() {
-                    theme::hint(ui, &hint);
-                } else {
+                // What a click adds, then the selection filter (M2c.12): a check box per usable
+                // kind, which says what a click can pick (M2l.15: not an action).
+                theme::hint(ui, &hint);
+                if !chips.is_empty() {
                     ui.horizontal_wrapped(|ui| {
-                        theme::hint(ui, "Click to add or remove:");
+                        theme::hint(ui, FILTER);
                         for kind in chips {
                             if let Some(on) = chip(ui, kind, kinds.contains(kind)) {
                                 switched = Some((kind, on));
                             }
                         }
                     });
+                }
+                // Every circle of the clicked one's diameter (M2l.15).
+                if let Some(d) = diameter {
+                    let size = format!("Ø {}", units.len(d));
+                    if ui
+                        .add(
+                            ActionButton::new(&format!("Every {size} circle"))
+                                .named(SAME_DIAMETER)
+                                .small(),
+                        )
+                        .on_hover_text(format!(
+                            "Adds every circle of the drawing of {size}, as the one clicked last,                              that a click can pick (runs no command)"
+                        ))
+                        .clicked()
+                    {
+                        same_diameter = Some(d);
+                    }
                 }
                 ui.horizontal(|ui| {
                     let d = ui
@@ -1105,6 +1174,10 @@ impl Shell {
                 m.set_kind(kind, on);
                 self.repaint = true;
             }
+            if let (Some(d), Some(s)) = (same_diameter, self.view.pick_scene()) {
+                m.choose_diameter(s, d);
+                self.repaint = true;
+            }
         }
         if done || cancel {
             self.end_geometry_mode(done);
@@ -1112,19 +1185,21 @@ impl Shell {
     }
 }
 
-/// The chip of `kind` in the banner, on or off; what it was switched to when it was clicked.
-/// The accessibility tree names it [`PickKind::name`] ("Pick circles"), a toggled button.
+/// The filter's check box of `kind` in the banner, on or off; what it was switched to when it
+/// was clicked. The accessibility tree names it [`PickKind::name`] ("Pick circles"), a check
+/// box (M2l.15: a toggled button read as an action).
 fn chip(ui: &mut egui::Ui, kind: PickKind, on: bool) -> Option<bool> {
-    let r = ui.add(egui::Button::selectable(on, kind.label()));
-    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, kind.name()));
+    let mut now = on;
+    let r = ui.checkbox(&mut now, kind.label());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, kind.name()));
     let tip = if on {
         format!(
-            "A click and the hover pick {}; click to leave them out",
+            "A click and the hover pick {}; untick to leave them out",
             kind.words()
         )
     } else {
         format!(
-            "{} are left out of the click and the hover (greyed); click to pick them again",
+            "{} are left out of the click and the hover (greyed); tick to pick them again",
             kind.label()
         )
     };
