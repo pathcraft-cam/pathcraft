@@ -181,13 +181,17 @@ impl Drawing {
         self.diameters.get(i).copied()
     }
 
-    /// The circles whose diameter is `d`, their radii as close as a circle's arcs share one
-    /// radius (`pathcraft_strategy::planar::CIRCLE_TOL`), ascending.
+    /// The circles whose diameter is `d`, ascending: within the engine's
+    /// `CIRCLE_DIAMETER_TOL` of it, the import's measure of two values of a drawing being the
+    /// same. An arc's own rounding is far too fine a measure: holes of one size written with a
+    /// few digits, in inches or through a scaled block, would be left out of the pick while
+    /// they read as the same diameter.
     pub fn circles_of_diameter(&self, d: f64) -> Vec<usize> {
+        let tol = pathcraft_engine::commands::view::CIRCLE_DIAMETER_TOL;
         self.circles
             .iter()
             .zip(&self.diameters)
-            .filter(|(_, e)| ((*e - d) / 2.0).abs() <= pathcraft_strategy::planar::CIRCLE_TOL)
+            .filter(|(_, e)| (*e - d).abs() <= tol)
             .map(|(c, _)| *c)
             .collect()
     }
