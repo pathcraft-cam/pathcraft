@@ -853,6 +853,10 @@ impl ViewRenderer {
                     for r in d.mesh.iter().filter(|r| r.end <= *n) {
                         pass.draw(r.clone(), 0..1);
                     }
+                    // The dimmed parts (M2l.17): instance 1, which the shader dims.
+                    for r in d.dim_mesh.iter().filter(|r| r.end <= *n) {
+                        pass.draw(r.clone(), 1..2);
+                    }
                 }
             }
         }
@@ -866,6 +870,9 @@ impl ViewRenderer {
                 Some(d) => {
                     for r in d.lines.iter().filter(|r| r.end <= *n) {
                         pass.draw_indexed(r.clone(), 0, 0..1);
+                    }
+                    for r in d.dim_lines.iter().filter(|r| r.end <= *n) {
+                        pass.draw_indexed(r.clone(), 0, 1..2);
                     }
                 }
             }

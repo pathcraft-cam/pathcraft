@@ -87,6 +87,11 @@ pub struct Simulation {
     /// The move class of each line of each file, from the post's line map ([`line_moves`]);
     /// empty when there is none (the timeline then tells only rapids from feeds).
     pub line_moves: Arc<[Vec<u8>]>,
+    /// A laser setup's stock (M2l.10): the uncut stock box on the oracle's grid
+    /// ([`blank_stock`]). The oracle's laser checks keep no stock model (a laser removes
+    /// nothing it models), so playback shows the path over the stock as it was; `None` on any
+    /// other setup and where the stock has no height field.
+    pub blank: Option<Arc<Heightmap>>,
 }
 
 /// A line's entry in [`line_moves`] when no item with motion wrote it (the preamble, a tool
@@ -124,6 +129,22 @@ pub fn line_moves(
         }
     }
     out
+}
+
+/// The uncut stock of `input` on the grid the oracle's heightmap would take for it (its
+/// `from_stock` with the owner's cell cap and coarsening, no tool margin: a laser has no
+/// cutter); `None` where the oracle cannot model the stock as a height field.
+pub fn blank_stock(input: &VerifyInput) -> Option<Heightmap> {
+    use pathcraft_oracle::heightmap::StockModel;
+    let tol = pathcraft_oracle::Tolerances::owner().ok()?;
+    Heightmap::from_stock(
+        &input.stock,
+        &input.resolution,
+        0.0,
+        tol.cell_cap,
+        &tol.cell_coarsening_mm,
+    )
+    .ok()
 }
 
 /// One step of the timeline: a line of a file with at least one move.

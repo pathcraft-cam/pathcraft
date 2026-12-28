@@ -227,6 +227,7 @@ impl FromPart<'_> {
             code: code::FACES_DIFFER,
             pointer: format!("{op}{field}"),
             message,
+            at: None,
         };
         let user = side_name(p.side);
         match &self.walls {

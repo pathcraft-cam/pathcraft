@@ -803,3 +803,52 @@ fn line_moves_follow_the_post_s_line_map() {
     assert_eq!(m.len(), 1);
     assert_eq!(m[0][..4], [sim::NO_MOVE, sim::NO_MOVE, plunge, plunge]);
 }
+
+/// M2l.10: a laser setup plays back on its uncut stock: the oracle's laser checks keep no stock
+/// model, so every step's stock is the stock box at its top, with the program's path; and
+/// `sim.advance` serves the same stock, whole or with nothing changed.
+#[test]
+fn a_laser_setup_plays_on_its_uncut_stock() {
+    let mut ctx = crate::corpus_tests::ctx();
+    let job = "corpus/35-laser-tag/job.json";
+    let v = call(&mut ctx, json!({ "path": job })).unwrap();
+    let value = &v["value"];
+    let steps = value["steps"].as_u64().unwrap() as usize;
+    assert!(steps > 10, "{steps}");
+    assert!(value["path"]["segments"].as_u64().unwrap() as usize >= steps);
+    let top = value["stock"]["top"].as_f64().unwrap() as f32;
+    let heights = f32s(&value["stock"]["heights_f32"]);
+    let material = value["stock"]["material_cells"].as_u64().unwrap() as usize;
+    assert!(material > 1000, "{material}");
+    assert_eq!(heights.iter().filter(|&&h| h == top).count(), material);
+    // Half way, the same stock.
+    let half = call(
+        &mut ctx,
+        json!({ "path": job, "at": steps / 2, "include_path": false }),
+    )
+    .unwrap();
+    assert_eq!(
+        half["value"]["stock"]["heights_f32"],
+        value["stock"]["heights_f32"]
+    );
+
+    let advance = |ctx: &mut crate::Ctx, params: Value| {
+        Registry::new().invoke(ctx, "sim.advance", params).unwrap()["value"].clone()
+    };
+    let whole = advance(&mut ctx, json!({ "path": job, "to": steps }));
+    assert_eq!(whole["full"], json!(true));
+    assert_eq!(whole["at"], json!(steps));
+    assert_eq!(whole["heights_f32"], value["stock"]["heights_f32"]);
+    assert!(whole["line"].as_u64().is_some());
+    let none = advance(&mut ctx, json!({ "path": job, "from": 0, "to": steps }));
+    assert_eq!(none["full"], json!(false));
+    assert_eq!(none["rect"]["nx"], json!(0));
+    let e = Registry::new()
+        .invoke(
+            &mut ctx,
+            "sim.advance",
+            json!({ "path": job, "to": steps + 1 }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+}

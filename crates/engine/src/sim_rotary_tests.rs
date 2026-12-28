@@ -71,6 +71,7 @@ fn session() -> Ctx {
             limits: crate::cycle_time::Limits::of_machine(&machine),
             play: None,
             line_moves: Default::default(),
+            blank: None,
         },
     );
     ctx

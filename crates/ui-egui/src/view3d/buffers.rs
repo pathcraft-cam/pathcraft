@@ -245,11 +245,14 @@ pub struct PartRanges {
 }
 
 /// What a frame draws of the scene's buffers (M2g.2): the runs of mesh vertices and of line
-/// indices of index list `list`, without the parts hidden.
+/// indices of index list `list`, without the parts hidden; the dimmed parts' runs apart
+/// (M2l.17), drawn dimmed towards the background.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DrawRanges {
     pub mesh: Vec<std::ops::Range<u32>>,
     pub lines: Vec<std::ops::Range<u32>>,
+    pub dim_mesh: Vec<std::ops::Range<u32>>,
+    pub dim_lines: Vec<std::ops::Range<u32>>,
 }
 
 /// A solid's vertices in [`SceneBuffers::mesh`]: `start..end`.
@@ -294,28 +297,40 @@ impl SceneBuffers {
     }
 
     /// The runs to draw of index list `list` (0 the full one, `n + 1` level `n`) with the
-    /// parts `hidden` left out (M2g.2): the whole mesh and list when none is, else the runs
-    /// between the hidden parts'. An unknown list draws no lines.
-    pub fn draw_ranges(&self, list: usize, hidden: &[String]) -> DrawRanges {
+    /// parts `hidden` left out (M2g.2) and the parts `dimmed` apart (M2l.17): the whole mesh
+    /// and list when none is, else the runs between those parts', and the dimmed parts' own
+    /// runs (a part both hidden and dimmed is hidden). An unknown list draws no lines.
+    pub fn draw_ranges(&self, list: usize, hidden: &[String], dimmed: &[String]) -> DrawRanges {
         let count = match list {
             0 => self.line_index_count,
             n => self.lods.get(n - 1).map_or(0, |l| l.count),
         };
-        let hidden: Vec<&PartRanges> = self
-            .parts
-            .iter()
-            .filter(|p| hidden.contains(&p.id))
-            .collect();
-        let mesh = hidden.iter().map(|p| p.mesh.clone()).collect();
         // The drawing and stock pairs end every list: they start `tail` indices before its end.
         let start = count.saturating_sub(self.tail_indices);
-        let lines = hidden
+        let lines_of =
+            |p: &PartRanges| p.lines.start.saturating_add(start)..p.lines.end.saturating_add(start);
+        let apart: Vec<&PartRanges> = self
+            .parts
             .iter()
-            .map(|p| p.lines.start.saturating_add(start)..p.lines.end.saturating_add(start))
+            .filter(|p| hidden.contains(&p.id) || dimmed.contains(&p.id))
             .collect();
+        let dim: Vec<&PartRanges> = apart
+            .iter()
+            .copied()
+            .filter(|p| !hidden.contains(&p.id))
+            .collect();
+        let mesh = apart.iter().map(|p| p.mesh.clone()).collect();
+        let lines = apart.iter().map(|p| lines_of(p)).collect();
+        let nonempty = |r: &std::ops::Range<u32>| !r.is_empty();
         DrawRanges {
             mesh: runs_between(0..self.mesh_vertices, mesh),
             lines: runs_between(0..count, lines),
+            dim_mesh: dim
+                .iter()
+                .map(|p| p.mesh.clone())
+                .filter(nonempty)
+                .collect(),
+            dim_lines: dim.iter().map(|p| lines_of(p)).filter(nonempty).collect(),
         }
     }
 }
