@@ -586,6 +586,12 @@ fn a_faces_waterline_bottoms_at_the_faces_lowest_point() {
         "{}",
         foot[0].message
     );
+    // Its place, for the front ends (#191): on the foot, at z 1, by a slope's lower edge.
+    let at = foot[0].at.unwrap();
+    assert!(
+        (at.z - 1.0).abs() < 1e-9 && (at.x.abs() - 14.0).abs() < 1e-6,
+        "{at:?}"
+    );
     // A flat end mill reaches the foot at its tip: nothing to say.
     let mut flat = on_ridge(&of, &[RIDGE_SLOPES], Heights::default());
     flat.tool = super::tests::tool(Cutter::Flat { d: 6.0 });

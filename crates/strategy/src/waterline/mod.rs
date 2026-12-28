@@ -434,6 +434,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 num(bottom),
                 num(rise)
             ),
+            at: Some(Vec3::new(at.x, at.y, bottom)),
         });
     }
     let even = match w.stepover {
