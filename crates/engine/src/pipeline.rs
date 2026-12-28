@@ -398,11 +398,8 @@ pub(crate) fn generate(
     // A laser setup's operations are planned, linked and armed by `laser` (one head per setup).
     let laser = crate::laser::is_laser_setup(setup);
     // The keep-outs that stay put while the part turns, the same in every operation frame.
-    let fixed_keep_outs = if laser {
-        Vec::new()
-    } else {
-        crate::keep_outs::machine_keep_outs(loaded, machine, setup_index)?
-    };
+    // A laser's rapids clear them too (D161).
+    let fixed_keep_outs = crate::keep_outs::machine_keep_outs(loaded, machine, setup_index)?;
     // A setup that uses `retract: minimum` is linked with its keep-down rapids (M2h.16, D121),
     // which keep their clearance from every fixture, machine-frame ones and mounted units'
     // bodies included.
@@ -439,6 +436,7 @@ pub(crate) fn generate(
             &parts,
             start,
             feed_limits.as_ref(),
+            &fixed_keep_outs.iter().map(|k| k.bounds).collect::<Vec<_>>(),
             &mut diagnostics,
         )?;
         blocks = l.blocks;
