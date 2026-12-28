@@ -19,39 +19,39 @@ const FONT_EXTENSIONS: &[&str] = &[
 /// conversion, unmodified: (path, SHA-256 of the committed bytes).
 pub const BUNDLED_FONTS: &[(&str, &str)] = &[
     (
-        "crates/engine/fonts/HersheyGothEnglish.svg",
+        "crates/engine/fonts/hershey/HersheyGothEnglish.svg",
         "6b231e466926154d400ba18c272a4d47a35753be958266f929787a9876f59ff2",
     ),
     (
-        "crates/engine/fonts/HersheySans1.svg",
+        "crates/engine/fonts/hershey/HersheySans1.svg",
         "998705d56cf5148e5b6ef8149801edda3e594ff778f65c84e97977e809db5ed3",
     ),
     (
-        "crates/engine/fonts/HersheySansMed.svg",
+        "crates/engine/fonts/hershey/HersheySansMed.svg",
         "09caef2942baa1fb7db349ff5b6cf01424001b909839276debac5a0937e371f1",
     ),
     (
-        "crates/engine/fonts/HersheyScript1.svg",
+        "crates/engine/fonts/hershey/HersheyScript1.svg",
         "42605d6d41c800d6d22fab4f0943123125728a61a37f4c13d3e3ddd246b2fe09",
     ),
     (
-        "crates/engine/fonts/HersheyScriptMed.svg",
+        "crates/engine/fonts/hershey/HersheyScriptMed.svg",
         "7286fce347f840ed139fa1e1eb0a36b8de8a423158f0921dd688cc54a666bd6b",
     ),
     (
-        "crates/engine/fonts/HersheySerifBold.svg",
+        "crates/engine/fonts/hershey/HersheySerifBold.svg",
         "d99da2b18a7800637609d36daf689c68e5060573587519e7021981ad2778b7a0",
     ),
     (
-        "crates/engine/fonts/HersheySerifBoldItalic.svg",
+        "crates/engine/fonts/hershey/HersheySerifBoldItalic.svg",
         "b8c822f61f747bcdd588fdd81467a379f30ade8ffe0a776c2523a7463cb58950",
     ),
     (
-        "crates/engine/fonts/HersheySerifMed.svg",
+        "crates/engine/fonts/hershey/HersheySerifMed.svg",
         "5d1bbcfcac94806c6345737add65ed94fc16b40d4716c95c4502ab1c8474a01c",
     ),
     (
-        "crates/engine/fonts/HersheySerifMedItalic.svg",
+        "crates/engine/fonts/hershey/HersheySerifMedItalic.svg",
         "67b3597c7167e9bc7779b3788fba2c2f93b69807912fe44fef8b8dfe70542b26",
     ),
 ];
@@ -287,14 +287,14 @@ mod tests {
         let (path, _) = BUNDLED_FONTS[0];
         let real = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../crates/engine/fonts/HersheyGothEnglish.svg"
+            "/../crates/engine/fonts/hershey/HersheyGothEnglish.svg"
         ))
         .unwrap();
         assert!(path.ends_with("HersheyGothEnglish.svg"));
         assert!(is_svg_font(&real));
         assert!(!is_svg_font(b"<svg><font-face/></svg>"));
         let attr = "## Assets\n| Path | Author | Source | Licence |\n|---|---|---|---|\n\
-             | `crates/engine/fonts/` | x | y | Hershey Fonts notice |\n| `a/icon.svg` | x | y | CC0-1.0 |\n";
+             | `crates/engine/fonts/hershey/` | x | y | Hershey Fonts notice |\n| `a/icon.svg` | x | y | CC0-1.0 |\n";
         let f = files(&[path, "a/icon.svg", "a/Other.svg"]);
         let good = real.clone();
         let read = move |p: &str| -> Result<Vec<u8>, String> {

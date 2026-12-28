@@ -1,5 +1,5 @@
 //! The single-line fonts built into PathCraft (D153): the nine Hershey fonts in Evil Mad
-//! Scientist's SVG 1.1 conversion, committed unmodified in `crates/engine/fonts/` with their
+//! Scientist's SVG 1.1 conversion, committed unmodified in `crates/engine/fonts/hershey/` with their
 //! notice (`HERSHEY-NOTICE.txt`; `ATTRIBUTION.md`, "Assets"), and compiled into every front end,
 //! wasm included, so engraved text needs no font directory.
 //!
@@ -14,41 +14,44 @@ pub const BUILTIN_FONTS: &str = "builtin:fonts/";
 pub const FONTS: &[(&str, &[u8])] = &[
     (
         "HersheyGothEnglish",
-        include_bytes!("../fonts/HersheyGothEnglish.svg"),
+        include_bytes!("../fonts/hershey/HersheyGothEnglish.svg"),
     ),
-    ("HersheySans1", include_bytes!("../fonts/HersheySans1.svg")),
+    (
+        "HersheySans1",
+        include_bytes!("../fonts/hershey/HersheySans1.svg"),
+    ),
     (
         "HersheySansMed",
-        include_bytes!("../fonts/HersheySansMed.svg"),
+        include_bytes!("../fonts/hershey/HersheySansMed.svg"),
     ),
     (
         "HersheyScript1",
-        include_bytes!("../fonts/HersheyScript1.svg"),
+        include_bytes!("../fonts/hershey/HersheyScript1.svg"),
     ),
     (
         "HersheyScriptMed",
-        include_bytes!("../fonts/HersheyScriptMed.svg"),
+        include_bytes!("../fonts/hershey/HersheyScriptMed.svg"),
     ),
     (
         "HersheySerifBold",
-        include_bytes!("../fonts/HersheySerifBold.svg"),
+        include_bytes!("../fonts/hershey/HersheySerifBold.svg"),
     ),
     (
         "HersheySerifBoldItalic",
-        include_bytes!("../fonts/HersheySerifBoldItalic.svg"),
+        include_bytes!("../fonts/hershey/HersheySerifBoldItalic.svg"),
     ),
     (
         "HersheySerifMed",
-        include_bytes!("../fonts/HersheySerifMed.svg"),
+        include_bytes!("../fonts/hershey/HersheySerifMed.svg"),
     ),
     (
         "HersheySerifMedItalic",
-        include_bytes!("../fonts/HersheySerifMedItalic.svg"),
+        include_bytes!("../fonts/hershey/HersheySerifMedItalic.svg"),
     ),
 ];
 
 /// The Hershey Fonts notice that ships with the font data, for the packages and the front ends.
-pub const HERSHEY_NOTICE: &str = include_str!("../fonts/HERSHEY-NOTICE.txt");
+pub const HERSHEY_NOTICE: &str = include_str!("../fonts/hershey/HERSHEY-NOTICE.txt");
 
 /// The built-in font of `stem`, if there is one.
 pub fn font(stem: &str) -> Option<&'static [u8]> {

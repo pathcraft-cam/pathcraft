@@ -22,7 +22,7 @@ const FONT_LICENCES: &[&str] = &[
 
 /// The notice of the bundled Hershey fonts (D153), in the repository and under `licences/`.
 const HERSHEY_NOTICE: (&str, &str) = (
-    "crates/engine/fonts/HERSHEY-NOTICE.txt",
+    "crates/engine/fonts/hershey/HERSHEY-NOTICE.txt",
     "hershey-fonts/HERSHEY-NOTICE.txt",
 );
 
