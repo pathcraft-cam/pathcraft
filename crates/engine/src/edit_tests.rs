@@ -871,3 +871,78 @@ fn renaming_a_carving_renames_the_pocket_linked_to_it() {
     r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
     assert_eq!(bytes(&ctx), text);
 }
+
+/// M2l.18 (D165 with D155): a pocket added with the default helix entry turns into a drill with
+/// `op.update`: the entry, which a drill does not read, goes with the pocket, and an info names
+/// it; undo brings the pocket back with its helix. A change that sets such a field itself is
+/// still refused (the seed-3 random edit of the merge queue).
+#[test]
+fn a_kind_change_drops_the_fields_the_new_kind_ignores() {
+    let (mut ctx, _, _) = open_ctx();
+    let r = Registry::new();
+    let pocket = json!({
+        "id": "p", "tool": "flat6", "kind": { "pocket": {} },
+        "heights": { "bottom": -2.0, "step_down": 1.0 },
+        "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 }
+    });
+    r.invoke(&mut ctx, "op.add", json!({ "op": pocket }))
+        .unwrap();
+    let get = |ctx: &mut Ctx| {
+        let v = r.invoke(ctx, "job.get", json!({})).unwrap();
+        let ops = v["value"]["job"]["setups"][0]["operations"].clone();
+        ops.as_array()
+            .and_then(|o| o.iter().find(|x| x["id"] == "p").cloned())
+            .unwrap()
+    };
+    let helix = get(&mut ctx)["linking"]["entry"].clone();
+    assert!(helix.get("helix").is_some(), "{helix}");
+
+    let v = r
+        .invoke(
+            &mut ctx,
+            "op.update",
+            json!({ "id": "p", "changes": {
+                "kind": { "pocket": null, "drill": { "clearance": 3, "cycle": { "peck": { "depth": 0.875 } } } },
+                "heights": { "step_down": null }
+            } }),
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let op = get(&mut ctx);
+    assert_eq!(op["linking"]["entry"], json!("plunge"), "{op}");
+    let notes: Vec<&Value> = v["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| d["code"] == code::KIND_CHANGE_DROPPED)
+        .collect();
+    assert_eq!(notes.len(), 1, "{}", v["diagnostics"]);
+    assert_eq!(notes[0]["severity"], "info");
+    assert!(
+        notes[0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("`linking.entry`") && m.contains("`drill`")),
+        "{}",
+        notes[0]
+    );
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+    assert_eq!(get(&mut ctx)["linking"]["entry"], helix);
+
+    // Setting an ignored field in the same change is refused, naming it.
+    let e = r
+        .invoke(
+            &mut ctx,
+            "op.update",
+            json!({ "id": "p", "changes": {
+                "kind": { "pocket": null, "drill": { "clearance": 3, "cycle": { "peck": { "depth": 0.875 } } } },
+                "heights": { "step_down": null },
+                "linking": { "entry": { "helix": null, "ramp": { "angle": 3 } } }
+            } }),
+        )
+        .unwrap_err();
+    assert!(
+        e.diagnostics
+            .iter()
+            .any(|d| d.code == pathcraft_job::code::IGNORED_FIELD),
+        "{e:?}"
+    );
+}

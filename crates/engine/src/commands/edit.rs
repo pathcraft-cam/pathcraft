@@ -1185,7 +1185,10 @@ impl Command for OpUpdate {
             body: "`changes` is merged into the operation as in RFC 7396: `{\"feeds\": {\"cut\": \
                    900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to \
                    its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a \
-                   facing into a pocket. The job is validated as a whole; an invalid result \
+                   facing into a pocket; a new kind drops the shared fields it does not read \
+                   (a drill's entry, leads, step down, …) unless `changes` sets them, with a \
+                   `kind_change_dropped` info for each. The job is validated as a whole; an \
+                   invalid result \
                    changes nothing. Call it to change feeds, heights, the kind's parameters or \
                    the tool of an operation; `job.get` shows its fields. `changed` lists the \
                    pointers changed.\n\n\
@@ -1279,10 +1282,69 @@ impl Command for OpUpdate {
         let mut op = crate::edit::lookup(&d.value(), &path)
             .cloned()
             .unwrap_or(Value::Null);
+        let before = kind_name(&op);
         merge_patch(&mut op, &p.changes);
+        // A new kind: the shared fields it ignores (D165) go with the old kind, unless the
+        // change itself sets them (then the validator says why they cannot stay), and an info
+        // names each, so nothing is dropped unsaid.
+        let dropped = if kind_name(&op) != before {
+            drop_ignored(&mut op, &p.changes)
+        } else {
+            Vec::new()
+        };
         let new = apply_and_validate(ctx, &[PatchOp::Replace { path, value: op }], "/changes")?;
-        commit(ctx, new, Self::ID, format!("update {}", p.id), None)
+        let mut out = commit(ctx, new, Self::ID, format!("update {}", p.id), None)?;
+        out.diagnostics.extend(dropped);
+        Ok(out)
     }
+}
+
+/// The name of an operation's kind as the job file writes it (`pocket`); `None` for a `kind`
+/// that is not an object of one member.
+fn kind_name(op: &Value) -> Option<String> {
+    let o = op.get("kind")?.as_object().filter(|o| o.len() == 1)?;
+    o.keys().next().cloned()
+}
+
+/// Removes from `op` (the operation after a change of its kind) every shared field its new kind
+/// ignores (`pathcraft_job::SharedField`, D165) that `changes` does not set itself, an entry
+/// other than `plunge` among them; an info per field removed, at its pointer.
+fn drop_ignored(op: &mut Value, changes: &Value) -> Vec<Diagnostic> {
+    let Ok(kind) = serde_json::from_value::<pathcraft_job::OpKind>(op["kind"].clone()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for &field in kind.ignored_fields() {
+        let ptr = field.pointer();
+        if changes.pointer(ptr).is_some() {
+            continue;
+        }
+        let set = match op.pointer(ptr) {
+            None | Some(Value::Null) => false,
+            Some(Value::String(s)) if field == pathcraft_job::SharedField::Entry => s != "plunge",
+            Some(_) => true,
+        };
+        if !set {
+            continue;
+        }
+        let Some((parent, member)) = ptr.rsplit_once('/') else {
+            continue;
+        };
+        if let Some(o) = op.pointer_mut(parent).and_then(Value::as_object_mut) {
+            o.remove(member);
+        }
+        out.push(Diagnostic::new(
+            Severity::Info,
+            code::KIND_CHANGE_DROPPED,
+            format!(
+                "`{}` was removed with the change to `{}`, whose kind does not read it",
+                field.name(),
+                kind.name()
+            ),
+            None,
+        ));
+    }
+    out
 }
 
 pub struct OpRemove;

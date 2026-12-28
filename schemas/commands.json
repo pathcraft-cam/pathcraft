@@ -14373,7 +14373,7 @@
   },
   {
     "docs": {
-      "body": "`changes` is merged into the operation as in RFC 7396: `{\"feeds\": {\"cut\": 900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a facing into a pocket. The job is validated as a whole; an invalid result changes nothing. Call it to change feeds, heights, the kind's parameters or the tool of an operation; `job.get` shows its fields. `changed` lists the pointers changed.\n\nErrors: `unknown_reference` when no operation has the id (`job.get` lists them); `invalid_job` when the result is invalid: fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
+      "body": "`changes` is merged into the operation as in RFC 7396: `{\"feeds\": {\"cut\": 900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a facing into a pocket; a new kind drops the shared fields it does not read (a drill's entry, leads, step down, …) unless `changes` sets them, with a `kind_change_dropped` info for each. The job is validated as a whole; an invalid result changes nothing. Call it to change feeds, heights, the kind's parameters or the tool of an operation; `job.get` shows its fields. `changed` lists the pointers changed.\n\nErrors: `unknown_reference` when no operation has the id (`job.get` lists them); `invalid_job` when the result is invalid: fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
