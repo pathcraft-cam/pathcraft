@@ -1579,6 +1579,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   out infinite (found in M7.4's review).
 - Lasers in the app (M2m.3) leave open: the library window does not edit a library's lasers,
   and a job's laser cannot be saved to a library (*Add laser head* copies from a library only).
+- *Select geometry* on a solid's faces drops the job's face entries the scene does not name
+  (`geometry_mode::start_of_faces`), and *Done* writes the list without them (rule 2). The edges
+  keep theirs with a banner note (M2j.17); the faces should do the same.
 
 **Nesting** (the job format of M5.17; architecture §3 "Nesting")
 
