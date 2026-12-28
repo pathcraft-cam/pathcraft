@@ -307,6 +307,16 @@ pub const EXPLANATIONS: &[Explanation] = &[
          configuration directory to use it again. Otherwise correct the place named.",
     ),
     e(
+        "invalid_machine",
+        "The machine is not valid",
+        "The machine definition, or the machine as an edit would leave it, is not a \
+         pathcraft.machine/1 machine: an axis whose travel ends before it starts, an axis \
+         missing from the kinematic chain, a spindle whose lowest speed is above its highest, \
+         a feed limit that is not above 0, or a controller dialect this build has no post \
+         for. Every problem is listed with its place; nothing was stored.",
+        "Go to each problem's field, correct it, and apply again.",
+    ),
+    e(
         "demo_tools",
         "Demo tools",
         "There is no tool library yet, so PathCraft offers the demo tools of a fresh \

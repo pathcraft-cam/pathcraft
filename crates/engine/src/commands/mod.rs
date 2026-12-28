@@ -39,6 +39,10 @@ pub fn register(r: &mut Registry) {
     r.add::<edit::Undo>();
     r.add::<edit::Redo>();
     r.add::<machine::List>();
+    r.add::<machine::Get>();
+    r.add::<machine::Check>();
+    r.add::<machine::Add>();
+    r.add::<machine::Dialects>();
     r.add::<tools::Load>();
     r.add::<tools::Check>();
     r.add::<tools::Save>();

@@ -1,19 +1,38 @@
-//! `machine.list`: the machine library the front end loaded (architecture §5, §9).
+//! `machine.list`, `machine.get`, `machine.check`, `machine.add` and `machine.dialects`: the
+//! machine library the front end loaded (architecture §5, §9), and what a machine editor needs
+//! of it.
+//!
+//! The library's files are the front end's: the engine reads none and writes none. An editor
+//! reads a machine's definition with `machine.get`, checks an edited one with `machine.check`
+//! (the format's validator and the dialects of this build, the checks a job's inline machine
+//! gets), stores the text it returns itself, and hands the machine to the session with
+//! `machine.add`, so that a job can name it at once.
 
 use crate::Command;
 use crate::CommandDocs;
 use crate::CommandError;
 use crate::Ctx;
+use crate::Diagnostic;
 use crate::Example;
 use crate::Expect;
+use crate::Location;
 use crate::Output;
+use crate::Severity;
+use crate::code;
 use pathcraft_job::Axis;
+use pathcraft_job::Machine;
 use pathcraft_job::RotaryRange;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::Value;
+use serde_json::json;
 
 pub struct List;
+pub struct Get;
+pub struct Check;
+pub struct Add;
+pub struct Dialects;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -117,63 +136,427 @@ impl Command for List {
 
     fn run(ctx: &mut Ctx, _: ListParams) -> Result<Output<Vec<MachineSummary>>, CommandError> {
         Ok(Output::new(
-            ctx.machines
-                .values()
-                .map(|m| {
-                    let source = ctx.machine_sources.get(&m.id);
-                    MachineSummary {
-                        id: m.id.clone(),
-                        name: m.name.clone(),
-                        dialect: m.controller.dialect.clone(),
-                        axes: m
-                            .axes
-                            .iter()
-                            .map(|a| match a {
-                                Axis::Linear {
-                                    name,
-                                    dir,
-                                    min,
-                                    max,
-                                    ..
-                                } => AxisSummary {
-                                    name: name.clone(),
-                                    kind: "linear".to_owned(),
-                                    dir: *dir,
-                                    min: Some(*min),
-                                    max: Some(*max),
-                                    range_deg: None,
-                                    continuous: false,
-                                    part_side: false,
-                                    removable: false,
-                                },
-                                Axis::Rotary {
-                                    name,
-                                    dir,
-                                    range,
-                                    removable,
-                                    ..
-                                } => AxisSummary {
-                                    name: name.clone(),
-                                    kind: "rotary".to_owned(),
-                                    dir: *dir,
-                                    min: None,
-                                    max: None,
-                                    range_deg: match range {
-                                        RotaryRange::Limited { min, max } => Some([*min, *max]),
-                                        RotaryRange::Continuous(_) => None,
-                                    },
-                                    continuous: matches!(range, RotaryRange::Continuous(_)),
-                                    part_side: m.kinematics.part_side.contains(name),
-                                    removable: *removable,
-                                },
-                            })
-                            .collect(),
-                        notes: m.notes.clone(),
-                        source: source.map(|s| s.from.clone()),
-                        shadows: source.map(|s| s.shadows.clone()).unwrap_or_default(),
-                    }
+            ctx.machines.values().map(|m| summary(ctx, m)).collect(),
+        ))
+    }
+}
+
+/// `m` as `machine.list` shows it.
+fn summary(ctx: &Ctx, m: &Machine) -> MachineSummary {
+    let source = ctx.machine_sources.get(&m.id);
+    MachineSummary {
+        id: m.id.clone(),
+        name: m.name.clone(),
+        dialect: m.controller.dialect.clone(),
+        axes: m
+            .axes
+            .iter()
+            .map(|a| match a {
+                Axis::Linear {
+                    name,
+                    dir,
+                    min,
+                    max,
+                    ..
+                } => AxisSummary {
+                    name: name.clone(),
+                    kind: "linear".to_owned(),
+                    dir: *dir,
+                    min: Some(*min),
+                    max: Some(*max),
+                    range_deg: None,
+                    continuous: false,
+                    part_side: false,
+                    removable: false,
+                },
+                Axis::Rotary {
+                    name,
+                    dir,
+                    range,
+                    removable,
+                    ..
+                } => AxisSummary {
+                    name: name.clone(),
+                    kind: "rotary".to_owned(),
+                    dir: *dir,
+                    min: None,
+                    max: None,
+                    range_deg: match range {
+                        RotaryRange::Limited { min, max } => Some([*min, *max]),
+                        RotaryRange::Continuous(_) => None,
+                    },
+                    continuous: matches!(range, RotaryRange::Continuous(_)),
+                    part_side: m.kinematics.part_side.contains(name),
+                    removable: *removable,
+                },
+            })
+            .collect(),
+        notes: m.notes.clone(),
+        source: source.map(|s| s.from.clone()),
+        shadows: source.map(|s| s.shadows.clone()).unwrap_or_default(),
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetParams {
+    /// The machine's id, as `machine.list` gives it.
+    pub id: String,
+}
+
+/// A machine of the library with its whole definition.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachineOut {
+    /// `pathcraft.machine/1`, as `schemas/pathcraft.machine-1.json` describes it.
+    pub machine: Machine,
+    /// Where the front end found it (as `machine.list`'s `source`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl Command for Get {
+    const ID: &'static str = "machine.get";
+    type Params = GetParams;
+    type Output = MachineOut;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Get a machine of the machine library with its whole definition \
+                      (pathcraft.machine/1)."
+                .into(),
+            body: "`machine.list` gives each machine's id, dialect and axes; this gives every \
+                   value of one: the axes with their feeds and accelerations, the kinematic \
+                   chain, the feed limits, the spindle, the laser, the tool change, the \
+                   controller and the work offsets it knows. Use it to see what limits a job \
+                   on that machine, or as the start of a machine of your own: change the \
+                   definition, give it an `id` of its own, and check it with `machine.check`.\n\n\
+                   Errors: `unknown_reference`: no machine of that id; `machine.list` has the \
+                   ids."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "A library machine".into(),
+                    before: vec![],
+                    params: json!({ "id": "generic-grbl-300x300" }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "An id the library does not have".into(),
+                    before: vec![],
+                    params: json!({ "id": "no-such-machine" }),
+                    expect: Expect::Error(code::UNKNOWN_REFERENCE.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: GetParams) -> Result<Output<MachineOut>, CommandError> {
+        let Some(m) = ctx.machines.get(&p.id) else {
+            return Err(CommandError::new(
+                code::UNKNOWN_REFERENCE,
+                format!(
+                    "no machine `{}` in the machine library (machine.list has the ids)",
+                    p.id
+                ),
+            )
+            .at(Location::Param {
+                pointer: "/id".to_owned(),
+            }));
+        };
+        Ok(Output::new(MachineOut {
+            machine: m.clone(),
+            source: ctx.machine_sources.get(&p.id).map(|s| s.from.clone()),
+        }))
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CheckParams {
+    /// The machine definition, as `machine.get` hands it out, edited.
+    pub machine: Value,
+}
+
+/// A machine definition that passed every check.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachineChecked {
+    /// `pathcraft.machine/1`, as `schemas/pathcraft.machine-1.json` describes it.
+    pub machine: Machine,
+    /// The machine as a file: pretty JSON, keys in a fixed order, a final newline. A front end
+    /// stores these bytes.
+    pub text: String,
+}
+
+/// The machine of the `machine` param, checked: the format's validator, then the dialect
+/// against the posts of this build. Every problem is at its place under `/machine`.
+fn checked(machine: &Value) -> Result<Machine, CommandError> {
+    let at = |pointer: &str| Location::Param {
+        pointer: format!("/machine{pointer}"),
+    };
+    let invalid = |diagnostics: Vec<Diagnostic>| {
+        let mut e = CommandError::new(
+            code::INVALID_MACHINE,
+            format!("the machine has {} problem(s)", diagnostics.len()),
+        );
+        e.location = diagnostics.first().and_then(|d| d.location.clone());
+        e.diagnostics = diagnostics;
+        e
+    };
+    let m = Machine::from_json(&machine.to_string()).map_err(|errs| {
+        invalid(
+            errs.iter()
+                .map(|d| {
+                    let place = match &d.location {
+                        pathcraft_job::Location::Pointer(p) => at(p),
+                        pathcraft_job::Location::Line { .. } => at(""),
+                    };
+                    Diagnostic::new(Severity::Error, d.code, d.message.clone(), Some(place))
+                })
+                .collect(),
+        )
+    })?;
+    if pathcraft_post::dialects::by_id(&m.controller.dialect).is_none() {
+        let known: Vec<&str> = pathcraft_post::dialects::all()
+            .iter()
+            .map(|d| d.id)
+            .collect();
+        return Err(invalid(vec![Diagnostic::new(
+            Severity::Error,
+            code::INVALID_VALUE,
+            format!(
+                "this build has no dialect `{}`; its dialects are {}",
+                m.controller.dialect,
+                known.join(", ")
+            ),
+            Some(at("/controller/dialect")),
+        )]));
+    }
+    Ok(m)
+}
+
+fn example_machine() -> Value {
+    json!({
+        "schema": "pathcraft.machine/1",
+        "id": "my-router",
+        "name": "My router 400x300",
+        "axes": [
+            { "kind": "linear", "name": "X", "dir": [1, 0, 0], "min": 0, "max": 400, "max_feed": 4000, "max_accel": 400 },
+            { "kind": "linear", "name": "Y", "dir": [0, 1, 0], "min": 0, "max": 300, "max_feed": 4000, "max_accel": 400 },
+            { "kind": "linear", "name": "Z", "dir": [0, 0, 1], "min": -70, "max": 0, "max_feed": 800, "max_accel": 150 }
+        ],
+        "kinematics": { "part_side": [], "tool_side": ["X", "Y", "Z"] },
+        "feeds": { "max_cut": 3000, "max_plunge": 600, "rapid_estimate": 4000 },
+        "spindle": { "control": "pwm", "min_rpm": 8000, "max_rpm": 24000, "directions": ["cw"], "spinup_s": 3.0 },
+        "tool_change": { "type": "manual", "procedure": "split_files" },
+        "controller": { "dialect": "grbl-1.1", "arc_tolerance_mm": 0.002, "overrides": {} }
+    })
+}
+
+fn example_with(edit: impl Fn(&mut Value)) -> Value {
+    let mut m = example_machine();
+    edit(&mut m);
+    m
+}
+
+impl Command for Check {
+    const ID: &'static str = "machine.check";
+    type Params = CheckParams;
+    type Output = MachineChecked;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Check a machine definition (pathcraft.machine/1) and get the text to \
+                      store."
+                .into(),
+            body: "A front end checks a machine with this before it stores it in the machine \
+                   library: every rule of the format (the axes and their travel, the kinematic \
+                   chain, the feed limits, the spindle's range, the laser, the controller), the \
+                   checks a job's inline machine gets, and that this build has a post for its \
+                   dialect (`machine.dialects`). On success `text` is the file to write, as \
+                   `machines/<id>.json` of the configuration directory to have the machine in \
+                   every job; otherwise `invalid_machine` lists every problem at its place \
+                   under `/machine`. Nothing is written and the session's library is not \
+                   changed; `machine.add` does that.\n\n\
+                   Errors: `invalid_machine`: fix each problem at the place it names and check \
+                   again."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "A router of one's own".into(),
+                    before: vec![],
+                    params: json!({ "machine": example_machine() }),
+                    expect: Expect::Ok(None),
+                },
+                Example {
+                    title: "A spindle whose lowest speed is above its highest".into(),
+                    before: vec![],
+                    params: json!({ "machine": example_with(|m| m["spindle"]["min_rpm"] = json!(30000)) }),
+                    expect: Expect::Error(code::INVALID_MACHINE.into()),
+                },
+                Example {
+                    title: "A dialect this build does not have".into(),
+                    before: vec![],
+                    params: json!({ "machine": example_with(|m| m["controller"]["dialect"] = json!("my-own")) }),
+                    expect: Expect::Error(code::INVALID_MACHINE.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(_: &mut Ctx, p: CheckParams) -> Result<Output<MachineChecked>, CommandError> {
+        let machine = checked(&p.machine)?;
+        Ok(Output::new(MachineChecked {
+            text: machine.to_json(),
+            machine,
+        }))
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddParams {
+    /// The machine definition, as `machine.check` passes it.
+    pub machine: Value,
+    /// Where the front end keeps it (the file it stored), for `machine.list`'s `source`.
+    /// Default: not said.
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+impl Command for Add {
+    const ID: &'static str = "machine.add";
+    type Params = AddParams;
+    type Output = MachineSummary;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "Add a machine to the session's machine library, or replace the one of \
+                      its id."
+                .into(),
+            body: "The machine is checked as `machine.check` checks it and then is the \
+                   library's machine of its id for the rest of the session: `machine.list` \
+                   shows it, and a job names it (`job.new`, or `/machine` with `job.edit`). A \
+                   job that names the id is planned, posted and verified with the new \
+                   definition from its next run. Nothing is written: a front end that keeps \
+                   the machine stores `machine.check`'s `text` itself and names the file as \
+                   `source`; a machine added without one is gone when the session ends. A \
+                   machine it replaces that came from another file is listed in `shadows`, as \
+                   a file hidden by one earlier in the lookup order is.\n\n\
+                   Errors: `invalid_machine`: fix each problem at the place it names; nothing \
+                   was added."
+                .into(),
+            read_only: true,
+            examples: vec![
+                Example {
+                    title: "A router of one's own, for this session".into(),
+                    before: vec![],
+                    params: json!({ "machine": example_machine() }),
+                    expect: Expect::Ok(Some(json!({
+                        "id": "my-router",
+                        "name": "My router 400x300",
+                        "dialect": "grbl-1.1",
+                        "axes": [
+                            { "name": "X", "kind": "linear", "dir": [1.0, 0.0, 0.0], "min": 0.0, "max": 400.0 },
+                            { "name": "Y", "kind": "linear", "dir": [0.0, 1.0, 0.0], "min": 0.0, "max": 300.0 },
+                            { "name": "Z", "kind": "linear", "dir": [0.0, 0.0, 1.0], "min": -70.0, "max": 0.0 }
+                        ]
+                    }))),
+                },
+                Example {
+                    title: "A negative travel".into(),
+                    before: vec![],
+                    params: json!({ "machine": example_with(|m| m["axes"][0]["max"] = json!(-400)) }),
+                    expect: Expect::Error(code::INVALID_MACHINE.into()),
+                },
+            ],
+        }
+    }
+
+    fn run(ctx: &mut Ctx, p: AddParams) -> Result<Output<MachineSummary>, CommandError> {
+        let machine = checked(&p.machine)?;
+        ctx.checkpoint()?;
+        let old = ctx.machine_sources.remove(&machine.id);
+        if let Some(from) = p.source {
+            // The file it replaces, when that is another one, is hidden by this one.
+            let mut shadows = Vec::new();
+            if let Some(old) = old {
+                if old.from != from {
+                    shadows.push(old.from);
+                }
+                shadows.extend(old.shadows.into_iter().filter(|s| *s != from));
+            }
+            ctx.machine_sources
+                .insert(machine.id.clone(), crate::MachineSource { from, shadows });
+        }
+        let id = machine.id.clone();
+        ctx.machines.insert(id.clone(), machine);
+        match ctx.machines.get(&id) {
+            Some(m) => Ok(Output::new(summary(ctx, m))),
+            None => Err(CommandError::new(
+                code::INVALID_MACHINE,
+                "the machine was not added",
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DialectsParams {}
+
+/// One controller dialect of this build.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DialectSummary {
+    /// The id a machine's `controller.dialect` holds.
+    pub id: String,
+    /// Whether its post writes laser programs (a machine's `laser` needs one).
+    pub laser: bool,
+    /// Whether its post writes rotary moves (a setup held on a rotary axis needs one).
+    pub rotary: bool,
+}
+
+impl Command for Dialects {
+    const ID: &'static str = "machine.dialects";
+    type Params = DialectsParams;
+    type Output = Vec<DialectSummary>;
+
+    fn docs() -> CommandDocs {
+        CommandDocs {
+            summary: "List the controller dialects this build writes and verifies G-code for."
+                .into(),
+            body: "A machine's `controller.dialect` holds one of these ids; the post writes \
+                   its programs in that dialect and the oracle reads them back as that \
+                   controller would. `laser` says whether the dialect has a laser mode, \
+                   `rotary` whether it has verified rotary output; a job that needs one on a \
+                   dialect without it is refused when it runs. Call it to choose the dialect \
+                   of a machine definition (`machine.check`)."
+                .into(),
+            read_only: true,
+            examples: vec![Example {
+                title: "The dialects".into(),
+                before: vec![],
+                params: json!({}),
+                expect: Expect::Ok(None),
+            }],
+        }
+    }
+
+    fn run(_: &mut Ctx, _: DialectsParams) -> Result<Output<Vec<DialectSummary>>, CommandError> {
+        Ok(Output::new(
+            pathcraft_post::dialects::all()
+                .iter()
+                .map(|d| DialectSummary {
+                    id: d.id.to_owned(),
+                    laser: d.laser.is_some(),
+                    rotary: d.rotary.is_some(),
                 })
                 .collect(),
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "machine_tests.rs"]
+mod tests;
