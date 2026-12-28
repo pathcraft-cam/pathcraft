@@ -124,14 +124,14 @@ const MAX_REPORTED: usize = 20;
 /// At most this many distances from a place along a stretch to a path edge are measured for a
 /// short stretch (the limit of the face chamfer's corner pairs, `faces::MAX_PAIRS`).
 const MAX_STRETCH_WORK: usize = faces::MAX_PAIRS;
-/// At most this many places are measured along one stretch (beyond it the step grows): a
-/// stretch of a mesh's loop is one facet's edge.
+/// At most this many places are measured between the end zones of one stretch (beyond it the
+/// step there grows; the end zones, where a neighbour pushes the path out, keep EDGE_STEP).
 const MAX_STRETCH_SAMPLES: usize = 64;
 
 /// The stretches the path `edges` keeps farther from than their own distance (plus `extra`),
-/// by more than the path's linearisation tolerance (`profile::LINEARIZE_TOL`): for each, the place along it (its ends and every
-/// [`EDGE_STEP`] between them) where the path keeps farthest beyond its distance, and by how
-/// much. An end shared with another stretch needs the larger of the two distances. Stretches at the cut's farthest distance `farthest` set the path and are not measured.
+/// by more than the path's linearisation tolerance (`profile::LINEARIZE_TOL`): for each, the
+/// place along it ([`places_along`]) where the path keeps farthest beyond its distance, and by
+/// how much. An end shared with another stretch needs the larger of the two distances. Stretches at the cut's farthest distance `farthest` set the path and are not measured.
 fn short_stretches(
     stretches: &[Stretch],
     edges: &[(Vec2, Vec2)],
@@ -139,18 +139,14 @@ fn short_stretches(
     extra: f64,
     ctx: &Context,
 ) -> Result<Vec<(Vec2, f64)>, StrategyError> {
-    // Every EDGE_STEP along a stretch, its ends included, at most MAX_STRETCH_SAMPLES apart.
-    let samples = |s: &Stretch| -> usize {
-        let len = (s.b - s.a).length();
-        if len.is_finite() {
-            ((len / EDGE_STEP).ceil() as usize).clamp(1, MAX_STRETCH_SAMPLES)
-        } else {
-            1
-        }
-    };
+    // A neighbour pushes the path out only within its own distance of the shared corner, so
+    // each end is measured every EDGE_STEP over that reach; between the two zones at most
+    // MAX_STRETCH_SAMPLES places, evenly.
+    let reach = (farthest + extra).max(0.0);
+    let places = |s: &Stretch| -> Vec<f64> { places_along((s.b - s.a).length(), reach) };
     let work = stretches
         .iter()
-        .map(|s| samples(s) + 1)
+        .map(|s| places(s).len())
         .fold(0usize, usize::saturating_add)
         .saturating_mul(edges.len());
     if work > MAX_STRETCH_WORK {
@@ -178,7 +174,8 @@ fn short_stretches(
         if farthest - s.centre <= crate::picked::FLAT_TOL {
             continue;
         }
-        let n = samples(s);
+        let along = places(s);
+        let len = (s.b - s.a).length();
         // An end the stretch shares with another belongs to both: it needs the larger of
         // their distances.
         let at_end = |e: Vec2| {
@@ -188,11 +185,15 @@ fn short_stretches(
         };
         let (need_a, need_b) = (at_end(s.a), at_end(s.b));
         let mut worst: Option<(Vec2, f64)> = None;
-        for k in 0..=n {
-            let p = s.a + (s.b - s.a) * (k as f64 / n as f64);
-            let need = if k == 0 {
+        for &x in &along {
+            let p = if len > 0.0 {
+                s.a + (s.b - s.a) * (x / len)
+            } else {
+                s.a
+            };
+            let need = if x <= 0.0 {
                 need_a
-            } else if k == n {
+            } else if x >= len {
                 need_b
             } else {
                 s.centre
@@ -216,6 +217,38 @@ fn short_stretches(
         }
     }
     Ok(short)
+}
+
+/// The places (mm from the start) where a stretch `len` long is measured: every
+/// [`EDGE_STEP`] within `reach` of either end, its ends included, and at most
+/// [`MAX_STRETCH_SAMPLES`] evenly between the two zones.
+fn places_along(len: f64, reach: f64) -> Vec<f64> {
+    if !(len.is_finite() && len > 0.0) {
+        return vec![0.0];
+    }
+    let zone = reach.min(len / 2.0).max(0.0);
+    let steps = |l: f64| -> usize {
+        if l.is_finite() && l > 0.0 {
+            (l / EDGE_STEP).ceil() as usize
+        } else {
+            0
+        }
+    };
+    let mut out = Vec::new();
+    let nz = steps(zone);
+    for k in 0..=nz {
+        out.push(zone * k as f64 / nz.max(1) as f64);
+    }
+    let mid = len - 2.0 * zone;
+    let nm = steps(mid).min(MAX_STRETCH_SAMPLES);
+    for k in 1..nm {
+        out.push(zone + mid * k as f64 / nm as f64);
+    }
+    for k in (0..=nz).rev() {
+        out.push(len - zone * k as f64 / nz.max(1) as f64);
+    }
+    out.dedup();
+    out
 }
 
 /// The distance across the axis from `p` to the segment `a`–`b`.
@@ -892,10 +925,35 @@ fn stretched_sets(
             caps.extend(capsule(s.a, s.b, r).map_err(geo)?);
         }
     }
-    // Each curved facet's edges, only where they reach beyond the nearest distance: an edge
-    // whose two discs end inside the regions grown by `near` adds nothing there.
+    // Each curved facet's edges, only where they may reach beyond the nearest distance
+    // (`hull_within`): the others add nothing to the area.
+    let mut boundary: Vec<(Vec2, Vec2)> = Vec::new();
+    for r in regions {
+        for l in std::iter::once(r.outer()).chain(r.holes()) {
+            let pts = l.linearize(LINEARIZE_TOL, MAX_POINTS).map_err(geo)?;
+            boundary.extend(
+                pts.windows(2)
+                    .filter_map(|w| Some((*w.first()?, *w.get(1)?))),
+            );
+            if let (Some(&a), Some(&b)) = (pts.last(), pts.first()) {
+                boundary.push((a, b));
+            }
+        }
+    }
+    let work = hulls.len().saturating_mul(2).saturating_mul(boundary.len());
+    if work > MAX_STRETCH_WORK {
+        return Err(StrategyError::new(
+            code::TOO_LARGE,
+            format!("{op}/geometry"),
+            format!(
+                "the chamfer's curved faces are too finely divided to place the tool round \
+                 ({work} distances, at most {MAX_STRETCH_WORK})"
+            ),
+        ));
+    }
     let mut seen: BTreeSet<([u64; 2], [u64; 2])> = BTreeSet::new();
     for h in hulls {
+        ctx.checkpoint()?;
         let k = |p: Vec2| [(p.x + 0.0).to_bits(), (p.y + 0.0).to_bits()];
         let key = if k(h.a) <= k(h.b) {
             (k(h.a), k(h.b))
@@ -905,7 +963,11 @@ fn stretched_sets(
         if !seen.insert(key) {
             continue;
         }
-        caps.extend(tapered(h.a, h.ra + extra, h.b, h.rb + extra).map_err(geo)?);
+        let (ra, rb) = (h.ra + extra, h.rb + extra);
+        if hull_within(regions, &boundary, outside, (h.a, ra), (h.b, rb), near) {
+            continue;
+        }
+        caps.extend(tapered(h.a, ra, h.b, rb).map_err(geo)?);
     }
     let base = if outside {
         offset_regions(regions, near, limits).map_err(geo)?
@@ -969,6 +1031,52 @@ fn capsule(a: Vec2, b: Vec2, r: f64) -> Result<Option<Region>, pathcraft_geom::G
         ]
     };
     Ok(Some(Region::new(Polyline::new(ring, true)?, Vec::new())?))
+}
+
+/// Whether the hull of the discs `a.1` round `a.0` and `b.1` round `b.0` certainly lies within
+/// the regions grown by `near` (outside) or outside them shrunk by `near` (inside), so that it
+/// adds nothing to the tool-centre area. Both ends must lie on the regions' side (inside them
+/// for `outside`, outside for an inside cut), their depth being their distance to the boundary
+/// less the linearisation tolerance. Along the edge the radius is affine and the depth
+/// 1-Lipschitz, so depth(t) ≥ max(da − tL, db − (1 − t)L): the hull is within when r(t) ≤
+/// near + that bound for every t, a piecewise linear condition checked at t = 0, 1 and where
+/// the two bounds cross.
+fn hull_within(
+    regions: &[Region],
+    boundary: &[(Vec2, Vec2)],
+    outside: bool,
+    a: (Vec2, f64),
+    b: (Vec2, f64),
+    near: f64,
+) -> bool {
+    let ((pa, ra), (pb, rb)) = (a, b);
+    let on_side = |p: Vec2| regions.iter().any(|r| r.contains(p)) == outside;
+    if !(on_side(pa) && on_side(pb)) {
+        return false;
+    }
+    let depth = |p: Vec2| {
+        boundary
+            .iter()
+            .map(|&(u, v)| point_segment(p, u, v))
+            .fold(f64::INFINITY, f64::min)
+            - LINEARIZE_TOL
+    };
+    let (da, db) = (depth(pa), depth(pb));
+    let l = (pb - pa).length();
+    if !(da.is_finite() && db.is_finite() && l.is_finite()) {
+        return false;
+    }
+    let slack = |t: f64| {
+        let r = ra + (rb - ra) * t;
+        let d = (da - t * l).max(db - (1.0 - t) * l);
+        near + d - r
+    };
+    let cross = if l > 0.0 {
+        ((da - db + l) / (2.0 * l)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    [0.0, 1.0, cross].into_iter().all(|t| slack(t) >= 0.0)
 }
 
 /// The hull of the disc of radius `ra` round `a` and that of `rb` round `b`, counter-clockwise:

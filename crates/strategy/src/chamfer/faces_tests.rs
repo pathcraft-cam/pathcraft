@@ -1543,3 +1543,49 @@ fn a_long_stretch_short_near_its_end_is_reported_there() {
         assert!(*left > 1.0 && *left <= 2.0 + 1e-6, "{left}");
     }
 }
+
+/// The end zones of a long stretch are measured every EDGE_STEP however long it is: on a
+/// rectangle 10 mm wide with sides 200 mm long, whose top needs `c` and the rest 1 mm, each
+/// long side is short near its top corner by its true amount at the first place 0.1 mm below
+/// it, √(1 + (h − 0.1)²) − 1 with h = √(c² − 1), where the top's end disc meets the side's offset.
+#[test]
+fn the_ends_of_a_long_stretch_are_measured_finely() {
+    use super::Stretch;
+    let c = ctx(&plate(), &[8]);
+    let v = |x: f64, y: f64| pathcraft_geom::Vertex::line(Vec2::new(x, y));
+    for top in [1.2, 3.0] {
+        let len = 200.0;
+        let region = Region::new(
+            Polyline::new(
+                vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, len), v(0.0, len)],
+                true,
+            )
+            .unwrap(),
+            Vec::new(),
+        )
+        .unwrap();
+        let st = |a: (f64, f64), b: (f64, f64), centre: f64| Stretch {
+            a: Vec2::new(a.0, a.1),
+            b: Vec2::new(b.0, b.1),
+            centre,
+        };
+        let stretches = [
+            st((0.0, 0.0), (10.0, 0.0), 1.0),
+            st((10.0, 0.0), (10.0, len), 1.0),
+            st((10.0, len), (0.0, len), top),
+            st((0.0, len), (0.0, 0.0), 1.0),
+        ];
+        let sets = super::stretched_sets(&[region], &stretches, &[], 1.0, 0.0, true, &c).unwrap();
+        let pts = sets[0].outer().linearize(0.001, 1_000_000).unwrap();
+        let mut edges: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+        edges.push((*pts.last().unwrap(), pts[0]));
+        let short = super::short_stretches(&stretches, &edges, top, 0.0, &c).unwrap();
+        assert_eq!(short.len(), 2, "{top}: {short:?}");
+        let h = (top * top - 1.0).sqrt();
+        let expect = (1.0 + (h - 0.1) * (h - 0.1)).sqrt() - 1.0;
+        for (at, left) in &short {
+            assert!((at.y - (len - 0.1)).abs() < 1e-9, "{top}: {at:?}");
+            assert!((left - expect).abs() < 2e-3, "{top}: {left} {expect}");
+        }
+    }
+}
