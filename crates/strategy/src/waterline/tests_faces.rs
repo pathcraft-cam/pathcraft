@@ -509,6 +509,11 @@ const RIDGE_REST: u32 = 2;
 /// for |x| < 7, sloping 2 mm down to z 1 at |x| = 14 (about 16°), vertical sides from there
 /// to the bottom; 40 mm long. With the face of each triangle.
 fn ridge() -> (Mesh, Arc<[Option<u32>]>) {
+    ridge_tilted(0.0)
+}
+
+/// [`ridge`] with the top's front left corner `dz` lower: a flat top tilted by rounding.
+fn ridge_tilted(dz: f64) -> (Mesh, Arc<[Option<u32>]>) {
     let profile = [
         (-14.0, 0.0),
         (14.0, 0.0),
@@ -518,7 +523,11 @@ fn ridge() -> (Mesh, Arc<[Option<u32>]>) {
         (-14.0, 1.0),
     ];
     let mut b = Builder::default();
-    let front: Vec<u32> = profile.iter().map(|&(x, z)| b.v(v3(x, -20.0, z))).collect();
+    let front: Vec<u32> = profile
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, z))| b.v(v3(x, -20.0, if i == 4 { z - dz } else { z })))
+        .collect();
     let back: Vec<u32> = profile.iter().map(|&(x, z)| b.v(v3(x, 20.0, z))).collect();
     let mut of = Vec::new();
     // The ends: fans of the convex profile, outward (−Y at the front, +Y at the back).
@@ -560,6 +569,33 @@ fn a_faces_waterline_bottoms_at_the_faces_lowest_point() {
     let z = levels_of(&plan);
     let lowest = z.iter().copied().fold(f64::INFINITY, f64::min);
     assert!((lowest - 1.0).abs() < 1e-9, "{z:?}");
+    // The ball's corner leaves the slopes' foot 3 · (1 − cos 15.9°) = 0.115 mm high: said, at
+    // the bottom, never silently (the lead's review of M2m.9).
+    let foot: Vec<&Diagnostic> = plan
+        .diagnostics
+        .iter()
+        .filter(|d| d.pointer.ends_with("/heights/bottom"))
+        .collect();
+    assert_eq!(foot.len(), 1, "{:?}", plan.diagnostics);
+    assert_eq!(
+        (foot[0].severity, foot[0].code),
+        (Severity::Warning, code::UNREACHABLE)
+    );
+    assert!(
+        foot[0].message.contains("0.115 mm") && foot[0].message.contains(", 1)"),
+        "{}",
+        foot[0].message
+    );
+    // A flat end mill reaches the foot at its tip: nothing to say.
+    let mut flat = on_ridge(&of, &[RIDGE_SLOPES], Heights::default());
+    flat.tool = super::tests::tool(Cutter::Flat { d: 6.0 });
+    let plan = super::plan(&Waterline::default(), &flat, &part).unwrap();
+    let said = |plan: &Plan| {
+        plan.diagnostics
+            .iter()
+            .any(|d| d.pointer.ends_with("/heights/bottom"))
+    };
+    assert!(!said(&plan), "{:?}", plan.diagnostics);
     // A bottom that is given still rules.
     let low = Heights {
         bottom: Some(0.0),
@@ -572,6 +608,7 @@ fn a_faces_waterline_bottoms_at_the_faces_lowest_point() {
     )
     .unwrap();
     assert!(levels_of(&plan).iter().any(|z| *z < 1.0 - 1e-9));
+    assert!(!said(&plan), "{:?}", plan.diagnostics);
     // The whole part's waterline still ends at the part's lowest point.
     let all = super::plan(
         &Waterline::default(),
@@ -663,4 +700,40 @@ fn the_step_down_caps_a_stepover_along_the_surface() {
     // (the step down caps the stepover of 2) for 0.7: 5 levels.
     assert_eq!(z.len(), 5, "{z:?}");
     assert_eq!(*z.last().unwrap(), 0.0);
+}
+
+/// A flat top tilted by rounding (1e-12 mm, as a turned part gets) asks for no levels of its
+/// own under a stepover along the surface: the same loops as the exact top (the lead's review
+/// of M2m.9, where it gave 45 chains for 17).
+#[test]
+fn a_floor_tilted_by_rounding_adds_no_levels() {
+    let w = Waterline {
+        stepover: Some(0.5),
+        ..Waterline::default()
+    };
+    let chains = |dz: f64| {
+        let (part, of) = ridge_tilted(dz);
+        let c = on_ridge(&of, &[RIDGE_SLOPES, RIDGE_TOP], Heights::default());
+        levels_of(&super::plan(&w, &c, &part).unwrap())
+    };
+    let (exact, noisy) = (chains(0.0), chains(1e-12));
+    assert_eq!(exact.len(), noisy.len(), "{exact:?}\n{noisy:?}");
+    for (a, b) in exact.iter().zip(&noisy) {
+        assert!((a - b).abs() < 1e-9, "{exact:?}\n{noisy:?}");
+    }
+}
+
+/// A top face alone: the faces' lowest point is the top, so the default bottom is no bottom;
+/// nothing to cut at the selection, as before M2m.9 gave it.
+#[test]
+fn a_top_face_alone_is_nothing_to_cut() {
+    let (part, of) = ridge();
+    let e = super::plan(
+        &Waterline::default(),
+        &on_ridge(&of, &[RIDGE_TOP], Heights::default()),
+        &part,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, code::NOTHING_TO_CUT, "{e:?}");
+    assert!(e.pointer.ends_with("/geometry/select/faces"), "{e:?}");
 }

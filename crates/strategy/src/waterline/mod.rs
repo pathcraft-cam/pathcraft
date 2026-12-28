@@ -107,6 +107,9 @@ pub const MAX_LEVELS: usize = crate::pocket::MAX_LEVELS;
 pub const MAX_POINTS: usize = 20_000_000;
 /// Two levels closer than this (mm) are one.
 const SAME_LEVEL: f64 = 1e-6;
+/// A facet whose heights differ by at most this (mm) is horizontal: a flat level's floor, and
+/// nothing a stepover along the surface spaces levels for (`spacing`).
+pub(crate) const FLAT_SPAN: f64 = 1e-9;
 /// Unresolved features closer than this many tool radii are one place.
 const SAME_PLACE: f64 = 1.0;
 /// At most this many places are reported one by one; the rest are counted.
@@ -310,6 +313,19 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     // nothing on them, only the stock beside the part.
     let lowest = selected.as_ref().map_or(bbox.min.z, |s| s.lowest());
     let bottom = h.bottom.unwrap_or(lowest.max(stock.min.z));
+    // Faces that lie wholly at or above the top (a top face): no level reaches them, and the
+    // default bottom is no bottom below it.
+    if h.bottom.is_none() && selected.is_some() && bottom >= top {
+        return err(
+            code::NOTHING_TO_CUT,
+            "/geometry/select/faces",
+            format!(
+                "the selected faces lie at or above the waterline's top (z = {}), whose first \
+                 level lies a step below it: no loop reaches them",
+                num(top)
+            ),
+        );
+    }
     if !bottom.is_finite() || bottom < stock.min.z {
         return err(
             code::INVALID_VALUE,
@@ -393,6 +409,33 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     let vertex_c = shape(base_r + 2.0 * margin, corner);
     let arc_c = shape(base_r + margin + refine::ARC_SAG, corner);
     let drop_by = a_z + Z_MARGIN;
+    // A faces waterline's default bottom is the faces' lowest point (M2m.9), so that no level
+    // cuts the stock beside the part below them (`part_not_held` at the tabs' top). A cutter
+    // with a corner touches a facet of slope θ only corner · (1 − cos θ) above its tip: the
+    // faces' foot keeps a fillet up to that high, which is said, never left silently. On the
+    // stock bottom no lower bottom could finish it (as for every waterline there before M2m.9).
+    if h.bottom.is_none()
+        && bottom > stock.min.z
+        && let Some(sel) = &selected
+        && let Some((at, rise)) = foot_left(sel, bottom, corner)
+        && rise > Z_MARGIN
+    {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            code: code::UNREACHABLE,
+            pointer: format!("{op}/heights/bottom"),
+            message: format!(
+                "the selected faces' foot near ({}, {}, {}) keeps up to {} mm of material: the \
+                 cutter's corner reaches it only with its tip that much below the faces' lowest \
+                 point, where the waterline stops by default so as not to cut the stock beside \
+                 the part below them; set `bottom` lower to finish it",
+                num(at.x),
+                num(at.y),
+                num(bottom),
+                num(rise)
+            ),
+        });
+    }
     let even = match w.stepover {
         None => even(top, bottom, step)?,
         Some(s) => {
@@ -1475,6 +1518,38 @@ fn chain(
     })
 }
 
+/// Where the selected faces' foot (their facets not horizontal that reach down to `bottom`) is
+/// left the most by a cutter of corner radius `corner` whose tip stops at `bottom`: the middle
+/// of the steepest such facet's lowest edge region, and how high up the face the corner leaves
+/// material, `corner · (1 − cos θ)`. `None` without such a facet.
+fn foot_left(sel: &faces::Selected, bottom: f64, corner: f64) -> Option<(Vec2, f64)> {
+    let mut worst: Option<(Vec2, f64)> = None;
+    for t in sel.touchable() {
+        let lo = t.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        let hi = t.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+        if hi - lo <= FLAT_SPAN || (lo - bottom).abs() > SAME_LEVEL {
+            continue;
+        }
+        let n = (t[1] - t[0]).cross(t[2] - t[0]);
+        let len = n.length();
+        if len.is_nan() || len <= 0.0 {
+            continue;
+        }
+        let rise = corner * (1.0 - n.z.abs() / len);
+        // The facet's points at its foot, in the plane.
+        let foot: Vec<Vec2> = t
+            .iter()
+            .filter(|p| (p.z - lo).abs() <= SAME_LEVEL)
+            .map(|p| p.xy())
+            .collect();
+        let at = foot.iter().fold(Vec2::new(0.0, 0.0), |a, p| a + *p) * (1.0 / foot.len() as f64);
+        if worst.is_none_or(|w| rise > w.1) {
+            worst = Some((at, rise));
+        }
+    }
+    worst
+}
+
 /// The levels evenly spread from just below `top` down to `bottom` (the last), at most `step`
 /// apart, top-down.
 fn even(top: f64, bottom: f64, step: f64) -> Result<Vec<f64>, StrategyError> {
@@ -1522,7 +1597,7 @@ fn levels(
                 let hi = c.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
                 let lo = c.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
                 let nz = (c[1] - c[0]).cross(c[2] - c[0]).z;
-                (hi - lo <= 1e-9 && nz > 0.0).then_some(hi)
+                (hi - lo <= FLAT_SPAN && nz > 0.0).then_some(hi)
             })
             .collect();
         floors.sort_by(f64::total_cmp);

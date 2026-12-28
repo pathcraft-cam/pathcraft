@@ -18,7 +18,9 @@
 //! facet nearly horizontal spans a small height and demands about its length along the slope
 //! over the stepover levels, so the count stays bounded by the surface's size.
 
+use super::FLAT_SPAN;
 use super::MAX_LEVELS;
+use super::SAME_LEVEL;
 use crate::StrategyError;
 use crate::code;
 use pathcraft_geom::Vec3;
@@ -42,19 +44,14 @@ pub fn levels(
         let n = (c[1] - c[0]).cross(c[2] - c[0]);
         let len = n.length();
         let sin = (n.x * n.x + n.y * n.y).sqrt() / len;
-        let lo = c
-            .iter()
-            .map(|p| p.z)
-            .fold(f64::INFINITY, f64::min)
-            .max(bottom);
-        let hi = c
-            .iter()
-            .map(|p| p.z)
-            .fold(f64::NEG_INFINITY, f64::max)
-            .min(top);
+        let low = c.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        let high = c.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+        let (lo, hi) = (low.max(bottom), high.min(top));
         let sigma = stepover * sin;
-        // No area, no height in range, or horizontal: nothing to space.
-        if !(len > 0.0 && sigma.is_finite() && sigma > 0.0 && hi > lo) {
+        // No area, no height in range, or horizontal (within FLAT_SPAN, as the flat levels'
+        // floors: a floor tilted by rounding would ask for its whole length over the stepover
+        // in levels at one height): nothing to space.
+        if !(len > 0.0 && sigma.is_finite() && sigma > 0.0 && high - low > FLAT_SPAN && hi > lo) {
             continue;
         }
         spans.push((hi, lo, sigma));
@@ -131,7 +128,16 @@ pub fn levels(
     if let Some(last) = out.last_mut() {
         *last = bottom;
     }
-    Ok(out)
+    // Levels closer than SAME_LEVEL are one (a nearly flat facet's many at one height); the
+    // lower is kept, so the bottom stays the last.
+    let mut merged: Vec<f64> = Vec::with_capacity(out.len());
+    for z in out {
+        match merged.last_mut() {
+            Some(prev) if *prev - z <= SAME_LEVEL => *prev = z,
+            _ => merged.push(z),
+        }
+    }
+    Ok(merged)
 }
 
 #[cfg(test)]
