@@ -2056,3 +2056,39 @@ fn the_bottom_on_a_3d_part_defaults_to_the_parts() {
     let other = json!({ "geometry": { "part": "elsewhere" } });
     assert!(!solid_job().state().op_part_is_solid("new-op", &other));
 }
+
+/// D165: no operation editor offers a shared field its kind ignores
+/// (`pathcraft_job::OpKind::ignored_fields`), so the app never writes one the validator
+/// refuses; with or without a tool and a stock top known.
+#[test]
+fn no_editor_offers_a_field_its_kind_ignores() {
+    let with = OpContext {
+        tools: vec!["flat6".into()],
+        tool_d: Some(6.0),
+        stock_top: Some(0.0),
+        ..OpContext::default()
+    };
+    for kind in KINDS {
+        let body = match kind {
+            "dropcutter" => json!({ "stepover": 1 }),
+            "chamfer" => json!({ "width": 1 }),
+            "thread" => json!({ "major_d": 6, "pitch": 1 }),
+            "laser_line" | "laser_fill" => continue,
+            _ => json!({}),
+        };
+        let k: pathcraft_job::OpKind = serde_json::from_value(json!({ kind: body })).unwrap();
+        for ctx in [&with, &OpContext::default()] {
+            let mut offered = Vec::new();
+            walk(&op_fields(kind, ctx), false, &mut |f, _| {
+                offered.push(f.ptr.clone())
+            });
+            for field in k.ignored_fields() {
+                assert!(
+                    !offered.iter().any(|p| p == field.pointer()),
+                    "the {kind} editor offers {}, which its kind ignores",
+                    field.name()
+                );
+            }
+        }
+    }
+}

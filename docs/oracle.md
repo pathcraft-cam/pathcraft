@@ -931,7 +931,12 @@ pub trait HeightField: StockModel {
      (`oracle/tests/ignore_regions.rs`). The tabs come from the verification reference
      (`reference::tabs`, D47), which rebuilds each profile's tool-centre loops from the job and
      the placement rule of architecture §3, and the engine passes them as `Tab` regions with
-     the tab's top. A profile on picked walls of a 3D part (D134, M2j.3) runs on the walls' own
+     the tab's top. A job declares regions of its own as well (D141, architecture §3): a
+     setup's `verify_ignore` lists polygons in the workpiece XY plane, each with an optional
+     `top`, for material it leaves on purpose (the frame around a 3D part cut out with tabs),
+     and the engine passes each as a `Polygon` region with that top, as it passes a tab. Like
+     every region it excuses leftover only, never a `block` finding, and its cells are reported
+     as `ignored_leftover`. A profile on picked walls of a 3D part (D134, M2j.3) runs on the walls' own
      loops, which the reference reads from the part's triangles (`reference::walls`): the
      bottom boundary of each band of picked faces joined by shared edges, projected along the
      tool axis; a band with one boundary (an open chain) is an error naming its ends. Its side
@@ -1740,8 +1745,12 @@ not an area) and `max_warnings` (the report's `warn` findings). A laser part (§
 stock grid to measure; its floors measure the drawing it burns instead of the first three:
 `min_laser_coverage_pct` (the report's `laser_coverage_pct`, the drawing's burnt share by length
 and area) and `max_laser_off_track_mm` (`laser_off_track_mm`, the farthest any burning sample lies
-from the drawing), with `max_warnings` as for every part. Planned, not built yet: a
-runtime floor (max runtime ×) and a floor on the area of declared `ignore_regions`.
+from the drawing), with `max_warnings` as for every part. A part whose ignore regions (§2: its
+tabs and its declared `verify_ignore` regions) excuse leftover also holds
+`max_ignored_leftover_area_mm2`, a ceiling on the report's `ignored_leftover_area_mm2`, the area
+they excuse: like every floor it may only tighten, so a region grown to excuse a defect fails the
+corpus, while one excusing less lowers it (`floors --raise`); a part that excuses nothing needs
+none. Planned, not built yet: a runtime floor (max runtime ×).
 
 The corpus runs on every dialect of the build (M5.21): GRBL 1.1, LinuxCNC and FluidNC. `floors`
 are those of the job's machine's own dialect. `dialects` holds, for every other dialect, either

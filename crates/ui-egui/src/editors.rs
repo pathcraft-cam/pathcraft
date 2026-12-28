@@ -16,8 +16,8 @@
 //! free-text `name` of setups and operations is not shown; a tool's `tool.name`, which the
 //! program writes as a comment, is its Description, the Name when left empty. A new Name renames
 //! the item wherever the job names it: `job.references` lists those fields and the rename goes
-//! into the editor's one `job.edit` (an operation's into its `op.update`: nothing names an
-//! operation), one undo step; the selection, the active setup and its last calculation follow
+//! into the editor's one `job.edit` (an operation's into its `op.update` while nothing names
+//! it; a carving's pockets and plug do, D79), one undo step; the selection, the active setup and its last calculation follow
 //! the new Name (`Shell::edit_renaming`).
 
 pub(crate) mod chip_load;
@@ -1293,6 +1293,7 @@ impl Shell {
             patch.extend(json_patch(&ptr, &op, &changed));
             let summary = format!("change {id}, with {copied}");
             let rename = self.rename_of(&place, &changed);
+            patch.extend(self.renamed_links(rename.as_ref()));
             self.edit_renaming(
                 "job.edit",
                 json!({ "patch": patch, "summary": summary }),
@@ -1300,17 +1301,31 @@ impl Shell {
             );
             return;
         }
-        // A new Name is one more change of the operation (nothing else names an operation,
-        // M2c.1); the selection follows it.
+        // A new Name is one more change of the operation (M2c.1); the selection follows it.
+        // Where a pocket clearing its floor or its plug names it (D79), they take the new Name
+        // in the same edit.
         match merge_diff(&op, &new) {
             Some(changes) => {
                 if self.validated(&key, &fields, &place, &new) {
                     let rename = self.rename_of(&place, &new);
-                    self.edit_renaming(
-                        "op.update",
-                        json!({ "id": id, "changes": changes }),
-                        rename,
-                    );
+                    let links = self.renamed_links(rename.as_ref());
+                    if links.is_empty() {
+                        self.edit_renaming(
+                            "op.update",
+                            json!({ "id": id, "changes": changes }),
+                            rename,
+                        );
+                    } else {
+                        let ptr = format!("/setups/{s}/operations/{o}");
+                        let mut patch = json_patch(&ptr, &op, &new);
+                        patch.extend(links);
+                        let summary = format!("change {id}, renamed");
+                        self.edit_renaming(
+                            "job.edit",
+                            json!({ "patch": patch, "summary": summary }),
+                            rename,
+                        );
+                    }
                 }
             }
             None => self.nothing_changed(&key, &fields, &shown),
@@ -1916,6 +1931,18 @@ impl Shell {
             from: from.to_owned(),
             to: to.to_owned(),
         })
+    }
+
+    /// The patch operations that give every field naming the item `rename` renames its new
+    /// Name; none without a rename.
+    fn renamed_links(&mut self, rename: Option<&Rename>) -> Vec<Value> {
+        let Some(r) = rename else {
+            return Vec::new();
+        };
+        self.references(r)
+            .into_iter()
+            .map(|p| json!({ "op": "replace", "path": p, "value": r.to }))
+            .collect()
     }
 
     /// The pointers of the fields that name the item `r` renames (`job.references`: the job
