@@ -609,9 +609,11 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "no_stock_model",
         "No stock to show",
-        "The oracle could not build its model of the stock (for example a stock shape it cannot \
-         model yet, or a grid too large), so there is nothing to draw or play back.",
-        "Read the findings that come with it; a box stock, or a smaller one, can be modelled.",
+        "The oracle built no model of the stock for this program, so there is nothing to draw \
+         or play back. The findings that come with it say why, for example a grid too large \
+         for its cell size.",
+        "Read the findings that come with it and change what they name; a smaller stock, or a \
+         coarser cell, can be modelled.",
     ),
     e(
         "disabled",

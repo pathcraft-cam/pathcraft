@@ -1814,9 +1814,12 @@ Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 
 **CLI** (`apps/pathcraft-cli/src/main.rs`; its usage text lists the subcommands). Each
 friendly subcommand is one registry id (`SUBCOMMANDS`), `call <id>` reaches any id, and `mcp`
-starts the MCP server. Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}` or
-`{"ok": false, "error"}`); exit codes 0 success, 1 the command failed or a verification did not
-pass, 2 bad usage.
+starts the MCP server. `call <id> --job <file> -o <file>` runs a command of the editing session
+(`part.transform`, `op.update`, `job.edit`, …) on a job file: `job.open`, the command,
+`job.save` to the output, which may be the job file itself; a step that fails writes nothing
+(M2m.12). Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}`, with `saved`, the
+result of `job.save`, after a session call; or `{"ok": false, "error"}`); exit codes 0 success,
+1 the command failed or a verification did not pass, 2 bad usage.
 
 **Where the data comes from** (M5.28; `pathcraft_mcp::library`, its tests). The executables run
 from any directory: the built-in machine library (`machines/*.json`) and examples (every corpus
@@ -2706,6 +2709,16 @@ nothing else.
   move that turns the joint in inch output (4 decimals: 0.0022 mm of linear rounding; D146,
   open).
 * Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
+* **Linking pose chains** (`linking::pose`) writes the `Simultaneous` block in the workpiece
+  frame, every move checked on the machine's chain as it is built. A chain is entered down
+  its tool axis from the cylinder's tangent height: a rapid to the standoff above the material
+  the chain reports over its entry, then a plunge (from the cylinder when it reports none).
+  Ramps and helices are `unsupported`. A link runs at the tangent height as an arc about the
+  joint's line: the joint and the linear axis along the line move together, and the post
+  writes it as one line. The link's end carries the joint's angle as a hint. A wrapped
+  operation's line leads continue the chain on the unrolled plane, as helices; lead arcs stay
+  `unsupported` until linking chords them (D147, below). Feeds are lowered to the joints'
+  rates with `feed_limited`.
 * **Leads on pose chains (D147).** Linking lays a pose chain's leads out on the unrolled plane,
   within the room the chain reports. A lead arc there is no single machine move once wrapped,
   so linking chords it into joint-linear lines within the dialect's `linearize_tol`, the
