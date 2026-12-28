@@ -350,7 +350,8 @@ whole tool stays on or beyond the clearance surface, and an index rotation is a 
 rotary word alone (D64, §12.1). A laser setup's XY rapids, beam off, run at the highest focus
 height on their way instead (**D161**, the owner, 2026-12-27): the head, `focus_distance` above
 the focus, then stays at least that far above all stock, part and fixtures under the rapid's
-dog-leg box, which the oracle checks on every rapid ([oracle.md](oracle.md) §2b step 4); each
+dog-leg box, which the oracle checks on every rapid ([oracle.md](oracle.md) §2b step 4;
+planned, M2m.10); each
 rapid still moves along Z or across at one height, never both. `retract: keep_down` links (D77) are feed moves (G1, within the
 machine's feed limits) between two consecutive cuts of one drop-cutter, waterline or pocket
 operation, which the oracle checks like any cut. A link follows the drop-cutter surface of the
@@ -903,7 +904,7 @@ the whole tool. Planning sizes are capped (`too_large`), never truncated.
 **Slope regions** (D53, `strategy::slope`). `slope: { min_deg, max_deg }` limits a raster or a
 waterline to where the part has that slope (a raster for the shallow part, a waterline for the
 steep rest). A cutter position belongs to the region when its contact with the part lies on a
-facet in the range (**D160**, the owner, 2026-12-27): a position whose cutter touches no facet in
+facet in the range (planned, M2m.8; **D160**, the owner, 2026-12-27): a position whose cutter touches no facet in
 the range, beside the part or over a facet outside it, is left out, so a slope range never cuts
 below the part's surface beside it. Two ranges that meet share the positions whose contact lies
 on the dividing slope. (A footprint rule, every position whose footprint covers a facet in the
@@ -1077,7 +1078,7 @@ limit, and a cutter has no beam. A job and the tool library list lasers in `lase
   a step down, allowances, leads, a ramp or helix entry, keep-down links) are `unsupported`,
   never dropped. A laser operation is planned with its own context (`LaserContext`, no cutter
   stands in for the laser) and linked by `link_laser`: up to the highest focus height on the
-  way, across and down to the focus by rapids, the beam off (D161, §3 "Rapid policy"); beam feeds are never lowered to the machine's limits (with
+  way, across and down to the focus by rapids, the beam off (D161, §3 "Rapid policy"; planned, M2m.10); beam feeds are never lowered to the machine's limits (with
   dynamic power a lower programmed feed burns more), and one above them is an error.
   `laser_line` with `onto` (a 3D part and a focus tolerance, M5.15,
   `strategy::laser::projected`) projects the curves along the tool axis (+Z only) onto that
