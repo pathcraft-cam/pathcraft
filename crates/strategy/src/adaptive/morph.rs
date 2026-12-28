@@ -159,6 +159,12 @@ impl Buckets {
             .unwrap_or(Vec2::ZERO);
         let count = |w: f64| ((w / cell).floor() + 1.0).clamp(1.0, 4096.0) as usize;
         let (nx, ny) = (count(hi.x - lo.x), count(hi.y - lo.y));
+        // At most as many cells as the grid has nodes (rule 3): checked before they are made.
+        if nx.saturating_mul(ny) > MAX_NODES {
+            return Err(Fail::TooLarge(
+                "the morph's index of moves would have too many cells".into(),
+            ));
+        }
         let mut cells = vec![Vec::new(); nx.saturating_mul(ny)];
         for (i, (a, b)) in boxes.iter().enumerate() {
             let (i0, j0) = Self::index(lo, cell, nx, ny, *a);
@@ -255,6 +261,21 @@ impl Buckets {
     }
 }
 
+/// The grid the curves inside `outer` are traced on with spacing `cell`: its lowest node and
+/// its node counts along x and y, over the outer curve's box padded by two cells; `None` for
+/// more than [`MAX_NODES`] nodes or a count that is not finite.
+fn grid_size(outer: &Region, cell: f64) -> Option<(Vec2, usize, usize)> {
+    let bb = outer.bbox();
+    let pad = Vec2::new(2.0 * cell, 2.0 * cell);
+    let (min, max) = (bb.min - pad, bb.max + pad);
+    let count = |w: f64| (w / cell).ceil() + 1.0;
+    let (fx, fy) = (count(max.x - min.x), count(max.y - min.y));
+    if !(fx.is_finite() && fy.is_finite() && fx * fy <= MAX_NODES as f64) {
+        return None;
+    }
+    Some((min, fx as usize, fy as usize))
+}
+
 /// The box around a move: its ends, and an arc's points farthest along the axes where they lie
 /// on it.
 fn piece_box(p: &Piece) -> (Vec2, Vec2) {
@@ -317,6 +338,12 @@ pub(super) fn passes(
         return Ok(None);
     }
     let cell = over * CELL_SHARE;
+    // A grid of more nodes than MAX_NODES has no passes: decided before the indexes are built,
+    // whose cells are no smaller than the grid's and lie within its box (rule 3: no allocation
+    // sized by input beyond the cap).
+    if grid_size(outer, cell).is_none() {
+        return Ok(None);
+    }
     let index_cell = (4.0 * over).max(cell);
     let field = Field {
         outer,
@@ -442,15 +469,9 @@ struct Grid {
 
 impl Grid {
     fn new(field: &Field<'_>, cell: f64, cancel: &Cancel) -> Result<Option<Grid>, Fail> {
-        let bb = field.outer.bbox();
-        let pad = Vec2::new(2.0 * cell, 2.0 * cell);
-        let (min, max) = (bb.min - pad, bb.max + pad);
-        let count = |w: f64| (w / cell).ceil() + 1.0;
-        let (fx, fy) = (count(max.x - min.x), count(max.y - min.y));
-        if !(fx.is_finite() && fy.is_finite() && fx * fy <= MAX_NODES as f64) {
+        let Some((min, nx, ny)) = grid_size(field.outer, cell) else {
             return Ok(None);
-        }
-        let (nx, ny) = (fx as usize, fy as usize);
+        };
         let mut values = Vec::with_capacity(nx * ny);
         for j in 0..ny {
             cancel.check().map_err(|_| Fail::Cancelled)?;

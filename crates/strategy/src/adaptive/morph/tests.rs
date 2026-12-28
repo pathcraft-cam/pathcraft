@@ -287,3 +287,32 @@ fn the_index_finds_the_scans_nearest_distance_bit_for_bit() {
         }
     }
 }
+
+/// Rule 3: a level whose grid would pass MAX_NODES has no morphed passes, decided before any
+/// index is built; and an index of moves with more cells than MAX_NODES is refused before its
+/// cells are made.
+#[test]
+fn a_huge_grid_is_refused_before_anything_is_allocated() {
+    // A 2 km stock with one island at a 0.01 mm stepover: about 10¹² grid nodes.
+    let outer = square(0.0, 0.0, 2.0e6, 2.0e6);
+    let zone = zone(&outer, 10.0, &[(v(1.0e6, 1.0e6), 50.0)]);
+    let r = passes(
+        &outer,
+        &zone,
+        &Zone::new(&zone),
+        0.01,
+        0.0,
+        0.05,
+        false,
+        &Cancel::new(),
+    );
+    assert!(matches!(r, Ok(None)), "{:?}", r.map(|x| x.is_some()));
+
+    let pieces = boundary(std::slice::from_ref(&square(0.0, 0.0, 1.0e5, 1.0e5)));
+    assert!(matches!(
+        Buckets::new(pieces.clone(), 10.0),
+        Err(Fail::TooLarge(_))
+    ));
+    // The same moves with cells the cap allows are indexed.
+    assert!(Buckets::new(pieces, 100.0).is_ok());
+}
