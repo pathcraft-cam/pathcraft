@@ -273,7 +273,8 @@ Job { schema: "pathcraft.job/1", $schema }
           ├─ tool_axis: fixed [x, y, z] | indexed { joints }
           │             | wrapped { joint, radius?, walls? }
           │             | simultaneous { policy: radial | offset | lean | accessible }
-          │                                        # default fixed +Z; §12, §12.1
+          │                                        # default fixed +Z; §12, §12.1;
+          │                                        # walls, offset, lean, accessible: planned, M7.31
           ├─ kind: facing | profile | pocket | adaptive | chamfer | drill | engrave
           │        | vcarve | thread | dropcutter | waterline | zlevel | laser_line
           │        | laser_fill | rotary_rough | rotary_finish   # the last two: §12.1
@@ -2611,7 +2612,7 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   rotary axis, so one drawing serves every face of a prism. A rotary setup is verified against
   its `verify_part` or its 3D operations' part; without either it is `unsupported` (the derived
   part of D36 covers table setups only).
-* **Cuts past the axis (D174).** In an operation frame a depth is a height `z`, never a
+* **Cuts past the axis (D174; tested in M7.24).** In an operation frame a depth is a height `z`, never a
   radius, and the part, the fixtures and the stock are resolved there over their whole
   extent, on both sides of the joint's axis. An indexed operation may therefore cut below
   `z = 0`: a slot deeper than the stock's radius, a flat below the centre, a pocket through
@@ -2621,7 +2622,7 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   point, and the holder is checked against stock and part at that depth as at any other.
   Reason: with the joint standing still the cut is a 3-axis cut, and treating the depth as a
   radius would hide that beyond the axis the cutter meets the part's opposite face.
-* **Material across index positions (D174).** The generator carries its own model of the
+* **Material across index positions (D174; planned, M7.36, M7.37, M7.39).** The generator carries its own model of the
   material from one index position of a setup to the next: what an earlier position removed
   is gone when a later one plans, so the later one neither feeds through air nor reports
   material over its entries that is no longer there. It is the generator's model, never the
@@ -2633,7 +2634,7 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   the tool. Two findings come with it: `weak_section` (a warning naming the place along the
   axis where the least material connects the part to its held end) and an error for a plan
   that cuts the part free of its held end.
-* **Two sides meet with twice the setting error.** A Y zero that misses the joint's axis by
+* **Two sides meet with twice the setting error (measured in M7.47).** A Y zero that misses the joint's axis by
   `e` (D63) displaces what is cut at 0° and at 180° by `+e` and `−e`: a step of `2e` where
   they meet, and an error in the height of the axis doubles likewise in a thickness cut from
   two sides. The oracle judges the program on the ideal machine and cannot see it; the
@@ -2696,13 +2697,12 @@ generator it judges (D33):
 * M7: the swept volume of a move whose tool axis turns, the rotary feed limits, the tip speed
   of every move (inverse time included) and the reconstructed pose path in its result, which
   engine tests compare with the IR (the oracle never reads the IR);
-* M7 (D174), for tool axes that do not cross the joint's axis and for cuts past it: the whole
-  cutter, shank and holder placed at every pose of a move as the joints interpolate it, with
-  no shortcut that holds only for a tool through the axis (there the sweep of a turn is not
+* M7 (D174): judging is correct for tool axes that do not cross the joint's axis and for cuts
+  past it, with the whole cutter, shank and holder (reasons: there the sweep of a turn is not
   the cutter's profile turned about the axis, the tip's centre is not the cutter's point
   nearest the axis, and the cutter's side cuts while the axis turns); removal on either side
-  of the joint's axis at any index position, and the comparison attributing it to the face it
-  belongs to; a tip speed that may fall to zero inside a move;
+  of the joint's axis at an index position is attributed to the face it belongs to; and a tip
+  speed that may fall to zero inside a legal move (D156, M7.23);
 * M7 (D174): the reference's walls of a wrapped removal for each `walls` value (below), and
   whether a program that cuts the part free of its held end, or leaves less than a limit of
   material connecting it, is a finding of its own kind: neither is a gouge or a leftover.
@@ -2740,7 +2740,7 @@ laser's operations wrap, the other kinds are `unsupported_axis_mode`.
   at every depth. A slot of width `w` along the axis cut with a tool of radius `R < w/2`
   does not: each wall leans by `(w/2 − R)/r_w` radians from the slot's mid-plane, so the slot
   narrows with depth (6 mm wide and 2 mm deep at `r_w` = 20 mm with a Ø3 tool: 0.30 mm).
-* **Walls (D174).** `walls: tool | parallel | radial` (optional, default `tool`; additive,
+* **Walls (D174; planned, M7.31, M7.35).** `walls: tool | parallel | radial` (optional, default `tool`; additive,
   D27) names the wall a wrapped profile or pocket cuts along an edge. `tool` is the wall
   above. `parallel` keeps the joint at the angle of the feature's centre and reaches the
   walls with the linear axis across the joint (Y for A about X), so the walls of a slot along
@@ -2753,7 +2753,7 @@ laser's operations wrap, the other kinds are `unsupported_axis_mode`.
   axis to reach across the joint's axis by the shift, which the post's envelope check holds.
   Reason: the `tool` wall is neither of the two a drawing usually means, a keyway's or a
   spline's and roller groove's.
-* **The seam and curves that run all the way round (D174).** The cylinder is the unrolled
+* **The seam and curves that run all the way round (D174; planned, M7.27–M7.30).** The cylinder is the unrolled
   plane taken modulo the circumference `P = 2π·r_w`. Curves whose ends coincide modulo `P`
   are one curve, so a region drawn split at the seam is one region. A closed curve on the
   cylinder either bounds a patch (it unrolls to a closed curve, wherever the seam falls) or
@@ -2765,7 +2765,7 @@ laser's operations wrap, the other kinds are `unsupported_axis_mode`.
   curve turns the joint one whole turn the same way; on a `Continuous` joint (D66) the passes
   of one depth join into one helix, on a limited joint they alternate. A region that spans
   more than `P` is an error.
-* **Depth (D174).** A wrapped profile, pocket or engraving keeps its floor at least
+* **Depth (D174; planned, M7.25, M7.26).** A wrapped profile, pocket or engraving keeps its floor at least
   `min_core` from the joint's axis (an optional field of the operation, mm, whose default
   the owner decides in M7.25; additive, D27), and a floor nearer is an error naming it: at the
   axis the unrolled plane ends, and a turn of the joint with the cutter there parts the
@@ -2812,7 +2812,7 @@ stock is an error. With no in-process material read for a turning tool axis, rot
 takes the material before it as that whole cylinder, which its shank and holder stay outside
 (`crates/strategy/src/rotary_finish/`).
 
-* **Policies (D174).** A machine with one rotary joint across its spindle has one free
+* **Policies (D174; `offset` and `lean` planned in M7.31 and M7.33, `accessible` in M7.41–M7.45).** A machine with one rotary joint across its spindle has one free
   orientation: the tool axis may be any direction perpendicular to the joint, wherever the
   tip is, and a tilt along the joint is unreachable (`kin`'s `Unreachable`). A tool axis that
   passes the joint's axis at the signed distance `d` and one that leans by the angle `β`
@@ -2856,7 +2856,7 @@ takes the material before it as that whole cylinder, which its shank and holder 
   tip's true path, and the clearance cylinder's rule is stated in the height along the tool
   axis, so it holds at any `d`. What changes is that the linear axes travel much further
   than the tip does in the part, so `feed_limited` acts on ordinary moves.
-* **A core around the axis.** `rotary_finish` and `rotary_rough` keep the tip at least
+* **A core around the axis (planned, M7.25).** `rotary_finish` and `rotary_rough` keep the tip at least
   `min_core` from the joint's axis (as for wrapped work, above) under `radial` and `lean`,
   and return an error below it: a pass around the axis there parts the workpiece, and a move
   that turns the joint with the tip on the axis has no tip travel for inverse time to divide
