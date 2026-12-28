@@ -245,3 +245,174 @@ fn the_3d_view_keeps_its_size_with_collapsed_panels_in_every_window() {
         guarded(size, step_setup_collapsed);
     }
 }
+
+/// The rect of `node` in the window (a node of a scrolled-away row has none: `None`).
+fn node_rect(node: &crate::harness::egui_kittest::Node<'_>) -> Option<egui::Rect> {
+    use crate::harness::NodeT;
+    let b = node.accesskit_node().bounding_box()?;
+    Some(egui::Rect::from_min_max(
+        egui::pos2(b.x0 as f32, b.y0 as f32),
+        egui::pos2(b.x1 as f32, b.y1 as f32),
+    ))
+}
+
+/// The fields the inspector shows whole at the moment, top to bottom: the labels of its text
+/// fields, choices, check boxes and buttons above the editor's footer (*Add the operation*,
+/// *Close new operation*), its own title row's button left out.
+fn inspector_fields(h: &Harness<'_, Shell>) -> Vec<String> {
+    use crate::harness::NodeT;
+    use crate::harness::Queryable;
+    use egui::accesskit::Role;
+    let inspector = h.state().regions().inspector;
+    let footer = h
+        .get_by_label("Add the operation")
+        .accesskit_node()
+        .bounding_box()
+        .map_or(inspector.bottom(), |b| b.y0 as f32);
+    let mut fields: Vec<(f32, String)> = h
+        .root()
+        .children_recursive()
+        .filter(|n| {
+            matches!(
+                n.accesskit_node().role(),
+                Role::TextInput | Role::ComboBox | Role::CheckBox | Role::Button
+            )
+        })
+        .filter_map(|n| {
+            let r = node_rect(&n)?;
+            let label = n.accesskit_node().label()?;
+            (inspector.contains_rect(r) && r.bottom() <= footer && label != COLLAPSE_INSPECTOR)
+                .then_some((r.top(), label))
+        })
+        .collect();
+    fields.sort_by(|a, b| a.0.total_cmp(&b.0));
+    fields.into_iter().map(|(_, l)| l).collect()
+}
+
+/// M2l.2, the layout at 1280 × 800 (the owner's usability review): a new pocket's editor, with
+/// no verification yet, opens at its top (not where the setup's editor was scrolled to) and
+/// shows its main section from its name through the clearing's fields, whole and above its
+/// footer: the bottom panel is one line high (its tab row and "No verification yet"), and the
+/// inspector reaches down to it (with the bottom panel's default height the clearing's fields
+/// were below the fold). Every field listed is outside *Advanced*. A text snapshot: a change of
+/// the editor or of the layout that shows less fails here.
+#[test]
+fn a_new_operation_editor_shows_its_main_section_at_1280x800() {
+    let mut h = harness_sized(shell_with(host()), SIZES[1]);
+    {
+        let mut s = crate::harness::Script::new(&mut h);
+        if let Err(e) = crate::harness::build_pocket_job_to(
+            &mut s,
+            PART_PATH,
+            crate::harness::PocketStage::Setup,
+        ) {
+            panic!("{e}");
+        }
+        s.click("Toolpaths");
+        s.click("Add pocket");
+    }
+    let r = h.state().regions();
+    assert!(
+        (r.bottom.height() - crate::BOTTOM_MIN).abs() < 0.5,
+        "the bottom panel is {} high with one line",
+        r.bottom.height()
+    );
+    assert!(
+        (r.inspector.bottom() - r.bottom.top()).abs() < 0.5
+            && (r.inspector.top() - r.ribbon.bottom()).abs() < 9.0,
+        "the inspector {:?} between the ribbon {:?} and the bottom panel {:?}",
+        r.inspector,
+        r.ribbon,
+        r.bottom
+    );
+    let shown = inspector_fields(&h);
+    let expected = [
+        "Operation name",
+        "Tool",
+        "Geometry part",
+        "Selection",
+        "Select geometry",
+        "Stepover (× Ø)",
+        "Pattern",
+        "Rest machining",
+    ];
+    assert_eq!(shown, expected, "the inspector shows {shown:#?}");
+    // Each of them in the main section, none under Advanced.
+    let ctx = crate::editors::fields::OpContext::default();
+    let mut advanced = Vec::new();
+    crate::form::walk(
+        &crate::editors::fields::op_fields("pocket", &ctx),
+        false,
+        &mut |f, adv| {
+            if adv {
+                advanced.push(f.label.clone());
+            }
+        },
+    );
+    for label in expected {
+        assert!(
+            !advanced.iter().any(|a| a == label),
+            "{label} is under Advanced"
+        );
+    }
+}
+
+/// M2l.2: until the selected setup has a verification the bottom panel is as high as its tab's
+/// content: one line on Verify and G-code (each says one line then), the full height for the
+/// Commands list. With the verification it takes its default height on every tab, and an edit
+/// that makes the verification stale brings Verify back to one line.
+#[test]
+fn the_bottom_panel_is_one_line_high_until_there_is_a_verification() {
+    for size in SIZES {
+        one_line_until_verified(size);
+    }
+}
+
+fn one_line_until_verified(size: [f32; 2]) {
+    use crate::harness::Queryable;
+    let mut h = harness_sized(shell_with(host()), size);
+    let line = crate::BOTTOM_MIN;
+    let start = h.state().regions().bottom.height();
+    assert!((start - line).abs() < 0.5, "{size:?}: {start}");
+    let mut s = crate::harness::Script::new(&mut h);
+    if let Err(e) = crate::harness::build_pocket_job(&mut s, PART_PATH) {
+        panic!("{e}");
+    }
+    let tabs = ["Verify", "G-code", "Commands", "Messages"];
+    for (tab, one_line) in [("Verify", true), ("G-code", true), ("Commands", false)] {
+        s.click(tab);
+        let shown = s.shell().regions().bottom.height();
+        assert_eq!(
+            (shown - line).abs() < 0.5,
+            one_line,
+            "{size:?}: {tab} before Calculate: {shown}"
+        );
+    }
+    s.click("Verify");
+    s.click("Calculate all");
+    for tab in tabs {
+        s.click(tab);
+        let shown = s.shell().regions().bottom.height();
+        assert!(
+            shown > line + 50.0,
+            "{size:?}: {tab} after Calculate: {shown}"
+        );
+    }
+    // The job changed: the verification no longer applies, and its line, which says so,
+    // stands whole in the panel.
+    s.click("Verify");
+    s.click("Operation pocket");
+    s.type_into("Step down (mm)", "1");
+    s.click("Apply operation");
+    assert!(s.shell().verify_report().is_none());
+    let bottom = s.shell().regions().bottom;
+    assert!(
+        (bottom.height() - line).abs() < 0.5,
+        "{size:?}: after an edit: {bottom:?}"
+    );
+    let said = s.h.get_by_label_contains("The job changed since").rect();
+    assert!(
+        bottom.contains_rect(said),
+        "{size:?}: {said:?} in {bottom:?}"
+    );
+}

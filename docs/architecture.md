@@ -867,6 +867,16 @@ against (a `verify_part` info).
   limit or envelope error. The engine test
   `the_reference_and_the_strategies_place_every_corpus_tab_alike` compares the reference's tab
   spans with the strategy's.
+* **Declared regions (D141, the owner, 2026-12-27).** A setup's `verify_ignore` (additive, D27)
+  lists polygons in the workpiece XY plane, each with an optional `top`, for material a job
+  leaves on purpose, such as the frame around a 3D part cut out with tabs. The engine hands each
+  to the oracle as an ignore region of that polygon and top, as it hands a tab's: it excuses
+  leftover inside it up to its top and never a `block` finding, and every excused cell is still
+  reported as `ignored_leftover` with its area and height. A polygon of fewer than three
+  points, with a non-finite coordinate or crossing itself is `invalid_value` at its pointer.
+  A finished model built in code for the corpus was rejected because a user with a real part
+  could not do the same, and the frame left as `unexpected_leftover` because the answer to #103
+  asks for the frame to be declared.
 
 **3D operations on the part's mesh.** `job.run` imports the part, moves its mesh into the
 workpiece frame once per setup, and plans every operation on it; the oracle judges the setup
@@ -1711,6 +1721,12 @@ cancel stay cached, which changes no result, and the command that follows needs 
 again; a plan or verification the cancel interrupted is never kept. Playback's player, which a
 cancel may stop between two steps, starts again from step 0. Checking a token changes no result
 (§10). Only the desktop app's worker sets one (the CLI and MCP do not).
+
+**Progress** (M2l.3, `engine::progress`). `Ctx::progress` is where the running command reports
+the pipeline's stage (planning or linking operation k of n, the post, the verification) and the
+operations whose plans came from the plan cache; the desktop app's worker hands each long command
+a fresh one with its token and the shell reads it through `Dispatch::progress`. The engine only
+writes it, so a report changes no result (§10).
 
 **Cycle time** (`engine::cycle_time`, M4.10). `job.run` and `gcode.verify` return `cycle_time`
 beside the report, never in it (the report is the oracle's): the program's estimated run time
