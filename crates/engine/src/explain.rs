@@ -934,17 +934,20 @@ pub const EXPLANATIONS: &[Explanation] = &[
          message gives the first place, the count, the most lift, the steepest slope and the \
          fastest feed that would follow it. As an info: the machine's Z feed is not known.",
         "Lower the burn feed to the one the message gives (and the power with it, for the same \
-         burn), or accept the line out of focus there; a focus error beyond the tolerance is \
-         reported separately.",
+         burn). Within the focus tolerance the line is burnt; beyond it the operation is \
+         refused (`focus_error`).",
     ),
     e(
         "focus_error",
-        "Line burnt out of focus",
-        "The focus of a laser line projected onto a part lies further from the part's surface \
-         than the operation's focus tolerance: on a slope the Z axis cannot follow, or on a step \
-         or ridge of the surface. The message gives the first place, the count and the most.",
-        "Lower the burn feed where the slope is the cause, raise `onto.focus_tolerance` if the \
-         laser's depth of focus allows it, or leave that stretch out of the drawing.",
+        "Line would be burnt out of focus",
+        "The focus of a laser line projected onto a part would lie further from the part's \
+         surface than the operation's focus tolerance: on a slope the machine's Z axis cannot \
+         follow at the beam feed, or on a step or ridge of the surface. The verifier blocks such \
+         a program (D159), so the operation is refused before it is posted. The message gives \
+         the first place, the count, the most and the cause.",
+        "On a slope: give the machine a faster Z axis, or lower the burn feed (and the power \
+         with it, for the same burn). On a step: raise `onto.focus_tolerance` if the laser's \
+         depth of focus allows it, or leave that stretch out of the drawing.",
     ),
     e(
         "crossing_curves",

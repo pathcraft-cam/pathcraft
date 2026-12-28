@@ -172,8 +172,9 @@ pub mod code {
     /// at the beam feed, so the focus is held above it there (a warning, with the first place,
     /// the count, the most lift and the steepest slope); an info when the Z feed is unknown.
     pub const FOCUS_SLOPE: &str = "focus_slope";
-    /// A projected laser line's focus lies further than its focus tolerance from the surface
-    /// under the curve (a warning, with the first place, the count and the most).
+    /// A projected laser line's focus would lie further than its focus tolerance from the
+    /// surface under the curve (an error, D159: the oracle blocks it), with the first place, the
+    /// count, the most, the cause and the ways out.
     pub const FOCUS_ERROR: &str = "focus_error";
     /// Closed curves of the drawing cross or touch (each other or themselves), so they bound no
     /// regions: an error that lists the places ([`crate::ErrorDetail`]), each with its curves

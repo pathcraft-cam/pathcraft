@@ -106,19 +106,46 @@ fn the_dome_job_burns_on_the_surface_and_passes() {
     assert!(below > 10, "{below}");
 }
 
+/// A Z axis too slow for the dome's slopes at the beam feed would hold the focus up to about
+/// 3 mm above them, beyond the 0.3 mm focus tolerance, which the oracle blocks (D159): the
+/// operation is refused before anything is posted, at its feed, with the cause and the ways
+/// out. Within a wide tolerance the focus is held above the slopes, never below the surface,
+/// with the warning, and the oracle passes it.
 #[test]
-fn a_z_axis_too_slow_for_the_slopes_holds_the_focus_above_the_surface() {
+fn a_z_axis_too_slow_for_the_slopes_is_refused_beyond_the_focus_tolerance() {
     // One pass of the circle, so every burn has its focus at or above the surface.
-    let host = host_with(|job| {
-        let ring = &mut job["setups"][0]["operations"][1]["kind"]["laser_line"];
-        ring.as_object_mut().unwrap().remove("passes");
-        ring.as_object_mut().unwrap().remove("focus_step");
-    });
+    let one_pass = |tolerance: f64| {
+        host_with(move |job| {
+            for op in job["setups"][0]["operations"].as_array_mut().unwrap() {
+                op["kind"]["laser_line"]["onto"]["focus_tolerance"] = json!(tolerance);
+            }
+            let ring = &mut job["setups"][0]["operations"][1]["kind"]["laser_line"];
+            ring.as_object_mut().unwrap().remove("passes");
+            ring.as_object_mut().unwrap().remove("focus_step");
+        })
+    };
+    let host = one_pass(0.3);
+    let e = run(&host, 200.0).unwrap_err();
+    assert_eq!(e.code, "focus_error", "{e}: {:?}", e.diagnostics);
+    for part in [
+        "max_feed 200 mm/min",
+        "faster Z axis",
+        "lower the beam feed",
+    ] {
+        assert!(e.message.contains(part), "{part}: {e}");
+    }
+    assert!(
+        matches!(&e.location, Some(Location::File { pointer: Some(p), .. })
+            if p.ends_with("/feeds/cut")),
+        "{:?}",
+        e.location
+    );
+    assert!(host.0.borrow().get("out.nc").is_none());
+    let host = one_pass(5.0);
     let v = run(&host, 200.0).unwrap_or_else(|e| panic!("{e}: {:?}", e.diagnostics));
     assert_eq!(v["value"]["report"]["pass"], json!(true), "{v:#}");
     let w = codes(&v, "warning");
     assert!(w.contains(&"focus_slope".to_owned()), "{w:?}");
-    assert!(w.contains(&"focus_error".to_owned()), "{w:?}");
     let files = host.0.borrow();
     let program = String::from_utf8(files["out.nc"].clone()).unwrap();
     // Never below the surface (the dome's mesh, within 0.02 mm of the analytic dome).
