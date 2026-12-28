@@ -804,3 +804,64 @@ fn close_leaves_no_job_open_and_guards_unsaved_edits() {
     r.invoke(&mut ctx, "job.open", json!({ "path": JOB_PATH }))
         .unwrap();
 }
+
+/// M2n.5: `job.rename` of a carving takes the pocket linked to it along. Corpus 32's `carve`
+/// with a pocket that clears its floor (`pocket.clears`): `job.references` lists the link, the
+/// rename to `carve2` changes it with the id in one step, the job stays valid, and undo gives
+/// the file back byte for byte.
+#[test]
+fn renaming_a_carving_renames_the_pocket_linked_to_it() {
+    let text = std::fs::read_to_string("../../corpus/32-vcarve-flat-drawing/job.json").unwrap();
+    let mut job: Value = serde_json::from_str(&text).unwrap();
+    let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+    ops.remove(1);
+    ops[0]["kind"]["pocket"] = json!({ "clears": "carve" });
+    ops[0].as_object_mut().unwrap().remove("geometry");
+    ops[0]["heights"] = json!({ "step_down": 1 });
+    let r = Registry::new();
+    let host = MemHost::default();
+    let machine = Machine::from_json(MACHINE).unwrap();
+    job["machine"] = json!({ "ref": { "id": machine.id } });
+    let machines = BTreeMap::from([(machine.id.clone(), machine)]);
+    let text = pathcraft_job::Job::from_json(&job.to_string(), &machines)
+        .unwrap()
+        .to_json();
+    host.0
+        .borrow_mut()
+        .insert(JOB_PATH.into(), text.clone().into_bytes());
+    let mut ctx = Ctx::new(Box::new(host.clone()), machines);
+    r.invoke(&mut ctx, "job.open", json!({ "path": JOB_PATH }))
+        .unwrap();
+    let link = "/setups/0/operations/0/kind/pocket/clears";
+    let refs = r
+        .invoke(
+            &mut ctx,
+            "job.references",
+            json!({ "kind": "operation", "id": "carve" }),
+        )
+        .unwrap();
+    assert_eq!(
+        refs["value"],
+        json!({ "id": "/setups/0/operations/1/id", "references": [link] })
+    );
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.rename",
+            json!({ "kind": "operation", "from": "carve", "to": "carve2" }),
+        )
+        .unwrap();
+    assert_eq!(depth(&ctx), (1, 0));
+    let changed = v["value"]["changed"].as_array().unwrap();
+    assert!(changed.contains(&json!(link)), "{changed:?}");
+    let now = ctx.session.job.as_ref().unwrap().job().clone();
+    assert_eq!(now.setups[0].operations[1].id, "carve2");
+    assert!(matches!(
+        &now.setups[0].operations[0].kind,
+        pathcraft_job::OpKind::Pocket(p) if p.clears.as_deref() == Some("carve2")
+    ));
+    r.invoke(&mut ctx, "job.validate", json!({ "session": true }))
+        .unwrap();
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+    assert_eq!(bytes(&ctx), text);
+}
