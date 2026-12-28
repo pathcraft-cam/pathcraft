@@ -31,7 +31,9 @@
 //! `keep_outs` and `flaws` its regions closed to parts (M2n.6): all count from the start
 //! (separation, seed, packing) and are stored with the placements. The regions given are
 //! checked as the job's are before anything is packed; a problem is `invalid_params` at the
-//! region's parameter.
+//! region's parameter. Their number is bounded by the packer: fixtures, keep-outs and flaws
+//! together are its sheet's holes, and more than `pathcraft_nest::MAX_HOLES` are `too_large`
+//! before the search starts.
 //!
 //! **Search.** `pathcraft_nest::pack`: sparrow's placement search on jagua-rs, `budget`
 //! attempts at most, seeded by `seed` or by a number derived from the nesting problem (the
@@ -480,7 +482,7 @@ impl Command for Nest {
             crate::commands::edit::validate(ctx, &v, "/keep_outs").map_err(|mut e| {
                 let prefix = format!("/setups/{si}/nesting");
                 let to_param = |l: &mut Option<Location>| {
-                    if let Some(Location::Job { pointer }) = l
+                    if let Some(Location::Job { pointer, .. }) = l
                         && let Some(rest) = pointer.strip_prefix(&prefix)
                         && (rest.starts_with("/keep_outs") || rest.starts_with("/flaws"))
                     {

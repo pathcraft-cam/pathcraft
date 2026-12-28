@@ -1235,3 +1235,34 @@ fn a_nest_avoids_a_keep_out_and_a_flaw_given_as_params() {
     );
     assert_eq!(get(&mut ctx), before);
 }
+
+/// Regions sized by input are bounded (rule 3): more keep-outs and flaws than the packer's
+/// `MAX_HOLES` are refused as `too_large`, naming the count and the cap, before any search;
+/// nothing is stored.
+#[test]
+fn too_many_regions_are_refused_before_the_search() {
+    let (files, job) = tag_job(100.0, 60.0, |_| {});
+    let mut ctx = open(&files, &job);
+    let before = get(&mut ctx);
+    let n = pathcraft_nest::MAX_HOLES + 904;
+    let flaws: Vec<Value> = (0..n)
+        .map(|i| {
+            let x = 90.0 + (i % 100) as f64 * 0.01;
+            json!({ "shape": { "box": { "min": [x, 50.0, 0.0], "max": [x + 0.005, 50.005, 21.0] } } })
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let e = nest(
+        &mut ctx,
+        json!({ "session": true, "parts": [{ "part": "tag", "copies": 2 }], "flaws": flaws }),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "too_large", "{e}");
+    assert!(e.message.contains(&n.to_string()), "{e}");
+    assert!(
+        e.message.contains(&pathcraft_nest::MAX_HOLES.to_string()),
+        "{e}"
+    );
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    assert_eq!(get(&mut ctx), before);
+}
