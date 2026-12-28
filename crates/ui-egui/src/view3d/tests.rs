@@ -798,20 +798,32 @@ fn a_hidden_part_is_left_out_of_the_draw_calls() {
         ]
     );
     assert_eq!(b.tail_indices, (2 + 12) * 2);
-    let all = b.draw_ranges(0, &[]);
+    let all = b.draw_ranges(0, &[], &[]);
     assert_eq!(all.mesh, vec![0..36]);
     assert_eq!(all.lines, vec![0..36]);
     // The cube hidden: no mesh; every line.
-    let cube = b.draw_ranges(0, &["cube".to_owned()]);
+    let cube = b.draw_ranges(0, &["cube".to_owned()], &[]);
     assert!(cube.mesh.is_empty());
     assert_eq!(cube.lines, vec![0..36]);
     // The drawing hidden: the toolpath's 8 indices, then the stock's 24.
-    let outline = b.draw_ranges(0, &["outline".to_owned()]);
+    let outline = b.draw_ranges(0, &["outline".to_owned()], &[]);
     assert_eq!(outline.mesh, vec![0..36]);
     assert_eq!(outline.lines, [0..8, 12..36]);
     // An unknown part, or an unknown list: nothing more hidden, no line drawn.
-    assert_eq!(b.draw_ranges(0, &["other".to_owned()]), all);
-    assert!(b.draw_ranges(9, &[]).lines.is_empty());
+    assert_eq!(b.draw_ranges(0, &["other".to_owned()], &[]), all);
+    assert!(b.draw_ranges(9, &[], &[]).lines.is_empty());
+    // Dimmed (M2l.17): the part's runs apart, drawn dimmed; hidden wins over dimmed.
+    let dim = b.draw_ranges(0, &[], &["outline".to_owned()]);
+    assert_eq!(dim.mesh, vec![0..36]);
+    assert_eq!(dim.lines, [0..8, 12..36]);
+    assert!(dim.dim_mesh.is_empty());
+    assert_eq!(dim.dim_lines, vec![8..12]);
+    let dim = b.draw_ranges(0, &[], &["cube".to_owned()]);
+    assert!(dim.mesh.is_empty());
+    assert_eq!(dim.dim_mesh, vec![0..36]);
+    assert!(dim.dim_lines.is_empty());
+    let both = b.draw_ranges(0, &["cube".to_owned()], &["cube".to_owned()]);
+    assert!(both.mesh.is_empty() && both.dim_mesh.is_empty());
 
     // In a level of detail the drawing's run is as far from the list's end.
     let mut big = synthetic(200_000);
@@ -819,7 +831,7 @@ fn a_hidden_part_is_left_out_of_the_draw_calls() {
     let b = buffers::build(&big).unwrap();
     let l = b.lods.first().unwrap();
     let tail = b.tail_indices;
-    let r = b.draw_ranges(1, &["outline".to_owned()]);
+    let r = b.draw_ranges(1, &["outline".to_owned()], &[]);
     let start = l.count - tail;
     assert_eq!(r.lines, [0..start, start + 4..l.count]);
     // The indices left out are the drawing's: its four vertices, after the toolpath's.
