@@ -592,7 +592,15 @@ fn rotary_rays(
 fn rotary_region(t: &pathcraft_oracle::tridexel::TriDexel, ray_stride: u32) -> SimRegion {
     match crate::sim_rotary::columns(t) {
         Ok(c) => {
-            let mut r = SimRegion::of_columns(&crate::sim_rotary::thinned(&c, ray_stride));
+            let g = t.grid;
+            let end = |k0: i64, n: usize| {
+                i64::try_from(n)
+                    .ok()
+                    .and_then(|n| k0.checked_add(n))
+                    .unwrap_or(i64::MAX)
+            };
+            let lattice = [g.i0, g.j0, end(g.i0, g.nx), end(g.j0, g.ny)];
+            let mut r = SimRegion::of_columns(&crate::sim_rotary::thinned(&c, ray_stride, lattice));
             if r.unsupported.is_none() {
                 r.ray_stride = ray_stride.max(1);
             }

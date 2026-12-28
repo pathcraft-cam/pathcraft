@@ -452,7 +452,8 @@ fn sim_render_png_draws_the_rotary_stock_from_above() {
 
 /// M2l.11: a tri-dexel stock with more Z rays than `max_cells` plays thinned: its region's
 /// columns are the lattice's `ray_stride × ray_stride` blocks, each holding the material every
-/// ray of the block holds, within `max_cells`; `sim.advance` gives the same region.
+/// ray of the block holds, within `max_cells`, and the stock's outer extent moves by less than
+/// one thinned cell; `sim.advance` gives the same region.
 #[test]
 fn more_z_rays_than_max_cells_go_out_thinned() {
     let mut ctx = session();
@@ -472,7 +473,25 @@ fn more_z_rays_than_max_cells_go_out_thinned() {
     assert!(stride >= 2, "{region:#}");
     let drawn = decode(region);
     assert!(drawn.columns.len() <= cap);
-    let want = crate::sim_rotary::thinned(&crate::sim_rotary::columns(&oracle).unwrap(), stride);
+    let lattice = [g.i0, g.j0, g.i0 + g.nx as i64, g.j0 + g.ny as i64];
+    let all = crate::sim_rotary::columns(&oracle).unwrap();
+    let want = crate::sim_rotary::thinned(&all, stride, lattice);
+    // The stock's outer extent moves by less than one thinned cell.
+    let extent = |c: &crate::sim_region::RegionColumns| {
+        let lo_i = c.columns.keys().map(|k| k.0).min().unwrap() as f64 * c.cell;
+        let hi_i = (c.columns.keys().map(|k| k.0).max().unwrap() + 1) as f64 * c.cell;
+        let lo_j = c.columns.keys().map(|k| k.1).min().unwrap() as f64 * c.cell;
+        let hi_j = (c.columns.keys().map(|k| k.1).max().unwrap() + 1) as f64 * c.cell;
+        [lo_i, hi_i, lo_j, hi_j]
+    };
+    for (a, b) in extent(&want).iter().zip(extent(&all)) {
+        assert!(
+            (a - b).abs() < want.cell,
+            "{:?} {:?}",
+            extent(&want),
+            extent(&all)
+        );
+    }
     assert_eq!(drawn.cell, want.cell);
     assert_eq!(
         drawn.columns.keys().collect::<Vec<_>>(),
@@ -504,8 +523,9 @@ fn more_z_rays_than_max_cells_go_out_thinned() {
     assert!(v["value"]["stock"]["region"].get("ray_stride").is_none());
 }
 
-/// M2l.11: thinning keeps, per aligned block of rays, the material all of them hold; a block
-/// that is not whole, or holds a ray without material, has no column; stride 1 changes nothing.
+/// M2l.11: thinning keeps, per aligned block of rays, the material all of them hold; a block at
+/// the lattice's edge keeps the rays it has there; a block with a ray of the lattice without
+/// material has no column; stride 1 changes nothing.
 #[test]
 fn thinning_intersects_the_rays_of_a_block() {
     use crate::sim_region::RegionColumns;
@@ -515,18 +535,25 @@ fn thinning_intersects_the_rays_of_a_block() {
     columns.insert((1, 0), vec![(1.0, 4.0), (4.5, 6.0)]);
     columns.insert((0, 1), vec![(0.0, 3.0), (3.5, 9.0)]);
     columns.insert((1, 1), vec![(0.5, 10.0)]);
-    // Block (-1, 0): cell -1 only, not whole.
+    // Block (-1, 0): column -1 only, the lattice's edge: kept with its two rays.
     columns.insert((-1, 0), vec![(0.0, 5.0)]);
+    columns.insert((-1, 1), vec![(1.0, 6.0)]);
+    // Block (1, 0): cells 2..4 × 0..2 of the lattice, cell (3, 1) without material: none.
+    columns.insert((2, 0), vec![(0.0, 5.0)]);
+    columns.insert((3, 0), vec![(0.0, 5.0)]);
+    columns.insert((2, 1), vec![(0.0, 5.0)]);
     let c = RegionColumns {
         cell: 0.5,
         columns,
         unsupported: None,
     };
-    assert_eq!(crate::sim_rotary::thinned(&c, 1), c);
-    let t = crate::sim_rotary::thinned(&c, 2);
+    let lattice = [-1, 0, 4, 2];
+    assert_eq!(crate::sim_rotary::thinned(&c, 1, lattice), c);
+    let t = crate::sim_rotary::thinned(&c, 2, lattice);
     assert_eq!(t.cell, 1.0);
-    assert_eq!(t.columns.len(), 1);
+    assert_eq!(t.columns.len(), 2, "{:?}", t.columns);
     assert_eq!(t.columns[&(0, 0)], vec![(1.0, 3.0), (3.5, 4.0), (4.5, 5.0)]);
+    assert_eq!(t.columns[&(-1, 0)], vec![(1.0, 5.0)]);
     assert_eq!(crate::sim_rotary::thinned_count(-1, 0, 3, 2, 2), 2);
     assert_eq!(crate::sim_rotary::thinned_count(0, 0, 4, 4, 2), 4);
     assert_eq!(crate::sim_rotary::thinned_count(0, 0, 0, 4, 2), 0);

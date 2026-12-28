@@ -166,9 +166,11 @@ pub fn columns(t: &TriDexel) -> Result<RegionColumns, String> {
 /// cell cap still plays: the lattice's `stride × stride` blocks, aligned to its cell 0, become
 /// one column of `stride` times the cell, centred where the block's centre is, holding the
 /// material every ray of the block holds (the intersection of their intervals, as the grid's
-/// reduction takes the lowest height of a block: a cut narrower than a block still shows). A
-/// block with a ray without material, or without a ray, has no column. Stride 1 is `c`.
-pub fn thinned(c: &RegionColumns, stride: u32) -> RegionColumns {
+/// reduction takes the lowest height of a block: a cut narrower than a block still shows). The
+/// rays are those of `lattice`, the cells `i0..i1 × j0..j1`: a block at its edge holds the rays
+/// it has there, so the stock's outer extent moves by less than a thinned cell; a block with a
+/// ray of the lattice without material has no column. Stride 1 is `c`.
+pub fn thinned(c: &RegionColumns, stride: u32, lattice: [i64; 4]) -> RegionColumns {
     if stride <= 1 {
         return c.clone();
     }
@@ -188,12 +190,19 @@ pub fn thinned(c: &RegionColumns, stride: u32) -> RegionColumns {
             }
         }
     }
-    let full = u64::from(stride).saturating_mul(u64::from(stride));
+    let [i0, j0, i1, j1] = lattice;
+    // The lattice's rays in block `b` along one axis: its cells within `lo..hi`.
+    let along = |b: i64, lo: i64, hi: i64| -> u64 {
+        let start = b.saturating_mul(s).max(lo);
+        let end = b.saturating_add(1).saturating_mul(s).min(hi);
+        u64::try_from(end.saturating_sub(start)).unwrap_or(0)
+    };
+    let rays = |(bi, bj): (i64, i64)| along(bi, i0, i1).saturating_mul(along(bj, j0, j1));
     RegionColumns {
         cell: c.cell * f64::from(stride),
         columns: blocks
             .into_iter()
-            .filter(|(_, (n, iv))| *n == full && !iv.is_empty())
+            .filter(|(k, (n, iv))| *n == rays(*k) && !iv.is_empty())
             .map(|(k, (_, iv))| (k, iv))
             .collect(),
         unsupported: c.unsupported.clone(),
