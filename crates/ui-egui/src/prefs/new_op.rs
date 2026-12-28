@@ -34,6 +34,40 @@ use std::collections::BTreeMap;
 /// The line under a field whose value came from the preferences.
 pub const SOURCE: &str = "from your preferences";
 
+/// The line under the entry's fields while they hold the helix a new pocket or roughing starts
+/// with (`pathcraft_engine::new_op`).
+pub const HELIX_SOURCE: &str = "the helix a new pocket or roughing starts with";
+
+/// The helix a new operation of `kind` with the tool `entry` (a job tool or a library tool,
+/// `{"tool": …}`) starts with, as `op.add` writes it (`pathcraft_engine::new_op`, D155, D164):
+/// the form's keys and texts; none for a kind that keeps its own entry (adaptive clearing, D71;
+/// a profile plunges) or a tool that may not ramp.
+pub(crate) fn default_helix_texts(kind: &str, entry: Option<&Value>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    if !pathcraft_engine::new_op::takes_helix(&json!({ kind: {} })) {
+        return out;
+    }
+    let Some(tool) =
+        entry.and_then(|e| serde_json::from_value::<pathcraft_tool::Tool>(e["tool"].clone()).ok())
+    else {
+        return out;
+    };
+    if let Some(pathcraft_engine::new_op::Entry::Helix {
+        r,
+        angle,
+        or_plunge,
+    }) = pathcraft_engine::new_op::helix(&tool)
+    {
+        let at = "/linking/entry";
+        out.insert(format!("{at}#"), "helix".to_owned());
+        // Exact: the form shows them in its units and writes them back as they are.
+        out.insert(format!("{at}/helix/r"), r.to_string());
+        out.insert(format!("{at}/helix/angle"), angle.to_string());
+        out.insert(format!("{at}/helix/or_plunge"), or_plunge.to_string());
+    }
+    out
+}
+
 /// The longest lead or allowance kept, in mm; a longer one is no machining value.
 pub const MAX_LENGTH_MM: f64 = 1000.0;
 

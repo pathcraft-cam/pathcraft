@@ -872,7 +872,7 @@
           ]
         },
         {
-          "description": "Helix of radius `r` (mm) at `angle` degrees.",
+          "description": "Helix of radius `r` (mm) at `angle` degrees. With `or_plunge` (D164 (b); default\nfalse), an area whose first cut has no room for the helix is entered with a plunge\ninstead, and an info names it; a tool that cannot plunge still gets the error there.",
           "type": "object",
           "properties": {
             "helix": {
@@ -881,6 +881,9 @@
                 "angle": {
                   "type": "number",
                   "format": "double"
+                },
+                "or_plunge": {
+                  "type": "boolean"
                 },
                 "r": {
                   "type": "number",

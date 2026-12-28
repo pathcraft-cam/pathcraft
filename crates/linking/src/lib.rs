@@ -526,23 +526,49 @@ fn link_with(
                     items.extend(down.into_iter().map(|(q, s)| shaped(ramp, s, q)));
                     items.extend(back.into_iter().map(|(q, s)| shaped(cut, s, q)));
                 }
-                Entry::Helix { r, angle } => {
-                    if chain.entry_room < 2.0 * r {
+                Entry::Helix {
+                    r,
+                    angle,
+                    or_plunge,
+                } => {
+                    let need = 2.0 * r;
+                    if chain.entry_room < need && or_plunge && p.ramp_limit >= 90.0 {
+                        // D164 (b): this area's first cut has no room for the helix; the tool
+                        // cuts at its centre, so it plunges here, and says so.
+                        diagnostics.push(Diagnostic {
+                            severity: Severity::Info,
+                            code: HELIX_PLUNGED,
+                            pointer: entry_at("/helix/r"),
+                            message: format!(
+                                "the area entered at {start} has {:.3} mm of room for the helix, which \
+                                 needs {need} mm (twice its radius {r} mm): it is entered with a \
+                                 plunge there",
+                                chain.entry_room
+                            ),
+                        });
+                        items.push(mv(plunge, start));
+                    } else if chain.entry_room < need {
+                        let plunge_too = if or_plunge {
+                            "; a plunge is not possible either: the tool does not cut at its centre"
+                        } else {
+                            ""
+                        };
                         return Err(StrategyError::new(
                             code::INVALID_VALUE,
                             entry_at("/helix/r"),
                             format!(
-                                "a helix of radius {r} mm needs {} mm of room at the entry {start}; there is {:.3} mm (use a ramp)",
-                                2.0 * r,
+                                "a helix of radius {r} mm needs {need} mm of room at the entry {start}; there is {:.3} mm (use a ramp){plunge_too}",
                                 chain.entry_room
                             ),
                         ));
+                    } else {
+                        let (down, flat) =
+                            entry::helix(pts, &shapes, at.z, r, angle).map_err(|m| {
+                                StrategyError::new(code::INVALID_VALUE, entry_at("/helix"), m)
+                            })?;
+                        items.extend(down.into_iter().map(|(q, s)| shaped(ramp, s, q)));
+                        items.extend(flat.into_iter().map(|(q, s)| shaped(cut, s, q)));
                     }
-                    let (down, flat) = entry::helix(pts, &shapes, at.z, r, angle).map_err(|m| {
-                        StrategyError::new(code::INVALID_VALUE, entry_at("/helix"), m)
-                    })?;
-                    items.extend(down.into_iter().map(|(q, s)| shaped(ramp, s, q)));
-                    items.extend(flat.into_iter().map(|(q, s)| shaped(cut, s, q)));
                 }
             }
         }
@@ -684,6 +710,11 @@ fn minimum_legs(
 /// a chain's own surface and the drop-cutter surface the link follows (a waterline vertex lies a
 /// margin outside its contour), never a way down to a floor below the chains.
 pub const KEEP_DOWN_BELOW: f64 = pathcraft_strategy::KEEP_DOWN_BELOW;
+
+/// Diagnostic: an area entered with a plunge because its first cut had no room for the helix
+/// of an entry with `or_plunge` (D164 (b)), an info naming the place, the room and the helix's
+/// width.
+pub const HELIX_PLUNGED: &str = "helix_plunged";
 
 /// Diagnostic: under `keep_down`, how many moves between chains still retract fully, and why
 /// (an info, so that no link is dropped silently).

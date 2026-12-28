@@ -214,7 +214,11 @@ fn unsupported_linking_is_an_error() {
         "/setups/0/operations/0/linking/entry/ramp/angle"
     );
     params.ramp_limit = 90.0;
-    params.linking.entry = Entry::Helix { r: 3.0, angle: 5.0 };
+    params.linking.entry = Entry::Helix {
+        r: 3.0,
+        angle: 5.0,
+        or_plunge: false,
+    };
     assert_eq!(
         link(&tp, &params, start).unwrap_err().pointer,
         "/setups/0/operations/0/linking/entry/helix/r"
@@ -611,7 +615,14 @@ fn a_helix_needs_room_at_the_entry() {
     let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
     let e = link(
         &cut(2.0),
-        &entry_params(Entry::Helix { r: 1.5, angle: 5.0 }, 90.0),
+        &entry_params(
+            Entry::Helix {
+                r: 1.5,
+                angle: 5.0,
+                or_plunge: false,
+            },
+            90.0,
+        ),
         start,
     )
     .unwrap_err();
@@ -619,7 +630,14 @@ fn a_helix_needs_room_at_the_entry() {
     assert!(e.message.contains("needs 3 mm of room"), "{}", e.message);
     let l = link(
         &cut(3.0),
-        &entry_params(Entry::Helix { r: 1.5, angle: 5.0 }, 90.0),
+        &entry_params(
+            Entry::Helix {
+                r: 1.5,
+                angle: 5.0,
+                or_plunge: false,
+            },
+            90.0,
+        ),
         start,
     )
     .unwrap();
@@ -631,6 +649,68 @@ fn a_helix_needs_room_at_the_entry() {
             .all(|x| (x.1 - Vec3::new(0.0, 1.5, x.1.z)).xy().length() <= 1.5 + 1e-9 || x.1.x > 0.0)
     );
     assert_eq!(m.last().unwrap().1, Vec3::new(50.0, 0.0, -3.0));
+}
+
+/// D164 (b): with `or_plunge`, an area without room for the helix is entered with a plunge and
+/// an info naming the place, the room and the helix's width, while an area with room keeps the
+/// helix; a tool that cannot plunge still gets the error, which says a plunge is not possible
+/// either; without `or_plunge` the error stands (an existing job is unchanged).
+#[test]
+fn a_helix_or_plunge_falls_back_per_area() {
+    let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let helix = Entry::Helix {
+        r: 1.5,
+        angle: 5.0,
+        or_plunge: true,
+    };
+    // Two areas: the first with room for the helix, the second (at y = 20) without.
+    let mut tp = cut(3.0);
+    let mut narrow = tp.chains[0].clone();
+    narrow.points = vec![Vec3::new(0.0, 20.0, -3.0), Vec3::new(50.0, 20.0, -3.0)];
+    narrow.entry_room = 2.0;
+    tp.chains.push(narrow);
+    let l = link(&tp, &entry_params(helix.clone(), 90.0), start).unwrap();
+    let m = feed_moves(&l);
+    // The first area goes down on the helix (ramp class).
+    assert!(m.iter().take_while(|x| x.0 == FeedClass::Ramp).count() > 4);
+    // The second is entered straight down at its start.
+    let plunges: Vec<Vec3> = m
+        .iter()
+        .filter(|x| x.0 == FeedClass::Plunge)
+        .map(|x| x.1)
+        .collect();
+    assert_eq!(plunges, [Vec3::new(0.0, 20.0, -3.0)], "{m:?}");
+    let notes: Vec<&Diagnostic> = l
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == HELIX_PLUNGED)
+        .collect();
+    assert_eq!(notes.len(), 1, "{:?}", l.diagnostics);
+    assert_eq!(notes[0].severity, Severity::Info);
+    assert_eq!(notes[0].pointer, "/o/linking/entry/helix/r");
+    let text = &notes[0].message;
+    assert!(
+        text.contains("2.000 mm of room") && text.contains("needs 3 mm") && text.contains("20"),
+        "{text}"
+    );
+
+    // A tool that does not cut at its centre: the error, which says why a plunge cannot help.
+    let e = link(&tp, &entry_params(helix, 10.0), start).unwrap_err();
+    assert_eq!(e.pointer, "/o/linking/entry/helix/r");
+    assert!(
+        e.message.contains("a plunge is not possible either"),
+        "{}",
+        e.message
+    );
+
+    // Without `or_plunge`: the error, as before.
+    let plain = Entry::Helix {
+        r: 1.5,
+        angle: 5.0,
+        or_plunge: false,
+    };
+    let e = link(&tp, &entry_params(plain, 90.0), start).unwrap_err();
+    assert!(e.message.ends_with("(use a ramp)"), "{}", e.message);
 }
 
 /// A clockwise square at depth with the waste on the left (an outside climb profile).
@@ -1021,7 +1101,11 @@ fn a_ramp_and_a_helix_keep_their_own_feeds_under_a_scale() {
     let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
     for entry in [
         Entry::Ramp { angle: 10.0 },
-        Entry::Helix { r: 1.5, angle: 5.0 },
+        Entry::Helix {
+            r: 1.5,
+            angle: 5.0,
+            or_plunge: false,
+        },
     ] {
         let mut tp = cut(3.0);
         tp.chains[0].feed_scale = vec![2.0];

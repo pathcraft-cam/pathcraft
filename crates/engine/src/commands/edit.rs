@@ -1057,15 +1057,21 @@ impl Command for OpAdd {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "Add an operation to a setup of the open job; one undo step.".into(),
-            body: "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and \
+            body: format!(
+                "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and \
                    validated with the whole job; an invalid one changes nothing and every problem \
                    is located in the job as the edit would have left it. Without `setup` it goes \
                    to the job's only setup; without an `id` it gets the first free \
-                   `op-<n>`, returned as `op_id`; without `index` it runs last.\n\n\
+                   `op-<n>`, returned as `op_id`; without `index` it runs last. A pocket, or a Z-level roughing without adaptive \
+                   passes, that names no `linking.entry` starts with a helix at {}° (or the tool's \
+                   ramp limit where lower) of {} × the tool's radius, entered with a plunge where \
+                   an area has no room for it (`or_plunge`).\n\n\
                    Errors: `invalid_job` when the operation or the job with it is invalid (an \
                    unknown tool, a field out of range): fix the fields the diagnostics point at; \
-                   `no_open_job`: call `job.open` or `job.new` first."
-                .into(),
+                   `no_open_job`: call `job.open` or `job.new` first.",
+                crate::new_op::HELIX_ANGLE_DEG,
+                crate::new_op::HELIX_R_OF_TOOL_RADIUS,
+            ),
             read_only: true,
             examples: vec![
                 Example {
@@ -1144,6 +1150,8 @@ impl Command for OpAdd {
                 id
             }
         };
+        // A new pocket or roughing that names no entry starts with the helix (D155, D164).
+        crate::new_op::with_default_entry(&mut op, &job.tools);
         let path = push_token(&format!("/setups/{s}/operations"), &index.to_string());
         let new = apply_and_validate(ctx, &[PatchOp::Add { path, value: op }], "/op")?;
         commit(ctx, new, Self::ID, format!("add {id}"), Some(id))

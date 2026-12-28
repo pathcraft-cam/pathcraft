@@ -1010,6 +1010,16 @@ pub const EXPLANATIONS: &[Explanation] = &[
          waterline cuts that lie close together.",
     ),
     e(
+        "helix_plunged",
+        "A plunge where the helix did not fit",
+        "The operation enters with a helix that may fall back to a plunge (the helix a new pocket \
+         or roughing starts with). Where an area's first cut had less room than the helix's \
+         width, twice its radius, the tool plunged there instead; the message names the place \
+         and the room.",
+        "Nothing to do if the tool may plunge there. For a gentler entry, choose a smaller helix \
+         radius or a ramp.",
+    ),
+    e(
         "keep_down_material",
         "Keep-down rapids over the stock box",
         "The setup uses minimum retracts, but its material could not be modelled (the message \

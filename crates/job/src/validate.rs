@@ -1997,7 +1997,7 @@ impl Job {
         match op.linking.entry {
             Entry::Plunge => {}
             Entry::Ramp { angle } => e.angle(ptr(&ptr(&ptr(&la, "entry"), "ramp"), "angle"), angle),
-            Entry::Helix { r, angle } => {
+            Entry::Helix { r, angle, .. } => {
                 let ha = ptr(&ptr(&la, "entry"), "helix");
                 e.positive(ptr(&ha, "r"), r);
                 e.angle(ptr(&ha, "angle"), angle);

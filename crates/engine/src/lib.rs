@@ -31,6 +31,7 @@ mod laser;
 pub mod libraries;
 mod load;
 pub mod nesting;
+pub mod new_op;
 pub use load::PartGeom;
 pub mod parts_cache;
 mod pipeline;
