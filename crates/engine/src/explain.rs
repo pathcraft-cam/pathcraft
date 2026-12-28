@@ -719,6 +719,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          for a version that handles it.",
     ),
     e(
+        "ignored_field",
+        "A field the operation does not use",
+        "The operation has a field its kind does not read (a step down on a drill, a lead feed \
+         on a facing). It would have no effect, so the job is refused rather than read as if \
+         it did.",
+        "Remove the field the message names from the operation.",
+    ),
+    e(
         "too_large",
         "Too large",
         "A number of triangles, curves, moves or cells, or a file's size, is above PathCraft's \
@@ -1322,6 +1330,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Material stays inside a region the job marks as ignored; it is listed, not counted as a \
          problem.",
         "Nothing to do if the region is meant to be ignored.",
+    ),
+    e(
+        "scrap",
+        "Scrap cut off the part",
+        "A cut through the stock separates this material from the part, as the frame around a \
+         part cut out of a plate or the slug of a hole; it is listed with its area and not \
+         counted against the coverage.",
+        "Nothing to do if the part is meant to be cut out; if the material should stay on the \
+         part, check where the cut goes through the stock.",
     ),
     // --- The G-code reader (`gcode::code`, in an oracle finding's `detail`) --------------------
     e(

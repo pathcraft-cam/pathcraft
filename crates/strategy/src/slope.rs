@@ -47,7 +47,7 @@
 use crate::StrategyError;
 use crate::code;
 use crate::contact::faces_down;
-use pathcraft_geom::m;
+use pathcraft_geom::{Vec3, m};
 use pathcraft_job::Slope;
 use pathcraft_mesh::Mesh;
 use std::sync::Arc;
@@ -55,6 +55,14 @@ use std::sync::Arc;
 /// A facet whose slope lies within this (in the cosine) of the range's end is in the range: the
 /// ends are inclusive despite rounding.
 pub(crate) const COS_TOL: f64 = 1e-12;
+
+/// Whether a facet's slope against +Z lies in `slope` (the ends inclusive within
+/// [`COS_TOL`]); a facet without area lies in no range. Unlike [`in_range`] it does not
+/// leave out a facet turned down; a caller that needs that does it itself.
+pub(crate) fn facet_filter(slope: &Slope) -> impl Fn(&[Vec3; 3]) -> bool + use<> {
+    let (lo, hi) = slope.range();
+    move |c: &[Vec3; 3]| sloped(c, lo, hi)
+}
 
 /// The facets of a part whose slope lies in a range.
 pub struct SlopeRange {
@@ -108,10 +116,16 @@ impl SlopeRange {
 
 /// Whether the slope of triangle `t` against +Z lies from `lo`° to `hi`° (a triangle without
 /// area and one turned down: no).
-pub(crate) fn in_range(t: &[pathcraft_geom::Vec3; 3], lo: f64, hi: f64) -> bool {
+pub(crate) fn in_range(t: &[Vec3; 3], lo: f64, hi: f64) -> bool {
+    !faces_down(t) && sloped(t, lo, hi)
+}
+
+/// Whether the slope of triangle `t` against +Z lies from `lo`° to `hi`° (the ends inclusive
+/// within [`COS_TOL`]; a triangle without area: no).
+fn sloped(t: &[Vec3; 3], lo: f64, hi: f64) -> bool {
     let n = (t[1] - t[0]).cross(t[2] - t[0]);
     let len = n.length();
-    if len.is_nan() || len <= 0.0 || faces_down(t) {
+    if len.is_nan() || len <= 0.0 {
         return false;
     }
     // Slope θ in [lo, hi] is cos θ in [cos hi, cos lo].

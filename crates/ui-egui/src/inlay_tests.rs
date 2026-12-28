@@ -359,3 +359,38 @@ fn the_form_of_a_refused_pocket_says_why_and_cannot_send() {
     assert!(h.query_by_label("Glue gap (mm)").is_none());
     assert!(edits(&h).is_empty());
 }
+
+/// M2n.5: a carving renamed in its editor takes the pocket clearing its floor and its plug
+/// along, in one edit and one undo step; the job stays valid and the carving stays selected.
+#[test]
+fn renaming_the_carving_renames_its_links() {
+    let mut h = carving();
+    let mut s = Script::new(&mut h);
+    s.click(inlay::MAKE_PLUG);
+    add_plug(&mut s, "0.5", "4", "5");
+    s.click("Operation carve");
+    let before = job(s.h);
+    let sent = edits(s.h).len();
+    s.type_into("Operation name", "walls");
+    s.click("Apply operation");
+    let after = job(s.h);
+    assert_eq!(after["setups"][0]["operations"][1]["id"], "walls");
+    assert_eq!(
+        after["setups"][0]["operations"][0]["kind"]["pocket"]["clears"],
+        "walls"
+    );
+    assert_eq!(
+        after["setups"][1]["operations"][1]["kind"]["vcarve"]["inlay"]["of"],
+        "walls"
+    );
+    assert_eq!(edits(s.h)[sent..], ["job.edit"]);
+    assert_eq!(s.shell().selection(), &Selection::Op("walls".into()));
+    assert!(
+        s.h.state_mut()
+            .call("job.validate", json!({ "session": true }))
+            .is_ok()
+    );
+    s.h.state_mut().call("job.undo", json!({})).unwrap();
+    s.h.state_mut().refresh();
+    assert_eq!(job(s.h), before);
+}

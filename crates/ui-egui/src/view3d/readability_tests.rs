@@ -221,7 +221,7 @@ fn rapids_are_dashed_and_their_key_entry_hides_and_shows_them() {
     let dashed = buffers::dashed_mask();
     assert_eq!(
         dashed,
-        1 << MoveClass::Rapid.id() | 1 << playback::CLASS_SIM_RAPID
+        1 << MoveClass::Rapid.id() | 1 << playback::sim_class(MoveClass::Rapid)
     );
     let mut h = shell_with(two_ops_job());
     h.get_by_label("Calculate all").click();
