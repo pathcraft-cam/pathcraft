@@ -181,6 +181,28 @@ pub(crate) fn sibling(base: Option<&str>, rel: &str) -> String {
 /// The prefix of a Windows verbatim path.
 const VERBATIM: &str = r"\\?\";
 
+/// The page of drawing part `index` in its own frame (M2m.13), from its file as the job reads
+/// it: `None` for a drawing whose file names none, or a plug's drawing (derived, never read).
+pub(crate) fn drawing_page(
+    ctx: &Ctx,
+    loaded: &Loaded,
+    part: &Part,
+) -> Result<Option<pathcraft_geom::Aabb2>, CommandError> {
+    if !matches!(part.source.format, PartFormat::Dxf | PartFormat::Svg)
+        || loaded
+            .inlays
+            .as_ref()
+            .is_some_and(|i| i.drawings.contains_key(&part.id))
+    {
+        return Ok(None);
+    }
+    let path = sibling(loaded.path.as_deref(), &part.source.path);
+    let bytes = ctx.read(&path)?;
+    let units = UnitsIn::Given(part.units_in_file);
+    let (_, _, _, page) = import_drawing(&path, &bytes, part.source.format, units)?;
+    Ok(page)
+}
+
 /// Imports a part of a loaded job and moves it into the job frame. `strict` makes a changed file
 /// an error (running a job) instead of a warning (reading one), as architecture §3 requires.
 pub(crate) fn load_part(
@@ -268,7 +290,7 @@ pub(crate) fn load_part_with_faces(
         }
         PartFormat::Dxf | PartFormat::Svg => {
             let units = UnitsIn::Given(part.units_in_file);
-            let (curves, d, _) = import_drawing(&path, &bytes, part.source.format, units)?;
+            let (curves, d, _, _) = import_drawing(&path, &bytes, part.source.format, units)?;
             diags.extend(d);
             let (curves, z) = transform_drawing(curves, &part.transform).map_err(|m| {
                 CommandError::new(code::UNSUPPORTED, format!("{path}: {m}"))
@@ -389,14 +411,23 @@ fn read_in<T, E>(
     }
 }
 
-/// Reads a DXF or SVG drawing: every curve in the order it starts in the file (the job's curve
-/// indices), plus the bounding-box diagnostic and import warnings.
+/// A drawing as [`import_drawing`] read it: every curve in the order it starts in the file (the
+/// job's curve indices), the bounding-box diagnostic and import warnings, the units it was read
+/// in, and the page the file names (M2m.13).
+pub(crate) type ImportedDrawing = (
+    Vec<Polyline>,
+    Vec<Diagnostic>,
+    pathcraft_job::Units,
+    Option<pathcraft_geom::Aabb2>,
+);
+
+/// Reads a DXF or SVG drawing ([`ImportedDrawing`]).
 pub(crate) fn import_drawing(
     path: &str,
     bytes: &[u8],
     format: PartFormat,
     units: UnitsIn,
-) -> Result<(Vec<Polyline>, Vec<Diagnostic>, pathcraft_job::Units), CommandError> {
+) -> Result<ImportedDrawing, CommandError> {
     let at_line = |line: Option<usize>| Location::File {
         path: path.to_owned(),
         pointer: None,
@@ -448,6 +479,7 @@ pub(crate) fn import_drawing(
             (d, r.to_string(), r.warnings, read)
         }
     };
+    let page = drawing.page;
     let mut all: Vec<(usize, bool, Polyline)> = drawing
         .loops
         .into_iter()
@@ -491,7 +523,7 @@ pub(crate) fn import_drawing(
             Some(at_line(w.line)),
         ));
     }
-    Ok((curves, diags, read))
+    Ok((curves, diags, read, page))
 }
 
 /// Places a drawing in the job frame. Only a rotation about Z, a uniform scale and a

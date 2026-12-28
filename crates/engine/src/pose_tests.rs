@@ -386,33 +386,84 @@ fn an_anchor_change_keeps_the_judged_run() {
     assert_eq!(ctx.session.runs.pipeline_runs(), runs + 1);
 }
 
-/// A page anchor (M2m.13, the shared change): the job takes it for a drawing and refuses it for
-/// a solid; until the pages are read, `part.pose` and a `place` are `unsupported` at it, never
-/// the drawing's box.
+/// A page anchor (M2m.13): the ruler's marks, 190.7 mm of ticks on a 200 × 28 mm SVG page.
+/// `part.pose` gives the page as the box; a `place` puts the page's corner, not the marks', at
+/// the point; a DXF without extents has no page, an error at the anchor; a solid's page anchor
+/// is refused.
 #[test]
-fn a_page_anchor_is_a_drawings_and_refused_until_pages_are_read() {
+fn a_page_anchor_is_a_point_of_the_drawings_page() {
+    let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200mm\" height=\"28mm\" \
+                viewBox=\"0 0 200 28\"><rect x=\"4.65\" y=\"2\" width=\"190.7\" \
+                height=\"26\"/></svg>"
+        .to_vec();
+    let dxf = dxf_loop(&[(0.0, 0.0), (60.0, 0.0), (60.0, 30.0), (0.0, 30.0)]);
+    let job = example_job_with(|v| {
+        v["parts"] = json!([
+            { "id": "block", "source": { "path": "marks.svg", "sha256": sha256::hex(&svg), "format": "svg" } },
+            { "id": "plate", "source": { "path": "plate.dxf", "sha256": sha256::hex(&dxf), "format": "dxf" } }
+        ]);
+    });
+    let mut ctx = ctx_with(&[
+        ("j/marks.svg", svg),
+        ("j/plate.dxf", dxf),
+        ("j/job.json", serde_json::to_vec(&job).unwrap()),
+    ]);
+    Registry::new()
+        .invoke(&mut ctx, "job.open", json!({ "path": "j/job.json" }))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let front_left = |page: bool| {
+        let p = BoxPoint {
+            x: Along::Min,
+            y: Along::Min,
+            z: Along::Min,
+        };
+        if page {
+            Anchor::Page(p)
+        } else {
+            Anchor::Box(p)
+        }
+    };
+    // The box: the marks' front left corner.
+    set_anchor(&mut ctx, 0, &front_left(false));
+    let v = pose_of(&mut ctx, json!({ "part": "block" }));
+    assert!(close(v3(&v["point"]), [4.65, 0.0, 0.0]), "{v}");
+    // The page: its corner, and the page as the box.
+    set_anchor(&mut ctx, 0, &front_left(true));
+    let v = pose_of(&mut ctx, json!({ "part": "block" }));
+    assert!(close(v3(&v["point"]), [0.0, 0.0, 0.0]), "{v}");
+    assert_eq!(v["box"], json!([[0.0, 0.0, 0.0], [200.0, 28.0, 0.0]]));
+    let r = Registry::new();
+    r.invoke(
+        &mut ctx,
+        "part.transform",
+        json!({ "part": "block", "steps": [{ "place": { "at": [10, 20, 30] } }] }),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let t = transform(&mut ctx, 0);
+    assert_eq!(
+        [&t[0][3], &t[1][3], &t[2][3]].map(|x| x.as_f64().unwrap()),
+        [10.0, 20.0, 30.0]
+    );
+    // The plate's DXF names no extents: no page, an error at its anchor.
+    set_anchor(&mut ctx, 1, &front_left(true));
+    let e = r
+        .invoke(&mut ctx, "part.pose", json!({ "part": "plate" }))
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_params", "{e}");
+    assert!(format!("{e:?}").contains("/parts/1/anchor"), "{e:?}");
+    assert!(e.message.contains("names no page"), "{e}");
+}
+
+/// A solid has no page: the edit that gives one a page anchor is refused.
+#[test]
+fn a_solid_has_no_page_anchor() {
     let page = Anchor::Page(BoxPoint {
         x: Along::Min,
         y: Along::Min,
         z: Along::Min,
     });
     let mut ctx = session(|_| {});
-    set_anchor(&mut ctx, 1, &page);
-    let r = Registry::new();
-    let e = r
-        .invoke(&mut ctx, "part.pose", json!({ "part": "plate" }))
-        .unwrap_err();
-    assert_eq!(e.code, "unsupported", "{e}");
-    let e = r
-        .invoke(
-            &mut ctx,
-            "part.transform",
-            json!({ "part": "plate", "steps": [{ "place": { "at": [0, 0, 0] } }] }),
-        )
-        .unwrap_err();
-    assert_eq!(e.code, "unsupported", "{e}");
-    // A solid has no page: the edit is refused, the job unchanged.
-    let e = r
+    let e = Registry::new()
         .invoke(
             &mut ctx,
             "job.edit",

@@ -819,9 +819,18 @@ const START_SCREEN: [StartScript; 10] = [
         d.pick(EXAMPLE_JOB);
         s.click("Open a job…");
     },
+    // A drawing imported, its anchor on its page and back to its box (M2m.13): the sign's SVG
+    // names its page.
     |s, d| {
-        d.pick(PART_PATH);
+        d.pick(crate::crossings_tests::SIGN_PATH);
         s.click("Import a part…");
+        let id = s.shell().job().unwrap()["parts"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        s.click(&format!("Part {id}"));
+        s.click(crate::anchor::PAGE);
+        s.click(crate::anchor::PAGE);
     },
     |s, _| s.click("Example: 07-pocket-rect"),
     |s, _| s.drop_files("Drop a part file", &[PART_PATH]),

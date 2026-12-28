@@ -164,6 +164,7 @@ pub const ACTIONS: &[Action] = &[
     act(crate::anchor::LEVELS[1], &["job.edit"]),
     act(crate::anchor::LEVELS[2], &["job.edit"]),
     act(crate::anchor::FILE_ZERO, &["job.edit"]),
+    act(crate::anchor::PAGE, &["job.edit"]),
     // A tool of the job.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),

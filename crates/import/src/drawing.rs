@@ -34,6 +34,10 @@ pub struct Curve {
 pub struct Drawing {
     pub loops: Vec<Curve>,
     pub curves: Vec<Curve>,
+    /// The page the file names, in the drawing's coordinates (mm), whatever the curves cover:
+    /// an SVG's `width` × `height` from the `viewBox`'s corner, a DXF's drawing extents
+    /// (`$EXTMIN`, `$EXTMAX`). `None` where the file names none (M2m.13).
+    pub page: Option<Aabb2>,
 }
 
 impl Drawing {

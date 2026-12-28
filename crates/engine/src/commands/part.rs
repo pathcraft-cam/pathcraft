@@ -163,7 +163,7 @@ impl Command for Import {
                 (PartGeom::Solid(mesh.into()), d, u)
             }
             _ => {
-                let (curves, d, u) = import_drawing(&p.path, &bytes, format, units)?;
+                let (curves, d, u, _) = import_drawing(&p.path, &bytes, format, units)?;
                 (PartGeom::Drawing { curves, z: 0.0 }, d, u)
             }
         };
@@ -503,7 +503,6 @@ pub(crate) fn anchor_of(
     if part.anchor.is_file_zero() {
         return Ok(([0.0; 3], Vec::new()));
     }
-    page_not_yet(index, part)?;
     let (own, d) = own_box(ctx, loaded, index, part)?;
     Ok((
         crate::pose::anchor_point(&part.anchor, own, &part.transform),
@@ -511,33 +510,31 @@ pub(crate) fn anchor_of(
     ))
 }
 
-/// A page anchor (M2m.13) is refused until the drawings' pages are read, never taken for the
-/// box.
-fn page_not_yet(index: usize, part: &pathcraft_job::Part) -> Result<(), CommandError> {
-    if part.anchor.is_page() {
-        return Err(CommandError::new(
-            code::UNSUPPORTED,
-            format!(
-                "part `{}`'s anchor is a point of its page, which is not supported yet; anchor \
-                 it at a point of its box",
-                part.id
-            ),
-        )
-        .at(crate::Location::Job {
-            pointer: format!("/parts/{index}/anchor"),
-        }));
-    }
-    Ok(())
-}
-
-/// The box of part `index` in its own frame (file coordinates after unit conversion): the part
-/// read with the identity for its transform.
+/// The box of part `index` its anchor is a point of, in its own frame (file coordinates after
+/// unit conversion): the part read with the identity for its transform; for a `page` anchor
+/// the drawing's page (M2m.13), flat at the drawing's plane. A drawing whose file names no page
+/// is an error at the anchor, never its bounding box instead.
 pub(crate) fn own_box(
     ctx: &Ctx,
     loaded: &crate::load::Loaded,
     index: usize,
     part: &pathcraft_job::Part,
 ) -> Result<(crate::pose::Box3, Vec<crate::Diagnostic>), CommandError> {
+    if part.anchor.is_page() {
+        let page = crate::load::drawing_page(ctx, loaded, part)?.ok_or_else(|| {
+            CommandError::new(
+                code::INVALID_PARAMS,
+                format!(
+                    "part `{}` names no page (an SVG's size, a DXF's $EXTMIN and $EXTMAX), so \
+                     its anchor cannot be a point of it; anchor it at a point of its box",
+                    part.id
+                ),
+            )
+            .at(loaded.locate(&format!("/parts/{index}/anchor")))
+        })?;
+        let (lo, hi) = (page.min, page.max);
+        return Ok((([lo.x, lo.y, 0.0], [hi.x, hi.y, 0.0]), Vec::new()));
+    }
     let mut own = part.clone();
     own.transform = pathcraft_job::IDENTITY;
     let (g, d) = crate::load::load_part(ctx, loaded, index, &own, true)?;
@@ -885,8 +882,9 @@ pub struct PoseResult {
     /// The linear part of the transform (rotation, with any scale and mirror), row-major, in
     /// the job frame.
     pub linear: [[f64; 3]; 3],
-    /// The part's box in its own frame, `[min, max]`, mm: given for an anchor on its box (its
-    /// file is read); `null` for `file_zero`, which reads no file.
+    /// The box in the part's own frame the anchor is a point of, `[min, max]`, mm: the part's
+    /// box for an anchor on its box, a drawing's page for one on its page (its file is read);
+    /// `null` for `file_zero`, which reads no file.
     #[serde(rename = "box")]
     pub own_box: Option<[[f64; 3]; 2]>,
     /// The frame `position` is in: `job`, or the setup's id.
@@ -990,7 +988,6 @@ impl Command for Pose {
         let own_box = if part.anchor.is_file_zero() {
             None
         } else {
-            page_not_yet(index, part)?;
             let (b, d) = own_box(ctx, &loaded, index, part)?;
             diagnostics.extend(d);
             Some(b)

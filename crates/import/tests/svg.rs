@@ -459,3 +459,26 @@ fn the_fuzz_seeds_are_current() {
     fuzz_seed("paths.svg", paths.as_bytes());
     fuzz_seed("transforms-inch.svg", transforms.as_bytes());
 }
+
+/// The page (M2m.13): the document's size in mm from the viewBox's corner, whatever the shapes
+/// cover; the ruler's marks, 190.7 mm of ticks on a 200 × 28 mm page.
+#[test]
+fn the_page_is_the_document_size() {
+    let body = "<rect x=\"4.65\" y=\"2\" width=\"190.7\" height=\"26\"/>";
+    let (d, _) = ok(&sized("200mm", "28mm", "0 0 200 28", body));
+    let page = d.page.unwrap();
+    assert_eq!(
+        (page.min, page.max),
+        (Vec2::new(0.0, 0.0), Vec2::new(200.0, 28.0))
+    );
+    let b = d.bbox().unwrap();
+    assert!(near(b.max.x - b.min.x, 190.7, 1e-9));
+    // A viewBox at another origin and scale: still the size in mm from its corner.
+    let (d, _) = ok(&sized(
+        "20cm",
+        "10cm",
+        "-5 -5 20 10",
+        "<rect x=\"0\" y=\"0\" width=\"5\" height=\"5\"/>",
+    ));
+    assert_eq!(d.page.unwrap().max, Vec2::new(200.0, 100.0));
+}
