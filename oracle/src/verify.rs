@@ -14,6 +14,7 @@ use crate::fixture::Obstacle;
 use crate::fixture::ToolColumn;
 use crate::fk;
 use crate::fk::PoseSegment;
+use crate::focus::FocusInput;
 use crate::heightmap::CellRect;
 use crate::heightmap::FeedContact;
 use crate::heightmap::Heightmap;
@@ -687,6 +688,39 @@ pub fn verify_laser_cancellable(
     laser: &LaserInput,
     cancel: &Cancel,
 ) -> Result<Report, Cancelled> {
+    verify_laser_focus_cancellable(files, input, laser, &FocusInput::default(), cancel)
+}
+
+/// [`verify_laser`] with the drawing's lines projected onto parts (oracle.md §2b item 7,
+/// D159): the focus of every burning move near one is judged against that part's surface.
+pub fn verify_laser_focus(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    focus: &FocusInput,
+) -> Report {
+    match verify_laser_focus_cancellable(files, input, laser, focus, &Cancel::never()) {
+        Ok(r) => r,
+        Err(Cancelled) => {
+            let mut col = Collector::default();
+            col.push(Finding::new(
+                code::CANCELLED,
+                Severity::Block,
+                "the verification stopped before its end",
+            ));
+            finish(col, Vec::new(), empty_metrics(0.0))
+        }
+    }
+}
+
+/// [`verify_laser_focus`] that checks `cancel` as [`verify_laser_cancellable`] does.
+pub fn verify_laser_focus_cancellable(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    focus: &FocusInput,
+    cancel: &Cancel,
+) -> Result<Report, Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
     let tol = match Tolerances::owner() {
@@ -761,10 +795,80 @@ pub fn verify_laser_cancellable(
             Err(Ok(m)) => col.push(Finding::new(code::UNSUPPORTED, Severity::Block, m)),
             Err(Err(Cancelled)) => return Err(Cancelled),
         }
+        laser_focus(
+            &lz.pieces,
+            &lz.input,
+            focus,
+            tol.laser_track_mm,
+            cancel,
+            &mut col,
+            &mut metrics,
+        )?;
     }
     let mut report = finish(col, file_reports, metrics);
     report.motion = std::mem::take(&mut run.motion);
     Ok(report)
+}
+
+/// The focus of a laser program's projected lines (oracle.md §2b item 7, D159): bad focus
+/// data is `invalid_input`, a focus past its tolerance `focus_off_surface`.
+fn laser_focus(
+    pieces: &[BurnPiece],
+    laser: &LaserInput,
+    focus: &FocusInput,
+    track: f64,
+    cancel: &Cancel,
+    col: &mut Collector,
+    metrics: &mut Metrics,
+) -> Result<(), Cancelled> {
+    if let Err(m) = focus.check(laser) {
+        col.push(Finding::new(
+            code::INVALID_INPUT,
+            Severity::Block,
+            format!("laser focus: {m}"),
+        ));
+        return Ok(());
+    }
+    let r = match crate::focus::judge_focus(pieces, laser, focus, track, cancel) {
+        Ok(r) => r,
+        Err(Ok(m)) => {
+            col.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
+            return Ok(());
+        }
+        Err(Err(c)) => return Err(c),
+    };
+    metrics.laser_focus_off_mm = r.worst_mm;
+    for (&(fi, line), off) in &r.off {
+        let p = off.at;
+        let f = match off.height {
+            Some(h) => Finding::new(
+                code::FOCUS_OFF_SURFACE,
+                Severity::Block,
+                format!(
+                    "the focus lies {} mm {} the surface of `{}` (focus tolerance {} mm)",
+                    h.abs(),
+                    if h > 0.0 { "above" } else { "below" },
+                    off.surface,
+                    off.tolerance
+                ),
+            )
+            .value(h.abs()),
+            None => Finding::new(
+                code::FOCUS_OFF_SURFACE,
+                Severity::Block,
+                format!(
+                    "the beam burns a line projected onto `{}` where no surface of it lies under the focus",
+                    off.surface
+                ),
+            ),
+        };
+        col.push(
+            f.at_line(fi, line, off.column)
+                .point(p.x, p.y, p.z)
+                .limit(off.tolerance),
+        );
+    }
+    Ok(())
 }
 
 /// A point of a sequence: after the first `line` lines of file `file` (0: before its first
@@ -1217,6 +1321,7 @@ fn empty_metrics(cell: f64) -> Metrics {
         fine_cells: 0,
         laser_coverage_pct: None,
         laser_off_track_mm: None,
+        laser_focus_off_mm: None,
         part_closed: false,
         runtime_ms: None,
     }
