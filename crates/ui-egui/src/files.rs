@@ -512,8 +512,8 @@ impl Shell {
         }
     }
 
-    /// Whether a recent file is still there.
-    fn exists(&self, path: &str) -> bool {
+    /// Whether a file is there (a recent one, a save path typed into the path prompt).
+    pub(crate) fn exists(&self, path: &str) -> bool {
         self.files.settings.as_ref().is_some_and(|s| s.exists(path))
     }
 
@@ -658,13 +658,13 @@ impl Shell {
 
     /// Goes on with the absolute `path` picked in a dialog, or typed into the path prompt, for
     /// `for_`, within the action under way.
-    pub(crate) fn picked(&mut self, for_: PathFor, mut path: String) {
+    pub(crate) fn picked(&mut self, for_: PathFor, path: String) {
+        let mut path = save_path(for_, &path);
         match for_ {
             PathFor::Open => self.open_file(&path, FileKind::Job),
             PathFor::Import => self.open_file(&path, FileKind::Part),
             PathFor::SaveAs => {
                 match extension(&path).as_str() {
-                    "" => path.push_str(".pcjob.json"),
                     "json" => {}
                     other => {
                         self.file_error(
@@ -679,19 +679,11 @@ impl Shell {
                 self.save_job_to(&path);
             }
             PathFor::Export => {
-                if extension(&path).is_empty() {
-                    path.push_str(".nc");
-                }
-                self.panel.export_path = path;
+                self.panel.export_path = std::mem::take(&mut path);
                 self.export();
             }
             PathFor::LibraryImport => self.import_library_from(&path),
-            PathFor::LibraryExport => {
-                if extension(&path).is_empty() {
-                    path.push_str(".json");
-                }
-                self.export_library_to(&path);
-            }
+            PathFor::LibraryExport => self.export_library_to(&path),
         }
     }
 
@@ -1227,6 +1219,22 @@ impl Shell {
                     }
                 });
             });
+    }
+}
+
+/// The path a save for `for_` writes: `path` with the extension a bare name gets (`.pcjob.json`
+/// for a job, `.nc` for G-code, `.json` for a tool library); other paths as they are.
+pub(crate) fn save_path(for_: PathFor, path: &str) -> String {
+    let add = match for_ {
+        PathFor::SaveAs => ".pcjob.json",
+        PathFor::Export => ".nc",
+        PathFor::LibraryExport => ".json",
+        PathFor::Open | PathFor::Import | PathFor::LibraryImport => "",
+    };
+    if extension(path).is_empty() {
+        format!("{path}{add}")
+    } else {
+        path.to_owned()
     }
 }
 

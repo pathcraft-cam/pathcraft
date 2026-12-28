@@ -7,7 +7,10 @@
 //! opens beside it with the dialog's title, filled with the directory and file name the dialog
 //! would have started with. *OK* (or Enter) takes the path as the dialog's answer would have
 //! been taken, so the same commands run with the same checks; a path that is not absolute is
-//! refused in the prompt, which stays open. *Cancel* (or Escape) closes it and runs nothing.
+//! refused in the prompt, which stays open. A save path (*Save as…*, *Export G-code…*, *Export
+//! library…*) to a file that is there already, once its extension is added, is written only
+//! after *Replace it*, as the native save dialog asks first; editing the path asks again.
+//! *Cancel* (or Escape) closes it and runs nothing.
 //! Tests: `file_tests.rs`.
 
 use crate::Shell;
@@ -22,6 +25,7 @@ use std::path::Path;
 pub const PATH_OK: &str = "Use this path";
 pub const PATH_CANCEL: &str = "Cancel";
 pub const PATH_FIELD: &str = "File path";
+pub const PATH_REPLACE: &str = "Replace it";
 
 /// What the path is for: the action whose dialog failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +63,9 @@ pub(crate) struct PathPrompt {
     pub text: String,
     /// Why the last path typed was refused.
     pub problem: Option<String>,
+    /// The save path, as it would be written, that is there already and waits for *Replace
+    /// it*; it goes when the text changes.
+    pub replace: Option<String>,
     /// Whether the field still has to take the keyboard focus.
     focus: bool,
 }
@@ -83,6 +90,7 @@ impl PathPrompt {
             title: request.title,
             text,
             problem: None,
+            replace: None,
             focus: true,
         }
     }
@@ -122,18 +130,31 @@ impl Shell {
                 if std::mem::take(&mut prompt.focus) {
                     field.request_focus();
                 }
+                if field.changed() {
+                    prompt.replace = None;
+                    prompt.problem = None;
+                }
                 if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     answer = Some(true);
                 }
                 if let Some(p) = &prompt.problem {
                     theme::status(ui, theme::Severity::Error, p);
                 }
+                if let Some(file) = &prompt.replace {
+                    theme::status(
+                        ui,
+                        theme::Severity::Warning,
+                        format!("{file} is there already. Replace it?"),
+                    );
+                }
                 ui.add_space(theme::space::M);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(ActionButton::new(PATH_OK).icon(Icon::Open).primary())
-                        .clicked()
-                    {
+                    let ok = if prompt.replace.is_some() {
+                        ActionButton::new(PATH_REPLACE).icon(Icon::Save).primary()
+                    } else {
+                        ActionButton::new(PATH_OK).icon(Icon::Open).primary()
+                    };
+                    if ui.add(ok).clicked() {
                         answer = Some(true);
                     }
                     if ui.add(ActionButton::new(PATH_CANCEL)).clicked() {
@@ -159,6 +180,15 @@ impl Shell {
                     prompt.focus = true;
                     self.files.path_prompt = Some(prompt);
                     return;
+                }
+                // A file that is there is replaced only once the user said so.
+                if prompt.for_.save() {
+                    let target = crate::files::save_path(prompt.for_, &path);
+                    if prompt.replace.as_deref() != Some(target.as_str()) && self.exists(&target) {
+                        prompt.replace = Some(target);
+                        self.files.path_prompt = Some(prompt);
+                        return;
+                    }
                 }
                 self.begin(match prompt.for_ {
                     PathFor::Open | PathFor::SaveAs => Scope::Job,
