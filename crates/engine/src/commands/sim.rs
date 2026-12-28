@@ -230,7 +230,6 @@ pub struct SimRegion {
     /// ray_stride` rays and holds the material all of them hold.
     pub cell_mm: f64,
     /// Lattice cells per side of a column: 1, every ray, unless the region is thinned.
-    #[serde(skip_serializing_if = "is_one")]
     pub ray_stride: u32,
     pub columns: usize,
     pub intervals: usize,
@@ -245,10 +244,6 @@ pub struct SimRegion {
     /// both data strings empty; the stock is the grid's there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<String>,
-}
-
-fn is_one(v: &u32) -> bool {
-    *v == 1
 }
 
 impl SimRegion {

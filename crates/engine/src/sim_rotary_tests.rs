@@ -520,7 +520,7 @@ fn more_z_rays_than_max_cells_go_out_thinned() {
             json!({ "path": "w/job.json", "include_path": false, "max_cells": rays }),
         )
         .unwrap();
-    assert!(v["value"]["stock"]["region"].get("ray_stride").is_none());
+    assert_eq!(v["value"]["stock"]["region"]["ray_stride"], json!(1));
 }
 
 /// M2l.11: thinning keeps, per aligned block of rays, the material all of them hold; a block at
