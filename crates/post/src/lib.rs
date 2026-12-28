@@ -37,8 +37,9 @@
 //! stays within the dialect's `linearize_tol` of the IR's, each with the unwrapped rotary word, rounded; an
 //! arc about the joint's own axis is one line. Each written point is checked against the travel
 //! and the rotary range. A rapid's parts are `G0`s that turn the joint only with Z at or above
-//! the clearance height and move no Z while it turns. A feed move that turns the joint needs
-//! inverse-time feed (D67), which is not written yet (M7.11): `unsupported`. No rotary word
+//! the clearance height and move no Z while it turns. A feed move that turns the joint is
+//! written in inverse time (`G93`, D67, module `inverse`) on a dialect whose `G93` is
+//! verified, and is `unsupported` on any other. No rotary word
 //! goes on a G2/G3. A move that keeps an angle a turn left off the words' grid is checked for
 //! that rounding; a later block of another mode at such an angle is `unsupported`.
 #![forbid(unsafe_code)]
@@ -1438,8 +1439,8 @@ fn write_move(
 /// A move of a `Simultaneous` block that turns the rotary joint (architecture §12.1): the
 /// joint values of its parts (`simultaneous::parts`), each a line with the unwrapped rotary
 /// word. A rapid's lines are `G0`s that turn the joint only on the clearance surface; a feed
-/// move needs inverse-time feed (`G93`, D67), which the post does not write yet (M7.11), and is
-/// an error. Never a G2/G3: a rotary word goes on a straight line only (§7).
+/// move's are `G1`s in inverse time (`G93`, D67, `inverse::feed_parts`). Never a G2/G3: a
+/// rotary word goes on a straight line only (§7).
 fn write_turning(
     c: &MoveCtx<'_>,
     out: &mut Writer<'_>,

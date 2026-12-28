@@ -295,7 +295,7 @@ fn check_rates(
         .sqrt()
         / minutes;
     let max = c.m.feeds.max_cut;
-    if !(linear <= max * (1.0 + simultaneous::PART_SLACK)) {
+    if linear.is_nan() || linear > max * (1.0 + simultaneous::PART_SLACK) {
         return Err(err(
             code::FEED_LIMIT,
             format!(

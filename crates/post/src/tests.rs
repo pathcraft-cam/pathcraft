@@ -2519,7 +2519,8 @@ fn a_feed_move_that_turns_the_joint_is_written_in_inverse_time() {
     ]);
     let files = run_simultaneous(items, &m).unwrap();
     let lines = after_wcs(&files[0].text);
-    let helix = ((24.0 * std::f64::consts::FRAC_PI_2).powi(2) + 100.0).sqrt();
+    let arc = 24.0 * std::f64::consts::FRAC_PI_2;
+    let helix = (arc * arc + 100.0).sqrt();
     let quarter = 24.0 * std::f64::consts::FRAC_PI_2;
     assert_eq!(
         lines,
@@ -2591,7 +2592,8 @@ fn an_inverse_time_f_is_within_half_a_percent_of_its_length_over_the_feed() {
     let files = run_simultaneous(items, &m).unwrap();
     let lines = inverse_lines(&files[0].text);
     assert_eq!(lines.len(), 4, "{lines:?}");
-    let helix = ((24.0 * std::f64::consts::FRAC_PI_2).powi(2) + 100.0).sqrt();
+    let arc = 24.0 * std::f64::consts::FRAC_PI_2;
+    let helix = (arc * arc + 100.0).sqrt();
     for (line, f) in &lines {
         let exact = 1.0 / (helix / 4.0);
         assert!((f - exact).abs() / exact <= 0.005, "{line}: {exact}");

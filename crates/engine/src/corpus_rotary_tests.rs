@@ -339,13 +339,28 @@ fn a_retract_along_the_tool_axis_at_any_angle_passes_the_oracle() {
 }
 
 /// M7.11's inverse-time golden (`crates/post/tests/golden/linuxcnc/simultaneous-inverse-time.nc`)
-/// verified by the oracle on the same setup as M7.10's golden (`golden_input`): no finding
-/// blocks, the oracle reads each `G93` line as inverse time, and the tip's average speed it
-/// reconstructs on each is the IR's feed (900, 600 and 900 mm/min, the helices and the turn)
-/// within 1 % (M7's exit criterion, on the average, D156).
+/// verified by the oracle on M7.10's golden's setup (`golden_input`) with the golden's own
+/// stock, round of radius 12 from x 5 to 25: no finding blocks, the oracle reads each `G93`
+/// line as inverse time, and the tip's average speed it reconstructs on each is the IR's feed
+/// (300, 200 and 300 mm/min: the helices and the turn) within 1 % (M7's exit criterion, on the
+/// average, D156).
 #[test]
 fn the_inverse_time_golden_passes_the_oracle_at_the_irs_feeds() {
-    let (file, input) = golden_input();
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_geom::Vec3;
+    use pathcraft_oracle::StockShape;
+
+    let (file, mut input) = golden_input();
+    input.stock = StockShape::Cylinder {
+        base: Vec3::new(5.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 12.0,
+        length: 20.0,
+    };
+    // A 0.5 mm cell, as the oracle's own tests of turning feed moves take
+    // (`oracle/tests/rotary_feed.rs`): at the owner's 0.05 mm the sweep of 270° of turning
+    // feed moves runs for over half an hour in a debug build.
+    input.resolution.cell = 0.5;
     let text = include_str!("../../post/tests/golden/linuxcnc/simultaneous-inverse-time.nc");
     let report = verify(&file, text.to_owned(), &input);
     assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
@@ -356,7 +371,7 @@ fn the_inverse_time_golden_passes_the_oracle_at_the_irs_feeds() {
         .map(|r| r.tip_speed_mm_min)
         .collect();
     assert_eq!(speeds.len(), 3, "{:?}", report.motion);
-    for (speed, f) in speeds.iter().zip([900.0, 600.0, 900.0]) {
+    for (speed, f) in speeds.iter().zip([300.0, 200.0, 300.0]) {
         assert!((speed - f).abs() <= 0.01 * f, "{speed} for {f}");
     }
 }

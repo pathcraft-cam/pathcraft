@@ -118,7 +118,8 @@ pub enum Wrap {
 }
 
 /// A controller's rotary words (architecture §6). The posts write for `Wrap::Continuous` only
-/// (D66); M6 writes rotary motion in rapids only, so no rotary feed mode is used yet (D67).
+/// (D66); a feed move with rotary motion is written in inverse time (`G93`, D67) only where
+/// `inverse_time` is verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RotaryOutput {
     /// The axis letters the controller documents as rotary words.
