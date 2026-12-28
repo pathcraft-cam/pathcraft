@@ -195,6 +195,7 @@ pub(super) fn cuts(
             code: code::FACES_DIFFER,
             pointer: format!("{}{field}", ctx.op_pointer),
             message,
+            at: None,
         };
         // The cut's lower end and how far the tip runs below it.
         let (z_end, under) = if op.width > width + WIDTH_TOL {

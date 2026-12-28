@@ -3788,7 +3788,14 @@ impl<'a> Run<'a> {
                 .value(low)
                 .limit(cyl.radius),
             );
-            return CylinderRapid::Stop;
+            // A rapid across the part inside the cylinder is still judged against the stock,
+            // as a rapid below a table's clearance plane is (#153): on the tri-dexel, or at +Z
+            // on the heightmap. A turning one is judged at its lower end alone (D64).
+            return if !self.rotating && (self.rotary.is_some() || plus_z(s)) {
+                CylinderRapid::Inside
+            } else {
+                CylinderRapid::Stop
+            };
         }
         if plus_z(s) {
             return CylinderRapid::PlusZ;
@@ -4697,7 +4704,7 @@ impl<'a> Run<'a> {
                     }
                     return false;
                 }
-                CylinderRapid::PlusZ => {}
+                CylinderRapid::PlusZ | CylinderRapid::Inside => {}
             }
             if self.rotary.is_some() {
                 if !self.checks {
@@ -5990,6 +5997,9 @@ enum CylinderRapid {
     /// Judged on the stock model: the heightmap's checks at +Z as at any 3-axis rapid, or a
     /// rotary setup's tri-dexel (M6.8).
     PlusZ,
+    /// Inside the cylinder, reported as `rapid_clearance`, and judged on the stock model as
+    /// `PlusZ` is (#153).
+    Inside,
 }
 
 /// A table setup's holder check (M6.21): the holder stacks of the tools with holder data,
