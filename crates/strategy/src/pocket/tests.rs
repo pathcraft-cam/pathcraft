@@ -985,14 +985,15 @@ fn an_unresolved_clears_link_is_refused_at_the_link() {
 /// through what the chain has cut (`join`): round an island, a zigzag needs one entry for each
 /// of its two pieces (corpus 08 entered 4 times a level before, each with a helix; the
 /// finishing rings follow the last piece), an offset pocket one for each of its two spirals
-/// (each starts in uncut stock, on either side of the island), and both still clear everything
-/// without a gouge.
+/// (each starts in uncut stock, on either side of the island) and one for each of the two small
+/// rings at the deepest places beside them (they lie farther than the stepover from what the
+/// spirals cut, so no join reaches them), and both still clear everything without a gouge.
 #[test]
 fn a_level_round_an_island_needs_an_entry_per_piece() {
     let curves = vec![rect(0.0, 0.0, 70.0, 50.0), circle(35.0, 25.0, 8.0)];
     for (kind, per_level) in [
         (zigzag(30.0, 0.45), 2),
-        (pocket(PocketPattern::Offset, 0.45), 2),
+        (pocket(PocketPattern::Offset, 0.45), 4),
     ] {
         let mut c = ctx(curves.clone());
         c.helix_r = Some(2.0);
