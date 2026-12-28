@@ -114,6 +114,9 @@ pub const ACTIONS: &[Action] = &[
     // The prompt for an operation's outer contours in place of its regions, offered with
     // `crossing_curves` (issue 467, `crate::crossings`): one `job.edit` of its selection.
     act(crate::crossings::CHANGE, &["job.edit"]),
+    // A setup judged against a fixed model that fails with gouges (M2l.13): its `verify_part`
+    // removed in one `job.edit`.
+    act(crate::bottom_panel::JUDGE_AGAINST_DRAWING, &["job.edit"]),
     // The start screen, while no job is open (M2b.5): an imported part starts a new job.
     act("Start a new job", &["job.new"]),
     act("Open a job…", &["job.open"]),
@@ -465,6 +468,11 @@ pub const LOCAL: &[&str] = &[
     // editor's fields, which *Apply operation* sends; the feeds prompt's Cancel saves nothing.
     crate::editors::LOAD_FEEDS,
     crate::editors::CANCEL_SAVE_FEEDS,
+    // The chip-load helper (M2l.19): its prompt, its *Use the estimate* that puts the feed into
+    // the editor's fields, which *Apply operation* sends, and its *Close*.
+    crate::editors::chip_load::OPEN,
+    crate::editors::chip_load::USE,
+    crate::editors::chip_load::CLOSE,
     // The Program node's buttons that show the bottom panel's G-code and Verify tabs
     // (M2b.17).
     crate::editors::SHOW_GCODE,
@@ -477,6 +485,8 @@ pub const LOCAL: &[&str] = &[
     "Advanced tool fields",
     // A tool's list of feed presets (M2b.4): an item added to the form; *Apply tool* sends it.
     "Add preset",
+    // A setup's list of fixtures (M2l.6): an item added to the form; *Apply setup* sends it.
+    "Add fixture",
     "Hide",
     "Show",
     // Empties the 3D view's selection (M2b.6); picking itself is a click on the canvas, no
@@ -566,6 +576,7 @@ pub const LOCAL_PREFIXES: &[&str] = &[
     crate::view3d::KEY_FOLD,
     crate::view3d::KEY_UNFOLD,
     "Remove preset ",
+    "Remove fixture ",
     // An editor's *Reset all* ("Reset all: operation") and the reset arrow of a changed field
     // ("Reset Step down", M2g.5): the form's fields back to their last applied values.
     "Reset ",

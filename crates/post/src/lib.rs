@@ -16,7 +16,10 @@
 //! written (`rapid_to`): one that would change XY and Z on one line, or change XY below the
 //! clearance height, is an `invalid_ir` error and writes nothing. A setup under the keep-down
 //! policy (`retract: minimum`, D121) may change XY below the clearance height (`PostInput::
-//! keep_down`); linking keeps those rapids clear, and the oracle judges them.
+//! keep_down`), one axis at a time; linking keeps those rapids clear, and the oracle judges
+//! them. A laser file's rapids cross at the highest focus height on their way (D161), below the
+//! clearance height and in X and Y at once: linking keeps the head clear under their dog-leg
+//! boxes, and the oracle judges the head there (oracle.md §2b step 4).
 //!
 //! **Rotary setups (M6, architecture §12.1).** A setup held by rotary workholding needs a dialect
 //! with a verified `rotary` entry (`unsupported` otherwise) and a machine whose only rotary joint
@@ -1698,7 +1701,11 @@ fn rapid_to(
     // one leg at a time.
     let grid = |v: f64| rounded(v * c.k, c.dec);
     let at_safe = matches!((grid(low_z), grid(c.safe_z)), (Some(low), Some(safe)) if low >= safe);
-    if moves_xy && !at_safe && (!c.keep_down || force_xy) {
+    // A laser file's rapids cross at the highest focus height on their way (D161): linking
+    // keeps the head clear of the material and fixtures under them, and the oracle judges each
+    // over its dog-leg box (oracle.md §2b step 4), so X and Y may move together there.
+    let laser = out.beam.is_some();
+    if moves_xy && !at_safe && (!(c.keep_down || laser) || force_xy) {
         return Err(err(
             code::INVALID_IR,
             format!(
@@ -1707,7 +1714,7 @@ fn rapid_to(
             ),
         ));
     }
-    if moves_x && moves_y && !at_safe {
+    if moves_x && moves_y && !at_safe && !laser {
         return Err(err(
             code::INVALID_IR,
             format!(

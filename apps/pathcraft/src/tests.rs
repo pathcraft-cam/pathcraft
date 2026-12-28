@@ -419,9 +419,10 @@ impl worker::Engine for Slow200 {
         id: &str,
         params: Value,
         cancel: pathcraft_engine::Cancel,
+        progress: pathcraft_engine::Progress,
     ) -> Result<Value, CommandError> {
         std::thread::sleep(std::time::Duration::from_millis(200));
-        self.0.run(id, params, cancel)
+        self.0.run(id, params, cancel, progress)
     }
 }
 
@@ -637,6 +638,41 @@ fn the_overlay_cancels_on_the_engine_thread() {
 /// start screen's pocket example opens from the binary and runs to a verified program; *Save*
 /// of a built-in example is refused (the file is the binary's), never written.
 #[test]
+fn the_examples_come_grouped_by_kind_and_name_the_fonts_they_miss() {
+    let (examples, note) = settings::examples(None, None);
+    assert_eq!(note, None);
+    // Each group once, in a block.
+    let mut groups: Vec<&str> = examples.iter().map(|e| e.group.as_str()).collect();
+    groups.dedup();
+    assert_eq!(
+        groups,
+        [
+            "Faces, profiles, pockets and holes",
+            "3D surfaces",
+            "Engraving and V-carving",
+            "Laser",
+            "Rotary axis",
+        ]
+    );
+    let group_of = |name: &str| {
+        examples
+            .iter()
+            .find(|e| e.name == name)
+            .map(|e| e.group.clone())
+            .unwrap()
+    };
+    assert_eq!(group_of("07-pocket-rect"), groups[0]);
+    assert_eq!(group_of("17-hemisphere-r25"), groups[1]);
+    assert_eq!(group_of("33-engrave-barrel"), groups[2]);
+    assert_eq!(group_of("37-laser-dome"), groups[3]);
+    assert_eq!(group_of("49-hex-bar"), groups[4]);
+    assert_eq!(group_of("52-mounted-plate"), groups[0]);
+    // No example misses a font: 36 engraves with the built-in HersheySans1 (D153), with no
+    // font directory at all.
+    assert!(examples.iter().all(|e| e.missing_fonts.is_empty()));
+}
+
+#[test]
 fn the_built_in_examples_open_from_any_directory() {
     let config = std::env::temp_dir().join(format!("pathcraft-anywhere-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&config);
@@ -646,7 +682,7 @@ fn the_built_in_examples_open_from_any_directory() {
     let (machines, sources, notices) = library(None, &env);
     assert!(notices.is_empty(), "{notices:?}");
     assert!(machines.contains_key("generic-grbl-300x300"));
-    let (examples, note) = settings::examples(None);
+    let (examples, note) = settings::examples(None, None);
     assert_eq!(note, None);
     let pocket = examples
         .iter()
