@@ -1589,3 +1589,56 @@ fn the_ends_of_a_long_stretch_are_measured_finely() {
         }
     }
 }
+
+/// Anything beside a stretch may push the path out, not only a neighbour at a corner: a short
+/// stretch of another band 1.2 mm beside the middle of a 200 mm side, needing 1.5 mm, pushes
+/// the path out there, and the side is measured every EDGE_STEP along its whole length, so the
+/// place is found wherever it lies (here at y = 101.54, between where a coarser step measured).
+#[test]
+fn a_stretch_pushed_out_in_its_middle_is_reported() {
+    use super::Stretch;
+    let c = ctx(&plate(), &[8]);
+    let v = |x: f64, y: f64| pathcraft_geom::Vertex::line(Vec2::new(x, y));
+    let len = 200.0;
+    let region = Region::new(
+        Polyline::new(
+            vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, len), v(0.0, len)],
+            true,
+        )
+        .unwrap(),
+        Vec::new(),
+    )
+    .unwrap();
+    let st = |a: (f64, f64), b: (f64, f64), centre: f64| Stretch {
+        a: Vec2::new(a.0, a.1),
+        b: Vec2::new(b.0, b.1),
+        centre,
+    };
+    let y0 = 101.54;
+    let stretches = [
+        st((0.0, 0.0), (10.0, 0.0), 1.0),
+        st((10.0, 0.0), (10.0, len), 1.0),
+        st((10.0, len), (0.0, len), 1.0),
+        st((0.0, len), (0.0, 0.0), 1.0),
+        // Another band's stretch beside the long side, 0.1 mm long.
+        st((11.2, y0 - 0.05), (11.2, y0 + 0.05), 1.5),
+    ];
+    let sets = super::stretched_sets(&[region], &stretches, &[], 1.0, 0.0, true, &c).unwrap();
+    let pts = sets[0].outer().linearize(0.001, 1_000_000).unwrap();
+    let mut edges: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+    edges.push((*pts.last().unwrap(), pts[0]));
+    let short = super::short_stretches(&stretches, &edges, 1.5, 0.0, &c).unwrap();
+    let side: Vec<_> = short.iter().filter(|(p, _)| p.x == 10.0).collect();
+    assert_eq!(side.len(), 1, "{short:?}");
+    let (at, left) = side[0];
+    // The capsule round the other stretch meets the side's own 1 mm offset 1.537 mm either
+    // side of it, so the side's place beside it is √(1 + 1.537²) from the path where it needs
+    // 1: 0.834 mm short, measured within EDGE_STEP of it.
+    let h = 0.05 + (1.5_f64 * 1.5 - 0.2 * 0.2).sqrt();
+    let exact = (1.0 + h * h).sqrt() - 1.0;
+    assert!((at.y - y0).abs() <= 0.1, "{at:?}");
+    assert!(
+        *left <= exact + 1e-9 && *left > exact - 0.05,
+        "{left} {exact}"
+    );
+}

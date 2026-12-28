@@ -121,16 +121,13 @@ pub const MAX_PASSES: usize = 10_000;
 /// At most this many places the tool does not fit are reported one by one; the rest are
 /// counted.
 const MAX_REPORTED: usize = 20;
-/// At most this many distances from a place along a stretch to a path edge are measured for a
-/// short stretch (the limit of the face chamfer's corner pairs, `faces::MAX_PAIRS`).
+/// At most this many places, grid entries or distances to a path edge are measured for a short
+/// stretch (the limit of the face chamfer's corner pairs, `faces::MAX_PAIRS`).
 const MAX_STRETCH_WORK: usize = faces::MAX_PAIRS;
-/// At most this many places are measured between the end zones of one stretch (beyond it the
-/// step there grows; the end zones, where a neighbour pushes the path out, keep EDGE_STEP).
-const MAX_STRETCH_SAMPLES: usize = 64;
 
 /// The stretches the path `edges` keeps farther from than their own distance (plus `extra`),
 /// by more than the path's linearisation tolerance (`profile::LINEARIZE_TOL`): for each, the
-/// place along it ([`places_along`]) where the path keeps farthest beyond its distance, and by
+/// place along it (every [`EDGE_STEP`], [`places_along`]) where the path keeps farthest beyond its distance, and by
 /// how much. An end shared with another stretch needs the larger of the two distances. Stretches at the cut's farthest distance `farthest` set the path and are not measured.
 fn short_stretches(
     stretches: &[Stretch],
@@ -139,26 +136,33 @@ fn short_stretches(
     extra: f64,
     ctx: &Context,
 ) -> Result<Vec<(Vec2, f64)>, StrategyError> {
-    // A neighbour pushes the path out only within its own distance of the shared corner, so
-    // each end is measured every EDGE_STEP over that reach; between the two zones at most
-    // MAX_STRETCH_SAMPLES places, evenly.
-    let reach = (farthest + extra).max(0.0);
-    let places = |s: &Stretch| -> Vec<f64> { places_along((s.b - s.a).length(), reach) };
-    let work = stretches
-        .iter()
-        .map(|s| places(s).len())
-        .fold(0usize, usize::saturating_add)
-        .saturating_mul(edges.len());
-    if work > MAX_STRETCH_WORK {
-        return Err(StrategyError::new(
+    // Every EDGE_STEP along every measured stretch, ends included: anything beside it (a
+    // neighbour at a corner, another band's stretch or hull) may push the path out anywhere.
+    // Each place asks a grid of the path's edges for its nearest one.
+    let reach = (farthest + extra).max(EDGE_STEP);
+    let too_large = |what: &str, n: usize| {
+        StrategyError::new(
             code::TOO_LARGE,
             format!("{}/geometry", ctx.op_pointer),
             format!(
                 "the chamfer's stretches and path are too long to check against each other \
-                 ({work} distances, at most {MAX_STRETCH_WORK})"
+                 ({n} {what}, at most {MAX_STRETCH_WORK})"
             ),
-        ));
+        )
+    };
+    let count = stretches
+        .iter()
+        .filter(|s| farthest - s.centre > crate::picked::FLAT_TOL)
+        .map(|s| places_along((s.b - s.a).length()).len())
+        .fold(0usize, usize::saturating_add);
+    if count > MAX_STRETCH_WORK {
+        return Err(too_large("places", count));
     }
+    let grid = EdgeGrid::new(edges, reach).ok_or_else(|| too_large("grid cells", usize::MAX))?;
+    if grid.refs() > MAX_STRETCH_WORK {
+        return Err(too_large("grid entries", grid.refs()));
+    }
+    let mut work = 0usize;
     // The largest distance of the stretches at each end point.
     let key = |p: Vec2| [(p.x + 0.0).to_bits(), (p.y + 0.0).to_bits()];
     let mut ends: std::collections::BTreeMap<[u64; 2], f64> = std::collections::BTreeMap::new();
@@ -174,7 +178,7 @@ fn short_stretches(
         if farthest - s.centre <= crate::picked::FLAT_TOL {
             continue;
         }
-        let along = places(s);
+        let along = places_along((s.b - s.a).length());
         let len = (s.b - s.a).length();
         // An end the stretch shares with another belongs to both: it needs the larger of
         // their distances.
@@ -198,10 +202,11 @@ fn short_stretches(
             } else {
                 s.centre
             };
-            let d = edges
-                .iter()
-                .map(|&(a, b)| point_segment(p, a, b))
-                .fold(f64::INFINITY, f64::min);
+            let (d, used) = grid.nearest(p);
+            work = work.saturating_add(used);
+            if work > MAX_STRETCH_WORK {
+                return Err(too_large("distances", work));
+            }
             let left = d - (need + extra);
             // The path is measured on its linearisation, which lies up to LINEARIZE_TOL off
             // its arcs: less than that is no shortfall.
@@ -220,35 +225,126 @@ fn short_stretches(
 }
 
 /// The places (mm from the start) where a stretch `len` long is measured: every
-/// [`EDGE_STEP`] within `reach` of either end, its ends included, and at most
-/// [`MAX_STRETCH_SAMPLES`] evenly between the two zones.
-fn places_along(len: f64, reach: f64) -> Vec<f64> {
+/// [`EDGE_STEP`], its ends included.
+fn places_along(len: f64) -> Vec<f64> {
     if !(len.is_finite() && len > 0.0) {
         return vec![0.0];
     }
-    let zone = reach.min(len / 2.0).max(0.0);
-    let steps = |l: f64| -> usize {
-        if l.is_finite() && l > 0.0 {
-            (l / EDGE_STEP).ceil() as usize
-        } else {
-            0
+    let n = ((len / EDGE_STEP).ceil() as usize).max(1);
+    (0..=n).map(|k| len * k as f64 / n as f64).collect()
+}
+
+/// The path's edges in square cells `cell` wide, each edge in every cell its box covers: the
+/// nearest edge to a place is found ring by ring outwards from its cell.
+struct EdgeGrid<'a> {
+    edges: &'a [(Vec2, Vec2)],
+    min: Vec2,
+    cell: f64,
+    nx: usize,
+    ny: usize,
+    cells: Vec<Vec<u32>>,
+}
+
+impl<'a> EdgeGrid<'a> {
+    /// `None` when the edges' box needs more cells than [`MAX_STRETCH_WORK`] (the caller's
+    /// `too_large`).
+    fn new(edges: &'a [(Vec2, Vec2)], cell: f64) -> Option<Self> {
+        let mut min = Vec2::new(f64::INFINITY, f64::INFINITY);
+        let mut max = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for &(a, b) in edges {
+            for p in [a, b] {
+                min = Vec2::new(min.x.min(p.x), min.y.min(p.y));
+                max = Vec2::new(max.x.max(p.x), max.y.max(p.y));
+            }
         }
-    };
-    let mut out = Vec::new();
-    let nz = steps(zone);
-    for k in 0..=nz {
-        out.push(zone * k as f64 / nz.max(1) as f64);
+        if edges.is_empty() {
+            min = Vec2::new(0.0, 0.0);
+            max = min;
+        }
+        let count = |d: f64| -> Option<usize> {
+            let n = (d / cell).floor() + 1.0;
+            (n.is_finite() && n >= 1.0 && n <= MAX_STRETCH_WORK as f64).then_some(n as usize)
+        };
+        let (nx, ny) = (count(max.x - min.x)?, count(max.y - min.y)?);
+        if nx.checked_mul(ny)? > MAX_STRETCH_WORK {
+            return None;
+        }
+        let mut cells = vec![Vec::new(); nx * ny];
+        let mut refs = 0usize;
+        for (i, &(a, b)) in edges.iter().enumerate() {
+            let ix = |x: f64| (((x - min.x) / cell).floor().max(0.0) as usize).min(nx - 1);
+            let iy = |y: f64| (((y - min.y) / cell).floor().max(0.0) as usize).min(ny - 1);
+            for y in iy(a.y.min(b.y))..=iy(a.y.max(b.y)) {
+                for x in ix(a.x.min(b.x))..=ix(a.x.max(b.x)) {
+                    refs = refs.saturating_add(1);
+                    if refs > MAX_STRETCH_WORK {
+                        return None;
+                    }
+                    if let Some(c) = cells.get_mut(y * nx + x) {
+                        c.push(u32::try_from(i).ok()?);
+                    }
+                }
+            }
+        }
+        Some(EdgeGrid {
+            edges,
+            min,
+            cell,
+            nx,
+            ny,
+            cells,
+        })
     }
-    let mid = len - 2.0 * zone;
-    let nm = steps(mid).min(MAX_STRETCH_SAMPLES);
-    for k in 1..nm {
-        out.push(zone + mid * k as f64 / nm as f64);
+
+    /// How many entries the cells hold.
+    fn refs(&self) -> usize {
+        self.cells.iter().map(Vec::len).sum()
     }
-    for k in (0..=nz).rev() {
-        out.push(len - zone * k as f64 / nz.max(1) as f64);
+
+    /// The distance from `p` to its nearest edge (infinite without edges) and how many edge
+    /// distances it took. A ring k cells out holds only edges at least (k − 1)·cell away, so
+    /// the search stops once the nearest found is within that.
+    fn nearest(&self, p: Vec2) -> (f64, usize) {
+        let cx = ((p.x - self.min.x) / self.cell).floor();
+        let cy = ((p.y - self.min.y) / self.cell).floor();
+        let mut best = f64::INFINITY;
+        let mut used = 0usize;
+        let rings = self.nx.max(self.ny) + 1;
+        for k in 0..=rings {
+            let kf = k as f64;
+            if best <= (kf - 1.0) * self.cell {
+                break;
+            }
+            for dy in -(kf as i64)..=(kf as i64) {
+                for dx in -(kf as i64)..=(kf as i64) {
+                    if dx.abs() != k as i64 && dy.abs() != k as i64 {
+                        continue;
+                    }
+                    let (x, y) = (cx + dx as f64, cy + dy as f64);
+                    if x < 0.0 || y < 0.0 || x >= self.nx as f64 || y >= self.ny as f64 {
+                        continue;
+                    }
+                    let Some(cell) = self.cells.get(y as usize * self.nx + x as usize) else {
+                        continue;
+                    };
+                    for &i in cell {
+                        if let Some(&(a, b)) = self.edges.get(i as usize) {
+                            used += 1;
+                            best = best.min(point_segment(p, a, b));
+                        }
+                    }
+                }
+            }
+        }
+        if !best.is_finite() {
+            // A place beyond the rings searched: every edge.
+            for &(a, b) in self.edges {
+                used += 1;
+                best = best.min(point_segment(p, a, b));
+            }
+        }
+        (best, used)
     }
-    out.dedup();
-    out
 }
 
 /// The distance across the axis from `p` to the segment `a`–`b`.
