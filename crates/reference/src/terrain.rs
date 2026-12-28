@@ -7,7 +7,10 @@
 //! parts. The input is a partition of the stock's rectangle into convex cells, each with an
 //! affine height, clipped cell by cell in floating point. Copies of one corner are welded
 //! within [`WELD`] (a hash grid finds the neighbours). The arrangement of the cells' edges is
-//! then snap rounded on the grid [`SNAP`] (D142): every pixel that holds a corner or a crossing
+//! then snap rounded on the grid [`SNAP`], 2⁻²³ mm (D142, D170: a power of two, so that no
+//! design coordinate in decimal or binary fractions lies on a pixel's border, where one float
+//! step would pick the pixel; heights merge within `SAME_HEIGHT`, 2e-7 mm, what half a pixel
+//! splits a 60° bit's slope by): every pixel that holds a corner or a crossing
 //! of two edges (welded like a corner) is hot, and every edge runs through the centre of each
 //! hot pixel it meets, walked from its lesser end so both cells beside it pass them in one
 //! order. So neighbouring cells share their edges corner for corner (no T-junctions), and a
@@ -17,9 +20,9 @@
 //! partition whose copies of a corner, and corners lying on an edge, agree within [`WELD`].
 //! Copies farther apart (`sloped`'s differ by about 1e-14 mm) that fall on either side of a
 //! pixel's border stay apart, and the mesh is refused ("gap", "overlap"), never repaired; so
-//! is a corner exactly on a border one float step off its neighbour's edge, which coordinates
-//! on odd multiples of half the grid (such as 1/256 mm) meet (D170). A snapped cell is weakly
-//! simple; it is split into simple loops ([`lobes`]). Each loop becomes a fan of triangles about its
+//! is a corner exactly on a border one float step off its neighbour's edge (coordinates on odd
+//! multiples of 2⁻²⁴ mm; the grid is a power of two so that designs do not land there, D170). A snapped cell is weakly
+//! simple; it is split into simple loops (`lobes`). Each loop becomes a fan of triangles about its
 //! centroid on top and the same, reversed, on the stock's bottom. Where the heights on the two
 //! sides of an edge differ (a flat cut's wall), a vertical wall joins them, its vertical sides
 //! split at every height that meets that corner, as in `derive` (the oracle's closed-mesh rule,
@@ -38,12 +41,14 @@ use pathcraft_mesh::Mesh;
 
 /// Corners closer than this (mm) are one.
 pub const WELD: f64 = 1e-9;
-/// The snap grid (mm), the owner's (D142): about 8 times the largest float distance seen
-/// between corners that are one in exact arithmetic (1.2e-8 mm), and 1e5 times below
-/// `gouge_mm`.
-pub const SNAP: f64 = 1e-7;
-/// Heights at one corner closer than this (mm) are one.
-const SAME_HEIGHT: f64 = 1e-7;
+/// The snap grid (mm), 2⁻²³ ≈ 1.19e-7, the owner's (D142, D170): about 10 times the largest
+/// float distance seen between corners that are one in exact arithmetic (1.2e-8 mm), and 8e4
+/// times below `gouge_mm`. A power of two, so its pixels' borders (odd multiples of 2⁻²⁴) lie
+/// off the decimal and binary fractions designs give, such as multiples of 1/256 mm or in.
+pub const SNAP: f64 = 1.0 / 8_388_608.0;
+/// Heights at one corner closer than this (mm) are one: 2e-7, the owner's (D170), the most a
+/// snapped corner, half a pixel off where two cells meet, splits a 60° bit's slope there.
+const SAME_HEIGHT: f64 = 2e-7;
 /// The hash grid's cell (mm).
 const GRID: f64 = 0.05;
 /// The most cells and corners (AGENTS.md rule 3).

@@ -224,11 +224,13 @@ fn the_plug_derives_at_every_margin_from_3_to_7_mm() {
 }
 
 /// Review of #246: the design moved by odd multiples of 1/256 mm and of 1/256 in, which put its
-/// corners and the margin's on the borders of the snap grid's pixels (odd multiples of
-/// 5e-8 mm), where float noise picks a pixel.
+/// corners and the margin's on the borders of a 1e-7 mm grid's pixels (odd multiples of
+/// 5e-8 mm), where float noise picks a pixel: refused 27 of 27 on that grid, which is why the
+/// grid is 2⁻²³ (D170). Moved by half a pixel of the 2⁻²³ grid, onto its own borders, the plug
+/// is refused (9 of 9 measured): that is the limit `terrain` states, which designs drawn in
+/// decimal or binary fractions do not meet.
 #[test]
-#[ignore = "D170 (#263): refused 27 of 27 on the 1e-7 mm grid, whose pixel borders these lie on"]
-fn the_plug_derives_moved_onto_the_snap_grids_borders() {
+fn the_plug_derives_moved_onto_pixel_borders() {
     let shifts = [1.0 / 256.0, 3.0 / 256.0, 25.4 / 256.0];
     let cases: Vec<(bool, bool, f64, f64)> = shifts
         .into_iter()

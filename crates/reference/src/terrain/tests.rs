@@ -141,12 +141,12 @@ fn a_sliver_narrower_than_a_pixel_closes_up() {
     assert!((volume(&mesh) - want).abs() < 1e-6, "{}", volume(&mesh));
 }
 
-/// Two copies of one corner a float step apart, on either side of a pixel's border: 4.46484375
-/// is 44 648 437.5 steps of [`SNAP`], a dyadic coordinate that designs give. Welded first, they
-/// snap to one pixel; snapped apart, the edges from them did not match ("gap").
+/// Two copies of one corner a float step apart, on either side of a pixel's border (an odd
+/// multiple of half of [`SNAP`]). Welded first, they snap to one pixel; snapped apart, the edges
+/// from them did not match ("gap").
 #[test]
 fn copies_of_a_corner_across_a_pixel_border_are_one() {
-    let y: f64 = 4.464_843_75;
+    let y: f64 = 4.464_843_75 + 0.5 * SNAP;
     let down = f64::from_bits(y.to_bits() - 1);
     assert_ne!(Hot::pixel(v(5.0, y)), Hot::pixel(v(5.0, down)));
     let cells = [
@@ -195,14 +195,20 @@ fn a_weakly_simple_loop_splits_into_simple_loops() {
     assert_eq!(got, vec![vec![0, 1, 2, 6], vec![2, 3, 4, 5]]);
 }
 
-/// Review of #246: a T-junction one float step across a pixel's border. 4.46484375 is an odd
-/// multiple of 1/256 mm, so it lies on a border of the [`SNAP`] grid; the bottom cell's edge runs
-/// one step below it, and the top cells' middle corner sits on it. The edge must still pass the
-/// corner's pixel, or the two sides of it do not match ("gap").
+/// Review of #246: a T-junction one float step across a pixel's border. The bottom cell's edge
+/// runs one step below the border, the top cells' middle corner sits on it. The edge must still
+/// pass the corner's pixel, or the two sides of it do not match ("gap"). With the 1e-7 mm grid
+/// the review's 4.46484375, an odd multiple of 1/256 mm, lay on a border; on the 2⁻²³ grid
+/// (D170) it lies inside a pixel and the cells make a closed solid. On a border of that grid
+/// itself it is the limit the module states: refused, never repaired.
 #[test]
-#[ignore = "D170 (#263): on the 1e-7 mm grid this border lies on odd multiples of 1/256 mm"]
 fn a_t_junction_a_float_step_across_a_pixel_border_matches() {
-    let y: f64 = 4.464_843_75;
+    t_junction_at(4.464_843_75).unwrap();
+    let e = t_junction_at(4.464_843_75 + 0.5 * SNAP).unwrap_err();
+    assert!(e.contains("gap"), "{e}");
+}
+
+fn t_junction_at(y: f64) -> Result<(), String> {
     let below = f64::from_bits(y.to_bits() - 1);
     let cells = [
         cell(
@@ -218,9 +224,10 @@ fn a_t_junction_a_float_step_across_a_pixel_border_matches() {
             Affine::constant(-3.0),
         ),
     ];
-    let mesh = terrain(stock(), &cells).unwrap();
+    let mesh = terrain(stock(), &cells)?;
     let want = 10.0 * y * 4.0 + 5.0 * (10.0 - y) * 3.0 + 5.0 * (10.0 - y) * 2.0;
     assert!((volume(&mesh) - want).abs() < 1e-6, "{}", volume(&mesh));
+    Ok(())
 }
 
 /// Partitions of the stock into a grid of quadrilaterals whose corners each cell computes on
