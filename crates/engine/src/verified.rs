@@ -50,6 +50,8 @@ pub(crate) struct Judged {
     /// The files exactly as the oracle judged them, for simulation playback (`sim.stock`),
     /// which returns no G-code.
     program_files: Arc<[ProgramFile]>,
+    /// Judged by the oracle's laser checks ([`judge_laser`]), which keep no stock model.
+    laser: bool,
 }
 
 /// The files of a [`Judged`] whose report passed (no `block` finding); only
@@ -106,6 +108,7 @@ pub(crate) fn judge_threads(
         report,
         stock: stock.map(Arc::new),
         program_files: program_files.into(),
+        laser: false,
     })
 }
 
@@ -145,10 +148,16 @@ pub(crate) fn judge_laser(
         report,
         stock: None,
         program_files: program_files.into(),
+        laser: true,
     })
 }
 
 impl Judged {
+    /// Whether the oracle's laser checks judged the files ([`judge_laser`]).
+    pub(crate) fn is_laser(&self) -> bool {
+        self.laser
+    }
+
     pub(crate) fn names(&self) -> &[String] {
         &self.names
     }

@@ -97,6 +97,18 @@ impl Shell {
         // The tabs, with the button that collapses the panel to them (M2b.9).
         self.bottom_tabs(ui);
         ui.add_space(theme::space::XS);
+        // One line high (M2l.2): the tab's line, without the scrolled area under it, which
+        // would need more height.
+        if self.panes.bottom_line {
+            match self.bottom {
+                BottomTab::Verify => self.verify_ui(ui),
+                BottomTab::Gcode => self.gcode_ui(ui),
+                BottomTab::Messages | BottomTab::Commands => {
+                    theme::hint(ui, crate::messages::NO_MESSAGES);
+                }
+            }
+            return;
+        }
         // Locating a finding or a message waits while a long command runs (M2e.8); the
         // G-code and the Commands run nothing.
         match self.bottom {
@@ -109,6 +121,28 @@ impl Shell {
             BottomTab::Gcode => self.gcode_ui(ui),
             BottomTab::Commands => self.commands_ui(ui),
             BottomTab::Messages => self.busy_region(ui, |shell, ui| shell.messages_ui(ui)),
+        }
+    }
+
+    /// Whether the open bottom panel is one line high, its tab row and a line (M2l.2): until
+    /// the selected setup has a current verification it is as high as the shown tab's
+    /// content, one line where that is a line (Verify: "No verification yet"; G-code: "No
+    /// program yet"; Messages: its counts, with no message), and the inspector and the 3D view
+    /// keep the rest. The list of Commands, messages, and a verification get the panel's full
+    /// height, which it then keeps on every tab (the owner's UI review).
+    pub fn bottom_one_line(&self) -> bool {
+        if self.verify_report().is_some() {
+            return false;
+        }
+        match self.bottom {
+            BottomTab::Verify => true,
+            BottomTab::Gcode => !self
+                .setup
+                .as_deref()
+                .and_then(|s| self.ws.calcs.get(s))
+                .is_some_and(|c| c.outcome.is_ok()),
+            BottomTab::Messages => self.msgs.current().is_empty() && self.msgs.earlier().is_empty(),
+            BottomTab::Commands => false,
         }
     }
 
