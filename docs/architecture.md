@@ -1816,7 +1816,8 @@ friendly subcommand is one registry id (`SUBCOMMANDS`), `call <id>` reaches any 
 starts the MCP server. `call <id> --job <file> -o <file>` runs a command of the editing session
 (`part.transform`, `op.update`, `job.edit`, …) on a job file: `job.open`, the command,
 `job.save` to the output, which may be the job file itself; a step that fails writes nothing
-(M2m.12). Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}`, with `saved`, the
+(M2m.12). `new <machine> -o <file>` and `call job.new <params> -o <file>` write a new job the
+same way, without a job to open (M2n.9). Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}`, with `saved`, the
 result of `job.save`, after a session call; or `{"ok": false, "error"}`); exit codes 0 success,
 1 the command failed or a verification did not pass, 2 bad usage.
 

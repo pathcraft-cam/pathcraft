@@ -1411,3 +1411,168 @@ fn cli_and_mcp_plan_an_inlay_alike() {
     assert!(v.to_string().contains(field), "{v}");
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// M2n.9: `new` writes a new job for a machine, as `call job.new … -o` does with every
+/// parameter; `call --job -o` then edits it. Nothing is written for a machine that is not in
+/// the library, and `new` needs its output.
+#[test]
+fn new_writes_a_new_job() {
+    let d = tempdir("new");
+    let (code, v) = run(
+        &d,
+        &[
+            "new",
+            "generic-grbl-300x300",
+            "-o",
+            "job.json",
+            "--name",
+            "bracket",
+        ],
+    );
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["saved"]["path"], json!("job.json"), "{v}");
+    let job: Value = serde_json::from_slice(&std::fs::read(d.join("job.json")).unwrap()).unwrap();
+    assert_eq!(job["schema"], json!("pathcraft.job/1"));
+    assert_eq!(job["meta"]["name"], json!("bracket"));
+    assert_eq!(job["machine"]["ref"]["id"], json!("generic-grbl-300x300"));
+    // The general form, with a parameter the friendly one has no option for.
+    let (code, v) = run(
+        &d,
+        &[
+            "call",
+            "job.new",
+            r#"{ "machine": "generic-grbl-300x300", "name": "lid" }"#,
+            "-o",
+            "lid.json",
+        ],
+    );
+    assert_eq!(code, 0, "{v}");
+    let lid: Value = serde_json::from_slice(&std::fs::read(d.join("lid.json")).unwrap()).unwrap();
+    assert_eq!(lid["meta"]["name"], json!("lid"));
+    // The new job is a job file: a session edit opens it and saves it.
+    let patch = r#"{ "patch": [{ "op": "replace", "path": "/meta/name", "value": "bracket 2" }] }"#;
+    let (code, v) = run(
+        &d,
+        &[
+            "call", "job.edit", patch, "--job", "job.json", "-o", "job.json",
+        ],
+    );
+    assert_eq!(code, 0, "{v}");
+    let job: Value = serde_json::from_slice(&std::fs::read(d.join("job.json")).unwrap()).unwrap();
+    assert_eq!(job["meta"]["name"], json!("bracket 2"));
+    // An unknown machine: an error, and no file.
+    let (code, v) = run(&d, &["new", "no-such-machine", "-o", "none.json"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["ok"], json!(false));
+    assert!(!d.join("none.json").exists());
+    // Usage errors: no output; a job to open for a command that makes one.
+    for args in [
+        &["new", "generic-grbl-300x300"][..],
+        &["new", "-o", "x.json"][..],
+        &["call", "job.new", "{}", "--job", "job.json", "-o", "x.json"][..],
+        &["validate", "job.json", "--name", "x"][..],
+    ] {
+        let (code, _) = run(&d, args);
+        assert_eq!(code, 2, "{args:?}");
+    }
+    assert!(!d.join("x.json").exists());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// M2n.9: `nest --rotations` gives a part the turns `job.nest`'s `parts[].rotations` takes:
+/// they are stored as the part's `nest_rotations`, and every copy is placed at one of them.
+#[test]
+fn nest_takes_a_parts_rotations() {
+    let d = tempdir("nest-rotations");
+    tag_job(&d);
+    let (code, v) = run(
+        &d,
+        &[
+            "nest",
+            "job.json",
+            "-o",
+            "nested.json",
+            "--copies",
+            "tag=4",
+            "--rotations",
+            "tag=0,180",
+            "--seed",
+            "7",
+        ],
+    );
+    assert_eq!(code, 0, "{v}");
+    let job: Value =
+        serde_json::from_slice(&std::fs::read(d.join("nested.json")).unwrap()).unwrap();
+    assert_eq!(job["parts"][0]["nest_rotations"], json!([0.0, 180.0]));
+    let placed = job["setups"][0]["nesting"]["instances"].as_array().unwrap();
+    assert_eq!(placed.len(), 4);
+    for i in placed {
+        let turn = i["placement"]["rotation_deg"].as_f64().unwrap_or(0.0);
+        assert!(turn == 0.0 || turn == 180.0, "{i}");
+    }
+    // The same as `call job.nest` with `rotations`.
+    let params = r#"{ "path": "job.json", "seed": 7,
+        "parts": [{ "part": "tag", "copies": 4, "rotations": [0, 180] }] }"#;
+    let (code, called) = run(&d, &["call", "job.nest", params]);
+    assert_eq!(code, 0, "{called}");
+    assert_eq!(called["value"]["instances"], v["value"]["instances"]);
+    // Usage errors: turns without copies, no number, twice, on another command.
+    for args in [
+        &[
+            "nest",
+            "job.json",
+            "-o",
+            "n.json",
+            "--rotations",
+            "tag=0,180",
+        ][..],
+        &[
+            "nest",
+            "job.json",
+            "-o",
+            "n.json",
+            "--copies",
+            "tag=2",
+            "--rotations",
+            "tag=up",
+        ][..],
+        &[
+            "nest",
+            "job.json",
+            "-o",
+            "n.json",
+            "--copies",
+            "tag=2",
+            "--rotations",
+            "tag=",
+        ][..],
+        &[
+            "nest",
+            "job.json",
+            "-o",
+            "n.json",
+            "--copies",
+            "tag=2",
+            "--rotations",
+            "tag=0,nan",
+        ][..],
+        &[
+            "nest",
+            "job.json",
+            "-o",
+            "n.json",
+            "--copies",
+            "tag=2",
+            "--rotations",
+            "tag=0",
+            "--rotations",
+            "tag=90",
+        ][..],
+        &["run", "job.json", "--rotations", "tag=0"][..],
+    ] {
+        let (code, _) = run(&d, args);
+        assert_eq!(code, 2, "{args:?}");
+    }
+    assert!(!d.join("n.json").exists());
+    std::fs::remove_dir_all(&d).unwrap();
+}
