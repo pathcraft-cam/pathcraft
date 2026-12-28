@@ -338,7 +338,30 @@ fn a_retract_along_the_tool_axis_at_any_angle_passes_the_oracle() {
     assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
 }
 
-/// The oracle's input for M7.10's simultaneous golden (above).
+/// M7.11's inverse-time golden (`crates/post/tests/golden/linuxcnc/simultaneous-inverse-time.nc`)
+/// verified by the oracle on the same setup as M7.10's golden (`golden_input`): no finding
+/// blocks, the oracle reads each `G93` line as inverse time, and the tip's average speed it
+/// reconstructs on each is the IR's feed (900, 600 and 900 mm/min, the helices and the turn)
+/// within 1 % (M7's exit criterion, on the average, D156).
+#[test]
+fn the_inverse_time_golden_passes_the_oracle_at_the_irs_feeds() {
+    let (file, input) = golden_input();
+    let text = include_str!("../../post/tests/golden/linuxcnc/simultaneous-inverse-time.nc");
+    let report = verify(&file, text.to_owned(), &input);
+    assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
+    let speeds: Vec<f64> = report
+        .motion
+        .iter()
+        .filter(|r| r.feed_mode == "inverse_time")
+        .map(|r| r.tip_speed_mm_min)
+        .collect();
+    assert_eq!(speeds.len(), 3, "{:?}", report.motion);
+    for (speed, f) in speeds.iter().zip([900.0, 600.0, 900.0]) {
+        assert!((speed - f).abs() <= 0.01 * f, "{speed} for {f}");
+    }
+}
+
+/// The oracle's input for M7.10's and M7.11's simultaneous goldens (above).
 fn golden_input() -> (ProgramFile, VerifyInput) {
     use pathcraft_geom::UnitVec3;
     use pathcraft_geom::Vec3;

@@ -23,6 +23,8 @@ pub struct Decimals {
     pub deg: usize,
     pub feed_mm: usize,
     pub feed_inch: usize,
+    /// An inverse-time F (`G93`, 1/min): 3 on every dialect (D67, architecture §6).
+    pub feed_inverse: usize,
     pub rpm: usize,
     /// Dwell seconds.
     pub seconds: usize,

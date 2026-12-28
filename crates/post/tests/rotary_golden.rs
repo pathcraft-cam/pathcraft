@@ -229,6 +229,46 @@ fn wrapped_slots() -> Vec<Item> {
     ]
 }
 
+/// A feed move with rotary motion at the tip feed `f`: a turn with the tip about the A axis to
+/// `to`, the angle rising when `up`, with a hint at its end.
+fn cut_around(to: Pose, up: bool, f: f64, hint: Option<f64>) -> Item {
+    let Item::Move(mut m) = around(to, up, hint) else {
+        unreachable!()
+    };
+    m.kind = MoveKind::Feed {
+        f,
+        class: FeedClass::Cut,
+    };
+    Item::Move(m)
+}
+
+/// Inverse-time feed (M7.11) in a round bar of radius 26 (the golden's stock): a groove 2 mm
+/// deep cut around the bar as a helix from A = 0 to A = 270 with 30 mm along the axis (one
+/// `G93` line); a cut along X at that angle, which interrupts the run (`G94`, F again); then a
+/// turn back to A = 180 at the same depth and a second helix down to A = -90 past a whole
+/// turn's unwrapping (both one run of `G93` lines); the retract and a rapid home on the
+/// clearance cylinder.
+fn inverse_time() -> Vec<Item> {
+    vec![
+        Item::ToolChange {
+            tool: "flat6".into(),
+            number: 1,
+        },
+        Item::Spindle {
+            rpm: 18000.0,
+            dir: SpindleDir::Cw,
+        },
+        rapid(radial(10.0, SAFE_R, 0.0)),
+        feed(radial(10.0, 24.0, 0.0)),
+        cut_around(radial(40.0, 24.0, 270.0), true, 900.0, Some(270.0)),
+        feed(radial(45.0, 24.0, 270.0)),
+        cut_around(radial(45.0, 24.0, 180.0), false, 600.0, None),
+        cut_around(radial(15.0, 24.0, -90.0), false, 900.0, Some(-90.0)),
+        rapid(radial(15.0, SAFE_R, -90.0)),
+        around(radial(15.0, SAFE_R, 0.0), true, Some(0.0)),
+    ]
+}
+
 fn cases() -> Vec<(&'static str, AxisMode, Vec<Item>)> {
     vec![
         ("indexed-three-faces", AxisMode::Indexed, three_faces()),
@@ -236,6 +276,11 @@ fn cases() -> Vec<(&'static str, AxisMode, Vec<Item>)> {
             "simultaneous-wrapped-slots",
             AxisMode::Simultaneous,
             wrapped_slots(),
+        ),
+        (
+            "simultaneous-inverse-time",
+            AxisMode::Simultaneous,
+            inverse_time(),
         ),
     ]
 }
@@ -245,17 +290,36 @@ fn cases() -> Vec<(&'static str, AxisMode, Vec<Item>)> {
 fn check_rotary_file(name: &str, text: &str, mode: AxisMode) {
     let mut z: Option<f64> = None;
     let mut rotations = 0;
+    // The feed mode as written: `G93` until a `G94`.
+    let mut inverse = false;
     for line in text.lines().filter(|l| !l.starts_with('(')) {
-        for w in line.split_whitespace() {
-            if let Some(v) = w.strip_prefix('Z') {
-                z = v.parse().ok();
-            }
+        if line.split_whitespace().any(|w| w == "G93") {
+            inverse = true;
         }
-        if line.contains(" A") || line.starts_with('A') {
+        if line.split_whitespace().any(|w| w == "G94") {
+            inverse = false;
+        }
+        let motion = line.split_whitespace().next().unwrap_or("");
+        // F on every feed line in inverse time.
+        if inverse && ["G1", "G2", "G3"].contains(&motion) {
+            assert!(
+                line.contains(" F"),
+                "{name}: a G93 feed line without F: `{line}`"
+            );
+        }
+        let rotary = line.contains(" A") || line.starts_with('A');
+        if rotary && motion == "G1" {
+            assert!(
+                mode == AxisMode::Simultaneous && inverse,
+                "{name}: a rotary word on a G1 outside inverse time: `{line}`"
+            );
+            rotations += 1;
+        } else if rotary {
             if mode == AxisMode::Simultaneous {
                 assert!(
                     line.starts_with("G0 ") && !line.contains(" Z"),
-                    "{name}: a rotary word on a line other than a G0 without Z: `{line}`"
+                    "{name}: a rotary word on a line other than a G0 without Z or a G93 G1: \
+                     `{line}`"
                 );
             } else {
                 assert!(
@@ -269,7 +333,13 @@ fn check_rotary_file(name: &str, text: &str, mode: AxisMode) {
             );
             rotations += 1;
         }
+        for w in line.split_whitespace() {
+            if let Some(v) = w.strip_prefix('Z') {
+                z = v.parse().ok();
+            }
+        }
     }
+    assert!(!inverse, "{name}: the file ends in G93");
     assert!(rotations >= 1, "{name}: no rotary word");
 }
 

@@ -54,6 +54,7 @@
 mod arc;
 pub mod dialects;
 mod fmt;
+mod inverse;
 mod simultaneous;
 
 pub use dialects::Dialect;
@@ -210,6 +211,9 @@ struct Writer<'a> {
     /// The last value written per axis letter and for F, as formatted.
     last: BTreeMap<char, String>,
     feed: Option<String>,
+    /// Whether the controller is in inverse-time feed (`G93`, module `inverse`): set by a run of
+    /// feed moves that turn a rotary joint, cleared by the `G94` before the next other feed move.
+    inverse: bool,
     /// Whether this file has started the spindle and not stopped it since.
     spindle_on: bool,
     /// The beam of a laser file; `None` in a cutting tool's file.
@@ -223,6 +227,7 @@ impl Writer<'_> {
             lines: vec![],
             last: BTreeMap::new(),
             feed: None,
+            inverse: false,
             spindle_on: false,
             beam: None,
         }
@@ -313,14 +318,21 @@ impl Writer<'_> {
     }
 
     /// The feed word for `s` (formatted), empty when the controller already has it.
-    fn feed_word(&mut self, s: String) -> String {
+    /// The F word of a feed line in units per minute (`G94`); in inverse time it writes the
+    /// `G94` first, which forgets F, so the word is written again.
+    fn feed_word(&mut self, s: String) -> Result<String, PostError> {
+        if self.inverse {
+            self.line("G94".to_owned())?;
+            self.inverse = false;
+            self.feed = None;
+        }
         let fw = if self.feed.as_ref() != Some(&s) {
             format!(" F{s}")
         } else {
             String::new()
         };
         self.feed = Some(s);
-        fw
+        Ok(fw)
     }
 
     /// Whether this file has written X and Y: until then the machine's XY is unknown.
@@ -739,6 +751,12 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
     let mut w: Option<(Head, Writer)> = None;
     let finish =
         |(head, mut w): (Head, Writer), files: &mut Vec<PostedFile>| -> Result<(), PostError> {
+            // A file never ends in inverse time: the controller's next program, or the
+            // operator's next command, reads F per minute.
+            if w.inverse {
+                w.line("G94".to_owned())?;
+                w.inverse = false;
+            }
             if matches!(head, Head::Tool(_)) {
                 // Each once: the program's own spindle stop and its last retract to the
                 // clearance height already count.
@@ -1448,13 +1466,11 @@ fn write_turning(
             }
             Ok(())
         }
-        MoveKind::Feed { .. } | MoveKind::Beam { .. } => Err(err(
+        MoveKind::Feed { f, .. } => inverse::feed_parts(c, out, joints, &parts, f),
+        MoveKind::Beam { .. } => Err(err(
             code::UNSUPPORTED,
-            format!(
-                "a feed move that turns rotary axis {} needs inverse-time feed (G93), which the \
-                 post does not write yet (roadmap M7.11)",
-                r.letter
-            ),
+            "a laser's move that turns a rotary joint is not written (laser work in a rotary \
+             setup)",
         )),
     }
 }
@@ -1747,7 +1763,7 @@ fn feed_to(c: &MoveCtx<'_>, out: &mut Writer<'_>, f: f64, xyz: [f64; 3]) -> Resu
     if words.is_empty() {
         return Ok(());
     }
-    let fw = out.feed_word(s);
+    let fw = out.feed_word(s)?;
     let sw = out.s_word();
     out.line(format!("G1{words}{fw}{sw}"))
 }
@@ -1848,7 +1864,7 @@ fn arc_to(
                     };
                     let (i, j) = (ijw(ij[0])?, ijw(ij[1])?);
                     let g = if ccw { "G3" } else { "G2" };
-                    let fw = out.feed_word(s.clone());
+                    let fw = out.feed_word(s.clone())?;
                     let sw = out.s_word();
                     out.line(format!("{g}{xy}{z} I{i} J{j}{fw}{sw}"))?;
                 }
