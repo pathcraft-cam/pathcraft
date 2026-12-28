@@ -232,8 +232,12 @@ pub struct SimGrid {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct SimRegion {
     /// The region's cell, mm: column `(i, j)` stands over `[i·cell_mm, (i+1)·cell_mm] ×
-    /// [j·cell_mm, (j+1)·cell_mm]` of the workpiece frame.
+    /// [j·cell_mm, (j+1)·cell_mm]` of the workpiece frame. A rotary stock with more Z rays
+    /// than `max_cells` comes thinned (M2l.11): each column then stands for `ray_stride ×
+    /// ray_stride` rays and holds the material all of them hold.
     pub cell_mm: f64,
+    /// Lattice cells per side of a column: 1, every ray, unless the region is thinned.
+    pub ray_stride: u32,
     pub columns: usize,
     pub intervals: usize,
     /// Base64 of little-endian `i32`, three per column, rows (`j` rising) then `i` rising:
@@ -255,6 +259,7 @@ impl SimRegion {
     pub(crate) fn failed(why: String) -> SimRegion {
         SimRegion {
             cell_mm: 0.0,
+            ray_stride: 1,
             columns: 0,
             intervals: 0,
             columns_i32: String::new(),
@@ -285,6 +290,7 @@ impl SimRegion {
         let ib: Vec<u8> = ivs.iter().flat_map(|v| v.to_le_bytes()).collect();
         Ok(SimRegion {
             cell_mm: c.cell,
+            ray_stride: 1,
             columns: c.columns.len(),
             intervals: c.intervals(),
             columns_i32: base64::encode(&cb),
@@ -528,7 +534,7 @@ fn rotary_stocks(
     };
     let g = first.grid;
     let stride = sim::pick_stride(g.nx, g.ny, stride, max_cells)?;
-    let rays = rotary_rays(g, max_cells)?;
+    let (rays, ray_stride) = rotary_rays(g, stride, max_cells)?;
     let s = stride.max(1) as usize;
     let reported = g.nx.div_ceil(s).saturating_mul(g.ny.div_ceil(s)).max(1);
     // The oracle's cap counts every ray and further interval of each snapshot; a cut that
@@ -555,37 +561,62 @@ fn rotary_stocks(
         let Some(t) = t else {
             return Ok(None);
         };
-        let (grid, region) = rotary_grid(t, stride);
+        let (grid, region) = rotary_grid(t, stride, ray_stride);
         grids.push(stock_at(timeline, *k, &grid, Some(region)));
     }
     Ok(Some((grids, max_stocks)))
 }
 
-/// The Z rays of a rotary setup's tri-dexel lattice `g`, which go out at full resolution as
-/// `region` (M5.49's columns, drawn exactly): more than `max_cells` of them is an error at
-/// `/max_cells`, never a region cut short.
+/// How a rotary setup's tri-dexel lattice `g` goes out as `region` (M5.49's columns): every Z
+/// ray (stride 1) while they fit `max_cells`, else thinned ([`crate::sim_rotary::thinned`]) by
+/// the least stride from the grid's `stride` (at least 2) up to [`sim::MAX_STRIDE`] whose
+/// columns fit it (M2l.11). Returns the columns at most and that stride; a lattice that fits
+/// at no stride is an error at `/max_cells`, never a region cut short.
 fn rotary_rays(
     g: pathcraft_oracle::heightmap::Grid,
+    stride: u32,
     max_cells: usize,
-) -> Result<usize, CommandError> {
+) -> Result<(usize, u32), CommandError> {
     let rays = g.nx.saturating_mul(g.ny);
-    if rays > max_cells {
-        return Err(param_error(
-            "/max_cells",
-            format!(
-                "the tri-dexel stock has {rays} Z rays ({} × {}), which go out whole as `region`; that is more than max_cells {max_cells}: raise max_cells",
-                g.nx, g.ny
-            ),
-        ));
+    if rays <= max_cells {
+        return Ok((rays, 1));
     }
-    Ok(rays)
+    for s in stride.max(2)..=sim::MAX_STRIDE {
+        let n = crate::sim_rotary::thinned_count(g.i0, g.j0, g.nx, g.ny, s);
+        if n <= max_cells {
+            return Ok((n, s));
+        }
+    }
+    Err(param_error(
+        "/max_cells",
+        format!(
+            "the tri-dexel stock has {rays} Z rays ({} × {}), which do not fit max_cells {max_cells} even thinned by {}: raise max_cells",
+            g.nx,
+            g.ny,
+            sim::MAX_STRIDE
+        ),
+    ))
 }
 
-/// The Z rays of tri-dexel stock `t` as the region drawn in place of the grid, or the region
-/// as failed with the reason it cannot be given.
-fn rotary_region(t: &pathcraft_oracle::tridexel::TriDexel) -> SimRegion {
+/// The Z rays of tri-dexel stock `t`, thinned by `ray_stride`, as the region drawn in place of
+/// the grid, or the region as failed with the reason it cannot be given.
+fn rotary_region(t: &pathcraft_oracle::tridexel::TriDexel, ray_stride: u32) -> SimRegion {
     match crate::sim_rotary::columns(t) {
-        Ok(c) => SimRegion::of_columns(&c),
+        Ok(c) => {
+            let g = t.grid;
+            let end = |k0: i64, n: usize| {
+                i64::try_from(n)
+                    .ok()
+                    .and_then(|n| k0.checked_add(n))
+                    .unwrap_or(i64::MAX)
+            };
+            let lattice = [g.i0, g.j0, end(g.i0, g.nx), end(g.j0, g.ny)];
+            let mut r = SimRegion::of_columns(&crate::sim_rotary::thinned(&c, ray_stride, lattice));
+            if r.unsupported.is_none() {
+                r.ray_stride = ray_stride.max(1);
+            }
+            r
+        }
         Err(why) => SimRegion::failed(why),
     }
 }
@@ -595,6 +626,7 @@ fn rotary_region(t: &pathcraft_oracle::tridexel::TriDexel) -> SimRegion {
 pub(crate) fn rotary_grid(
     t: &pathcraft_oracle::tridexel::TriDexel,
     stride: u32,
+    ray_stride: u32,
 ) -> (sim::StockGrid, SimRegion) {
     let tops = crate::sim_rotary::tops(t);
     let h = sim::Heights {
@@ -604,7 +636,7 @@ pub(crate) fn rotary_grid(
         top: t.stock_top(),
     };
     let grid = sim::reduce_heights(&h, stride);
-    (grid, rotary_region(t))
+    (grid, rotary_region(t, ray_stride))
 }
 
 /// The stock after `k` steps of `timeline` as `sim.stock` returns it.
@@ -667,8 +699,9 @@ impl Command for Stock {
                    steps to lines); heights are in mm in the workpiece frame. A setup that \
                    turns the part on a rotary axis is judged on the oracle's tri-dexel stock, \
                    and that stock is what plays back: its Z rays come as `region` (each ray's \
-                   material intervals over its cell, drawn as the mesh of a thread's region) \
-                   and the grid holds their tops; the path's `rotary` gives the joint's angle \
+                   material intervals over its cell, drawn as the mesh of a thread's region; \
+                   with more rays than `max_cells`, blocks of `ray_stride` × `ray_stride` rays, \
+                   each the material all of them hold) and the grid holds their tops; the path's `rotary` gives the joint's angle \
                    at each point, to turn the scene by so the part turns as the program turns \
                    it.\n\n\
                    Errors: `no_open_job` with `session: true` and no open job; `io` when a part \
@@ -1037,7 +1070,7 @@ impl Command for Advance {
                    steps through a program; for one stock, `sim.stock` is simpler. On a setup \
                    that turns the part on a rotary axis the stock is the oracle's tri-dexel \
                    one, as `sim.stock` gives it: the changed cells of the grid of its Z rays' \
-                   tops, and its Z rays whole as `region` whenever one changed.\n\n\
+                   tops, and its Z rays (thinned as `sim.stock`'s) as `region` whenever one changed.\n\n\
                    Errors: `no_open_job` with `session: true` and no open job; `io` when a part \
                    file cannot be read; `invalid_params` for a parameter out of range \
                    (`max_steps` of 0, `stride`, `max_cells`)."
@@ -1185,9 +1218,11 @@ impl Command for Advance {
             return Err(no_model(&diagnostics));
         };
         let stride = sim::pick_stride(lattice.nx, lattice.ny, p.stride, max_cells)?;
-        if rotary {
-            rotary_rays(lattice, max_cells)?;
-        }
+        let ray_stride = if rotary {
+            rotary_rays(lattice, stride, max_cells)?.1
+        } else {
+            1
+        };
         let steps = play.steps();
         if p.to > steps {
             return Err(param_error(
@@ -1223,7 +1258,7 @@ impl Command for Advance {
         let point = play.point(at);
         if rotary {
             let t = play.tri_dexel().ok_or_else(|| no_model(&diagnostics))?;
-            let value = rotary_advance(t, &change, play.tri_dexel_changed(), stride);
+            let value = rotary_advance(t, &change, play.tri_dexel_changed(), stride, ray_stride);
             return Ok(Output {
                 value: SimAdvance {
                     setup,
@@ -1327,6 +1362,7 @@ fn rotary_advance(
     change: &crate::play::Change,
     changed: Option<(pathcraft_geom::Vec3, pathcraft_geom::Vec3)>,
     stride: u32,
+    ray_stride: u32,
 ) -> SimAdvance {
     let g = t.grid;
     let s = stride.clamp(1, sim::MAX_STRIDE) as usize;
@@ -1361,7 +1397,7 @@ fn rotary_advance(
     };
     let heights = sim::reduce_rect_of(&h, stride, rect);
     let bytes: Vec<u8> = heights.iter().flat_map(|h| h.to_le_bytes()).collect();
-    let region = (full || changed.is_some()).then(|| rotary_region(t));
+    let region = (full || changed.is_some()).then(|| rotary_region(t, ray_stride));
     SimAdvance {
         setup: String::new(),
         steps: 0,
