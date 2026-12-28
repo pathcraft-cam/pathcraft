@@ -1123,13 +1123,13 @@ mod tests {
             lod: None,
             draw: None,
         };
-        // mat4 + 2 × vec4 + 16 × vec4 + vec4<u32> + vec4 (the simulated stock) + vec4<u32>
+        // mat4 + 2 × vec4 + 32 × vec4 (the palette, M2l.8) + vec4<u32> + vec4 (the simulated stock) + vec4<u32>
         // (the focus and the dashed classes) + vec4 (the target and the dashes) + vec4 (the
         // background and the dimming) + 2 × vec4 and 2 × vec4<u32> (the highlight, M2g.6) +
         // 8 × vec4<u32> (the operations switched off, M2d.4).
         assert_eq!(
             u.bytes([8, 6]).len(),
-            64 + 32 + 256 + 16 + 16 + 16 + 16 + 16 + 64 + 128
+            64 + 32 + 512 + 16 + 16 + 16 + 16 + 16 + 64 + 128
         );
         assert_eq!(u.bytes([8, 6]).len(), super::UNIFORM_BYTES);
         let with = u.bytes_with_stock(Some([1.0, -2.0]), [640, 480]);
