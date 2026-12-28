@@ -1813,9 +1813,12 @@ Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 
 **CLI** (`apps/pathcraft-cli/src/main.rs`; its usage text lists the subcommands). Each
 friendly subcommand is one registry id (`SUBCOMMANDS`), `call <id>` reaches any id, and `mcp`
-starts the MCP server. Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}` or
-`{"ok": false, "error"}`); exit codes 0 success, 1 the command failed or a verification did not
-pass, 2 bad usage.
+starts the MCP server. `call <id> --job <file> -o <file>` runs a command of the editing session
+(`part.transform`, `op.update`, `job.edit`, …) on a job file: `job.open`, the command,
+`job.save` to the output, which may be the job file itself; a step that fails writes nothing
+(M2m.12). Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}`, with `saved`, the
+result of `job.save`, after a session call; or `{"ok": false, "error"}`); exit codes 0 success,
+1 the command failed or a verification did not pass, 2 bad usage.
 
 **Where the data comes from** (M5.28; `pathcraft_mcp::library`, its tests). The executables run
 from any directory: the built-in machine library (`machines/*.json`) and examples (every corpus
