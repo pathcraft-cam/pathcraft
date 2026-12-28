@@ -102,17 +102,20 @@ impl Dispatch for GuardedEngine {
 }
 
 /// The engine's thread runs every command through the guard, with the command's cancellation
-/// token in the context while it runs (M2e.9).
+/// token (M2e.9) and progress report (M2l.3) in the context while it runs.
 impl worker::Engine for GuardedEngine {
     fn run(
         &mut self,
         id: &str,
         params: Value,
         cancel: pathcraft_engine::Cancel,
+        progress: pathcraft_engine::Progress,
     ) -> Result<Value, CommandError> {
         self.ctx.cancel = cancel;
+        self.ctx.progress = progress;
         let answer = self.invoke(id, params);
         self.ctx.cancel = pathcraft_engine::Cancel::never();
+        self.ctx.progress = pathcraft_engine::Progress::none();
         answer
     }
 }
