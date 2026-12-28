@@ -665,3 +665,42 @@ fn the_plugs_editor_adds_its_clearing_pocket() {
     assert!(valid(&mut h));
     assert_eq!(plug_floor_left(&mut h), None);
 }
+
+/// A carving in the middle of its setup, an operation before it and one after: the clearing
+/// pocket goes right before the carving and the corner pocket between the two, neither at the
+/// setup's start or end, each checked by the validator where it lands (a linked pocket after
+/// its carving is refused).
+#[test]
+fn floor_pockets_go_before_a_carving_in_the_middle_of_its_setup() {
+    let mut h = carving_alone_with(|job| {
+        let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+        // Corpus 32's own pocket, once before the carving and once after it.
+        let mut before = ops[0].clone();
+        before["id"] = json!("before");
+        let mut after = ops[0].clone();
+        after["id"] = json!("after");
+        ops.insert(2, before);
+        ops.push(after);
+    });
+    let ids = |h: &Harness<'_, Shell>| -> Vec<String> {
+        ops(h)
+            .iter()
+            .map(|o| o["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(ids(&h), ["before", "carve", "after"]);
+    add_pocket(&mut h, CLEARING);
+    let clear = ops(&h)[1]["id"].as_str().unwrap().to_owned();
+    assert_eq!(ids(&h), ["before", clear.as_str(), "carve", "after"]);
+    assert_eq!(ops(&h)[1]["kind"]["pocket"]["clears"], "carve");
+    Script::new(&mut h).click("Operation carve");
+    add_pocket(&mut h, CORNERS);
+    let corners = ops(&h)[2]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        ids(&h),
+        ["before", clear.as_str(), corners.as_str(), "carve", "after"]
+    );
+    assert_eq!(ops(&h)[2]["kind"]["pocket"]["clears"], "carve");
+    assert_eq!(ops(&h)[2]["kind"]["pocket"]["rest"], true);
+    assert!(valid(&mut h));
+}
