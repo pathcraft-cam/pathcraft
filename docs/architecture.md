@@ -2772,9 +2772,18 @@ laser's operations wrap, the other kinds are `unsupported_axis_mode`.
   workpiece. A wrapped drill moves along its tool axis only, with the joint still, so its
   depth is measured along the tool and may pass the axis and leave the far side (a cross
   hole through the diameter); it is not held to `min_core`.
-* On the unrolled plane the cutter's footprint is not a circle: across the axis it is
-  `r_w·asin(R/r_w)` wide instead of R. The strategies plan with the circle and return an error
-  when the difference, about `R³/(6·r_w²)`, exceeds 0.005 mm, naming the largest tool that fits.
+* On the unrolled plane the cutter's footprint is not a circle: across the axis a cutter of
+  radius `R` covers `r·asin(R/r)` of arc length at the radius `r` it cuts at, instead of `R`.
+  The strategies plan with the circle and return an error when the difference,
+  `r·asin(R/r) − R` (about `R³/(6·r²)`), exceeds 0.005 mm, naming the largest tool that fits.
+  **(D175)** The difference is judged at the smallest radius the cut reaches, `r = r_w + h`
+  for the lowest height `h` of its chains, not at `r_w`: it grows as `r` shrinks, so this is
+  the stricter of the two, by about `(r_w/r)²` (at `r_w` = 20 mm a cut 5 mm deep takes a tool
+  up to Ø3.77 instead of Ø4.57). Reason: an edge met below the wrap cylinder (a pocket inside
+  a pocket) has its wall error at the radius where it is met, and one rule that holds at
+  every depth is simpler to state and to verify than one per edge. Judging at `r_w` was
+  rejected because it is right only for edges that start at the surface. A drill moves along
+  its tool axis only and is not held to it.
 * What a wrapped job without `verify_part` is verified against is the reference's (D36, an
   oracle path): the cylinder minus the wrapped removals with such walls.
 * **The floor (D144)** of a wrapped removal at depth `d` is the cylinder `ρ = r_w − d`, and
