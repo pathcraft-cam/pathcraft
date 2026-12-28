@@ -22,6 +22,7 @@ mod changed;
 mod close;
 mod ergonomics;
 mod footer;
+mod holder;
 mod names;
 mod slopes;
 mod stock;
