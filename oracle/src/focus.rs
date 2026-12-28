@@ -78,6 +78,40 @@ pub struct FocusLine {
 }
 
 /// The projected lines of a laser setup (empty: none, nothing is judged).
+///
+/// The caller builds it from the job: per `laser_line` with `onto`, each of the operation's
+/// curves in [`LaserInput::lines`] names the `onto` part's mesh (in the WCS) and carries the
+/// operation's `focus_tolerance`, `passes` and `focus_step`.
+///
+/// ```
+/// use pathcraft_geom::Vec3;
+/// use pathcraft_mesh::Mesh;
+/// use pathcraft_oracle::{FocusInput, FocusLine, FocusSurface};
+///
+/// // A flat square top at z = 0 (one face is enough for the surface).
+/// let mesh = Mesh::new(
+///     vec![
+///         Vec3::new(0.0, 0.0, 0.0),
+///         Vec3::new(50.0, 0.0, 0.0),
+///         Vec3::new(50.0, 50.0, 0.0),
+///         Vec3::new(0.0, 50.0, 0.0),
+///     ],
+///     vec![[0, 1, 2], [0, 2, 3]],
+/// )
+/// .unwrap();
+/// let focus = FocusInput {
+///     surfaces: vec![FocusSurface { name: "ruler".to_owned(), mesh }],
+///     // Drawing line 0 projected onto the ruler, 0.5 mm tolerance, one pass.
+///     lines: vec![FocusLine {
+///         line: 0,
+///         surface: 0,
+///         tolerance: 0.5,
+///         passes: 1,
+///         focus_step: 0.0,
+///     }],
+/// };
+/// assert_eq!(focus.lines.len(), 1);
+/// ```
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FocusInput {
     pub surfaces: Vec<FocusSurface>,
