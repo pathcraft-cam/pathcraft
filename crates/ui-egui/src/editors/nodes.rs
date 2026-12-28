@@ -244,6 +244,8 @@ impl Shell {
             let edited = form.clone().build_all(&fields);
             self.show_fixtures(id, &edited);
         }
+        // The stock as edited, in the 3D view (M2l.5).
+        self.show_draft_stock(&key, &fields);
         if let Some(new) = applied {
             let summary = if quiet {
                 "properties".to_owned()
@@ -331,6 +333,8 @@ impl Shell {
             self.select(Selection::None);
             return;
         }
+        // The stock as edited, in the 3D view (M2l.5).
+        self.show_draft_stock("new-setup", &fields);
         let Some(setup) = built else { return };
         if !self.validated("new-setup", &fields, &place, &setup) {
             return;

@@ -43,8 +43,10 @@ fn drawn(h: &Harness<'_, Shell>) -> Vec<(String, Bounds)> {
 }
 
 /// A clamp added in the setup's editor: drawn while it is edited, written as the job format's
-/// box from its position and size in one `job.edit` (the job states the default frame), and judged by the verifier, which blocks
-/// a facing pass that runs into it. Removed again, it leaves the job's `fixtures` out.
+/// box from its position and size in one `job.edit` (the job states the default frame), and
+/// judged by the verifier, which blocks a facing pass that runs into it. The position is in the
+/// job frame; the view draws it in the workpiece frame, here 21 mm lower (the work origin on the
+/// stock's top). Removed again, it leaves the job's `fixtures` out.
 #[test]
 fn a_fixture_is_added_drawn_verified_and_removed() {
     let files = block_files();
@@ -59,10 +61,10 @@ fn a_fixture_is_added_drawn_verified_and_removed() {
         type_into(&mut h, &format!("Fixture position (mm) {axis}"), at);
         type_into(&mut h, &format!("Fixture size (mm) {axis}"), size);
     }
-    // Drawn as the fields give it, before it is applied.
+    // Drawn as the fields give it, before it is applied, in the workpiece frame.
     let clamp = Bounds {
-        min: [102.0, 20.0, 0.0],
-        max: [112.0, 40.0, 25.0],
+        min: [102.0, 20.0, -21.0],
+        max: [112.0, 40.0, 4.0],
     };
     assert_eq!(drawn(&h), vec![("clamp".to_owned(), clamp)]);
     assert_eq!(fixtures(&h), Value::Null);
@@ -108,8 +110,8 @@ fn a_fixture_from_the_file_is_edited_in_place() {
     );
     assert_eq!(value(&h, "Fixture size (mm) y").as_deref(), Some("60.2"));
     let jaw = Bounds {
-        min: [-12.5, 0.1, -21.0],
-        max: [-2.5, 60.3, 4.0],
+        min: [-12.5, 0.1, -42.0],
+        max: [-2.5, 60.3, -17.0],
     };
     assert_eq!(drawn(&h), vec![("jaw".to_owned(), jaw)]);
     let before = fixtures(&h);
@@ -156,10 +158,46 @@ fn boxes_are_the_workpiece_fixtures_that_read() {
         { "name": "c", "frame": "machine", "shape": { "box": { "min": [0, 0, 0], "max": [1, 1, 1] } } },
         { "name": "d", "shape": { "box": { "min": [0, 0], "max": [1, 1, 1] } } }
     ] });
-    let b = boxes(&setup);
+    let b = boxes(&setup, [0.0; 3]);
     let names: Vec<&str> = b.iter().map(|n| n.label.as_str()).collect();
     assert_eq!(names, ["a", "b"]);
     assert_eq!(b[0].bounds.min, [0.0, 0.0, 0.0]);
     assert_eq!(b[0].bounds.max, [5.0, 5.0, 5.0]);
-    assert!(boxes(&json!({})).is_empty());
+    assert!(boxes(&json!({}), [0.0; 3]).is_empty());
+    // Moved by the work origin: the job frame's zero lies at `origin` in the scene.
+    let moved = boxes(&setup, [1.0, 2.0, 3.0]);
+    assert_eq!(moved[1].bounds.min, [-1.0, -2.0, -3.0]);
+    assert_eq!(moved[1].bounds.max, [0.0, -1.0, -2.0]);
+}
+
+/// A work origin off the stock's corner in X, Y and Z (the stock's top back right corner): a
+/// clamp given in the job frame is drawn where the engine and the oracle place it, as far from
+/// the stock the scene draws as it is from the stock box in the job.
+#[test]
+fn a_fixture_is_drawn_where_the_work_origin_puts_it() {
+    let files = block_files();
+    let mut h = ui(&files);
+    let mut job = block_job(100.0, false);
+    job["setups"][0]["wcs"]["origin"] =
+        json!({ "stock_corner": { "x": "max", "y": "max", "z": "top" } });
+    job["setups"][0]["fixtures"] = json!([
+        { "name": "clamp", "shape": { "box": { "min": [102, 20, 0], "max": [112, 40, 25] } } }
+    ]);
+    open(&mut h, job);
+    let stock = match h.state().view.state() {
+        crate::view3d::ViewState::Ready(l) => l.stock.expect("the stock"),
+        _ => panic!("the scene"),
+    };
+    // The stock box [0, 0, 0]..[100, 60, 21] with its top back right corner at the origin.
+    assert_eq!(stock.min, [-100.0, -60.0, -21.0]);
+    assert_eq!(
+        drawn(&h),
+        vec![(
+            "clamp".to_owned(),
+            Bounds {
+                min: [2.0, -40.0, -21.0],
+                max: [12.0, -20.0, 4.0],
+            }
+        )]
+    );
 }

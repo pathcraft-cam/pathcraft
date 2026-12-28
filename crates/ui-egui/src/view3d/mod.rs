@@ -486,6 +486,8 @@ pub struct View3d {
     notices: Vec<ViewNotice>,
     /// The fixtures of the setup shown (M2l.6), outlined with their names.
     fixtures: Vec<ViewNotice>,
+    /// The stock a setup's form gives while it is edited (M2l.5), outlined dashed.
+    draft_stock: Option<Bounds>,
     /// One operation's toolpath shown alone or with the others dimmed (M2b.21).
     focus: Option<OperationFocus>,
     /// The canvas's response of the last frame, which the shell's context menu opens on
@@ -574,6 +576,7 @@ impl View3d {
             out_of_date: false,
             notices: Vec::new(),
             fixtures: Vec::new(),
+            draft_stock: None,
             focus: None,
             canvas: None,
             off: Vec::new(),

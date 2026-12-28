@@ -1859,18 +1859,20 @@ pub(crate) fn setup_fields_in(
                 .hint("Position: its front left bottom corner. Size: X, Y and Z, each above 0")
                 .tooltip(
                     "A box around the clamp, vise jaw or bolt: its position is its front left \
-                     bottom corner, measured from the setup's coordinate origin (in machine \
-                     coordinates for a machine-frame fixture). Verification reports every move \
-                     that touches it, and the default safe height clears its top.",
+                     bottom corner in the job frame, the coordinates the stock box is given in, \
+                     not from the coordinate origin (in machine coordinates for a machine-frame \
+                     fixture). Verification reports every move that touches it, and the default \
+                     safe height clears its top.",
                 ),
                 Field::choice_or_default("Fixture frame", "/frame", &["workpiece", "machine"])
                     .labels(&labels::FIXTURE_FRAME)
                     .default_text("workpiece")
                     .hint("Whether it moves with the part")
                     .tooltip(
-                        "Workpiece (the default): the position is in the setup's coordinates \
-                         and the fixture turns with the part on a rotary axis. Machine: the \
-                         position is in machine coordinates and the fixture stays on the table.",
+                        "Workpiece (the default): the position is in the job frame, the stock \
+                         box's coordinates, and the fixture turns with the part on a rotary \
+                         axis. Machine: the position is in machine coordinates and the fixture \
+                         stays on the table.",
                     ),
             ],
         },

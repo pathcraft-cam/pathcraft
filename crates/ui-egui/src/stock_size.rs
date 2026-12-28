@@ -25,6 +25,9 @@
 //! While the view is being updated, failed or shows no parts, the box is not known: a
 //! placement that needs it is an error on its field, and nothing is sent.
 //!
+//! **While it is edited** the 3D view outlines the box the fields give, dashed, until it is
+//! applied (M2l.5); the box the job holds stays drawn as it is.
+//!
 //! **Precision.** A worked-out side is rounded to [`GRID`] (1e-6 mm), so the job file reads as
 //! typed; a loaded box matches a placement within [`MATCH`].
 //!
@@ -224,37 +227,10 @@ impl Shell {
             }
             _ => return Around::Unknown("the 3D view shows no part yet".to_owned()),
         };
-        let origin = match (l.frame, l.wcs_origin) {
-            (Frame::Job, _) => [0.0; 3],
-            // The part turned to an operation's index angle (M6.16): not where it is placed.
-            (Frame::Operation, _) => {
-                return Around::Unknown(
-                    "the 3D view shows the part turned to an operation's index angle".to_owned(),
-                );
-            }
-            (Frame::Workpiece, Some(o)) => o,
-            (Frame::Workpiece, None) => {
-                return Around::Unknown(
-                    "the 3D view's scene does not say where its frame lies".to_owned(),
-                );
-            }
+        let origin = match self.scene_origin() {
+            Ok(o) => o,
+            Err(why) => return Around::Unknown(why),
         };
-        if l.frame == Frame::Workpiece {
-            let turned = j
-                .setup_index(&l.setup)
-                .and_then(|i| j.setups().get(i))
-                .map(placement::orientation_of);
-            match turned {
-                Some(Ok(r)) if r == ROT_IDENTITY => {}
-                _ => {
-                    return Around::Unknown(
-                        "the 3D view shows a workpiece frame that is turned against the job \
-                         frame"
-                            .to_owned(),
-                    );
-                }
-            }
-        }
         let boxes = match &l.boxes {
             Ok(b) => b,
             Err(e) => return Around::Unknown(format!("the 3D view's scene: {e}")),
@@ -277,6 +253,72 @@ impl Shell {
             Some(b) => Around::Part(b),
             None => Around::NoPart,
         }
+    }
+
+    /// Where the job frame's zero lies in the 3D view's scene: the scene's frame is the job
+    /// frame, or the workpiece frame of a setup that is not turned. Why not, when neither.
+    pub(crate) fn scene_origin(&self) -> Result<[f64; 3], String> {
+        let Some(j) = &self.ws.job else {
+            return Err("no job is open".to_owned());
+        };
+        let ViewState::Ready(l) = self.view.state() else {
+            return Err("the 3D view shows no part yet".to_owned());
+        };
+        let origin = match (l.frame, l.wcs_origin) {
+            (Frame::Job, _) => [0.0; 3],
+            // The part turned to an operation's index angle (M6.16): not where it is placed.
+            (Frame::Operation, _) => {
+                return Err(
+                    "the 3D view shows the part turned to an operation's index angle".to_owned(),
+                );
+            }
+            (Frame::Workpiece, Some(o)) => o,
+            (Frame::Workpiece, None) => {
+                return Err("the 3D view's scene does not say where its frame lies".to_owned());
+            }
+        };
+        if l.frame == Frame::Workpiece {
+            let turned = j
+                .setup_index(&l.setup)
+                .and_then(|i| j.setups().get(i))
+                .map(placement::orientation_of);
+            match turned {
+                Some(Ok(r)) if r == ROT_IDENTITY => {}
+                _ => {
+                    return Err(
+                        "the 3D view shows a workpiece frame that is turned against the job \
+                         frame"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+        Ok(origin)
+    }
+
+    /// Draws the stock box of setup form `key` as it is edited in the 3D view (M2l.5): the box
+    /// its fields give now, in the scene's frame, while it differs from the box the form was
+    /// loaded with. Nothing while the fields give no box or the scene's frame is not the job
+    /// frame moved.
+    pub(crate) fn show_draft_stock(&mut self, key: &str, fields: &[crate::form::Field]) {
+        let draft = self.draft_stock(key, fields);
+        self.view.set_draft_stock(draft);
+    }
+
+    fn draft_stock(&self, key: &str, fields: &[crate::form::Field]) -> Option<Bounds> {
+        const BOX: &str = "/stock/shape/box";
+        let mut form = self.ws.forms.get(key)?.clone();
+        let built = form.build_all(fields);
+        let shown = built.pointer(BOX);
+        if shown == form.source.pointer(BOX) {
+            return None;
+        }
+        let (lo, hi) = corners(shown)?;
+        let o = self.scene_origin().ok()?;
+        Some(Bounds {
+            min: [0, 1, 2].map(|k| lo[k] - o[k]),
+            max: [0, 1, 2].map(|k| hi[k] - o[k]),
+        })
     }
 }
 
