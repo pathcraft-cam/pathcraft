@@ -40,7 +40,11 @@
 //! within the stock's outline grown by `base` (as without the reach); the plan that costs less
 //! (`adaptive::cost`: each move's length over its feed scale, at most the machine's cutting
 //! limit over the cut feed, and each chain about its retract
-//! and way down) is kept. The part cuts the passes around the stock into pieces. The tool goes
+//! and way down) is kept. A third plan, the morphed passes (`adaptive::morph`: one family of
+//! closed curves from the stock's edge to the walls), is kept instead unless it costs more than
+//! [`MORPH_MARGIN`] more than the cheapest of the others (D152): they cut more evenly than the
+//! passes around the stock cut apart by the part. The part cuts the passes around the stock
+//! into pieces. The tool goes
 //! on from one to the next round the part's walls in the same chain where a link through what
 //! the level has cut, or through the air beside the stock, costs less than a new chain on that
 //! level, if need be over a bridge cut across a boss's band (`adaptive`'s module note); the
@@ -124,6 +128,11 @@ use std::borrow::Cow;
 /// sliver, when its area passes this many squares of the tool radius (a corner of 25° leaves
 /// about half of one at the default corner radius, a right angle a twentieth).
 const NECK_AREA: f64 = 1.0;
+/// How much more than the cheapest of a level's other plans its morphed passes may cost and
+/// still be kept, as a share of that cost (D152, the owner's value): one family of passes from
+/// the stock's edge to the walls cuts more evenly than the passes around the outline cut apart
+/// by the part, at a little more time.
+pub const MORPH_MARGIN: f64 = 0.3;
 /// An entry this near (mm) to a level's path lies on it: the tool stood there at that level.
 const ON_PATH: f64 = 1e-9;
 /// How far (mm) beyond its radius the tool keeps off the stock's outline, and off a fixture,
@@ -495,18 +504,21 @@ pub(super) fn clear(
                 .map(|(_, lp)| crate::adaptive::cost(lp, chain_cost, cap))
                 .sum()
         };
-        // The morphed plan where it costs less than the passes around the outline and the
-        // closed material's plan.
-        let open = match (open, morphed) {
-            (Some(o), Some(m)) => {
-                if cost(std::slice::from_ref(&m)) < cost(std::slice::from_ref(&o)) {
-                    Some(m)
-                } else {
-                    Some(o)
-                }
-            }
-            (o, m) => o.or(m),
-        };
+        // The morphed plan unless it costs more than `MORPH_MARGIN` more than the cheapest of
+        // the others (D152); else the cheapest of the passes around the outline and the closed
+        // material's plan.
+        let others = [
+            open.as_ref().map(|o| cost(std::slice::from_ref(o))),
+            closed.as_ref().map(|c| cost(c)),
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(f64::min);
+        if let Some(m) = morphed
+            && others.is_none_or(|c| cost(std::slice::from_ref(&m)) <= (1.0 + MORPH_MARGIN) * c)
+        {
+            return Ok(Some((false, vec![m])));
+        }
         Ok(match (open, closed) {
             (Some(o), Some(c)) => {
                 if cost(std::slice::from_ref(&o)) <= cost(&c) {
