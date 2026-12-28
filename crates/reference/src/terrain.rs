@@ -8,11 +8,18 @@
 //! affine height, clipped cell by cell in floating point. Copies of one corner are welded
 //! within [`WELD`] (a hash grid finds the neighbours). The arrangement of the cells' edges is
 //! then snap rounded on the grid [`SNAP`] (D142): every pixel that holds a corner or a crossing
-//! of two edges is hot, and every edge runs through the centre of each hot pixel it meets. So
-//! neighbouring cells share their edges corner for corner (no T-junctions), and what is
-//! narrower than a pixel closes up, which no ordering of distance tolerances does for cells
-//! whose corners float apart by about 1e-8 mm (#143). A snapped cell is weakly simple; it is
-//! split into simple loops ([`lobes`]). Each loop becomes a fan of triangles about its
+//! of two edges (welded like a corner) is hot, and every edge runs through the centre of each
+//! hot pixel it meets, walked from its lesser end so both cells beside it pass them in one
+//! order. So neighbouring cells share their edges corner for corner (no T-junctions), and a
+//! sliver whose corners all fall in hot pixels the edges beside it pass closes up (#143).
+//!
+//! The limit: snap rounding keeps the topology of what it is given, so it is exact only for a
+//! partition whose copies of a corner, and corners lying on an edge, agree within [`WELD`].
+//! Copies farther apart (`sloped`'s differ by about 1e-14 mm) that fall on either side of a
+//! pixel's border stay apart, and the mesh is refused ("gap", "overlap"), never repaired; so
+//! is a corner exactly on a border one float step off its neighbour's edge, which coordinates
+//! on odd multiples of half the grid (such as 1/256 mm) meet (D170). A snapped cell is weakly
+//! simple; it is split into simple loops ([`lobes`]). Each loop becomes a fan of triangles about its
 //! centroid on top and the same, reversed, on the stock's bottom. Where the heights on the two
 //! sides of an edge differ (a flat cut's wall), a vertical wall joins them, its vertical sides
 //! split at every height that meets that corner, as in `derive` (the oracle's closed-mesh rule,
@@ -136,6 +143,14 @@ impl Hot {
     /// 1999). The pixel of a comes first and that of b last. Pixels are tested in steps of the
     /// grid, as [`Hot::pixel`] rounds, so a corner on a pixel's border meets both pixels there.
     fn snapped(&self, a: Vec2, b: Vec2) -> Vec<u32> {
+        // Walked from the lesser end (by x, then y) and turned round after, so that the two
+        // cells beside an edge, which run it in opposite directions, pass its pixels in one
+        // order where two of them lie level across it.
+        if (b.x, b.y) < (a.x, a.y) {
+            let mut out = self.snapped(b, a);
+            out.reverse();
+            return out;
+        }
         let d = b - a;
         let lo = a.min(b);
         let hi = a.max(b);
@@ -210,8 +225,9 @@ impl Hot {
 }
 
 /// The points where the cells' edges cross: two edges that share no corner and lie on
-/// strictly opposite sides of each other's line.
-fn crossings(points: &[Vec2], loops: &[(Vec<u32>, Affine)]) -> Vec<Vec2> {
+/// strictly opposite sides of each other's line. The edges are filed by the [`GRID`] cells
+/// they pass, at most [`MAX_CELLS`] entries in all (AGENTS.md rule 3); past that, an error.
+fn crossings(points: &[Vec2], loops: &[(Vec<u32>, Affine)]) -> Result<Vec<Vec2>, String> {
     let at = |i: u32| points.get(i as usize).copied().unwrap_or_default();
     let mut segments: std::collections::BTreeSet<(u32, u32)> = std::collections::BTreeSet::new();
     for (ids, _) in loops {
@@ -226,6 +242,7 @@ fn crossings(points: &[Vec2], loops: &[(Vec<u32>, Affine)]) -> Vec<Vec2> {
     let segments: Vec<(u32, u32)> = segments.into_iter().collect();
     // The segments by the grid cells they pass.
     let mut buckets: BTreeMap<(i64, i64), Vec<u32>> = BTreeMap::new();
+    let mut filed = 0usize;
     for (si, &(a, b)) in segments.iter().enumerate() {
         let (pa, pb) = (at(a), at(b));
         let d = pb - pa;
@@ -249,6 +266,14 @@ fn crossings(points: &[Vec2], loops: &[(Vec<u32>, Affine)]) -> Vec<Vec2> {
                 ((y0.min(y1).max(lo.y) / GRID).floor() as i64).saturating_sub(1),
                 ((y0.max(y1).min(hi.y) / GRID).floor() as i64).saturating_add(1),
             );
+            // Counted before the column is filed, so no edge walks past the cap.
+            let rows = usize::try_from(r1.saturating_sub(r0)).unwrap_or(usize::MAX);
+            filed = filed.saturating_add(rows.saturating_add(1));
+            if filed > MAX_CELLS {
+                return Err(format!(
+                    "the derived part needs more than {MAX_CELLS} faces"
+                ));
+            }
             for ky in r0..=r1 {
                 buckets.entry((kx, ky)).or_default().push(si as u32);
             }
@@ -277,7 +302,7 @@ fn crossings(points: &[Vec2], loops: &[(Vec<u32>, Affine)]) -> Vec<Vec2> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// A snapped cell's loop as simple loops. Snap rounding keeps a convex cell weakly simple
@@ -476,19 +501,24 @@ pub fn terrain(stock: Aabb3, cells: &[Cell]) -> Result<Mesh, String> {
             loops.push((ids, c.z));
         }
     }
-    for &p in &w.points {
-        hot.add(p);
-    }
-    // Where two cells' edges cross, as floating point leaves them, is hot too (Hobby 1999):
-    // otherwise the snapped edges could cross.
-    for p in crossings(&w.points, &loops) {
-        hot.add(p);
-    }
     let want = (x1 - x0) * (y1 - y0);
     if (covered - want).abs() > 1e-6 * want.max(1.0) {
         return Err(format!(
             "the faces cover {covered} mm² of the {want} mm² stock"
         ));
+    }
+    for &p in &w.points {
+        hot.add(p);
+    }
+    // Where two cells' edges cross, as floating point leaves them, is hot too (Hobby 1999):
+    // otherwise the snapped edges could cross.
+    // A crossing within the weld of a corner is that corner (two copies of one edge that
+    // overlap cross at their shared corner, as floating point leaves them).
+    for p in crossings(&w.points, &loops)? {
+        let i = w.id(p);
+        if let Some(&q) = w.points.get(i as usize) {
+            hot.add(q);
+        }
     }
     // Snap rounding (D142): every edge runs through the centre of each hot pixel it meets, so
     // the cells share their edges corner for corner (no T-junctions), and what is narrower

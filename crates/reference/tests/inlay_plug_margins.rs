@@ -118,11 +118,19 @@ fn placed((x, y): (f64, f64)) -> (f64, f64) {
     (60.5 - (6.0 + 1.25 * x), 2.0 + 5.5 + 1.25 * y)
 }
 
-/// The mirrored design: the letter A with its counter, the star, or both.
-fn design(letter: bool, with_star: bool) -> Vec<Region> {
-    let at = |pts: &[(f64, f64)]| -> Vec<(f64, f64)> { pts.iter().map(|&p| placed(p)).collect() };
+/// The mirrored design: the letter A with its counter, the star, or both, moved by `shift` in
+/// x and y.
+fn design(letter: bool, with_star: bool, shift: f64) -> Vec<Region> {
+    let at = |pts: &[(f64, f64)]| -> Vec<(f64, f64)> {
+        pts.iter()
+            .map(|&p| placed(p))
+            .map(|(x, y)| (x + shift, y + shift))
+            .collect()
+    };
     let mirror = |pts: &[(f64, f64)]| -> Vec<(f64, f64)> {
-        pts.iter().map(|&(x, y)| (60.5 - x, 2.0 + y)).collect()
+        pts.iter()
+            .map(|&(x, y)| (60.5 - x + shift, 2.0 + y + shift))
+            .collect()
     };
     let mut out = Vec::new();
     if letter {
@@ -137,8 +145,8 @@ fn design(letter: bool, with_star: bool) -> Vec<Region> {
 
 /// The plug's curves at `margin`: the design and the design grown by the margin, whose
 /// regions (even-odd) are the band the plug carves.
-fn curves(letter: bool, with_star: bool, margin: f64) -> Vec<Polyline> {
-    let d = design(letter, with_star);
+fn curves(letter: bool, with_star: bool, margin: f64, shift: f64) -> Vec<Polyline> {
+    let d = design(letter, with_star, shift);
     let grown = pathcraft_geom::offset_regions(&d, margin, OffsetLimits::default()).unwrap();
     let mut out: Vec<Polyline> = Vec::new();
     for r in d.iter().chain(&grown) {
@@ -148,8 +156,8 @@ fn curves(letter: bool, with_star: bool, margin: f64) -> Vec<Polyline> {
     out
 }
 
-fn derive(letter: bool, with_star: bool, margin: f64) -> Result<Mesh, String> {
-    let curves = curves(letter, with_star, margin);
+fn derive(letter: bool, with_star: bool, margin: f64, shift: f64) -> Result<Mesh, String> {
+    let curves = curves(letter, with_star, margin, shift);
     let view = |_: &str| {
         Some(PartView {
             curves: Some(curves.as_slice()),
@@ -167,25 +175,21 @@ fn volume(mesh: &Mesh) -> f64 {
         .sum()
 }
 
-#[test]
-fn the_plug_derives_at_every_margin_from_3_to_7_mm() {
-    // Refused before the fix at 25 of these 41 margins for the whole design.
-    let cases: Vec<(bool, bool, f64)> = [(true, true), (true, false), (false, true)]
-        .into_iter()
-        .flat_map(|(l, s)| (30..=70).map(move |k| (l, s, f64::from(k) * 0.1)))
-        .collect();
+/// Every case `(letter, star, margin, shift)` that does not derive into a closed solid inside
+/// the stock, with why; the cases run side by side.
+fn refused(cases: &[(bool, bool, f64, f64)]) -> Vec<String> {
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let failed: Vec<String> = std::thread::scope(|s| {
+    std::thread::scope(|s| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 s.spawn(|| {
                     let mut failed = Vec::new();
-                    while let Some(&(l, st, m)) =
+                    while let Some(&(l, st, m, sh)) =
                         cases.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                     {
-                        let what = format!("letter {l}, star {st}, margin {m:.1}");
-                        match derive(l, st, m) {
+                        let what = format!("letter {l}, star {st}, margin {m:.1}, shift {sh}");
+                        match derive(l, st, m, sh) {
                             Err(e) => failed.push(format!("{what}: {e}")),
                             Ok(mesh) => {
                                 let open = pathcraft_oracle::solid::first_open_edge(&mesh);
@@ -205,13 +209,38 @@ fn the_plug_derives_at_every_margin_from_3_to_7_mm() {
             .into_iter()
             .flat_map(|h| h.join().unwrap())
             .collect()
-    });
+    })
+}
+
+#[test]
+fn the_plug_derives_at_every_margin_from_3_to_7_mm() {
+    // Refused before the fix at 25 of these 41 margins for the whole design.
+    let cases: Vec<(bool, bool, f64, f64)> = [(true, true), (true, false), (false, true)]
+        .into_iter()
+        .flat_map(|(l, s)| (30..=70).map(move |k| (l, s, f64::from(k) * 0.1, 0.0)))
+        .collect();
+    let failed = refused(&cases);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Review of #246: the design moved by odd multiples of 1/256 mm and of 1/256 in, which put its
+/// corners and the margin's on the borders of the snap grid's pixels (odd multiples of
+/// 5e-8 mm), where float noise picks a pixel.
+#[test]
+#[ignore = "D170 (#263): refused 27 of 27 on the 1e-7 mm grid, whose pixel borders these lie on"]
+fn the_plug_derives_moved_onto_the_snap_grids_borders() {
+    let shifts = [1.0 / 256.0, 3.0 / 256.0, 25.4 / 256.0];
+    let cases: Vec<(bool, bool, f64, f64)> = shifts
+        .into_iter()
+        .flat_map(|sh| (6..=14).map(move |k| (true, true, f64::from(k) * 0.5, sh)))
+        .collect();
+    let failed = refused(&cases);
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
 /// The verify input with the part derived at margin 5 (refused before the fix).
 fn input_at_margin_5() -> pathcraft_oracle::VerifyInput {
-    let part = derive(true, true, 5.0).unwrap();
+    let part = derive(true, true, 5.0, 0.0).unwrap();
     let s = stock();
     let mut inp = input(part, s.min, s.max);
     inp.tools = BTreeMap::from([(1, job().tools[0].tool.clone())]);

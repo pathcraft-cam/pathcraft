@@ -194,3 +194,112 @@ fn a_weakly_simple_loop_splits_into_simple_loops() {
     got.sort();
     assert_eq!(got, vec![vec![0, 1, 2, 6], vec![2, 3, 4, 5]]);
 }
+
+/// Review of #246: a T-junction one float step across a pixel's border. 4.46484375 is an odd
+/// multiple of 1/256 mm, so it lies on a border of the [`SNAP`] grid; the bottom cell's edge runs
+/// one step below it, and the top cells' middle corner sits on it. The edge must still pass the
+/// corner's pixel, or the two sides of it do not match ("gap").
+#[test]
+#[ignore = "D170 (#263): on the 1e-7 mm grid this border lies on odd multiples of 1/256 mm"]
+fn a_t_junction_a_float_step_across_a_pixel_border_matches() {
+    let y: f64 = 4.464_843_75;
+    let below = f64::from_bits(y.to_bits() - 1);
+    let cells = [
+        cell(
+            vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, below), v(0.0, below)],
+            Affine::constant(-1.0),
+        ),
+        cell(
+            vec![v(0.0, below), v(5.0, y), v(5.0, 10.0), v(0.0, 10.0)],
+            Affine::constant(-2.0),
+        ),
+        cell(
+            vec![v(5.0, y), v(10.0, below), v(10.0, 10.0), v(5.0, 10.0)],
+            Affine::constant(-3.0),
+        ),
+    ];
+    let mesh = terrain(stock(), &cells).unwrap();
+    let want = 10.0 * y * 4.0 + 5.0 * (10.0 - y) * 3.0 + 5.0 * (10.0 - y) * 2.0;
+    assert!((volume(&mesh) - want).abs() < 1e-6, "{}", volume(&mesh));
+}
+
+/// Partitions of the stock into a grid of quadrilaterals whose corners each cell computes on
+/// its own, apart by up to `2 · jitter` (mm): how many [`terrain`] refuses, of `n`.
+fn jittered_refusals(n: u64, jitter: f64) -> usize {
+    // A small linear congruential generator: the same partitions on every run.
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut refused = 0;
+    for _ in 0..n {
+        // Grid lines: the stock's sides and three inner lines each way, anywhere.
+        let mut xs = vec![0.0, 10.0];
+        let mut ys = vec![0.0, 10.0];
+        for _ in 0..3 {
+            xs.push(1.0 + 8.0 * next());
+            ys.push(1.0 + 8.0 * next());
+        }
+        xs.sort_by(f64::total_cmp);
+        ys.sort_by(f64::total_cmp);
+        let mut cells = Vec::new();
+        for i in 0..4 {
+            for j in 0..4 {
+                // Corners off the stock's rim move freely; on it they stay on it.
+                let mut jit = |x: f64, rim: bool| {
+                    if rim {
+                        x
+                    } else {
+                        x + jitter * (2.0 * next() - 1.0)
+                    }
+                };
+                let mut p = |a: usize, b: usize| {
+                    let (x, y) = (xs[a], ys[b]);
+                    v(jit(x, a == 0 || a == 4), jit(y, b == 0 || b == 4))
+                };
+                let poly = vec![p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)];
+                let z = -1.0 - (i * 4 + j) as f64 * 0.1;
+                cells.push(cell(poly, Affine::constant(z)));
+            }
+        }
+        if terrain(stock(), &cells).is_err() {
+            refused += 1;
+        }
+    }
+    refused
+}
+
+/// Review of #246: cells that compute their shared corners apart by less than [`WELD`] (here
+/// up to 6e-10 mm) make a closed solid every time. Copies farther apart than that are the
+/// limit the module states: snap rounding keeps the input's topology, so a corner left off its
+/// neighbour's edge across a pixel's border stays off it (at ±6e-9 mm, 174 of these 400 are
+/// refused).
+#[test]
+fn partitions_whose_cells_compute_their_corners_within_the_weld_make_closed_solids() {
+    assert_eq!(jittered_refusals(400, 3e-10), 0);
+}
+
+/// Review of #246 (AGENTS.md rule 3): an edge across a stock of 1e9 mm would file 2e10 grid
+/// columns to look for crossings; past [`MAX_CELLS`] entries it is an error, not a hang.
+#[test]
+fn an_edge_too_long_to_file_is_an_error() {
+    let stock = Aabb3 {
+        min: Vec3::new(0.0, 0.0, -5.0),
+        max: Vec3::new(1e9, 10.0, 0.0),
+    };
+    let cells = [
+        cell(
+            vec![v(0.0, 0.0), v(5e8, 0.0), v(5e8, 10.0), v(0.0, 10.0)],
+            Affine::constant(-1.0),
+        ),
+        cell(
+            vec![v(5e8, 0.0), v(1e9, 0.0), v(1e9, 10.0), v(5e8, 10.0)],
+            Affine::constant(-2.0),
+        ),
+    ];
+    let e = terrain(stock, &cells).unwrap_err();
+    assert!(e.contains("more than"), "{e}");
+}

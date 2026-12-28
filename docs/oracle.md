@@ -81,14 +81,21 @@ within `terrain::WELD` and then snap rounds the arrangement of the cells' edges 
 CGTA 13, 1999; Guibas and Marimont, IJCGA 8, 1998) on a grid of `terrain::SNAP` = **1e-7 mm**,
 the owner's value: every pixel of the grid that holds a corner or a crossing of two edges is hot,
 every edge runs through the centre of each hot pixel it meets, and each snapped cell, weakly
-simple, is split into simple loops. What is narrower than a pixel closes up, and neighbouring
-cells share their edges corner for corner. The grid is about 8 times the largest rounding seen
+simple, is split into simple loops. Neighbouring cells share their edges corner for corner, and
+a sliver whose corners fall in hot pixels the edges beside it pass closes up. The limit: snap
+rounding keeps the topology of its input, so it holds for cells whose copies of a corner, and
+corners on another cell's edge, agree within `WELD` (`sloped`'s differ by about 1e-14 mm);
+copies farther apart on either side of a pixel's border, or a corner exactly on a border one
+float step off its neighbour's edge (coordinates on odd multiples of 5e-8 mm, such as
+multiples of 1/256 mm, meet this on the 1e-7 mm grid; D170), are refused, never repaired. The
+grid is about 8 times the largest rounding seen
 and 1e5 times below `gouge_mm`, so the derived part moves by less than a pixel. Rejected: one
 scale of 1e-7 mm for the earlier weld, on-edge and sliver distances (a cascade of distance
 tolerances, which moved the failure elsewhere with every ordering tried), and exact shared
 corners carrying the lines that make them (the most robust, but days of work for no difference
 the oracle can see). Tests: `crates/reference/src/terrain/tests.rs` (a sliver closing up,
-copies of a corner across a pixel's border, a weakly simple loop split),
+copies of a corner across a pixel's border, partitions whose copies agree within `WELD`, a
+weakly simple loop split, an edge too long to file refused),
 `crates/reference/tests/inlay_plug_margins.rs` (the plug of issue #143 at every margin from 3 to
 7 mm in steps of 0.1 mm, and a groove 0.02 mm too deep at a snapped corner reported at its line).
 
