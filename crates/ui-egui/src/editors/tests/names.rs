@@ -172,7 +172,7 @@ fn renaming_the_active_setup_keeps_it_active() {
     assert_eq!(h.state().selection(), &Selection::Setup("first".into()));
 }
 
-/// A renamed operation is one `op.update` (nothing names an operation); it stays selected.
+/// A renamed operation nothing names is one `op.update`; it stays selected.
 #[test]
 fn renaming_an_operation_keeps_it_selected() {
     let mut h = pocket_job();
