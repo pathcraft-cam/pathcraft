@@ -1016,6 +1016,7 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
         deg,
         feed_mm,
         feed_inch,
+        feed_inverse,
         rpm,
         seconds,
     } = decimals;
@@ -1046,7 +1047,8 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
             "Decimals".to_owned(),
             format!(
                 "coordinates {mm} (mm) or {inch} (inch); angles {deg}; feed {feed_mm} (mm/min) \
-                 or {feed_inch} (inch/min); spindle speed {rpm}; dwell {seconds} (s)"
+                 or {feed_inch} (inch/min), {feed_inverse} in inverse time (1/min, G93); spindle \
+                 speed {rpm}; dwell {seconds} (s)"
             ),
         ),
         (

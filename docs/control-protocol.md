@@ -83,7 +83,9 @@ When a request could not be read far enough to find its `id`, the response's `id
   inside the last-resort panic guard (after an `internal_panic` the session is reset, except the
   open job and its undo history, as for MCP), logged in the Commands tab as
   `pathcraft-cli call <id> '<params>'`. The registry decides what the params mean; file paths
-  are absolute (the desktop `Host`).
+  are absolute (the desktop `Host`). A `job.open`, `job.new` or `job.close` that succeeds
+  replaces the window's workspace as the UI's own *Open…*, *New job* and *Close job* do: the
+  new job's tree and views, or the start screen.
 * **`ui.state`** returns what the window shows: `ribbon_tab`, `left_tab` (always `"Job tree"`),
   `bottom_tab`, `selected_node` (the accessibility label of the selected job tree row, `"The job"`
   for the Job node, which is selected while no other node is; `null` with no job open), `panels`

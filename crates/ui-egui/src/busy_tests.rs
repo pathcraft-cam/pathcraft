@@ -582,7 +582,12 @@ fn the_control_channel_waits_for_a_long_command() {
         .map(|r| r.id.as_str())
         .collect();
     let n = ids.len();
-    assert_eq!(&ids[n - 3..], ["job.open", "job.run", "job.get"]);
+    // After `job.open` the window reads the job and its scene, as after the UI's own Open
+    // (M2l.24).
+    assert_eq!(
+        &ids[n - 5..],
+        ["job.open", "job.get", "view.scene", "job.run", "job.get"]
+    );
 }
 
 /// Without a worker (the trait's defaults) a long command runs at once: the shell is never

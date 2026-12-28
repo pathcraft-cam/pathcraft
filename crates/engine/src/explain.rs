@@ -758,6 +758,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          for a version that handles it.",
     ),
     e(
+        "ignored_field",
+        "A field the operation does not use",
+        "The operation has a field its kind does not read (a step down on a drill, a lead feed \
+         on a facing). It would have no effect, so the job is refused rather than read as if \
+         it did.",
+        "Remove the field the message names from the operation.",
+    ),
+    e(
         "too_large",
         "Too large",
         "A number of triangles, curves, moves or cells, or a file's size, is above PathCraft's \

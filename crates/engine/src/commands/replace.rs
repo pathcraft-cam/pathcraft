@@ -351,6 +351,7 @@ fn carry(job: &Job, part: &Part, old: Option<&LoadedPart>, new: &LoadedPart) -> 
                     ),
                     Some(Location::Job {
                         pointer: format!("{geo}/select/{key}/{i}"),
+                        at: None,
                     }),
                 ));
             }
@@ -386,6 +387,7 @@ fn carry(job: &Job, part: &Part, old: Option<&LoadedPart>, new: &LoadedPart) -> 
                     ),
                     Some(Location::Job {
                         pointer: format!("{geo}/select"),
+                        at: None,
                     }),
                 ));
                 out.ops.push(PatchOp::Add {
@@ -404,6 +406,7 @@ fn carry(job: &Job, part: &Part, old: Option<&LoadedPart>, new: &LoadedPart) -> 
                     ),
                     Some(Location::Job {
                         pointer: format!("{geo}/select"),
+                        at: None,
                     }),
                 ));
                 out.ops.push(PatchOp::Add {
@@ -616,6 +619,7 @@ impl Command for Replace {
                     ),
                     Some(Location::Job {
                         pointer: format!("{base}/source"),
+                        at: None,
                     }),
                 ));
             }

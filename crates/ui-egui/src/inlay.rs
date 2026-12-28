@@ -453,7 +453,7 @@ pub(crate) fn pocket_row(job: &Value, id: &str) -> Field {
     Field::new(POCKET_ROW, "", Kind::Buttons(vec![button]))
         .hint("A plug of this carving, to be glued into it")
         .tooltip(
-            "An inlay (D79): this carving is the pocket, and the plug, carved mirrored on \
+            "An inlay: this carving is the pocket, and the plug, carved mirrored on \
              another board, is turned over and glued into it",
         )
 }
@@ -494,7 +494,7 @@ pub(crate) fn plug_row(of: &str, pocket: &Value, depths: Option<(String, String)
         .hint(&format!("Set on the pocket {of}"))
         .note(&note)
         .tooltip(
-            "A plug takes these from its pocket (D79): change them there, and the plug \
+            "A plug takes these from its pocket: change them there, and the plug \
              follows when it is calculated",
         )
 }
