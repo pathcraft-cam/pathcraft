@@ -1378,14 +1378,28 @@ fn keep_down_links_cross_the_left_out_ring_on_the_surface_not_on_a_chord() {
         "{} links, {over_the_ring} where a chord would gouge",
         p.toolpath.links.len()
     );
-    assert_eq!(over_the_ring, p.toolpath.links.len());
+    // Most links cross the ring; the runs are cut nearest first (`near_first`), so some join
+    // neighbouring passes on one side of it.
+    assert!(over_the_ring <= p.toolpath.links.len());
     assert!(over_the_ring >= 8, "{over_the_ring}");
     // Without keep-down, or for rest finishing, no links.
     let mut off = c.clone();
     off.keep_down = false;
     assert!(plan(&r, &off, &part).unwrap().toolpath.links.is_empty());
-    // The passes themselves are the same with and without.
-    assert_eq!(plan(&r, &off, &part).unwrap().toolpath.chains, *chains);
+    // The passes themselves are the same with and without, in pass order without (keep-down
+    // cuts them nearest first).
+    let key = |c: &Chain| format!("{:?}", c.points);
+    let mut with: Vec<String> = chains.iter().map(key).collect();
+    let mut without: Vec<String> = plan(&r, &off, &part)
+        .unwrap()
+        .toolpath
+        .chains
+        .iter()
+        .map(key)
+        .collect();
+    with.sort();
+    without.sort();
+    assert_eq!(with, without);
 }
 
 #[test]
