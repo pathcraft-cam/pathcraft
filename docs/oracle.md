@@ -1045,7 +1045,8 @@ pub trait HeightField: StockModel {
      that joins the stock to the part and is not a declared tab (a bridge the job does not ask
      for, a floor) keeps the stock on the part's side, judged as leftover. Every component of material without a cell over the part's footprint is
    scrap; a part with no cell on the grid separates nothing. A cell whose leftover a declared
-   region excuses is reported as scrap when its component is scrap, a gouged cell never. The
+   region excuses stays `ignored_leftover`, as the job declares it, and a gouged cell is never
+   scrap. The
    tab hold check (step 4b) is unchanged: a part held only by its tabs is still `part_not_held`
    when a later cut frees it, and the frame it leaves is scrap. The rays of a rotary setup
    (step 4a) do not judge scrap. The owner decided on 2026-12-27 (#215), from the owner's ruler

@@ -633,3 +633,25 @@ fn stock_joined_to_the_part_by_an_undeclared_bridge_stays_leftover() {
         r.to_json()
     );
 }
+
+/// A region the job declares over the frame keeps it: the frame is `ignored_leftover`, as
+/// declared, not scrap.
+#[test]
+fn a_declared_region_over_the_frame_keeps_it_ignored() {
+    let r = square_input(0.0, Some(HELD), |inp, lp, mid| {
+        let mut inp = inp.clone();
+        inp.expect
+            .ignore_regions
+            .push(IgnoreRegion::rect(-10.0, -10.0, -4.0, 20.0, None));
+        let gap = Some((mid - HELD / 2.0, mid + HELD / 2.0));
+        run(&inp, &square_program(lp, TOP, gap, BOTTOM)).0
+    });
+    assert!(leftover_of(&r).is_empty(), "{}", r.to_json());
+    assert!(r.count(code::IGNORED_LEFTOVER) > 0, "{}", r.to_json());
+    // The rest of the frame is still scrap, less the declared strip (its 4 × 30 mm on the
+    // frame and the frame's corners beside the slot up to x = −4).
+    let s = scrap_of(&r);
+    assert_eq!(s.len(), 1, "{}", r.to_json());
+    let a = s[0].value.unwrap();
+    assert!(a > FRAME - 160.0 && a < FRAME - 120.0, "{a}");
+}

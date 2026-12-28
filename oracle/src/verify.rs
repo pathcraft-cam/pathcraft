@@ -5302,7 +5302,8 @@ impl<'a> Run<'a> {
         }
         // Scrap (step 4c, D162): stock a through-cut separates from the part is reported with
         // its area and leaves the coverage share; it is not judged against the achievable
-        // surface. A gouged cell is never scrap (it lies over the part).
+        // surface. A gouged cell is never scrap (it lies over the part), and a cell a declared
+        // region excuses stays that region's.
         if !high.is_empty() {
             let sc = crate::scrap::scrap(hm, &part_h, &e.ignore_regions, bottom, slack, cancel)?;
             if sc.components > 0 {
@@ -5313,12 +5314,18 @@ impl<'a> Run<'a> {
                     if n % CHECK_EVERY == CHECK_EVERY - 1 {
                         cancel.check()?;
                     }
-                    let Some(c) = sc.component(k).filter(|_| !gouged) else {
+                    let (i, j) = (k % g.nx, k / g.nx);
+                    let h = hm.cell(i, j).map_or(bottom, |c| f64::from(c.0));
+                    // A region the job declares keeps its cells: ignored leftover, as declared.
+                    let declared = || {
+                        e.ignore_regions
+                            .iter()
+                            .any(|r| r.excuses(g.cx(i), g.cy(j), h, slack))
+                    };
+                    let Some(c) = sc.component(k).filter(|_| !gouged && !declared()) else {
                         kept.push((k, gouged));
                         continue;
                     };
-                    let (i, j) = (k % g.nx, k / g.nx);
-                    let h = hm.cell(i, j).map_or(bottom, |c| f64::from(c.0));
                     let above = normal(k, h - target(i, j));
                     let entry = parts.entry(c).or_insert((0, f64::NEG_INFINITY, k));
                     entry.0 += 1;
