@@ -67,6 +67,9 @@ pub mod code {
     pub const HEAD_CONTACT: &str = "head_contact";
     /// Laser: the beam burns farther from the drawing than the track tolerance.
     pub const BURN_OUTSIDE: &str = "burn_outside";
+    /// Laser (D159): the focus of a line projected onto a part lies farther from that part's
+    /// surface than the job's `focus_tolerance`, or over no surface of it.
+    pub const FOCUS_OFF_SURFACE: &str = "focus_off_surface";
     /// Laser: drawn lines or filled regions the beam never burns (quality).
     pub const UNBURNT: &str = "unburnt";
     /// The caller's cancellation token stopped the run (`geom::cancel::CANCELLED`): the error of
@@ -240,6 +243,10 @@ pub struct Metrics {
     pub laser_coverage_pct: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub laser_off_track_mm: Option<f64>,
+    /// The farthest the focus of a burning move near a projected line lies from the surface
+    /// under it, for the pass that fits it best (mm; D159); omitted without projected lines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub laser_focus_off_mm: Option<f64>,
     pub part_closed: bool,
     /// Informational; set by the caller (the oracle has no clock), excluded from goldens.
     #[serde(skip_serializing_if = "Option::is_none")]
