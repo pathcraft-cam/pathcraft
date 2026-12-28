@@ -305,10 +305,12 @@ fn each_selected_face_without_a_loop_is_a_warning_at_its_entry_with_why() {
     .unwrap();
     let m = warning(&p, 0);
     assert!(m.contains("above the waterline's top (5 mm)"), "{m}");
-    // Between two levels: a 6 mm step (band capped at 2) gives levels at 5 and 0; the island
+    // Between two levels: a 6 mm step (band capped at 2) down to 0 (below the faces' lowest
+    // point, the floor at 4, which is the default bottom) gives levels at 5 and 0; the island
     // top at 8 lies 3 above the first.
     let coarse = Heights {
         step_down: Some(6.0),
+        bottom: Some(0.0),
         ..Heights::default()
     };
     let w = Waterline {
@@ -496,4 +498,169 @@ fn the_face_test_refuses_an_axis_other_than_z() {
         assert_eq!(e.code(), "unsupported_axis_mode", "{axis:?}");
     }
     assert!(Touch::new(&below, 2.0, 0.0, 0.5, UnitVec3::Z).is_ok());
+}
+
+// The faces of `ridge`.
+const RIDGE_TOP: u32 = 0;
+const RIDGE_SLOPES: u32 = 1;
+const RIDGE_REST: u32 = 2;
+
+/// A ruler's cross-section along Y (M2m.9, the owner's ruler): 28 mm wide, flat on top at 3 mm
+/// for |x| < 7, sloping 2 mm down to z 1 at |x| = 14 (about 16°), vertical sides from there
+/// to the bottom; 40 mm long. With the face of each triangle.
+fn ridge() -> (Mesh, Arc<[Option<u32>]>) {
+    let profile = [
+        (-14.0, 0.0),
+        (14.0, 0.0),
+        (14.0, 1.0),
+        (7.0, 3.0),
+        (-7.0, 3.0),
+        (-14.0, 1.0),
+    ];
+    let mut b = Builder::default();
+    let front: Vec<u32> = profile.iter().map(|&(x, z)| b.v(v3(x, -20.0, z))).collect();
+    let back: Vec<u32> = profile.iter().map(|&(x, z)| b.v(v3(x, 20.0, z))).collect();
+    let mut of = Vec::new();
+    // The ends: fans of the convex profile, outward (−Y at the front, +Y at the back).
+    for i in 1..profile.len() - 1 {
+        b.tri(front[0], front[i], front[i + 1]);
+        b.tri(back[0], back[i + 1], back[i]);
+        of.extend([Some(RIDGE_REST); 2]);
+    }
+    // The long sides, each edge of the profile swept along Y.
+    for i in 0..profile.len() {
+        let j = (i + 1) % profile.len();
+        b.quad(front[i], back[i], back[j], front[j]);
+        let face = match i {
+            2 | 4 => RIDGE_SLOPES,
+            3 => RIDGE_TOP,
+            _ => RIDGE_REST,
+        };
+        of.extend([Some(face); 2]);
+    }
+    (b.mesh(), Arc::from(of))
+}
+
+/// A ball end mill of 6 mm on the ridge's `faces`.
+fn on_ridge(part_faces: &Arc<[Option<u32>]>, faces: &[u32], heights: Heights) -> Context {
+    let mut c = ctx(stock(25.0, 3.0), Cutter::Ball { d: 6.0 }, heights);
+    c.select = Selection::Faces(faces.to_vec());
+    c.faces = Some(part_faces.clone());
+    c
+}
+
+/// A faces waterline ends at the faces' lowest point (M2m.9): on the ruler, no level below the
+/// slopes' foot at z 1 grooves the stock beside the part.
+#[test]
+fn a_faces_waterline_bottoms_at_the_faces_lowest_point() {
+    let (part, of) = ridge();
+    let c = on_ridge(&of, &[RIDGE_SLOPES], Heights::default());
+    let plan = super::plan(&Waterline::default(), &c, &part).unwrap();
+    assert_safe_and_tight(&part, &Cutter::Ball { d: 6.0 }, &plan, 0.0);
+    let z = levels_of(&plan);
+    let lowest = z.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!((lowest - 1.0).abs() < 1e-9, "{z:?}");
+    // A bottom that is given still rules.
+    let low = Heights {
+        bottom: Some(0.0),
+        ..Heights::default()
+    };
+    let plan = super::plan(
+        &Waterline::default(),
+        &on_ridge(&of, &[RIDGE_SLOPES], low),
+        &part,
+    )
+    .unwrap();
+    assert!(levels_of(&plan).iter().any(|z| *z < 1.0 - 1e-9));
+    // The whole part's waterline still ends at the part's lowest point.
+    let all = super::plan(
+        &Waterline::default(),
+        &ctx(
+            stock(25.0, 3.0),
+            Cutter::Ball { d: 6.0 },
+            Heights::default(),
+        ),
+        &part,
+    )
+    .unwrap();
+    assert!(levels_of(&all).iter().any(|z| *z < 1.0 - 1e-9));
+}
+
+/// The stepover along the surface (M2m.9): on the ruler's 16° slopes the levels lie
+/// stepover × sin(slope) apart, where the default step down left 0.62 mm terraces.
+#[test]
+fn a_stepover_along_the_surface_spaces_the_levels_by_the_slope() {
+    let (part, of) = ridge();
+    let sin = 2.0 / (2.0f64 * 2.0 + 7.0 * 7.0).sqrt();
+    let w = Waterline {
+        flat_levels: false,
+        stepover: Some(0.5),
+        ..Waterline::default()
+    };
+    let plan = super::plan(
+        &w,
+        &on_ridge(&of, &[RIDGE_SLOPES], Heights::default()),
+        &part,
+    )
+    .unwrap();
+    assert_safe_and_tight(&part, &Cutter::Ball { d: 6.0 }, &plan, 0.0);
+    let mut z = levels_of(&plan);
+    z.sort_by(|a, b| b.total_cmp(a));
+    z.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    // 7.28 mm of slope at 0.5 mm: 15 levels from just below the top at 3 down to 1.
+    assert_eq!(z.len(), 15, "{z:?}");
+    let mut prev = 3.0;
+    for h in &z {
+        assert!((prev - h) / sin <= 0.5 + 1e-9, "{prev} → {h}");
+        prev = *h;
+    }
+    assert!((prev - 1.0).abs() < 1e-9, "{z:?}");
+    // Without it, the default step down (a quarter of 6 mm) gives 2 levels.
+    let plain = super::plan(
+        &Waterline {
+            flat_levels: false,
+            ..Waterline::default()
+        },
+        &on_ridge(&of, &[RIDGE_SLOPES], Heights::default()),
+        &part,
+    )
+    .unwrap();
+    let mut z = levels_of(&plain);
+    z.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    assert_eq!(z.len(), 2, "{z:?}");
+}
+
+/// The step down still caps the spacing, and over the whole part (`all`) every facet not
+/// turned down sets it: the vertical sides at most the stepover itself.
+#[test]
+fn the_step_down_caps_a_stepover_along_the_surface() {
+    let (part, of) = ridge();
+    let w = Waterline {
+        flat_levels: false,
+        stepover: Some(2.0),
+        ..Waterline::default()
+    };
+    let capped = super::plan(&w, &on_ridge(&of, &[RIDGE_SLOPES], step(0.25)), &part).unwrap();
+    let mut z = levels_of(&capped);
+    z.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    // 2 mm of height at 0.25: 8 levels, more than 7.28 / 2 asks for.
+    assert_eq!(z.len(), 8, "{z:?}");
+    let all = super::plan(
+        &w,
+        &ctx(
+            stock(25.0, 3.0),
+            Cutter::Ball { d: 6.0 },
+            Heights::default(),
+        ),
+        &part,
+    )
+    .unwrap();
+    assert_safe_and_tight(&part, &Cutter::Ball { d: 6.0 }, &all, 0.0);
+    let mut z = levels_of(&all);
+    z.sort_by(|a, b| b.total_cmp(a));
+    z.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    // The slopes from 3 to 1 at 2 mm along ask for 3.6 steps, the sides from 1 to 0 at 1.5 mm
+    // (the step down caps the stepover of 2) for 0.7: 5 levels.
+    assert_eq!(z.len(), 5, "{z:?}");
+    assert_eq!(*z.last().unwrap(), 0.0);
 }

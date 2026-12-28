@@ -47,6 +47,7 @@ mod faces;
 mod narrow;
 mod net;
 mod refine;
+mod spacing;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -126,8 +127,8 @@ pub struct Waterline {
     pub slope: Option<Slope>,
     /// The order of the loops (M2h.14): level by level, or stack by stack ([`region_order`]).
     pub order: WaterlineOrder,
-    /// The distance between levels along the surface (mm, M2m.9); only `None` is planned so
-    /// far.
+    /// The distance between levels along the surface (mm, M2m.9): the levels lie closer over
+    /// shallow finished faces ([`spacing`]); `None`: evenly spread.
     pub stepover: Option<f64>,
 }
 
@@ -232,17 +233,6 @@ struct Spot {
 pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyError> {
     let op = ctx.op_pointer.as_str();
     let axis = fixed_axis(&ctx.tool_axis, op)?;
-    // The stepover along the surface is M2m.9's; until then it is refused, never planned as
-    // evenly spread levels.
-    if w.stepover.is_some() {
-        return Err(StrategyError::new(
-            code::UNSUPPORTED,
-            format!("{op}/kind/waterline/stepover"),
-            "a waterline's stepover along the surface is not supported yet; leave it out and \
-             set `heights.step_down`"
-                .to_owned(),
-        ));
-    }
     let err =
         |code, field: &str, msg: String| Err(StrategyError::new(code, format!("{op}{field}"), msg));
     let geo_at = format!("{op}/geometry/part");
@@ -316,7 +306,10 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             format!("{top} is not a finite height"),
         );
     }
-    let bottom = h.bottom.unwrap_or(bbox.min.z.max(stock.min.z));
+    // A faces waterline ends at the faces' lowest point (M2m.9): a level below them cuts
+    // nothing on them, only the stock beside the part.
+    let lowest = selected.as_ref().map_or(bbox.min.z, |s| s.lowest());
+    let bottom = h.bottom.unwrap_or(lowest.max(stock.min.z));
     if !bottom.is_finite() || bottom < stock.min.z {
         return err(
             code::INVALID_VALUE,
@@ -400,7 +393,38 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
     let vertex_c = shape(base_r + 2.0 * margin, corner);
     let arc_c = shape(base_r + margin + refine::ARC_SAG, corner);
     let drop_by = a_z + Z_MARGIN;
-    let levels = levels(part, top, bottom, step, drop_by, w.flat_levels)?;
+    let even = match w.stepover {
+        None => even(top, bottom, step)?,
+        Some(s) => {
+            if !(s.is_finite() && s > 0.0) {
+                return err(
+                    code::INVALID_VALUE,
+                    "/kind/waterline/stepover",
+                    format!("{s} is not a stepover above 0 mm"),
+                );
+            }
+            // The finished surface: the selected faces, or the whole part, within the slope
+            // range; never a triangle turned down, which a tool along +Z does not touch.
+            let in_range = w.slope.as_ref().map(crate::slope::facet_filter);
+            let in_range = |t: &[Vec3; 3]| in_range.as_ref().is_none_or(|f| f(t));
+            let facets: Vec<[Vec3; 3]> = match &selected {
+                Some(sel) => sel.touchable().filter(in_range).collect(),
+                None => part
+                    .iter_triangles()
+                    .filter(|t| !faces::faces_down(t) && in_range(t))
+                    .collect(),
+            };
+            spacing::levels(
+                facets.into_iter(),
+                top,
+                bottom,
+                step,
+                s,
+                &format!("{op}/kind/waterline/stepover"),
+            )?
+        }
+    };
+    let levels = levels(part, &even, top, bottom, drop_by, w.flat_levels)?;
 
     let bvh =
         Bvh::new(part).map_err(|e| StrategyError::new(e.code(), geo_at.clone(), e.to_string()))?;
@@ -1451,40 +1475,46 @@ fn chain(
     })
 }
 
-/// The levels from just below `top` down to `bottom`, as (tip height, limit for the check
-/// cutter's tip): evenly spread, `step` apart at most, and with `flat` one at every upward
-/// horizontal face's height `f` plus `drop_by` in between, whose limit is `f` itself (so the
-/// face is free, not blocked by a rounding); top-down.
-fn levels(
-    part: &Mesh,
-    top: f64,
-    bottom: f64,
-    step: f64,
-    drop_by: f64,
-    flat: bool,
-) -> Result<Vec<(f64, f64)>, StrategyError> {
-    let too_many = || {
-        StrategyError::new(
-            code::TOO_LARGE,
-            "/heights/step_down",
-            format!("more than {MAX_LEVELS} levels"),
-        )
-    };
+/// The levels evenly spread from just below `top` down to `bottom` (the last), at most `step`
+/// apart, top-down.
+fn even(top: f64, bottom: f64, step: f64) -> Result<Vec<f64>, StrategyError> {
     let n = ((top - bottom) / step - 1e-9).ceil().max(1.0);
     if !(n.is_finite() && n <= MAX_LEVELS as f64) {
         return Err(too_many());
     }
     let n = n as usize;
-    let mut out: Vec<(f64, f64)> = (1..=n)
+    Ok((1..=n)
         .map(|k| {
-            let z = if k == n {
+            if k == n {
                 bottom
             } else {
                 top - (top - bottom) * (k as f64 / n as f64)
-            };
-            (z, z - drop_by)
+            }
         })
-        .collect();
+        .collect())
+}
+
+fn too_many() -> StrategyError {
+    StrategyError::new(
+        code::TOO_LARGE,
+        "/heights/step_down",
+        format!("more than {MAX_LEVELS} levels"),
+    )
+}
+
+/// The levels, as (tip height, limit for the check cutter's tip): those at the heights `even`
+/// (from just below `top` down to `bottom`), and with `flat` one at every upward horizontal
+/// face's height `f` plus `drop_by` in between, whose limit is `f` itself (so the face is
+/// free, not blocked by a rounding); top-down.
+fn levels(
+    part: &Mesh,
+    even: &[f64],
+    top: f64,
+    bottom: f64,
+    drop_by: f64,
+    flat: bool,
+) -> Result<Vec<(f64, f64)>, StrategyError> {
+    let mut out: Vec<(f64, f64)> = even.iter().map(|&z| (z, z - drop_by)).collect();
     if flat {
         let mut floors: Vec<f64> = part
             .iter_triangles()
