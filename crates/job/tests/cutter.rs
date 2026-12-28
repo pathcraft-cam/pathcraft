@@ -588,11 +588,11 @@ fn a_field_the_kind_ignores_is_refused_at_its_pointer() {
         op["heights"]["step_down"] = json!(1);
         op["feeds"]["lead"] = json!(800);
     });
-    let located = located(&errs);
+    let found = located(&errs);
     for at in ["/heights/step_down", "/feeds/lead"] {
         assert!(
-            located.contains(&("ignored_field", format!("/setups/0/operations/0{at}"))),
-            "{located:?}"
+            found.contains(&("ignored_field", format!("/setups/0/operations/0{at}"))),
+            "{found:?}"
         );
     }
     let errs = job_errors(|j| j["setups"][0]["operations"][0]["feeds"]["lead"] = json!(800));
