@@ -386,14 +386,35 @@ impl RecentFiles {
 
 /// A job of the examples (the repository's `corpus/`, parts generated in code), on the start
 /// screen.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Example {
     /// Its directory's name (`07-pocket-rect`).
     pub name: String,
     /// The absolute path of its job file.
     pub job: String,
-    /// What it shows (the job's `meta.notes`), for the tooltip.
+    /// What it shows (the job's `meta.notes`): its first clause under the button, all of it in
+    /// the tooltip.
     pub notes: String,
+    /// The heading of its group (M2l.1); the examples come in group order, and one with no
+    /// group is shown under none.
+    pub group: String,
+    /// The single-line fonts it needs that are not where `PATHCRAFT_FONTS_DIR` points (D153):
+    /// the start screen says how to set it.
+    pub missing_fonts: Vec<String>,
+}
+
+/// The first clause of an example's notes: up to the first `: ` or `. `, without the full stop.
+pub fn notes_summary(notes: &str) -> &str {
+    let end = [": ", ". "]
+        .iter()
+        .filter_map(|sep| notes.find(sep))
+        .min()
+        .unwrap_or(notes.len());
+    notes
+        .get(..end)
+        .unwrap_or(notes)
+        .trim_end_matches('.')
+        .trim()
 }
 
 /// The front end's file services and what the shell keeps of them.
@@ -1215,7 +1236,13 @@ impl Shell {
                         );
                     }
                     let mut chosen = None;
+                    let mut group: Option<&str> = None;
                     for ex in &self.files.examples {
+                        if !ex.group.is_empty() && group != Some(ex.group.as_str()) {
+                            ui.add_space(theme::space::S);
+                            theme::title(ui, &ex.group);
+                        }
+                        group = Some(ex.group.as_str());
                         let label = format!("{EXAMPLE}{}", ex.name);
                         let mut r = ui.add(ActionButton::new(&label).icon(Icon::Open).small());
                         if !ex.notes.is_empty() {
@@ -1223,6 +1250,13 @@ impl Shell {
                         }
                         if r.clicked() {
                             chosen = Some(ex.job.clone());
+                        }
+                        let summary = notes_summary(&ex.notes);
+                        if !summary.is_empty() {
+                            theme::hint(ui, summary);
+                        }
+                        for font in &ex.missing_fonts {
+                            theme::status(ui, theme::Severity::Warning, font_needed(font));
                         }
                     }
                     if let Some(job) = chosen {
@@ -1247,6 +1281,15 @@ pub(crate) fn save_path(for_: PathFor, path: &str) -> String {
     } else {
         path.to_owned()
     }
+}
+
+/// What the start screen says of an example whose font is not there (D153).
+pub fn font_needed(font: &str) -> String {
+    format!(
+        "Needs the single-line font {font}, which is not part of PathCraft: set \
+         PATHCRAFT_FONTS_DIR to a folder holding {font}.svg or {font}.jhf before starting \
+         PathCraft."
+    )
 }
 
 /// A start screen button: disabled with its reason, its commands as the tooltip.

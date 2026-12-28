@@ -87,6 +87,7 @@ impl Fixture {
             name: "07-pocket-rect".into(),
             job: JOB.into(),
             notes: "A pocket".into(),
+            ..Example::default()
         };
         let shell = Shell::new(Box::new(engine))
             .with_dialog(Box::new(dialog.clone()))
@@ -1007,4 +1008,53 @@ fn a_typed_folder_is_refused_in_the_path_prompt() {
         "{:?}",
         files.keys()
     );
+}
+
+/// The start screen groups the examples under their kind's heading, gives each the first
+/// clause of its notes and says how to set `PATHCRAFT_FONTS_DIR` for one whose font is not
+/// there (M2l.1, D153).
+#[test]
+fn the_start_screen_groups_the_examples_and_names_a_missing_font() {
+    let example = |name: &str, group: &str, notes: &str, fonts: &[&str]| Example {
+        name: name.into(),
+        job: format!("/e/{name}/job.json"),
+        notes: notes.into(),
+        group: group.into(),
+        missing_fonts: fonts.iter().map(|f| (*f).to_owned()).collect(),
+    };
+    let shell = Shell::new(Box::new(EngineDispatch::over(
+        Box::new(SharedHost::default()),
+        library(),
+    )))
+    .with_examples(
+        vec![
+            example("01-block", "Faces", "A block faced 1 mm. More.", &[]),
+            example("07-pocket", "Faces", "A pocket: in two levels.", &[]),
+            example("36-text", "Engraving", "A line of text", &["lines"]),
+        ],
+        None,
+    );
+    let h = harness_sized(shell, TALL);
+    for label in [
+        "Faces",
+        "Engraving",
+        "Example: 01-block",
+        "A block faced 1 mm",
+        "A pocket",
+        "A line of text",
+        &crate::files::font_needed("lines"),
+    ] {
+        h.get_by_label(label);
+    }
+    assert_eq!(h.get_all_by_label("Faces").count(), 1);
+    assert!(crate::files::font_needed("lines").contains("PATHCRAFT_FONTS_DIR"));
+}
+
+#[test]
+fn an_examples_summary_is_the_first_clause_of_its_notes() {
+    use crate::files::notes_summary;
+    assert_eq!(notes_summary("A 0.5 mm cut: deep. Then"), "A 0.5 mm cut");
+    assert_eq!(notes_summary("One. Two: three"), "One");
+    assert_eq!(notes_summary("Only this."), "Only this");
+    assert_eq!(notes_summary(""), "");
 }

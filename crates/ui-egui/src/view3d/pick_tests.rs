@@ -76,6 +76,7 @@ pub(super) fn scene() -> Scene {
             lines,
             curves: vec![4, 1],
             circles: vec![],
+            diameters: vec![],
         }],
         toolpath: Some(Toolpath {
             points,

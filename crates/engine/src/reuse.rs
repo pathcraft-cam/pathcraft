@@ -71,6 +71,11 @@ impl Run {
             final_stock,
             limits,
             play: None,
+            blank: if self.judged.is_laser() {
+                crate::sim::blank_stock(&self.input).map(Arc::new)
+            } else {
+                None
+            },
         }
     }
 }
