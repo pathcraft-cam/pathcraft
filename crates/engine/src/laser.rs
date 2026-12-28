@@ -123,7 +123,9 @@ pub(crate) struct LaserBlocks {
     pub summaries: Vec<OpSummary>,
 }
 
-/// The blocks of a laser setup's enabled operations, from `start` (module note).
+/// The blocks of a laser setup's enabled operations, from `start` (module note); their rapids
+/// clear the machine's `keep_outs` too (D161).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn blocks(
     ctx: &Ctx,
     loaded: &Loaded,
@@ -131,6 +133,7 @@ pub(crate) fn blocks(
     parts: &BTreeMap<String, PartGeom>,
     start: Pose,
     limits: Option<&FeedLimits>,
+    keep_outs: &[Aabb3],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<LaserBlocks, CommandError> {
     let job = &loaded.job;
@@ -172,6 +175,8 @@ pub(crate) fn blocks(
             safe_z: c.safe_z,
             cut: op.feeds.cut,
             plunge: op.feeds.plunge,
+            clear: travel_clear(&c, parts, keep_outs),
+            spot_r: c.laser.spot_d / 2.0,
         };
         let linked = pathcraft_linking::link_laser(&plan.toolpath, &params, at).map_err(fail)?;
         if let Some(limits) = limits
@@ -246,6 +251,30 @@ pub(crate) fn onto_solids(
     ids.into_iter()
         .map(|id| onto_solid(parts, id, origin))
         .collect()
+}
+
+/// What a laser's rapids clear (D161, `LaserLinkParams::clear`), in the workpiece frame: the
+/// stock, every 3D part of the job, the setup's fixtures and the keep-outs that stay with the
+/// machine (`keep_outs`). A drawing is no material: it is left out.
+fn travel_clear(
+    c: &LaserContext,
+    parts: &BTreeMap<String, PartGeom>,
+    keep_outs: &[Aabb3],
+) -> Vec<Aabb3> {
+    let mut clear = vec![c.stock];
+    clear.extend(parts.values().filter_map(|p| match p {
+        PartGeom::Solid(m) => {
+            let b = m.bbox();
+            Some(Aabb3 {
+                min: b.min - c.wcs_origin,
+                max: b.max - c.wcs_origin,
+            })
+        }
+        PartGeom::Drawing { .. } => None,
+    }));
+    clear.extend(c.fixtures.iter().copied());
+    clear.extend(keep_outs.iter().copied());
+    clear
 }
 
 /// The 3D part `id` a laser line is projected onto, in the workpiece frame: an error when the

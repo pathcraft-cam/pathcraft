@@ -23,6 +23,8 @@ pub struct Decimals {
     pub deg: usize,
     pub feed_mm: usize,
     pub feed_inch: usize,
+    /// An inverse-time F (`G93`, 1/min): 3 on every dialect (D67, architecture §6).
+    pub feed_inverse: usize,
     pub rpm: usize,
     /// Dwell seconds.
     pub seconds: usize,
@@ -116,13 +118,17 @@ pub enum Wrap {
 }
 
 /// A controller's rotary words (architecture §6). The posts write for `Wrap::Continuous` only
-/// (D66); M6 writes rotary motion in rapids only, so no rotary feed mode is used yet (D67).
+/// (D66); a feed move with rotary motion is written in inverse time (`G93`, D67) only where
+/// `inverse_time` is verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RotaryOutput {
     /// The axis letters the controller documents as rotary words.
     pub letters: &'static [&'static str],
     pub wrap: Wrap,
-    /// Whether inverse-time feed (`G93`) is verified (gcode.md §2 item 15), for M7's rotary feed.
+    /// Whether the post writes inverse-time feed (`G93`) for a feed move with rotary motion
+    /// (module `inverse`): only once the controller's `G93` is documented (gcode.md §2 item 15)
+    /// and checked on its hardware or official simulator (roadmap M7.2); `false` otherwise, and
+    /// such a move is `unsupported`.
     pub inverse_time: bool,
     /// The controller setting a rotary file's header names, with `{axis}` for the letter: what
     /// the controller's configuration must hold for `wrap` to be true.

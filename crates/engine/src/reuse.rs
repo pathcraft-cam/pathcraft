@@ -63,6 +63,7 @@ impl Run {
     /// The run as simulation playback keeps it (`sim.stock`), sharing its files and stock.
     pub(crate) fn simulation(&self, limits: crate::cycle_time::Limits) -> crate::sim::Simulation {
         let (files, pass, final_stock) = self.judged.playback_parts();
+        let line_moves = crate::sim::line_moves(&self.generated.program, &self.lines, &files);
         crate::sim::Simulation {
             setup: self.generated.setup_id.clone(),
             files,
@@ -71,6 +72,7 @@ impl Run {
             final_stock,
             limits,
             play: None,
+            line_moves: line_moves.into(),
             blank: self
                 .judged
                 .laser_onto()
