@@ -73,12 +73,12 @@
 //! shank or holder): a fixture at one end of the part shortens the passes there (the warning
 //! `unreachable` names the stretch), a fixture between the part's ends is `unsupported`.
 //!
-//! **Entries and exits.** Each chain starts on the radial line of its first point at the
-//! stock's reach `r_s` (or at its first point, when that lies beyond), plunges radially onto the
-//! surface, and ends with a radial move from its last point back out to `r_s`: the cutter's own
+//! **Entries and exits.** Each chain starts at its first point on the surface, its
+//! `material_above` `r_s − ρ` (the stock's reach above it along its tool axis; less than 0 for a
+//! first point beyond `r_s`): linking enters it along the tool axis, a rapid to its standoff
+//! above the material and the plunge at the plunge feed, and refuses a tool that cannot plunge
+//! that deep. It ends with a radial move from its last point out to `r_s`: the cutter's own
 //! profile leaves material around it above its tip, which a rapid retract would sweep through.
-//! Linking then reaches each chain's first point along its tool axis without entering material.
-//! `material_above` says so: 0, or less than 0 by how far a first point beyond `r_s` lies out.
 //! Chains have no waste side and no lead room (no lead on the radial surface), no bends (every
 //! move straight), no feed factors and one group each; linking keeps their order (`reorder`
 //! off).
@@ -1005,11 +1005,6 @@ pub fn plan(
         let (Some(first), Some(last)) = (run.first(), run.last()) else {
             continue;
         };
-        if let Some(r) = first.rho
-            && r < r_s
-        {
-            points.push(point(first.at, r_s)?);
-        }
         for s in run {
             if let Some(r) = s.rho {
                 points.push(point(s.at, r)?);
@@ -1024,9 +1019,9 @@ pub fn plan(
             // A lone point at or beyond the stock's reach cuts nothing.
             continue;
         }
-        // The chain starts at the stock's reach, on the material's surface, or beyond it at
-        // its first point (above the material by the difference).
-        let material_above = first.rho.map_or(0.0, |r| (r_s - r).min(0.0));
+        // The chain starts on the surface, under the stock's reach (or beyond it): linking's
+        // entry plunges from there at the plunge feed.
+        let material_above = first.rho.map_or(0.0, |r| r_s - r);
         chains.push(PoseChain {
             points,
             bends: Vec::new(),

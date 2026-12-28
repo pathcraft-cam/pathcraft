@@ -330,12 +330,19 @@ fn fk_axis(kin: &KinChain, deg: f64) -> Vec3 {
 }
 
 /// Every pose is radial about X through the origin, its hint names its axis, and every chain
-/// starts and ends at the stock's reach `r_s`.
+/// starts on the surface `material_above` under the stock's reach `r_s` and ends at it.
 fn assert_radial(plan: &PosePlan, kin: &KinChain, r_s: f64) {
     for (i, c) in plan.toolpath.chains.iter().enumerate() {
         assert!(c.bends.is_empty() && c.feed_scale.is_empty());
-        // Every chain starts on the stock's reach: the material's surface.
-        assert_eq!(c.material_above, Some(0.0));
+        // Every chain starts on the surface, the stock's reach that far above it: linking's
+        // entry plunges, at the plunge feed, through what lies between.
+        let first = c.points.first().unwrap().pose.p;
+        let above = c.material_above.unwrap();
+        assert!((v3(0.0, first.y, first.z).length() + above - r_s).abs() < 1e-9);
+        assert!(
+            above > 0.0,
+            "chain {i} starts {above} mm under the stock's reach"
+        );
         assert_eq!(
             (c.waste, c.lead_room, c.line_room),
             (None, [0.0; 2], [0.0; 2])
@@ -349,10 +356,9 @@ fn assert_radial(plan: &PosePlan, kin: &KinChain, r_s: f64) {
             assert!(radial.cross(w).length() < 1e-9 && radial.dot(w) > 0.0);
             assert!((fk_axis(kin, hint(p)) - w).length() < 1e-9);
         }
-        for p in [c.points.first().unwrap(), c.points.last().unwrap()] {
-            let r = v3(0.0, p.pose.p.y, p.pose.p.z).length();
-            assert!((r - r_s).abs() < 1e-9, "chain {i} enters or leaves at {r}");
-        }
+        let last = c.points.last().unwrap().pose.p;
+        let r = v3(0.0, last.y, last.z).length();
+        assert!((r - r_s).abs() < 1e-9, "chain {i} leaves at {r}");
     }
 }
 
