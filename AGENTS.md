@@ -92,8 +92,10 @@ binaries, files, schema ids).
    - **Fonts are never committed**, with two exceptions: egui's bundled fonts (D45) and the
      single-line SVG fonts of D153, the nine Hershey fonts (under the Hershey Fonts notice: the
      acknowledgements of Dr. A. V. Hershey and James Hurt ship with them, and they are never
-     converted to the U.S. NTIS format) and the nine EMS fonts (OFL-1.1, with `OFL.txt`), each
-     file unmodified with its `ATTRIBUTION.md` row. Every other font is a build input outside the
+     converted to the U.S. NTIS format) and those of the nine EMS fonts whose upstream font's own
+     licence file confirms OFL-1.1, with that file's copyright lines and Reserved Font Names in
+     `ATTRIBUTION.md` and a filled-in `OFL.txt` beside them (D163); each file unmodified with its
+     `ATTRIBUTION.md` row. Every other font is a build input outside the
      repository (`PATHCRAFT_FONTS_DIR`). An engraving operation that needs a missing font
      returns an error.
 

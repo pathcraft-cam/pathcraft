@@ -228,6 +228,10 @@ serves files, CLI and MCP, which speaks the same JSON.
   change.
 * Unknown fields are an error (`#[serde(deny_unknown_fields)]`), which follows from golden
   rule 2.
+* A field that the operation's kind ignores is an error too, naming the field and the kind
+  (D165, M2n.8): a step-down on a drill, a lead feed on a facing. Why: golden rule 2; the job
+  would read as if the value took effect. Rejected: a warning, which keeps such jobs running but
+  leaves the rule bent.
 * Writing is deterministic: keys in a fixed order (struct order, `BTreeMap`/`IndexMap`, never
   `HashMap`), so saving the same data twice gives the same bytes (§10).
 * Numbers round-trip exactly (`serde_json` feature `float_roundtrip`).
@@ -343,7 +347,12 @@ or only across it at `safe_z`, never both: some controllers move each axis indep
 G0 ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height rapid cannot
 dog-leg into anything. On a rotary setup a G0 may also move its axes in any order while the
 whole tool stays on or beyond the clearance surface, and an index rotation is a G0 with the
-rotary word alone (D64, §12.1). `retract: keep_down` links (D77) are feed moves (G1, within the
+rotary word alone (D64, §12.1). A laser setup's XY rapids, beam off, run at the highest focus
+height on their way instead (**D161**, the owner, 2026-12-27): the head, `focus_distance` above
+the focus, then stays at least that far above all stock, part and fixtures under the rapid's
+dog-leg box, which the oracle checks on every rapid ([oracle.md](oracle.md) §2b step 4;
+planned, M2m.10); each
+rapid still moves along Z or across at one height, never both. `retract: keep_down` links (D77) are feed moves (G1, within the
 machine's feed limits) between two consecutive cuts of one drop-cutter, waterline or pocket
 operation, which the oracle checks like any cut. A link follows the drop-cutter surface of the
 part plus its allowance, never a chord across it; beside a near-vertical wall a waterline link
@@ -473,6 +482,23 @@ before any face is looked up. Reading the same file again gives the same faces, 
 part's transform. The check is on the file, not on a face's shape: a changed file invalidates
 every face selection on it, and a change of the tessellation invalidates none.
 
+One step maps faces into another file: *Replace file…* (D169, M2n.3). When it points a part at
+a revised file, a picked face is carried only where the new file has a face of exactly the same
+triangles, bit for bit in file coordinates, and takes that face's index there; every other
+picked face leaves the selection with a warning naming the operation and the face, and an
+operation left with no face is switched off (`enabled: false`), its selection set to `all`
+(an empty or stale selection is invalid on an operation switched on), with a warning
+naming it and its lost faces. A kind that needs picked faces (a 3D pocket, a chamfer, a thread)
+has no `all`: it stays switched off and keeps its stale picks, which the validator accepts only
+on an operation switched off, with a warning naming it; switching it on is refused until its
+faces are picked again (planned, M2n.3; D171). Without the old
+file's geometry every picked face warns. A moved file (the same SHA-256) keeps everything. Why:
+the replace goes through, and nothing is cut from a face nobody picked; identical triangles need
+no tolerance; the stale picks show the user what to pick again. Rejected: refusing the replace
+while an operation would be left without a face, refusing a revised file while any face is
+picked, keeping faces by index, which a CAD re-export renumbers, and removing an operation that
+has no `all` in the replace's undo step.
+
 Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline,
 on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j, and the thread, D139; a strategy
 that does not cut faces, `strategy::cuts_faces`, refuses them with `unsupported` at
@@ -591,8 +617,12 @@ curves that `engrave` follows as it follows a drawing's (`engine/src/text.rs`).
 * `font` is a file stem. The engine resolves it under `PATHCRAFT_FONTS_DIR` through its host's
   file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`, and
   then among the bundled single-line fonts (**D153**, the owner, 2026-12-27): the nine Hershey
-  and nine EMS SVG fonts, committed unmodified under rule 8's exception and built into every
-  front end, wasm included. A font in the directory overrides a bundled one of the same stem. No
+  SVG fonts and those EMS fonts whose upstream licence is confirmed (**D163**), committed
+  unmodified under rule 8's exception and built into every front end, wasm included. The EMS
+  fonts' distributions (Inkscape's and Evil Mad Scientist's) carry only the unfilled OFL-1.1
+  template and no copyright line, so an EMS font is added only once its upstream font's licence
+  file confirms OFL-1.1 and gives the copyright lines and Reserved Font Names that complete the
+  notice; EMS Elfin, whose upstream Google lists under Apache-2.0, stays out. A font in the directory overrides a bundled one of the same stem. No
   font of that stem in either is a `font_missing` error naming the stem. Shipping our
   code-generated test font was rejected as crude next to the Hershey set, and shipping no font
   because text engraving should work out of the box.
@@ -894,9 +924,19 @@ the whole tool. Planning sizes are capped (`too_large`), never truncated.
 
 **Slope regions** (D53, `strategy::slope`). `slope: { min_deg, max_deg }` limits a raster or a
 waterline to where the part has that slope (a raster for the shallow part, a waterline for the
-steep rest). A cutter position belongs to the region when its footprint covers a facet in the
-range, so the region is conservative: an operation keeps every cut it would make on those
-facets, and two ranges that meet overlap along the dividing slope.
+steep rest). A cutter position belongs to the region when its contact with the part lies on a
+facet in the range (planned, M2m.8; **D160**, the owner, 2026-12-27): a position whose cutter touches no facet in
+the range, beside the part or over a facet outside it, is left out, so a slope range never cuts
+below the part's surface beside it. Two ranges that meet share the positions whose contact lies
+on the dividing slope. (A footprint rule, every position whose footprint covers a facet in the
+range, would cut a slot round a part's foot down to `heights.bottom` and can free the part.)
+A contact on the range's border, an edge or corner between a facet in the range and one outside
+it, where the cutter rolls over a part's edge, is kept only where the cutter beyond that edge
+overlaps no stock (**D166**, the owner, 2026-12-28): over air it finishes the edge, beside stock
+it would cut the slot. Why: with the strict border rule, M3's hemisphere (D53) dropped to
+98.997 % coverage, its block's edge cells reachable only by rolling over the edge. Rejected: a
+wider corpus block (the case stays unhandled on real parts), a lower D53 criterion, and a band
+around facets in the range (a new number).
 
 **What a 3D operation declares.** The oracle's `scallop_max` (oracle.md §3: "from the
 operation") is, for the setup, the largest an enabled operation declares, at least the default
@@ -1058,8 +1098,8 @@ limit, and a cutter has no beam. A job and the tool library list lasers in `lase
   `feeds.rpm` is 0 and `feeds.plunge` is the focus steps' feed; a cutter's fields (a bottom,
   a step down, allowances, leads, a ramp or helix entry, keep-down links) are `unsupported`,
   never dropped. A laser operation is planned with its own context (`LaserContext`, no cutter
-  stands in for the laser) and linked by `link_laser`: up to `safe_z`, across and down to the
-  focus by rapids, the beam off; beam feeds are never lowered to the machine's limits (with
+  stands in for the laser) and linked by `link_laser`: up to the highest focus height on the
+  way, across and down to the focus by rapids, the beam off (D161, §3 "Rapid policy"; planned, M2m.10); beam feeds are never lowered to the machine's limits (with
   dynamic power a lower programmed feed burns more), and one above them is an error.
   `laser_line` with `onto` (a 3D part and a focus tolerance, M5.15,
   `strategy::laser::projected`) projects the curves along the tool axis (+Z only) onto that
