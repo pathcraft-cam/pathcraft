@@ -127,7 +127,7 @@ const MAX_STRETCH_WORK: usize = faces::MAX_PAIRS;
 const MAX_STRETCH_SAMPLES: usize = 64;
 
 /// The stretches the path `edges` keeps farther from than their own distance (plus `extra`),
-/// by more than `picked::FLAT_TOL`: for each, the place along it (its ends and every
+/// by more than the path's linearisation tolerance (`profile::LINEARIZE_TOL`): for each, the place along it (its ends and every
 /// [`EDGE_STEP`] between them) where the path keeps farthest beyond its distance, and by how
 /// much. An end shared with another stretch needs the larger of the two distances. Stretches at the cut's farthest distance `farthest` set the path and are not measured.
 fn short_stretches(
@@ -200,10 +200,9 @@ fn short_stretches(
                 .map(|&(a, b)| point_segment(p, a, b))
                 .fold(f64::INFINITY, f64::min);
             let left = d - (need + extra);
-            if d.is_finite()
-                && left > crate::picked::FLAT_TOL
-                && worst.is_none_or(|(_, w)| left > w)
-            {
+            // The path is measured on its linearisation, which lies up to LINEARIZE_TOL off
+            // its arcs: less than that is no shortfall.
+            if d.is_finite() && left > LINEARIZE_TOL && worst.is_none_or(|(_, w)| left > w) {
                 worst = Some((p, left));
             }
         }
