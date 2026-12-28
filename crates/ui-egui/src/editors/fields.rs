@@ -61,6 +61,9 @@ pub(crate) struct OpContext {
     /// The operation's *Project onto* is on, in its form or as saved (M2m.4): a laser line has
     /// no focus height then, and an engraving's bottom is optional.
     pub projected: bool,
+    /// The focus height (`heights.top`) the operation has as saved; with *Project onto* on,
+    /// applying removes it, which a note under the switch says (M2m.4).
+    pub saved_top: Option<f64>,
     /// The rotary joint of a setup held on a rotary axis (M6.16): the operation's index angle
     /// on it is a field. `None` on the table, and for an operation whose tool axis the field
     /// does not edit (`crate::rotary::index_editable`).
@@ -100,6 +103,11 @@ fn onto_field(kind_ptr: &str, c: &OpContext, last: Field, what: &str) -> Field {
          on top and on slopes alike."
     ))
 }
+
+/// The start of the note under a laser line's *Project onto* when it replaces the operation's
+/// focus height (M2m.4).
+pub(crate) const FOCUS_HEIGHT_REPLACED: &str =
+    "The focus follows the surface in place of the focus height";
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
 pub(crate) const STEP_DOWN_OF_D: f64 = 0.25;
@@ -1457,9 +1465,10 @@ fn laser_fields(
              writes it as S = power × the machine's full-power S value (GRBL's $30), with \
              dynamic power (M4).",
         );
-    let own = match kind {
-        "laser_line" => {
-            vec![
+    let own =
+        match kind {
+            "laser_line" => {
+                vec![
             power,
             Field::new("Passes", &format!("{k}/passes"), Kind::Int { required: false })
                 .default_text("1")
@@ -1475,38 +1484,48 @@ fn laser_fields(
                     "At least 0, so the focus follows the cut into the material. The lowest \
                      focus stays above the stock's bottom.",
                 ),
-            onto_field(&k, c, Field::req("Focus tolerance (mm)", "/focus_tolerance")
-                .hint("How far the focus may lie from the surface")
-                .tooltip(
-                    "Above 0: the laser's depth of focus for the line it should burn, along \
-                     the tool axis. Where the focus would lie further from the surface under \
-                     the curve, Calculate says the line is burnt out of focus there.",
-                ), "the beam is focused"),
+            {
+                let mut f = onto_field(&k, c, Field::req("Focus tolerance (mm)", "/focus_tolerance")
+                    .hint("How far the focus may lie from the surface")
+                    .tooltip(
+                        "Above 0: the laser's depth of focus for the line it should burn, along \
+                         the tool axis. Where the focus would lie further from the surface under \
+                         the curve, Calculate says the line is burnt out of focus there.",
+                    ), "the beam is focused");
+                // Said, never dropped silently: the projection replaces the focus height.
+                if let (true, Some(z)) = (c.projected, c.saved_top) {
+                    f = f.note(&format!(
+                        "{FOCUS_HEIGHT_REPLACED} ({}): applying removes it",
+                        c.units.len(z)
+                    ));
+                }
+                f
+            },
         ]
-        }
-        _ => vec![
-            power,
-            Field::num("Line spacing (mm)", &format!("{k}/spacing"))
-                .default_text("half the spot")
-                .hint("Distance between the raster lines")
-                .tooltip(
-                    "Above 0. The default, half the laser's spot, burns every point of the \
+            }
+            _ => vec![
+                power,
+                Field::num("Line spacing (mm)", &format!("{k}/spacing"))
+                    .default_text("half the spot")
+                    .hint("Distance between the raster lines")
+                    .tooltip(
+                        "Above 0. The default, half the laser's spot, burns every point of the \
                      region, also where its edge runs nearly along the lines. Lines further \
                      apart than the spot leave unburnt strips (a warning).",
-                ),
-            Field::num("Raster angle (deg)", &format!("{k}/angle"))
-                .default_text("0")
-                .hint("Direction of the raster lines")
-                .tooltip("Degrees from +X, counter-clockwise seen from above."),
-            Field::num("Overscan (mm)", &format!("{k}/overscan"))
-                .default_text(&c.units.num(LASER_OVERSCAN))
-                .hint("How far each line runs past the region, the beam off")
-                .tooltip(
-                    "At least 0. The head reaches its speed before it burns, and steps over to \
+                    ),
+                Field::num("Raster angle (deg)", &format!("{k}/angle"))
+                    .default_text("0")
+                    .hint("Direction of the raster lines")
+                    .tooltip("Degrees from +X, counter-clockwise seen from above."),
+                Field::num("Overscan (mm)", &format!("{k}/overscan"))
+                    .default_text(&c.units.num(LASER_OVERSCAN))
+                    .hint("How far each line runs past the region, the beam off")
+                    .tooltip(
+                        "At least 0. The head reaches its speed before it burns, and steps over to \
                      the next line there.",
-                ),
-        ],
-    };
+                    ),
+            ],
+        };
     let feeds = vec![
         Field::req("Burn feed (mm/min)", "/feeds/cut")
             .hint("Speed while burning")

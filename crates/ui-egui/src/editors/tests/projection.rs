@@ -129,7 +129,8 @@ fn fill_setup_around(s: &mut Script<'_, '_>) {
 }
 
 /// A laser line with a focus height, projected in its editor: the focus height is hidden while
-/// *Project onto* is on, and the edit leaves it out; switched off again, it is back.
+/// *Project onto* is on, a note under the switch says the edit removes it, and the edit leaves
+/// it out; switched off again, it is back.
 #[test]
 fn projecting_a_laser_line_drops_its_focus_height() {
     let mut h = dome_shell();
@@ -156,6 +157,8 @@ fn projecting_a_laser_line_drops_its_focus_height() {
     assert!(shown(&h, "Focus height (mm)"));
     click(&mut h, "Project onto");
     assert!(!shown(&h, "Focus height (mm)"));
+    // Said, not dropped silently: the note under the switch names the focus height.
+    h.get_by_label_contains(crate::editors::fields::FOCUS_HEIGHT_REPLACED);
     choose(&mut h, "Surface part", "dome");
     type_into(&mut h, "Focus tolerance (mm)", "0.3");
     click(&mut h, "Apply operation");

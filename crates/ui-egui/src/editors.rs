@@ -1148,6 +1148,7 @@ impl Shell {
             }
             _ => op["kind"][kind.as_str()]["onto"].is_object(),
         };
+        ctx.saved_top = op["heights"]["top"].as_f64();
     }
 
     fn op_editor(&mut self, ui: &mut Ui, id: &str) {
