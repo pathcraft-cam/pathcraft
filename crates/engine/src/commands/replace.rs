@@ -23,9 +23,14 @@
 //! until it is switched on again, and what it then cuts is the user's to choose. Nothing is
 //! dropped without its warning (golden rule 2).
 //!
-//! A drawing's `curves` and `regions` selections carry no check value (they count in the file
-//! as it is); a curve index past the new drawing's curves is a `curve_lost` warning and stays,
-//! so planning refuses it until it is chosen again.
+//! **A drawing's `curves` and `regions`** carry no check value in the job, and are carried the
+//! same way when the file's bytes differ: a selected curve stays when the new drawing has
+//! exactly one curve equal to it (the same vertices and bulges in the same order, as
+//! imported and placed), under that curve's index there; a selected region stays when the new
+//! drawing has exactly one region with the same outer curve and holes. Every other entry is a
+//! `curve_lost` warning naming the operation and the curve or region and leaves the
+//! selection; an operation left with none is switched off and selects `all`, as above. A
+//! drawing whose closed curves cross bounds no regions, so none is carried from or into it.
 //!
 //! A drawing replaces a drawing and a 3D model a 3D model; the other way round the operations
 //! would read a part of another kind.
@@ -49,6 +54,9 @@ use crate::edit::PatchOp;
 use crate::faces::Faces;
 use crate::load::LoadedPart;
 use crate::load::PartGeom;
+use pathcraft_geom::Polyline;
+use pathcraft_geom::Region;
+use pathcraft_geom::regions_from_loops;
 use pathcraft_job::Job;
 use pathcraft_job::OpKind;
 use pathcraft_job::Part;
@@ -87,7 +95,7 @@ fn param(pointer: &str) -> Location {
     }
 }
 
-fn drawing(format: PartFormat) -> bool {
+fn is_drawing(format: PartFormat) -> bool {
     matches!(format, PartFormat::Dxf | PartFormat::Svg)
 }
 
@@ -210,8 +218,36 @@ struct Carried {
     kept: usize,
 }
 
-/// Carries the `faces` and `edges` selections on `part` that count in its old file into the
-/// new one (module docs).
+/// A drawing's curves, as placed.
+fn drawing(p: &LoadedPart) -> Option<&[Polyline]> {
+    match &p.geom {
+        PartGeom::Drawing { curves, .. } => Some(curves),
+        PartGeom::Solid(_) => None,
+    }
+}
+
+/// A drawing's regions as a `regions` selection counts them (`strategy::planar`): the even-odd
+/// regions of its closed curves, in the order of their outer curves. None when the closed
+/// curves bound no regions (they cross or touch).
+fn drawing_regions(curves: &[Polyline]) -> Vec<Region> {
+    let loops: Vec<Polyline> = curves.iter().filter(|c| c.is_closed()).cloned().collect();
+    regions_from_loops(&loops).unwrap_or_default()
+}
+
+/// The index in `new` of the one item equal to `old[entry]`; `None` when `old` has no such
+/// entry or `new` has none or several equal to it (twins cannot be told apart).
+fn same_item<T: PartialEq>(old: &[T], new: &[T], entry: u32) -> Option<u32> {
+    let item = old.get(usize::try_from(entry).ok()?)?;
+    let mut found = new.iter().enumerate().filter(|(_, n)| *n == item);
+    let (index, _) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    u32::try_from(index).ok()
+}
+
+/// Carries the selections on `part` that count in its old file into the new one (module
+/// docs): `faces` and `edges` of a 3D part, `curves` and `regions` of a drawing.
 fn carry(job: &Job, part: &Part, old: Option<&LoadedPart>, new: &LoadedPart) -> Carried {
     let mut out = Carried {
         ops: Vec::new(),
@@ -225,10 +261,7 @@ fn carry(job: &Job, part: &Part, old: Option<&LoadedPart>, new: &LoadedPart) -> 
     let mut plain = None;
     let mut threads = None;
     let mut edges = None;
-    let new_curves = match &new.geom {
-        PartGeom::Drawing { curves, .. } => Some(curves.len()),
-        PartGeom::Solid(_) => None,
-    };
+    let mut regions: Option<(Vec<Region>, Vec<Region>)> = None;
     for (s, setup) in job.setups.iter().enumerate() {
         for (o, op) in setup.operations.iter().enumerate() {
             if op.geometry.part.as_deref().or(only) != Some(part.id.as_str()) {
@@ -239,55 +272,54 @@ fn carry(job: &Job, part: &Part, old: Option<&LoadedPart>, new: &LoadedPart) -> 
             let (key, one, entries) = match &op.geometry.select {
                 Selection::Faces(f) => ("faces", "face", f),
                 Selection::Edges(e) => ("edges", "edge", e),
-                Selection::Curves(c) => {
-                    let n = new_curves.unwrap_or_default();
-                    for (i, &c) in c.iter().enumerate() {
-                        if usize::try_from(c).map_or(true, |c| c >= n) {
-                            out.diagnostics.push(Diagnostic::new(
-                                Severity::Warning,
-                                code::CURVE_LOST,
-                                format!(
-                                    "operation {} selects curve {c}, but the new file of part \
-                                     `{}` has {n} curves; choose the operation's curves again",
-                                    op.id, part.id
-                                ),
-                                Some(Location::Job {
-                                    pointer: format!("{geo}/select/curves/{i}"),
-                                }),
-                            ));
-                        }
-                    }
-                    continue;
-                }
-                Selection::All | Selection::Regions(_) => continue,
+                Selection::Curves(c) => ("curves", "curve", c),
+                Selection::Regions(r) => ("regions", "region", r),
+                Selection::All => continue,
             };
-            // A selection that counts in another file than the part's was stale before.
-            if op.geometry.faces_sha256.as_deref() != Some(part.source.sha256.as_str()) {
+            let on_solid = matches!(key, "faces" | "edges");
+            // A face selection that counts in another file than the part's was stale before.
+            if on_solid && op.geometry.faces_sha256.as_deref() != Some(part.source.sha256.as_str())
+            {
                 continue;
             }
             let mut kept = Vec::new();
             let mut lost = Vec::new();
             for (i, &entry) in entries.iter().enumerate() {
                 let at = usize::try_from(entry).ok();
-                let carried = old.and_then(solid).and_then(|(mesh, faces)| {
-                    if key == "edges" {
-                        let k = edge_key(mesh, &faces.edges().get(at?)?.vertices)?;
-                        let map = edges.get_or_insert_with(|| edge_entries(new));
-                        return *map.get(&k)?;
-                    }
-                    let (_, triangles) = if thread {
-                        faces.named_for_thread(at?)?
-                    } else {
-                        faces.named(at?)?
-                    };
-                    let k = face_key(mesh, &triangles)?;
-                    let map = if thread {
-                        threads.get_or_insert_with(|| face_entries(new, true))
-                    } else {
-                        plain.get_or_insert_with(|| face_entries(new, false))
-                    };
-                    *map.get(&k)?
-                });
+                let carried = match key {
+                    "curves" => old
+                        .and_then(drawing)
+                        .zip(drawing(new))
+                        .and_then(|(was, now)| same_item(was, now, entry)),
+                    "regions" => old
+                        .and_then(drawing)
+                        .zip(drawing(new))
+                        .and_then(|(was, now)| {
+                            let (was, now) = regions.get_or_insert_with(|| {
+                                (drawing_regions(was), drawing_regions(now))
+                            });
+                            same_item(was, now, entry)
+                        }),
+                    _ => old.and_then(solid).and_then(|(mesh, faces)| {
+                        if key == "edges" {
+                            let k = edge_key(mesh, &faces.edges().get(at?)?.vertices)?;
+                            let map = edges.get_or_insert_with(|| edge_entries(new));
+                            return *map.get(&k)?;
+                        }
+                        let (_, triangles) = if thread {
+                            faces.named_for_thread(at?)?
+                        } else {
+                            faces.named(at?)?
+                        };
+                        let k = face_key(mesh, &triangles)?;
+                        let map = if thread {
+                            threads.get_or_insert_with(|| face_entries(new, true))
+                        } else {
+                            plain.get_or_insert_with(|| face_entries(new, false))
+                        };
+                        *map.get(&k)?
+                    }),
+                };
                 match carried {
                     Some(e) if !kept.contains(&e) => kept.push(e),
                     _ => lost.push((i, entry)),
@@ -302,7 +334,11 @@ fn carry(job: &Job, part: &Part, old: Option<&LoadedPart>, new: &LoadedPart) -> 
             for &(i, entry) in &lost {
                 out.diagnostics.push(Diagnostic::new(
                     Severity::Warning,
-                    code::FACE_LOST,
+                    if on_solid {
+                        code::FACE_LOST
+                    } else {
+                        code::CURVE_LOST
+                    },
                     format!(
                         "operation {} loses {one} {entry} of part `{}`: {why} {one}; choose it \
                          again in the new file if the operation still needs it",
@@ -312,6 +348,17 @@ fn carry(job: &Job, part: &Part, old: Option<&LoadedPart>, new: &LoadedPart) -> 
                         pointer: format!("{geo}/select/{key}/{i}"),
                     }),
                 ));
+            }
+            if lost.is_empty() && &kept == entries {
+                // Every entry is what it was, where it was: nothing to write for a drawing; a
+                // 3D part's selection still takes the new file's check value.
+                if on_solid {
+                    out.ops.push(PatchOp::Add {
+                        path: format!("{geo}/faces_sha256"),
+                        value: json!(new.sha256),
+                    });
+                }
+                continue;
             }
             if kept.is_empty() {
                 out.diagnostics.push(Diagnostic::new(
@@ -331,9 +378,11 @@ fn carry(job: &Job, part: &Part, old: Option<&LoadedPart>, new: &LoadedPart) -> 
                     path: format!("{geo}/select"),
                     value: json!("all"),
                 });
-                out.ops.push(PatchOp::Remove {
-                    path: format!("{geo}/faces_sha256"),
-                });
+                if on_solid {
+                    out.ops.push(PatchOp::Remove {
+                        path: format!("{geo}/faces_sha256"),
+                    });
+                }
                 out.ops.push(PatchOp::Add {
                     path: format!("/setups/{s}/operations/{o}/enabled"),
                     value: json!(false),
@@ -343,10 +392,12 @@ fn carry(job: &Job, part: &Part, old: Option<&LoadedPart>, new: &LoadedPart) -> 
                     path: format!("{geo}/select"),
                     value: json!({ key: kept }),
                 });
-                out.ops.push(PatchOp::Add {
-                    path: format!("{geo}/faces_sha256"),
-                    value: json!(new.sha256),
-                });
+                if on_solid {
+                    out.ops.push(PatchOp::Add {
+                        path: format!("{geo}/faces_sha256"),
+                        value: json!(new.sha256),
+                    });
+                }
             }
         }
     }
@@ -376,7 +427,8 @@ impl Command for Replace {
                    `all` (`selection_lost`): choose its faces again, then switch it on. The \
                    old file is compared from its old path, or from this session's kept import \
                    when it was overwritten in place; without either no face is carried. A \
-                   `curves` index past the new drawing's curves is a `curve_lost` warning. \
+                   drawing's `curves` and `regions` are carried the same way (the same curve; \
+                   the same outer curve and holes), `curve_lost` naming each one that is not. \
                    The part is read in its own `units_in_file` unless `units_in_file` is \
                    given.\n\n\
                    Errors: `no_open_job`; `unknown_reference` for a part the job does not \
@@ -459,8 +511,8 @@ impl Command for Replace {
             )
             .at(param("/path")));
         };
-        if drawing(format) != drawing(part.source.format) {
-            let (is, new) = if drawing(format) {
+        if is_drawing(format) != is_drawing(part.source.format) {
+            let (is, new) = if is_drawing(format) {
                 ("a 3D model", "a drawing")
             } else {
                 ("a drawing", "a 3D model")
@@ -523,8 +575,8 @@ impl Command for Replace {
                     Severity::Info,
                     code::FACES_CARRIED,
                     format!(
-                        "{} picked face(s) and edge(s) of part `{}` are in the new file \
-                         unchanged and stay selected",
+                        "{} selected face(s), edge(s), curve(s) and region(s) of part `{}` \
+                         are in the new file unchanged and stay selected",
                         carried.kept, part.id
                     ),
                     Some(Location::Job {

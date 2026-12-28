@@ -157,8 +157,8 @@ impl Shell {
         still.then(|| {
             format!(
                 "Switched off by {REPLACE_FILE}: the new file of part {part} has none of the \
-                 faces this operation had picked, so it selects all of the part and cuts \
-                 nothing. Choose its faces again with Select geometry, then switch it on."
+                 geometry this operation had selected, so it selects all of the part and cuts \
+                 nothing. Choose its geometry again with Select geometry, then switch it on."
             )
         })
     }

@@ -384,25 +384,28 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "selection_lost",
         "An operation lost all its picked faces",
-        "The part reads another file that has none of the faces (or edges) the operation had \
-         picked. So that nothing is cut from faces nobody chose, the operation was switched off \
-         and its selection set to all of the part.",
-        "Choose the operation's faces again with Select geometry, then switch it on (In \
+        "The part reads another file that has none of the faces, edges, curves or regions the \
+         operation had selected. So that nothing is cut where nobody chose, the operation was \
+         switched off and its selection set to all of the part.",
+        "Choose the operation's geometry again with Select geometry, then switch it on (In \
          program). Undo takes the replacement back.",
     ),
     e(
         "curve_lost",
         "A selected curve is not in the new drawing",
-        "The part reads another drawing with fewer curves than the number this operation \
-         selects. Curves are known by their order in the file, so the others may be other \
-         curves now too.",
-        "Check the operation's curves in its editor and choose them again with Select geometry.",
+        "The part reads another drawing, and that drawing has no curve (or region) exactly like \
+         this selected one, or the old drawing was not there to compare. It left the \
+         operation's selection; curves are otherwise known only by their order in the file, \
+         which another drawing does not keep.",
+        "If the operation still needs it, choose it again in the operation's editor with Select \
+         geometry. Undo takes the replacement back.",
     ),
     e(
         "faces_carried",
         "Picked faces kept",
-        "The part's new file has these picked faces and edges unchanged, triangle for triangle, \
-         so the operations still select them.",
+        "The part's new file has these selected faces, edges, curves and regions unchanged \
+         (a face triangle for triangle, a curve vertex for vertex), so the operations still \
+         select them.",
         "Nothing to do.",
     ),
     e(

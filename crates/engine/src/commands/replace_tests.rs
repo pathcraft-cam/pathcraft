@@ -293,3 +293,241 @@ fn a_file_of_another_kind_or_a_broken_one_changes_nothing() {
         json!([])
     );
 }
+
+/// A DXF in mm with a closed LWPOLYLINE per rectangle `[x0, y0, x1, y1]`, in that order.
+fn dxf(rects: &[[f64; 4]]) -> Vec<u8> {
+    let mut t = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
+    for r in rects {
+        t += "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n";
+        for (x, y) in [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])] {
+            t += &format!("10\n{x}\n20\n{y}\n");
+        }
+    }
+    t += "0\nENDSEC\n0\nEOF\n";
+    t.into_bytes()
+}
+
+/// Square A, 20 × 20 at the origin, and square B, 50 × 50 at (100, 100).
+const A: [f64; 4] = [0.0, 0.0, 20.0, 20.0];
+const B: [f64; 4] = [100.0, 100.0, 150.0, 150.0];
+
+/// A job on the drawing `plate.dxf` (`bytes`): a profile `around` on `curves` and a pocket
+/// `inside` on `regions`.
+fn drawing_job(bytes: &[u8], curves: Value, regions: Value) -> Value {
+    crate::commands::job::example_job_with(|v| {
+        v["parts"] = json!([{
+            "id": "plate",
+            "source": { "path": "plate.dxf", "sha256": sha256::hex(bytes), "format": "dxf" },
+            "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 21]]
+        }]);
+        v["setups"][0]["stock"]["shape"]["box"] =
+            json!({ "min": [-20, -20, 0], "max": [200, 200, 21] });
+        let op = |id: &str, kind: &str, select: Value| {
+            json!({
+                "id": id, "tool": "flat6", "kind": { kind: {} },
+                "geometry": { "part": "plate", "select": select },
+                "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
+                "heights": { "bottom": -3.0 }
+            })
+        };
+        v["setups"][0]["operations"] = json!([
+            op("around", "profile", json!({ "curves": curves })),
+            op("inside", "pocket", json!({ "regions": regions })),
+        ]);
+    })
+}
+
+fn ops(r: &Registry, ctx: &mut Ctx) -> Vec<Value> {
+    get(r, ctx)["setups"][0]["operations"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// The same two squares in the other order: an index would now name the other square. Each
+/// selection follows its square to its new index, and nothing is warned of or switched off.
+#[test]
+fn a_reordered_drawing_keeps_each_selection_on_its_own_curve() {
+    let old = dxf(&[A, B]);
+    let new = dxf(&[B, A]);
+    let j = drawing_job(&old, json!([0]), json!([0]));
+    let (r, mut ctx) = open(&j, &[("w/plate.dxf", old), ("w/v2.dxf", new)]);
+    let out = r
+        .invoke(&mut ctx, "part.replace", json!({ "path": "v2.dxf" }))
+        .unwrap();
+    assert_eq!(codes(&out, "warning"), vec![]);
+    let ops = ops(&r, &mut ctx);
+    // Square A is curve 1 and region 1 of the new drawing.
+    assert_eq!(ops[0]["geometry"]["select"], json!({ "curves": [1] }));
+    assert_eq!(ops[1]["geometry"]["select"], json!({ "regions": [1] }));
+    assert_eq!(ops[0]["enabled"], json!(true));
+    assert_eq!(ops[1]["enabled"], json!(true));
+    assert_eq!(out["value"]["undo"], json!(1));
+}
+
+/// A drawing without the selected square: the selection is never read by index in the new
+/// drawing. The profile on square B and the pocket in region 1 are switched off, select all
+/// and are warned of by name, although the new drawing has a curve 0 and a region 0.
+#[test]
+fn a_curve_or_region_the_new_drawing_lacks_switches_its_operation_off() {
+    let old = dxf(&[A, B]);
+    // Square A alone, and B replaced by a smaller one elsewhere.
+    for new in [dxf(&[A]), dxf(&[[60.0, 60.0, 70.0, 70.0], A])] {
+        let j = drawing_job(&old, json!([1]), json!([1]));
+        let (r, mut ctx) = open(&j, &[("w/plate.dxf", old.clone()), ("w/v2.dxf", new)]);
+        let out = r
+            .invoke(&mut ctx, "part.replace", json!({ "path": "v2.dxf" }))
+            .unwrap();
+        let at = |o: usize, rest: &str| format!("/setups/0/operations/{o}/geometry/select{rest}");
+        assert_eq!(
+            codes(&out, "warning"),
+            vec![
+                ("curve_lost".to_owned(), at(0, "/curves/0")),
+                ("selection_lost".to_owned(), at(0, "")),
+                ("curve_lost".to_owned(), at(1, "/regions/0")),
+                ("selection_lost".to_owned(), at(1, "")),
+            ]
+        );
+        let said = out["diagnostics"].to_string();
+        assert!(said.contains("operation around loses curve 1"), "{said}");
+        assert!(said.contains("operation inside loses region 1"), "{said}");
+        for op in ops(&r, &mut ctx) {
+            assert_eq!(op["enabled"], json!(false), "{op}");
+            assert_eq!(op["geometry"]["select"], json!("all"), "{op}");
+        }
+    }
+}
+
+/// A selection of two curves keeps the one the new drawing has and loses the other; the
+/// operation stays on. A drawing changed only elsewhere leaves a selection as it is.
+#[test]
+fn a_drawing_selection_keeps_what_the_new_drawing_has() {
+    let old = dxf(&[A, B]);
+    let extra = [60.0, 0.0, 70.0, 10.0];
+    let j = drawing_job(&old, json!([0, 1]), json!([0]));
+    let (r, mut ctx) = open(
+        &j,
+        &[
+            ("w/plate.dxf", old),
+            ("w/more.dxf", dxf(&[A, B, extra])),
+            ("w/less.dxf", dxf(&[extra, B])),
+        ],
+    );
+    // One square more: both selections are what they were.
+    let out = r
+        .invoke(&mut ctx, "part.replace", json!({ "path": "more.dxf" }))
+        .unwrap();
+    assert_eq!(codes(&out, "warning"), vec![]);
+    assert_eq!(
+        out["value"]["changed"],
+        json!(["/parts/0/source/path", "/parts/0/source/sha256"])
+    );
+    // Square A gone: the profile keeps B under its index, the pocket in A is switched off.
+    let out = r
+        .invoke(&mut ctx, "part.replace", json!({ "path": "less.dxf" }))
+        .unwrap();
+    let lost: Vec<String> = codes(&out, "warning").into_iter().map(|c| c.0).collect();
+    assert_eq!(lost, ["curve_lost", "curve_lost", "selection_lost"]);
+    let ops = ops(&r, &mut ctx);
+    assert_eq!(ops[0]["geometry"]["select"], json!({ "curves": [1] }));
+    assert_eq!(ops[0]["enabled"], json!(true));
+    assert_eq!(ops[1]["enabled"], json!(false));
+}
+
+/// A STEP part's picked edges are carried by their vertex chains: of the box's twelve, those
+/// the wider box still has stay under their indices there, the others are warned of, and the
+/// selection counts in the new file.
+#[cfg(feature = "step")]
+#[test]
+fn a_step_parts_edges_are_carried_by_their_vertices() {
+    use pathcraft_import::step::box_file;
+    let old = box_file([100.0, 60.0, 20.0], false).into_bytes();
+    let new = box_file([100.0, 80.0, 20.0], false).into_bytes();
+    let all: Vec<u32> = (0..12).collect();
+    let mut j = job("block.step", "step", &old, json!({ "edges": all }));
+    j["tools"][1]["tool"]["cutter"] =
+        json!({ "kind": "chamfer", "d": 30, "angle": 90, "tip_d": 1 });
+    j["setups"][0]["operations"][0]["kind"] =
+        json!({ "chamfer": { "width": 1.0, "side": "outside" } });
+    j["setups"][0]["operations"][0]["heights"] = json!({});
+    let (r, mut ctx) = open(&j, &[("w/block.step", old), ("w/wide.step", new.clone())]);
+    let out = r
+        .invoke(&mut ctx, "part.replace", json!({ "path": "wide.step" }))
+        .unwrap();
+    let lost = codes(&out, "warning");
+    assert!(
+        lost.iter()
+            .all(|(c, at)| c == "face_lost" && at.contains("/select/edges/"))
+    );
+    let op = get(&r, &mut ctx)["setups"][0]["operations"][0].clone();
+    let kept = op["geometry"]["select"]["edges"].as_array().unwrap().len();
+    // The four edges of the face at y = 0 are what they were.
+    assert_eq!(kept, 4, "{out}");
+    assert_eq!(lost.len(), 8);
+    assert_eq!(op["geometry"]["faces_sha256"], json!(sha256::hex(&new)));
+}
+
+/// Two parts: only the selections on the replaced part are touched.
+#[test]
+fn the_other_parts_selections_stay() {
+    let block = box_stl([100.0, 60.0, 20.0], 0);
+    let taller = box_stl([100.0, 60.0, 25.0], 0);
+    let mut j = job("block.stl", "stl", &block, json!({ "faces": [2] }));
+    let mut lid = j["parts"][0].clone();
+    lid["id"] = json!("lid");
+    lid["source"]["path"] = json!("lid.stl");
+    j["parts"].as_array_mut().unwrap().push(lid);
+    let mut second = j["setups"][0]["operations"][0].clone();
+    second["id"] = json!("finish-lid");
+    second["geometry"]["part"] = json!("lid");
+    j["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(second.clone());
+    let (r, mut ctx) = open(
+        &j,
+        &[
+            ("w/block.stl", block.clone()),
+            ("w/lid.stl", block),
+            ("w/v2.stl", taller),
+        ],
+    );
+    r.invoke(
+        &mut ctx,
+        "part.replace",
+        json!({ "part": "block", "path": "v2.stl" }),
+    )
+    .unwrap();
+    let ops = get(&r, &mut ctx)["setups"][0]["operations"].clone();
+    assert_eq!(ops[0]["enabled"], json!(false));
+    assert_eq!(ops[1]["geometry"], second["geometry"]);
+    assert_eq!(ops[1]["enabled"], json!(true));
+    // Without `part`, a job of two parts asks which.
+    let e = r
+        .invoke(&mut ctx, "part.replace", json!({ "path": "v2.stl" }))
+        .unwrap_err();
+    assert_eq!(e.code, code::INVALID_PARAMS);
+}
+
+/// `units_in_file` given: the same bytes read in other units are another shape, so nothing is
+/// carried by its triangles, and the part records the units.
+#[test]
+fn other_units_are_another_shape() {
+    let stl = box_stl([4.0, 2.0, 1.0], 0);
+    let j = job("block.stl", "stl", &stl, json!({ "faces": [0] }));
+    let (r, mut ctx) = open(&j, &[("w/block.stl", stl)]);
+    let out = r
+        .invoke(
+            &mut ctx,
+            "part.replace",
+            json!({ "path": "block.stl", "units_in_file": "inch" }),
+        )
+        .unwrap();
+    let lost: Vec<String> = codes(&out, "warning").into_iter().map(|c| c.0).collect();
+    assert_eq!(lost, ["face_lost", "selection_lost"]);
+    let j = get(&r, &mut ctx);
+    assert_eq!(j["parts"][0]["units_in_file"], json!("inch"));
+    assert_eq!(j["setups"][0]["operations"][0]["enabled"], json!(false));
+}

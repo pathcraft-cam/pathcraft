@@ -88,9 +88,11 @@ pub mod code {
     /// `part.replace`: an operation kept none of its picked faces or edges, so it is switched
     /// off and selects `all` (a warning).
     pub const SELECTION_LOST: &str = "selection_lost";
-    /// `part.replace`: a selected curve index past the new drawing's curves (a warning).
+    /// `part.replace`: a selected curve or region the part's new drawing does not have (a
+    /// warning).
     pub const CURVE_LOST: &str = "curve_lost";
-    /// `part.replace`: how many picked faces and edges the new file has unchanged (an info).
+    /// `part.replace`: how many selected faces, edges, curves and regions the new file has
+    /// unchanged (an info).
     pub const FACES_CARRIED: &str = "faces_carried";
     pub const IMPORT_WARNING: &str = "import_warning";
     /// Content an import ignored because it does not change the shape (3MF materials).
