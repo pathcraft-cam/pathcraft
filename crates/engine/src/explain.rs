@@ -1237,6 +1237,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
          lines or stay inside the filled regions.",
     ),
     e(
+        "focus_off_surface",
+        "Laser out of focus on the part",
+        "A laser line projected onto a part burns with its focus farther from the part's surface \
+         than the operation's focus tolerance, or where no surface of the part lies under it.",
+        "Check the operation's focus tolerance against the laser's depth of focus, and the \
+         part it is projected onto; on steep slopes the Z axis may not follow at the burning \
+         feed, so lower the feed or use a larger tolerance.",
+    ),
+    e(
         "unburnt",
         "Parts of the drawing not burnt",
         "Some drawn lines or filled areas are never reached by the burning beam.",
