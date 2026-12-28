@@ -100,10 +100,10 @@ pub const JUDGE_AGAINST_DRAWING: &str = "Judge against the drawing";
 /// gouges (M2l.13).
 fn fixed_model_words(part: &str) -> String {
     format!(
-        "This setup is judged against the fixed model `{part}` (its model to verify against), \
-         which may not match the edited operations: a tab or a hole changed since the model was \
-         made shows as a gouge. Judge against the drawing to verify the program against a part \
-         derived from the drawing and the operations."
+        "This setup is judged against the fixed model `{part}` (its model to verify against). \
+         If a gouge is real, change the operation that cuts it. If the model is out of date \
+         (a tab or a hole changed since it was made), judge against the drawing instead: the \
+         program is then verified against a part derived from the drawing and the operations."
     )
 }
 
@@ -437,9 +437,9 @@ impl Shell {
         }
     }
 
-    /// The index of setup `setup` and its `verify_part` where the setup has one and the parts
-    /// its operations name are all drawings, so a part could be derived from the drawing and the
-    /// operations instead (architecture §3, "What a 2D job is verified against").
+    /// The index of setup `setup` and its `verify_part` where the setup has one, the parts its
+    /// operations name are all drawings and the engine can derive a part from them instead
+    /// (architecture §3, "What a 2D job is verified against").
     fn fixed_model(&self, setup: &str) -> Option<(usize, String)> {
         let job = &self.ws.job.as_ref()?.job;
         let setups = job["setups"].as_array()?;
@@ -472,7 +472,11 @@ impl Shell {
             .filter_map(op_part)
             .collect();
         let drawings = !ids.is_empty() && ids.iter().all(|id| is_drawing(id));
-        drawings.then_some((index, part))
+        // And the engine can derive one for this setup (`derived_part_refusal`: not on a rotary
+        // axis, no chamfer, thread, engraving or isolation); otherwise the next Calculate would
+        // fail for want of a part.
+        let derivable = pathcraft_engine::derived_part_refusal_json(s).is_none();
+        (drawings && derivable).then_some((index, part))
     }
 
     fn gcode_ui(&mut self, ui: &mut Ui) {

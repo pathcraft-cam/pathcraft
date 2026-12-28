@@ -34,6 +34,8 @@ pub mod nesting;
 pub use load::PartGeom;
 pub mod parts_cache;
 mod pipeline;
+pub use pipeline::derived_part_refusal;
+pub use pipeline::derived_part_refusal_json;
 pub mod plan_cache;
 pub mod play;
 pub mod pose;

@@ -2171,3 +2171,38 @@ fn a_roughing_only_setup_keeps_its_allowance() {
     assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_xy), 0.4);
     assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_z), 0.25);
 }
+
+/// M2l.13: the one rule for whether a part can be derived from a setup's drawings, which
+/// Calculate and the app's offer to judge against the drawing share: not on a rotary axis, and
+/// no enabled chamfer, thread, engraving or isolation operation.
+#[test]
+fn a_part_is_derived_only_where_the_reference_can() {
+    let job: Value = serde_json::from_slice(include_bytes!(
+        "../../../corpus/15-plate-two-tools/job.json"
+    ))
+    .unwrap();
+    let setup = job["setups"][0].clone();
+    assert_eq!(derived_part_refusal_json(&setup), None);
+    let with = |kind: Value| {
+        let mut s = setup.clone();
+        s["operations"][3]["kind"] = kind;
+        derived_part_refusal_json(&s)
+    };
+    for (kind, word) in [
+        (json!({ "chamfer": { "width": 1 } }), "chamfer"),
+        (json!({ "thread": { "major_d": 6, "pitch": 1 } }), "thread"),
+        (json!({ "engrave": {} }), "engraving"),
+        (
+            json!({ "profile": { "isolation": { "passes": 1 } } }),
+            "isolation",
+        ),
+    ] {
+        let why = with(kind).unwrap_or_default();
+        assert!(why.contains(word), "{why}");
+    }
+    // A switched-off one does not count.
+    let mut off = setup.clone();
+    off["operations"][3]["kind"] = json!({ "chamfer": { "width": 1 } });
+    off["operations"][3]["enabled"] = json!(false);
+    assert_eq!(derived_part_refusal_json(&off), None);
+}

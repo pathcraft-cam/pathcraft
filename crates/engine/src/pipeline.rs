@@ -1527,95 +1527,8 @@ fn verification_part(
             Some((*one).to_owned()),
         )),
         list if !list.is_empty() && list.iter().all(drawing) => {
-            // The derived part (D36) covers table setups only: a rotary setup's drawings are
-            // read in the operation frames of their angles (D65), which the reference does not
-            // turn.
-            if matches!(s.workholding, pathcraft_job::Workholding::Rotary { .. }) {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    "this setup turns the part on a rotary axis and its operations work on \
-                     drawings only: no part to verify against can be derived for a rotary setup \
-                     (D65); set the setup's `verify_part` to an STL, STEP or 3MF model of the \
-                     finished shape. Without a part to verify against no G-code is written",
-                )
-                .at(at("/verify_part")));
-            }
-            // The derived part has vertical walls and flat floors, and a V-carving's sloped
-            // walls (`pathcraft-reference`, M5.37); it has no bevel to judge a chamfer against.
-            if let Some(o) = s
-                .operations
-                .iter()
-                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Chamfer(_)))
-            {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    format!(
-                        "operation `{}` (chamfer) bevels edges, and the part derived from a \
-                         drawing has none (vertical walls and flat floors only); set the setup's \
-                         `verify_part` to an STL, STEP or 3MF model of the finished, chamfered \
-                         shape",
-                        o.id
-                    ),
-                )
-                .at(at("/verify_part")));
-            }
-            // Nor has it a thread (the reference derives none): the oracle judges a thread
-            // against the analytic thread it is given (`thread_specs`) inside its ring, and
-            // against the part's model everywhere else.
-            if let Some(o) = s
-                .operations
-                .iter()
-                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Thread(_)))
-            {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    format!(
-                        "operation `{}` (thread) cuts a thread, and the part derived from a \
-                         drawing has none (vertical walls and flat floors only); set the setup's \
-                         `verify_part` to an STL, STEP or 3MF model of the finished, threaded \
-                         part",
-                        o.id
-                    ),
-                )
-                .at(at("/verify_part")));
-            }
-            // The reference derives no part for an engraving (owner question D75): its own
-            // error would speak of 3D operations, so the engine says what is missing.
-            if let Some((j, op)) = s
-                .operations
-                .iter()
-                .enumerate()
-                .find(|(_, o)| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Engrave(_)))
-            {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    format!(
-                        "operation `{}` is an engraving, and no part to verify an engraving \
-                         against can be derived from a drawing yet; set the setup's \
-                         `verify_part` to an STL, STEP or 3MF model of the engraved shape. \
-                         Without a part to verify against no G-code is written",
-                        op.id
-                    ),
-                )
-                .at(at(&format!("/operations/{j}/kind"))));
-            }
-            // Nor for isolation passes (M5.9): the reference takes an outside profile to
-            // remove everything around the regions, not a band of passes.
-            if let Some((j, op)) = s.operations.iter().enumerate().find(|(_, o)| {
-                o.enabled
-                    && matches!(&o.kind, pathcraft_job::OpKind::Profile(p) if p.isolation.is_some())
-            }) {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    format!(
-                        "operation `{}` has isolation passes: isolation is judged against a \
-                         verify part; the reference does not model isolation bands. Set the \
-                         setup's `verify_part` to an STL, STEP or 3MF model of the isolated \
-                         board. Without a part to verify against no G-code is written",
-                        op.id
-                    ),
-                )
-                .at(at(&format!("/operations/{j}/kind/profile/isolation"))));
+            if let Some((field, message)) = derived_part_refusal(s) {
+                return Err(CommandError::new(code::UNSUPPORTED, message).at(at(&field)));
             }
             let cuts = setup_cuts(loaded, setup, context, parts)?;
             let mesh = pathcraft_reference::derive::derived_part(context.stock, &cuts).map_err(|e| {
@@ -1642,6 +1555,97 @@ fn verification_part(
         )
         .at(at(""))),
     }
+}
+
+/// Why no part to verify against can be derived for setup `s`, whose operations work on
+/// drawings only: its pointer within the setup and the message; `None` when one can be. The
+/// one rule for Calculate (`verification_part`) and the app, which offers to judge a setup
+/// against its drawing only where this is `None` (M2l.13).
+pub fn derived_part_refusal(s: &pathcraft_job::Setup) -> Option<(String, String)> {
+    // The derived part (D36) covers table setups only: a rotary setup's drawings are read in
+    // the operation frames of their angles (D65), which the reference does not turn.
+    if matches!(s.workholding, pathcraft_job::Workholding::Rotary { .. }) {
+        return Some((
+            "/verify_part".to_owned(),
+            "this setup turns the part on a rotary axis and its operations work on drawings \
+             only: no part to verify against can be derived for a rotary setup (D65); set the \
+             setup's `verify_part` to an STL, STEP or 3MF model of the finished shape. Without \
+             a part to verify against no G-code is written"
+                .to_owned(),
+        ));
+    }
+    let enabled = || s.operations.iter().enumerate().filter(|(_, o)| o.enabled);
+    // The derived part has vertical walls and flat floors, and a V-carving's sloped walls
+    // (`pathcraft-reference`, M5.37); it has no bevel to judge a chamfer against.
+    if let Some((_, o)) =
+        enabled().find(|(_, o)| matches!(o.kind, pathcraft_job::OpKind::Chamfer(_)))
+    {
+        return Some((
+            "/verify_part".to_owned(),
+            format!(
+                "operation `{}` (chamfer) bevels edges, and the part derived from a drawing has \
+                 none (vertical walls and flat floors only); set the setup's `verify_part` to \
+                 an STL, STEP or 3MF model of the finished, chamfered shape",
+                o.id
+            ),
+        ));
+    }
+    // Nor has it a thread (the reference derives none): the oracle judges a thread against the
+    // analytic thread it is given (`thread_specs`) inside its ring, and against the part's
+    // model everywhere else.
+    if let Some((_, o)) =
+        enabled().find(|(_, o)| matches!(o.kind, pathcraft_job::OpKind::Thread(_)))
+    {
+        return Some((
+            "/verify_part".to_owned(),
+            format!(
+                "operation `{}` (thread) cuts a thread, and the part derived from a drawing has \
+                 none (vertical walls and flat floors only); set the setup's `verify_part` to \
+                 an STL, STEP or 3MF model of the finished, threaded part",
+                o.id
+            ),
+        ));
+    }
+    // The reference derives no part for an engraving (owner question D75): its own error would
+    // speak of 3D operations, so the engine says what is missing.
+    if let Some((j, o)) =
+        enabled().find(|(_, o)| matches!(o.kind, pathcraft_job::OpKind::Engrave(_)))
+    {
+        return Some((
+            format!("/operations/{j}/kind"),
+            format!(
+                "operation `{}` is an engraving, and no part to verify an engraving against can \
+                 be derived from a drawing yet; set the setup's `verify_part` to an STL, STEP or \
+                 3MF model of the engraved shape. Without a part to verify against no G-code is \
+                 written",
+                o.id
+            ),
+        ));
+    }
+    // Nor for isolation passes (M5.9): the reference takes an outside profile to remove
+    // everything around the regions, not a band of passes.
+    if let Some((j, o)) = enabled().find(
+        |(_, o)| matches!(&o.kind, pathcraft_job::OpKind::Profile(p) if p.isolation.is_some()),
+    ) {
+        return Some((
+            format!("/operations/{j}/kind/profile/isolation"),
+            format!(
+                "operation `{}` has isolation passes: isolation is judged against a verify part; \
+                 the reference does not model isolation bands. Set the setup's `verify_part` to \
+                 an STL, STEP or 3MF model of the isolated board. Without a part to verify \
+                 against no G-code is written",
+                o.id
+            ),
+        ));
+    }
+    None
+}
+
+/// [`derived_part_refusal`] for a setup as the job file writes it; `None` also for a setup that
+/// does not read (the validator names what is wrong with it).
+pub fn derived_part_refusal_json(setup: &serde_json::Value) -> Option<String> {
+    let s: pathcraft_job::Setup = serde_json::from_value(setup.clone()).ok()?;
+    derived_part_refusal(&s).map(|(_, message)| message)
 }
 
 /// The setup's drawings in the workpiece frame, by part id, as the reference reads them.
