@@ -5,7 +5,7 @@
     "edge_offset_mm": 0.03535533905932738,
     "operations": [
       {
-        "cutting_moves": 3784,
+        "cutting_moves": 4250,
         "max": {
           "at": [
             33.311,
@@ -16,7 +16,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 0,
-          "line": 4563,
+          "line": 4544,
           "mean_axial_depth_mm": 1.6552112419508367
         },
         "name": "rough"
@@ -26,10 +26,10 @@
   "files": [
     {
       "counts": {},
-      "moves": 4829,
+      "moves": 4811,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 39438.238595595605
+      "removed_volume_mm3": 39438.238595596085
     }
   ],
   "findings": [],

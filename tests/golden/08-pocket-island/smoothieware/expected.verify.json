@@ -5,7 +5,7 @@
     "edge_offset_mm": 0.03535533905932738,
     "operations": [
       {
-        "cutting_moves": 3894,
+        "cutting_moves": 2698,
         "descending_max": {
           "at": [
             72.001,
@@ -29,7 +29,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 0,
-          "line": 5847,
+          "line": 2855,
           "mean_axial_depth_mm": 1.6435124508519003
         },
         "name": "pocket"
@@ -39,10 +39,10 @@
   "files": [
     {
       "counts": {},
-      "moves": 9677,
+      "moves": 3693,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 9803.729999997153
+      "removed_volume_mm3": 9803.699999997152
     }
   ],
   "findings": [],
@@ -57,7 +57,7 @@
     "max_gouge_mm": 0.0,
     "max_leftover_mm": 0.0,
     "part_closed": true,
-    "removed_volume_mm3": 9803.730000000001,
+    "removed_volume_mm3": 9803.700000000003,
     "sweep_error_mm": 0.0,
     "tol_gouge_mm": 0.01,
     "tol_leftover_mm": 0.02
