@@ -102,6 +102,23 @@ impl MoveClass {
         }
     }
 
+    /// The class of an IR item's motion, as the preview draws it: a move's kind, a drill
+    /// cycle's feed, an indexed reorientation; `None` for an item that does not move.
+    pub fn of_item(item: &Item) -> Option<MoveClass> {
+        match item {
+            Item::Move(mv) => Some(MoveClass::of(mv.kind)),
+            Item::Cycle(_) => Some(MoveClass::Drill),
+            Item::Reorient { .. } => Some(MoveClass::Reorient),
+            Item::ToolChange { .. }
+            | Item::Laser { .. }
+            | Item::Spindle { .. }
+            | Item::Coolant { .. }
+            | Item::Dwell { .. }
+            | Item::Pause { .. }
+            | Item::Comment(_) => None,
+        }
+    }
+
     fn of(kind: MoveKind) -> MoveClass {
         match kind {
             MoveKind::Rapid => MoveClass::Rapid,

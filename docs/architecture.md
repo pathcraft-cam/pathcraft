@@ -1532,8 +1532,10 @@ Dialect {
   entry is `unsupported`. Built (M7.10): in a `Simultaneous` block a move that turns the joint
   is written in parts with the unwrapped rotary word (§12.1; `crates/post/src/simultaneous.rs`),
   a rapid's parts as `G0`s that turn the joint only with Z at or above the clearance height and
-  move no Z while it turns; a feed move that turns it is `unsupported` until inverse-time feed
-  (M7.11).
+  move no Z while it turns. Built (M7.11): a feed move that turns it is written in inverse time
+  (§12.1, "Feed"; `crates/post/src/inverse.rs`) on a dialect whose `rotary.inverse_time` is
+  on, and is `unsupported` on any other. It is on for no dialect until M7.2 has checked
+  LinuxCNC's `G93` in its simulator.
 * **Errors, never omissions**: unsupported tool axis, rotary axis, inch output on a dialect
   without G20, or a feed above machine limits all return `PostError` with the op id and IR
   index.
@@ -1835,7 +1837,8 @@ friendly subcommand is one registry id (`SUBCOMMANDS`), `call <id>` reaches any 
 starts the MCP server. `call <id> --job <file> -o <file>` runs a command of the editing session
 (`part.transform`, `op.update`, `job.edit`, …) on a job file: `job.open`, the command,
 `job.save` to the output, which may be the job file itself; a step that fails writes nothing
-(M2m.12). Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}`, with `saved`, the
+(M2m.12). `call job.new <params> -o <file>` writes a new job the same way, without a job to open
+(M2n.9). Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}`, with `saved`, the
 result of `job.save`, after a session call; or `{"ok": false, "error"}`); exit codes 0 success,
 1 the command failed or a verification did not pass, 2 bad usage.
 
@@ -2711,7 +2714,13 @@ fixed spindle offers. Rotary roughing and finishing drop the cutter along radial
 drop-cutter takes any axis (§3). They are the operation kinds `rotary_rough` (radial levels
 from cylinder stock, `stepover` a fraction of the diameter) and `rotary_finish` (`stepover`
 in mm), each with `passes: around | along`; they take the `simultaneous` axis and it takes
-nothing else.
+nothing else. Rotary finishing's pose chains start on the surface, their `material_above`
+the stock's largest distance from the axis above the first point, so linking enters them along
+the tool axis (a rapid to its standoff, a plunge at the plunge feed, refused for a tool that
+cannot plunge), and end with a radial move out to that distance. A part reaching beyond the
+stock is an error. With no in-process material read for a turning tool axis, rotary finishing
+takes the material before it as that whole cylinder, which its shank and holder stay outside
+(`crates/strategy/src/rotary_finish/`).
 
 * **Joint-space subdivision.** The controller interpolates joints linearly. For one rotary
   joint the written path leaves the IR's line by at most `(Δa²·ρ + 2·Δa·|Δx|)/8` (Δa: the

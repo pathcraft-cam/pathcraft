@@ -931,7 +931,10 @@ impl Shell {
             };
             let mut d = d;
             if let Some(p) = pointer {
-                d.location = Some(Location::Job { pointer: p });
+                d.location = Some(Location::Job {
+                    pointer: p,
+                    at: None,
+                });
             }
             problems.push((d, field));
         }
