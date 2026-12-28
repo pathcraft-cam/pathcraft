@@ -41,6 +41,7 @@ pub mod export;
 mod failed_view;
 pub mod files;
 pub mod findings;
+mod fixtures;
 pub mod fonts;
 mod form;
 pub mod geometry_mode;
@@ -57,6 +58,7 @@ pub mod messages;
 pub mod move_turn;
 pub mod nest;
 pub mod panels;
+pub mod path_prompt;
 pub mod pcb;
 pub mod placement;
 pub mod prefs;
@@ -725,6 +727,9 @@ impl Shell {
                 .response
                 .rect
         };
+        // The fixtures of the setup the 3D view shows (M2l.6), as the job holds them; that
+        // setup's editor draws them as its fields give them when the inspector shows it.
+        self.show_job_fixtures();
         // The stock a setup's editor gives while it is edited (M2l.5): set again by that editor
         // when the inspector shows it.
         self.view.set_draft_stock(None);
@@ -886,6 +891,8 @@ impl Shell {
         self.chip_load_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
         self.recovery_ui(ui.ctx());
+        // Over whatever dialog's action it stands in for (M2l.14).
+        self.path_prompt_ui(ui.ctx());
         self.title_ui(ui.ctx());
         // The keyboard focus, visible on whatever widget has it (M2b.24).
         theme::focus_ring(ui.ctx());
@@ -967,6 +974,8 @@ mod chamfer_picking_tests;
 mod context_menu_tests;
 #[cfg(test)]
 mod crossings_tests;
+#[cfg(test)]
+mod edge_selection_tests;
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]

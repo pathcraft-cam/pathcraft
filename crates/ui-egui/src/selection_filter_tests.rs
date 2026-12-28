@@ -435,3 +435,102 @@ fn every_circle_of_the_clicked_ones_diameter_is_picked() {
     s.click(SAME_DIAMETER);
     assert_eq!(chosen(s.h), without);
 }
+
+/// M2l.15: circles of one size that a file writes with other last digits (inches, a scaled
+/// block) are one diameter to the button, which matches as closely as the import takes two
+/// values of a drawing for one, not as closely as one circle's arcs agree; a circle further
+/// off is left out although its diameter reads the same at three decimals, and the count the
+/// button shows is the number of circles it leaves chosen.
+#[test]
+fn circles_that_differ_by_rounding_are_one_diameter() {
+    use crate::geometry_mode::SAME_DIAMETER;
+    use pathcraft_engine::commands::view::CIRCLE_DIAMETER_TOL;
+    // Corpus job 9's drawing with its second circle 0.00004 mm larger in diameter (rounding)
+    // and its third 0.0004 mm larger (another size, though "6.5 mm" at three decimals).
+    let dxf = include_str!("../../../corpus/09-drill-grid/part.dxf");
+    let mut seen = 0;
+    let lines: Vec<String> = dxf
+        .lines()
+        .map(|l| {
+            if l != "3.25" {
+                return l.to_owned();
+            }
+            seen += 1;
+            match seen {
+                2 => "3.25002".to_owned(),
+                3 => "3.2502".to_owned(),
+                _ => l.to_owned(),
+            }
+        })
+        .collect();
+    assert_eq!(seen, 12);
+    let dxf = lines.join("\n");
+    // The job names its drawing by its hash: the changed drawing's.
+    let job = include_str!("../../../corpus/09-drill-grid/job.json").replace(
+        "fa4537f2e9788e9de0c73caddcde53249508454d3cb8b730f266b74555316287",
+        &pathcraft_engine::sha256::hex(dxf.as_bytes()),
+    );
+    let mut h = open(job.as_bytes(), ("part.dxf", dxf.as_bytes()));
+    let mut s = Script::new(&mut h);
+    s.click("Operation drill");
+    s.click(SELECT_GEOMETRY);
+    assert_eq!(s.shell().problem_lines(), Vec::<String>::new());
+    let errors: Vec<String> = (s.shell().log().iter())
+        .filter_map(|r| r.error.as_ref().map(|e| format!("{}: {e:?}", r.id)))
+        .collect();
+    assert_eq!(errors, Vec::<String>::new(), "{:?}", s.shell().notices());
+    let d = s
+        .shell()
+        .view()
+        .pick_scene()
+        .unwrap()
+        .drawing("plate")
+        .unwrap()
+        .clone();
+    assert_eq!(d.circles.len(), 12);
+    let of = |want: f64| {
+        let at = d
+            .diameters
+            .iter()
+            .position(|x| (x - want).abs() < 1e-9)
+            .unwrap_or_else(|| panic!("no circle of {want}: {:?}", d.diameters));
+        d.circles[at]
+    };
+    let (exact, rounded, other) = (of(6.5), of(6.50004), of(6.5004));
+    const { assert!(0.00004 < CIRCLE_DIAMETER_TOL && CIRCLE_DIAMETER_TOL < 0.0004) };
+    // All three read as one size.
+    let units = crate::units::Units::Mm;
+    assert_eq!(units.len(6.50004), units.len(6.5));
+    assert_eq!(units.len(6.5004), units.len(6.5));
+    // The three taken out of the choice, the exact one last: it is the current circle.
+    for c in [other, rounded, exact] {
+        hover_and_click(&mut s, "plate", c);
+    }
+    let before = chosen(s.h);
+    assert_eq!(before.len(), 10);
+    // The button counts the circles it leaves chosen: eleven of the twelve.
+    let (scene, mode) = (
+        s.shell().view().pick_scene().unwrap(),
+        s.shell().geometry_mode().unwrap(),
+    );
+    let counted = mode.circles_of_diameter(scene, 6.5);
+    assert_eq!(counted.len(), 11);
+    assert!(counted.contains(&rounded) && !counted.contains(&other));
+    s.click(SAME_DIAMETER);
+    let after = chosen(s.h);
+    assert!(after.contains(&exact) && after.contains(&rounded));
+    assert!(!after.contains(&other), "another size is not picked");
+    let of_this_size = after.iter().filter(|c| counted.contains(c)).count();
+    assert_eq!(of_this_size, 11, "the count shown is the count chosen");
+    // From the rounded circle the same ones are one diameter.
+    assert_eq!(mode_circles(&s, 6.50004), counted);
+}
+
+/// The circles the mode counts as of diameter `d`.
+fn mode_circles(s: &Script<'_, '_>, d: f64) -> Vec<usize> {
+    let scene = s.shell().view().pick_scene().unwrap();
+    s.shell()
+        .geometry_mode()
+        .unwrap()
+        .circles_of_diameter(scene, d)
+}

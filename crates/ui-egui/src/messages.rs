@@ -257,8 +257,8 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "File dialog failed",
         "The system's file dialog could not be shown, or it answered with a path that cannot \
          be used (not absolute); nothing was opened or saved.",
-        "Drop the file onto the window instead; on Linux, check that a desktop portal is \
-         running.",
+        "Type the file's path into the prompt that opens, or drop the file onto the window; on \
+         Linux, check that a desktop portal or zenity is installed.",
     ),
     ui(
         code::UNKNOWN_FILE_TYPE,
@@ -1164,7 +1164,7 @@ impl Shell {
         }
         let job = self.ws.job.as_ref();
         match m.location.as_ref()? {
-            Location::Job { pointer } => job_target(&job?.job, pointer, &m.scope),
+            Location::Job { pointer, .. } => job_target(&job?.job, pointer, &m.scope),
             Location::File {
                 path, pointer: p, ..
             } => {

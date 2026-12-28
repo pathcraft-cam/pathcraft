@@ -216,7 +216,7 @@ impl Strategy for Drill {
                         p.y,
                         no = crate::contour_number(i)
                     ),
-                    at: None,
+                    at: Some(Vec3::new(p.x, p.y, bottom)),
                 });
             } else if d > d_tool + HOLE_FIT {
                 // D48: drilling cuts the tool's diameter, so the hole comes out undersized.
@@ -232,7 +232,7 @@ impl Strategy for Drill {
                         p.y,
                         no = crate::contour_number(i)
                     ),
-                    at: None,
+                    at: Some(Vec3::new(p.x, p.y, bottom)),
                 });
             }
             let mut above = (top).max(r_plane - STANDOFF);

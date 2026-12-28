@@ -605,6 +605,12 @@ pub fn reads_material(kind: &OpKind) -> bool {
     }
 }
 
+/// A point of the drawing's plane for a message: `(x, y)` in mm to 0.001 mm, as the app shows
+/// lengths (`engrave::mm`), never a float's last digits (M2l.12).
+pub(crate) fn place(p: Vec2) -> String {
+    format!("({}, {})", engrave::mm(p.x), engrave::mm(p.y))
+}
+
 /// Whether an operation of `kind` plans with `Context::feed_cap`: Z-level roughing with adaptive
 /// passes, whose gate between a level's plans counts each move at the feed the machine runs it
 /// (`adaptive::cost`). Every other plan is the same whatever the machine's cutting limit and the
