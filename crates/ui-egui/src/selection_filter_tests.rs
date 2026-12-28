@@ -185,10 +185,6 @@ fn the_drill_banner_shows_a_chip_per_usable_kind() {
     assert_eq!(chip(&h, CONTOUR), Some(true));
     assert_eq!(chip(&h, PickKind::Part), None);
     assert_eq!(chip(&h, PickKind::Segment), None);
-    assert!(
-        h.query_by_label("Click contours to add or remove them")
-            .is_none()
-    );
     assert_eq!(chips_on(&h), PickKinds::of(&[CIRCLE, CONTOUR]));
     // Between the title and the buttons, circles first.
     let title = h
@@ -201,9 +197,12 @@ fn the_drill_banner_shows_a_chip_per_usable_kind() {
     assert!(circles.right() <= contours.left());
     let banner = h.state().geometry_mode().unwrap().banner.unwrap();
     assert!(banner.contains_rect(circles) && banner.contains_rect(contours));
-    // AccessKit: toggled buttons named "Pick circles" and "Pick contours".
+    // AccessKit: check boxes named "Pick circles" and "Pick contours" after "Pickable:", which
+    // read as a filter (M2l.15), below what a click adds.
+    h.get_by_label(crate::geometry_mode::FILTER);
+    h.get_by_label("Click circles and contours to add or remove them");
     for kind in [CIRCLE, CONTOUR] {
-        let n = h.get_by_role_and_label(Role::Button, kind.name());
+        let n = h.get_by_role_and_label(Role::CheckBox, kind.name());
         assert_eq!(
             n.accesskit_node().toggled(),
             Some(Toggled::True),
@@ -214,7 +213,7 @@ fn the_drill_banner_shows_a_chip_per_usable_kind() {
     s.click(CIRCLE.name());
     assert_eq!(chip(s.h, CIRCLE), Some(false));
     assert_eq!(
-        s.h.get_by_role_and_label(Role::Button, CIRCLE.name())
+        s.h.get_by_role_and_label(Role::CheckBox, CIRCLE.name())
             .accesskit_node()
             .toggled(),
         Some(Toggled::False)
@@ -354,4 +353,85 @@ fn the_keyboard_skips_greyed_contours() {
     assert_eq!(current(&s), None);
     s.key("add it", Modifiers::NONE, Key::Space);
     assert_eq!(chosen(s.h), [0]);
+}
+
+/// Corpus job 9 (twelve circles of Ø 6.5 mm and the plate's outline) with its drill's geometry
+/// being chosen: every contour chosen at the start (All of the part).
+fn drill_grid_choosing() -> Harness<'static, Shell> {
+    let mut h = open(
+        include_bytes!("../../../corpus/09-drill-grid/job.json"),
+        (
+            "part.dxf",
+            include_bytes!("../../../corpus/09-drill-grid/part.dxf"),
+        ),
+    );
+    let mut s = Script::new(&mut h);
+    s.click("Operation drill");
+    s.click(SELECT_GEOMETRY);
+    h
+}
+
+/// M2l.15: a click on a circle offers every circle of its diameter: the button adds the circles
+/// of that diameter not chosen, as a click on each would, and removes none. A click on the
+/// outline (no circle) takes the button away; with the circles' filter off it adds nothing.
+#[test]
+fn every_circle_of_the_clicked_ones_diameter_is_picked() {
+    use crate::geometry_mode::SAME_DIAMETER;
+    let mut h = drill_grid_choosing();
+    let mut s = Script::new(&mut h);
+    let d = s
+        .shell()
+        .view()
+        .pick_scene()
+        .unwrap()
+        .drawing("plate")
+        .unwrap()
+        .clone();
+    let all = chosen(s.h);
+    assert_eq!(all.len(), 13);
+    assert_eq!(d.circles.len(), 12);
+    let outline = (0..13).find(|c| !d.is_circle(*c)).unwrap();
+    assert!(
+        d.diameters.iter().all(|&x| (x - 6.5).abs() < 1e-9),
+        "{:?}",
+        d.diameters
+    );
+    // No circle clicked yet: no button.
+    assert!(s.h.query_by_label(SAME_DIAMETER).is_none());
+    let picked: Vec<usize> = d.circles[..3].to_vec();
+    for &c in &picked {
+        hover_and_click(&mut s, "plate", c);
+    }
+    let left: Vec<usize> = all
+        .iter()
+        .copied()
+        .filter(|c| !picked.contains(c))
+        .collect();
+    assert_eq!(chosen(s.h), left);
+    let before = s.shell().log().len();
+    s.click(SAME_DIAMETER);
+    assert_eq!(
+        chosen(s.h),
+        all,
+        "the three circles are back, nothing removed"
+    );
+    let ran: Vec<&str> = s.shell().log()[before..]
+        .iter()
+        .map(|r| r.id.as_str())
+        .filter(|id| *id != crate::actions::CUT_REGION)
+        .collect();
+    assert!(ran.is_empty(), "it runs no command: {ran:?}");
+    // Clicked again, it changes nothing.
+    s.click(SAME_DIAMETER);
+    assert_eq!(chosen(s.h), all);
+    // The outline is no circle: no button.
+    hover_and_click(&mut s, "plate", outline);
+    assert!(s.h.query_by_label(SAME_DIAMETER).is_none());
+    // With the circles left out of the click, the button adds none of them.
+    hover_and_click(&mut s, "plate", picked[0]);
+    let without = chosen(s.h);
+    assert!(!without.contains(&picked[0]));
+    s.click(CIRCLE.name());
+    s.click(SAME_DIAMETER);
+    assert_eq!(chosen(s.h), without);
 }

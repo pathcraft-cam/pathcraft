@@ -99,6 +99,7 @@ pub(crate) fn withheld_note(
             "keep_down: no link is offered between {total} pairs of consecutive cuts: {}",
             parts.join("; ")
         ),
+        at: None,
     })
 }
 
@@ -235,6 +236,7 @@ pub(crate) fn exhausted_note(op: &str) -> crate::Diagnostic {
              without a link)",
             super::MAX_DROPS
         ),
+        at: None,
     }
 }
 
@@ -276,6 +278,7 @@ pub(crate) fn offer_for(
                      level and down to the next, and the other cuts retract fully",
                     e.message
                 ),
+                at: None,
             }],
         )),
     }

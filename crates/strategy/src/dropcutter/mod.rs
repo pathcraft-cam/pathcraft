@@ -545,6 +545,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
                 num(b.x),
                 num(b.y)
             ),
+            at: None,
         });
     }
     for (lift, code, what, why) in [
@@ -576,6 +577,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
                     num(l.at.x),
                     num(l.at.y)
                 ),
+                at: None,
             });
         }
     }
@@ -591,6 +593,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
                 num(p.x),
                 num(p.y)
             ),
+            at: None,
         });
     }
     if chains.is_empty() {

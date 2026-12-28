@@ -477,6 +477,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 num(spacing),
                 num(wanted)
             ),
+            at: None,
         });
     }
     let (net, drops) = Net::new(&base, origin, spacing, nx, ny).map_err(drop_err)?;
@@ -1582,6 +1583,7 @@ fn report(missed: &[Missed], radius: f64, spacing: f64, pointer: &str) -> Vec<Di
                     num(rise),
                     num(spacing)
                 ),
+                at: None,
             }
         })
         .collect();
@@ -1594,6 +1596,7 @@ fn report(missed: &[Missed], radius: f64, spacing: f64, pointer: &str) -> Vec<Di
                 "{} more places rise above a level over less than the net spacing",
                 places.len() - MAX_REPORTED
             ),
+            at: None,
         });
     }
     out
@@ -1651,6 +1654,7 @@ fn noted(
         code: code::UNREACHABLE,
         pointer: pointer.to_owned(),
         message,
+        at: None,
     };
     let mut out: Vec<Diagnostic> = places
         .iter()

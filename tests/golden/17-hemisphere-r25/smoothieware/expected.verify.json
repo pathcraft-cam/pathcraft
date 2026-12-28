@@ -35,7 +35,7 @@
           "column": 1,
           "deg": 180.0,
           "file": 0,
-          "line": 80724,
+          "line": 80673,
           "mean_axial_depth_mm": 0.19664986145320196
         },
         "name": "foot"
@@ -105,10 +105,10 @@
   "files": [
     {
       "counts": {},
-      "moves": 81285,
+      "moves": 81234,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 39319.01238016777
+      "removed_volume_mm3": 39319.01238016778
     },
     {
       "counts": {},
