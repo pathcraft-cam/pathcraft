@@ -21,6 +21,7 @@ once, the end mill first:
   wider than the chamfer mill reaches beyond the outline at the stock top (7.5 mm).
 
 The stock is 150 × 150 mm with its top at the part's top. The setup is judged against the part
-itself: the tabs are leftover the oracle excuses (`ignored_leftover`), and the frame of stock
-round the slot, which the tabs hold the star to, is `unexpected_leftover` until the job can
-declare it (owner question D141); the floors hold it as it is measured.
+itself: the tabs are leftover the oracle excuses (`ignored_leftover`). The frame of stock round
+the slot, which the tabs hold the star to, is left on purpose; the job is to declare it in the
+setup's `verify_ignore` (D141) or leave it to the oracle's scrap rule (D162). Until then it is
+`unexpected_leftover`, and the floors hold it as measured.
