@@ -484,6 +484,8 @@ pub struct View3d {
     out_of_date: bool,
     /// The shell's notices on the scene (M2b.16, D59), outlined on the canvas.
     notices: Vec<ViewNotice>,
+    /// The stock a setup's form gives while it is edited (M2l.5), outlined dashed.
+    draft_stock: Option<Bounds>,
     /// One operation's toolpath shown alone or with the others dimmed (M2b.21).
     focus: Option<OperationFocus>,
     /// The canvas's response of the last frame, which the shell's context menu opens on
@@ -571,6 +573,7 @@ impl View3d {
             shown: None,
             out_of_date: false,
             notices: Vec::new(),
+            draft_stock: None,
             focus: None,
             canvas: None,
             off: Vec::new(),

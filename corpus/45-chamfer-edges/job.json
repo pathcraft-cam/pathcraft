@@ -1,0 +1,237 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "45-chamfer-edges",
+    "notes": "A 60 x 40 x 12 mm STEP block with rounded corners and a 16 mm hole through it, cut from a box along its drawn outline and hole with a 6 mm end mill; then its top outline and the hole's top edge, picked as edges, are bevelled 1.5 mm at 45 degrees with a 90 degree chamfer mill in two passes, the tip 0.5 mm below the bevel; verified against the block the reference bevels as the job says."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1,
+        "name": "6 mm flat end mill",
+        "cutter": {
+          "kind": "flat",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 3,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "chamfer12",
+      "tool": {
+        "number": 2,
+        "name": "12 mm 90 degree chamfer mill",
+        "cutter": {
+          "kind": "chamfer",
+          "d": 12,
+          "angle": 90,
+          "tip_d": 2
+        },
+        "flute_length": 6,
+        "shank_d": 12,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 4,
+        "center_cutting": true
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "block",
+      "source": {
+        "path": "part.step",
+        "sha256": "300757ceb14a953812082c4d9c073b35b485c55ed99c2ffb2f2ee0fcfd58fea6",
+        "format": "step"
+      }
+    },
+    {
+      "id": "outline",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "85c4502d2ec0e41c8cad50606ca669533dc4b0c6f7d367c31c580390ba5a97c9",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          12
+        ]
+      ]
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              60,
+              40,
+              12
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "block",
+      "operations": [
+        {
+          "id": "walls",
+          "tool": "flat6",
+          "kind": {
+            "profile": {
+              "side": "outside"
+            }
+          },
+          "geometry": {
+            "part": "outline",
+            "select": {
+              "curves": [
+                0
+              ]
+            }
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 800,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -12,
+            "step_down": 3
+          }
+        },
+        {
+          "id": "bore",
+          "tool": "flat6",
+          "kind": {
+            "pocket": {}
+          },
+          "geometry": {
+            "part": "outline",
+            "select": {
+              "curves": [
+                1
+              ]
+            }
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 800,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -12,
+            "step_down": 3
+          }
+        },
+        {
+          "id": "outline",
+          "tool": "chamfer12",
+          "kind": {
+            "chamfer": {
+              "width": 1.5,
+              "side": "outside",
+              "tip_offset": 0.5
+            }
+          },
+          "geometry": {
+            "part": "block",
+            "select": {
+              "edges": [
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ]
+            },
+            "faces_sha256": "300757ceb14a953812082c4d9c073b35b485c55ed99c2ffb2f2ee0fcfd58fea6"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 800,
+            "plunge": 300
+          },
+          "heights": {
+            "step_down": 1
+          }
+        },
+        {
+          "id": "hole",
+          "tool": "chamfer12",
+          "kind": {
+            "chamfer": {
+              "width": 1.5,
+              "side": "inside",
+              "tip_offset": 0.5
+            }
+          },
+          "geometry": {
+            "part": "block",
+            "select": {
+              "edges": [
+                1
+              ]
+            },
+            "faces_sha256": "300757ceb14a953812082c4d9c073b35b485c55ed99c2ffb2f2ee0fcfd58fea6"
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 800,
+            "plunge": 300
+          },
+          "heights": {
+            "step_down": 1
+          }
+        }
+      ]
+    }
+  ]
+}
