@@ -404,6 +404,7 @@ pub fn unreached(
                 super::num(centre.y),
                 super::num(centre.z)
             ),
+            at: None,
         });
     }
     if unsaid > 0 {
@@ -412,6 +413,7 @@ pub fn unreached(
             code: code::UNREACHABLE,
             pointer: reach.at.to_owned(),
             message: format!("{unsaid} more selected faces get no loop"),
+            at: None,
         });
     }
     Ok(selected.entries.iter().all(|f| !reached.contains(f)))

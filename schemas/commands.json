@@ -11223,6 +11223,9 @@
                 ],
                 "dialect": "grbl-1.1",
                 "id": "generic-grbl-300x300",
+                "max_cut": 4000.0,
+                "max_rpm": 24000.0,
+                "min_rpm": 8000.0,
                 "name": "Generic GRBL router 300x300",
                 "notes": "A generic 3-axis desktop router for tests and examples; not a product. Limits are typical values, check your machine."
               }
@@ -11531,6 +11534,20 @@
             "id": {
               "type": "string"
             },
+            "max_cut": {
+              "description": "The highest feed of cutting moves, mm/min (`feeds.max_cut`).",
+              "format": "double",
+              "type": "number"
+            },
+            "max_rpm": {
+              "format": "double",
+              "type": "number"
+            },
+            "min_rpm": {
+              "description": "The spindle's slowest and fastest speed, rpm (M2l.19: what a feed estimate's speed is\nheld within).",
+              "format": "double",
+              "type": "number"
+            },
             "name": {
               "type": "string"
             },
@@ -11557,6 +11574,9 @@
             "name",
             "dialect",
             "axes",
+            "min_rpm",
+            "max_rpm",
+            "max_cut",
             "notes",
             "shadows"
           ],
