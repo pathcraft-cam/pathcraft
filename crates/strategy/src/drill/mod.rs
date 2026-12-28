@@ -87,6 +87,7 @@ pub(crate) fn holes(
                 not_circles.len(),
                 list(&not_circles)
             ),
+            at: None,
         });
     }
     if !filtered.is_empty() {
@@ -99,6 +100,7 @@ pub(crate) fn holes(
                 filtered.len(),
                 list(&filtered)
             ),
+            at: None,
         });
     }
     if holes.len() > MAX_HOLES {
@@ -214,6 +216,7 @@ impl Strategy for Drill {
                         p.y,
                         no = crate::contour_number(i)
                     ),
+                    at: None,
                 });
             } else if d > d_tool + HOLE_FIT {
                 // D48: drilling cuts the tool's diameter, so the hole comes out undersized.
@@ -229,6 +232,7 @@ impl Strategy for Drill {
                         p.y,
                         no = crate::contour_number(i)
                     ),
+                    at: None,
                 });
             }
             let mut above = (top).max(r_plane - STANDOFF);
