@@ -81,6 +81,30 @@ pub const OP_KINDS: [(&str, &str); 14] = [
     ("laser_fill", "Add laser fill"),
 ];
 
+/// The text an Add button shows under its icon, by its label: the kind alone, as its group's
+/// name says what the button does ("Add 2D", "Add 3D", "Add laser"). Its label stays its
+/// accessibility name and its tooltip's title (M2l.2: at 1280 points the full names did not fit
+/// and the row showed icons alone).
+pub fn short_label(label: &str) -> Option<&'static str> {
+    Some(match label {
+        "Add facing" => "Facing",
+        "Add profile" => "Profile",
+        "Add pocket" => "Pocket",
+        "Add adaptive clearing" => "Adaptive",
+        "Add chamfer" => "Chamfer",
+        "Add drill" => "Drill",
+        "Add thread milling" => "Thread",
+        "Add engraving" => "Engrave",
+        "Add V-carving" => "V-carve",
+        "Add Z-level roughing" => "Z-level",
+        "Add raster finishing" => "Raster",
+        "Add waterline" => "Waterline",
+        "Add laser line" => "Line",
+        "Add laser fill" => "Fill",
+        _ => return None,
+    })
+}
+
 /// The operation kinds of the Add 3D group (M3.10); the others are in Add 2D.
 pub const KINDS_3D: [&str; 3] = ["zlevel", "dropcutter", "waterline"];
 
@@ -431,7 +455,10 @@ pub(crate) fn ribbon_button_note(
         {
             ActionButton::icon_only(icon, label)
         }
-        _ => action_button(label),
+        _ => match (short_label(label), action_icon(label)) {
+            (Some(short), Some(icon)) => ActionButton::new(short).icon(icon).named(label),
+            _ => action_button(label),
+        },
     }
     .tone(tone);
     let b = match size {

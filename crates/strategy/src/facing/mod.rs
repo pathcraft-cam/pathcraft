@@ -105,6 +105,7 @@ impl Strategy for Facing {
                     code: code::NOTHING_TO_CUT,
                     pointer: format!("{op}/heights"),
                     message: format!("top {top} and bottom {bottom} leave nothing to face"),
+                    at: None,
                 }],
             });
         }

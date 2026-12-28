@@ -2089,6 +2089,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
             .map_err(|_| crate::cancelled(op))?;
         diagnostics.extend(rest::report(
             &unreachable,
+            bottom,
             &format!("{op}/geometry"),
             &format!("of region {ri} the tool cannot reach, left uncut"),
         ));
@@ -2106,10 +2107,17 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
                      radius of {} mm; it is not cut",
                     b.min, b.max, a.corner_radius
                 ),
+                at: None,
             });
             continue;
         };
-        diagnostics.extend(corner_notes(&ground.corners, ri, a.corner_radius, &at));
+        diagnostics.extend(corner_notes(
+            &ground.corners,
+            ri,
+            a.corner_radius,
+            bottom,
+            &at,
+        ));
         report
             .corners
             .extend(ground.corners.iter().map(|&(p, area)| (ri, p, area)));
@@ -2311,10 +2319,16 @@ fn left_note(
     let (Some(first), Some(last)) = (zs.first(), zs.last()) else {
         return Vec::new();
     };
+    let mm = crate::engrave::mm;
     let heights = if zs.len() == 1 {
-        format!("at z = {first}")
+        format!("at z = {}", mm(*first))
     } else {
-        format!("on {} levels from z = {first} to {last}", zs.len())
+        format!(
+            "on {} levels from z = {} to {}",
+            zs.len(),
+            mm(*first),
+            mm(*last)
+        )
     };
     let big: Vec<&(Vec2, f64)> = left.iter().filter(|p| p.1 > rest::MIN_AREA).collect();
     let mut out: Vec<Diagnostic> = big
@@ -2325,10 +2339,12 @@ fn left_note(
             code: code::ENGAGEMENT_LIMITED,
             pointer: at.to_owned(),
             message: format!(
-                "about {area:.2} mm² of region {ri} near {p} {heights} is left uncut: the tool \
+                "about {area:.2} mm² of region {ri} near {} {heights} is left uncut: the tool \
                  reaches it, but not within the engagement target of {target}° (a place without \
-                 room for a loop)"
+                 room for a loop)",
+                crate::place(*p)
             ),
+            at: Some(Vec3::new(p.x, p.y, *last)),
         })
         .collect();
     if big.len() > MAX_LEFT_REPORTED {
@@ -2340,36 +2356,51 @@ fn left_note(
                 "{} more such places of region {ri} {heights}",
                 big.len() - MAX_LEFT_REPORTED
             ),
+            at: None,
         });
     }
     out
 }
 
 /// The notes for what the walls' corner radius leaves in the corners of region `ri`.
-fn corner_notes(corners: &[(Vec2, f64)], ri: usize, radius: f64, at: &str) -> Vec<Diagnostic> {
+fn corner_notes(
+    corners: &[(Vec2, f64)],
+    ri: usize,
+    radius: f64,
+    z: f64,
+    at: &str,
+) -> Vec<Diagnostic> {
     let big: Vec<&(Vec2, f64)> = corners.iter().filter(|p| p.1 > rest::MIN_AREA).collect();
-    let note = |message: String| Diagnostic {
+    let note = |message: String, p: Option<Vec2>| Diagnostic {
         severity: Severity::Info,
         code: code::ENGAGEMENT_LIMITED,
         pointer: at.to_owned(),
         message,
+        at: p.map(|p| Vec3::new(p.x, p.y, z)),
     };
     let mut out: Vec<Diagnostic> = big
         .iter()
         .take(MAX_LEFT_REPORTED)
         .map(|(p, area)| {
-            note(format!(
-                "about {area:.2} mm² of region {ri} near {p} stays in a corner on every level: \
-                 the pass along the walls keeps a corner radius of {radius} mm, since a sharper \
-                 turn cannot be cut within an engagement target"
-            ))
+            note(
+                format!(
+                    "about {area:.2} mm² of region {ri} near {} stays in a corner on every \
+                     level: the pass along the walls keeps a corner radius of {radius} mm, since \
+                     a sharper turn cannot be cut within an engagement target",
+                    crate::place(*p)
+                ),
+                Some(*p),
+            )
         })
         .collect();
     if big.len() > MAX_LEFT_REPORTED {
-        out.push(note(format!(
-            "{} more such corners of region {ri}",
-            big.len() - MAX_LEFT_REPORTED
-        )));
+        out.push(note(
+            format!(
+                "{} more such corners of region {ri}",
+                big.len() - MAX_LEFT_REPORTED
+            ),
+            None,
+        ));
     }
     out
 }
@@ -2401,6 +2432,7 @@ pub(crate) fn scale_notes(
                 feed::MIN_SCALE,
                 place(at_min.1)
             ),
+            at: None,
         });
     }
     if at_max.0 > 0 {
@@ -2416,6 +2448,7 @@ pub(crate) fn scale_notes(
                 feed::MAX_SCALE,
                 place(at_max.1)
             ),
+            at: None,
         });
     }
     out

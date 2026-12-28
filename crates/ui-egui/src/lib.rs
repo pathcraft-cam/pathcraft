@@ -41,6 +41,7 @@ pub mod export;
 mod failed_view;
 pub mod files;
 pub mod findings;
+mod fixtures;
 pub mod fonts;
 mod form;
 pub mod geometry_mode;
@@ -124,6 +125,13 @@ pub trait Dispatch {
     /// False when nothing runs that could be asked (the default).
     fn cancel(&mut self) -> bool {
         false
+    }
+
+    /// What the command [`Dispatch::start`] left running reported last (M2l.3): the stage of
+    /// its pipeline and which plans came from the cache. `None` while it reported nothing, or
+    /// when the dispatcher cannot tell (the default).
+    fn progress(&self) -> Option<pathcraft_engine::progress::Snapshot> {
+        None
     }
 }
 
@@ -663,12 +671,23 @@ impl Shell {
         // the side panels to a strip; the 3D view takes the room. An open panel starts at the
         // size the user gave it, within the same limits.
         use panels::Pane;
+        self.panes.bottom_line = !self.is_collapsed(Pane::Bottom) && self.bottom_one_line();
         let bottom = if self.is_collapsed(Pane::Bottom) {
             egui::Panel::bottom("bottom_panel_collapsed")
                 .frame(panel_frame(color::PANEL))
                 .resizable(false)
                 .exact_size(panels::BOTTOM_COLLAPSED)
                 .show(ui, |ui| self.bottom_tabs(ui))
+                .response
+                .rect
+        } else if self.panes.bottom_line {
+            // No verification yet: the panel is its tab row and a line high, and the inspector
+            // and the 3D view keep the rest (M2l.2).
+            egui::Panel::bottom("bottom_panel_line")
+                .frame(panel_frame(color::PANEL))
+                .resizable(false)
+                .exact_size(BOTTOM_MIN)
+                .show(ui, |ui| self.bottom_ui(ui))
                 .response
                 .rect
         } else {
@@ -707,6 +726,12 @@ impl Shell {
                 .response
                 .rect
         };
+        // The fixtures of the setup the 3D view shows (M2l.6), as the job holds them; that
+        // setup's editor draws them as its fields give them when the inspector shows it.
+        self.show_job_fixtures();
+        // The stock a setup's editor gives while it is edited (M2l.5): set again by that editor
+        // when the inspector shows it.
+        self.view.set_draft_stock(None);
         let inspector = if self.is_collapsed(Pane::Inspector) {
             egui::Panel::right("inspector_collapsed")
                 .frame(panels::strip_frame())
@@ -862,6 +887,7 @@ impl Shell {
         self.library_leave_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());
         self.feeds_prompt_ui(ui.ctx());
+        self.chip_load_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
         self.recovery_ui(ui.ctx());
         self.title_ui(ui.ctx());
@@ -874,7 +900,7 @@ impl Shell {
 }
 
 /// The least height of the bottom panel (its tab row and a line) and width of a side panel.
-const BOTTOM_MIN: f32 = 80.0;
+pub(crate) const BOTTOM_MIN: f32 = 80.0;
 const SIDE_MIN: f32 = 160.0;
 
 /// The default and the greatest size of the bottom panel (height) and of the side panels
@@ -946,6 +972,8 @@ mod context_menu_tests;
 #[cfg(test)]
 mod crossings_tests;
 #[cfg(test)]
+mod edge_selection_tests;
+#[cfg(test)]
 mod editor_tests;
 #[cfg(test)]
 mod empty_state_tests;
@@ -973,6 +1001,8 @@ mod pocket_picking_tests;
 mod profile_picking_tests;
 #[cfg(test)]
 mod program_bar_tests;
+#[cfg(test)]
+mod unused_parts_tests;
 
 #[cfg(test)]
 mod cut_region_tests;

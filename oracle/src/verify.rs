@@ -14,6 +14,7 @@ use crate::fixture::Obstacle;
 use crate::fixture::ToolColumn;
 use crate::fk;
 use crate::fk::PoseSegment;
+use crate::focus::FocusInput;
 use crate::heightmap::CellRect;
 use crate::heightmap::FeedContact;
 use crate::heightmap::Heightmap;
@@ -687,6 +688,39 @@ pub fn verify_laser_cancellable(
     laser: &LaserInput,
     cancel: &Cancel,
 ) -> Result<Report, Cancelled> {
+    verify_laser_focus_cancellable(files, input, laser, &FocusInput::default(), cancel)
+}
+
+/// [`verify_laser`] with the drawing's lines projected onto parts (oracle.md §2b item 7,
+/// D159): the focus of every burning move near one is judged against that part's surface.
+pub fn verify_laser_focus(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    focus: &FocusInput,
+) -> Report {
+    match verify_laser_focus_cancellable(files, input, laser, focus, &Cancel::never()) {
+        Ok(r) => r,
+        Err(Cancelled) => {
+            let mut col = Collector::default();
+            col.push(Finding::new(
+                code::CANCELLED,
+                Severity::Block,
+                "the verification stopped before its end",
+            ));
+            finish(col, Vec::new(), empty_metrics(0.0))
+        }
+    }
+}
+
+/// [`verify_laser_focus`] that checks `cancel` as [`verify_laser_cancellable`] does.
+pub fn verify_laser_focus_cancellable(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    focus: &FocusInput,
+    cancel: &Cancel,
+) -> Result<Report, Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
     let tol = match Tolerances::owner() {
@@ -761,8 +795,80 @@ pub fn verify_laser_cancellable(
             Err(Ok(m)) => col.push(Finding::new(code::UNSUPPORTED, Severity::Block, m)),
             Err(Err(Cancelled)) => return Err(Cancelled),
         }
+        laser_focus(
+            &lz.pieces,
+            &lz.input,
+            focus,
+            tol.laser_track_mm,
+            cancel,
+            &mut col,
+            &mut metrics,
+        )?;
     }
-    Ok(finish(col, file_reports, metrics))
+    let mut report = finish(col, file_reports, metrics);
+    report.motion = std::mem::take(&mut run.motion);
+    Ok(report)
+}
+
+/// The focus of a laser program's projected lines (oracle.md §2b item 7, D159): bad focus
+/// data is `invalid_input`, a focus past its tolerance `focus_off_surface`.
+fn laser_focus(
+    pieces: &[BurnPiece],
+    laser: &LaserInput,
+    focus: &FocusInput,
+    track: f64,
+    cancel: &Cancel,
+    col: &mut Collector,
+    metrics: &mut Metrics,
+) -> Result<(), Cancelled> {
+    if let Err(m) = focus.check(laser) {
+        col.push(Finding::new(
+            code::INVALID_INPUT,
+            Severity::Block,
+            format!("laser focus: {m}"),
+        ));
+        return Ok(());
+    }
+    let r = match crate::focus::judge_focus(pieces, laser, focus, track, cancel) {
+        Ok(r) => r,
+        Err(Ok(m)) => {
+            col.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
+            return Ok(());
+        }
+        Err(Err(c)) => return Err(c),
+    };
+    metrics.laser_focus_off_mm = r.worst_mm;
+    for (&(fi, line), off) in &r.off {
+        let p = off.at;
+        let f = match off.height {
+            Some(h) => Finding::new(
+                code::FOCUS_OFF_SURFACE,
+                Severity::Block,
+                format!(
+                    "the focus lies {} mm {} the surface of `{}` (focus tolerance {} mm)",
+                    h.abs(),
+                    if h > 0.0 { "above" } else { "below" },
+                    off.surface,
+                    off.tolerance
+                ),
+            )
+            .value(h.abs()),
+            None => Finding::new(
+                code::FOCUS_OFF_SURFACE,
+                Severity::Block,
+                format!(
+                    "the beam burns a line projected onto `{}` where no surface of it lies under the focus",
+                    off.surface
+                ),
+            ),
+        };
+        col.push(
+            f.at_line(fi, line, off.column)
+                .point(p.x, p.y, p.z)
+                .limit(off.tolerance),
+        );
+    }
+    Ok(())
 }
 
 /// A point of a sequence: after the first `line` lines of file `file` (0: before its first
@@ -1215,6 +1321,7 @@ fn empty_metrics(cell: f64) -> Metrics {
         fine_cells: 0,
         laser_coverage_pct: None,
         laser_off_track_mm: None,
+        laser_focus_off_mm: None,
         part_closed: false,
         runtime_ms: None,
     }
@@ -2636,20 +2743,23 @@ impl<'a> Run<'a> {
             Some(cyl) => self.rotary_known(st, ev, &cyl, from, to, col),
             None => false,
         };
-        // Rotary motion (M6.6): a rapid that turns a rotary joint under the clearance cylinder
-        // is judged (`rapid`); anything else that turns one is not verified yet. The move that
-        // first sets an angle turns the joint from wherever it stood (D66).
+        // Rotary motion: a rapid that turns a rotary joint under the clearance cylinder is
+        // judged (`rapid`, M6.6), a feed move on the tri-dexel stock (M7.6), and a laser
+        // program's move for its beam (M7.8); anything else that turns one is refused. The move
+        // that first sets an angle turns the joint from wherever it stood (D66).
         let rotating = sets_angle || from.a != to.a || from.b != to.b || from.c != to.c;
         if rotating {
             let why = if arc.is_some() {
                 Some("a rotary joint moves in an arc, which is not verified")
-            } else if self.laser.is_some() {
-                Some("a rotary joint moves in a laser program, which is not verified yet")
             } else if self.cylinder.is_none() {
                 Some(
                     "a rotary joint moves under a plane clearance: rotary work needs the \
                      clearance cylinder (architecture §12.1)",
                 )
+            } else if self.laser.is_some() {
+                // A laser program's rotary moves are read (M7.8): `laser_motion` judges the
+                // beam and refuses the geometric checks by name.
+                None
             } else if self.rotary.is_none()
                 && self
                     .input
@@ -2735,7 +2845,32 @@ impl<'a> Run<'a> {
             self.inverse_time_record(st, ev, from, to, f, len, shares, arc);
         }
         if self.laser.is_some() {
-            self.laser_motion(st, ev, from, to, feed.is_some(), arc, col);
+            // Whether the part stands turned at either end (M7.8): the laser checks of the
+            // head, the fixtures and the track read the joints' XYZ as workpiece points with
+            // the head along +Z, which holds only where the forward kinematics is the identity
+            // (exactly, at a rotary angle of 0).
+            let chain = &self.input.kinematics;
+            let plain = |j: &Joints| {
+                fk::pose_of(chain, j)
+                    .is_ok_and(|p| p.p == j.xyz && p.axis == pathcraft_geom::UnitVec3::Z)
+            };
+            // A rotary joint the program has not commanded yet stands anywhere (D66), the
+            // move that first commands it included: the part's frame is unknown there.
+            let unset = [
+                (from.a.is_some(), st.rotary_set[0]),
+                (from.b.is_some(), st.rotary_set[1]),
+                (from.c.is_some(), st.rotary_set[2]),
+            ]
+            .iter()
+            .any(|&(on, set)| on && set.is_none_or(|i| st.index <= i));
+            let turned = if unset {
+                Some(PartFrame::Unknown)
+            } else if rotating || !plain(from) || !plain(to) {
+                Some(PartFrame::Turned)
+            } else {
+                None
+            };
+            self.laser_motion(st, ev, from, to, feed.is_some(), arc, turned, col);
             return;
         }
         let Some(tool) = st.tool else {
@@ -3009,6 +3144,7 @@ impl<'a> Run<'a> {
         to: &Joints,
         feed: bool,
         arc: Option<&ArcPath>,
+        turned: Option<PartFrame>,
         col: &mut Collector,
     ) {
         let (fi, line, column) = (st.fi, ev.line, ev.column);
@@ -3017,6 +3153,51 @@ impl<'a> Run<'a> {
             return;
         };
         let burning = st.spindle_on && st.rpm > 0.0;
+        // A move with the part turned or its angle unknown (M7.8): the beam is judged as on
+        // any move (a rapid with it on is `beam_on_rapid`; the power and the end are judged at
+        // their own events), and the geometric checks are refused by name: the head against
+        // the part and the fixtures, and the burnt track and coverage against the drawing,
+        // which lies in the WCS XY plane. Its burning pieces are not added to the track.
+        if let Some(frame) = turned {
+            if !feed && burning {
+                let f = Finding::new(
+                    code::BEAM_ON_RAPID,
+                    Severity::Block,
+                    format!(
+                        "a rapid with the beam on (S{}): turn it off with S0 or M5 before every rapid",
+                        st.rpm
+                    ),
+                );
+                // The focus at the move's end in the workpiece frame, where the part's frame
+                // is known.
+                let end = match frame {
+                    PartFrame::Turned => fk::pose_of(&self.input.kinematics, to).ok(),
+                    PartFrame::Unknown => None,
+                };
+                col.push(at(match end {
+                    Some(p) => f.point(p.p.x, p.p.y, p.p.z),
+                    None => f,
+                }));
+            }
+            col.push(at(Finding::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                Severity::Block,
+                match frame {
+                    PartFrame::Turned => {
+                        "a laser program's move with the part turned: the head against the \
+                         part and the fixtures, and the burnt track and coverage against the \
+                         drawing, are not judged on a rotary move yet (M7.8)"
+                    }
+                    PartFrame::Unknown => {
+                        "a laser program's move before the program commands every rotary \
+                         joint (D66): the part may stand at any angle, so the head against the \
+                         part and the fixtures, and the burnt track and coverage against the \
+                         drawing, cannot be judged (M7.8)"
+                    }
+                },
+            )));
+            return;
+        }
         let noise = self.tol.height_noise_mm;
         let focus = lz.input.head.focus_distance;
         let (a, b) = (from.xyz, to.xyz);
@@ -3278,6 +3459,7 @@ impl<'a> Run<'a> {
             tip_speed_mm_min: length / minutes,
             tip_speed_min_mm_min: vmin,
             tip_speed_max_mm_min: vmax,
+            tip_speed_spread: crate::report::spread(vmin, vmax, length / minutes),
             joint_rates: rates,
             path,
             path_error_mm: path_error_mm.as_ref().ok().copied(),
@@ -3349,6 +3531,7 @@ impl<'a> Run<'a> {
             tip_speed_mm_min: speed,
             tip_speed_min_mm_min: speed,
             tip_speed_max_mm_min: speed,
+            tip_speed_spread: crate::report::spread(speed, speed, speed),
             joint_rates: rates,
             path,
             path_error_mm: path_error_mm.as_ref().ok().copied(),
@@ -3568,8 +3751,13 @@ impl<'a> Run<'a> {
         let low = h0.min(h1);
         let u0 = s.from.axis.get();
         let d = s.to.p - s.from.p;
-        let along_axis_only =
-            !self.rotating && s.from.axis == s.to.axis && (d - u0 * d.dot(u0)).length() == 0.0;
+        // Along the tool axis within the height noise (issue #160, the owner's option (a)): the
+        // forward kinematics at an angle that is no multiple of 90° leaves about 1e-15 mm
+        // across the axis on a move straight along it. A move whose part across the axis
+        // exceeds `height_noise_mm` is no retract or approach, and stays judged as crossing.
+        let along_axis_only = !self.rotating
+            && s.from.axis == s.to.axis
+            && (d - u0 * d.dot(u0)).length() <= self.tol.height_noise_mm;
         let r = tool.shape.radius().max(tool.shape.shank_radius());
         let over = self.rotating || cyl.crossed_by(s.from.p, s.to.p, u0, r);
         // The joint-space subdivision bound (`fk_subdivision_mm`) does not enter here. This
@@ -3602,7 +3790,14 @@ impl<'a> Run<'a> {
                 .value(low)
                 .limit(cyl.radius),
             );
-            return CylinderRapid::Stop;
+            // A rapid across the part inside the cylinder is still judged against the stock,
+            // as a rapid below a table's clearance plane is (#153): on the tri-dexel, or at +Z
+            // on the heightmap. A turning one is judged at its lower end alone (D64).
+            return if !self.rotating && (self.rotary.is_some() || plus_z(s)) {
+                CylinderRapid::Inside
+            } else {
+                CylinderRapid::Stop
+            };
         }
         if plus_z(s) {
             return CylinderRapid::PlusZ;
@@ -4282,9 +4477,11 @@ impl<'a> Run<'a> {
             Ok(_) => {}
         }
         // A descent along the tool axis stops the standoff short of the stock: the stock may
-        // not reach above the end lowered by the standoff.
+        // not reach above the end lowered by the standoff. Along the axis within the height
+        // noise, as `cylinder_rapid` reads it (#160), so every descent it lets through as an
+        // approach keeps the standoff check.
         let d = b - a;
-        let along = (d - ua * d.dot(ua)).length() == 0.0 && d.dot(ua) < 0.0;
+        let along = (d - ua * d.dot(ua)).length() <= self.tol.height_noise_mm && d.dot(ua) < 0.0;
         if along {
             let stand = self.tol.rapid_standoff_mm;
             let low = b - ua * (stand - noise);
@@ -4509,7 +4706,7 @@ impl<'a> Run<'a> {
                     }
                     return false;
                 }
-                CylinderRapid::PlusZ => {}
+                CylinderRapid::PlusZ | CylinderRapid::Inside => {}
             }
             if self.rotary.is_some() {
                 if !self.checks {
@@ -5784,6 +5981,15 @@ pub(crate) struct FileState {
     arc_chords_reported: bool,
 }
 
+/// Why a laser program's move cannot be judged in the WCS as on a table (M7.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PartFrame {
+    /// The part is turned at either end of the move, or turns during it.
+    Turned,
+    /// A rotary joint the program has not commanded yet stands anywhere (D66).
+    Unknown,
+}
+
 /// What the clearance cylinder's rules leave of a rapid's piece (M6.6).
 enum CylinderRapid {
     /// A finding stops the move.
@@ -5793,6 +5999,9 @@ enum CylinderRapid {
     /// Judged on the stock model: the heightmap's checks at +Z as at any 3-axis rapid, or a
     /// rotary setup's tri-dexel (M6.8).
     PlusZ,
+    /// Inside the cylinder, reported as `rapid_clearance`, and judged on the stock model as
+    /// `PlusZ` is (#153).
+    Inside,
 }
 
 /// A table setup's holder check (M6.21): the holder stacks of the tools with holder data,

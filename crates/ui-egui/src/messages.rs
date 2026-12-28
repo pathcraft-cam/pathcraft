@@ -39,6 +39,10 @@ use pathcraft_engine::explain::explain_at;
 use serde_json::Value;
 use serde_json::json;
 
+/// What the Messages tab says while it has no message.
+pub(crate) const NO_MESSAGES: &str =
+    "No messages: the errors and warnings of your actions show here";
+
 /// Earlier messages kept at most; older ones are counted, not kept.
 pub const MAX_EARLIER: usize = 500;
 /// Messages one action adds at most; one more says how many it had beyond them.
@@ -1173,7 +1177,7 @@ impl Shell {
         }
         let job = self.ws.job.as_ref();
         match m.location.as_ref()? {
-            Location::Job { pointer } => job_target(&job?.job, pointer, &m.scope),
+            Location::Job { pointer, .. } => job_target(&job?.job, pointer, &m.scope),
             Location::File {
                 path, pointer: p, ..
             } => {
@@ -1368,10 +1372,7 @@ impl Shell {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if self.msgs.current.is_empty() {
-                    theme::hint(
-                        ui,
-                        "No messages: the errors and warnings of your actions show here",
-                    );
+                    theme::hint(ui, NO_MESSAGES);
                 }
                 let current = self.msgs.current.clone();
                 for (sev, heading) in [

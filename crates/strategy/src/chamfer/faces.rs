@@ -195,6 +195,7 @@ pub(super) fn cuts(
             code: code::FACES_DIFFER,
             pointer: format!("{}{field}", ctx.op_pointer),
             message,
+            at: None,
         };
         // The cut's lower end and how far the tip runs below it.
         let (z_end, under) = if op.width > width + WIDTH_TOL {
@@ -691,7 +692,7 @@ fn check_level(
                      bevels a level edge",
                     entries(picked, &band.faces),
                     at.z,
-                    Vec2::new(at.x, at.y),
+                    crate::place(Vec2::new(at.x, at.y)),
                     band.low,
                     band.high
                 ),
@@ -776,7 +777,7 @@ fn check_wall_below(
                              it, and the tool's tip would run into what lies there",
                             entries(picked, &band.faces),
                             band.low,
-                            Vec2::new(mid.x, mid.y)
+                            crate::place(Vec2::new(mid.x, mid.y))
                         ),
                     ));
                 }

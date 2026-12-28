@@ -40,7 +40,8 @@
           "id": "foot", "tool": "flat8",
           "kind": { "waterline": {} },
           "feeds": { "rpm": 18000, "cut": 2700, "plunge": 600 },
-          "heights": { "top": -23.3, "bottom": -26, "step_down": 0.15 }
+          "heights": { "top": -23.3, "bottom": -26, "step_down": 0.15 },
+          "linking": { "retract": "keep_down" }
         },
         {
           "id": "shallow", "tool": "ball6",
