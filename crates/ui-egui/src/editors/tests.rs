@@ -22,6 +22,7 @@ mod changed;
 mod close;
 mod ergonomics;
 mod footer;
+mod format_parity;
 mod names;
 mod slopes;
 mod stock;
