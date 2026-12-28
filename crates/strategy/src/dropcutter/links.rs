@@ -115,8 +115,10 @@ pub(crate) struct Offered {
 /// apart, for those whose ends lie at most `budget` apart in the plane, whose straight way in
 /// the plane `allowed` accepts (the operation's boundary) and that stay above the lower of
 /// their ends ([`crate::KEEP_DOWN_BELOW`]). The surface's own query budget running out ends the
-/// links there (the chains retract after); its other errors are returned. The surface's mask is
-/// not consulted: a link crosses what the passes leave out.
+/// links there (the chains retract after); its other errors are returned. The surface's slope
+/// mask is not consulted: a link crosses what the passes leave out of the slope range. Its picked
+/// faces are (M2m.5): a link stays where its cutter touches them, as the passes do, and never
+/// cuts a face the user left out.
 pub(crate) fn offer(
     chains: &[Chain],
     surf: &mut Surface,

@@ -175,15 +175,15 @@ impl PickKinds {
 /// What an operation's geometry choice can use, by its kind (`profile`, `drill`): a profile's,
 /// pocket's, adaptive clearing's, chamfer's, engraving's and laser's are contours of a drawing; a
 /// drill's and a thread milling's are its full circles and its contours (it drills or threads
-/// the circles among them and says which others it leaves); a waterline's are the faces of a 3D
-/// part (M2h.11; of the operations the job format lets select faces,
+/// the circles among them and says which others it leaves); a waterline's and a raster's are the
+/// faces of a 3D part (M2h.11, M2m.5; of the operations the job format lets select faces,
 /// `pathcraft_job::OpKind::reads_faces`, those whose strategy cuts them,
 /// `pathcraft_strategy::cuts_faces`); facing and the other 3D operations work on a whole
 /// part. The 2D kinds and the kinds that read faces have a geometry choice in the 3D view
 /// (`crate::geometry_mode`). A pocket on a 3D part picks faces instead ([`usable_on`]).
 pub fn usable_by(op_kind: &str) -> PickKinds {
     match op_kind {
-        "waterline" => PickKinds::of(&[PickKind::Face]),
+        "waterline" | "dropcutter" => PickKinds::of(&[PickKind::Face]),
         "drill" | "thread" => PickKinds::of(&[PickKind::Circle, PickKind::Contour]),
         "profile" | "pocket" | "adaptive" | "chamfer" | "engrave" | "vcarve" | "laser_line"
         | "laser_fill" => PickKinds::of(&[PickKind::Contour]),

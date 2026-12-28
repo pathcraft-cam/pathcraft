@@ -34,7 +34,7 @@ use pathcraft_mesh::Mesh;
 
 /// A facet whose slope lies within this (in the cosine) of the range's end is in the range: the
 /// ends are inclusive despite rounding.
-const COS_TOL: f64 = 1e-12;
+pub(crate) const COS_TOL: f64 = 1e-12;
 
 /// The cutter positions whose footprint covers part of a facet in a slope range.
 pub struct SlopeRegion {

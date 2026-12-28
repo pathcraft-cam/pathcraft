@@ -1109,6 +1109,7 @@ fn on_one_thread_a_cancel_stops_the_raster_at_its_checkpoint() {
 }
 
 mod body;
+mod faces;
 
 /// The drop-cutter models cones (M5.14), but raster finishing does not take one yet: a V-bit,
 /// a chamfer mill or an engraver is `unsupported` at the tool, never rastered untested.

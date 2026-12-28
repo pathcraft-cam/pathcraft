@@ -15,7 +15,9 @@ use super::body::HeightGrid;
 use super::body::Kind;
 use super::body::Material;
 use super::body::Piece;
+use crate::contact::ContactMask;
 use crate::slope::SlopeRegion;
+use std::collections::BTreeSet;
 
 /// How far (mm) a straight move may dip below the cutter-location surface between two samples:
 /// the chordal tolerance. A move is accepted when its mid-point lies within half of it (on a
@@ -80,6 +82,12 @@ pub struct Surface<'a> {
     /// surface's own, so a stretch outside the mask between two samples inside it stays on the
     /// surface.
     pub mask: Option<&'a SlopeRegion>,
+    /// Where the passes may cut by their contact (picked faces, M2m.5, `crate::contact`): a
+    /// sample whose cutter touches the part elsewhere is left out, as one outside `mask` is,
+    /// with the same refinement between samples. `None`: everywhere.
+    pub faces: Option<&'a ContactMask>,
+    /// The labels (picked faces) the kept samples' contacts lie on.
+    pub reached: BTreeSet<u32>,
     /// The tool above its flutes (shank, holder), each piece grown by the radial allowance.
     body: Vec<Section<'a>>,
     /// The part's height per cell, which skips a piece where the part stays below it.
@@ -235,6 +243,8 @@ pub struct Fork {
     pub floored: Option<(Vec2, usize)>,
     pub shank_lift: Option<Lift>,
     pub holder_lift: Option<Lift>,
+    /// The labels its kept samples' contacts lie on.
+    pub reached: BTreeSet<u32>,
 }
 
 impl<'a> Surface<'a> {
@@ -262,6 +272,8 @@ impl<'a> Surface<'a> {
             limit: budget,
             floored: None,
             mask: None,
+            faces: None,
+            reached: BTreeSet::new(),
             body: Vec::new(),
             grid: None,
             material: None,
@@ -419,6 +431,15 @@ impl<'a> Surface<'a> {
     /// The tip height at `p`, `None` where the cutter has no part beneath it. The pieces above
     /// the flutes raise it where they would otherwise enter the part, which is counted.
     pub fn at(&mut self, p: Vec2) -> Result<Option<f64>, SurfaceError> {
+        Ok(self.at_contact(p)?.map(|(z, _)| z))
+    }
+
+    /// [`Surface::at`] with the cutter's own contact with the part (the pieces above the
+    /// flutes may hold the tip higher).
+    fn at_contact(
+        &mut self,
+        p: Vec2,
+    ) -> Result<Option<(f64, pathcraft_mesh::Contact)>, SurfaceError> {
         self.spend()?;
         let Some(c) = self.drop.drop_at(Vec3::new(p.x, p.y, 0.0))? else {
             return Ok(None);
@@ -439,7 +460,7 @@ impl<'a> Surface<'a> {
                 }
             }
         }
-        Ok(self.height(p, Some(tip), true))
+        Ok(self.height(p, Some(tip), true).map(|z| (z, c)))
     }
 
     /// An upper bound of the tip height anywhere within `h` of `p` (the widened cutter's drop),
@@ -475,6 +496,8 @@ impl<'a> Surface<'a> {
             limit: self.limit,
             floored: None,
             mask: self.mask,
+            faces: self.faces,
+            reached: BTreeSet::new(),
             body: self.body.clone(),
             grid: self.grid,
             material: self.material,
@@ -493,6 +516,7 @@ impl<'a> Surface<'a> {
             floored: self.floored,
             shank_lift: self.shank_lift,
             holder_lift: self.holder_lift,
+            reached: self.reached,
         })
     }
 
@@ -513,6 +537,7 @@ impl<'a> Surface<'a> {
         };
         self.shank_lift = Lift::merge(self.shank_lift, f.shank_lift);
         self.holder_lift = Lift::merge(self.holder_lift, f.holder_lift);
+        self.reached.extend(f.reached.iter().copied());
         true
     }
 
@@ -641,16 +666,27 @@ impl<'a> Surface<'a> {
         Ok((a, za, b, off_part))
     }
 
-    /// The tip height at `p` where a pass may cut: `None` outside the mask (without a query)
-    /// and where the cutter has no part beneath it, which the flag tells apart (true: no part).
+    /// The tip height at `p` where a pass may cut: `None` outside the mask (without a query),
+    /// where the cutter's contact lies outside `faces`, and where the cutter has no part
+    /// beneath it, which the flag tells apart (true: no part). A kept sample's contact counts
+    /// its faces as reached.
     fn sample(&mut self, p: Vec2) -> Result<(Option<f64>, bool), SurfaceError> {
         if let Some(mask) = self.mask
             && !mask.contains(p)
         {
             return Ok((None, false));
         }
-        let z = self.at(p)?;
-        Ok((z, z.is_none()))
+        let Some((z, c)) = self.at_contact(p)? else {
+            return Ok((None, true));
+        };
+        if let Some(faces) = self.faces {
+            let on = faces.labels(&c);
+            if on.is_empty() {
+                return Ok((None, false));
+            }
+            self.reached.extend(on);
+        }
+        Ok((Some(z), false))
     }
 
     /// Appends the moves from `a` (already in `out`) to `b`: the straight move when it is

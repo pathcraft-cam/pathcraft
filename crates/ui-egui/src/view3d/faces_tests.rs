@@ -451,7 +451,7 @@ fn the_kinds_that_choose_faces_are_those_the_job_takes_them_for() {
         assert!(!offered || kind.reads_faces(), "{name}");
         assert_eq!(
             offered,
-            matches!(name, "waterline"),
+            matches!(name, "waterline" | "dropcutter"),
             "{name}: the kinds the geometry mode picks faces for"
         );
         checked += 1;

@@ -64,11 +64,13 @@ fn what_each_operation_kind_can_use() {
     assert_eq!(usable_by("drill"), PickKinds::of(&[CIRCLE, CONTOUR]));
     assert_eq!(usable_by("thread"), PickKinds::of(&[CIRCLE, CONTOUR]));
     let part = PickKinds::of(&[PART]);
-    for kind in ["facing", "zlevel", "dropcutter", ""] {
+    for kind in ["facing", "zlevel", ""] {
         assert_eq!(usable_by(kind), part, "{kind}");
     }
-    // A waterline's faces (M2h.11, `faces_tests`).
-    assert_eq!(usable_by("waterline"), PickKinds::of(&[PickKind::Face]));
+    // A waterline's and a raster's faces (M2h.11, M2m.5, `faces_tests`).
+    for kind in ["waterline", "dropcutter"] {
+        assert_eq!(usable_by(kind), PickKinds::of(&[PickKind::Face]), "{kind}");
+    }
 }
 
 /// What `v` picks at `p` within `tol` mm (a 1:1 view).

@@ -193,6 +193,12 @@ pub(crate) const FACES_NOTE: &str = "The waterline cuts only near the chosen fac
      chosen face no level reaches, such as a flat top or an underside, gets a warning after \
      Calculate.";
 
+/// The same for a raster (M2m.5): it keeps a cutter location only where the cutter touches a
+/// chosen face, and a face no pass touches is said.
+pub(crate) const RASTER_FACES_NOTE: &str = "Raster finishing cuts only where its cutter touches \
+     the chosen faces; it never cuts beside them. A chosen face no pass touches, such as a wall \
+     or an underside, gets a warning after Calculate.";
+
 /// The fields of an operation of `kind`.
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let k = format!("/kind/{kind}");
@@ -273,7 +279,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             ],
         ));
     }
-    // An operation that reads faces (M2h.11: the waterline) chooses faces of its 3D part in
+    // An operation that reads faces (M2h.11: the waterline; M2m.5: the raster) chooses faces of its 3D part in
     // the 3D view instead; with them goes the part file they count in, kept and never shown.
     // A pocket on a 3D part chooses its floor and walls the same way (M2j.9), beside the
     // contours of a drawing.
@@ -299,8 +305,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     .tooltip(
         "All of the part: every contour or region. Contours: the ones chosen in the 3D view \
          with Select geometry (open ones too). Faces: the faces of a 3D part chosen in the 3D \
-         view (waterline; a pocket's floor and walls). Facing, Z-level roughing and raster \
-         finishing work on the whole part only.",
+         view (waterline, raster finishing; a pocket's floor and walls). Facing and Z-level \
+         roughing work on the whole part only.",
     );
     // Profile, pocket and drill choose their contours in the 3D view (M2d.1).
     let select_geometry = Field::new(
@@ -330,7 +336,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     });
     // Said under the button, before anyone calculates (M2h.12).
     let select_geometry = if by_face {
-        select_geometry.note(FACES_NOTE)
+        select_geometry.note(if kind == "dropcutter" {
+            RASTER_FACES_NOTE
+        } else {
+            FACES_NOTE
+        })
     } else {
         select_geometry
     };

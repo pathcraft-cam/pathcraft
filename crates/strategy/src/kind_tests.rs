@@ -168,20 +168,20 @@ fn the_adaptive_kind_reports_bad_values_at_their_fields() {
     }
 }
 
-/// The job takes a raster's picked faces (M2m.5's shared change) before its strategy cuts them:
-/// until then the dispatch refuses them as `unsupported` at `geometry/select`, naming the kind,
-/// and `all` passes.
+/// The raster cuts its picked faces (M2m.5): the dispatch passes them to it, and refuses a
+/// raster's picked edges as `unsupported` at `geometry/select`, naming the kind.
 #[test]
-fn a_rasters_faces_are_refused_until_its_strategy_cuts_them() {
+fn a_rasters_faces_pass_the_dispatch_and_its_edges_do_not() {
     let kind: OpKind =
         serde_json::from_value(serde_json::json!({ "dropcutter": { "stepover": 1 } })).unwrap();
-    assert!(kind.reads_faces());
+    assert!(kind.reads_faces() && cuts_faces(&kind));
     let at = "/setups/0/operations/2";
-    let Some(e) = faces_refused(&kind, &Selection::Faces(vec![0]), at) else {
-        panic!("the raster's faces are refused");
+    assert!(faces_refused(&kind, &Selection::Faces(vec![0]), at).is_none());
+    assert!(faces_refused(&kind, &Selection::All, at).is_none());
+    let Some(e) = faces_refused(&kind, &Selection::Edges(vec![0]), at) else {
+        panic!("the raster's edges are refused");
     };
     assert_eq!(e.code, code::UNSUPPORTED);
     assert_eq!(e.pointer, format!("{at}/geometry/select"));
     assert!(e.message.contains("dropcutter"), "{}", e.message);
-    assert!(faces_refused(&kind, &Selection::All, at).is_none());
 }
