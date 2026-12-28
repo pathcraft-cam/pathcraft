@@ -1642,3 +1642,36 @@ fn a_stretch_pushed_out_in_its_middle_is_reported() {
         "{left} {exact}"
     );
 }
+
+/// A tiny reach on a wide part does not allocate a cell per 0.1 mm: the grid grows its cells
+/// until they are no more than the edges, and still finds each place's nearest edge exactly,
+/// inside the edges' box or far outside it.
+#[test]
+fn the_path_grid_stays_small_on_a_wide_part_and_is_exact() {
+    let v = |x: f64, y: f64| Vec2::new(x, y);
+    let edges = [
+        (v(0.0, 0.0), v(2000.0, 0.0)),
+        (v(2000.0, 0.0), v(2000.0, 2000.0)),
+        (v(2000.0, 2000.0), v(0.0, 2000.0)),
+        (v(0.0, 2000.0), v(0.0, 0.0)),
+    ];
+    let grid = super::EdgeGrid::new(&edges, 0.1).unwrap();
+    assert!(
+        grid.nx * grid.ny <= edges.len(),
+        "{} x {}",
+        grid.nx,
+        grid.ny
+    );
+    for p in [
+        v(1000.0, 3.0),
+        v(1.5, 1999.0),
+        v(-500.0, 1000.0),
+        v(5000.0, -7000.0),
+    ] {
+        let exact = edges
+            .iter()
+            .map(|&(a, b)| super::point_segment(p, a, b))
+            .fold(f64::INFINITY, f64::min);
+        assert_eq!(grid.nearest(p).0, exact, "{p:?}");
+    }
+}

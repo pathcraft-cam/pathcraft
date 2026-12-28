@@ -158,10 +158,7 @@ fn short_stretches(
     if count > MAX_STRETCH_WORK {
         return Err(too_large("places", count));
     }
-    let grid = EdgeGrid::new(edges, reach).ok_or_else(|| too_large("grid cells", usize::MAX))?;
-    if grid.refs() > MAX_STRETCH_WORK {
-        return Err(too_large("grid entries", grid.refs()));
-    }
+    let grid = EdgeGrid::new(edges, reach).map_err(|n| too_large("grid entries", n))?;
     let mut work = 0usize;
     // The largest distance of the stretches at each end point.
     let key = |p: Vec2| [(p.x + 0.0).to_bits(), (p.y + 0.0).to_bits()];
@@ -246,9 +243,11 @@ struct EdgeGrid<'a> {
 }
 
 impl<'a> EdgeGrid<'a> {
-    /// `None` when the edges' box needs more cells than [`MAX_STRETCH_WORK`] (the caller's
-    /// `too_large`).
-    fn new(edges: &'a [(Vec2, Vec2)], cell: f64) -> Option<Self> {
+    /// The grid of `edges` in cells at least `cell` wide: wider where the edges' box would
+    /// need more cells than there are edges (any width finds the same nearest edge, only more
+    /// slowly), so the cells never outnumber the edges. `Err` with the count of entries when the
+    /// edges would fill more than [`MAX_STRETCH_WORK`] (the caller's `too_large`).
+    fn new(edges: &'a [(Vec2, Vec2)], cell: f64) -> Result<Self, usize> {
         let mut min = Vec2::new(f64::INFINITY, f64::INFINITY);
         let mut max = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
         for &(a, b) in edges {
@@ -257,36 +256,48 @@ impl<'a> EdgeGrid<'a> {
                 max = Vec2::new(max.x.max(p.x), max.y.max(p.y));
             }
         }
-        if edges.is_empty() {
+        if !(min.x.is_finite() && min.y.is_finite() && max.x.is_finite() && max.y.is_finite()) {
             min = Vec2::new(0.0, 0.0);
             max = min;
         }
-        let count = |d: f64| -> Option<usize> {
-            let n = (d / cell).floor() + 1.0;
-            (n.is_finite() && n >= 1.0 && n <= MAX_STRETCH_WORK as f64).then_some(n as usize)
+        let budget = edges.len().max(1) as f64;
+        let (w, h) = ((max.x - min.x).max(0.0), (max.y - min.y).max(0.0));
+        let span = |d: f64, c: f64| (d / c).floor() + 1.0;
+        let mut cell = if cell.is_finite() && cell > 0.0 {
+            cell
+        } else {
+            1.0
         };
-        let (nx, ny) = (count(max.x - min.x)?, count(max.y - min.y)?);
-        if nx.checked_mul(ny)? > MAX_STRETCH_WORK {
-            return None;
+        // Grow the cell until the cells fit the budget: each doubling quarters their count.
+        while span(w, cell) * span(h, cell) > budget {
+            cell *= 2.0;
+            if !cell.is_finite() {
+                return Err(usize::MAX);
+            }
         }
-        let mut cells = vec![Vec::new(); nx * ny];
+        // Both counts are at most `budget`, so they fit a usize.
+        let (nx, ny) = (span(w, cell) as usize, span(h, cell) as usize);
+        let mut cells = vec![Vec::new(); nx.saturating_mul(ny)];
         let mut refs = 0usize;
         for (i, &(a, b)) in edges.iter().enumerate() {
             let ix = |x: f64| (((x - min.x) / cell).floor().max(0.0) as usize).min(nx - 1);
             let iy = |y: f64| (((y - min.y) / cell).floor().max(0.0) as usize).min(ny - 1);
+            let Ok(i) = u32::try_from(i) else {
+                return Err(edges.len());
+            };
             for y in iy(a.y.min(b.y))..=iy(a.y.max(b.y)) {
                 for x in ix(a.x.min(b.x))..=ix(a.x.max(b.x)) {
                     refs = refs.saturating_add(1);
                     if refs > MAX_STRETCH_WORK {
-                        return None;
+                        return Err(refs);
                     }
                     if let Some(c) = cells.get_mut(y * nx + x) {
-                        c.push(u32::try_from(i).ok()?);
+                        c.push(i);
                     }
                 }
             }
         }
-        Some(EdgeGrid {
+        Ok(EdgeGrid {
             edges,
             min,
             cell,
@@ -294,11 +305,6 @@ impl<'a> EdgeGrid<'a> {
             ny,
             cells,
         })
-    }
-
-    /// How many entries the cells hold.
-    fn refs(&self) -> usize {
-        self.cells.iter().map(Vec::len).sum()
     }
 
     /// The distance from `p` to its nearest edge (infinite without edges) and how many edge
@@ -309,7 +315,16 @@ impl<'a> EdgeGrid<'a> {
         let cy = ((p.y - self.min.y) / self.cell).floor();
         let mut best = f64::INFINITY;
         let mut used = 0usize;
-        let rings = self.nx.max(self.ny) + 1;
+        // Far enough to cover every cell from the place's own, inside the grid or not.
+        let far = [cx, cy, self.nx as f64 - 1.0 - cx, self.ny as f64 - 1.0 - cy]
+            .into_iter()
+            .map(f64::abs)
+            .fold(0.0, f64::max);
+        let rings = if far.is_finite() && far < (MAX_STRETCH_WORK as f64) {
+            far as usize + 1
+        } else {
+            0
+        };
         for k in 0..=rings {
             let kf = k as f64;
             if best <= (kf - 1.0) * self.cell {
