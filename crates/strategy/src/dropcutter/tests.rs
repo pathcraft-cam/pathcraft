@@ -846,6 +846,42 @@ fn a_slope_limited_raster_cuts_no_slot_beside_the_part() {
     assert!(dip <= CHORD_TOL, "{dip}");
 }
 
+/// D166: a cutter rolling over the foot of the ruler's slope, beyond the slope range's border,
+/// is kept where it overlaps no stock beyond the edge. In a stock no wider than the bar the ball
+/// rolls on over the edge (its tip below the foot of the slope, beside the wall, over air); in a
+/// wider stock it would cut the slot and is left out
+/// (`a_slope_limited_raster_cuts_no_slot_beside_the_part`).
+#[test]
+fn a_roll_off_over_air_is_kept_and_one_beside_stock_is_not() {
+    let part = ruler_bar();
+    let theta = m::atan2(2.0, 7.0);
+    let low = 1.0 - 3.0 * (1.0 - m::cos(theta));
+    let mut r = raster(0.5);
+    r.slope = Some(Slope {
+        min_deg: Some(5.0),
+        max_deg: Some(45.0),
+    });
+    let below = |stock: Aabb3| -> usize {
+        let p = plan(&r, &ctx(stock, BALL), &part).unwrap();
+        p.toolpath
+            .chains
+            .iter()
+            .flat_map(|ch| ch.points[..ch.points.len() - 1].iter().copied())
+            .filter(|q| q.z < low - 1e-6)
+            .count()
+    };
+    let flush = Aabb3 {
+        min: v3(-14.0, 0.0, 0.0),
+        max: v3(14.0, 10.0, 3.0),
+    };
+    let wide = Aabb3 {
+        min: v3(-16.0, -2.0, 0.0),
+        max: v3(16.0, 12.0, 3.0),
+    };
+    assert!(below(flush) > 0, "the roll-off over air is kept");
+    assert_eq!(below(wide), 0, "the roll-off beside stock is left out");
+}
+
 // ---- Rest finishing (M4.9) ----
 
 use crate::material::Cut;

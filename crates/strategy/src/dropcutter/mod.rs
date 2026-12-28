@@ -401,6 +401,14 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         .and_then(|s| s.with_body(&pieces, a_xy, &grid, material.as_ref()))
         .map_err(drop_err)?;
     surf.contact = region.as_ref();
+    // A contact on the range's border is kept over air alone (D166): the material before the
+    // operation, which the pieces' clearance may already have built.
+    let border = match (&region, &material) {
+        (None, _) => None,
+        (Some(_), Some(m)) => Some(m.clone()),
+        (Some(_), None) => Some(body::material(ctx, axis, surf.grown().diameter() / 2.0)?),
+    };
+    surf.border = border.as_ref();
     let spacing = sample_spacing(surf.grown(), surf.smallest_radius());
     let rings = boundary_rings(&r.boundary, ctx, surf.grown().diameter() / 2.0).map_err(|msg| {
         StrategyError::new(

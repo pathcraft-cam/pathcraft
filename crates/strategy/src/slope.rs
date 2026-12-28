@@ -17,20 +17,26 @@
 //! range, where the cutter touches nothing and rides down to the bottom: a slot round the part,
 //! which can free it.
 //!
+//! **The range's border** (D166, the owner, 2026-12-28). A contact on an edge or corner between
+//! a facet in the range and one outside it is the cutter rolling over a part's edge. It is kept
+//! only where the cutter, beyond that edge, overlaps no material that stands before the
+//! operation (the stock box, or the in-process material where earlier operations cut it;
+//! `ContactMask::over_air`): over air it finishes the edge; beside stock it would go down beside
+//! the out-of-range face and cut a slot round the part.
+//!
 //! **How each operation reads its contact.** A raster keeps a cutter location whose drop-cutter
 //! contact lies on a facet in the range, or on an edge or corner every facet at which is in it
-//! (`crate::contact`): rolling over the convex edge at the range's border, the cutter would go
-//! down beside an out-of-range wall.
+//! (`crate::contact`), or on the range's border over air.
 //!
 //! A waterline reads the contact of its vertex cutter dropped at a loop vertex, where the drop
 //! lands on the level (within the waterline's face band, `waterline::faces::band`). A contact
 //! in the range keeps the vertex. A contact out of it keeps the vertex while the cutter comes
 //! within the band of a facet in the range below the level plus the band (the test of a face
 //! selection, `waterline::faces`, with those facets as the faces), unless the contact lies on
-//! the range's border (an edge or corner a facet in the range has): two ranges share the
-//! positions near their dividing slope, as their loops between levels need, and the facets of
-//! a tessellated surface, which scatter about the dividing slope, do not cut its loops into
-//! pieces; but a cutter rolled off the range beside the part is left out. Beside a vertical
+//! the range's border, where the border's own rule decides: two ranges share the positions
+//! near their dividing slope, as their loops between levels need, and the facets of a
+//! tessellated surface, which scatter about the dividing slope, do not cut its loops into
+//! pieces; but a cutter rolled off the range beside stock is left out. Beside a vertical
 //! wall the loop lies where the cutter at the level just clears the wall, and a drop there lands
 //! off the level (on the floor below, or the wall's top above): the band's test alone reads it.
 

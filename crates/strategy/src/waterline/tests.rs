@@ -982,6 +982,65 @@ fn a_slope_limited_waterline_cuts_no_slot_beside_the_part() {
 /// 10°–20°, the waterline finishes the wall only within its band (the step down) above the
 /// slope, where its cutter comes within the band of the slope's facets; above that the wall's
 /// loops are left out, as is the top.
+/// D166: in a stock no wider than the ruler bar, the waterline's loops whose ball rolls over
+/// the slopes' foot edge beside the walls are over air, and kept.
+#[test]
+fn a_waterline_roll_off_over_air_is_kept() {
+    let section = [
+        (14.0, 0.0),
+        (-14.0, 0.0),
+        (-14.0, 1.0),
+        (-7.0, 3.0),
+        (7.0, 3.0),
+        (14.0, 1.0),
+    ];
+    let mut b = Builder::default();
+    let a: Vec<u32> = section.iter().map(|&(x, z)| b.v(v3(x, 0.0, z))).collect();
+    let e: Vec<u32> = section.iter().map(|&(x, z)| b.v(v3(x, 10.0, z))).collect();
+    for k in 0..6 {
+        let j = (k + 1) % 6;
+        b.quad(a[k], a[j], e[j], e[k]);
+    }
+    for k in 1..5 {
+        b.tri(a[0], a[k + 1], a[k]);
+        b.tri(e[0], e[k], e[k + 1]);
+    }
+    let part = b.mesh();
+    let stock = Aabb3 {
+        min: v3(-14.0, 0.0, 0.0),
+        max: v3(14.0, 10.0, 3.0),
+    };
+    let c = ctx(stock, Cutter::Ball { d: 6.0 }, step(0.5));
+    let shallow = Waterline {
+        slope: Some(Slope {
+            min_deg: None,
+            max_deg: Some(45.0),
+        }),
+        ..Waterline::default()
+    };
+    let full = super::plan(&Waterline::default(), &c, &part).unwrap();
+    assert!(
+        full.toolpath
+            .chains
+            .iter()
+            .any(|ch| ch.points.iter().any(|q| q.z < 0.5)),
+        "the whole part's waterline runs round the sides"
+    );
+    let p = super::plan(&shallow, &c, &part).unwrap();
+    let theta = m::atan2(2.0, 7.0);
+    let low = 1.0 - 3.0 * (1.0 - m::cos(theta));
+    // Beside the walls the ball rolls over the slopes' foot edge, over air (D166): kept below
+    // the foot of the slopes.
+    let rolled = p
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|ch| ch.points[..ch.points.len() - 1].iter().copied())
+        .filter(|q| q.z < low - 0.01)
+        .count();
+    assert!(rolled > 0);
+}
+
 #[test]
 fn a_wall_above_a_slope_in_range_is_finished_only_within_the_band() {
     let section = [

@@ -82,6 +82,9 @@ pub struct Surface<'a> {
     /// mid-points are the surface's own, so a stretch outside it between two samples inside it
     /// stays on the surface. `None`: everywhere.
     pub contact: Option<&'a ContactMask>,
+    /// What stands before the operation, for a contact on `contact`'s border: kept where the
+    /// cutter beyond the border overlaps none of it (D166, [`ContactMask::over_air`]).
+    pub border: Option<&'a Material>,
     /// The labels the kept samples' contacts lie on.
     pub reached: BTreeSet<u32>,
     /// The tool above its flutes (shank, holder), each piece grown by the radial allowance.
@@ -268,6 +271,7 @@ impl<'a> Surface<'a> {
             limit: budget,
             floored: None,
             contact: None,
+            border: None,
             reached: BTreeSet::new(),
             body: Vec::new(),
             grid: None,
@@ -491,6 +495,7 @@ impl<'a> Surface<'a> {
             limit: self.limit,
             floored: None,
             contact: self.contact,
+            border: self.border,
             reached: BTreeSet::new(),
             body: self.body.clone(),
             grid: self.grid,
@@ -661,14 +666,19 @@ impl<'a> Surface<'a> {
     }
 
     /// The tip height at `p` where a pass may cut: `None` where the cutter's contact lies
-    /// outside `contact` and where the cutter has no part beneath it, which the flag tells apart
+    /// outside `contact` (on its border: unless over air, `border`) and where the cutter has no part beneath it, which the flag tells apart
     /// (true: no part). A kept sample's contact counts its labels as reached.
     fn sample(&mut self, p: Vec2) -> Result<(Option<f64>, bool), SurfaceError> {
         let Some((z, c)) = self.at_contact(p)? else {
             return Ok((None, true));
         };
         if let Some(mask) = self.contact {
-            let on = mask.labels(&c);
+            let mut on = mask.labels(&c);
+            if on.is_empty()
+                && let Some(m) = self.border
+            {
+                on = mask.over_air(&c, p, self.grown.diameter() / 2.0, z, m);
+            }
             if on.is_empty() {
                 return Ok((None, false));
             }

@@ -405,6 +405,8 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             Some((
                 ContactMask::new(part, range.labels()),
                 faces::Selected::new(part, Some(range.labels()), &[0], &slope_at)?,
+                // A contact on the range's border is kept over air alone (D166).
+                crate::dropcutter::body::material(ctx, axis, vertex_c.diameter() / 2.0)?,
             ))
         }
         None => None,
@@ -570,7 +572,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         // The slope range's facets (`crate::slope`): the vertex cutter's contact where its drop
         // lands on the level (within the band), else the band's test, as for faces.
         let in_range_surface = match &region {
-            Some((_, r)) => Some(r.below(limit + band, &slope_at)?),
+            Some((_, r, _)) => Some(r.below(limit + band, &slope_at)?),
             None => None,
         };
         let in_range_touch = match &in_range_surface {
@@ -583,7 +585,7 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         let slope_tally = faces::Tally::new(in_range_touch.as_ref(), limit);
         let slope_failed: std::cell::RefCell<Option<DropError>> = std::cell::RefCell::new(None);
         let in_slope = |p: Vec2| {
-            let Some((mask, _)) = &region else {
+            let Some((mask, _, material)) = &region else {
                 return true;
             };
             match vertex.drop_at(Vec3::new(p.x, p.y, 0.0)) {
@@ -591,7 +593,15 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 // in it, as two ranges share their border (`crate::slope`), unless it lies on
                 // the range's border, where the cutter rolls off a facet in it.
                 Ok(Some(c)) if (c.tip.z - limit).abs() <= band => {
-                    mask.keeps(&c) || (!mask.on_border(&c) && slope_tally.on_faces(p, false))
+                    if mask.keeps(&c) {
+                        true
+                    } else if mask.on_border(&c) {
+                        !mask
+                            .over_air(&c, p, vertex_c.diameter() / 2.0, c.tip.z, material)
+                            .is_empty()
+                    } else {
+                        slope_tally.on_faces(p, false)
+                    }
                 }
                 Ok(_) => slope_tally.on_faces(p, false),
                 Err(e) => {
