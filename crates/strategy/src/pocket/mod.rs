@@ -520,6 +520,7 @@ impl Strategy for Pocket {
                     message: "the earlier operations of the setup left no material this pocket's \
                               tool reaches in its regions; it cuts nothing"
                         .to_owned(),
+                    at: None,
                 });
             }
         } else if chains.is_empty() && regions_cleared > 0 {
@@ -531,6 +532,7 @@ impl Strategy for Pocket {
                 message: "the earlier operations of the setup already cleared this pocket's \
                           regions down to its bottom; it cuts nothing"
                     .to_owned(),
+                at: None,
             });
         } else if chains.is_empty() {
             return err(
@@ -735,6 +737,7 @@ impl Tally {
                     feed::MIN_SCALE,
                     at(self.at_min.1)
                 ),
+                at: None,
             });
         }
         if self.at_max.0 > 0 {
@@ -749,6 +752,7 @@ impl Tally {
                     feed::MAX_SCALE,
                     at(self.at_max.1)
                 ),
+                at: None,
             });
         }
         out
@@ -885,6 +889,7 @@ impl Cleared {
                      pocket's regions, more than the {MAX_CLEARED_MOVES} the check for levels \
                      they cleared reads"
                 ),
+                at: None,
             });
             return None;
         }
@@ -905,6 +910,7 @@ impl Cleared {
                      its cutter",
                     c.tool.number, c.tool.name, c.op_pointer
                 ),
+                at: None,
             });
             return None;
         }
@@ -952,6 +958,7 @@ impl Cleared {
                              operations left could not be read at z = {z:.3} ({})",
                             e.message
                         ),
+                        at: None,
                     });
                     return Ok(0);
                 }
@@ -974,6 +981,7 @@ impl Cleared {
                     levels.len(),
                     heights.join(", ")
                 ),
+                at: None,
             });
         }
         Ok(skip)
@@ -1436,6 +1444,7 @@ fn crumb_note(crumbs: &[(f64, Vec2, f64)], op: &str) -> Option<Diagnostic> {
             crumbs.len(),
             rest::MIN_AREA
         ),
+        at: None,
     })
 }
 
@@ -1474,6 +1483,7 @@ pub(crate) fn zone(
                 "region {ri} ({} to {}) is narrower than the tool ({d} mm) plus allowance; it is not cut",
                 b.min, b.max
             ),
+            at: None,
         });
         return Ok(None);
     }

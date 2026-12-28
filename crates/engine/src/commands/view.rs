@@ -170,6 +170,10 @@ pub struct PartView {
     /// while an operation that can use them chooses its geometry (M2c.12).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curve_circles: Option<Vec<usize>>,
+    /// The diameter of each circle of `curve_circles`, in the same order, mm: the 3D view picks
+    /// every circle of a clicked one's diameter (M2l.15).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curve_circle_diameters: Option<Vec<f64>>,
     /// The triangles of each face of a STEP part (its B-rep faces), in face order (the indices
     /// of `geometry.select.faces`): face 0 is the first `face_triangles[0]` triangles of
     /// `triangles_u32`, and so on; a face may have none. Absent for a mesh part (see
@@ -643,6 +647,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 lines: None,
                 curve_lines: None,
                 curve_circles: None,
+                curve_circle_diameters: None,
                 face_triangles: None,
                 planar_faces: None,
                 faces_sha256: None,
@@ -683,6 +688,7 @@ fn part_view(id: &str, part: &PartGeom, origin: Vec3, tol: f64) -> Result<PartVi
                 lines: Some(lines),
                 curve_lines: Some(curve_lines),
                 curve_circles: Some(circles_of(curves)),
+                curve_circle_diameters: Some(circle_diameters(curves)),
                 face_triangles: None,
                 planar_faces: None,
                 faces_sha256: None,
@@ -703,6 +709,15 @@ pub(crate) fn circles_of(curves: &[Polyline]) -> Vec<usize> {
         .enumerate()
         .filter(|(_, c)| pathcraft_strategy::planar::circle(c).is_some())
         .map(|(i, _)| i)
+        .collect()
+}
+
+/// The diameters of the full circles among `curves`, in the order of [`circles_of`]
+/// (`PartView::curve_circle_diameters`).
+pub(crate) fn circle_diameters(curves: &[Polyline]) -> Vec<f64> {
+    curves
+        .iter()
+        .filter_map(|c| pathcraft_strategy::planar::circle(c).map(|(_, d)| d))
         .collect()
 }
 

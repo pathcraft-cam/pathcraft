@@ -363,6 +363,30 @@ pub fn used_parts(setup: &Value) -> Option<Vec<String>> {
 }
 
 impl Shell {
+    /// The parts of the 3D view's scene that the setup it shows does not use (M2l.17,
+    /// [`used_parts`]), by id: drawn dimmed. None for a scene without a setup, or a setup that
+    /// names no part (it uses them all).
+    pub(crate) fn unused_parts(&self) -> Vec<String> {
+        let (Some(j), ViewState::Ready(l)) = (&self.ws.job, self.view.state()) else {
+            return Vec::new();
+        };
+        if l.frame == Frame::Job {
+            return Vec::new();
+        }
+        let Some(used) = j
+            .setup_index(&l.setup)
+            .and_then(|i| j.setups().get(i))
+            .and_then(used_parts)
+        else {
+            return Vec::new();
+        };
+        l.parts
+            .iter()
+            .filter(|p| !used.contains(&p.id))
+            .map(|p| p.id.clone())
+            .collect()
+    }
+
     /// What placing part `id` on the selected setup's stock needs, or why it cannot be done.
     pub(crate) fn placing(&self, id: &str) -> Result<Placing, String> {
         let j = self.ws.job.as_ref().ok_or("no job is open")?;

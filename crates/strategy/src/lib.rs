@@ -395,6 +395,10 @@ pub struct Diagnostic {
     /// JSON pointer into the job.
     pub pointer: String,
     pub message: String,
+    /// The place the diagnostic is about, where it has one: a point in the workpiece frame
+    /// (mm), such as a piece of `unreachable` material or a drilled hole's centre. The message
+    /// still names it in words; this is the place a front end can show.
+    pub at: Option<Vec3>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -743,6 +747,7 @@ pub fn flute_depth(
             code: code::DEEPER_THAN_FLUTES,
             pointer: pointer.clone(),
             message,
+            at: None,
         }))
     };
     if tool.shank_d < d {
