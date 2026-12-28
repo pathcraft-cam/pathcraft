@@ -1704,6 +1704,22 @@ impl Job {
             }
         };
 
+        // A shared field the kind does not read (D165), where its own check above has not
+        // already said why.
+        for &field in op.kind.ignored_fields() {
+            let pointer = format!("{at}{}", field.pointer());
+            let reported = e.0.iter().any(
+                |d| matches!(&d.location, crate::Location::Pointer(p) if p.starts_with(&pointer)),
+            );
+            if field.is_set(op) && !reported {
+                e.push(
+                    code::IGNORED_FIELD,
+                    pointer,
+                    crate::ignored_message(op.kind.name(), field),
+                );
+            }
+        }
+
         let geo = ptr(at, "geometry");
         if let Some(t) = &op.geometry.text {
             self.check_text(e, &geo, op, t);
