@@ -35,7 +35,7 @@ pub use load::PartGeom;
 pub mod parts_cache;
 mod pipeline;
 pub use pipeline::derived_part_refusal;
-pub use pipeline::derived_part_refusal_json;
+pub use pipeline::drawing_judgement_refusal;
 pub mod plan_cache;
 pub mod play;
 pub mod pose;

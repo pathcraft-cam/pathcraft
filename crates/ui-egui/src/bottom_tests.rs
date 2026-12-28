@@ -779,3 +779,39 @@ fn a_setup_judged_against_a_fixed_model_offers_the_drawing() {
             .is_none()
     );
 }
+
+/// The offer is made only where the engine can derive a part (M2l.13): example 15 with its
+/// outline a chamfer, judged against its fixed model, does not offer the drawing, which has no
+/// bevel to judge a chamfer against.
+#[test]
+fn no_drawing_is_offered_where_no_part_can_be_derived() {
+    let mut job: Value =
+        serde_json::from_str(include_str!("../../../corpus/15-plate-two-tools/job.json")).unwrap();
+    job["parts"][0]["source"]["path"] = json!(crate::abs!("/w/part.dxf"));
+    job["parts"][1]["source"]["path"] = json!(crate::abs!("/w/part.stl"));
+    let files = Files::with(&[
+        (
+            crate::abs!("/w/part.dxf"),
+            include_bytes!("../../../corpus/15-plate-two-tools/part.dxf"),
+        ),
+        (
+            crate::abs!("/w/part.stl"),
+            include_bytes!("../../../corpus/15-plate-two-tools/part.stl"),
+        ),
+    ]);
+    let mut h = ui(&files);
+    open(&mut h, job.clone());
+    assert_eq!(pathcraft_engine::drawing_judgement_refusal(&job, 0), None);
+    assert!(h.state().fixed_model_of("top").is_some());
+    // The outline a chamfer: the offer is gone, as the engine says.
+    let mut chamfered = job;
+    chamfered["setups"][0]["operations"][3]["kind"] = json!({ "chamfer": { "width": 1 } });
+    assert!(pathcraft_engine::drawing_judgement_refusal(&chamfered, 0).is_some());
+    open(&mut h, chamfered);
+    assert_eq!(h.state().fixed_model_of("top"), None);
+    click(&mut h, "Calculate all");
+    assert!(
+        h.query_by_label(crate::bottom_panel::JUDGE_AGAINST_DRAWING)
+            .is_none()
+    );
+}
