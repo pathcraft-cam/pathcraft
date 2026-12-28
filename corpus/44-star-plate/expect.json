@@ -3,34 +3,34 @@
     "fluidnc": {
       "floors": {
         "max_gouge_mm": 0.0,
-        "max_leftover_mm": 18.0,
-        "max_warnings": 97.0,
-        "min_coverage_pct": 39.38481111111111
+        "max_leftover_mm": 14.20159649848938,
+        "max_warnings": 96.0,
+        "min_coverage_pct": 93.1498888888889
       }
     },
     "linuxcnc": {
       "floors": {
         "max_gouge_mm": 0.0,
-        "max_leftover_mm": 18.0,
-        "max_warnings": 97.0,
-        "min_coverage_pct": 39.38481111111111
+        "max_leftover_mm": 14.20159649848938,
+        "max_warnings": 96.0,
+        "min_coverage_pct": 93.1498888888889
       }
     },
     "smoothieware": {
       "floors": {
         "max_gouge_mm": 0.0,
-        "max_leftover_mm": 18.0,
-        "max_warnings": 97.0,
-        "min_coverage_pct": 39.38512222222222
+        "max_leftover_mm": 14.20159649848938,
+        "max_warnings": 96.0,
+        "min_coverage_pct": 93.1498888888889
       },
       "golden": false
     }
   },
   "floors": {
     "max_gouge_mm": 0.0,
-    "max_leftover_mm": 18.0,
-    "max_warnings": 97.0,
-    "min_coverage_pct": 39.38481111111111
+    "max_leftover_mm": 14.20159649848938,
+    "max_warnings": 96.0,
+    "min_coverage_pct": 93.1498888888889
   },
   "job": "job.json",
   "operations": [

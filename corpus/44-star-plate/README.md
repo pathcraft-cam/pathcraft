@@ -22,6 +22,8 @@ once, the end mill first:
 
 The stock is 150 × 150 mm with its top at the part's top. The setup is judged against the part
 itself: the tabs are leftover the oracle excuses (`ignored_leftover`). The frame of stock round
-the slot, which the tabs hold the star to, is left on purpose; the job is to declare it in the
-setup's `verify_ignore` (D141) or leave it to the oracle's scrap rule (D162). Until then it is
-`unexpected_leftover`, and the floors hold it as measured.
+the slot, which the tabs hold the star to, is left on purpose and declared in the setup's
+`verify_ignore` (D141): four polygons, each a quarter of the square 1 mm outside the stock, in to
+4 mm beyond the star's outline (the middle of the 8 mm slot), the outline taken from the tips and
+the corner fillets of `part.step`. The oracle excuses the frame and reports it as
+`ignored_leftover`; leftover on the part itself is judged as anywhere else.
