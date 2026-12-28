@@ -360,7 +360,11 @@ waterline link joins two loops of one level or of consecutive levels only. Desce
 run at the entry's feed (plunge or ramp) and no steeper than the entry may (the tool's ramp
 limit for a plunge entry, the ramp's or helix's angle otherwise); level and rising moves run
 at the cut feed. A link that does not meet all of these is not taken: the tool retracts fully,
-and infos count those retracts by reason. Rapids are the one move a machine makes at full speed
+and infos count those retracts by reason. Within a level, a pocket and a Z-level roughing join
+their passes into one chain themselves, under every `retract`: the move between two passes stays
+in the zone and within the stepover of the moves the same chain has cut at that level, so it cuts
+no more than a pass at the stepover; passes no such move reaches keep their own entry and
+retract. Rapids are the one move a machine makes at full speed
 without thought, so their rule must be the simplest to verify.
 
 **Keep-down rapids: `retract: minimum`** (the owner, 2026-12-11; D121). The strict policy stays
