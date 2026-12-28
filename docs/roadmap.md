@@ -660,7 +660,7 @@ Exit criteria:
 - [ ] *Send to machine* starts the configured program with a file byte-identical to *Export*'s, only for a verified program (action tests), and is reachable from no command.
 - [ ] The corpus job with triangular tabs passes the oracle with no gouge, its leftover at the tabs only.
 
-## M2l — The owner's review of the examples and the usability review (≈ 121 h)
+## M2l — The owner's review of the examples and the usability review (≈ 124 h)
 
 Blocked by: —
 
@@ -698,7 +698,8 @@ and lands before M2l.23.
 | M2l.22 | Oracle (oracle-only session, D33; assigned by the owner): a drill's cone tip in the sweep (D151) and any move in material that is not along the tool axis refused, with tests for a correct hole, a hole cut too deep at the tip and a sideways move in material | 8 | |
 | M2l.23 | A drill tool kind (D151): `drill { d, point_angle }` in the tool format (additive, D27), schema regenerated, refused by every operation but `drill`, its depth to the tip; the library's editor and drawing; a corpus job drilling with it, verified (after M2l.22) | 7 | |
 | M2l.24 | The control channel's `job.open` and `job.close` refresh the window's workspace, as the user's own actions do | 1 | |
-| M2l.25 | Bundled single-line fonts (D153): the nine Hershey and nine EMS SVG fonts committed unmodified from Evil Mad Scientist's distribution, each file's licence read, with their `ATTRIBUTION.md` rows, the Hershey notice and `OFL.txt`; the engine finds them after `PATHCRAFT_FONTS_DIR` on every front end; the licences in every package and the About box; example 36 engraves with a bundled font and runs without a font directory | 4 | |
+| M2l.25 | Bundled single-line fonts (D153): the nine Hershey SVG fonts committed unmodified from Inkscape's copy of Evil Mad Scientist's distribution, each file's licence read, with their `ATTRIBUTION.md` rows and the Hershey notice; the engine finds them after `PATHCRAFT_FONTS_DIR` on every front end; the licences in every package and the About box; example 36 engraves with a bundled font and runs without a font directory | 4 | |
+| M2l.26 | The EMS single-line fonts (D163): for each of the eight besides EMS Elfin, its upstream font's own licence file read; those it confirms as OFL-1.1 committed unmodified, with the upstream copyright lines and Reserved Font Names in `ATTRIBUTION.md` and a filled-in `OFL.txt`, the EMS name checked against the Reserved Font Names; a font whose licence is not confirmed stays out, named in the pull request (after M2l.25) | 3 | |
 
 Exit criteria:
 - [ ] Every built-in example loads and computes, or names the font or input it needs (the example test of M2l.1).
