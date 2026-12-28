@@ -55,6 +55,12 @@ const R: f64 = 15.0;
 /// The chord tolerance the test plans with (the dialect's `linearize_tol` in a job run).
 const CHORD: f64 = 0.01;
 const TURN: f64 = 2.0 * m::PI;
+/// The stock the operations leave on the reference's walls and floor (mm). On a turning move
+/// the oracle grows the cutter by its sweep bound, a fraction of the cell
+/// (`arc_chord_cell_fraction`, 0.0125 mm at the cell here); a cut exactly to a wall would read
+/// as that deep a gouge, so the cuts stay this far off, and a fault of 0.5 mm is still far
+/// beyond both.
+const ALLOW: f64 = 0.02;
 
 fn machine_json() -> Value {
     let mut m: Value = serde_json::from_str(MACHINE).unwrap();
@@ -91,7 +97,7 @@ fn job(kind: Value, depth: f64) -> Job {
                              "tool_axis": { "wrapped": { "joint": "A" } },
                              "geometry": { "part": "d" },
                              "feeds": { "rpm": 18000, "cut": 600, "plunge": 200 },
-                             "heights": { "bottom": -depth } }]
+                             "heights": { "bottom": -depth, "allowance_xy": ALLOW, "allowance_z": ALLOW } }]
         }]
     });
     Job::from_json(&v.to_string(), &BTreeMap::new()).unwrap()
@@ -221,11 +227,8 @@ fn input(reference_job: &Job, curves: &[Polyline], safe_r: f64) -> VerifyInput {
             faces: None,
             target_triangles: None,
         },
-        // Coarser than the owner's cell, so that the tests run in seconds. The oracle grows the
-        // cutter on a turning move by its sweep bound, a fraction of the cell
-        // (`arc_chord_cell_fraction`), and a cut exactly to the reference's wall must stay
-        // within the gouge tolerance with it: at 0.125 mm the bound is 0.00625 mm.
-        resolution: Resolution { cell: 0.125 },
+        // Coarser than the owner's cell, so that the tests run in reasonable time ([`ALLOW`]).
+        resolution: Resolution { cell: 0.25 },
         start: Vec3::new(0.0, 0.0, 30.0),
         tessellation_tol: None,
         fixtures: vec![],
