@@ -46,6 +46,7 @@ has every package done.
 | M2k | Send to machine (the verified program opened in the user's own sender, D148) and triangular tabs (D149) | not started | — |
 | M2l | The owner's review of the examples and the usability review: examples that load, the 1280×800 layout, progress, stock for drawings, fixtures, simulation, located diagnostics, links within a level | not started | — |
 | M2m | The owner's ruler: raster on picked faces, slope regions by contact, the projected laser made in the app and its focus verified, laser travel near the work, scrap outside a cut-out | not started | — |
+| M2n | The app reaches the job format: a machine editor, engraved text, a part's file replaced, the tool holder, floor clearing that follows its carving, nesting keep-outs, ignored fields refused | not started | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | complete | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |

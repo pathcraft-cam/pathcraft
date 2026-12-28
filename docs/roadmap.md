@@ -741,6 +741,33 @@ Exit criteria:
 - [ ] A projected laser program with its focus 2 mm off the surface is blocked (M2m.7's injected faults).
 - [ ] A slope-limited raster on the ruler leaves the stock beside the part uncut (M2m.8, M2m.14).
 
+## M2n — The app reaches the job format (≈ 45 h)
+
+Blocked by: —
+
+Goal: everything the job and tool formats can say can be said in the desktop app, from the
+audit of the app against the formats (2026-12-28), and a job never carries a field that does
+nothing. Each package removes its rows of `NOT_IN_APP` in the format-parity test
+(`crates/ui-egui/src/editors/tests/format_parity.rs`), which keeps the editors and the formats
+in step from then on.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2n.1 | A machine editor: a job's inline machine and a library machine edited in the app (spindle range, travel, feeds, axes and heads, dialect), checked by the validator as typed, saved to the library | 12 | |
+| M2n.2 | Engraved text in the app: `geometry.text` (the text, font, size, alignment and place) in the engrave editor with the bundled fonts (M2l.25, M2l.26); a text job made in the app says how it is verified (D75) | 6 | |
+| M2n.3 | A part's file replaced: *Replace file…* points `source.path` at a revised or moved model, keeps the job's references, and warns of picked faces the new file no longer has (`faces_sha256`) | 5 | |
+| M2n.4 | The tool holder in the job's and the library's tool editors, so the holder checks (D118, M6.21) run on tools made in the app | 3 | |
+| M2n.5 | Floor clearing follows its carving: *Floor clearing* writes `pocket.clears` instead of copying the carving's geometry, bottom and allowance, and an inlay's plug gets its clearing pocket, also from the plug editor (checked by running first: the audit found it by reading) | 6 | |
+| M2n.6 | Nesting keep-outs and flaws in the nest editor and in `job.nest` | 4 | |
+| M2n.7 | The job's notes (`meta.notes`) in the job's properties | 1 | |
+| M2n.8 | A field the operation's kind ignores is an error naming the field and the kind (D165); the corpus and example jobs that carry one cleaned up, their programs unchanged | 5 | |
+| M2n.9 | The CLI writes a new job (`job.new` and save from the command line), and `nest` takes the rotations `job.nest` does | 3 | |
+
+Exit criteria:
+- [ ] No `NOT_IN_APP` row of the format-parity test names M2n.
+- [ ] A job with a field its kind ignores is refused, naming the field (M2n.8's test).
+- [ ] A machine made in the app runs a corpus job to a verified program (M2n.1's test).
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —

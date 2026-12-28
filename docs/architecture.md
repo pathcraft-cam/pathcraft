@@ -228,6 +228,10 @@ serves files, CLI and MCP, which speaks the same JSON.
   change.
 * Unknown fields are an error (`#[serde(deny_unknown_fields)]`), which follows from golden
   rule 2.
+* A field that the operation's kind ignores is an error too, naming the field and the kind
+  (D165, M2n.8): a step-down on a drill, a lead feed on a facing. Why: golden rule 2; the job
+  would read as if the value took effect. Rejected: a warning, which keeps such jobs running but
+  leaves the rule bent.
 * Writing is deterministic: keys in a fixed order (struct order, `BTreeMap`/`IndexMap`, never
   `HashMap`), so saving the same data twice gives the same bytes (§10).
 * Numbers round-trip exactly (`serde_json` feature `float_roundtrip`).
