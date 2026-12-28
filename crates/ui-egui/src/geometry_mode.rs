@@ -94,8 +94,9 @@
 //! slopes are chosen, the banner says when the operation's tool (a job tool) does not fit their
 //! angle, which the engine warns of, or is no chamfer mill or V-bit at all.
 //!
-//! **Edges (M2j.17).** A chamfer on a STEP part (its kinds are contours or edges,
-//! `usable_by`; the mode keeps the one its part has) chooses the part's B-rep edges as
+//! **Edges (M2j.17).** A chamfer on a STEP part (`usable_on`: its bands of slopes or its
+//! edges) chooses the part's B-rep edges, unless its form selects faces, which stay faces
+//! (`usable_at`); on a mesh, which has no edges, it picks the bands. It chooses the edges as
 //! `view.scene` gives them: every edge is drawn thin, the chosen ones in the accent, and the
 //! hovered edge's whole chain in the warning colour. A click on an edge picks its chain round
 //! the flat face above it (`PickScene::edge_chain`: the edges of that floor face joined end to
@@ -611,12 +612,37 @@ impl Shell {
 
     /// What an operation of `kind` can use on the part a form names (`part`): its faces where
     /// it reads them, or a pocket's on a 3D part (M2j.9), else contours.
-    fn usable_at(&self, kind: &str, part: &str) -> PickKinds {
+    ///
+    /// A chamfer on a 3D part picks its bands of slopes or its edges: a form that selects faces
+    /// (`choice`, the form's `/geometry/select#`) keeps them, so a job's faces are never turned
+    /// into edges; otherwise [`Self::part_count`] takes the edges where the part has them.
+    fn usable_at(&self, kind: &str, part: &str, choice: Option<&str>) -> PickKinds {
         let solid = self
             .resolve_part(part)
             .ok()
             .is_some_and(|p| self.view.pick_scene().is_some_and(|s| s.has_solid(&p)));
-        crate::view3d::filter::usable_on(kind, solid)
+        let usable = crate::view3d::filter::usable_on(kind, solid);
+        if choice == Some("faces") && usable.contains(PickKind::Face) {
+            PickKinds::of(
+                &usable
+                    .iter()
+                    .filter(|&k| k != PickKind::Edge)
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            usable
+        }
+    }
+
+    /// The geometry choice (`faces`, `edges`, `curves`, ...) of the form `key` over `source`
+    /// as it stands, like [`Self::form_part`].
+    fn form_choice(&self, key: &str, source: &Value) -> Option<String> {
+        match self.ws.forms.get(key).filter(|f| f.source == *source) {
+            Some(f) => f.values.get(SELECT_CHOICE).map(|s| s.trim().to_owned()),
+            None => source["geometry"]["select"]
+                .as_object()
+                .and_then(|o| o.keys().next().cloned()),
+        }
     }
 
     /// Whether choosing what `usable` offers on the part a form names (`part`) reads the
@@ -643,10 +669,12 @@ impl Shell {
         }
         if usable.contains(PickKind::Edge) && scene.is_some_and(|s| s.has_solid(&part)) {
             let count = scene.map_or(0, |s| s.edge_count(&part));
-            return match (count, scene) {
-                (0, Some(s)) => Err(s.no_edges_why(&part)),
-                (n, _) => Ok((part, n, By::Edges)),
-            };
+            // A chamfer on a part without edges (a mesh) picks its bands of slopes (M2j.11).
+            match (count, scene) {
+                (0, _) if usable.contains(PickKind::Face) => {}
+                (0, Some(s)) => return Err(s.no_edges_why(&part)),
+                (n, _) => return Ok((part, n, By::Edges)),
+            }
         }
         if usable.contains(PickKind::Face) {
             let count = scene.map_or(0, |s| s.face_count(&part));
@@ -694,7 +722,8 @@ impl Shell {
             );
         }
         let part = self.form_part(key, source);
-        let usable = self.usable_at(&crate::editors::op_kind(source), &part);
+        let choice = self.form_choice(key, source);
+        let usable = self.usable_at(&crate::editors::op_kind(source), &part, choice.as_deref());
         // On a rotary setup faces, and the floors above edges, are read at the operation's
         // index angle (M6.16).
         if self.reads_the_axis(usable, &part)
@@ -714,7 +743,8 @@ impl Shell {
         let source = form.source.clone();
         let part = form.values.get(PART).map(|s| s.trim().to_owned());
         let kind = crate::editors::op_kind(&source);
-        let usable = self.usable_at(&kind, part.as_deref().unwrap_or_default());
+        let choice = form.values.get(SELECT_CHOICE).map(|s| s.trim());
+        let usable = self.usable_at(&kind, part.as_deref().unwrap_or_default(), choice);
         if self.reads_the_axis(usable, part.as_deref().unwrap_or_default())
             && self.rotary_pick_why_not(key).is_some()
         {

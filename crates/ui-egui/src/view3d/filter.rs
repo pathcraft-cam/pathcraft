@@ -208,11 +208,14 @@ pub fn usable_by(op_kind: &str) -> PickKinds {
 
 /// What an operation of `op_kind` can use on its geometry part, `solid` when that is a 3D part:
 /// [`usable_by`], except that a pocket on a 3D part picks its floor and walls (M2j.9), a
-/// profile its loops of walls (M2j.10) and a chamfer its bands of slopes (M2j.11), where on a
-/// drawing they pick contours.
+/// profile its loops of walls (M2j.10) and a chamfer its bands of slopes (M2j.11) or a STEP
+/// part's edges (M2j.17), where on a drawing they pick contours. Which of a chamfer's two the
+/// geometry mode picks is the mode's choice (`geometry_mode`: the job's faces stay faces, else
+/// edges where the part has them).
 pub fn usable_on(op_kind: &str, solid: bool) -> PickKinds {
     match op_kind {
-        "pocket" | "profile" | "chamfer" if solid => PickKinds::of(&[PickKind::Face]),
+        "pocket" | "profile" if solid => PickKinds::of(&[PickKind::Face]),
+        "chamfer" if solid => PickKinds::of(&[PickKind::Face, PickKind::Edge]),
         _ => usable_by(op_kind),
     }
 }

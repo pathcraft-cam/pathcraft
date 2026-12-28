@@ -269,3 +269,21 @@ fn select_geometry_waits_for_the_view() {
     let why = h.state().choose_why_not("op:bevel", &op).unwrap();
     assert!(why.contains("still loading"), "{why}");
 }
+
+/// A chamfer on a STEP part picks faces (its bands of slopes, M2j.11) when its job selects
+/// faces: the mode keeps them and never turns them into edges; without a faces selection it
+/// picks the part's edges.
+#[test]
+fn a_chamfer_whose_job_selects_faces_keeps_them() {
+    let mut v = job();
+    v["setups"][0]["operations"][0]["geometry"]["select"] = json!({ "faces": [0] });
+    let mut h = open_with(v);
+    let mut s = Script::new(&mut h);
+    s.click(SELECT_GEOMETRY);
+    let m = s.shell().geometry_mode().unwrap().clone();
+    assert!(!m.edges, "{m:?}");
+    assert_eq!(m.count, 6);
+    assert_eq!(m.chosen, vec![0]);
+    assert!(m.choosing().allows(PickKind::Face));
+    assert!(!m.choosing().allows(PickKind::Edge));
+}
