@@ -548,7 +548,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                                      rising from the bottom at both ends to the tab height \
                                      at the middle, easier to break off; the tool climbs and \
                                      descends its flanks at feed, so they may be no steeper \
-                                     than the tool's max ramp angle.",
+                                     than the tool may ramp (its max ramp angle; without \
+                                     one, any angle if it cuts at its centre, none if not). \
+                                     Flat end mills only.",
                                 ),
                         ],
                     },

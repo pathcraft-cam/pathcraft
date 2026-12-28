@@ -2955,7 +2955,7 @@
           "const": "rect"
         },
         {
-          "description": "A triangle on the tab's span: from `heights.bottom` at both ends of `width` to `height`\nat the middle. The tool climbs and descends its flanks at feed, so a flank must be no\nsteeper than the tool's `max_ramp_angle`.",
+          "description": "A triangle on the tab's span: from `heights.bottom` at both ends of `width` to `height`\nat the middle. The tool climbs and descends its flanks at feed, so a flank must be no\nsteeper than the tool's ramp limit: its `max_ramp_angle`, else 90° for a centre-cutting\ntool and 0° for one that is not. Flat end mills only.",
           "type": "string",
           "const": "triangle"
         }

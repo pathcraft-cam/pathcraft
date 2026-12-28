@@ -985,7 +985,8 @@ pub enum TabShape {
     Rect,
     /// A triangle on the tab's span: from `heights.bottom` at both ends of `width` to `height`
     /// at the middle. The tool climbs and descends its flanks at feed, so a flank must be no
-    /// steeper than the tool's `max_ramp_angle`.
+    /// steeper than the tool's ramp limit: its `max_ramp_angle`, else 90° for a centre-cutting
+    /// tool and 0° for one that is not. Flat end mills only.
     Triangle,
 }
 
