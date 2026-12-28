@@ -487,7 +487,7 @@ operation left with no face is switched off (`enabled: false`), its selection se
 naming it and its lost faces. A kind that needs picked faces (a 3D pocket, a chamfer, a thread)
 has no `all`: it stays switched off and keeps its stale picks, which the validator accepts only
 on an operation switched off, with a warning naming it; switching it on is refused until its
-faces are picked again (D171). Without the old
+faces are picked again (planned, M2n.3; D171). Without the old
 file's geometry every picked face warns. A moved file (the same SHA-256) keeps everything. Why:
 the replace goes through, and nothing is cut from a face nobody picked; identical triangles need
 no tolerance; the stale picks show the user what to pick again. Rejected: refusing the replace
