@@ -652,6 +652,28 @@ fn the_fields_cover_every_library_machine_and_write_it_back_unchanged() {
     assert!(seen > 300, "{seen} values");
 }
 
+/// Shown in inches, a machine is written back to the value: its travel, feeds, pivot and work
+/// offsets are lengths the form converts, and one left alone keeps its exact value.
+#[test]
+fn a_machine_shown_in_inches_is_written_back_unchanged() {
+    use crate::units::Units;
+    for text in [MACHINES[0], MACHINES[7]] {
+        let machine = normal(&serde_json::from_str::<Value>(text).unwrap());
+        let fields = machine_fields(&machine, &dialects());
+        let mut form = Form::load_in(&fields, &machine, Units::Inch);
+        // 300 mm of travel reads 11.811 in; degrees and rpm are not lengths.
+        if machine["id"] == "generic-grbl-300x300" {
+            assert_eq!(form.values["/axes/0/max"], "11.811");
+            assert_eq!(form.values["/spindle/max_rpm"], "24000");
+        }
+        assert_eq!(form.build(&fields).as_ref(), Some(&machine));
+        // A length typed in inches is written in mm.
+        form.values.insert("/axes/0/max".into(), "20".into());
+        let built = form.build(&fields).expect("every field reads");
+        assert_eq!(built["axes"][0]["max"], json!(508.0));
+    }
+}
+
 /// The table's conventions, as the job's editors keep them: every field says what it is (a
 /// one-line hint) and has a tooltip, every number names its unit (the S value has none), and
 /// no two fields share a label, however many axes there are.
