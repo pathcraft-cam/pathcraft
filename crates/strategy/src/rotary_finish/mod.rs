@@ -794,6 +794,8 @@ pub fn plan(
                 num(from),
                 num(to)
             ),
+            // A stretch along the axis, not one place: the pointer names the fixture.
+            at: None,
         });
     }
 
@@ -966,6 +968,8 @@ pub fn plan(
                 num(deg(b.q)),
                 turn.name
             ),
+            // Where the first stretch starts, on the stock's reach.
+            at: Some(turn.tip(a, r_s)),
         });
     }
     if let Some(l) = tracer.lift {
@@ -986,6 +990,8 @@ pub fn plan(
                 num(deg(l.first.q)),
                 turn.name
             ),
+            // The tip at the first lifted cutter location.
+            at: Some(turn.tip(l.first, floor)),
         });
     }
 

@@ -603,6 +603,9 @@ fn short_flutes_lift_the_tool_and_say_so() {
     // The facets lie 10·cos(π/64) from the axis: the tool is held up to 13.01 mm less that.
     let most = format!("{} mm above", num(13.01 - 10.0 * m::cos(m::PI / 64.0)));
     assert!(d.message.contains(&most), "{}", d.message);
+    // Its place: the held tip, 13.01 mm from the axis.
+    let at = d.at.expect("the lift has a place");
+    assert!((v3(0.0, at.y, at.z).length() - 13.01).abs() < 1e-9, "{at}");
     for ch in &plan.toolpath.chains {
         for p in &ch.points {
             assert!(v3(0.0, p.pose.p.y, p.pose.p.z).length() >= 13.01 - 1e-9);
@@ -1170,6 +1173,8 @@ fn off_part_stretches_at_the_ends_of_the_passes_are_counted() {
         .iter()
         .find(|d| d.code == dropcutter::OFF_PART)
         .unwrap();
+    // Its place: where the first stretch starts, on the stock's reach (12 mm along +Z at 0°).
+    assert_eq!(d.at, Some(v3(0.0, 0.0, 12.0)));
     assert!(
         d.message.contains("the first from 0 mm at 0°"),
         "{}",
