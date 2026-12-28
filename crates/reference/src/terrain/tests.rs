@@ -112,3 +112,85 @@ fn a_corner_on_a_nearly_vertical_edge_at_a_column_boundary_is_found() {
     let mesh = terrain(stock, &mirrored).unwrap();
     assert!((volume(&mesh) - want).abs() < 1e-6, "{}", volume(&mesh));
 }
+
+/// #143: a sliver 5e-9 mm wide between two cells, as clipping each triangle on its own leaves
+/// where the design and the margin meet. Its middle corner lies within a pixel of its own long
+/// edge and of the neighbours' edges; inserted into them by distance it folded the loops back
+/// ("faces of the derived part overlap"). Snap rounded (D142) it closes up.
+#[test]
+fn a_sliver_narrower_than_a_pixel_closes_up() {
+    let tip = v(5.0 + 5e-9, 5.0);
+    let cells = [
+        cell(
+            vec![v(0.0, 0.0), v(5.0, 0.0), v(5.0, 10.0), v(0.0, 10.0)],
+            Affine::constant(-1.0),
+        ),
+        cell(vec![v(5.0, 0.0), tip, v(5.0, 10.0)], Affine::constant(-2.0)),
+        cell(
+            vec![v(5.0, 0.0), v(10.0, 0.0), v(10.0, 5.0), tip],
+            Affine::constant(-3.0),
+        ),
+        cell(
+            vec![tip, v(10.0, 5.0), v(10.0, 10.0), v(5.0, 10.0)],
+            Affine::constant(-3.0),
+        ),
+    ];
+    let mesh = terrain(stock(), &cells).unwrap();
+    // 50 mm² 4 above the bottom and 50 mm² at 2; the sliver is gone.
+    let want = 50.0 * 4.0 + 50.0 * 2.0;
+    assert!((volume(&mesh) - want).abs() < 1e-6, "{}", volume(&mesh));
+}
+
+/// Two copies of one corner a float step apart, on either side of a pixel's border: 4.46484375
+/// is 44 648 437.5 steps of [`SNAP`], a dyadic coordinate that designs give. Welded first, they
+/// snap to one pixel; snapped apart, the edges from them did not match ("gap").
+#[test]
+fn copies_of_a_corner_across_a_pixel_border_are_one() {
+    let y: f64 = 4.464_843_75;
+    let down = f64::from_bits(y.to_bits() - 1);
+    assert_ne!(Hot::pixel(v(5.0, y)), Hot::pixel(v(5.0, down)));
+    let cells = [
+        cell(
+            vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, y), v(5.0, y), v(0.0, y)],
+            Affine::constant(-1.0),
+        ),
+        cell(
+            vec![v(0.0, y), v(5.0, y), v(5.0, 10.0), v(0.0, 10.0)],
+            Affine::constant(-2.0),
+        ),
+        cell(
+            vec![v(5.0, down), v(10.0, y), v(10.0, 10.0), v(5.0, 10.0)],
+            Affine::constant(-3.0),
+        ),
+    ];
+    let mesh = terrain(stock(), &cells).unwrap();
+    let want = 10.0 * y * 4.0 + 5.0 * (10.0 - y) * 3.0 + 5.0 * (10.0 - y) * 2.0;
+    assert!((volume(&mesh) - want).abs() < 1e-6, "{}", volume(&mesh));
+}
+
+/// A cell whose snapped loop runs along an edge both ways and through one pixel twice
+/// (Hobby's weakly simple polygon) splits into simple loops that keep its part on their left.
+#[test]
+fn a_weakly_simple_loop_splits_into_simple_loops() {
+    let keys = [
+        (0, 0),
+        (10, 0),
+        (10, 10),
+        (20, 10),
+        (20, 20),
+        (10, 20),
+        (0, 10),
+    ];
+    // 0 → 1 → 2 → 3 → 4 → 5 → 2 → 6: a pinch at 2; and a bridge 6 → 0 → 6 put in front.
+    let ids = [0, 1, 2, 3, 4, 5, 2, 6, 0, 6];
+    let mut got: Vec<Vec<u32>> = lobes(&ids, &keys)
+        .into_iter()
+        .filter_map(|l| cleaned(l, &keys))
+        .collect();
+    for l in &mut got {
+        let k = l.iter().enumerate().min_by_key(|x| x.1).map_or(0, |x| x.0);
+        l.rotate_left(k);
+    }
+    got.sort();
+    assert_eq!(got, vec![vec![0, 1, 2, 6], vec![2, 3, 4, 5]]);
+}
