@@ -359,7 +359,13 @@ fn main() -> ExitCode {
             "recent files are not kept and nothing is autosaved: {e}"
         )),
     }
-    let (examples, examples_note) = settings::examples(std::env::var("PATHCRAFT_EXAMPLES").ok());
+    let fonts_dir = std::env::var_os("PATHCRAFT_FONTS_DIR")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from);
+    let (examples, examples_note) = settings::examples(
+        std::env::var("PATHCRAFT_EXAMPLES").ok(),
+        fonts_dir.as_deref(),
+    );
     let mut shell = Some(Controlled {
         shell: ui
             .with_examples(examples, examples_note)
