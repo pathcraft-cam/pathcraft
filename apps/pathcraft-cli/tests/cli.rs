@@ -1412,43 +1412,24 @@ fn cli_and_mcp_plan_an_inlay_alike() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-/// M2n.9: `new` writes a new job for a machine, as `call job.new … -o` does with every
-/// parameter; `call --job -o` then edits it. Nothing is written for a machine that is not in
-/// the library, and `new` needs its output.
+/// M2n.9: `call job.new … -o` writes a new job for a machine (`job.new`, then `job.save`,
+/// with no job to open); `call --job -o` then edits it. Nothing is written for a machine that
+/// is not in the library.
 #[test]
-fn new_writes_a_new_job() {
+fn call_job_new_writes_a_new_job() {
     let d = tempdir("new");
-    let (code, v) = run(
-        &d,
-        &[
-            "new",
-            "generic-grbl-300x300",
-            "-o",
-            "job.json",
-            "--name",
-            "bracket",
-        ],
-    );
+    let new = r#"{ "machine": "generic-grbl-300x300", "name": "bracket" }"#;
+    let (code, v) = run(&d, &["call", "job.new", new, "-o", "job.json"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["saved"]["path"], json!("job.json"), "{v}");
     let job: Value = serde_json::from_slice(&std::fs::read(d.join("job.json")).unwrap()).unwrap();
     assert_eq!(job["schema"], json!("pathcraft.job/1"));
     assert_eq!(job["meta"]["name"], json!("bracket"));
     assert_eq!(job["machine"]["ref"]["id"], json!("generic-grbl-300x300"));
-    // The general form, with a parameter the friendly one has no option for.
-    let (code, v) = run(
-        &d,
-        &[
-            "call",
-            "job.new",
-            r#"{ "machine": "generic-grbl-300x300", "name": "lid" }"#,
-            "-o",
-            "lid.json",
-        ],
-    );
+    // Without -o it is a job of the one command's session: made, shown, and gone.
+    let (code, v) = run(&d, &["call", "job.new", new]);
     assert_eq!(code, 0, "{v}");
-    let lid: Value = serde_json::from_slice(&std::fs::read(d.join("lid.json")).unwrap()).unwrap();
-    assert_eq!(lid["meta"]["name"], json!("lid"));
+    assert_eq!(v.get("saved"), None);
     // The new job is a job file: a session edit opens it and saves it.
     let patch = r#"{ "patch": [{ "op": "replace", "path": "/meta/name", "value": "bracket 2" }] }"#;
     let (code, v) = run(
@@ -1461,16 +1442,16 @@ fn new_writes_a_new_job() {
     let job: Value = serde_json::from_slice(&std::fs::read(d.join("job.json")).unwrap()).unwrap();
     assert_eq!(job["meta"]["name"], json!("bracket 2"));
     // An unknown machine: an error, and no file.
-    let (code, v) = run(&d, &["new", "no-such-machine", "-o", "none.json"]);
+    let none = r#"{ "machine": "no-such-machine" }"#;
+    let (code, v) = run(&d, &["call", "job.new", none, "-o", "none.json"]);
     assert_eq!(code, 1, "{v}");
     assert_eq!(v["ok"], json!(false));
     assert!(!d.join("none.json").exists());
-    // Usage errors: no output; a job to open for a command that makes one.
+    // Usage errors: a job to open for a command that makes one; -o alone on another command.
     for args in [
-        &["new", "generic-grbl-300x300"][..],
-        &["new", "-o", "x.json"][..],
-        &["call", "job.new", "{}", "--job", "job.json", "-o", "x.json"][..],
-        &["validate", "job.json", "--name", "x"][..],
+        &["call", "job.new", new, "--job", "job.json", "-o", "x.json"][..],
+        &["call", "job.new", new, "--job", "job.json"][..],
+        &["call", "job.get", "-o", "x.json"][..],
     ] {
         let (code, _) = run(&d, args);
         assert_eq!(code, 2, "{args:?}");

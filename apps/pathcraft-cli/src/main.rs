@@ -46,11 +46,6 @@ commands (each is one registry command):
   render <job.json> -o <out.png> [--setup <id>] [--gcode <file.nc>]... [--tool <n>]...
          [--size <px>]                  sim.render_png: hillshade of the oracle's final stock
                                         (of the setup's program, or of the --gcode files)
-  new <machine-id> -o <job.json> [--name <name>]
-                                        job.new, then job.save: a new job for the machine,
-                                        without parts, tools or setups, written to <job.json>
-                                        (`call job.new <params> -o <job.json>` does the same
-                                        with every parameter job.new takes)
   nest <job.json> -o <nested.json> [--setup <id>] [--copies <part>=<n>]... [--gap <mm>]
        [--rotations <part>=<deg>,<deg>...]... [--separation <mm>] [--seed <n>] [--budget <n>]
                                         job.nest: pack the setup's part instances onto its
@@ -69,6 +64,8 @@ commands (each is one registry command):
                                         as part.transform, op.update or job.edit), job.save
                                         to <out.json> (which may be the job file itself);
                                         nothing is written when a step fails
+  call job.new <params> -o <job.json>   a new job (job.new; its params name the machine),
+                                        saved to <job.json>: there is no job to open
   mcp [--root <dir>]...                 MCP server on stdin/stdout (every command is a tool)
 
 A machine id is looked up in --machines <dir>, else $PATHCRAFT_MACHINES; then in machines/ of the
@@ -96,7 +93,6 @@ pub const SUBCOMMANDS: &[(&str, &str)] = &[
     ("verify", "gcode.verify"),
     ("render", "sim.render_png"),
     ("nest", "job.nest"),
-    ("new", "job.new"),
 ];
 
 #[derive(Debug, PartialEq)]
@@ -105,7 +101,7 @@ struct Call {
     id: String,
     params: Value,
     /// `call --job <job> -o <out>`: the job the command edits, opened before it and saved
-    /// after it (M2m.12). `new` and `call job.new -o <out>`: the job the command makes, saved
+    /// after it (M2m.12). `call job.new -o <out>`: the job the command makes, saved
     /// after it (M2n.9).
     session: Option<SessionFiles>,
 }
@@ -204,7 +200,7 @@ fn parse(
         }
         entry["rotations"] = json!(turns);
     }
-    let name = take_value(&mut args, "--name")?;
+
     let mm = |args: &mut Vec<String>, flag: &str| -> Result<Option<f64>, String> {
         take_value(args, flag)?
             .map(|v| match v.parse::<f64>() {
@@ -310,16 +306,6 @@ fn parse(
             }
             ("sim.render_png".to_owned(), p)
         }
-        "new" => {
-            if output.is_none() {
-                return Err("new needs -o <job.json> to write the job to".to_owned());
-            }
-            let mut p = json!({ "machine": one("a machine id")? });
-            if let Some(n) = name.clone() {
-                p["name"] = json!(n);
-            }
-            ("job.new".to_owned(), p)
-        }
         "nest" => {
             let out = output.clone().ok_or("nest needs -o <nested.json>")?;
             let mut p = json!({ "path": one("a job file")?, "output": out });
@@ -377,8 +363,7 @@ fn parse(
         || budget.is_some();
     if (setup.is_some() && !setup_ok)
         || (inch && sub != "import")
-        || (output.is_some() && !matches!(sub.as_str(), "run" | "render" | "nest" | "call" | "new"))
-        || (name.is_some() && sub != "new")
+        || (output.is_some() && !matches!(sub.as_str(), "run" | "render" | "nest" | "call"))
         || (nest_options && sub != "nest")
         || (job.is_some() && !matches!(sub.as_str(), "verify" | "call"))
         || (!tools.is_empty() && !matches!(sub.as_str(), "verify" | "render"))
@@ -391,9 +376,7 @@ fn parse(
         ("call", Some(_), _) if id == "job.new" => {
             return Err("call job.new makes the job; it takes no --job".to_owned());
         }
-        ("call" | "new", None, Some(output)) if id == "job.new" => {
-            Some(SessionFiles { job: None, output })
-        }
+        ("call", None, Some(output)) if id == "job.new" => Some(SessionFiles { job: None, output }),
         ("call", Some(job), Some(output)) => Some(SessionFiles {
             job: Some(job),
             output,
