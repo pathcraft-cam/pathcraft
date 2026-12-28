@@ -91,11 +91,13 @@ fn sizes_and_a_placement_give_the_box_exactly() {
     assert_eq!(undo(&h), steps + 1);
 }
 
-/// *Fit to part* (M2h.7): one margin fills X, Y and Z from the part's box plus the margin on
-/// every side, the part centred along each axis; the job gets the box it gives. *Part plus
-/// margins* is no longer offered for a new setup.
+/// *Fit to part* on a drawing (M2h.7, M2l.5): the pocket job's plate has no thickness, so one
+/// margin fills X and Y from its outline plus the margin on every side, the drawing centred
+/// in them; Z keeps the thickness typed and the drawing lies on the stock's top face. The job
+/// gets the box it gives; the margin stays once the setup is added; the stock is drawn in the
+/// 3D view while the form is edited. *Part plus margins* is no longer offered for a new setup.
 #[test]
-fn fit_to_part_fills_the_sizes_from_the_part_plus_a_margin() {
+fn fit_to_part_on_a_drawing_fills_x_and_y_and_keeps_the_thickness() {
     let mut h = pocket_job();
     let sent = edits_sent(&h);
     click(&mut h, "Job");
@@ -108,30 +110,77 @@ fn fit_to_part_fills_the_sizes_from_the_part_plus_a_margin() {
     assert!(h.query_by_label("Part plus margins").is_none());
     h.get_by_label("Size").click();
     h.run();
-    type_into(&mut h, "Fit margin (mm)", "3");
+    type_into(&mut h, "Stock size (mm) z", "12");
+    // Centred in Z first: Fit to part puts the drawing on the top face again.
+    choose(&mut h, "Part in stock Z", "Centred");
+    type_into(&mut h, "Fit margin (mm)", "7");
     click(&mut h, "Fit to part");
-    // The plate's box is 60 × 40 × 0 mm.
-    for (axis, size) in [("x", "66"), ("y", "46"), ("z", "6")] {
+    // The plate's outline is 60 × 40 mm.
+    for (axis, size) in [("x", "74"), ("y", "54"), ("z", "12")] {
         let label = format!("Stock size (mm) {axis}");
         assert_eq!(value(&h, &label).as_deref(), Some(size), "{axis}");
     }
-    for l in crate::stock_size::LABELS {
-        assert_eq!(value(&h, l).as_deref(), Some("Centred"), "{l}");
-    }
+    let [x, y, z] = crate::stock_size::LABELS;
+    assert_eq!(value(&h, x).as_deref(), Some("Centred"));
+    assert_eq!(value(&h, y).as_deref(), Some("Centred"));
+    assert_eq!(value(&h, z).as_deref(), Some("Top face"));
+    // Drawn while edited: the box the fields give, in the scene's frame.
+    let o = h.state().scene_origin().unwrap();
+    let drawn = h
+        .state()
+        .view
+        .draft_stock()
+        .expect("the stock as edited is drawn");
+    let job_frame = |p: [f64; 3]| [0, 1, 2].map(|k| p[k] + o[k]);
+    assert_eq!(job_frame(drawn.min), [3.0, 3.0, 3.0]);
+    assert_eq!(job_frame(drawn.max), [77.0, 57.0, 15.0]);
     choose(&mut h, "Material", "Aluminium");
     click(&mut h, "Origin: top front left corner");
     click(&mut h, "Add the setup");
     assert_eq!(edits_sent(&h), sent + 1, "{:?}", h.state().problem_lines());
     assert_eq!(
         stock_box(&h, 1),
-        json!({ "box": { "min": [7.0, 7.0, 12.0], "max": [73.0, 53.0, 18.0] } })
+        json!({ "box": { "min": [3.0, 3.0, 3.0], "max": [77.0, 57.0, 15.0] } })
     );
+    // The setup's own editor: the margin is kept, and the stock it holds is drawn as the
+    // stock, with no outline over it.
+    assert_eq!(value(&h, "Fit margin (mm)").as_deref(), Some("7"));
+    assert_eq!(h.state().view.draft_stock(), None);
+    // A new size is outlined until it is applied.
+    type_into(&mut h, "Stock size (mm) x", "80");
+    assert!(h.state().view.draft_stock().is_some());
+    click(&mut h, "Apply setup");
+    assert_eq!(h.state().view.draft_stock(), None);
     // A negative margin is the margin's error, and the sizes stay as they are.
-    click(&mut h, "Setup fitted");
     type_into(&mut h, "Fit margin (mm)", "-1");
     click(&mut h, "Fit to part");
     h.get_by_label_contains("a number, 0 or more");
-    assert_eq!(value(&h, "Stock size (mm) x").as_deref(), Some("66"));
+    assert_eq!(value(&h, "Stock size (mm) x").as_deref(), Some("80"));
+    // Nothing is drawn once no setup's editor is shown.
+    click(&mut h, "Job");
+    assert_eq!(h.state().view.draft_stock(), None);
+}
+
+/// *Fit to part* on a part with thickness (M2h.7): one margin fills X, Y and Z from the part's
+/// box plus the margin on every side, the part centred along each axis.
+#[test]
+fn fit_to_part_on_a_solid_fills_every_size() {
+    let mut h = super::solid_job();
+    click(&mut h, "Properties of top");
+    let crate::stock_size::Around::Part(b) = h.state().stock_around(None) else {
+        panic!("the block's box is known");
+    };
+    assert!(b.max[2] > b.min[2]);
+    type_into(&mut h, "Fit margin (mm)", "2");
+    click(&mut h, "Fit to part");
+    for (i, axis) in ["x", "y", "z"].into_iter().enumerate() {
+        let label = format!("Stock size (mm) {axis}");
+        let size = crate::stock_size::size_text(b.max[i] - b.min[i] + 4.0);
+        assert_eq!(value(&h, &label), Some(size), "{axis}");
+    }
+    for l in crate::stock_size::LABELS {
+        assert_eq!(value(&h, l).as_deref(), Some("Centred"), "{l}");
+    }
 }
 
 /// A setup whose file has the part plus margins (`from_part`) still opens with it, its part

@@ -370,6 +370,7 @@ fn plan_line(l: &LaserLine, ctx: &LaserContext) -> Result<Plan, StrategyError> {
                     "contour {no} has no length; it is not burnt",
                     no = crate::contour_number(ci)
                 ),
+                at: None,
             });
             continue;
         }
@@ -491,6 +492,7 @@ fn plan_fill(f: &LaserFill, ctx: &LaserContext) -> Result<Plan, StrategyError> {
                 mm(spot),
                 mm(spacing - spot)
             ),
+            at: None,
         });
     }
     if ctx.select == Selection::All {
@@ -511,6 +513,7 @@ fn plan_fill(f: &LaserFill, ctx: &LaserContext) -> Result<Plan, StrategyError> {
                     open.len(),
                     no = crate::contour_number(*first)
                 ),
+                at: None,
             });
         }
     }
