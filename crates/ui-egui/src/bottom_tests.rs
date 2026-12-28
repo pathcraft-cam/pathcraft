@@ -806,8 +806,22 @@ fn no_drawing_is_offered_where_no_part_can_be_derived() {
     // The outline a chamfer: the offer is gone, as the engine says.
     let mut chamfered = job;
     chamfered["setups"][0]["operations"][3]["kind"] = json!({ "chamfer": { "width": 1 } });
+    chamfered["setups"][0]["operations"][3]["tool"] = json!("v90");
+    chamfered["tools"].as_array_mut().unwrap().push(json!({
+        "id": "v90",
+        "tool": {
+            "number": 4, "name": "90 degree V-bit",
+            "cutter": { "kind": "vbit", "d": 12.7, "angle": 90, "tip_d": 0 },
+            "flute_length": 12, "shank_d": 6.35, "stickout": 30, "gauge_length": 70,
+            "flutes": 2, "center_cutting": true
+        }
+    }));
     assert!(pathcraft_engine::drawing_judgement_refusal(&chamfered, 0).is_some());
-    open(&mut h, chamfered);
+    let opened = h
+        .state_mut()
+        .edit("job.open", json!({ "job": chamfered, "discard": true }));
+    assert!(opened.is_some(), "{:?}", h.state().problem_lines());
+    h.run();
     assert_eq!(h.state().fixed_model_of("top"), None);
     click(&mut h, "Calculate all");
     assert!(
