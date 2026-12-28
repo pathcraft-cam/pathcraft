@@ -323,9 +323,10 @@ impl GeometryMode {
     /// `tool_half_deg` does not fit (M2j.11): the bevel's angle to the axis is 90° less the
     /// slopes' normal's, and a tool further from it than the chamfer's
     /// `pathcraft_strategy::chamfer::ANGLE_TOL_DEG` leaves material, which the engine warns of
-    /// (`faces_differ`).
+    /// (`faces_differ`). `None` while edges are chosen.
     pub fn angle_note(&self, scene: &PickScene, tool_half_deg: Option<f64>) -> Option<String> {
-        if self.picking != Picking::Chamfer || self.chosen.is_empty() {
+        // Edges are no slopes: `chosen` holds edge indices then (M2j.17).
+        if self.picking != Picking::Chamfer || self.edges || self.chosen.is_empty() {
             return None;
         }
         let angles: Vec<f64> = self

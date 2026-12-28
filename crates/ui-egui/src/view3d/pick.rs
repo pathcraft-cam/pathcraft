@@ -936,9 +936,32 @@ impl PickScene {
             ndc[0] * camera.half_height * aspect,
             ndc[1] * camera.half_height,
         ];
+        // The ray's first hit, once: every candidate edge is tested against it.
+        let hit = self.solid_ray_hit(camera, aspect, ndc, hidden);
         let (k, s) = self.solids.iter().enumerate().find(|(_, s)| s.id == part)?;
         let mesh = s.mesh.as_ref()?;
         let at = |v: u32| mesh.vertices().get(v as usize).map(|q| [q.x, q.y, q.z]);
+        // Hidden behind a surface, as a face is picked where the ray meets the part first: the
+        // ray's first hit lies nearer the eye than the edge, on another part or on a face of
+        // this one that neither bounds the edge nor touches it at a vertex (so no depth slack
+        // that grows with the zoom). Tested per edge, so a hidden edge nearer the pointer on
+        // screen gives way to the nearest visible one.
+        let visible = |n: &Near| match hit {
+            Some((i, depth, h)) if depth > n.depth => {
+                let Some(e) = s.brep_edges.get(n.index) else {
+                    return false;
+                };
+                i == k
+                    && (s.face_of(h.triangle).is_some_and(|f| e.faces.contains(&f))
+                        || mesh
+                            .triangles()
+                            .get(h.triangle)
+                            .is_some_and(|t| t.iter().any(|v| e.vertices.contains(v))))
+            }
+            _ => true,
+        };
+        // Half a pixel (the radius is PICK_RADIUS pixels), as `scan` ties.
+        let tie = 0.5 * tol / PICK_RADIUS;
         let mut best: Option<Near> = None;
         for (i, e) in s.brep_edges.iter().enumerate() {
             if !allow(i) {
@@ -948,30 +971,16 @@ impl PickScene {
                 .vertices
                 .windows(2)
                 .filter_map(|w| Some((i, at(*w.first()?)?, at(*w.get(1)?)?)));
-            scan(&plane, p, tol, lines, 0, k, &mut best);
-        }
-        let best = best?;
-        // Hidden behind a surface, as a face is picked where the ray meets the part first: the
-        // ray's first hit lies nearer the eye than the edge, on another part or on a face of
-        // this one that neither bounds the edge nor touches it at a vertex (so no depth slack
-        // that grows with the zoom).
-        if let Some((i, depth, hit)) = self.solid_ray_hit(camera, aspect, ndc, hidden)
-            && depth > best.depth
-        {
-            let s = self.solids.get(k)?;
-            let e = s.brep_edges.get(best.index)?;
-            let own = i == k
-                && (s
-                    .face_of(hit.triangle)
-                    .is_some_and(|f| e.faces.contains(&f))
-                    || s.mesh
-                        .as_ref()
-                        .and_then(|m| m.triangles().get(hit.triangle))
-                        .is_some_and(|t| t.iter().any(|v| e.vertices.contains(v))));
-            if !own {
-                return None;
+            let mut near: Option<Near> = None;
+            scan(&plane, p, tol, lines, 0, k, &mut near);
+            if let Some(n) = near
+                && visible(&n)
+                && best.is_none_or(|o| n.better_than(&o, tie))
+            {
+                best = Some(n);
             }
         }
+        let best = best?;
         Some(Picked::Edge {
             part: part.to_owned(),
             edge: best.index,
@@ -982,7 +991,7 @@ impl PickScene {
     /// the outline, the edges of the floor face above it that join it end to end, ascending.
     /// An edge that is not a wall's top below a floor ([`top_of_wall`]: a vertical edge, a
     /// wall's foot on a floor, one beside a slope or a curved face) is refused with the reason,
-    /// as is a part whose scene reads no face kinds.
+    /// as is a chain with such an edge in it and a part whose scene reads no face kinds.
     pub fn edge_chain(&self, part: &str, edge: usize) -> Result<Vec<usize>, String> {
         let s = self
             .solid(part)
@@ -1037,6 +1046,21 @@ impl PickScene {
                     todo.push(j);
                 }
             }
+        }
+        // Every edge of the chain is a wall's top below this floor, as a click on it would
+        // need: a floor whose outline runs along a wall's foot (a wall rising above it) is no
+        // outline a chamfer bevels, and a chain is never more than its edges' clicks.
+        if let Some(&bad) = chain.iter().find(|&&j| {
+            s.brep_edges
+                .get(j)
+                .and_then(|x| top_of_wall(&s.face_kinds, &x.faces))
+                != Some(floor)
+        }) {
+            return Err(format!(
+                "Edge {} runs round a flat face whose outline also runs along edge {}, which is                  no edge where a wall meets the flat face above it (the foot of a wall, or an                  edge beside a slope or a curved face): a chamfer bevels the whole outline, so                  pick edges of an outline that is all walls' tops",
+                edge.saturating_add(1),
+                bad.saturating_add(1)
+            ));
         }
         Ok(chain.into_iter().collect())
     }

@@ -197,6 +197,40 @@ fn an_edge_behind_a_face_stays_hidden_zoomed_out() {
     assert_eq!(pick(&mut scene, front_top), edge(front_top));
 }
 
+/// A hidden edge nearer the pointer on screen gives way to the nearest visible one: from above,
+/// tilted 2° off the vertical, the pointer just inside the top's back edge lies nearer on screen
+/// to the back's bottom edge (hidden under the top) than to the back's top edge, and picks the
+/// top edge.
+#[test]
+fn the_nearest_visible_edge_is_picked_past_a_hidden_one() {
+    let s = edged();
+    let back_top = between(&s, 1, 3);
+    let mut scene = PickScene::new(s);
+    let mut camera = top_camera();
+    camera.pitch = 88.0_f64.to_radians();
+    let [x, y, _] = camera.project([5.0, 9.7, 10.0], 1.0);
+    let picked = scene.pick_edge(&camera, 1.0, [x, y], 0.5, "cube", true, &[], |_| true);
+    assert_eq!(picked, edge(back_top));
+}
+
+/// A chain is never more than its edges' clicks: with the back face a wall from 10 to 20 (it
+/// rises above the top), the top's back edge is that wall's foot, so a click on the front top
+/// edge, whose chain would take it, is refused and names it.
+#[test]
+fn a_chain_with_a_walls_foot_is_refused() {
+    let mut s = edged();
+    s.solids[0].face_kinds[3].low = Some(10.0);
+    s.solids[0].face_kinds[3].high = Some(20.0);
+    let (front_top, back_top) = (between(&s, 1, 2), between(&s, 1, 3));
+    let scene = PickScene::new(s);
+    let why = scene.edge_chain("cube", front_top).unwrap_err();
+    assert!(
+        why.contains(&format!("along edge {}", back_top + 1)) && why.contains("the foot of a wall"),
+        "{why}"
+    );
+    assert!(scene.edge_chain("cube", back_top).is_err());
+}
+
 /// A click on a top edge picks the top's whole outline: the four edges of the floor face above
 /// it. An edge with no floor among its faces (a vertical one between two walls, a bottom one
 /// under a wall) picks nothing and says why; a scene without face kinds says that.
