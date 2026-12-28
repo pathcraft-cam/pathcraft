@@ -166,6 +166,7 @@ impl Strategy for Engrave {
             code: code::CUT_WIDTH,
             pointer: format!("{op}/heights/bottom"),
             message: width_message(tool, depth, width),
+            at: None,
         }];
 
         // Narrower at its tip than its body: the body's cylinder, which the oracle sweeps a
@@ -194,6 +195,7 @@ impl Strategy for Engrave {
                         "contour {no} has no length; it is not engraved",
                         no = crate::contour_number(ci)
                     ),
+                    at: None,
                 });
                 continue;
             }
