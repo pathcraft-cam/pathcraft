@@ -822,7 +822,9 @@ fn zigzag_never_joins_across_a_gap_by_a_long_way_round() {
         (0.0, 60.0),
     ]);
     let c = ctx(vec![u.clone()]);
-    // The zigzag pieces before the level's passes are joined (`join`).
+    // The zigzag pieces before the level's passes are joined (`join`). The joined plan may hold
+    // both prongs in one chain: its joins run through the bar the chain has already cut, each
+    // point within the stepover of a cut move, never round the U through uncut stock.
     let region = regions_from_loops(std::slice::from_ref(&u))
         .unwrap()
         .remove(0);
