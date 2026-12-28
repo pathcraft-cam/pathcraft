@@ -24,6 +24,19 @@ intended leftover (§2 step 4); for that alone it may call `geom`'s offsetting (
 offsetting bug could at worst excuse leftover inside a tab-sized band, or change which parts the tab
 hold check judges (§2 step 4b, a `warn` finding), never a `block` finding.
 
+**Wrapped jobs (M7.7, D69).** A setup whose operations are all wrapped onto a cylinder (architecture
+§12.1) is judged against `reference::wrap::wrapped_part`: the stock cylinder (or the `radius`
+cylinder) minus each removal, read from the job with the reference's own map of the unrolled plane
+onto the cylinder (D145), never `strategy::wrap`. A removal's walls are the cutter's side, parallel
+to the tool axis where it cut (a slot keeps its width at every depth); its own approximations (the
+footprint's exact support function, a bound at each material corner, facets between radii and around
+the cylinder) put each wall at most `derive::LINEAR_TOL` outside the true one, on top of what a
+drawing's arcs and a profile's band add as on the plane, and never inside it: they can hide leftover
+of that size but never make a gouge. The floor is the cylinder `r_w + bottom`, depth measured
+radially (D144). What it cannot represent (removals that overlap or reach the cylinder's ends, walls
+that meet below the surface, an outside profile, engraving and laser operations) is `unsupported`,
+never approximated.
+
 **Nested sheets (issue #305).** On a setup with nesting instances
 the derived part keeps every instance of every part standing against the other parts'
 operations (`reference::setup_standing`, `derive::derived_part_standing`): each cut records the
@@ -617,12 +630,14 @@ pub trait HeightField: StockModel {
      line, the height the value and `safe_r` the limit (`height_noise_mm` is an existing value
      in a new use, for the owner). The joint-space bound does not enter: the move's ends hold
      the height's least value exactly. A rapid along the tool axis alone (an approach, a
-     retract) is the standoff's. A piece wholly beyond the cylinder (judged, as the rule is, at
+     retract: its part across the axis at most `height_noise_mm`, which the forward
+     kinematics' rounding at an angle that is no multiple of 90° stays far within; the owner's
+     option (a) in issue #160) is the standoff's. A piece wholly beyond the cylinder (judged, as the rule is, at
      the move's ends) touches no stock and needs no stock sweep; one inside it, and every feed,
      is judged on the tri-dexel stock (below, M6.8), and the machine-frame fixtures, the unit's
      body among them, are judged on the joints of every move wherever it runs (below). A rotary
-     rapid under a plane clearance or in a laser program is `unsupported_axis_mode`. Under the
-     cylinder, a program's first moves are known from its top. A rotary joint may stand
+     rapid under a plane clearance is `unsupported_axis_mode`; in a laser program see §2b
+     item 6. Under the cylinder, a program's first moves are known from its top. A rotary joint may stand
      anywhere when a file starts (D66), so until the program's first word for it
      (`gcode::Program::rotary_set`, absolute mode) its angle is the reader's assumption: before
      then only a move along Z to the cylinder's top, or one wholly at that height or above
@@ -1077,6 +1092,23 @@ material are not used; its part is what the head must not enter.
    on a grid of half the spot, each point burnt when a burning move passes within half the spot
    plus `laser_track_mm`; the rest is the warning `unburnt` and lowers `laser_coverage_pct` (by
    length and area). More than 2²⁶ samples is `unsupported`, never a coarser judgement.
+
+6. **The part turned (M7.8).** On a rotary setup (the clearance cylinder; under a plane a rotary
+   move stays `unsupported_axis_mode`, as in §2 step 3) a laser program's moves are read as
+   any program's: a move that turns a rotary joint is timed as §2 step 2 says ("Rotary feeds"),
+   and the move that first commands a joint turns it from wherever it stood (D66). The beam is
+   judged on every move: a rapid with the beam on, a rotation among them, is `beam_on_rapid`,
+   and the power (item 3) and the beam at the end (item 2) are judged at their own events.
+   Items 4 and 5 read the joints' XYZ as workpiece points with the head along +Z, and the
+   drawing lies in the WCS XY plane, which holds only where the forward kinematics is the
+   identity (exactly, at a rotary angle of 0). So a move with the part turned at either end,
+   or turning, or made before the program has commanded every rotary joint (D66: the joint
+   stands anywhere until then, the move that commands it included), is
+   `unsupported_axis_mode` by name (the head, the fixtures, the burnt track and
+   coverage), and its burning pieces are not added to the track: every rotary laser program
+   stays blocked until an oracle package judges the head on a turning move and the track
+   against the wrapped drawing (M7.7's reference), before M7.18. Tests:
+   `oracle/tests/laser_rotary.rs`.
 
 Tests: `oracle/tests/laser.rs` (every check with an injected fault; a burn 0.06 mm off the
 drawing is reported, 0.04 mm is not), the reader's laser mode in `crates/gcode`, and
