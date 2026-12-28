@@ -6,8 +6,9 @@
 //! The dialog's failure is still an error of the action under way (golden rule 2); the prompt
 //! opens beside it with the dialog's title, filled with the directory and file name the dialog
 //! would have started with. *OK* (or Enter) takes the path as the dialog's answer would have
-//! been taken, so the same commands run with the same checks; a path that is not absolute is
-//! refused in the prompt, which stays open. A save path (*Save as…*, *Export G-code…*, *Export
+//! been taken, so the same commands run with the same checks; a path that is not absolute, or
+//! that names a folder (it ends with a separator, or is a folder that is there), is refused in
+//! the prompt, which stays open. A save path (*Save as…*, *Export G-code…*, *Export
 //! library…*) to a file that is there already, once its extension is added, is written only
 //! after *Replace it*, as the native save dialog asks first; editing the path asks again.
 //! *Cancel* (or Escape) closes it and runs nothing.
@@ -177,6 +178,16 @@ impl Shell {
                     } else {
                         format!("{path} is not a full path: start it at the top folder.")
                     });
+                    prompt.focus = true;
+                    self.files.path_prompt = Some(prompt);
+                    return;
+                }
+                // A folder is no file to open or write (review of #205): "/w/jobs/" would
+                // become the hidden file "/w/jobs/.pcjob.json", "/w/jobs" "/w/jobs.pcjob.json".
+                if path.ends_with(['/', '\\']) || self.is_dir(&path) {
+                    prompt.problem = Some(format!(
+                        "{path} is a folder: type the file's name after it."
+                    ));
                     prompt.focus = true;
                     self.files.path_prompt = Some(prompt);
                     return;

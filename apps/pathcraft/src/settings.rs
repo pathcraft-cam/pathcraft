@@ -117,6 +117,10 @@ impl Settings for ConfigStore {
             None => Path::new(path).is_file(),
         }
     }
+
+    fn is_dir(&self, path: &str) -> bool {
+        !path.starts_with(pathcraft_mcp::library::BUILTIN) && Path::new(path).is_dir()
+    }
 }
 
 /// The start screen's examples (`pathcraft_mcp::library::examples`): the jobs of

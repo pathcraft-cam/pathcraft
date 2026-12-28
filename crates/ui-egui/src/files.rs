@@ -149,6 +149,12 @@ pub trait Settings {
     /// the folder is made with its first file.
     fn store(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
     fn exists(&self, path: &str) -> bool;
+    /// Whether `path` is a folder that is there (M2l.14: a typed path naming one is refused).
+    /// A store that cannot tell says no.
+    fn is_dir(&self, path: &str) -> bool {
+        let _ = path;
+        false
+    }
     /// The names of the files stored in the folder `dir` of the store (`a.json`, without the
     /// folder), in any order; `None` when there is no such folder. Every store answers for
     /// itself: there is no default, since "no folder" starts the tool libraries anew.
@@ -515,6 +521,11 @@ impl Shell {
     /// Whether a file is there (a recent one, a save path typed into the path prompt).
     pub(crate) fn exists(&self, path: &str) -> bool {
         self.files.settings.as_ref().is_some_and(|s| s.exists(path))
+    }
+
+    /// Whether `path` is a folder that is there.
+    pub(crate) fn is_dir(&self, path: &str) -> bool {
+        self.files.settings.as_ref().is_some_and(|s| s.is_dir(path))
     }
 
     /// Why the dialog buttons are disabled, if they are.

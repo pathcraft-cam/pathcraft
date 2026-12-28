@@ -972,3 +972,39 @@ fn a_typed_save_path_asks_before_replacing_a_file() {
         json!({ "path": crate::abs!("/w/plate.dxf.json") })
     );
 }
+
+/// A typed path that names a folder is refused in the prompt, never given an extension: a
+/// trailing separator would make a hidden `.pcjob.json` inside it, a folder that is there a
+/// sibling file (review of #205).
+#[test]
+fn a_typed_folder_is_refused_in_the_path_prompt() {
+    use crate::path_prompt::PATH_FIELD;
+    use crate::path_prompt::PATH_OK;
+    let mut f = Fixture::new(None);
+    f.click("Example: 07-pocket-rect");
+    for (typed, kind) in [
+        (crate::abs!("/w/out/"), "save"),
+        (crate::abs!("/w/07"), "save"),
+        (crate::abs!("/w/07"), "open"),
+    ] {
+        let from = f.log_len();
+        f.dialog.answer(Picked::Failed("no portal".into()));
+        f.click(if kind == "save" {
+            "Save as…"
+        } else {
+            "Open…"
+        });
+        Script::new(&mut f.h).type_into(PATH_FIELD, typed);
+        f.click(PATH_OK);
+        assert!(f.ran(from).is_empty(), "{typed}");
+        f.h.get_by_label_contains("is a folder");
+        assert!(f.h.state().files.path_prompt.is_some());
+        f.click(crate::path_prompt::PATH_CANCEL);
+    }
+    let files = f.files.files();
+    assert!(
+        !files.keys().any(|k| k.ends_with(".pcjob.json")),
+        "{:?}",
+        files.keys()
+    );
+}
