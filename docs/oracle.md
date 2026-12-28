@@ -913,10 +913,21 @@ pub trait HeightField: StockModel {
      for a layer parallel to a plane and follows the scallop height of the literature (Choi
      and Jerard). Coverage and `scallop_mm` use the same measure; gouges and every safety check
      keep the heights along Z. The excess a finding reports (its value, `max_leftover_mm`)
-     stays the height along Z above its target. On a slope the
+     stays the height along Z above its target, except at a wall's fringe (next item). On a
+     slope the
      achievable surface, widened by `h` per cell (above), stands `h·tan θ` above a plane target,
      so it excuses up to `h·sin θ` normal to the surface beyond the limit (0.031 mm at 60°, at
      most `h` = 0.035 mm) (test `a_layer_just_past_the_limit_normal_to_the_surface_is_still_leftover`).
+   * **A wall's fringe** (D173): a cell that fails the test above and whose centre, halfway
+     between its stock and its target, lies within `h` of the part (judged exactly) stands
+     beside a wall. A tool that stops short of the centre by less than `h` leaves a sliver
+     there narrower than the cell, which the column reads as its whole height. Its leftover is
+     measured against the part instead: the larger distance to the part of that midpoint and of
+     the stock's top, compared with `scallop_max + tol.leftover`, and that distance is its
+     value. One tool's achievable surface already excuses such a cell; with several tools a
+     cell can lack the achievable height of one (the work cap of §3) and be judged against the
+     target alone, as part 44 was (#282). A cell farther than `h` from the part keeps the
+     vertical measure at its full height (`oracle/tests/wall_fringe.rs`).
    * **Ignore regions** (`IgnoreRegion { shape, top }`): leftover the job declares intended,
      such as a profile's holding tab. The shape is a `Polygon` in the XY plane (even-odd) or a
      `Tab { span, radius }`: the points within `radius` of the tool-centre path `span` that lie

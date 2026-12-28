@@ -5503,6 +5503,7 @@ impl<'a> Run<'a> {
         // Leftover mask: 0 none, 1 unexpected, 2 inside an ignore region; plus excess.
         let mut mask = vec![0u8; g.cells()];
         let mut excess = vec![0f32; g.cells()];
+        let hold = achievable::half_diagonal(g.cell);
         cancel.check()?;
         for (n, &(k, gouged)) in high.iter().enumerate() {
             if n % CHECK_EVERY == CHECK_EVERY - 1 {
@@ -5521,10 +5522,31 @@ impl<'a> Run<'a> {
                 }
                 continue;
             }
+            let (x, y) = (g.cx(i), g.cy(j));
+            // A wall's fringe (D173): a cell whose centre lies within the achievable surface's
+            // holdback (half a cell's diagonal) of the part, halfway between its stock and its
+            // target, stands beside a wall. Its column is measured against the part, normal to
+            // it: the larger distance to the part of that midpoint and of the stock's top. A
+            // tool that stops short of the centre by less than the holdback leaves there a
+            // sliver narrower than the cell, which the column would read as its whole height;
+            // one tool's achievable surface excuses it, and with several tools the lowest
+            // surface may not. A cell farther from the part keeps the vertical measure.
+            let fringe = self.exact.as_ref().and_then(|ex| {
+                let d = |z: f64| ex.bvh().distance(Vec3::new(x, y, z));
+                let mid = d(0.5 * (h + target(i, j)));
+                (mid <= hold).then(|| mid.max(d(h)))
+            });
+            if let Some(over) = fringe
+                && over <= slack
+            {
+                if !gouged {
+                    good += 1;
+                }
+                continue;
+            }
             // Leftover a declared region excuses is intended, not a miss: reported with its
             // area and its height above the target, and counted as covered. Above a region's
             // top, the excess of unexpected leftover is measured from that top.
-            let (x, y) = (g.cx(i), g.cy(j));
             let ignored = e.ignore_regions.iter().any(|r| r.excuses(x, y, h, slack));
             if !ignored
                 && targets
@@ -5549,15 +5571,17 @@ impl<'a> Run<'a> {
             if let Some(mk) = mask.get_mut(k) {
                 *mk = if ignored { 2 } else { 1 };
             }
+            // A wall's fringe keeps its measure against the part (D173).
+            let over = fringe.unwrap_or(h - t);
             if let Some(ex) = excess.get_mut(k) {
-                *ex = (h - t) as f32;
+                *ex = over as f32;
             }
             if ignored {
                 if !gouged {
                     good += 1;
                 }
             } else {
-                met.max_leftover_mm = met.max_leftover_mm.max(h - t);
+                met.max_leftover_mm = met.max_leftover_mm.max(over);
             }
         }
         met.removed_volume_mm3 = removed * area;
