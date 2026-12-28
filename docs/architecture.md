@@ -481,7 +481,9 @@ One step maps faces into another file: *Replace file…* (D169, M2n.3). When it 
 a revised file, a picked face is carried only where the new file has a face of exactly the same
 triangles, bit for bit in file coordinates, and takes that face's index there; every other
 picked face leaves the selection with a warning naming the operation and the face, and an
-operation left with no face is switched off (`enabled: false`) with a warning. Without the old
+operation left with no face is switched off (`enabled: false`), its selection set to `all`
+(an empty or stale selection is invalid even on an operation switched off), with a warning
+naming it and its lost faces. Without the old
 file's geometry every picked face warns. A moved file (the same SHA-256) keeps everything. Why:
 the replace goes through, and nothing is cut from a face nobody picked; identical triangles need
 no tolerance. Rejected: refusing the replace while an operation would be left without a face,
