@@ -1547,6 +1547,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   controller handles M6 (LinuxCNC) still gets one file per tool until a post writes M6.
 - engine `cycle_time.rs` `positive()` accepts a subnormal `max_feed`, so a rate ratio can come
   out infinite (found in M7.4's review).
+- Lasers in the app (M2m.3) leave open: the library window does not edit a library's lasers,
+  and a job's laser cannot be saved to a library (*Add laser head* copies from a library only).
 
 **Nesting** (the job format of M5.17; architecture §3 "Nesting")
 
