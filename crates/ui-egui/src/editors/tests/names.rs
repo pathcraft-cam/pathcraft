@@ -257,7 +257,7 @@ fn the_jobs_notes_are_edited_with_its_name() {
     assert!(h.state().job().unwrap()["meta"].get("notes").is_none());
     let undo = undo_len(&h);
     let notes = "Oak, batch 12: check the clamps after the first pass";
-    type_into(&mut h, crate::editors::NOTES, notes);
+    type_into(&mut h, crate::editors::nodes::NOTES, notes);
     click(&mut h, crate::editors::APPLY_JOB);
     let meta = h.state().job().unwrap()["meta"].clone();
     assert_eq!(meta["notes"], notes, "{:?}", h.state().problem_lines());
@@ -268,7 +268,7 @@ fn the_jobs_notes_are_edited_with_its_name() {
     h.run();
     assert_eq!(h.state().ws.forms["job"].values["/notes"], notes);
     // Emptied: the job holds no notes, not an empty text.
-    type_into(&mut h, crate::editors::NOTES, "");
+    type_into(&mut h, crate::editors::nodes::NOTES, "");
     click(&mut h, crate::editors::APPLY_JOB);
     let meta = h.state().job().unwrap()["meta"].clone();
     assert!(meta.get("notes").is_none(), "{meta}");
