@@ -229,7 +229,7 @@ fn an_island_that_rises_from_the_floor_stays_standing() {
     // corners too, where a pass may start on the arc).
     for q in points(&p) {
         let (dx, dy) = ((q.x.abs() - 2.0).max(0.0), (q.y.abs() - 2.0).max(0.0));
-        assert!(dx.hypot(dy) >= 3.0 - 1e-6, "{q}");
+        assert!((dx * dx + dy * dy).sqrt() >= 3.0 - 1e-6, "{q}");
     }
 }
 

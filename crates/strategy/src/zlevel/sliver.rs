@@ -35,6 +35,9 @@ fn inside(t: &Track) -> Option<Region> {
     (r.area() > 0.0).then_some(r)
 }
 
+/// The passes kept, how many rings were left out and the first point of the first.
+pub(super) type Dropped = (Vec<(Track, f64)>, usize, Option<Vec2>);
+
 /// Whether the move `a`–`b` comes within `reach` of the box `lo`–`hi`.
 fn near(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2, reach: f64) -> bool {
     let (mn, mx) = (a.min(b), a.max(b));
@@ -50,7 +53,7 @@ pub(super) fn drop(
     region: &Region,
     radius: f64,
     counted: &dyn Fn(&Track) -> Option<Track>,
-) -> Result<(Vec<(Track, f64)>, usize, Option<Vec2>), String> {
+) -> Result<Dropped, String> {
     let swept_r = radius - CHORD_TOL - edge::SWEEP_MARGIN;
     if swept_r <= 0.0 || paths.len() < 2 {
         return Ok((paths, 0, None));
