@@ -59,6 +59,26 @@ against the derived part exactly as against their `carved_plate` models, which t
 must match within 0.002 mm, the owner's bound (issue #397, 2026-12-06: twice the facet
 tolerance; measured at most 0.000975 mm); a wall cut past the outline and a floor too deep caught at their lines).
 
+**The derived surface's cell arrangement (D142).** `reference::sloped` clips each triangle of the
+stock's faces into convex cells on its own, in floating point, so the cells' corners and edges
+are computed once per cell, and where the drawing and a carving's distance field coincide in
+exact arithmetic (an inlay plug's margin arcs centred on the design's corners) they leave
+slivers from 1e-9 to 1.2e-8 mm wide. `reference::terrain` therefore welds copies of a corner
+within `terrain::WELD` and then snap rounds the arrangement of the cells' edges (J. D. Hobby,
+CGTA 13, 1999; Guibas and Marimont, IJCGA 8, 1998) on a grid of `terrain::SNAP` = **1e-7 mm**,
+the owner's value: every pixel of the grid that holds a corner or a crossing of two edges is hot,
+every edge runs through the centre of each hot pixel it meets, and each snapped cell, weakly
+simple, is split into simple loops. What is narrower than a pixel closes up, and neighbouring
+cells share their edges corner for corner. The grid is about 8 times the largest rounding seen
+and 1e5 times below `gouge_mm`, so the derived part moves by less than a pixel. Rejected: one
+scale of 1e-7 mm for the earlier weld, on-edge and sliver distances (a cascade of distance
+tolerances, which moved the failure elsewhere with every ordering tried), and exact shared
+corners carrying the lines that make them (the most robust, but days of work for no difference
+the oracle can see). Tests: `crates/reference/src/terrain/tests.rs` (a sliver closing up,
+copies of a corner across a pixel's border, a weakly simple loop split),
+`crates/reference/tests/inlay_plug_margins.rs` (the plug of issue #143 at every margin from 3 to
+7 mm in steps of 0.1 mm, and a groove 0.02 mm too deep at a snapped corner reported at its line).
+
 **Chamfers on picked edges (D137, M2j.15).** A chamfer that picks a STEP part's edges is judged
 against the part with the bevel it asks for taken off, which the reference derives from the job
 and the part alone (`reference::bevel`): the picked edges chained into closed loops where a
