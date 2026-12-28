@@ -38,6 +38,7 @@ pub mod slice;
 
 mod adaptive;
 mod edge;
+mod grown;
 mod leftover;
 pub(crate) mod material;
 #[cfg(test)]
@@ -687,15 +688,33 @@ pub fn plan_with_report(
                 continue;
             }
             ctx.checkpoint()?;
-            let found = pocket::clear(region, &zone, &clearing, budget, &ctx.cancel).map_err(
-                |e| match e {
-                    ClearError::Geom(e) => {
-                        geo(format!("the material at z = {}: {e}", num(level.z)))
-                    }
-                    ClearError::TooLarge(e) => big(e),
-                    ClearError::Cancelled => crate::cancelled(op),
-                },
-            )?;
+            // Offset rings grown from the part where the zone holds it (`grown`); a helix entry
+            // needs the pocket's entry points, so it keeps the rings shrunk from the outline.
+            let grown_rings =
+                if clearing.pattern == PocketPattern::Offset && clearing.helix_r.is_none() {
+                    grown::rings(&zone, &clearing, budget, &ctx.cancel).map_err(|e| match e {
+                        grown::GrownError::Geom(e) => {
+                            geo(format!("the material at z = {}: {e}", num(level.z)))
+                        }
+                        grown::GrownError::TooLarge(e) => big(e),
+                        grown::GrownError::Cancelled => crate::cancelled(op),
+                    })?
+                } else {
+                    None
+                };
+            let found =
+                match grown_rings {
+                    Some(tracks) => tracks.into_iter().map(|t| (t, 0.0)).collect(),
+                    None => pocket::clear(region, &zone, &clearing, budget, &ctx.cancel).map_err(
+                        |e| match e {
+                            ClearError::Geom(e) => {
+                                geo(format!("the material at z = {}: {e}", num(level.z)))
+                            }
+                            ClearError::TooLarge(e) => big(e),
+                            ClearError::Cancelled => crate::cancelled(op),
+                        },
+                    )?,
+                };
             // A ring on the stock edge that cuts nothing more (`edge`).
             let (found, outcome) = edge::reduce(found, region, smin, smax, radius, base)
                 .map_err(|e| geo(format!("the material at z = {}: {e}", num(level.z))))?;
