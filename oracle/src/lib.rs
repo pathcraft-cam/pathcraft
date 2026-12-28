@@ -53,6 +53,7 @@ mod ray_judge;
 pub mod ray_sweep;
 mod report;
 mod rotary;
+mod scrap;
 pub mod solid;
 mod targets;
 pub mod thread;
