@@ -424,3 +424,41 @@ fn merge(v: &mut Value, patch: &Value) {
         (slot, p) => *slot = p.clone(),
     }
 }
+
+/// A rename of the carving takes its links along (M2n.5): the pocket that clears its floor and
+/// its plug name it, `references` lists both fields as they are in the file, and the job stays
+/// valid. A rename of the plug takes its own clearing pocket along. Renaming back gives the job
+/// again.
+#[test]
+fn renaming_a_carving_renames_its_clearing_pocket_and_its_plug() {
+    let parsed = || Job::from_json(&pair().to_string(), &library()).unwrap();
+    let mut j = parsed();
+    let refs = [
+        format!("{POCKET}/0/kind/pocket/clears"),
+        format!("{PLUG}/1/kind/vcarve/inlay/of"),
+    ];
+    assert_eq!(j.references(ItemKind::Operation, "pocket"), refs);
+    assert_eq!(
+        j.references(ItemKind::Operation, "plug"),
+        [format!("{PLUG}/0/kind/pocket/clears")]
+    );
+    assert!(j.references(ItemKind::Operation, "pocket-clear").is_empty());
+    let file: Value = serde_json::from_str(&j.to_json()).unwrap();
+    for p in &refs {
+        assert_eq!(file.pointer(p), Some(&json!("pocket")), "{p}");
+    }
+    let changed = j.rename(ItemKind::Operation, "pocket", "walls").unwrap();
+    assert_eq!(changed.get(1..).unwrap(), refs.as_slice());
+    assert_eq!(j.references(ItemKind::Operation, "walls"), refs);
+    assert!(j.references(ItemKind::Operation, "pocket").is_empty());
+    let file: Value = serde_json::from_str(&j.to_json()).unwrap();
+    for p in &refs {
+        assert_eq!(file.pointer(p), Some(&json!("walls")), "{p}");
+    }
+    assert_eq!(j.validate(&library()), vec![]);
+    j.rename(ItemKind::Operation, "plug", "plug-2").unwrap();
+    assert_eq!(j.validate(&library()), vec![]);
+    j.rename(ItemKind::Operation, "plug-2", "plug").unwrap();
+    j.rename(ItemKind::Operation, "walls", "pocket").unwrap();
+    assert_eq!(j, parsed());
+}
