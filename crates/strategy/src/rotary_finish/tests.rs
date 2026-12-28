@@ -355,8 +355,9 @@ fn assert_radial(plan: &PosePlan, kin: &KinChain, r_s: f64) {
     }
 }
 
-/// Steps per move of the dense check.
-const DENSE: usize = 64;
+/// Steps per move of the dense check: 64 in release, 8 in debug builds, which keep the quick
+/// check's test run short (D111); the steps still lie between the refinement's own test points.
+const DENSE: usize = if cfg!(debug_assertions) { 8 } else { 64 };
 
 /// Walks every move densely (`DENSE` steps, the tip on the chord, the joint turning linearly
 /// with it, as the controller turns it) and returns the least distance of the ball's centre

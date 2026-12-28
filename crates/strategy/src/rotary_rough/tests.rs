@@ -79,7 +79,10 @@ fn no_level_cuts_below_the_part_plus_its_allowance() {
         let mut c = rough_ctx(BALL, 1.5);
         c.heights.allowance_xy = Some(0.5);
         c.heights.allowance_z = Some(0.5);
-        let plan = super::plan(&rough(0.5, passes), &c, &kin, &part, 14.0).unwrap();
+        // Passes 0.8 of the diameter apart in debug builds, half of it in release (D111: the quick
+        // check's test run stays short); the assertions are the same.
+        let stepover = if cfg!(debug_assertions) { 0.8 } else { 0.5 };
+        let plan = super::plan(&rough(stepover, passes), &c, &kin, &part, 14.0).unwrap();
         assert_radial_chains(&plan, &kin, 14.0);
         // Every move walked densely: the ball keeps the allowance from the part.
         let (least, _) = ball_clearance(&plan, &kin, &part, 3.0);
