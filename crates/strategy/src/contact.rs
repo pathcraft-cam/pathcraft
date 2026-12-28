@@ -232,7 +232,7 @@ impl ContactMask {
             };
             let n = (t[1] - t[0]).cross(t[2] - t[0]);
             let d = n.xy();
-            if !(d.length() > 0.0) {
+            if d.length().is_nan() || d.length() <= 0.0 {
                 return BTreeSet::new();
             }
             if material
@@ -381,6 +381,21 @@ mod tests {
             grid.max_beyond(v(13.0, 5.0), 3.0, v(12.0, 5.0), d),
             Some(2.0)
         );
+        // A cell the line crosses bounds the material on both sides: it is left out. The
+        // material on the near side stands 5 high up to x = 14.5, beyond it 2.
+        let heights: Vec<f64> = (0..20)
+            .flat_map(|_| (0..60).map(|i| if i < 29 { 5.0 } else { 2.0 }))
+            .collect();
+        let split = Material::Grid(crate::dropcutter::body::HeightGrid::from_cells(
+            v(0.0, 0.0),
+            v(0.5, 0.5),
+            60,
+            20,
+            &heights,
+            5.0,
+        ));
+        assert_eq!(split.max_beyond(p, 3.0, v(14.25, 5.0), d), Some(2.0));
+        assert_eq!(split.max_beyond(p, 3.0, v(14.0, 5.0), d), Some(5.0));
     }
 
     #[test]

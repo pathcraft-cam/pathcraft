@@ -268,7 +268,7 @@ impl HeightGrid {
             for j in j0..=j1 {
                 for i in i0..=i1 {
                     let a = self.min + Vec2::new(i as f64 * cell.x, j as f64 * cell.y);
-                    if !half_disc_meets(p, r, at, d, a, a + cell) {
+                    if !beyond(at, d, a, a + cell) || !half_disc_meets(p, r, at, d, a, a + cell) {
                         continue;
                     }
                     if let Some(&c) = top.get(j * nx + i) {
@@ -403,6 +403,16 @@ impl Material {
     }
 }
 
+/// Whether the rectangle from `a` to `b` lies wholly on the side `d` points to of the line
+/// through `at` across `d` (a corner on the line counts). A grid cell the line crosses is left
+/// out of the material beyond it: its height bounds the material on both sides, and on the
+/// near side lies the material the cutter cuts at the contact.
+fn beyond(at: Vec2, d: Vec2, a: Vec2, b: Vec2) -> bool {
+    [a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)]
+        .into_iter()
+        .all(|q| (q - at).dot(d) >= 0.0)
+}
+
 /// Whether the rectangle from `a` to `b` shares area with the disc of radius `r` about `p` on
 /// the side `d` points to of the line through `at` across `d`: the rectangle clipped to that
 /// side (Sutherland–Hodgman against one line) has area and comes nearer `p` than `r`.
@@ -424,7 +434,7 @@ fn half_disc_meets(p: Vec2, r: f64, at: Vec2, d: Vec2, a: Vec2, b: Vec2) -> bool
     let area: f64 = (0..n)
         .filter_map(|i| Some(poly.get(i)?.cross(*poly.get((i + 1) % n)?)))
         .sum();
-    if !(area.abs() > 0.0) {
+    if area.is_nan() || area == 0.0 {
         return false;
     }
     // Inside the (convex) polygon, or nearer than `r` to one of its edges.
