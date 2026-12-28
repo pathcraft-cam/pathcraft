@@ -2359,7 +2359,8 @@ failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`,
 configuration directory; `recent.json` (`pathcraft.recent/1`), the tool libraries of `tool-libraries/`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
 job (its tool libraries among them) and of new operations, the order the tool libraries are listed
-in, the folders the dialogs start in; in groups with a search, `prefs.rs`, `prefs/groups.rs`) are the app's own files, and a malformed one is a
+in, the folders the dialogs start in, the G-code sender's command line of *Send to machine* (D148;
+its file goes to `pathcraft` in the platform's cache folder); in groups with a search, `prefs.rs`, `prefs/groups.rs`) are the app's own files, and a malformed one is a
 start-up notice, never a panic. **A preference never changes a program** (D120, the owner, 2026-12-13): it
 changes how the app behaves and what it shows, and it may set a default that a new job or operation
 starts with, which is then the job's own value; how a job becomes G-code is the job's and the

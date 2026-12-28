@@ -66,6 +66,7 @@ pub mod program_bar;
 mod ribbon;
 pub mod rotary;
 pub mod selection;
+pub mod send;
 mod shortcuts;
 mod simulation;
 pub mod status_bar;
@@ -301,6 +302,8 @@ pub struct Shell {
     crossings: crossings::Crossings,
     /// The preferences and their dialog (M2c.4).
     prefs: prefs::PrefsState,
+    /// *Send to machine*'s host and last outcome (M2k.1).
+    send: send::SendState,
     autosave: autosave::Autosave,
     /// An operation's contours being chosen in the 3D view (M2d.1).
     geometry_mode: Option<geometry_mode::GeometryMode>,
@@ -389,6 +392,7 @@ impl Shell {
             export_ui: export::ExportUi::default(),
             crossings: crossings::Crossings::default(),
             prefs: prefs::PrefsState::default(),
+            send: send::SendState::default(),
             autosave: autosave::Autosave::default(),
             geometry_mode: None,
             lay_flat: None,
@@ -1021,6 +1025,8 @@ mod selection_body_tests;
 mod selection_filter_tests;
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod send_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
