@@ -894,6 +894,18 @@ impl Shell {
         let Some((job, base)) = self.edited_job(place, value) else {
             return false;
         };
+        self.validated_in(key, fields, job, &base)
+    }
+
+    /// [`Self::validated`] for the whole job `job` an edit would leave, its form's value at the
+    /// pointer `base` (an edit that adds more than the form's item, M5.40's inlay).
+    pub(crate) fn validated_in(
+        &mut self,
+        key: &str,
+        fields: &[Field],
+        job: Value,
+        base: &str,
+    ) -> bool {
         let e = match self.call("job.validate", json!({ "job": job })) {
             Ok(_) => return true,
             Err(e) => e,
@@ -912,7 +924,7 @@ impl Shell {
         for d in diagnostics(&e) {
             let pointer = job_pointer(&d);
             let message = problem_text(&d);
-            let field = match pointer.as_deref().and_then(|p| inside(p, &base)) {
+            let field = match pointer.as_deref().and_then(|p| inside(p, base)) {
                 Some(rel) if form.mark(fields, rel, &message) => Some(rel.to_owned()),
                 _ => None,
             };
@@ -985,6 +997,7 @@ impl Shell {
                     Selection::Op(id) => self.op_editor(ui, &id),
                     Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
                     Selection::Nest(setup) => self.nest_editor(ui, &setup),
+                    Selection::NewInlay(pocket) => self.new_inlay_editor(ui, &pocket),
                     Selection::Program(id) => self.program_inspector(ui, &id),
                     // A placeholder of the tree (M2b.18): where its step is done.
                     Selection::Todo(t) => self.todo_inspector(ui, &t),
@@ -1159,6 +1172,22 @@ impl Shell {
         ctx.floor_clearing = floor
             .as_ref()
             .map(|f| floor_clearing::row(&job, s, o, f, self.units()));
+        // An inlay (M5.40): a plug's row of what it shares with its pocket, whose bit is its
+        // only tool; else a carving's *Inlay* row, the plug's form behind its button.
+        let plug = crate::inlay::plug_of(&job, &op);
+        if kind == "vcarve" {
+            match &plug {
+                Some((of, pocket)) => {
+                    let depths = self.plug_depths(&job, of, &op);
+                    ctx.plug = Some(crate::inlay::plug_row(of, pocket, depths));
+                    if let Some(bit) = pocket["tool"].as_str() {
+                        ctx.tools = vec![bit.to_owned()];
+                        ctx.tool_texts.clear();
+                    }
+                }
+                None => ctx.inlay = Some(crate::inlay::pocket_row(&job, id)),
+            }
+        }
         let fields = op_fields(&kind, &ctx);
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &shown, &fields, &place, "Apply operation");
@@ -1173,6 +1202,17 @@ impl Shell {
                 }
                 return;
             }
+            (Some(crate::inlay::MAKE_PLUG), _) => {
+                self.ws.forms.remove(inlay_form::KEY);
+                self.select(Selection::NewInlay(id.to_owned()));
+                return;
+            }
+            (Some(crate::inlay::SHOW_POCKET), _) => {
+                if let Some((of, _)) = plug {
+                    self.select(Selection::Op(of));
+                }
+                return;
+            }
             (Some(p), _) => self.library_feeds_pressed(&key, p, feeds.as_ref()),
             (None, _) => {}
         }
@@ -1181,6 +1221,16 @@ impl Shell {
         };
         if let Some(jn) = &joint {
             crate::rotary::keep_axis(&op, &mut new, jn);
+        }
+        // A pocket's plugs cut with its V-bit (M5.40): a new bit is theirs too, in the same
+        // edit.
+        let plugs = match plug {
+            None if kind == "vcarve" => crate::inlay::plug_tools(&job, id),
+            _ => Vec::new(),
+        };
+        if new["tool"] != op["tool"] && !plugs.is_empty() {
+            self.apply_with_plugs(&key, &fields, &place, &op, &new, &plugs);
+            return;
         }
         // A tool of the library: copied into the job with the change, in one edit (M2b.18).
         if tool_choice::library_id(new["tool"].as_str().unwrap_or_default()).is_some() {
@@ -1219,6 +1269,77 @@ impl Shell {
             }
             None => self.nothing_changed(&key, &fields, &shown),
         }
+    }
+
+    /// The floor depth of the inlay pocket `of` and the start depth of its plug `plug`, as
+    /// text, where the job gives them.
+    fn plug_depths(&self, job: &Value, of: &str, plug: &Value) -> Option<(String, String)> {
+        let df = crate::inlay::floor_depth(job, of)?;
+        let gap = plug["kind"]["vcarve"]["inlay"]["glue_gap"].as_f64()?;
+        let units = self.units();
+        Some((units.len(df), units.len(df - gap)))
+    }
+
+    /// The change of the inlay pocket `op` to `new`, whose V-bit differs, applied with its
+    /// plugs' `tool` (the pointers `plugs`) set to the new bit, in one `job.edit`: one undo
+    /// step, checked as a whole by `job.validate` first. A tool of the library is copied in
+    /// (M2b.18) and a new Name renames what names the pocket, as the other applies do.
+    fn apply_with_plugs(
+        &mut self,
+        key: &str,
+        fields: &[Field],
+        place: &Place,
+        op: &Value,
+        new: &Value,
+        plugs: &[String],
+    ) {
+        let Place::At(ptr) = place else { return };
+        let Some((mut after, base)) = self.edited_job(place, new) else {
+            return;
+        };
+        let bit = after
+            .pointer(&format!("{base}/tool"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        for p in plugs {
+            if let Some(slot) = after.pointer_mut(p) {
+                *slot = bit.clone();
+            }
+        }
+        if !self.validated_in(key, fields, after, &base) {
+            return;
+        }
+        let mut patch = Vec::new();
+        let mut changed = new.clone();
+        if tool_choice::library_id(new["tool"].as_str().unwrap_or_default()).is_some() {
+            let Some((c, entry, _)) = self.library_tool_of(new) else {
+                return;
+            };
+            changed = c;
+            let named = self.names_library_of(&entry);
+            patch.push(json!({ "op": "add", "path": "/tools/-", "value": entry }));
+            patch.extend(named);
+        }
+        let rename = self.rename_of(place, &changed);
+        if let Some(r) = &rename {
+            for p in self.references(r) {
+                patch.push(json!({ "op": "replace", "path": p, "value": r.to }));
+            }
+        }
+        patch.extend(json_patch(ptr, op, &changed));
+        for p in plugs {
+            patch.push(json!({ "op": "replace", "path": p, "value": changed["tool"] }));
+        }
+        let id = op["id"].as_str().unwrap_or_default();
+        let summary = match plugs.len() {
+            1 => format!("change {id}, with its plug's V-bit"),
+            n => format!("change {id}, with its {n} plugs' V-bit"),
+        };
+        self.edit_renaming(
+            "job.edit",
+            json!({ "patch": patch, "summary": summary }),
+            rename,
+        );
     }
 
     /// The floor pocket of the flat-bottom carving `op` (operation `o` of setup `s` of `job`)
@@ -2407,6 +2528,7 @@ pub(crate) fn selection_header(ui: &mut Ui, icon: Icon, text: &str, about: Optio
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod inlay_form;
 mod library_feeds;
 mod library_ui;
 mod nodes;

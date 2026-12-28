@@ -8,8 +8,9 @@
 //!
 //! * an operation: the bin (*Remove operation pocket*), the eye (*Hide operation pocket*, *Show
 //!   …*, M2g.2), the *In program* switch (*Switch off operation pocket*, *Switch on …*) and the
-//!   run order (*Move operation up*, *Move operation down*) of the job tree, and the 3D view's
-//!   *Operations shown* (*Show only this operation*, *Show all operations*);
+//!   run order (*Move operation up*, *Move operation down*) of the job tree, the 3D view's
+//!   *Operations shown* (*Show only this operation*, *Show all operations*), and for a
+//!   V-carving its editor's *Make an inlay plug…* (M5.40);
 //! * a part: its bin and its eye (*Hide part plate*, *Show part plate*);
 //! * a tool, a setup (with two or more): its bin;
 //! * the Tools heading: *Add tool* and *Tool library…*; the Parts heading: *Import part…*; a
@@ -111,6 +112,19 @@ impl Shell {
                     crate::view3d::SHOW_ONLY_OP,
                     if drawn { Ok(()) } else { Err(why.to_owned()) },
                 ));
+                // A V-carving's *Make an inlay plug…* (M5.40), its editor's button.
+                let carving = j.is_some_and(|j| {
+                    j.find_op(id)
+                        .and_then(|(s, o)| j.ops(s).get(o))
+                        .is_some_and(|op| {
+                            op["kind"]["vcarve"].is_object()
+                                && crate::inlay::plug_of(&j.job, op).is_none()
+                        })
+                });
+                if let (true, Some(j)) = (carving, j) {
+                    let why = crate::inlay::can_be_pocket(&j.job, id);
+                    out.push(Entry::when(crate::inlay::MAKE_PLUG, ready(why)));
+                }
                 out.push(Entry::when(
                     crate::view3d::SHOW_ALL_OPS,
                     match self.view.focus() {
@@ -235,6 +249,11 @@ impl Shell {
                 }
                 crate::view3d::SHOW_ALL_OPS => {
                     self.view.set_focus(None);
+                    return;
+                }
+                crate::inlay::MAKE_PLUG => {
+                    self.ws.forms.remove(crate::editors::inlay_form::KEY);
+                    self.select(Selection::NewInlay(id.clone()));
                     return;
                 }
                 _ => {}

@@ -1517,3 +1517,74 @@ fn a_region_without_a_mesh_keeps_the_grid_and_says_why() {
     assert!(p.region.is_none() && p.stock.drawn.is_none() && p.region_note.is_none());
     assert!(p.field_frame().region.is_none());
 }
+
+/// [`sim_value`] of a rotary setup (M6.17): A about -X through (0, 0, 0) turns from 0 to 90°
+/// during the plunge (step 2) and stays there.
+fn rotary_value() -> Value {
+    let mut v = sim_value(0);
+    v["path"]["rotary"] = json!({
+        "joint": "A",
+        "axis_point": [0.0, 0.0, 0.0],
+        "axis_dir": [-1.0, 0.0, 0.0],
+        "angles_f32": f32_b64(&[0.0, 0.0, 90.0, 90.0, 90.0]),
+    });
+    v
+}
+
+/// A rotary path's `rotary` block decodes into the scene's turn at each step and on the way:
+/// half way through the plunge the part has turned 45°; the turn takes a point as the joint
+/// turns it (right-hand about -X: +Z goes to +Y). A table path has none, and bad blocks are
+/// rejected with their place.
+#[test]
+fn a_rotary_path_turns_the_scene_with_the_part() {
+    let d = SimData::from_value(&rotary_value()).unwrap();
+    let close = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
+    let z = [0.0, 0.0, 1.0];
+    assert!(close(d.turn_at(1).unwrap().apply(z), z));
+    assert!(close(d.turn_at(2).unwrap().apply(z), [0.0, 1.0, 0.0]));
+    // The plunge runs from 3 s to 3.5 s (after the rest and the rapid).
+    let half = d.turn_at_time(3.25).unwrap().apply(z);
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    assert!(close(half, [0.0, s, s]), "{half:?}");
+    assert!(SimData::from_value(&sim_value(0)).unwrap().turn.is_none());
+    for (key, bad, says) in [
+        ("angles_f32", json!(f32_b64(&[0.0, 90.0])), "for 5 points"),
+        ("axis_dir", json!([0.0, 0.0, 2.0]), "not a unit vector"),
+        ("axis_point", json!([0.0, 1.0]), "not three numbers"),
+        (
+            "angles_f32",
+            json!(f32_b64(&[0.0, 0.0, f32::NAN, 0.0, 0.0])),
+            "angles_f32",
+        ),
+    ] {
+        let mut v = rotary_value();
+        v["path"]["rotary"][key] = bad;
+        let e = SimData::from_value(&v).unwrap_err();
+        assert!(e.contains("/path/rotary") && e.contains(says), "{key}: {e}");
+    }
+}
+
+/// The camera draws the turned scene: with a turn, a point projects where the turned point
+/// projects without one, and the ray through a pixel runs through the point turned back.
+#[test]
+fn the_camera_sees_the_scene_turned() {
+    let mut c = camera::Camera::default();
+    let turn = camera::SceneTurn::about([0.0, 5.0, 0.0], [-1.0, 0.0, 0.0], 30.0);
+    let p = [3.0, 2.0, 7.0];
+    let plain = c.project(turn.apply(p), 1.5);
+    c.turn = Some(turn);
+    let turned = c.project(p, 1.5);
+    for k in 0..3 {
+        assert!((plain[k] - turned[k]).abs() < 1e-9, "{plain:?} {turned:?}");
+    }
+    let ray = c.ray([turned[0], turned[1]], 1.5);
+    // The ray passes through `p`: its distance from the line is zero.
+    let w = [
+        p[0] - ray.origin[0],
+        p[1] - ray.origin[1],
+        p[2] - ray.origin[2],
+    ];
+    let t = w[0] * ray.dir[0] + w[1] * ray.dir[1] + w[2] * ray.dir[2];
+    let q = ray.at(t);
+    assert!((0..3).all(|k| (q[k] - p[k]).abs() < 1e-9), "{q:?}");
+}

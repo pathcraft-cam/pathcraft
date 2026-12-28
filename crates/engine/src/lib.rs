@@ -23,6 +23,8 @@ pub mod edit;
 pub mod explain;
 pub mod faces;
 mod inlay;
+pub use inlay::bit_reach;
+pub use inlay::plug_bounds;
 pub mod keep_down;
 mod keep_outs;
 mod laser;
@@ -40,6 +42,7 @@ pub mod reuse;
 pub mod sha256;
 pub mod sim;
 pub mod sim_region;
+pub mod sim_rotary;
 mod text;
 pub mod transform;
 mod verified;
@@ -525,6 +528,10 @@ mod nesting_tests;
 mod tests;
 
 #[cfg(test)]
+mod corpus_rotary;
+#[cfg(test)]
+mod corpus_rotary_tests;
+#[cfg(test)]
 mod corpus_tests;
 
 #[cfg(test)]
@@ -617,6 +624,8 @@ mod rest_tests;
 #[cfg(test)]
 mod sim_region_tests;
 #[cfg(test)]
+mod sim_rotary_tests;
+#[cfg(test)]
 mod thread_faces_tests;
 #[cfg(test)]
 mod thread_tests;
@@ -649,6 +658,8 @@ mod projected_tests;
 mod reuse_tests;
 #[cfg(test)]
 mod rotary_tests;
+#[cfg(test)]
+mod turning_tests;
 #[cfg(test)]
 mod vcarve_tests;
 #[cfg(test)]

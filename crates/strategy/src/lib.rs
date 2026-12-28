@@ -35,6 +35,7 @@ pub mod par;
 pub mod picked;
 pub mod planar;
 pub mod pocket;
+pub mod pose;
 pub mod profile;
 pub mod rest;
 pub mod rest3d;
@@ -63,6 +64,10 @@ use pathcraft_geom::Vec3;
 use pathcraft_job::OpKind;
 use pathcraft_job::Selection;
 use pathcraft_job::ToolAxis;
+pub use pose::PoseBend;
+pub use pose::PoseChain;
+pub use pose::PosePoint;
+pub use pose::PoseToolpath;
 use std::fmt;
 
 /// Profiles and pockets keep the tool this much (mm) further from the walls than its radius and
@@ -138,8 +143,10 @@ pub mod code {
     /// cut: their tabs are narrower than the tool, face one another, or have their stock cut
     /// away by another path (a warning that names them).
     pub const TAB_NOT_BRIDGED: &str = "tab_not_bridged";
-    /// An operation's own value (a side, a width, a bottom) differs from the one its picked
-    /// faces give (D132): a warning naming the faces' value; the operation runs with its own.
+    /// An operation's own value (a side, a width, a bottom, a chamfer tool's angle) differs from
+    /// the one its picked faces give (D132) and only leaves material uncut: a warning naming the
+    /// faces' value; the operation runs with its own. One that would cut into the part is an
+    /// error instead.
     pub const FACES_DIFFER: &str = "faces_differ";
     /// V-carving follows a centre line at its depth limit (the bit's cutting depth or the
     /// operation's maximum depth) where the walls would ask for more (an info, with the
@@ -528,6 +535,16 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
             format!("{}/kind", ctx.op_pointer),
             format!("{} is planned by `laser::plan`", kind.name()),
         )),
+        // They cut with a simultaneous tool axis only (`Job::validate`), which this build does
+        // not machine (roadmap M7.14, M7.15).
+        OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => Err(StrategyError::new(
+            code::UNSUPPORTED_AXIS_MODE,
+            format!("{}/tool_axis", ctx.op_pointer),
+            format!(
+                "{} turns the part under a radial tool, which this build does not machine yet",
+                kind.name()
+            ),
+        )),
     }
 }
 
@@ -550,9 +567,10 @@ pub fn adaptive_params(a: &pathcraft_job::Adaptive, ctx: &Context) -> adaptive::
 /// Whether planning `kind` reads the in-process material (`Context::material`): every pocket
 /// (the top levels the earlier operations cleared, which it skips, its rest machining and its
 /// feed modulation), rest machining (`dropcutter`, `zlevel` with `rest`), the shank and holder of
-/// `dropcutter` and of an `engrave` projected onto a part, and adaptive
+/// `dropcutter` and of an `engrave` projected onto a part, every chamfer (the material above
+/// picked faces below the stock top), and adaptive
 /// clearing (the `adaptive` kind and `zlevel` with `adaptive`), whose loops and entries follow
-/// the material it meets. Every other
+/// the material it meets. The rotary kinds have no planner yet (M7.14, M7.15 decide). Every other
 /// plan is the same with or without it; the engine gives the material only to these, so a
 /// cached plan of the others needs no key of the earlier operations (architecture §9 "Reuse").
 pub fn reads_material(kind: &OpKind) -> bool {
@@ -561,10 +579,14 @@ pub fn reads_material(kind: &OpKind) -> bool {
         | OpKind::Profile(_)
         | OpKind::Drill(_)
         | OpKind::Waterline(_)
-        | OpKind::Chamfer(_)
         | OpKind::Thread(_)
         | OpKind::LaserLine(_)
-        | OpKind::LaserFill(_) => false,
+        | OpKind::LaserFill(_)
+        | OpKind::RotaryRough(_)
+        | OpKind::RotaryFinish(_) => false,
+        // A chamfer on picked faces below the stock top checks what stands above them
+        // (`chamfer::faces`, D136); the kind alone does not say whether faces are picked.
+        OpKind::Chamfer(_) => true,
         // A flat-bottom carving reports what the earlier operations left on its floor.
         OpKind::Vcarve(v) => v.flat_bottom,
         // A plain pocket skips the top levels the earlier operations cleared.
@@ -598,7 +620,9 @@ pub fn reads_feed_cap(kind: &OpKind) -> bool {
         | OpKind::Dropcutter(_)
         | OpKind::Engrave(_)
         | OpKind::Thread(_)
-        | OpKind::Adaptive(_) => false,
+        | OpKind::Adaptive(_)
+        | OpKind::RotaryRough(_)
+        | OpKind::RotaryFinish(_) => false,
     }
 }
 

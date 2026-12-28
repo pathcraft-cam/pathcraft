@@ -83,12 +83,14 @@ mod tessellate;
 mod validate;
 mod work;
 
+pub use sample::StarPlate;
 pub use sample::block_file;
 pub use sample::box_file;
 pub use sample::bspline_top_file;
 pub use sample::cone_file;
 pub use sample::cylinder_file;
 pub use sample::sphere_file;
+pub use sample::star_plate_file;
 pub use sample::torus_file;
 
 use crate::Warning;

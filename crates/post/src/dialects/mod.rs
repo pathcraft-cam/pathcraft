@@ -3,10 +3,12 @@
 mod fluidnc;
 mod grbl;
 mod linuxcnc;
+mod smoothieware;
 
 pub use fluidnc::fluidnc;
 pub use grbl::grbl_1_1;
 pub use linuxcnc::linuxcnc;
+pub use smoothieware::smoothieware;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Units {
@@ -42,16 +44,29 @@ pub enum ToolChange {
 }
 
 /// Words a controller documents (gcode.md §1–2). Mandatory preamble words a controller lacks are
-/// left out only where architecture §6 says "where supported".
+/// left out only where architecture §6 says "where supported", or where the owner decided it
+/// for that controller (`g40`, `g80`: D102 for stock Smoothieware).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Supports {
     pub g91_1: bool,
     pub g49: bool,
+    /// G94, feed per minute, in the preamble.
+    pub g94: bool,
+    /// G40, cancel cutter compensation, in the preamble.
+    pub g40: bool,
+    /// G80, cancel canned cycle, in the preamble.
+    pub g80: bool,
     /// G61 is documented as exact-path mode, so the preamble sets it (D29, gcode.md §1).
     pub g61: bool,
     pub m6: bool,
     pub m7: bool,
     pub m8: bool,
+    /// M4, the spindle turning counter-clockwise: without it a counter-clockwise spindle start
+    /// is an error, never an M3.
+    pub m4: bool,
+    /// M30 ends the program. Without it a file ends after its postamble with no end word
+    /// (D101: stock Smoothieware documents M30 as deleting a file).
+    pub m30: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +77,11 @@ pub struct Dialect {
     /// Whether the controller's arc semantics are verified (architecture §6): IR arcs are then
     /// written as G2/G3 in the G17 plane with incremental I/J, otherwise as chords.
     pub arcs: bool,
+    /// How far (mm) the path the controller follows for a move that turns a rotary joint in a
+    /// `Simultaneous` block may lie from the IR's path: the joint-space subdivision bound and the
+    /// rounding of the written words together (architecture §6's dialect table, §12.1):
+    /// [`LINEARIZE_TOL_MM`] on every dialect.
+    pub linearize_tol: f64,
     /// The controller setting for how closely it cuts an arc, if it has one the machine
     /// definition must state: `None` asks nothing of the machine.
     pub arc_segments: Option<ArcSegments>,
@@ -71,6 +91,14 @@ pub struct Dialect {
     pub supports: Supports,
     /// How the controller runs a laser, if it does: `None` refuses laser work as `unsupported`.
     pub laser: Option<LaserOutput>,
+    /// Why the dialect has no acceptance run on a controller (gcode.md §9), if it has none: each
+    /// file's header says so, and the dialect has no acceptance set. `None` for a dialect that is
+    /// accepted, or will be, on the owner's controller or its official simulator.
+    pub not_accepted: Option<&'static str>,
+    /// A setting of the controller's configuration the program relies on and cannot show, named
+    /// in each file's header (`Controller config: …`), as the arc tolerance of `arc_segments`
+    /// is. `None` for a dialect whose programs rely on no such setting.
+    pub config_note: Option<&'static str>,
     /// How the controller takes rotary words, filled only once gcode.md verifies its facts
     /// (architecture §12.1): `None` refuses a rotary setup and a reorientation as `unsupported`.
     pub rotary: Option<RotaryOutput>,
@@ -132,9 +160,13 @@ pub struct LaserOutput {
     pub s_decimals: usize,
 }
 
+/// The `linearize_tol` of every dialect (mm): architecture §6's dialect-table value. Its
+/// consequences for inch output and for tips far from a rotary axis are owner question D146.
+pub const LINEARIZE_TOL_MM: f64 = 0.002;
+
 /// Every dialect of this build.
 pub fn all() -> Vec<Dialect> {
-    vec![grbl_1_1(), linuxcnc(), fluidnc()]
+    vec![grbl_1_1(), linuxcnc(), fluidnc(), smoothieware()]
 }
 
 pub fn by_id(id: &str) -> Option<Dialect> {

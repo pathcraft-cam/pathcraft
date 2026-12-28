@@ -165,7 +165,9 @@ fn load(name: &str) -> Carving {
         "grbl" => pathcraft_gcode::Profile::grbl_1_1(),
         d => pathcraft_gcode::Profile::for_dialect(d)
             .unwrap_or_else(|| panic!("{name}: no reader profile for dialect {d}")),
-    };
+    }
+    // The machine's stated arc tolerance, as the engine sets it (D94, D112).
+    .with_arc_tolerance(machines[id].controller.arc_tolerance_mm);
     let part = |id: &str| job.parts.iter().find(|p| p.id == id).unwrap();
     let drawing = part(setup.operations[0].geometry.part.as_deref().unwrap());
     let tf = drawing.transform;

@@ -182,7 +182,7 @@ pub fn merged(mine: &[Value], theirs: &[Value], clash: Clash) -> Vec<Value> {
 
 /// `base`, or the first of `<base>-2`, `<base>-3`, … not in `taken`. An id has at most 64
 /// characters (job and library formats): the stem is cut to leave room for the suffix.
-fn free_id(base: &str, taken: &BTreeSet<String>) -> String {
+pub(crate) fn free_id(base: &str, taken: &BTreeSet<String>) -> String {
     if !taken.contains(base) {
         return base.to_owned();
     }

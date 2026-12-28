@@ -131,10 +131,14 @@ pub struct Profile {
     pub end_required: bool,
     /// The controller cuts G2/G3 as line segments within an accuracy it is set up with, which
     /// the program text does not show (D94): FluidNC (`arc_tolerance_mm`, FNC-CFG),
-    /// Smoothieware (SMO-G2) and Makera's branch of it. Such a profile needs
-    /// [`Profile::arc_tolerance_mm`] stated before the oracle accepts an arc. Off on
-    /// RS274NGC and on GRBL 1.1 (owner question D112).
+    /// Smoothieware (SMO-G2), Makera's branch of it, and GRBL 1.1 (`$12`, owner decision
+    /// D112). Such a profile needs [`Profile::arc_tolerance_mm`] stated before the oracle
+    /// accepts an arc. Off on RS274NGC.
     pub arc_chords: bool,
+    /// The controller's own name for the setting behind [`Profile::arc_tolerance_mm`], named
+    /// in the `arc_tolerance` block so the user knows which value to state: GRBL's `$12`
+    /// (D112). `None` where the profile records no name.
+    pub arc_tolerance_setting: Option<&'static str>,
     /// How closely the controller, as the machine is set up, follows an arc with the line
     /// segments it cuts it into (mm; FluidNC's `arc_tolerance_mm`, D94): the cut arc may lie
     /// inside the programmed one by up to this value, which the text does not show. `None`:
@@ -152,6 +156,14 @@ pub struct Profile {
     /// The machine's controller has a tool table that G43 applies: a machine fact, set with
     /// [`Profile::with_tool_table`] from the machine definition. Off on every built-in profile.
     pub tool_table: bool,
+    /// In G94, a feed move that turns a rotary axis runs as LinuxCNC documents it: with X, Y
+    /// or Z moving, F is the speed over their distance and the rotary axis starts and stops
+    /// with them; with a rotary axis alone ("pure rotary motion") F is in degrees per minute
+    /// (gcode.md §2 item 15 [V] LC-MC, LC-G). Off where the documentation does not say which
+    /// distance F is for (grblHAL, FluidNC, Smoothieware [U]): the oracle cannot time such a
+    /// move, so it refuses it (oracle.md §2 step 2, M7.6). G93 times a move whatever the
+    /// distance, on every profile that has it. On for RS274NGC only.
+    pub rotary_feed_per_minute: bool,
 }
 
 const SMO_UNLISTED: &str = "not in Smoothieware's list of supported codes";
@@ -252,10 +264,12 @@ impl Profile {
             m_refused: &[],
             end_required: false,
             arc_chords: false,
+            arc_tolerance_setting: None,
             arc_tolerance_mm: None,
             arc_offplane_error: true,
             g43_loaded_tool: true,
             tool_table: false,
+            rotary_feed_per_minute: true,
         }
     }
 
@@ -280,8 +294,13 @@ impl Profile {
             g98_g99: false,
             m6: false,
             m60: false,
+            // GRBL cuts G2/G3 as segments within `$12` (default 0.002 mm), a setting the file
+            // does not show: the machine states it, or the first arc is a block (D112, as D94).
+            arc_chords: true,
+            arc_tolerance_setting: Some("$12"),
             arc_offplane_error: false,
             g43_loaded_tool: false,
+            rotary_feed_per_minute: false,
             ..Profile::rs274ngc()
         }
     }
@@ -326,6 +345,7 @@ impl Profile {
             g53_explicit_motion: true,
             arc_offplane_error: false,
             g43_loaded_tool: false,
+            rotary_feed_per_minute: false,
             ..Profile::rs274ngc()
         }
     }
@@ -394,6 +414,7 @@ impl Profile {
             end_required: false,
             arc_offplane_error: false,
             g43_loaded_tool: false,
+            rotary_feed_per_minute: false,
             ..Profile::rs274ngc()
         }
     }

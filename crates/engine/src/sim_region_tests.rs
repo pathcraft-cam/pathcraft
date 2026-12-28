@@ -90,7 +90,7 @@ fn session_with(edit: impl Fn(&mut Value)) -> Ctx {
 }
 
 /// The region of a `region` value, read back as a front end reads it.
-fn decode(region: &Value) -> RegionColumns {
+pub(crate) fn decode(region: &Value) -> RegionColumns {
     let bytes = |k: &str| base64::decode(region[k].as_str().unwrap()).unwrap();
     let cols: Vec<i32> = bytes("columns_i32")
         .as_chunks::<4>()
@@ -133,15 +133,25 @@ fn crossings<'a>(
 
 /// Asserts that the mesh drawn from `drawn` is the oracle's region `oracle` (module docs).
 fn assert_drawn_is(drawn: &RegionColumns, oracle: &RegionStock) {
+    let columns: Columns = oracle.columns().map(|(k, iv)| (k, iv.to_vec())).collect();
+    assert_eq!(drawn.intervals() as u64, oracle.intervals());
+    assert_mesh_is(drawn, oracle.cell(), &columns);
+}
+
+/// Columns of a stock by cell: each cell's material intervals, rising.
+pub(crate) type Columns = Vec<((i64, i64), Vec<(f64, f64)>)>;
+
+/// Asserts that the mesh drawn from `drawn` is the stock of `oracle`'s columns of cell `c`
+/// (module docs): its cells are theirs, and a vertical line through a point of each crosses
+/// the mesh exactly at its intervals' ends (to f32).
+pub(crate) fn assert_mesh_is(drawn: &RegionColumns, c: f64, oracle: &Columns) {
     let mesh = drawn.mesh(crate::sim_region::MAX_REGION_TRIANGLES);
     assert!(mesh.unsupported.is_none(), "{:?}", mesh.unsupported);
     let p: Vec<[f32; 3]> = mesh.positions.as_chunks::<3>().0.to_vec();
     let t: Vec<[u32; 3]> = mesh.indices.as_chunks::<3>().0.to_vec();
     assert!(!t.is_empty());
-    let c = oracle.cell();
     assert_eq!(drawn.cell, c);
-    assert_eq!(drawn.columns.len(), oracle.columns().count());
-    assert_eq!(drawn.intervals() as u64, oracle.intervals());
+    assert_eq!(drawn.columns.len(), oracle.len());
     let mut cells: Vec<(i64, i64)> = Vec::new();
     for s in drawn.spans() {
         for i in s[1]..s[2] {
@@ -149,7 +159,7 @@ fn assert_drawn_is(drawn: &RegionColumns, oracle: &RegionStock) {
         }
     }
     cells.sort_unstable();
-    let mut want: Vec<(i64, i64)> = oracle.columns().map(|(k, _)| k).collect();
+    let mut want: Vec<(i64, i64)> = oracle.iter().map(|(k, _)| *k).collect();
     want.sort_unstable();
     assert_eq!(cells, want);
     // The faces seen from above, under each cell they reach (a face is a run of cells along a
@@ -172,7 +182,7 @@ fn assert_drawn_is(drawn: &RegionColumns, oracle: &RegionStock) {
             }
         }
     }
-    for ((i, j), iv) in oracle.columns() {
+    for &((i, j), ref iv) in oracle {
         // A point inside the cell, off its quads' diagonals.
         let (x, y) = ((i as f64 + 0.3) * c, (j as f64 + 0.6) * c);
         let zs = crossings(&p, by_cell.get(&(i, j)).into_iter().flatten(), x, y);

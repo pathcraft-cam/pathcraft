@@ -1,0 +1,63 @@
+(PathCraft job: 46-chamfer-below-stock-top)
+(Tool T2: 6 mm flat)
+(Load this tool, then set Z zero for it before running)
+G21
+G17 G90 G91.1 G94
+G40 G80 G49
+G54
+G0 Z5
+M3 S18000
+G4 P3
+G0 X-4 Y3
+G0 Z1
+G1 Z-1 F300
+G1 X64 F1200
+G1 Y6.4
+G1 X-4
+G1 Y9.8
+G1 X64
+G1 Y13.2
+G1 X-4
+G1 Y16.6
+G1 X64
+G1 Y20
+G1 X-4
+G1 Y23.4
+G1 X64
+G1 Y26.8
+G1 X-4
+G1 Y30.2
+G1 X64
+G1 Y33.6
+G1 X-4
+G1 Y37
+G1 X64
+G0 Z5
+G0 X-4 Y3
+G0 Z0
+G1 Z-2 F300
+G1 X64 F1200
+G1 Y6.4
+G1 X-4
+G1 Y9.8
+G1 X64
+G1 Y13.2
+G1 X-4
+G1 Y16.6
+G1 X64
+G1 Y20
+G1 X-4
+G1 Y23.4
+G1 X64
+G1 Y26.8
+G1 X-4
+G1 Y30.2
+G1 X64
+G1 Y33.6
+G1 X-4
+G1 Y37
+G1 X64
+G0 Z5
+M5
+M9
+M30

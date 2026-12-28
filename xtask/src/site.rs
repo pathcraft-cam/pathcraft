@@ -999,12 +999,15 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
         units,
         decimals,
         arcs,
+        linearize_tol,
         arc_segments,
         comments,
         max_line_len,
         tool_change,
         supports,
         laser,
+        not_accepted,
+        config_note,
         rotary,
     } = d;
     let Decimals {
@@ -1019,10 +1022,15 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
     let Supports {
         g91_1,
         g49,
+        g94,
+        g40,
+        g80,
         g61,
         m6,
         m7,
         m8,
+        m4,
+        m30,
     } = supports;
     let yes = |b: &bool| if *b { "yes" } else { "no" }.to_owned();
     vec![
@@ -1049,6 +1057,13 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
                 "written as chords (G1)"
             }
             .to_owned(),
+        ),
+        (
+            "Turning moves".to_owned(),
+            format!(
+                "a move that turns a rotary joint is written in parts whose path, words rounded, \
+                 stays within {linearize_tol} mm of the toolpath"
+            ),
         ),
         (
             "Arc accuracy setting".to_owned(),
@@ -1090,11 +1105,35 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
             .to_owned(),
         ),
         ("G91.1 (incremental arc centres)".to_owned(), yes(g91_1)),
+        ("G94 (feed per minute)".to_owned(), yes(g94)),
+        ("G40 (cancel cutter compensation)".to_owned(), yes(g40)),
+        ("G80 (cancel canned cycle)".to_owned(), yes(g80)),
         ("G49 (cancel tool length offset)".to_owned(), yes(g49)),
         ("G61 (exact path)".to_owned(), yes(g61)),
         ("M6 (tool change)".to_owned(), yes(m6)),
         ("M7 (mist coolant)".to_owned(), yes(m7)),
         ("M8 (flood coolant)".to_owned(), yes(m8)),
+        ("M4 (spindle counter-clockwise)".to_owned(), yes(m4)),
+        (
+            "Program end".to_owned(),
+            if *m30 {
+                "M30"
+            } else {
+                "none: the file ends after its postamble"
+            }
+            .to_owned(),
+        ),
+        (
+            "Controller setting the program relies on".to_owned(),
+            config_note.map_or_else(|| "none".to_owned(), str::to_owned),
+        ),
+        (
+            "Accepted on hardware".to_owned(),
+            match not_accepted {
+                None => "yes, or due (gcode.md §9)".to_owned(),
+                Some(why) => format!("no: {why}"),
+            },
+        ),
         (
             "Laser".to_owned(),
             match laser {

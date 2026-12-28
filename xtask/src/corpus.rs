@@ -15,7 +15,11 @@
 //! The corpus runs on every dialect of the build (M5.21). `floors` are those of the job's
 //! machine's own dialect; `dialects` holds, for every other dialect, either the floors of the
 //! job on the same machine with that controller (`{ "floors": { ... } }`) or why the job does
-//! not apply there (`{ "skip": "<reason>" }`), so no part is dropped silently. The engine's
+//! not apply there (`{ "skip": "<reason>" }`), so no part is dropped silently. A floors entry
+//! may add `"golden": false`: the job still runs there and meets its floors here, but the
+//! engine's golden test stores only its verify report, the one `verify-corpus` reads, and no
+//! program (M1.18, D128: a dialect's programs on a few parts only, where the rest would repeat
+//! what other dialects' goldens test). The engine's
 //! `corpus_tests::every_part_names_every_other_dialect` checks the entries against the posts of
 //! the build; a dialect's floors name every metric, and `floors --raise` sets a missing one to
 //! the measured value (a dialect that is new to the corpus starts from `{ "floors": {} }`).
@@ -29,9 +33,12 @@ use std::collections::BTreeMap;
 /// `warnings` counts the report's `warn` findings, from its per-code `counts` (the findings
 /// list itself is capped). A laser program's report (oracle.md §2b) measures the drawing it
 /// burns instead of a stock: `laser_coverage_pct` and `laser_off_track_mm` replace the first
-/// three ([`measure`]).
+/// three ([`measure`]). A rotary setup's report gives the coverage per face of the part
+/// (`coverage_by_face`, oracle.md §2 step 4a): `face_coverage_pct` is the lowest of them, read
+/// from the report, never recomputed, and measured only where the report has them (M6.18).
 pub const METRICS: &[&str] = &[
     "coverage_pct",
+    "face_coverage_pct",
     "gouge_mm",
     "leftover_mm",
     "warnings",
@@ -133,7 +140,17 @@ pub fn dialects(expect: &Value) -> Result<BTreeMap<String, OnDialect>, String> {
         let e = entry
             .as_object()
             .ok_or_else(|| format!("`dialects.{id}` is not an object"))?;
-        let on = match (e.get("floors"), e.get("skip"), e.len()) {
+        // `golden: false` may stand beside floors; the golden test reads it, not this file.
+        let golden = match e.get("golden") {
+            None => 0,
+            Some(Value::Bool(false)) if e.contains_key("floors") => 1,
+            Some(_) => {
+                return Err(format!(
+                    "`dialects.{id}.golden` may only be `false`, beside `floors`"
+                ));
+            }
+        };
+        let on = match (e.get("floors"), e.get("skip"), e.len() - golden) {
             (Some(f), None, 1) => OnDialect::Floors(
                 floors_in(Some(f)).map_err(|err| format!("`dialects.{id}`: {err}"))?,
             ),
@@ -450,6 +467,22 @@ pub fn measure(result: &Value) -> Result<Measured, String> {
     for &(metric, name) in names {
         m.insert(metric.to_owned(), num(&metrics[name], name)?);
     }
+    // The lowest coverage of a face; a face without samples has no coverage and is not one.
+    if let Some(faces) = metrics.get("coverage_by_face") {
+        let faces = faces
+            .as_array()
+            .ok_or("the report's `coverage_by_face` is not a list")?;
+        let lowest = faces
+            .iter()
+            .filter_map(|f| f.get("coverage_pct"))
+            .map(|c| num(c, "coverage_by_face[].coverage_pct"))
+            .try_fold(None, |low: Option<f64>, c| {
+                c.map(|c| Some(low.map_or(c, |l: f64| l.min(c))))
+            })?;
+        if let Some(low) = lowest {
+            m.insert("face_coverage_pct".to_owned(), low);
+        }
+    }
     let findings = report["findings"]
         .as_array()
         .ok_or("the report has no findings")?;
@@ -542,6 +575,22 @@ mod tests {
         assert_eq!(e["floors"]["max_leftover_mm"], json!(0.5));
     }
 
+    /// xtask reads the entry forms as the engine's golden test does: both hold to the shared list
+    /// of `corpus_entry_cases.json`.
+    #[test]
+    fn dialect_entries_are_read_as_the_engine_reads_them() {
+        let cases: Value = serde_json::from_str(include_str!("corpus_entry_cases.json")).unwrap();
+        for case in cases["cases"].as_array().unwrap() {
+            let expect = json!({ "floors": {}, "dialects": { "x": case["entry"].clone() } });
+            let read = dialects(&expect);
+            assert_eq!(
+                read.is_ok(),
+                case["valid"] == json!(true),
+                "{case}: {read:?}"
+            );
+        }
+    }
+
     #[test]
     fn dialect_entries_hold_floors_or_a_skip_reason() {
         let e = json!({ "floors": {}, "dialects": {
@@ -568,9 +617,20 @@ mod tests {
             json!({ "dialects": { "x": { "floors": { "min_nonsense": 1 } } } }),
             json!({ "dialects": { "../x": { "skip": "why" } } }),
             json!({ "dialects": { "GRBL": { "skip": "why" } } }),
+            json!({ "dialects": { "x": { "skip": "why", "golden": false } } }),
+            json!({ "dialects": { "x": { "floors": {}, "golden": true } } }),
+            json!({ "dialects": { "x": { "floors": {}, "golden": "no" } } }),
+            json!({ "dialects": { "x": { "golden": false } } }),
         ] {
             assert!(dialects(&bad).is_err(), "{bad}");
         }
+        // Floors without a stored golden are floors all the same: verify-corpus checks them.
+        let g = json!({ "floors": {}, "dialects": { "x": { "floors": { "max_gouge_mm": 0.0 }, "golden": false } } });
+        assert_eq!(
+            dialects(&g).unwrap()["x"],
+            OnDialect::Floors(BTreeMap::from([("max_gouge_mm".into(), 0.0)]))
+        );
+        assert!(floor_sets(&g).unwrap().contains_key("dialects.x.floors"));
         assert!(is_dialect_id("grbl-1.1"));
         assert!(!is_dialect_id(".."));
         assert!(!is_dialect_id("a/b"));
@@ -799,6 +859,43 @@ mod tests {
         // The counts, not the (capped) findings list.
         assert_eq!(m["warnings"], 48.0);
         assert!(measure(&json!({})).is_err());
+    }
+
+    /// A rotary setup's report: `face_coverage_pct` is the lowest coverage of a face, read from
+    /// `coverage_by_face` (a face without samples has none); a report without the list does not
+    /// measure it, and a floor of it is a minimum that `floors --raise` sets.
+    #[test]
+    fn the_lowest_face_coverage_is_read_from_a_rotary_report() {
+        let r = json!({ "value": { "report": {
+            "metrics": { "coverage_pct": 99.9, "max_gouge_mm": 0.0, "max_leftover_mm": 0.0,
+                         "coverage_by_face": [
+                            { "face": 0, "coverage_pct": 100.0, "samples": 10 },
+                            { "face": 1, "samples": 0 },
+                            { "face": 2, "coverage_pct": 99.6, "samples": 10 }
+                         ] },
+            "findings": [], "counts": {}
+        } } });
+        let m = measure(&r).unwrap();
+        assert_eq!(m["face_coverage_pct"], 99.6);
+        assert_eq!(
+            parse_floor("min_face_coverage_pct").unwrap(),
+            (Bound::Min, "face_coverage_pct")
+        );
+        let mut e = json!({ "floors": { "min_coverage_pct": 99.0 } });
+        let changed = raise(&mut e, None, &m).unwrap();
+        assert!(
+            changed.contains(&"min_face_coverage_pct: set to 99.6".to_owned()),
+            "{changed:?}"
+        );
+        let mut bad = r.clone();
+        bad["value"]["report"]["metrics"]["coverage_by_face"] = json!({});
+        assert!(measure(&bad).is_err());
+        let mut none = r;
+        none["value"]["report"]["metrics"]
+            .as_object_mut()
+            .unwrap()
+            .remove("coverage_by_face");
+        assert!(!measure(&none).unwrap().contains_key("face_coverage_pct"));
     }
 
     /// A laser program's report: its drawing's coverage and off-track distance replace the

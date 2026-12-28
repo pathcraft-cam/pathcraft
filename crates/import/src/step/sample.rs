@@ -1,7 +1,7 @@
 //! STEP files of simple solids, generated in code for tests and examples (golden rule 8 prefers
 //! parts generated in code to sample files): a box, a cylinder (with and without a seam), a
-//! cone, a sphere, a torus, a block with rounded edges and holes, and a block with a B-spline
-//! top.
+//! cone, a sphere, a torus, a block with rounded edges and holes, a block with a B-spline
+//! top, and a chamfered star plate with a pocket (M2j.12's corpus part).
 //!
 //! Source: ISO 10303-21:2016 for the exchange structure; ISO 10303-42 for the B-rep entities
 //! (`manifold_solid_brep`, `closed_shell`, `advanced_face`, `face_outer_bound`, `face_bound`,
@@ -169,6 +169,17 @@ fn sub(a: P3, b: P3) -> P3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
+/// `x` as an ISO 10303-21 real: digits with a decimal point and an upper-case exponent
+/// (`1.0E-15`), where Rust's shortest form may write `1e-15`.
+fn real(x: f64) -> String {
+    let s = format!("{x:?}");
+    match s.split_once('e') {
+        Some((m, e)) if m.contains('.') => format!("{m}E{e}"),
+        Some((m, e)) => format!("{m}.0E{e}"),
+        None => s,
+    }
+}
+
 fn norm(d: P3) -> P3 {
     let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     [d[0] / l, d[1] / l, d[2] / l]
@@ -193,13 +204,20 @@ impl Writer {
 
     fn pt(&mut self, p: P3) -> usize {
         self.add(format!(
-            "CARTESIAN_POINT('',({:?},{:?},{:?}))",
-            p[0], p[1], p[2]
+            "CARTESIAN_POINT('',({},{},{}))",
+            real(p[0]),
+            real(p[1]),
+            real(p[2])
         ))
     }
 
     fn dir(&mut self, d: P3) -> usize {
-        self.add(format!("DIRECTION('',({:?},{:?},{:?}))", d[0], d[1], d[2]))
+        self.add(format!(
+            "DIRECTION('',({},{},{}))",
+            real(d[0]),
+            real(d[1]),
+            real(d[2])
+        ))
     }
 
     /// An `AXIS2_PLACEMENT_3D` at `o` with axis `z` and reference direction `x`.
@@ -213,6 +231,16 @@ impl Writer {
         self.add(format!("VERTEX_POINT('',#{p})"))
     }
 
+    /// A vertex at `p`, with its point.
+    fn node(&mut self, p: P3) -> (usize, P3) {
+        (self.vertex(p), p)
+    }
+
+    /// A line edge between two vertices with their points.
+    fn line(&mut self, a: (usize, P3), b: (usize, P3)) -> usize {
+        self.line_edge(a.0, a.1, b.0, b.1)
+    }
+
     fn edge(&mut self, a: usize, b: usize, curve: usize, same_sense: bool) -> usize {
         let s = if same_sense { ".T." } else { ".F." };
         self.add(format!("EDGE_CURVE('',#{a},#{b},#{curve},{s})"))
@@ -224,7 +252,7 @@ impl Writer {
         let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         let start = self.pt(pa);
         let unit = self.dir(norm(d));
-        let vector = self.add(format!("VECTOR('',#{unit},{len:?})"));
+        let vector = self.add(format!("VECTOR('',#{unit},{})", real(len)));
         let line = self.add(format!("LINE('',#{start},#{vector})"));
         self.edge(a, b, line, true)
     }
@@ -243,7 +271,7 @@ impl Writer {
         same_sense: bool,
     ) -> usize {
         let place = self.axis(c, z, x);
-        let circle = self.add(format!("CIRCLE('',#{place},{r:?})"));
+        let circle = self.add(format!("CIRCLE('',#{place},{})", real(r)));
         self.edge(a, b, circle, same_sense)
     }
 
@@ -682,4 +710,342 @@ pub fn bspline_top_file(size: [f64; 3], bump: f64, rational: bool) -> String {
         faces.push(w.face(&[Bound::Edges(lp)], p, true));
     }
     w.finish(&faces, "patch", false)
+}
+
+/// A star plate (M2j.12's corpus part): a star of `tips` points in a plate with a round pocket,
+/// chamfered at its outline and at the pocket's edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StarPlate {
+    /// The number of points (at least 3).
+    pub tips: usize,
+    /// The radius of the tips (mm); the first points along +Y.
+    pub tip_r: f64,
+    /// The radius of the inner corners before their rounding (mm).
+    pub inner_r: f64,
+    /// The radius of the inner corners' rounding at the plate's walls (mm, > 0).
+    pub fillet: f64,
+    /// The plate's thickness (mm), from z = 0 to its top.
+    pub height: f64,
+    /// The width of the 45° chamfer round the outline at the top (mm, > 0).
+    pub chamfer: f64,
+    /// The pocket's radius (mm).
+    pub pocket_r: f64,
+    /// The pocket's depth below the top (mm, less than `height`).
+    pub pocket_depth: f64,
+    /// The width of the 45° chamfer round the pocket's edge (mm, > 0).
+    pub pocket_chamfer: f64,
+}
+
+/// A STEP file of the star plate `s` about the z axis (mm): a planar bottom; ten planar walls
+/// (for five tips) and at each inner corner a concave cylinder (`CYLINDRICAL_SURFACE`)
+/// up to the chamfer; the chamfer as planar 45° strips meeting in a ridge at each tip and a
+/// 45° cone (`CONICAL_SURFACE`) round each inner corner; a planar top with the pocket's hole;
+/// the pocket's 45° chamfer cone, its cylindrical wall and its planar floor: 35 faces for five
+/// tips, the faces a pocket, a profile and chamfers are picked from, on exact surfaces.
+pub fn star_plate_file(s: &StarPlate) -> String {
+    use pathcraft_geom::m;
+    let n = s.tips.max(3);
+    let (h, zc) = (s.height, s.height - s.chamfer);
+    let step = 360.0 / n as f64;
+    let tip = |k: usize| polar(90.0 + step * k as f64, s.tip_r);
+    let inner = |k: usize| polar(90.0 + step * (k as f64 + 0.5), s.inner_r);
+    let off = |p: P2, d: P2| add2(p, left(d), s.chamfer);
+
+    // Per inner corner k (between tip k and tip k + 1): the walls' directions, the rounding's
+    // tangent points (on wall A from tip k, on wall B to tip k + 1) and its centre.
+    let corners: Vec<Corner> = (0..n)
+        .map(|k| {
+            let (t0, vk, t1) = (tip(k), inner(k), tip(k + 1));
+            let (u, v) = (unit(t0, vk), unit(vk, t1));
+            let cos = u[0] * v[0] + u[1] * v[1];
+            let t = s.fillet * ((1.0 - cos) / (1.0 + cos)).sqrt();
+            let p1 = add2(vk, u, -t);
+            Corner {
+                u,
+                v,
+                p1,
+                p2: add2(vk, v, t),
+                c: add2(p1, right(u), s.fillet),
+            }
+        })
+        .collect();
+
+    let mut w = Writer::new();
+    // The tips at the bottom, at the chamfer's foot and at the top, where the chamfer's offset
+    // walls meet (wall B of the corner before, wall A of the corner after).
+    let tips: Vec<[Node; 3]> = corners
+        .iter()
+        .zip(rotate_back(&corners))
+        .enumerate()
+        .map(|(k, (after, before))| {
+            let t = tip(k);
+            let top = meet(off(t, before.v), before.v, off(t, after.u), after.u);
+            [w.node(at(t, 0.0)), w.node(at(t, zc)), w.node(at(top, h))]
+        })
+        .collect();
+    let next_tips: Vec<[Node; 3]> = rotate(&tips).copied().collect();
+    let edges: Vec<CornerEdges> = corners
+        .iter()
+        .zip(tips.iter().zip(&next_tips))
+        .map(|(c, (t0, t1))| {
+            let p1 = [
+                w.node(at(c.p1, 0.0)),
+                w.node(at(c.p1, zc)),
+                w.node(at(off(c.p1, c.u), h)),
+            ];
+            let p2 = [
+                w.node(at(c.p2, 0.0)),
+                w.node(at(c.p2, zc)),
+                w.node(at(off(c.p2, c.v), h)),
+            ];
+            let radii = [s.fillet, s.fillet, s.fillet + s.chamfer];
+            let levels = [0.0, zc, h];
+            let mut a = [0; 3];
+            let mut f = [0; 3];
+            let mut b = [0; 3];
+            for (((((a, f), b), (q1, q2)), (ta, tb)), (z, r)) in a
+                .iter_mut()
+                .zip(&mut f)
+                .zip(&mut b)
+                .zip(p1.iter().zip(&p2))
+                .zip(t0.iter().zip(t1))
+                .zip(levels.into_iter().zip(radii))
+            {
+                *a = w.line(*ta, *q1);
+                // From p2 to p1, counter-clockwise about +Z.
+                *f = w.circle_edge(q2.0, q1.0, at(c.c, z), Z, X, r, true);
+                *b = w.line(*q2, *tb);
+            }
+            CornerEdges {
+                a,
+                f,
+                b,
+                p1v: w.line(p1[0], p1[1]),
+                p1r: w.line(p1[1], p1[2]),
+                p2v: w.line(p2[0], p2[1]),
+                p2r: w.line(p2[1], p2[2]),
+                tv: w.line(t0[0], t0[1]),
+                tr: w.line(t0[1], t0[2]),
+            }
+        })
+        .collect();
+    // The pocket's circles: at the top, at the chamfer's foot and at the floor.
+    let (pr, pc) = (s.pocket_r, s.pocket_chamfer);
+    let (zp, zf) = (h - pc, h - s.pocket_depth);
+    let q0 = w.vertex([pr + pc, 0.0, h]);
+    let q1 = w.vertex([pr, 0.0, zp]);
+    let q2 = w.vertex([pr, 0.0, zf]);
+    let ct = w.circle_edge(q0, q0, [0.0, 0.0, h], Z, X, pr + pc, true);
+    let cm = w.circle_edge(q1, q1, [0.0, 0.0, zp], Z, X, pr, true);
+    let cf = w.circle_edge(q2, q2, [0.0, 0.0, zf], Z, X, pr, true);
+
+    // The outline at a level, counter-clockwise seen from above.
+    let outline = |level: usize| -> Vec<(usize, bool)> {
+        edges
+            .iter()
+            .flat_map(|e| {
+                let at = |x: &[usize; 3]| x.get(level).copied().unwrap_or_default();
+                [(at(&e.a), true), (at(&e.f), false), (at(&e.b), true)]
+            })
+            .collect()
+    };
+    let mut faces = Vec::new();
+    let bottom: Vec<(usize, bool)> = outline(0).into_iter().rev().map(|(e, f)| (e, !f)).collect();
+    let bp = w.plane([0.0; 3], NZ, X);
+    faces.push(w.face(&[Bound::Edges(bottom)], bp, true));
+    let next_edges: Vec<&CornerEdges> = rotate(&edges).collect();
+    for ((c, e), (next, t0)) in corners.iter().zip(&edges).zip(next_edges.iter().zip(&tips)) {
+        let (ra, rb) = (right(c.u), right(c.v));
+        let flat = |d: P2| [d[0], d[1], 0.0];
+        let up = |d: P2| norm([d[0], d[1], 1.0]);
+        // The walls, facing out.
+        let pa = w.plane(t0[0].1, flat(ra), flat(c.u));
+        faces.push(w.face(
+            &[Bound::Edges(vec![
+                (e.a[0], true),
+                (e.p1v, true),
+                (e.a[1], false),
+                (e.tv, false),
+            ])],
+            pa,
+            true,
+        ));
+        let pb = w.plane(at(c.p2, 0.0), flat(rb), flat(c.v));
+        faces.push(w.face(
+            &[Bound::Edges(vec![
+                (e.b[0], true),
+                (next.tv, true),
+                (e.b[1], false),
+                (e.p2v, false),
+            ])],
+            pb,
+            true,
+        ));
+        // The inner corner's rounding, with the material outside the cylinder.
+        let place = w.axis(at(c.c, 0.0), Z, X);
+        let cyl = w.add(format!(
+            "CYLINDRICAL_SURFACE('',#{place},{})",
+            real(s.fillet)
+        ));
+        faces.push(w.face(
+            &[Bound::Edges(vec![
+                (e.f[0], false),
+                (e.p2v, true),
+                (e.f[1], true),
+                (e.p1v, false),
+            ])],
+            cyl,
+            false,
+        ));
+        // The chamfer: a strip over each wall, facing out and up at 45°.
+        let sa = w.plane(t0[1].1, up(ra), flat(c.u));
+        faces.push(w.face(
+            &[Bound::Edges(vec![
+                (e.a[1], true),
+                (e.p1r, true),
+                (e.a[2], false),
+                (e.tr, false),
+            ])],
+            sa,
+            true,
+        ));
+        let sb = w.plane(at(c.p2, zc), up(rb), flat(c.v));
+        faces.push(w.face(
+            &[Bound::Edges(vec![
+                (e.b[1], true),
+                (next.tr, true),
+                (e.b[2], false),
+                (e.p2r, false),
+            ])],
+            sb,
+            true,
+        ));
+        // Round the inner corner, a 45° cone widening upwards.
+        let place = w.axis(at(c.c, zc), Z, X);
+        let cone = w.add(format!(
+            "CONICAL_SURFACE('',#{place},{},{})",
+            real(s.fillet),
+            real(m::PI / 4.0)
+        ));
+        faces.push(w.face(
+            &[Bound::Edges(vec![
+                (e.f[1], false),
+                (e.p2r, true),
+                (e.f[2], true),
+                (e.p1r, false),
+            ])],
+            cone,
+            false,
+        ));
+    }
+    let tp = w.plane([0.0, 0.0, h], Z, X);
+    faces.push(w.face(
+        &[Bound::Edges(outline(2)), Bound::Edges(vec![(ct, false)])],
+        tp,
+        true,
+    ));
+    // The pocket's chamfer, wall and floor, with the material outside the cone and cylinder.
+    let place = w.axis([0.0, 0.0, zp], Z, X);
+    let cone = w.add(format!(
+        "CONICAL_SURFACE('',#{place},{},{})",
+        real(pr),
+        real(m::PI / 4.0)
+    ));
+    faces.push(w.face(
+        &[
+            Bound::Edges(vec![(ct, true)]),
+            Bound::Edges(vec![(cm, false)]),
+        ],
+        cone,
+        false,
+    ));
+    let place = w.axis([0.0, 0.0, zf], Z, X);
+    let cyl = w.add(format!("CYLINDRICAL_SURFACE('',#{place},{})", real(pr)));
+    faces.push(w.face(
+        &[
+            Bound::Edges(vec![(cm, true)]),
+            Bound::Edges(vec![(cf, false)]),
+        ],
+        cyl,
+        false,
+    ));
+    let fp = w.plane([0.0, 0.0, zf], Z, X);
+    faces.push(w.face(&[Bound::Edges(vec![(cf, true)])], fp, true));
+    w.finish(&faces, "star_plate", false)
+}
+
+type P2 = [f64; 2];
+/// A vertex and its point.
+type Node = (usize, P3);
+
+/// An inner corner of the star plate: the directions of the walls into and out of it, the
+/// tangent points of its rounding and the rounding's centre.
+struct Corner {
+    u: P2,
+    v: P2,
+    p1: P2,
+    p2: P2,
+    c: P2,
+}
+
+/// The star plate's edges at an inner corner: at the bottom, the chamfer's foot and the top
+/// (`a` from the tip before to p1, the rounding `f` from p2 to p1, `b` from p2 to the next
+/// tip), the vertical edges and chamfer rulings at p1, p2 and the tip before.
+struct CornerEdges {
+    a: [usize; 3],
+    f: [usize; 3],
+    b: [usize; 3],
+    p1v: usize,
+    p1r: usize,
+    p2v: usize,
+    p2r: usize,
+    tv: usize,
+    tr: usize,
+}
+
+/// The items from the second on, then the first.
+fn rotate<T>(v: &[T]) -> impl Iterator<Item = &T> {
+    v.iter().cycle().skip(1).take(v.len())
+}
+
+/// The last item, then the items up to it.
+fn rotate_back<T>(v: &[T]) -> impl Iterator<Item = &T> {
+    v.iter()
+        .cycle()
+        .skip(v.len().saturating_sub(1))
+        .take(v.len())
+}
+
+fn polar(deg: f64, r: f64) -> P2 {
+    let (sin, cos) = pathcraft_geom::m::sin_cos_deg(deg);
+    [r * cos, r * sin]
+}
+
+fn unit(a: P2, b: P2) -> P2 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
+    [d[0] / l, d[1] / l]
+}
+
+fn right(d: P2) -> P2 {
+    [d[1], -d[0]]
+}
+
+fn left(d: P2) -> P2 {
+    [-d[1], d[0]]
+}
+
+fn add2(a: P2, d: P2, t: f64) -> P2 {
+    [a[0] + d[0] * t, a[1] + d[1] * t]
+}
+
+fn at(p: P2, z: f64) -> P3 {
+    [p[0], p[1], z]
+}
+
+/// Where the line through `a` along `da` meets the one through `b` along `db`.
+fn meet(a: P2, da: P2, b: P2, db: P2) -> P2 {
+    let den = da[0] * db[1] - da[1] * db[0];
+    let t = ((b[0] - a[0]) * db[1] - (b[1] - a[1]) * db[0]) / den;
+    add2(a, da, t)
 }

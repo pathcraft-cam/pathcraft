@@ -24,6 +24,19 @@ intended leftover (§2 step 4); for that alone it may call `geom`'s offsetting (
 offsetting bug could at worst excuse leftover inside a tab-sized band, or change which parts the tab
 hold check judges (§2 step 4b, a `warn` finding), never a `block` finding.
 
+**Wrapped jobs (M7.7, D69).** A setup whose operations are all wrapped onto a cylinder (architecture
+§12.1) is judged against `reference::wrap::wrapped_part`: the stock cylinder (or the `radius`
+cylinder) minus each removal, read from the job with the reference's own map of the unrolled plane
+onto the cylinder (D145), never `strategy::wrap`. A removal's walls are the cutter's side, parallel
+to the tool axis where it cut (a slot keeps its width at every depth); its own approximations (the
+footprint's exact support function, a bound at each material corner, facets between radii and around
+the cylinder) put each wall at most `derive::LINEAR_TOL` outside the true one, on top of what a
+drawing's arcs and a profile's band add as on the plane, and never inside it: they can hide leftover
+of that size but never make a gouge. The floor is the cylinder `r_w + bottom`, depth measured
+radially (D144). What it cannot represent (removals that overlap or reach the cylinder's ends, walls
+that meet below the surface, an outside profile, engraving and laser operations) is `unsupported`,
+never approximated.
+
 **Nested sheets (issue #305).** On a setup with nesting instances
 the derived part keeps every instance of every part standing against the other parts'
 operations (`reference::setup_standing`, `derive::derived_part_standing`): each cut records the
@@ -254,20 +267,47 @@ on fresh stock would let a rapid through remaining material pass as a move throu
    Makera's says nothing), `grbl_mode` is on, and on a Makera machine no height map (G32) is
    active, which would make the cut Z follow a probed surface.
 
-   **Arcs cut as line segments** (`Profile::arc_chords`, D94): FluidNC, Smoothieware and Makera
-   cut G2/G3 as line segments within an accuracy the program does not show. On these profiles
-   the first arc of each file is `arc_tolerance`, a block at its line, unless the machine
-   states that accuracy (`controller.arc_tolerance_mm`, at most `tol.gouge`). RS274NGC and
-   GRBL 1.1 do not set the flag; for GRBL's `$12` it is owner question D112.
+   **Arcs cut as line segments** (`Profile::arc_chords`, D94, D112): FluidNC, Smoothieware,
+   Makera and GRBL 1.1 cut G2/G3 as line segments within an accuracy the program does not show.
+   On these profiles the first arc of each file is `arc_tolerance`, a block at its line, unless
+   the machine states that accuracy (`controller.arc_tolerance_mm`, at most `tol.gouge`); on
+   GRBL the block names `$12`. RS274NGC does not set the flag. An unstated GRBL `$12` is not
+   assumed to be its documented default of 0.002 mm (D112): a user who raised it could pass
+   unseen. The bundled GRBL machines state 0.002 mm.
 1b. **Forward kinematics** (`oracle::fk`, the oracle's own implementation). Every joint-space
    event becomes a `PoseSegment` (tool tip and axis in the workpiece frame). A move in which a
-   rotary joint changes (M6.6: a rapid; a feed that turns one is `unsupported_axis_mode`, D67)
+   rotary joint changes (M6.6: a rapid; a feed move, M7.6, below)
    is subdivided *in joint space*, as the controller interpolates it, into pieces that turn
    every rotary joint by at most a quarter turn and whose pose path deviates from them by less
    than `cell/20` (a piece of whole turns has its midpoint pose at its ends, so the midpoint test
    alone would pass it). The bound is the report's `fk_subdivision_mm` (0 when no rotary joint
    moves); a move that needs more than `fk::MAX_PIECES` pieces is `unsupported`, never coarsened.
    Without rotary motion this step is the identity.
+
+   **A feed move that turns a rotary joint** (M7.6; `oracle/src/turning.rs`, tests
+   `oracle/tests/rotary_feed.rs`) is judged on a rotary setup (the clearance cylinder and its
+   tri-dexel stock), on a chain whose part side is the one rotary joint and whose tool side is
+   linear joints; any other chain is `unsupported_axis_mode`, and so is such a move under a
+   plane clearance, in a laser program or in an arc. The controller moves every joint linearly
+   (gcode.md §2 item 15), so the tip is `p(s) = R(−θ(s))·(x(s) − c) + c` with the linear axes'
+   `x(s)` and the angle `θ(s)` linear in `s`. The oracle's own bound (not `kin`'s, D33): a
+   piece of the move swept as a straight move between its true tip positions, at the tool
+   axis of its middle, holds every point of the true tool that can lie within `safe_r` of the
+   axis within `ε = δ + |Δθ|/2 · V` of the swept tool. Here `δ ≤ (|Δθ|²·ρ_max + 2|Δθ|·|Δx⊥|)/8`
+   is the chord's deviation from `|p″|`; `Δθ` (radians) and `Δx` are the piece's; `ρ` is the
+   distance of `x` from the axis line; and `V = √((safe_r − t_min)₊² + R²)` is the farthest
+   such point from the tip, with `t` the tip's tangent height (linear in the linear joints,
+   invariant under the turn) and `R` the widest radius of the cutter, the shank and the holder
+   pieces below that reach. The move is split evenly into the fewest pieces whose `ε` stays
+   within `ε_arc = cell/20`, the arc chords' value (more than `fk::MAX_PIECES` is
+   `unsupported`). Each piece is a fixed-axis feed piece of step 3, its exact part, fixture,
+   shank and holder checks with the cutter grown by `ε` as on an arc's chords, its cut
+   ungrown; then the tool is cut once more at the move's end pose, so a retract from there
+   sees the stock the true tool leaves. Its descent angle is the steepest of its chord and the
+   true tip direction at its ends. Machine-frame fixtures are judged on the joints, as for every
+   move on a rotary setup. A feed move that is the first to command a rotary joint turns it
+   from wherever it stood (D66) and is `start_unknown`. The largest `ε` is the report's
+   `fk_subdivision_mm`.
 2. **Static checks** over canonical events (no geometry):
    * The preamble sets units, plane and distance mode explicitly before the first motion.
    * `F` is set before the first feed move. A units change (G20/G21) while an F is stored is a
@@ -300,8 +340,30 @@ on fresh stock would let a rapid through remaining material pass as a move throu
      absolutely (M6.6); values are as programmed, unwrapped (D66: A720 is two turns). This
      assumes the controller's work offset holds no rotary value: an A offset in its G54 would
      shift the range by an amount the program text does not show. The
-     per-axis feed check covers X, Y and Z; a rotary feed check (deg/min, from `G93` blocks too)
-     comes with rotary feeds in M7 (D67).
+     per-axis feed check covers X, Y and Z. Travel between the ends needs no check: the joints
+     move linearly.
+   * **Rotary feeds** (M7.6, D67). A feed move that turns a rotary joint is timed as the
+     controller reads F: in `G93` it takes `1/F` minutes on every profile that has `G93`. In
+     `G94`, where the profile documents it (`Profile::rotary_feed_per_minute`, RS274NGC only:
+     LC-MC, gcode.md §2 item 15), it takes the XYZ distance over F, or the turn over F in
+     degrees per minute when no linear axis moves. On the other profiles the documentation does
+     not say which distance F is for, so the move is `unsupported`, and so is one in `G95`. Each
+     joint's rate, `|Δv|` over the duration, constant along the move, is held to its axis's
+     `max_feed` (`feed_limit`, `detail` `axis A`). `max_cut_feed` keeps its meaning, a limit on
+     the linear axes' speed (the check above); the tip's speed in the workpiece frame is
+     reported in the motion record, not held to a limit (whether it should be, and to which, is
+     an open owner question). For one rotary joint the tip's speed is `|A + s·B|/T`, the norm of
+     an affine vector, so its largest value is at an end of the move.
+   * **The motion record** (M7.6). The report's `motion` lists every feed move that turns a
+     rotary joint or runs in `G93`, in program order: its feed mode, F, its duration, the tip's
+     path length in the workpiece frame (by Gauss–Legendre quadrature of the speed), its
+     average, least and largest tip speed, each joint's rate, and the reconstructed pose path.
+     The path is the poses at equal steps of `s`, so few that the straight pieces between them
+     stay within `path_error_mm` (at most `ε_arc`) of the tip's path, and the axes
+     interpolated along them within it of the tool axis. An arc in `G93` gives the chord points
+     of step 3. The section is omitted when it is empty, so a 3-axis report is unchanged.
+     Whether M7's inverse-time exit criterion reads the average or the speed at every point is
+     open ([roadmap.md](roadmap.md), "Open"): the record gives both.
 3. **Simulation** through the `StockModel` trait:
 
 ```rust
@@ -330,8 +392,8 @@ pub trait HeightField: StockModel {
    representation (the dexel is Van Hook's). The Z rays stand at the heightmap's cell centres,
    the X and Y rays at the same lattice in XY and at `(k + ½)·cell` in Z, each storing `f32`
    interval ends. It holds box and cylinder stock (M6.7: each ray starts with its chord through
-   the cylinder) and sweeps any fixed tool axis; tool axes that turn are M7.6
-   (`unsupported_axis_mode`).
+   the cylinder) and sweeps any fixed tool axis; a move whose tool axis turns is swept in
+   pieces at fixed axes (step 1b, M7.6).
    * Every cutter the heightmap sweeps, but a necked one (below), is convex, and reaches
      upward without end as the heightmap takes it, so a straight move sweeps a convex solid that meets every ray in one
      interval. A Z ray loses `[h, ∞)` with the heightmap's own `h`, so the Z rays hold the
@@ -384,8 +446,17 @@ pub trait HeightField: StockModel {
      start. Cylinder stock too thin for the lattice (a family of rays without material) is
      `unsupported`. A rapid is judged over the box it spans in machine coordinates (a turned box in the
      workpiece frame at a fixed rotary angle), from its lowest point along `u`
-     (`TriDexel::rapid_contact_frame`). The cell, the ray cap and `sweep_search_mm` are the
-     existing values, in new uses for the owner. The verifier judges rotary setups on this
+     (`TriDexel::rapid_contact_frame`): the tool's circle across `u` swept over that box, so a
+     move along `u` sweeps the circle alone. Material counts when it lies more than
+     `height_noise_mm` above the floor along `u` and reaches into the circle across `u` further
+     than `touch`: the f32 spacing at the ray's ends plus `CHORD_END_MM`, the margin a cut uses
+     to tell a touch from an overlap. A wall the tool cut ends on the circle's edge, as a
+     heightmap cell beside the tool carries the height its cut left it, so a retract or re-entry
+     beside it passes on both models (#140; `oracle/tests/rotary_rapids.rs`,
+     `a_pockets_final_retract_passes` and the other `…_passes` tests). On a ray along `u`
+     (the Z rays at a tool axis of +Z) the distance across `u` is exact, so there `touch` is an
+     allowance of about 1e-5 mm, not rounding. The cell, the ray cap, `sweep_search_mm` and
+     `touch` in the rapid check are the existing values, in new uses for the owner. The verifier judges rotary setups on this
      stock from M6.8 (D68).
    * A ray of more than `dexel_intervals_max` intervals is `unsupported`, never truncated; more
      than `tridexel_rays_max` rays coarsens the cell along the heightmap's ladder.
@@ -559,12 +630,14 @@ pub trait HeightField: StockModel {
      line, the height the value and `safe_r` the limit (`height_noise_mm` is an existing value
      in a new use, for the owner). The joint-space bound does not enter: the move's ends hold
      the height's least value exactly. A rapid along the tool axis alone (an approach, a
-     retract) is the standoff's. A piece wholly beyond the cylinder (judged, as the rule is, at
+     retract: its part across the axis at most `height_noise_mm`, which the forward
+     kinematics' rounding at an angle that is no multiple of 90° stays far within; the owner's
+     option (a) in issue #160) is the standoff's. A piece wholly beyond the cylinder (judged, as the rule is, at
      the move's ends) touches no stock and needs no stock sweep; one inside it, and every feed,
      is judged on the tri-dexel stock (below, M6.8), and the machine-frame fixtures, the unit's
      body among them, are judged on the joints of every move wherever it runs (below). A rotary
-     rapid under a plane clearance or in a laser program is `unsupported_axis_mode`. Under the
-     cylinder, a program's first moves are known from its top. A rotary joint may stand
+     rapid under a plane clearance is `unsupported_axis_mode`; in a laser program see §2b
+     item 6. Under the cylinder, a program's first moves are known from its top. A rotary joint may stand
      anywhere when a file starts (D66), so until the program's first word for it
      (`gcode::Program::rotary_set`, absolute mode) its angle is the reader's assumption: before
      then only a move along Z to the cylinder's top, or one wholly at that height or above
@@ -1019,6 +1092,23 @@ material are not used; its part is what the head must not enter.
    on a grid of half the spot, each point burnt when a burning move passes within half the spot
    plus `laser_track_mm`; the rest is the warning `unburnt` and lowers `laser_coverage_pct` (by
    length and area). More than 2²⁶ samples is `unsupported`, never a coarser judgement.
+
+6. **The part turned (M7.8).** On a rotary setup (the clearance cylinder; under a plane a rotary
+   move stays `unsupported_axis_mode`, as in §2 step 3) a laser program's moves are read as
+   any program's: a move that turns a rotary joint is timed as §2 step 2 says ("Rotary feeds"),
+   and the move that first commands a joint turns it from wherever it stood (D66). The beam is
+   judged on every move: a rapid with the beam on, a rotation among them, is `beam_on_rapid`,
+   and the power (item 3) and the beam at the end (item 2) are judged at their own events.
+   Items 4 and 5 read the joints' XYZ as workpiece points with the head along +Z, and the
+   drawing lies in the WCS XY plane, which holds only where the forward kinematics is the
+   identity (exactly, at a rotary angle of 0). So a move with the part turned at either end,
+   or turning, or made before the program has commanded every rotary joint (D66: the joint
+   stands anywhere until then, the move that commands it included), is
+   `unsupported_axis_mode` by name (the head, the fixtures, the burnt track and
+   coverage), and its burning pieces are not added to the track: every rotary laser program
+   stays blocked until an oracle package judges the head on a turning move and the track
+   against the wrapped drawing (M7.7's reference), before M7.18. Tests:
+   `oracle/tests/laser_rotary.rs`.
 
 Tests: `oracle/tests/laser.rs` (every check with an injected fault; a burn 0.06 mm off the
 drawing is reported, 0.04 mm is not), the reader's laser mode in `crates/gcode`, and
@@ -1637,8 +1727,11 @@ The parts: 01-block, 02-wide-plate, 03-inch-block, 04-offset-wcs and 05-two-tool
 25-adaptive-sharp and 26-adaptive-island (adaptive clearing); 27-rest-notch (rest machining);
 28-chamfered-block (a chamfer with a cone cutter); 29-engrave-plate, 33-engrave-barrel (onto a
 curved surface) and 36-engrave-text (single-line font); 34-pcb-isolation (isolation and
-cut-out); 35-laser-tag and 37-laser-dome (laser burning, flat and onto a curved surface).
-Each part's `README.md` says what it tests.
+cut-out); 35-laser-tag and 37-laser-dome (laser burning, flat and onto a curved surface);
+40-profile-walls (a profile on picked walls of a mesh), 41-pocket-on-faces (a pocket on a
+picked floor), 42-chamfer-picked-slopes and 46-chamfer-below-stock-top (a chamfer read from
+picked bevel faces, the second below the stock's top after facing). Each part's `README.md`
+says what it tests.
 
 `cargo xtask verify-corpus` takes every part's metrics from its committed verify reports
 (`tests/golden/<part>/[<dialect>/]expected.verify.json`), one per dialect it applies to, and

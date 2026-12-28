@@ -516,7 +516,8 @@ fn rapid_contact_over_the_machine_box() {
     }
 }
 
-/// A tool axis that turns during a move is M7.6: `unsupported_axis_mode`, never a guess.
+/// A segment whose tool axis turns is `unsupported_axis_mode`, never a guess: the verifier
+/// sweeps a turning move in pieces at fixed axes (M7.6, `rotary_feed.rs`).
 #[test]
 fn a_turning_axis_is_unsupported_axis_mode() {
     let bar = StockShape::Box {

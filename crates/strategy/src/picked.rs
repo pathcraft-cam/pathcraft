@@ -20,7 +20,9 @@
 //!   wall 100 mm high its trace moves 0.01 mm);
 //! - a **slope** faces the tool at one angle to the axis, a planar or conical chamfer: every
 //!   `n·a` above [`WALL_COS`] and the angles `acos(n·a)` within [`SLOPE_TOL_DEG`] of each
-//!   other; its angle is their area-weighted mean;
+//!   other, its angle their area-weighted mean; or, where they spread further, its vertices
+//!   on one cone about an axis parallel to `a` within [`FLAT_TOL`] (`cone`, M2j.11: a cone's
+//!   tessellated facets lean off its generators), its angle the cone's normal's;
 //! - a face with a triangle turned away from the tool (`n·a` below −[`WALL_COS`]) is
 //!   **turned away**: an underside, which a tool along this axis cannot reach;
 //! - anything else (a fillet between a wall and a floor, a freeform surface) is **curved**.
@@ -421,7 +423,18 @@ fn classify(mesh: &Mesh, entry: u32, index: usize, triangles: Vec<usize>, a: Vec
                 angle_deg: (weighted / total).to_degrees(),
             }
         } else {
-            FaceKind::Curved
+            // A cone whose facets lean off its generators (M2j.11, `cone`).
+            let mut seen = BTreeSet::new();
+            let points: Vec<Vec3> = triangles
+                .iter()
+                .filter_map(|&t| mesh.triangle(t))
+                .flatten()
+                .filter(|p| seen.insert([p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]))
+                .collect();
+            match cone::slope_deg(&points, a) {
+                Some(angle_deg) => FaceKind::Slope { angle_deg },
+                None => FaceKind::Curved,
+            }
         }
     } else {
         FaceKind::Curved
@@ -1655,6 +1668,8 @@ fn mm_plain(v: f64) -> String {
     let r = (v * 1000.0).round() / 1000.0;
     format!("{}", if r == 0.0 { 0.0 } else { r })
 }
+
+mod cone;
 
 #[cfg(test)]
 pub(crate) mod tests;

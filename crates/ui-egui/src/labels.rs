@@ -55,6 +55,8 @@ pub(crate) const OP_KIND: Table = Table {
         ("zlevel", "Z-level roughing"),
         ("dropcutter", "Raster finishing"),
         ("waterline", "Waterline"),
+        ("rotary_rough", "Rotary roughing"),
+        ("rotary_finish", "Rotary finishing"),
     ],
 };
 

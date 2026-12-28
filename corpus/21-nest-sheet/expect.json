@@ -15,6 +15,15 @@
         "max_warnings": 10.0,
         "min_coverage_pct": 17.292698863636364
       }
+    },
+    "smoothieware": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 4.0,
+        "max_warnings": 10.0,
+        "min_coverage_pct": 17.292329545454546
+      },
+      "golden": false
     }
   },
   "floors": {

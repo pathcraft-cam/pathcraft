@@ -35,7 +35,9 @@ behind it.
   GRBL 1.1 lists G40, G43.1 and G49, G80, G91.1 and G93/G94 among its modal groups [V] GR-CMD,
   so its preamble carries every mandatory word: `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G54`.
   LinuxCNC documents the same words [V] LC-G, plus G61 as exact path, so its preamble is
-  `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G61`, `G54`. The oracle reads LinuxCNC output
+  `G21`, `G17 G90 G91.1 G94`, `G40 G80 G49`, `G61`, `G54`. Stock Smoothieware lists G17,
+  G20/G21, G90, G94 and G54 but none of G40, G49, G80, G91.1 or G61 [V] SMO, so its
+  preamble is `G21`, `G17 G90 G94`, `G54` (D102, §2 item 16). The oracle reads LinuxCNC output
   with the RS274NGC profile (G61 exact path, arc tolerance 0.002 mm, stricter than LC-G's).
   - **Exact path (D29).** On dialects that document G61 as exact-path mode (LinuxCNC, Mach3/4)
     the preamble sets `G61`. Reason: their default blending (G64) lets the cut path deviate
@@ -57,8 +59,9 @@ behind it.
   itself: that depends on a setting the text does not show [J]. `M5` disarms. A laser file has
   no spindle start, coolant (air assist is not modelled), T or M6 words. Spindle files carry no
   `$32` note ([roadmap](roadmap.md), "Open").
-- **Program.** M30 at the end. M0 (a pause) and M2 are in the subset and no post writes them: a
-  program pause in the IR is an `unsupported` error.
+- **Program.** M30 at the end, except on stock Smoothieware, whose documentation has no
+  program end word: its files end after the postamble (D101). M0 (a pause) and M2 are in the
+  subset and no post writes them: a program pause in the IR is an `unsupported` error.
 - **Tool changes.** Default: split files, one file per tool with the full preamble, and
   another file when a tool comes back (architecture §5, which names them). Emit `T… M6` only
   when the machine definition says the controller handles M6 (grblHAL with tool change,
@@ -262,6 +265,33 @@ is a documented divergence between controllers; a post that ignores one can cras
       `$376` "affects feed rate calculations" in G93 [V] GH-SET. Smoothieware: not listed [V,
       absence] SMO, so a Smoothieware machine has no verified G93 and M7's rotary feed moves
       are errors there (§12.1).
+    - **Interpolation (M7.1, checked 2026-12-24).** LinuxCNC moves every axis of a G1, A
+      included, "at constant speed", each having "completed the same fraction of its required
+      motion as the other axes", and plans in "Cartesian space (XYZABCUVW)" without the
+      kinematics [V] LC-MC, LC-INI. grblHAL moves all axes "in a synchronized straight line"
+      [V] GH-REF. Smoothieware and FluidNC: not stated [U]. The subdivision bound of
+      architecture §12.1 rests on this joint-linear motion.
+    - **Inverse time in detail (M7.1).** LinuxCNC's feed rules for XYZ and pure rotary motion
+      hold "unless inverse time feed or feed per revolution modes are being used" [V] LC-MC,
+      so G93 fixes a move's duration whatever the controller counts as its distance. **A G93
+      move is not always completed in 1/F minutes.** "If physical limits on axis speed make the
+      desired rate unobtainable, all axes are slowed to maintain the desired path" [V] LC-MC,
+      and G93's text says only "should be completed in" [V] LC-G. So a joint rate over the axis's
+      MAX_VELOCITY runs the move long without an error [J], and only PathCraft's own check of
+      joint rates against `max_feed` (§12.1) catches it. Canned cycles are errors in G93 and
+      with rotary words [V] LC-G: PathCraft writes cycles in G94 only. grblHAL documents
+      neither which lines need F in G93 nor an error for a missing one [V, absence] GH-REF.
+      FluidNC needs F on every G1/G2/G3 in G93 (`error:22`) [V] FNC-G (2026-12-08). No
+      controller documents a limit on F's size or decimals; LinuxCNC keeps about seventeen
+      significant figures [V] LC-OV.
+    - **What M7.2 must confirm** (research repository, `hardware-checks/makera-z1/rotary-g93.md`).
+      On the owner's Z1: whether `G93` is accepted (M6.2 asks first); if so, whether F is
+      needed on every line; the timed duration of a G93 move of A alone, X alone, and X with
+      A; what a G93 move above the module's 3600°/min does (slowed, error, or lost steps);
+      whether `G94` forgets F. In LinuxCNC's simulator: the same timings, the missing-F error,
+      and the silent slowdown above MAX_VELOCITY. No LinuxCNC page names a sim configuration
+      with an A axis [V, absence]. M7.11 enables G93 on a dialect only after M7.2
+      (roadmap).
     - **Soft limits.** LinuxCNC: `MIN_LIMIT`/`MAX_LIMIT` in machine units abort motion once
       the axis is homed; a rotary axis without them is unlimited [V] LC-INI. grblHAL: `$20`
       checks moves against `$130`-`$135`, where 0 is unlimited [V] GH-SET. Smoothieware: soft
@@ -275,6 +305,20 @@ is a documented divergence between controllers; a post that ignores one can cras
     - **Smoothieware on the owner's Z1** is checked by M6.2 from the test program written in
       M6.1 (research repository, `hardware-checks/makera-z1/rotary.md`): direction, wrap,
       the speed of G0 and G1 of A alone and with X, G93, G20 and offsets.
+
+16. **What the stock Smoothieware post writes** (`crates/post/src/dialects/smoothieware.rs`,
+    whose `//!` note has the details; its files are read by `Profile::smoothieware`, M1.19).
+    - Written from the documentation alone and **not accepted on hardware** (D100): no
+      controller of the owner's runs stock Smoothieware. Each file's header says so.
+    - The preamble `G21`, `G17 G90 G94`, the WCS: G40 and G80 are not listed and their
+      reaction is not documented, and the firmware documents neither cutter compensation nor
+      canned cycles (D102) [V] SMO.
+    - **No program end word** (D101): SMO documents M30 as "Delete file from SD card"
+      (`M30 old_file.gcode`) and lists no M2 [V] SMO. The file ends after `M5`, `M9` and the
+      retract to the clearance height in the WCS.
+    - Arcs as chords (D100), `;` comments [V] SMO, F only on G1 lines (SMO does not say
+      whether G0 and G1 share one feed value), M3 only, no coolant start (M7 and M8 are not
+      listed), split files with no T or M6, no laser work. Lines of at most 70 characters [J].
 
 ## 3. Lexical layer
 
@@ -528,7 +572,11 @@ Sources were last checked on 2026-10-22.
 | M4-MAN | *Mach4 CNC Controller Mill Programming Guide* v1.1 build 3775 (2014): http://www.machsupport.com/wp-content/uploads/2014/05/Mill%20GCode%20Programming.pdf |
 | UC-MAN | UCCNC users manual, manual 1.0047 for software 1.2113: https://www.cncdrive.com/UCCNC/UCCNC_usersmanual.pdf |
 | MAR-xxx | Marlin G-code pages, e.g. https://marlinfw.org/docs/gcode/G002-G003.html (the individual page is cited each time) |
-| SMO | Smoothieware supported G-codes: https://smoothieware.org/supported-g-codes |
+| SMO | Smoothieware supported G-codes (checked 2026-12-09, as are SMO-G2 to SMO-GRBL): https://smoothieware.org/supported-g-codes |
+| SMO-G2 | Smoothieware, G2 and G3: https://smoothieware.org/g2, https://smoothieware.org/g3 |
+| SMO-G28 | Smoothieware, G28: https://smoothieware.org/g28 |
+| SMO-G30 | Smoothieware, G30: https://smoothieware.org/g30 |
+| SMO-GRBL | Smoothieware, grbl mode: https://smoothieware.org/grbl-mode |
 | SMO-6AX | Smoothieware, 6 axis (checked 2026-12-11): https://smoothieware.org/6axis |
 | SMO-END | Smoothieware, Endstops (checked 2026-12-11): https://smoothieware.org/endstops |
 | SMO-CFG | Smoothieware, Configuration options (checked 2026-12-11): https://smoothieware.org/configuration-options |

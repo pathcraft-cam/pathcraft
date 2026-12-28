@@ -125,6 +125,64 @@ pub fn eased(from: [f64; 2], to: [f64; 2], t: f64) -> [f64; 2] {
     [from[0] + dy * s, from[1] + (to[1] - from[1]) * s]
 }
 
+/// A turn of the whole scene for drawing (M6.17): every point `p` drawn at
+/// `rot · (p − point) + point`. Playback of a rotary setup turns the part, its stock, its path and the tool by the
+/// rotary joint's angle, so the tool stands as on the machine.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SceneTurn {
+    /// A rotation matrix, rows.
+    pub rot: [[f64; 3]; 3],
+    pub point: V3,
+}
+
+impl SceneTurn {
+    /// The turn by `deg` degrees about the line through `point` along the unit vector `dir`
+    /// (right-hand rule; Rodrigues' formula).
+    pub fn about(point: V3, dir: V3, deg: f64) -> SceneTurn {
+        let (s, c) = (m::sin(deg.to_radians()), m::cos(deg.to_radians()));
+        let [x, y, z] = dir;
+        let k = 1.0 - c;
+        SceneTurn {
+            rot: [
+                [c + x * x * k, x * y * k - z * s, x * z * k + y * s],
+                [y * x * k + z * s, c + y * y * k, y * z * k - x * s],
+                [z * x * k - y * s, z * y * k + x * s, c + z * z * k],
+            ],
+            point,
+        }
+    }
+
+    /// Where `p` is drawn.
+    pub fn apply(&self, p: V3) -> V3 {
+        let q = self.rotate(sub(p, self.point));
+        [
+            q[0] + self.point[0],
+            q[1] + self.point[1],
+            q[2] + self.point[2],
+        ]
+    }
+
+    fn rotate(&self, v: V3) -> V3 {
+        self.rot.map(|row| dot(row, v))
+    }
+
+    /// The inverse rotation of `v` (the transpose).
+    fn unrotate(&self, v: V3) -> V3 {
+        let r = &self.rot;
+        [0, 1, 2].map(|i| r[0][i] * v[0] + r[1][i] * v[1] + r[2][i] * v[2])
+    }
+
+    /// The point drawn at `p`.
+    fn unapply(&self, p: V3) -> V3 {
+        let q = self.unrotate(sub(p, self.point));
+        [
+            q[0] + self.point[0],
+            q[1] + self.point[1],
+            q[2] + self.point[2],
+        ]
+    }
+}
+
 /// An orthographic orbit camera.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -138,6 +196,10 @@ pub struct Camera {
     pub half_height: f64,
     /// Radius of what must stay between the near and far planes, about `target`, mm.
     pub depth_radius: f64,
+    /// The scene drawn turned (playback of a rotary setup, M6.17); the camera itself, its
+    /// target and its moves stay as they are. [`Camera::view_proj`], [`Camera::project`] and
+    /// [`Camera::ray`] see the turned scene.
+    pub turn: Option<SceneTurn>,
 }
 
 impl Default for Camera {
@@ -148,6 +210,7 @@ impl Default for Camera {
             pitch: 0.0,
             half_height: 50.0,
             depth_radius: 100.0,
+            turn: None,
         };
         c.set_view(StandardView::Iso);
         c
@@ -169,6 +232,21 @@ impl Camera {
         let r = [-m::sin(self.yaw), m::cos(self.yaw), 0.0];
         let u = cross(d, r);
         (r, u, d)
+    }
+
+    /// [`Camera::basis`] and the target as the scene sees them: drawing the turned scene with
+    /// the camera is drawing the scene with the camera turned back.
+    pub fn view_basis(&self) -> (V3, V3, V3, V3) {
+        let (r, u, d) = self.basis();
+        match &self.turn {
+            None => (r, u, d, self.target),
+            Some(t) => (
+                t.unrotate(r),
+                t.unrotate(u),
+                t.unrotate(d),
+                t.unapply(self.target),
+            ),
+        }
     }
 
     pub fn set_view(&mut self, v: StandardView) {
@@ -274,8 +352,8 @@ impl Camera {
         } else {
             1.0
         };
-        let (r, u, d) = self.basis();
-        let t = sub(self.target, origin);
+        let (r, u, d, target) = self.view_basis();
+        let t = sub(target, origin);
         let sx = self.half_height * aspect;
         let sy = self.half_height;
         let rr = self.depth_radius.max(1e-3);
@@ -306,9 +384,9 @@ impl Camera {
     /// eye, whatever the orientation; nothing assumes −Z), from the near plane. A point on it
     /// projects to `ndc` at every depth.
     pub fn ray(&self, ndc: [f64; 2], aspect: f64) -> Ray {
-        let (r, u, d) = self.basis();
+        let (r, u, d, target) = self.view_basis();
         let on_screen = add_scaled(
-            add_scaled(self.target, r, ndc[0] * self.half_height * aspect),
+            add_scaled(target, r, ndc[0] * self.half_height * aspect),
             u,
             ndc[1] * self.half_height,
         );
@@ -320,8 +398,8 @@ impl Camera {
 
     /// Where `p` lands: normalised device x and y (−1…1, +y up) and depth (0 near, 1 far).
     pub fn project(&self, p: V3, aspect: f64) -> [f64; 3] {
-        let (r, u, d) = self.basis();
-        let q = sub(p, self.target);
+        let (r, u, d, target) = self.view_basis();
+        let q = sub(p, target);
         let rr = self.depth_radius.max(1e-3);
         [
             dot(r, q) / (self.half_height * aspect),

@@ -3,11 +3,19 @@
 # oracle changes in their own, D32 and D33). The owner may allow a mix that cannot be split by
 # labelling the pull request `oracle-mixed`. A separate workflow, so that labelling re-runs only
 # this job.
+#
+# In GitHub's merge queue (D129) the job runs under the same name, so the required check
+# `owner-paths` reports there too. It diffs the group's base and head and lists the owner paths,
+# but applies no mixed-pull-request refusal: a group can hold an oracle pull request next to an
+# unrelated one, and each pull request already passed the refusal on its own pull_request run,
+# which the ruleset requires before it may enter the queue. Labels do not exist on merge_group
+# and are not read there.
 name: owner-paths
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  merge_group:
 
 permissions:
   contents: read
@@ -22,25 +30,31 @@ jobs:
       - name: list owner paths, refuse mixed pull requests
         shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-          MIXED_ALLOWED: ${{ contains(github.event.pull_request.labels.*.name, 'oracle-mixed') }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          MIXED_ALLOWED: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'oracle-mixed') }}
         run: |
           # Keep this list in step with .github/CODEOWNERS and AGENTS.md, "Parallel agents".
           owner_re='^(oracle/|crates/gcode/|crates/reference/|docs/oracle\.md$|\.github/CODEOWNERS$|\.github/workflows/owner-paths\.yml$)'
           changed=$(git diff --name-only "$BASE...$HEAD")
           owner=$(grep -E "$owner_re" <<<"$changed" || true)
           other=$(grep -vE "$owner_re" <<<"$changed" | grep -v '^$' || true)
+          if [ "$EVENT" = merge_group ]; then what="This merge group"; else what="This pull request"; fi
           {
             echo "## Owner paths"
             if [ -z "$owner" ]; then
-              echo "This pull request changes no owner paths."
+              echo "$what changes no owner paths."
             else
-              echo "This pull request changes owner paths; the owner reviews them before merge (D33):"
+              echo "$what changes owner paths; the owner reviews them before merge (D33):"
               echo
               sed 's/^/- `/; s/$/`/' <<<"$owner"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          # Each pull request in a merge group passed the refusal below on its own pull_request run.
+          if [ "$EVENT" = merge_group ]; then
+            exit 0
+          fi
           if [ -n "$owner" ] && [ -n "$other" ]; then
             if [ "$MIXED_ALLOWED" = true ]; then
               echo "Mixed pull request allowed by the owner (label oracle-mixed)." >> "$GITHUB_STEP_SUMMARY"

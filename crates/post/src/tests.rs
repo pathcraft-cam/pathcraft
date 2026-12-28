@@ -382,6 +382,37 @@ fn an_indexed_block_is_refused_at_its_reorientation() {
     assert_eq!(run(&p, &machine(), &grbl()).unwrap_err().code, "invalid_ir");
 }
 
+/// A Simultaneous block whose axis does not turn is written as a Fixed one is, on any machine
+/// (M7.10); one the machine's chain cannot follow is refused by `ir::validate_on_chain`, before
+/// anything is written.
+#[test]
+fn a_simultaneous_block_is_judged_on_the_machines_chain() {
+    let mut items = head(1);
+    items.extend([rapid(10.0, 0.0, 5.0), feed(500.0, 10.0, 0.0, 1.0)]);
+    let mut p = program(items.clone());
+    let fixed = run(&p, &machine(), &grbl()).unwrap();
+    p.blocks[0].axis_mode = AxisMode::Simultaneous;
+    assert_eq!(run(&p, &machine(), &grbl()).unwrap(), fixed);
+    // A tool axis a 3-axis machine cannot reach: the chain's check names it.
+    p.blocks[0].items.push(mv(
+        MoveKind::Rapid,
+        Pose::new(Vec3::new(10.0, 0.0, 5.0), UnitVec3::Y),
+    ));
+    let e = run(&p, &machine(), &grbl()).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert_eq!((e.block, e.item), (Some(0), Some(5)));
+    assert!(e.message.contains("cannot reach the pose"), "{}", e.message);
+    // An invalid one is invalid IR first.
+    p.blocks[0].items.pop();
+    p.blocks[0].items.push(Item::Move(Move {
+        kind: MoveKind::Rapid,
+        shape: Shape::Line,
+        to: at(f64::NAN, 0.0, 5.0),
+        hint: vec![],
+    }));
+    assert_eq!(run(&p, &machine(), &grbl()).unwrap_err().code, "invalid_ir");
+}
+
 #[test]
 fn split_files_give_one_file_per_tool() {
     let mut items = head(1);
@@ -967,6 +998,232 @@ fn fluidnc_refuses_laser_work() {
     .unwrap_err();
     assert_eq!(e.code, "unsupported", "{e}");
     assert!(e.message.contains("fluidnc has no laser output"), "{e}");
+}
+
+/// A stock Smoothieware machine: the router with Smoothieware's controller.
+fn smoothieware_machine() -> Machine {
+    let mut m = machine();
+    m.controller.dialect = "smoothieware".to_owned();
+    m
+}
+
+/// The whole stock Smoothieware file, byte for byte: `;` comments, a header saying the dialect
+/// is not accepted on hardware (D100), the preamble `G21`, `G17 G90 G94`, the WCS with no
+/// cancel line (D102), and a postamble that stops the spindle and coolant and retracts with no
+/// program end word (D101).
+#[test]
+fn smoothieware_posts_a_small_program_exactly() {
+    let d = dialects::by_id("smoothieware").unwrap();
+    let files = run(&small(), &smoothieware_machine(), &d).unwrap();
+    assert_eq!(files.len(), 1);
+    let want = "\
+; PathCraft job: block
+; Tool T1: 6 mm flat _2F_
+; Load this tool, then set Z zero for it before running
+; Not accepted on hardware: written from Smoothieware's docs, D100
+; Controller config: grbl_mode true
+G21
+G17 G90 G94
+G54
+G0 Z5
+M3 S18000
+G4 P3
+G0 X-4 Y3
+G0 Z1
+G1 Z-1 F300
+G1 X14 F1200
+G1 Y6.6
+G1 X-4
+G0 Z5
+M5
+M9
+";
+    assert_eq!(files[0].text, want);
+}
+
+/// What `gcode::Profile::smoothieware` does not read is never written (M1.19): no word it
+/// refuses, no arc (arcs are chords, D100), no F on a G0 line, no `(` comment, no T, N, `%` or
+/// lowercase word, no program end word (D101), and no line above 70 characters.
+#[test]
+fn smoothieware_output_stays_inside_what_its_reader_profile_reads() {
+    let d = dialects::smoothieware();
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, 5.0),
+        plunge(300.0, 10.0, 0.0, -1.0),
+        arc_to(
+            600.0,
+            at(10.0, 0.0, -3.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            UnitVec3::Z,
+            true,
+            1,
+        ),
+        rapid(10.0, 0.0, 5.0),
+    ]);
+    items.extend(head(2));
+    items.extend([rapid(0.0, 0.0, 5.0), plunge(300.0, 0.0, 0.0, -1.0)]);
+    let files = run(&program(items), &smoothieware_machine(), &d).unwrap();
+    assert_eq!(files.len(), 2);
+    for f in &files {
+        assert!(f.text.contains("\nM3 S18000\n"), "{}", f.text);
+        // The postamble stops the spindle and coolant and ends at the clearance height, with no
+        // end word (D101).
+        assert!(f.text.contains("\nM5\nM9\n"), "{}", f.text);
+        let last = f.text.lines().last().unwrap_or_default();
+        assert!(last == "M9" || last == "G0 Z5", "{}", f.text);
+        for line in f.text.lines() {
+            assert!(line.len() <= 70, "{line}");
+            assert!(!line.contains('('), "{line}");
+            if line.starts_with("; ") {
+                continue;
+            }
+            assert!(!line.contains(';'), "{line}");
+            assert!(!line.chars().any(|c| c.is_ascii_lowercase()), "{line}");
+            let words: Vec<&str> = line.split(' ').collect();
+            for bad in [
+                "G2", "G3", "G40", "G49", "G80", "G90.1", "G91.1", "G93", "G95", "G61", "G61.1",
+                "G64", "G98", "G99", "G28", "G30", "G53", "G92", "G10", "G43", "M0", "M1", "M2",
+                "M4", "M6", "M7", "M8", "M30", "M60",
+            ] {
+                assert!(!words.contains(&bad), "{bad} in `{line}`");
+            }
+            assert!(
+                !words
+                    .iter()
+                    .any(|w| w.starts_with(['R', 'T', 'N', 'I', 'J', 'K', '$', '#', '%'])),
+                "{line}"
+            );
+            if words.first() == Some(&"G0") {
+                assert!(!words.iter().any(|w| w.starts_with('F')), "{line}");
+            }
+        }
+    }
+}
+
+/// Stock Smoothieware lists no M4, M7 or M8 and no laser mode: a counter-clockwise spindle, a
+/// coolant start or laser work is an error, never another word.
+#[test]
+fn smoothieware_refuses_what_it_does_not_document() {
+    let d = dialects::smoothieware();
+    let mut m = smoothieware_machine();
+    m.spindle.directions = vec![
+        pathcraft_job::SpindleDir::Cw,
+        pathcraft_job::SpindleDir::Ccw,
+    ];
+    let mut p = small();
+    p.blocks[0].items[1] = Item::Spindle {
+        rpm: 18000.0,
+        dir: SpindleDir::Ccw,
+    };
+    let e = run(&p, &m, &d).unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    assert!(e.message.contains("M4"), "{e}");
+    // The same program posts M4 on a dialect that has it.
+    let text = &run(&p, &m, &dialects::linuxcnc()).unwrap()[0].text;
+    assert!(text.contains("\nM4 S18000\n"), "{text}");
+    for (flood, mist) in [(true, false), (false, true)] {
+        let mut p = small();
+        p.blocks[0].items.insert(2, Item::Coolant { flood, mist });
+        let e = run(&p, &smoothieware_machine(), &d).unwrap_err();
+        assert_eq!(e.code, "unsupported", "{flood} {mist}: {e}");
+    }
+    let e = run(&laser_program(), &smoothieware_machine(), &d).unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+}
+
+/// B1 of #523's review: Smoothieware reads `G4 P` as seconds only in grbl mode (milliseconds
+/// outside it), and the spin-up dwell is written that way, so every file names the setting it
+/// relies on. Other dialects name none.
+#[test]
+fn smoothieware_names_grbl_mode_for_its_seconds_dwell() {
+    let mut items = head(1);
+    items.extend([
+        rapid(0.0, 0.0, 5.0),
+        plunge(300.0, 0.0, 0.0, -1.0),
+        rapid(0.0, 0.0, 5.0),
+    ]);
+    items.extend(head(2));
+    items.extend([rapid(0.0, 0.0, 5.0)]);
+    let files = run(
+        &program(items),
+        &smoothieware_machine(),
+        &dialects::smoothieware(),
+    )
+    .unwrap();
+    assert_eq!(files.len(), 2);
+    for f in &files {
+        let note = f.text.find("; Controller config: grbl_mode true\n");
+        let first_code = f.text.find("\nG21\n");
+        assert!(note.is_some() && note < first_code, "{}", f.text);
+        // The machine's spin-up of 3 s, as `G4 P` in seconds: never S, never milliseconds.
+        assert!(f.text.contains("\nM3 S18000\nG4 P3\n"), "{}", f.text);
+    }
+    for d in [grbl(), dialects::linuxcnc()] {
+        let text = &run(&small(), &machine(), &d).unwrap()[0].text;
+        assert!(!text.contains("Controller config"), "{}:\n{text}", d.id);
+        assert!(d.config_note.is_none(), "{}", d.id);
+    }
+}
+
+/// Stock Smoothieware has no M6: a machine that asks for M6 tool changes is refused before
+/// anything is written, never posted as split files behind its back.
+#[test]
+fn smoothieware_refuses_a_machine_with_m6_tool_changes() {
+    for procedure in [ToolChangeProcedure::M6, ToolChangeProcedure::M6ThenProbe] {
+        let mut m = smoothieware_machine();
+        m.tool_change.procedure = procedure;
+        let e = run(&small(), &m, &dialects::smoothieware()).unwrap_err();
+        assert_eq!(e.code, "machine", "{procedure:?}: {e}");
+        assert!(e.message.contains("M6"), "{e}");
+    }
+}
+
+/// A laser is armed with M4 (dynamic power): a dialect with a laser mode but no M4 refuses
+/// laser work instead of writing a word it does not have.
+#[test]
+fn a_laser_needs_m4_to_be_armed() {
+    let mut d = grbl();
+    d.supports.m4 = false;
+    let e = run(&laser_program(), &laser_machine(1000.0, 0.0, 1.0), &d).unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    assert!(e.message.contains("M4"), "{e}");
+}
+
+/// A laser file carries the dialect's header notes too: why it is not accepted on hardware and
+/// the controller setting it relies on.
+#[test]
+fn a_laser_file_carries_the_dialects_header_notes() {
+    let mut d = grbl();
+    d.not_accepted = Some("Not accepted on hardware: test");
+    d.config_note = Some("Controller config: test true");
+    let files = run(&laser_program(), &laser_machine(1000.0, 0.0, 1.0), &d).unwrap();
+    let text = &files[0].text;
+    assert!(
+        text.contains("(Not accepted on hardware: test)\n(Controller config: test true)\n"),
+        "{text}"
+    );
+}
+
+/// The words a dialect leaves out of its preamble and postamble are its own: the other
+/// dialects keep `G94`, `G40 G80` and `M30` (D101, D102 change stock Smoothieware only).
+#[test]
+fn only_stock_smoothieware_drops_the_cancel_line_and_the_end_word() {
+    for d in dialects::all() {
+        let text = &run(&small(), &smoothieware_machine(), &d)
+            .or_else(|_| {
+                let mut m = machine();
+                m.controller.arc_tolerance_mm = Some(0.002);
+                run(&small(), &m, &d)
+            })
+            .unwrap()[0]
+            .text;
+        let stock = d.id == "smoothieware";
+        assert_eq!(text.contains("\nG40 G80"), !stock, "{}:\n{text}", d.id);
+        assert_eq!(text.ends_with("M30\n"), !stock, "{}:\n{text}", d.id);
+        assert!(text.contains(" G94\n"), "{}:\n{text}", d.id);
+        assert_eq!(d.not_accepted.is_some(), stock, "{}", d.id);
+    }
 }
 
 /// The line map of `post_mapped` (the 3D view's picked segment shows its G-code line): every
@@ -2094,4 +2351,295 @@ fn the_default_arc_tolerance_of_each_controller() {
     assert_eq!(dialects::default_arc_tolerance_mm("grbl-1.1"), Some(0.002));
     assert_eq!(dialects::default_arc_tolerance_mm("linuxcnc"), None);
     assert_eq!(dialects::default_arc_tolerance_mm("no-such"), None);
+}
+
+// Simultaneous output (M7.10, architecture §12.1).
+
+/// `items` as one Simultaneous block of a setup on the A axis.
+fn run_simultaneous(items: Vec<Item>, m: &Machine) -> Result<Vec<PostedFile>, PostError> {
+    run_blocks(vec![(AxisMode::Simultaneous, items)], m)
+}
+
+fn run_blocks(
+    blocks: Vec<(AxisMode, Vec<Item>)>,
+    m: &Machine,
+) -> Result<Vec<PostedFile>, PostError> {
+    let p = Program {
+        setup: "bar".into(),
+        blocks: blocks
+            .into_iter()
+            .enumerate()
+            .map(|(i, (axis_mode, items))| Block {
+                source: OpRef {
+                    op_id: format!("op-{}", i + 1),
+                    region: None,
+                },
+                axis_mode,
+                items,
+            })
+            .collect(),
+    };
+    post(&PostInput {
+        program: &p,
+        start: at(0.0, 0.0, SAFE_R),
+        safe_z: SAFE_R,
+        machine: m,
+        workholding: &on_a(),
+        dialect: &dialects::linuxcnc(),
+        wcs: WcsRegister::G54,
+        job_name: "bar",
+        tool_names: &BTreeMap::new(),
+        keep_down: false,
+    })
+}
+
+/// The tool axis at A = `deg` (the joint turns about -X, so +Z goes to -Y at 90°).
+fn axis_at(deg: f64) -> UnitVec3 {
+    let (s, c) = pathcraft_geom::m::sin_cos_deg(deg);
+    UnitVec3::new(Vec3::new(0.0, -s, c)).unwrap()
+}
+
+/// The tip at `r` from the A axis along the tool axis of A = `deg`, at `x`.
+fn on_axis_at(x: f64, r: f64, deg: f64) -> Pose {
+    let a = axis_at(deg);
+    Pose::new(Vec3::new(x, 0.0, 0.0) + a.get() * r, a)
+}
+
+/// A turn with the tip about the A axis (an arc about +X through the WCS origin) to the pose
+/// `to`, by `turns` whole turns more, with `hint` (degrees) at its end.
+fn about_a(kind: MoveKind, to: Pose, turns: u32, hint: Option<f64>) -> Item {
+    Item::Move(Move {
+        kind,
+        shape: Shape::Arc {
+            center: Vec3::new(to.p.x, 0.0, 0.0),
+            normal: UnitVec3::X,
+            ccw: true,
+            turns,
+        },
+        to,
+        hint: hint
+            .map(|deg| pathcraft_ir::JointHint {
+                joint: "A".into(),
+                deg,
+            })
+            .into_iter()
+            .collect(),
+    })
+}
+
+fn after_wcs(text: &str) -> Vec<&str> {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('(')).collect();
+    let from = lines.iter().position(|l| *l == "G54").unwrap();
+    lines[from + 1..].to_vec()
+}
+
+#[test]
+fn a_rapid_about_the_rotary_axis_is_one_line_with_its_unwrapped_word() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        // A quarter turn with a travel along the axis: one line, the joint's own motion.
+        about_a(MoveKind::Rapid, on_axis_at(20.0, SAFE_R, 90.0), 0, None),
+        // A turn and a quarter more, by hint: the word is the unwrapped angle.
+        about_a(
+            MoveKind::Rapid,
+            on_axis_at(20.0, SAFE_R, 180.0),
+            1,
+            Some(540.0),
+        ),
+    ]);
+    let files = run_simultaneous(items, &m).unwrap();
+    assert_eq!(
+        after_wcs(&files[0].text),
+        [
+            "G0 Z30",
+            "G0 A0",
+            "M3 S18000",
+            "G4 P3",
+            "G0 X10 Y0",
+            "G0 X20 A90",
+            "G0 A540",
+            "M5",
+            "M9",
+            "M30"
+        ]
+    );
+}
+
+#[test]
+fn a_feed_move_that_turns_the_joint_needs_inverse_time() {
+    let m = rotary_machine(continuous());
+    for turning in [
+        about_a(
+            MoveKind::Feed {
+                f: 500.0,
+                class: FeedClass::Cut,
+            },
+            on_axis_at(20.0, SAFE_R, 90.0),
+            0,
+            None,
+        ),
+        mv(
+            MoveKind::Feed {
+                f: 500.0,
+                class: FeedClass::Cut,
+            },
+            Pose::new(Vec3::new(30.0, -10.0, 20.0), axis_at(20.0)),
+        ),
+    ] {
+        let mut items = head(1);
+        items.extend([rapid(10.0, 0.0, SAFE_R), turning]);
+        let e = run_simultaneous(items, &m).unwrap_err();
+        assert_eq!(e.code, "unsupported", "{e}");
+        assert!(
+            e.message.contains("G93") && e.message.contains("M7.11"),
+            "{e}"
+        );
+        assert_eq!((e.block, e.item), (Some(0), Some(4)));
+    }
+}
+
+#[test]
+fn a_rapid_turns_the_joint_only_on_the_clearance_surface() {
+    let m = rotary_machine(continuous());
+    // Below the clearance height.
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        rapid(10.0, 0.0, 20.0),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, 20.0, 90.0), 0, None),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert!(e.message.contains("turn the rotary axis A"), "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(5)));
+    // A straight rapid that turns the joint: its parts move Z with it.
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        mv(
+            MoveKind::Rapid,
+            Pose::new(Vec3::new(10.0, -SAFE_R, SAFE_R), axis_at(45.0)),
+        ),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert!(e.message.contains("move along Z"), "{e}");
+}
+
+#[test]
+fn the_rotary_range_and_the_envelope_hold_along_a_move() {
+    // The rotary range at a turn's end: the chain's check of the IR finds it first, as a pose
+    // the machine cannot reach.
+    let m = rotary_machine(pathcraft_job::RotaryRange::Limited {
+        min: -10.0,
+        max: 100.0,
+    });
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, SAFE_R, 180.0), 0, None),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir", "{e}");
+    assert!(e.message.contains("joint A would move to"), "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(4)));
+    // A turn to the range's end, rounded past it as written: the word is checked as well.
+    let m = rotary_machine(pathcraft_job::RotaryRange::Limited {
+        min: -10.0,
+        max: 99.9996,
+    });
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, SAFE_R, 99.9996), 0, None),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "envelope", "{e}");
+    assert!(e.message.contains("written as 100°"), "{e}");
+    // A line whose ends lie inside Z's travel while its middle does not: from A = 45 to
+    // A = -45 at 20 mm from the axis, the tip straight, Z (along the tool axis) dips to 14.1 mm
+    // halfway. Z's travel ends 15 mm above the axis.
+    let mut m = rotary_machine(continuous());
+    m.wcs_hint.insert(WcsRegister::G54, [200.0, 150.0, -135.0]);
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, SAFE_R, 45.0), 0, None),
+        mv(
+            MoveKind::Feed {
+                f: 300.0,
+                class: FeedClass::Plunge,
+            },
+            on_axis_at(10.0, 20.0, 45.0),
+        ),
+        mv(
+            MoveKind::Feed {
+                f: 500.0,
+                class: FeedClass::Cut,
+            },
+            Pose::new(
+                Vec3::new(10.0, 20.0 * 0.5_f64.sqrt(), 20.0 * 0.5_f64.sqrt()),
+                axis_at(-45.0),
+            ),
+        ),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "envelope", "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(6)));
+}
+
+/// A turn may end off the grid of rotary words: it is written rounded, within its budget. A
+/// later Indexed block at that angle is refused; it needs an exact angle.
+#[test]
+fn an_angle_off_the_grid_is_rounded_in_a_simultaneous_block_only() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(20.0, SAFE_R, 45.0004), 0, None),
+        mv(MoveKind::Rapid, on_axis_at(30.0, SAFE_R, 45.0004)),
+    ]);
+    let files = run_simultaneous(items.clone(), &m).unwrap();
+    let lines = after_wcs(&files[0].text);
+    assert!(lines.contains(&"G0 X20 A45"), "{lines:?}");
+    assert!(lines.contains(&"G0 X30"), "{lines:?}");
+    let next = vec![mv(MoveKind::Rapid, on_axis_at(40.0, SAFE_R, 45.0004))];
+    let e = run_blocks(
+        vec![(AxisMode::Simultaneous, items), (AxisMode::Indexed, next)],
+        &m,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    assert!(
+        e.message.contains("a reorientation sets an exact angle"),
+        "{e}"
+    );
+    assert_eq!((e.block, e.item), (Some(1), Some(0)));
+}
+
+/// A turn whose arc does not turn about the joint's direction is not one the machine makes:
+/// `ir::validate_on_chain` refuses it (architecture §4, invariant 2).
+#[test]
+fn a_turn_the_machine_cannot_make_is_invalid_ir() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        Item::Move(Move {
+            kind: MoveKind::Rapid,
+            shape: Shape::Arc {
+                center: Vec3::new(10.0, 0.0, 0.0),
+                normal: UnitVec3::Y,
+                ccw: true,
+                turns: 0,
+            },
+            to: Pose::new(Vec3::new(10.0 + SAFE_R, 0.0, 0.0), UnitVec3::X),
+            hint: vec![],
+        }),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir", "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(4)));
 }

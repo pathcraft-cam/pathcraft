@@ -1,0 +1,17 @@
+{
+  "about": "Forms of a corpus `expect.json` `dialects.<id>` entry, each with whether it is valid. Both readers of the entries (xtask `corpus::dialects` and the engine's `dialect_entries_wrong`) hold to this list in their tests, so they cannot drift apart.",
+  "cases": [
+    { "entry": { "floors": {} }, "valid": true },
+    { "entry": { "skip": "no laser output" }, "valid": true },
+    { "entry": { "floors": {}, "golden": false }, "valid": true },
+    { "entry": {}, "valid": false },
+    { "entry": { "skip": " " }, "valid": false },
+    { "entry": { "skip": 3 }, "valid": false },
+    { "entry": { "floors": {}, "skip": "why" }, "valid": false },
+    { "entry": { "floors": {}, "golden": true }, "valid": false },
+    { "entry": { "floors": {}, "golden": "no" }, "valid": false },
+    { "entry": { "skip": "why", "golden": false }, "valid": false },
+    { "entry": { "golden": false }, "valid": false },
+    { "entry": { "floors": {}, "other": 1 }, "valid": false }
+  ]
+}

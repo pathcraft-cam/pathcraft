@@ -11,33 +11,33 @@ platform ([architecture §2](architecture.md#platforms-and-toolchain)), plus the
 exit criterion counts only once that full run on `main` is green, and is ticked with the tests or
 gate that prove it.
 
-CI (GitHub Actions) has three parts (owner, 2026-12-06, D80). A
-pull request that is ready for review runs the **quick check**, `cargo xtask ci --quick` (every gate
-but the full `cargo test`, of which it runs the job crate's integration tests that read the corpus
-jobs, and the STEP corpus; the golden gate runs every corpus job with 8 threads only and not at all when nothing the pull request changes shapes output, D111;
-`.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask ci` with the STEP corpus (read
-with a read-only deploy key; the run fails when that gate cannot run) and cargo deny, runs once per
-batch in the label-driven **merge queue** (`.github/workflows/queue.yml`,
-[workflow.md](workflow.md#merge-queue)) on the batch merged onto `main` in the runner, as parallel
-jobs on one merged tree (D96) and only for what the batch can affect (D111), and lands a green batch
-itself, in one push of the re-created merges onto the batch's base, without force and only with the
-tested tree, so that `main` gets exactly the tested tree or nothing (owner, 2026-12-06, D83: the
-owner's `merge-queue` label is the approval, because GitHub's merge queue, auto-merge and approving
-reviews are not available here). The queue's push starts no push run and needs none, since `main`'s
-tree is then exactly the tree the full gate passed. A push to `main` that a hand merge starts runs
-the full gate again as the fail-safe, unless every merge since a batch's base came from that one
-tested batch. Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the
+CI (GitHub Actions) has three parts (owner, 2026-12-06, D80). A pull request that is ready for
+review runs the **quick check**, `cargo xtask ci --quick` (every gate but the full `cargo test`, of
+which it runs the job crate's integration tests that read the corpus jobs, and the STEP corpus; the
+golden gate runs every corpus job with 8 threads only and not at all when nothing the pull request
+changes shapes output, D111; `.github/workflows/ci.yml`). The **full gate**, the full `cargo xtask
+ci` with the STEP corpus (read with a read-only deploy key; the run fails when that gate cannot run)
+and cargo deny, runs once per merge group in GitHub's **merge queue**
+([workflow.md](workflow.md#merge-queue); D129), on the merge group's commit, as parallel jobs (D96)
+and only for what the group can affect (D111). The ruleset on `main` requires a pull request and the
+merge queue, whose required checks are `gate` and `owner-paths`; the owner adding a pull request to
+the queue is the approval (D83, D129), and GitHub lands a green merge group by moving `main` to the
+tested commit. The push run that landing starts skips the full gate, since `main`'s tree is then
+exactly the tree the full gate passed; a push the merge queue did not land runs it again as the
+fail-safe. Before marking a pull request ready, its author runs `cargo xtask ci --quick` and the
 tests of the crates it changes. Why: the full suite takes about 45 minutes on a 4-vCPU runner, the
-same as locally; running it once per batch instead of per pull request and again on `main` keeps
-runs from repeating. The owner accepts that a partly merged batch leaves intermediate states of
-`main` untested. A red `main` is fixed before any other work. `owner-paths` refuses a pull request
-that mixes the oracle's paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64
-and wasm, and `main` plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on
-GitHub's standard hosted runners, which the public repository uses without a minute limit (4 vCPU on
-Linux); the merge queue's jobs run side by side on one merged tree (D96).
+same as locally; running it once per merge group instead of per pull request and again on `main`
+keeps runs from repeating. Every pull request in the queue gets a merge group of its own (its merge
+onto `main` and the pull requests ahead of it) and its own run, and with ALLGREEN the queue lands
+only green ones, so each state of `main` the queue makes was tested for what its change can affect.
+A red `main` is fixed before any other work. `owner-paths` refuses a pull request that mixes the
+oracle's paths with other files (D35). Pull requests run Linux x86_64, Windows x86_64 and wasm, and
+`main` plus a nightly run cover the full Tier 1 and Tier 2 matrix. Every job runs on GitHub's
+standard hosted runners, which the public repository uses without a minute limit (4 vCPU on Linux);
+the merge queue's jobs run side by side on the merge group's commit (D96).
 
-Cargo deny is part of the full gate (D80): it runs in the merge queue when a batch selects
-everything, on pushes to `main` the queue did not gate, and in the nightly full run, which runs
+Cargo deny is part of the full gate (D80): it runs in the merge queue when a merge group selects
+everything, on pushes to `main` the merge queue did not gate, and in the nightly full run, which runs
 when `main` moved since the last green one (D111).
 
 Estimates are **agent-hours** (one coding agent with tool access, tests and review fixes
@@ -641,6 +641,25 @@ Exit criteria:
 - [ ] In the app, each of the four operations is made by picking in the 3D view, the edge chamfer too (an action test each).
 - [ ] The owner's run on the tealight star, signed off in the pull request that closes M2j.
 
+## M2k — Send to machine and triangular tabs (≈ 15 h)
+
+Blocked by: —
+
+Goal: the owner's requests from the review of the examples (2026-12-27): the verified program
+opened in the user's own G-code sender in one step (D148), and tabs whose section is a triangle,
+easier to break off and climbed at feed instead of stepped (D149). M2k.2 is the oracle's (D33)
+and lands before M2k.3.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2k.1 | Send to machine (D148): a preference for the sender's command line with a `{file}` placeholder (argument splitting without a shell, a missing placeholder an error at the preference), *Send to machine* in the ribbon and the Program's inspector, enabled exactly when *Export* is; the program's bytes as *Export* writes them into a file in the cache folder named after the job; the program started directly, a start failure shown with the OS's message; desktop only (no command, no MCP or control-channel method); action tests with a stand-in program that records its argument | 6 | |
+| M2k.2 | Oracle (oracle-only session, D33; assigned by the owner): `reference::tabs` reads `tabs.shape: triangle` (D149): the tab's material a triangle on its span, from the bottom at both ends of `width` to `height` at the middle; material cut from it is a gouge and material left above it outside the tab is leftover, as for a rectangular tab; tests with a correct triangular tab, a flank cut too low and a tab left rectangular | 4 | |
+| M2k.3 | Triangular tabs (D149): `tabs.shape` (`rect` default, `triangle`) in the job, schema regenerated (additive, D27); the profile's stretches climb and descend the flanks at feed below the tab top; a flank steeper than the tool's `max_ramp_angle` refused at `tabs/shape`; the editor's choice; a corpus job with triangular tabs, verified (after M2k.2) | 5 | |
+
+Exit criteria:
+- [ ] *Send to machine* starts the configured program with a file byte-identical to *Export*'s, only for a verified program (action tests), and is reachable from no command.
+- [ ] The corpus job with triangular tabs passes the oracle with no gouge, its leftover at the tabs only.
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
@@ -997,18 +1016,26 @@ Items that belong to no work package yet. Remove an item when a package takes it
   heightmap, and a rotary setup is judged on the tri-dexel stock (D68), so the oracle refuses
   operation spans there and no M6 or M7 package measures it. `job.run` passes none for a rotary
   setup and warns `engagement_not_measured` at each operation that declares a target (M6.14).
+- M7's inverse-time exit criterion ("tool-tip speed ... within 1 % of the IR feed on every
+  move"): per point or as the move's average (before M7.6; it bears on M7.6, M7.10 and M7.11).
+  `F = f / L` makes only the average tip speed equal f. Inside a joint-linear move the speed is
+  constant only while the tip's distance ρ from the axis stays constant, so a move whose ρ
+  changes varies (ρ 20 → 15 mm with 10° of turn: max/min 1.08). A per-point criterion needs a
+  split rule for speed as well as the one for deviation (M7.1).
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
   straight rapid up along the axis may be swept as the cone is the owner's (the oracle's
   paths).
+- oracle.md §5 on corpus parts of one job (oracle session): `expect.json` `setup` names the
+  setup a part runs, and `job` may name another part's job as `../<part>/job.json`, which the
+  harness reads and keeps inside `corpus/` (M5.41's `47-inlay-pocket` and `48-inlay-plug`, the
+  latter with no `job.json`); §5 still says each part directory holds `job.json` and that no
+  code reads `job`, and its part list lacks 47 and 48.
 - Publishing the docs site (M5.33): CI builds it from every commit and keeps it as the `docs-site`
   artifact only. Where it goes (GitHub Pages, which the public repository can use, or another host),
   under which address, and from which branch or tag is the owner's decision; publishing adds a
   deploy job with its own permissions.
-- Stage 2 of the protection of `main` (D126): "pull requests only" and the required status checks
-  as ruleset rules. They come with the move to GitHub's own merge queue (below), whose "require
-  merge queue" rule fits rulesets; until then the label-driven queue pushes to `main` itself.
 - Research repository (D34): `pathcraft-cam/pathcraft-research` holds its scaffold and the LinuxCNC
   dialect facts; the owner pushes the `local/research/` notes. Until then agents put new facts in
   commit messages.
@@ -1069,9 +1096,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - A `linuxcnc` reader profile with LC-G's own arc tolerance (owner path, `crates/gcode/`); the
   engine reads LinuxCNC output with the stricter RS274NGC profile (0.002 mm). Deferred: only
   hand-written LinuxCNC files need it.
-- Move from the label-driven queue to GitHub's own merge queue (`merge_group` event, one required
-  aggregate check, the owner enqueues), which the organisation's repository offers; an owner
-  question with its D number. It brings stage 2 of the protection of `main` (D126, above).
 - D124's spindle-nose mark: an optional `holder_top_is_spindle_nose` on the tool (additive,
   D27), so that complete holder data ends the body at its top; adding a field to `Tool` or
   `HolderSection` touches the struct literals in oracle tests and `crates/reference`, so it needs
@@ -1447,6 +1471,8 @@ Items that belong to no work package yet. Remove an item when a package takes it
   spindle, such as the library's trim router, still gets an S word, which only names the speed to
   set), a spindle with discrete speeds (a trim router's dial) has no field, and a machine whose
   controller handles M6 (LinuxCNC) still gets one file per tool until a post writes M6.
+- engine `cycle_time.rs` `positive()` accepts a subnormal `max_feed`, so a rate ratio can come
+  out infinite (found in M7.4's review).
 - *Select geometry* on a solid's faces drops the job's face entries the scene does not name
   (`geometry_mode::start_of_faces`), and *Done* writes the list without them (rule 2). The edges
   keep theirs with a banner note (M2j.17); the faces should do the same.
@@ -1547,6 +1573,13 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - The default `safe_r` (D64, `job::rotary`) counts the tops of the rotary units' bodies but
   not those of the setup's machine-frame fixtures, so linking refuses a rapid into a tall
   machine-frame fixture instead of clearing it; counting them needs a job-crate change.
+- M6.18: part 50, the square bar with pockets and holes on four faces, after #140 (on the
+  tri-dexel stock a rapid retract beside a pocket's wall or out of a hole the size of the tool,
+  and a re-entry tangent to a wall, are blocked as contact). Its generator is
+  `corpus_rotary::featured_bar`, its job on the branch `M6.18-part-50-after-140`.
+- M6.18: part 51's bosses narrower than the bar, after #140 (the retract from a clean-up pass
+  beside such a boss is blocked as contact on the tri-dexel stock; the part has ribs across
+  the whole bar until then).
 
 **Code structure** (tech-debt review of `main` at #286, 2026-11-18)
 

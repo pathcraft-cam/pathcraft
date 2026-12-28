@@ -56,6 +56,7 @@ pub fn fluidnc() -> Dialect {
             seconds: 3,
         },
         arcs: true,
+        linearize_tol: super::LINEARIZE_TOL_MM,
         arc_segments: Some(ArcSegments {
             setting: "arc_tolerance_mm",
             min_mm: 0.001,
@@ -68,13 +69,20 @@ pub fn fluidnc() -> Dialect {
         supports: Supports {
             g91_1: true,
             g49: true,
+            g94: true,
+            g40: true,
+            g80: true,
             // Not documented by FluidNC (FNC-G); ESP32 lists G61 without a meaning.
             g61: false,
             m6: true,
             m7: true,
             m8: true,
+            m4: true,
+            m30: true,
         },
         laser: None,
+        not_accepted: None,
+        config_note: None,
         rotary: None,
     }
 }

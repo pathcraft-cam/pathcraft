@@ -37,6 +37,7 @@ pub fn grbl_1_1() -> Dialect {
             seconds: 3,
         },
         arcs: true,
+        linearize_tol: super::LINEARIZE_TOL_MM,
         arc_segments: None,
         comments: Comments::Paren,
         max_line_len: 70,
@@ -44,17 +45,24 @@ pub fn grbl_1_1() -> Dialect {
         supports: Supports {
             g91_1: true,
             g49: true,
+            g94: true,
+            g40: true,
+            g80: true,
             // GRBL rejects G64 and G61 has no documented exact-path meaning there (D29).
             g61: false,
             m6: false,
             m7: true,
             m8: true,
+            m4: true,
+            m30: true,
         },
         laser: Some(LaserOutput {
             mode_setting: "$32=1",
             full_power_setting: "$30",
             s_decimals: 0,
         }),
+        not_accepted: None,
+        config_note: None,
         rotary: None,
     }
 }

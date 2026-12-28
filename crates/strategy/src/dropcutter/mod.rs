@@ -149,6 +149,20 @@ use surface::Surface;
 use surface::SurfaceError;
 use surface::Traced;
 
+/// A drop-cutter along `axis` for a caller that drops above (x, y) and reads the tip's z: +Z
+/// only. The drop-cutter takes any axis (M7.9), so such a caller refuses every other axis
+/// here with `unsupported_axis_mode` instead of reading heights along the wrong one (rule 7).
+pub(crate) fn drop_along_z<'a>(
+    bvh: &'a Bvh,
+    cutter: &pathcraft_tool::Cutter,
+    axis: pathcraft_geom::UnitVec3,
+) -> Result<pathcraft_mesh::DropCutter<'a>, DropError> {
+    if axis != pathcraft_geom::UnitVec3::Z {
+        return Err(DropError::UnsupportedAxis { axis: axis.get() });
+    }
+    pathcraft_mesh::DropCutter::new(bvh, cutter, axis)
+}
+
 /// Caps on input-sized work (AGENTS.md rule 3).
 pub const MAX_PASSES: usize = 100_000;
 /// The most drop-cutter queries one operation may make.
