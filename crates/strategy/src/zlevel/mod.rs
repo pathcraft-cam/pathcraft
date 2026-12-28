@@ -37,6 +37,8 @@
 pub mod slice;
 
 mod adaptive;
+
+pub use adaptive::MORPH_MARGIN;
 mod edge;
 mod leftover;
 pub(crate) mod material;
