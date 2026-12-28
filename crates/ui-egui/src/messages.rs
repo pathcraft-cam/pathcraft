@@ -1164,7 +1164,7 @@ impl Shell {
         }
         let job = self.ws.job.as_ref();
         match m.location.as_ref()? {
-            Location::Job { pointer } => job_target(&job?.job, pointer, &m.scope),
+            Location::Job { pointer, .. } => job_target(&job?.job, pointer, &m.scope),
             Location::File {
                 path, pointer: p, ..
             } => {

@@ -1601,7 +1601,8 @@ fn locating_a_message_opens_the_advanced_section_of_its_field() {
     assert_eq!(
         problem.location,
         Some(pathcraft_engine::Location::Job {
-            pointer: format!("{OP}/heights/allowance_xy")
+            pointer: format!("{OP}/heights/allowance_xy"),
+            at: None,
         })
     );
 

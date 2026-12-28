@@ -69,7 +69,7 @@ const MAX_PARTS: usize = crate::arc::MAX_PIECES;
 /// The relative slack of a part's own check against what is left of the tolerance
 /// (`check_part`): the round-off of computing the same bound twice, once from the move's
 /// values and once from the part's joint values; the feed check's slack (`MoveCtx::feed`).
-const PART_SLACK: f64 = 1e-9;
+pub(crate) const PART_SLACK: f64 = 1e-9;
 
 /// The slack (radians) of the range check of a written angle (`angle_word`): `kin::ik`'s own
 /// slack at a limited joint's range ends, so an angle `ik` accepts at an end and written there
@@ -370,4 +370,4 @@ pub fn on_grid(c: &MoveCtx<'_>, angle: f64) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

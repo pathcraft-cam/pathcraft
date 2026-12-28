@@ -1532,8 +1532,10 @@ Dialect {
   entry is `unsupported`. Built (M7.10): in a `Simultaneous` block a move that turns the joint
   is written in parts with the unwrapped rotary word (§12.1; `crates/post/src/simultaneous.rs`),
   a rapid's parts as `G0`s that turn the joint only with Z at or above the clearance height and
-  move no Z while it turns; a feed move that turns it is `unsupported` until inverse-time feed
-  (M7.11).
+  move no Z while it turns. Built (M7.11): a feed move that turns it is written in inverse time
+  (§12.1, "Feed"; `crates/post/src/inverse.rs`) on a dialect whose `rotary.inverse_time` is
+  on, and is `unsupported` on any other. It is on for no dialect until M7.2 has checked
+  LinuxCNC's `G93` in its simulator.
 * **Errors, never omissions**: unsupported tool axis, rotary axis, inch output on a dialect
   without G20, or a feed above machine limits all return `PostError` with the op id and IR
   index.
