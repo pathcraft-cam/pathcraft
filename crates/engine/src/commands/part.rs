@@ -525,9 +525,17 @@ pub(crate) fn own_box(
             CommandError::new(
                 code::INVALID_PARAMS,
                 format!(
-                    "part `{}` names no page (an SVG's size, a DXF's $EXTMIN and $EXTMAX), so \
-                     its anchor cannot be a point of it; anchor it at a point of its box",
-                    part.id
+                    "part `{}`: {} names no page ({}), so its anchor cannot be a point of it; \
+                     anchor it at a point of its box",
+                    part.id,
+                    part.source.path,
+                    match part.source.format {
+                        pathcraft_job::PartFormat::Svg => "no root width, height and viewBox",
+                        pathcraft_job::PartFormat::Dxf => {
+                            "no $EXTMIN and $EXTMAX in its header that form a box with area"
+                        }
+                        _ => "it is no drawing",
+                    }
                 ),
             )
             .at(loaded.locate(&format!("/parts/{index}/anchor")))

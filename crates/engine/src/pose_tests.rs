@@ -451,7 +451,10 @@ fn a_page_anchor_is_a_point_of_the_drawings_page() {
         .unwrap_err();
     assert_eq!(e.code, "invalid_params", "{e}");
     assert!(format!("{e:?}").contains("/parts/1/anchor"), "{e:?}");
-    assert!(e.message.contains("names no page"), "{e}");
+    assert!(
+        e.message.contains("plate.dxf names no page") && e.message.contains("$EXTMIN"),
+        "{e}"
+    );
 }
 
 /// A solid has no page: the edit that gives one a page anchor is refused.
