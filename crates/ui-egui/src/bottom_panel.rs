@@ -34,6 +34,12 @@ use crate::theme::ActionButton;
 use crate::workspace::Selection;
 use egui::Ui;
 
+/// Under the Verify tab's engagement lines (M2m.2): the oracle measures the engagement on the
+/// cutter's cylindrical flank, so a ball's (and a bull-nose's) counts above its equator (its
+/// corner) only.
+pub(crate) const ENGAGEMENT_NOTE: &str = "Measured on the cutter's straight side: a ball end \
+     mill's engagement counts above its equator only, a bull-nose's above its corner radius";
+
 /// The bottom panel's own state.
 #[derive(Debug, Default)]
 pub(crate) struct Panel {
@@ -310,6 +316,8 @@ impl Shell {
                 .id_salt("verify_engagement")
                 .default_open(true)
                 .show(ui, |ui| {
+                    // Where the oracle reads it (oracle.md §2 step 3c, M2m.2).
+                    theme::hint(ui, ENGAGEMENT_NOTE);
                     for e in &r.engagement {
                         theme::hint(ui, r.engagement_words(e));
                     }

@@ -64,6 +64,9 @@ pub(crate) struct OpContext {
     /// An inlay's plug (M5.40): its row of what it shares with its pocket
     /// (`crate::inlay::plug_row`), shown in place of the values the plug takes from it.
     pub plug: Option<Field>,
+    /// The operation's part is a 3D part (STL, STEP or 3MF; M2m.2): a profile's or a pocket's
+    /// bottom then defaults to the part's, as the job format has it.
+    pub solid: bool,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
@@ -968,6 +971,15 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                  the tool axis: a bevel whose tip (its depth plus the tip offset below the \
                  edge) would run below this height is an error, as for the edge of a pocket's \
                  or a step's floor.",
+            ),
+        // On a 3D part the picked faces, or the part's outline, give the depth (M2m.2).
+        "profile" | "pocket" if c.solid => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("part bottom")
+            .hint("The lowest the tool tip goes")
+            .tooltip(
+                "Default: the lowest point of the picked faces, or of the part for its \
+                 outline. Set, the cut stops at this height, in the workpiece frame along the \
+                 tool axis.",
             ),
         _ if planar => Field::req("Bottom (mm)", "/heights/bottom")
             .hint("Depth of the cut, in the workpiece coordinates")

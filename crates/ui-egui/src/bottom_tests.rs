@@ -732,3 +732,15 @@ fn commands_end_stays_still(ppp: f32, height: f32) {
         at_end.top()
     );
 }
+
+/// M2m.2: the Verify tab's engagement lines say where a ball's engagement is measured.
+#[test]
+fn the_engagement_lines_say_where_a_ball_is_measured() {
+    let files = block_files();
+    let mut h = ui(&files);
+    open(&mut h, block_job(100.0, false));
+    click(&mut h, "Calculate all");
+    click(&mut h, "Verify");
+    h.get_by_label_contains("Largest radial engagement per operation");
+    h.get_by_label(crate::bottom_panel::ENGAGEMENT_NOTE);
+}
