@@ -895,6 +895,13 @@ the range, beside the part or over a facet outside it, is left out, so a slope r
 below the part's surface beside it. Two ranges that meet share the positions whose contact lies
 on the dividing slope. (A footprint rule, every position whose footprint covers a facet in the
 range, would cut a slot round a part's foot down to `heights.bottom` and can free the part.)
+A contact on the range's border, an edge or corner between a facet in the range and one outside
+it, where the cutter rolls over a part's edge, is kept only where the cutter beyond that edge
+overlaps no stock (**D166**, the owner, 2026-12-28): over air it finishes the edge, beside stock
+it would cut the slot. Why: with the strict border rule, M3's hemisphere (D53) dropped to
+98.997 % coverage, its block's edge cells reachable only by rolling over the edge. Rejected: a
+wider corpus block (the case stays unhandled on real parts), a lower D53 criterion, and a band
+around facets in the range (a new number).
 
 **What a 3D operation declares.** The oracle's `scallop_max` (oracle.md §3: "from the
 operation") is, for the setup, the largest an enabled operation declares, at least the default
