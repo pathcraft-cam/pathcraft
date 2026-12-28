@@ -438,3 +438,22 @@ fn what_is_not_wrapped_is_an_error_naming_it() {
     assert!(wrap_of(&fixed, m, 0, 0).is_none());
     assert!(unrolled_context(&fixed, m, 0, 0, &bbox).is_err());
 }
+
+/// A drill with a dwell at the bottom: a chain whose tool axis turns has no dwell, so the
+/// wrapped drill is `unsupported` at the dwell, never drilled without it.
+#[test]
+fn a_wrapped_drill_with_a_dwell_is_unsupported_at_the_dwell() {
+    let j = job(
+        json!({ "drill": { "cycle": { "dwell": { "seconds": 0.5 } } } }),
+        3.0,
+    );
+    let (c, w, _) = context(&j, vec![circle(50.0, 0.0, 1.5)]);
+    let kind = j.setups[0].operations[0].kind.clone();
+    let e = plan_wrapped(&kind, &c, &w, TOL).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert!(
+        e.pointer.ends_with("/kind/drill/cycle/dwell"),
+        "{}",
+        e.pointer
+    );
+}

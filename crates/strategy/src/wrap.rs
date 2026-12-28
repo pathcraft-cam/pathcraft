@@ -362,6 +362,21 @@ pub fn plan_wrapped(
             "keep-down links are not wrapped onto a cylinder",
         ));
     }
+    if plan.toolpath.chains.iter().any(|c| c.dwell.is_some()) {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{op}/kind/drill/cycle/dwell"),
+            "a dwell at a wrapped hole's bottom is not wrapped: a chain whose tool axis turns has \
+             no dwell; drill without one",
+        ));
+    }
+    if plan.toolpath.chains.iter().any(Chain::is_laser) {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{op}/kind"),
+            "a laser's chains are wrapped by the laser's operation (roadmap M7.18)",
+        ));
+    }
     footprint(&plan.toolpath.chains, wrap, d / 2.0, op)?;
     let mut chains = Vec::with_capacity(plan.toolpath.chains.len());
     let mut points = 0usize;
