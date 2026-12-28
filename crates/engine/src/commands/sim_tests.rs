@@ -852,3 +852,33 @@ fn a_laser_setup_plays_on_its_uncut_stock() {
         .unwrap_err();
     assert_eq!(e.code, "invalid_params");
 }
+
+/// M2l.10 with M2l.8: a laser setup's path carries the preview's move classes, so playback
+/// draws its burns as the preview does: every feed with the beam on is a cut (the burn
+/// colour), the beam-off moves between burns are links, and rapids stay rapids.
+#[test]
+fn a_laser_setup_s_burns_are_drawn_as_cuts() {
+    use crate::preview::MoveClass;
+    let mut ctx = crate::corpus_tests::ctx();
+    let job = "corpus/35-laser-tag/job.json";
+    let v = call(&mut ctx, json!({ "path": job, "include_path": true })).unwrap();
+    let path = &v["value"]["path"];
+    let classes = base64::decode(path["classes_u8"].as_str().unwrap()).unwrap();
+    let moves = base64::decode(path["moves_u8"].as_str().unwrap()).unwrap();
+    assert_eq!(moves.len(), classes.len());
+    let count = |c: MoveClass| moves.iter().filter(|&&m| m == c.id()).count();
+    assert!(count(MoveClass::Cut) > 10, "{}", count(MoveClass::Cut));
+    for (c, m) in classes.iter().zip(&moves) {
+        let kind = c & !sim::ARC_FLAG;
+        if kind == sim::seg::RAPID {
+            assert_eq!(*m, MoveClass::Rapid.id());
+        }
+        if kind == sim::seg::FEED {
+            // A laser's feed is a burn or a beam-off move, never another class.
+            assert!(
+                *m == MoveClass::Cut.id() || *m == MoveClass::Link.id(),
+                "feed of class {m}"
+            );
+        }
+    }
+}
