@@ -940,10 +940,10 @@ impl Strategy for Thread {
                     code::INVALID_VALUE,
                     "/geometry/select",
                     format!(
-                        "curve {} is a {} of diameter {} mm at ({:.3}, {:.3}): at the thread's \
+                        "{} is a {} of diameter {} mm at ({:.3}, {:.3}): at the thread's \
                          full depth the neck of {} (radius {:.4} mm) would meet its wall; make it \
                          {} {:.4} mm",
-                        circle.index,
+                        circle.name,
                         match side {
                             ThreadSide::Internal => "hole",
                             ThreadSide::External => "boss",

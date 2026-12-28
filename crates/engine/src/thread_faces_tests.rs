@@ -311,14 +311,21 @@ fn holes_on_a_step_part_are_exact() {
     let faces = Faces::from_runs(&report.face_triangles, mesh.triangle_count()).unwrap();
     let mut found = Vec::new();
     let mut planar = None;
+    let mut corners = 0;
     for k in 0..faces.len() as u32 {
         match target("internal", &mesh, &faces, &[k], Heights::default()) {
             Ok(t) => found.push(t),
             Err(e) if e.message.contains("planar") => planar = planar.or(Some(k)),
+            // The block's rounded vertical edges: a quarter of a cylinder each, no target.
+            Err(e) if e.message.contains("covers only 90.0°") => {
+                assert_eq!(e.at, "/geometry/select/faces", "face {k}: {e:?}");
+                corners += 1;
+            }
             Err(e) => assert_eq!(e.at, "/kind/thread/side", "face {k}: {e:?}"),
         }
     }
     assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(corners, 4);
     for [x, y, r] in holes {
         assert!(
             found
@@ -570,4 +577,74 @@ fn the_reference_reads_a_thread_on_faces_as_the_engine_does() {
     let c0 = 0.0625 + 0.6 * pathcraft_geom::m::tan(std::f64::consts::PI / 6.0);
     assert!((r.z_lo - (e.bottom + c0 - 0.5)).abs() < 1e-9, "{r:?} {e:?}");
     assert!((r.z_hi - e.top).abs() < 1e-9, "{r:?} {e:?}");
+}
+
+/// A wall of `n` flats round a circle of radius `r` about +Z through (10, 10), from z = −12 to
+/// 0, of which only the flats `flats` are built: facing away from the axis (`boss`) or at it.
+fn arc_wall(r: f64, n: usize, flats: std::ops::Range<usize>, boss: bool) -> Mesh {
+    use pathcraft_geom::m;
+    let at = |k: usize, z: f64| {
+        let a = std::f64::consts::TAU * k as f64 / n as f64;
+        Vec3::new(10.0 + r * m::cos(a), 10.0 + r * m::sin(a), z)
+    };
+    let (mut verts, mut tris) = (Vec::new(), Vec::new());
+    for k in flats {
+        let i = verts.len() as u32;
+        verts.extend([at(k, -12.0), at(k + 1, -12.0), at(k + 1, 0.0), at(k, 0.0)]);
+        if boss {
+            tris.extend([[i, i + 1, i + 2], [i, i + 2, i + 3]]);
+        } else {
+            tris.extend([[i, i + 2, i + 1], [i, i + 3, i + 2]]);
+        }
+    }
+    Mesh::new(verts, tris).unwrap()
+}
+
+/// A thread is a full helix: faces that are only part of a cylinder (a rounded corner's quarter
+/// boss, half a hole, a ring with flats missing) are refused at the selection, saying how much
+/// they cover, before anything is planned; a closed ring passes however coarse its flats are
+/// (the gap is measured against the flats' own width).
+#[test]
+fn faces_that_do_not_close_the_circle_are_refused() {
+    for (what, mesh, side, covered) in [
+        (
+            "quarter boss",
+            arc_wall(3.0, 64, 0..16, true),
+            "external",
+            "90.0°",
+        ),
+        (
+            "half hole",
+            arc_wall(2.6, 64, 0..32, false),
+            "internal",
+            "180.0°",
+        ),
+        (
+            "ring missing three flats",
+            arc_wall(3.0, 24, 0..21, true),
+            "external",
+            "315.0°",
+        ),
+    ] {
+        let faces = mesh_faces(&mesh);
+        let e = target(side, &mesh, &faces, &[0], Heights::default()).unwrap_err();
+        assert_eq!(e.code, crate::code::INVALID_JOB, "{what}: {e:?}");
+        assert_eq!(e.at, "/geometry/select/faces", "{what}");
+        assert!(
+            e.message.contains(&format!("covers only {covered}")),
+            "{what}: {e:?}"
+        );
+    }
+    // Closed rings, coarse and fine, hole and boss, are targets.
+    for (n, boss, side) in [
+        (24, true, "external"),
+        (24, false, "internal"),
+        (256, true, "external"),
+        (256, false, "internal"),
+    ] {
+        let mesh = arc_wall(if boss { 2.95 } else { 2.55 }, n, 0..n, boss);
+        let faces = mesh_faces(&mesh);
+        let t = target(side, &mesh, &faces, &[0], Heights::default());
+        assert!(t.is_ok(), "{n} flats, boss {boss}: {t:?}");
+    }
 }

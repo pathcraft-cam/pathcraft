@@ -910,6 +910,16 @@ fn the_neck_clears_a_hole_drawn_below_the_minor_diameter() {
     assert_eq!(e.code, code::INVALID_VALUE, "{e:?}");
     assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select");
     assert!(e.message.contains("would meet its wall"), "{e:?}");
+    assert!(e.message.starts_with("curve 1 is a hole"), "{e:?}");
+    // On a 3D part's faces the message names the faces' cylinder, not a curve.
+    let mut c = faces_ctx(ThreadSide::Internal, d1 - 0.009, Vec3::new(0.0, 0.0, 1.0));
+    c.tool = narrow(Some(neck_d));
+    let e = run(&m6(ThreadSide::Internal), &c).unwrap_err();
+    assert!(
+        e.message
+            .starts_with("the selected faces' cylinder is a hole"),
+        "{e:?}"
+    );
     let mut c = ctx(d1 + 1e-6);
     c.tool = narrow(Some(neck_d));
     assert!(run(&m6(ThreadSide::Internal), &c).is_ok());
