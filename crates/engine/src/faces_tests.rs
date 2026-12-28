@@ -1364,7 +1364,7 @@ fn a_chamfer_on_the_star_plates_band_with_its_cones_passes_the_oracle() {
 
 /// A mushroom in the job frame: a 20 x 20 foot from z 0 to 5 under a 30 x 30 head up to 10,
 /// which overhangs it by 5 on every side, centred on (16.5, 16.5).
-fn mushroom() -> pathcraft_mesh::Mesh {
+pub(crate) fn mushroom() -> pathcraft_mesh::Mesh {
     use pathcraft_geom::Vec3;
     let c = 16.5;
     let ring = |r: f64, z: f64| {
@@ -1395,7 +1395,7 @@ fn mushroom() -> pathcraft_mesh::Mesh {
 
 /// The mushroom on stock 1.5 mm larger than its head, cut out round its silhouette (the head)
 /// by a 6 mm end mill with two tabs `height` mm high.
-fn mushroom_job(stl: &[u8], height: f64) -> Value {
+pub(crate) fn mushroom_job(stl: &[u8], height: f64) -> Value {
     mesh_job(
         stl,
         [0.0, 0.0, 0.0],

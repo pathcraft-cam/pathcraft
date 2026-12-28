@@ -19,6 +19,13 @@ the floor check reads the floors' history from this repository's git. A real-wor
 user's part, another CAD program's export) never goes here: it goes to the companion
 repository, with its source and licence (golden rule 8).
 
+## Numbers
+
+A part's number is a claim: the work package that plans the part takes it. A number with no
+directory is held for a package that has not added its part yet, or whose part went elsewhere;
+it stays reserved and is not given to another part. Parts are never renumbered: the goldens, the
+floors' history and the docs name them by their directory.
+
 ## A part directory
 
 - `part.stl`, `part.dxf`, `part.svg` or `part.step` (a sheet of several parts, such as the nested

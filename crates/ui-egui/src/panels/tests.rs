@@ -87,7 +87,13 @@ fn each_panel_collapses_and_expands_by_click() {
         "{:?}",
         r.bottom
     );
-    assert!(r.view.height() > open.view.height() + 100.0);
+    // Taller by what the panel freed: its line above its row of tabs (M2l.2).
+    assert!(
+        r.view.height() >= open.view.height() + open.bottom.height() - BOTTOM_COLLAPSED - 0.5,
+        "{:?} {:?}",
+        r.view,
+        open.view
+    );
     for tab in BottomTab::ALL {
         h.get_by_label(tab.label());
     }
@@ -270,7 +276,9 @@ fn the_layout_round_trips_through_the_settings_store() {
             size: Some(150.0),
         },
     };
-    let (h, _) = with_store(Some(&layout.to_bytes()));
+    let (mut h, _) = with_store(Some(&layout.to_bytes()));
+    // The stored height is the panel's on a tab with more than a line (M2l.2).
+    click(&mut h, "Commands");
     let r = h.state().regions();
     assert!((r.left.width() - 250.0).abs() < 0.5, "{:?}", r.left);
     assert!(
@@ -440,10 +448,10 @@ fn layout_bytes_round_trip() {
     assert_eq!(Pane::of_label("Collapse"), None);
 }
 
-/// The bottom panel keeps its height whichever tab it shows (the owner's UI review), also where
-/// a tab has only a line to show ("No program yet"), which shrank the panel to it before: on
-/// the start screen and the pocket job at each stage, the last one calculated, at every window
-/// size of the layout tests.
+/// The bottom panel keeps its height whichever tab it shows (the owner's UI review): on the
+/// start screen and the pocket job at each stage, the last one calculated, at every window size
+/// of the layout tests, once there is a verification. Before, it is as high as the tab's
+/// content (M2l.2): Verify and G-code are one line high, the Commands list gets the height.
 #[test]
 fn the_bottom_panel_keeps_its_height_across_tabs() {
     use crate::harness::PocketStage;
@@ -478,9 +486,27 @@ fn the_bottom_panel_keeps_its_height_across_tabs() {
                 heights(&mut h, "calculated", &mut seen);
             }
         }
-        let first = seen.first().map_or(0.0, |(_, y)| *y);
+        let line = crate::BOTTOM_MIN;
+        for (state, y) in &seen {
+            if state.starts_with("calculated") {
+                continue;
+            }
+            if state.ends_with("Verify") || state.ends_with("G-code") {
+                assert!((y - line).abs() < 0.5, "{size:?}: {state} {y}");
+            }
+            if state.ends_with("Commands") && !state.starts_with("None") {
+                assert!(*y > line + 0.5, "{size:?}: {state} {y}");
+            }
+        }
+        let calculated: Vec<f32> = seen
+            .iter()
+            .filter(|(state, _)| state.starts_with("calculated"))
+            .map(|(_, y)| *y)
+            .collect();
         assert!(
-            seen.iter().all(|(_, y)| (y - first).abs() < 0.5),
+            calculated
+                .iter()
+                .all(|y| (y - calculated[0]).abs() < 0.5 && *y > line + 0.5),
             "{size:?}: {seen:?}"
         );
     }
