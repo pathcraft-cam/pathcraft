@@ -396,6 +396,21 @@ mod tests {
         ));
         assert_eq!(split.max_beyond(p, 3.0, v(14.25, 5.0), d), Some(2.0));
         assert_eq!(split.max_beyond(p, 3.0, v(14.0, 5.0), d), Some(5.0));
+        // Cells coarser than a quarter of the radius count where the line crosses them: a
+        // coarse grid full of stock is not air beyond the edge, though its only cell in the
+        // half disc is a crossed one.
+        let coarse = Material::Grid(crate::dropcutter::body::HeightGrid::from_cells(
+            v(0.0, 0.0),
+            v(2.0, 2.0),
+            10,
+            10,
+            &[3.0; 100],
+            3.0,
+        ));
+        assert_eq!(
+            coarse.max_beyond(v(9.2, 11.0), 0.5, v(9.0, 11.0), d),
+            Some(3.0)
+        );
     }
 
     #[test]

@@ -585,9 +585,12 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
         };
         let slope_tally = faces::Tally::new(in_range_touch.as_ref(), limit);
         let slope_failed: std::cell::RefCell<Option<DropError>> = std::cell::RefCell::new(None);
-        let in_slope = |p: Vec2| {
+        // Whether the slope range keeps a loop vertex, and whether only as a border contact over
+        // air (D166) where the cutter removes nothing: a piece made of such vertices alone cuts
+        // air beside the part and is not kept.
+        let slope_state = |p: Vec2| -> (bool, bool) {
             let Some((mask, _, material)) = &region else {
-                return true;
+                return (true, false);
             };
             match vertex.drop_at(Vec3::new(p.x, p.y, 0.0)) {
                 // On the level: a contact out of the range is kept within the band of a facet
@@ -595,22 +598,24 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
                 // the range's border, where the cutter rolls off a facet in it.
                 Ok(Some(c)) if (c.tip.z - limit).abs() <= band => {
                     if mask.keeps(&c) {
-                        true
+                        (true, false)
                     } else if mask.on_border(&c) {
-                        !mask
-                            .over_air(&c, p, vertex_c.diameter() / 2.0, c.tip.z, material)
-                            .is_empty()
+                        let r = vertex_c.diameter() / 2.0;
+                        let air = !mask.over_air(&c, p, r, c.tip.z, material).is_empty();
+                        let idle = air && material.within(p, r).is_none_or(|h| h <= c.tip.z);
+                        (air, idle)
                     } else {
-                        slope_tally.on_faces(p, false)
+                        (slope_tally.on_faces(p, false), false)
                     }
                 }
-                Ok(_) => slope_tally.on_faces(p, false),
+                Ok(_) => (slope_tally.on_faces(p, false), false),
                 Err(e) => {
                     slope_failed.borrow_mut().get_or_insert(e);
-                    true
+                    (true, false)
                 }
             }
         };
+        let in_slope = |p: Vec2| slope_state(p).0;
         // With `count`, a kept loop's vertex: it counts its face as reached.
         let keep = |p: Vec2, count: bool| in_slope(p) && on_faces(p, count);
         // The cells of the net the loops pass through.
@@ -652,8 +657,14 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             let kept = if region.is_none() && selected.is_none() {
                 vec![(ring, true)]
             } else {
-                let inside: Vec<bool> = ring.iter().map(|&p| keep(p, true)).collect();
-                pieces(&ring, &inside)
+                let (inside, idle): (Vec<bool>, Vec<bool>) = ring
+                    .iter()
+                    .map(|&p| {
+                        let (slope, idle) = slope_state(p);
+                        (slope && on_faces(p, true), idle)
+                    })
+                    .unzip();
+                pieces(&ring, &busy_runs(&inside, &idle))
             };
             out.rings.push((points, kept));
         }
@@ -678,6 +689,16 @@ pub fn plan(w: &Waterline, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyE
             };
             let (rings, untraced, slack) =
                 fine.loops(&group, &mut fine_drops).map_err(place_err(z))?;
+            if limit < -25.5 {
+                for (n, k) in &rings {
+                    eprintln!(
+                        "FINE n={n} pieces={:?}",
+                        k.iter()
+                            .map(|(p, c)| (p.len(), *c, p.first().copied(), p.last().copied()))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
             out.rings.extend(rings);
             out.slack.extend(slack);
             out.untraced.extend(untraced.iter().map(|r| r.at));
@@ -1314,6 +1335,41 @@ impl Fine<'_> {
             .collect();
         Ok(Some((rings, untraced, slacks)))
     }
+}
+
+/// `inside` without its runs (cyclic, as a loop's) whose every vertex is `idle`: a run of
+/// border contacts over air where the cutter removes nothing (D166, `slope_state`).
+fn busy_runs(inside: &[bool], idle: &[bool]) -> Vec<bool> {
+    let n = inside.len();
+    let mut out = inside.to_vec();
+    let flag = |k: usize| inside.get(k % n.max(1)).copied().unwrap_or(false);
+    let Some(first_out) = (0..n).find(|&k| !flag(k)) else {
+        // One run, the whole loop.
+        if idle.iter().take(n).all(|&i| i) {
+            out.iter_mut().for_each(|f| *f = false);
+        }
+        return out;
+    };
+    let mut k = 0;
+    while k < n {
+        if !flag(first_out + k) {
+            k += 1;
+            continue;
+        }
+        let from = k;
+        while k < n && flag(first_out + k) {
+            k += 1;
+        }
+        let run = (from..k).map(|m| (first_out + m) % n);
+        if run.clone().all(|m| idle.get(m).copied().unwrap_or(false)) {
+            for m in run {
+                if let Some(f) = out.get_mut(m) {
+                    *f = false;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The pieces of the closed loop `ring` to keep where `inside` (one flag per vertex) says which

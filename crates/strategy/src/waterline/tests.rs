@@ -1852,3 +1852,20 @@ fn region_order_stops_at_a_cancel() {
     let e = region_order(&levels, &|| Err(crate::context::cancelled("/op"))).unwrap_err();
     assert_eq!(e, crate::context::cancelled("/op"));
 }
+
+/// A loop's runs of vertices kept only as border contacts over air where the cutter removes
+/// nothing are not kept; a run with one vertex that cuts is, whole, and so is a run that wraps
+/// round the loop's end.
+#[test]
+fn runs_that_only_roll_over_air_are_dropped() {
+    let (t, f) = (true, false);
+    assert_eq!(
+        super::busy_runs(&[f, t, t, f, t, t, f], &[f, t, t, f, t, f, f]),
+        [f, f, f, f, t, t, f]
+    );
+    assert_eq!(super::busy_runs(&[t, f, t, t], &[t, f, f, t]), [t, f, t, t]);
+    assert_eq!(super::busy_runs(&[t, f, t], &[t, f, t]), [f, f, f]);
+    assert_eq!(super::busy_runs(&[t, t], &[t, t]), [f, f]);
+    assert_eq!(super::busy_runs(&[t, t], &[t, f]), [t, t]);
+    assert_eq!(super::busy_runs(&[], &[]), Vec::<bool>::new());
+}

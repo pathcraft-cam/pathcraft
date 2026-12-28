@@ -264,11 +264,16 @@ impl HeightGrid {
                 continue;
             }
             let (i0, i1, j0, j1) = range(self.min, cell, *nx, *ny, lo, hi);
+            // Cells coarser than a quarter of the radius: the crossed ones count, or every cell
+            // the half disc meets could be one, and stock all round would read as none.
+            let crossed = cell.x.max(cell.y) > r * CROSSED_CELL;
             let mut best: Option<f64> = None;
             for j in j0..=j1 {
                 for i in i0..=i1 {
                     let a = self.min + Vec2::new(i as f64 * cell.x, j as f64 * cell.y);
-                    if !beyond(at, d, a, a + cell) || !half_disc_meets(p, r, at, d, a, a + cell) {
+                    if !(crossed || beyond(at, d, a, a + cell))
+                        || !half_disc_meets(p, r, at, d, a, a + cell)
+                    {
                         continue;
                     }
                     if let Some(&c) = top.get(j * nx + i) {
@@ -403,10 +408,15 @@ impl Material {
     }
 }
 
+/// The finest cell, as a share of the cutter's radius, at which [`HeightGrid::max_beyond`]
+/// leaves out the cells the edge line crosses ([`beyond`]); on coarser cells it counts them.
+const CROSSED_CELL: f64 = 0.25;
+
 /// Whether the rectangle from `a` to `b` lies wholly on the side `d` points to of the line
 /// through `at` across `d` (a corner on the line counts). A grid cell the line crosses is left
-/// out of the material beyond it: its height bounds the material on both sides, and on the
-/// near side lies the material the cutter cuts at the contact.
+/// out of the material beyond it while it is fine ([`CROSSED_CELL`]): its height bounds the
+/// material on both sides, and on the near side lies the material the cutter cuts at the
+/// contact.
 fn beyond(at: Vec2, d: Vec2, a: Vec2, b: Vec2) -> bool {
     [a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)]
         .into_iter()
