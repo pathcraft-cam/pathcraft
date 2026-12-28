@@ -19,7 +19,7 @@ use pathcraft_geom::regions_from_loops;
 use pathcraft_job::Selection;
 
 /// Arcs whose centres and radii agree this closely (mm) belong to one circle.
-const CIRCLE_TOL: f64 = 1e-6;
+pub const CIRCLE_TOL: f64 = 1e-6;
 
 /// What reads an operation's drawing: a cutter's [`Context`], or a laser's
 /// (`laser::LaserContext`).

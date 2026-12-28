@@ -20,7 +20,8 @@
 //! (`turning`, M7.6: in pieces within a bound, timed in G93 and G94); fixtures, shank and holder;
 //! leftover judged against the achievable surface; the radial engagement ([`engagement`]);
 //! laser programs ([`laser`]). What it does not simulate (the checks a rotary setup does not
-//! judge yet, rotary motion in a laser program) is an explicit `block` finding
+//! judge yet, the head and the burnt track of a laser program with the part turned, M7.8) is an
+//! explicit `block` finding
 //! (`invalid_input`, `unsupported_axis_mode`), never a silent pass.
 #![forbid(unsafe_code)]
 #![deny(
@@ -41,6 +42,7 @@ pub mod exact;
 pub mod fine;
 pub mod fixture;
 pub mod fk;
+pub mod focus;
 pub mod heightmap;
 mod hold;
 mod holder;
@@ -72,6 +74,9 @@ pub use engagement::OpEngagement;
 pub use engagement::OpSpan;
 pub use fixture::FixtureFrame;
 pub use fixture::KeepOut;
+pub use focus::FocusInput;
+pub use focus::FocusLine;
+pub use focus::FocusSurface;
 pub use input::AxisLimit;
 pub use input::Clearance;
 pub use input::Expectations;
@@ -113,6 +118,8 @@ pub use verify::tri_dexel_snapshots;
 pub use verify::verify;
 pub use verify::verify_laser;
 pub use verify::verify_laser_cancellable;
+pub use verify::verify_laser_focus;
+pub use verify::verify_laser_focus_cancellable;
 pub use verify::verify_operations;
 pub use verify::verify_sequence;
 pub use verify::verify_sequence_cancellable;

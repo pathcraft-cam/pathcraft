@@ -689,6 +689,36 @@
         }
       ]
     },
+    "DeclaredRegion": {
+      "description": "A region of a setup's `verify_ignore` (D141): a polygon in the workpiece XY plane (mm),\nclosed implicitly, with at least three points and not crossing itself.",
+      "type": "object",
+      "properties": {
+        "polygon": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "top": {
+          "description": "The highest material the region excuses (workpiece z, mm). Default: any height.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "polygon"
+      ]
+    },
     "DialectOverrides": {
       "type": "object",
       "additionalProperties": false
@@ -2668,6 +2698,13 @@
         },
         "stock": {
           "$ref": "#/$defs/Stock"
+        },
+        "verify_ignore": {
+          "description": "Material this setup leaves on purpose (D141), such as the frame around a 3D part cut\nout with tabs: the oracle excuses leftover inside each region up to its `top` and\nreports it as `ignored_leftover`; a gouge inside one is judged as anywhere else.\nDefault: none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeclaredRegion"
+          }
         },
         "verify_part": {
           "description": "A 3D part (`parts[].id`, STL) of the finished shape that the oracle verifies this\nsetup's programs against (D30). Default: the operations' part, or for 2D drawings a part\nderived from the drawing and the operations.",

@@ -2106,6 +2106,7 @@ pub fn plan_with_report(a: &Adaptive, ctx: &Context) -> Result<(Plan, Report), S
                      radius of {} mm; it is not cut",
                     b.min, b.max, a.corner_radius
                 ),
+                at: None,
             });
             continue;
         };
@@ -2329,6 +2330,7 @@ fn left_note(
                  reaches it, but not within the engagement target of {target}° (a place without \
                  room for a loop)"
             ),
+            at: None,
         })
         .collect();
     if big.len() > MAX_LEFT_REPORTED {
@@ -2340,6 +2342,7 @@ fn left_note(
                 "{} more such places of region {ri} {heights}",
                 big.len() - MAX_LEFT_REPORTED
             ),
+            at: None,
         });
     }
     out
@@ -2353,6 +2356,7 @@ fn corner_notes(corners: &[(Vec2, f64)], ri: usize, radius: f64, at: &str) -> Ve
         code: code::ENGAGEMENT_LIMITED,
         pointer: at.to_owned(),
         message,
+        at: None,
     };
     let mut out: Vec<Diagnostic> = big
         .iter()
@@ -2401,6 +2405,7 @@ pub(crate) fn scale_notes(
                 feed::MIN_SCALE,
                 place(at_min.1)
             ),
+            at: None,
         });
     }
     if at_max.0 > 0 {
@@ -2416,6 +2421,7 @@ pub(crate) fn scale_notes(
                 feed::MAX_SCALE,
                 place(at_max.1)
             ),
+            at: None,
         });
     }
     out

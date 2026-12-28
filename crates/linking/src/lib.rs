@@ -57,6 +57,7 @@ pub mod keep_out;
 pub mod laser;
 pub mod minimum;
 pub mod order;
+pub mod pose;
 
 use pathcraft_geom::Pose;
 use pathcraft_geom::Side;
@@ -91,6 +92,10 @@ pub use laser::link_laser;
 pub use minimum::KeepDownFixture;
 pub use minimum::KeepDownRapids;
 pub use minimum::MINIMUM_RETRACTS;
+pub use pose::PoseLinkParams;
+pub use pose::PoseLinked;
+pub use pose::limit_pose_feeds;
+pub use pose::link_poses;
 
 /// A rapid descent stops this far above the remaining material (oracle.md §3, rapid clearance).
 pub const RAPID_STANDOFF: f64 = 1.0;
@@ -292,6 +297,7 @@ fn link_with(
             message: "minimum: no model of the material is given here, so the tool retracts \
                       fully between every pair of cuts"
                 .to_owned(),
+            at: None,
         });
     }
     // Whether the chain being linked was reached by a keep-down link (it is then entered there).
@@ -670,6 +676,7 @@ fn link_with(
                 code: MINIMUM_RETRACTS,
                 pointer: format!("{}/linking/retract", p.op_pointer),
                 message,
+                at: None,
             });
         }
     }
@@ -773,6 +780,7 @@ fn taken_links<'a>(
         code: KEEP_DOWN_RETRACTS,
         pointer: format!("{}/linking/retract", p.op_pointer),
         message,
+        at: None,
     };
     // Reordered cuts keep only the links within a group; an operation that offers none is told
     // so as before.
