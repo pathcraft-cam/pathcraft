@@ -37,6 +37,11 @@ const START: f64 = 1.5;
 const K: f64 = 1.732_050_807_568_877_2;
 
 fn job() -> Job {
+    job_with(60)
+}
+
+/// The job with a sharp V-bit of `angle` degrees.
+fn job_with(angle: u32) -> Job {
     let m = pathcraft_job::Machine::from_json(MACHINE).unwrap();
     let machines = BTreeMap::from([(m.id.clone(), m)]);
     let text = format!(
@@ -47,7 +52,7 @@ fn job() -> Job {
         "tools": [{{
             "id": "v60",
             "tool": {{
-                "number": 1, "name": "60 degree V-bit", "cutter": {{ "kind": "vbit", "d": 12.7, "angle": 60, "tip_d": 0 }},
+                "number": 1, "name": "60 degree V-bit", "cutter": {{ "kind": "vbit", "d": 12.7, "angle": {angle}, "tip_d": 0 }},
                 "flute_length": 10, "shank_d": 6.35, "stickout": 25, "gauge_length": 65,
                 "flutes": 2, "center_cutting": true
             }}
@@ -157,6 +162,17 @@ fn curves(letter: bool, with_star: bool, margin: f64, shift: f64) -> Vec<Polylin
 }
 
 fn derive(letter: bool, with_star: bool, margin: f64, shift: f64) -> Result<Mesh, String> {
+    derive_with(60, letter, with_star, margin, shift)
+}
+
+/// [`derive`] with a V-bit of `angle` degrees.
+fn derive_with(
+    angle: u32,
+    letter: bool,
+    with_star: bool,
+    margin: f64,
+    shift: f64,
+) -> Result<Mesh, String> {
     let curves = curves(letter, with_star, margin, shift);
     let view = |_: &str| {
         Some(PartView {
@@ -165,7 +181,8 @@ fn derive(letter: bool, with_star: bool, margin: f64, shift: f64) -> Result<Mesh
             solid: None,
         })
     };
-    let cuts = pathcraft_reference::setup_cuts(&job(), 0, &view).map_err(|e| format!("{e:?}"))?;
+    let cuts = pathcraft_reference::setup_cuts(&job_with(angle), 0, &view)
+        .map_err(|e| format!("{e:?}"))?;
     pathcraft_reference::derive::derived_part(stock(), &cuts)
 }
 
@@ -176,8 +193,8 @@ fn volume(mesh: &Mesh) -> f64 {
 }
 
 /// Every case `(letter, star, margin, shift)` that does not derive into a closed solid inside
-/// the stock, with why; the cases run side by side.
-fn refused(cases: &[(bool, bool, f64, f64)]) -> Vec<String> {
+/// the stock with a V-bit of `angle` degrees, with why; the cases run side by side.
+fn refused(angle: u32, cases: &[(bool, bool, f64, f64)]) -> Vec<String> {
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|s| {
@@ -189,7 +206,7 @@ fn refused(cases: &[(bool, bool, f64, f64)]) -> Vec<String> {
                         cases.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
                     {
                         let what = format!("letter {l}, star {st}, margin {m:.1}, shift {sh}");
-                        match derive(l, st, m, sh) {
+                        match derive_with(angle, l, st, m, sh) {
                             Err(e) => failed.push(format!("{what}: {e}")),
                             Ok(mesh) => {
                                 let open = pathcraft_oracle::solid::first_open_edge(&mesh);
@@ -219,8 +236,35 @@ fn the_plug_derives_at_every_margin_from_3_to_7_mm() {
         .into_iter()
         .flat_map(|(l, s)| (30..=70).map(move |k| (l, s, f64::from(k) * 0.1, 0.0)))
         .collect();
-    let failed = refused(&cases);
+    let failed = refused(60, &cases);
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The same sweep with a 90° V-bit, whose cone meets the margin's arcs at other angles:
+/// refused 55 of 123 before the fix, and still at margin 4.2 wherever the star is ("the derived
+/// part has a gap … faces touching at a point?"). A refusal, never an unsafe pass; pinned so
+/// that a change is seen. Open in #143.
+#[test]
+fn the_plug_with_a_90_degree_bit_derives_at_every_margin_but_two() {
+    let cases: Vec<(bool, bool, f64, f64)> = [(true, true), (true, false), (false, true)]
+        .into_iter()
+        .flat_map(|(l, s)| (30..=70).map(move |k| (l, s, f64::from(k) * 0.1, 0.0)))
+        .collect();
+    let failed = refused(90, &cases);
+    let mut what: Vec<&str> = failed
+        .iter()
+        .map(|f| f.split(": ").next().unwrap_or_default())
+        .collect();
+    what.sort_unstable();
+    let want = [
+        "letter false, star true, margin 4.2, shift 0",
+        "letter true, star true, margin 4.2, shift 0",
+    ];
+    assert_eq!(what, want, "{failed:#?}");
+    assert!(
+        failed.iter().all(|f| f.contains("has a gap")),
+        "{failed:#?}"
+    );
 }
 
 /// Review of #246: the design moved by odd multiples of 1/256 mm and of 1/256 in, which put its
@@ -236,7 +280,7 @@ fn the_plug_derives_moved_onto_pixel_borders() {
         .into_iter()
         .flat_map(|sh| (6..=14).map(move |k| (true, true, f64::from(k) * 0.5, sh)))
         .collect();
-    let failed = refused(&cases);
+    let failed = refused(60, &cases);
     assert!(failed.is_empty(), "{failed:#?}");
 }
 

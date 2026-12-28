@@ -310,3 +310,43 @@ fn an_edge_too_long_to_file_is_an_error() {
     let e = terrain(stock, &cells).unwrap_err();
     assert!(e.contains("more than"), "{e}");
 }
+
+/// The heights of two flat cells at the corners of their common edge (x = 5): one corner per
+/// height there, top and bottom.
+fn heights_on_the_common_edge(step: f64) -> usize {
+    let cells = [
+        cell(
+            vec![v(0.0, 0.0), v(5.0, 0.0), v(5.0, 10.0), v(0.0, 10.0)],
+            Affine::constant(-1.0),
+        ),
+        cell(
+            vec![v(5.0, 0.0), v(10.0, 0.0), v(10.0, 10.0), v(5.0, 10.0)],
+            Affine::constant(-1.0 - step),
+        ),
+    ];
+    let mesh = terrain(stock(), &cells).unwrap();
+    let vol = volume(&mesh);
+    // 100 mm² at 4 mm above the bottom, less the step at most.
+    assert!(vol <= 400.0 && vol > 400.0 - 100.0 * step, "{vol}");
+    let mut zs: Vec<f64> = mesh
+        .iter_triangles()
+        .flatten()
+        .filter(|p| p.x == 5.0 && p.y == 0.0)
+        .map(|p| p.z)
+        .collect();
+    zs.sort_by(f64::total_cmp);
+    zs.dedup();
+    zs.len()
+}
+
+/// SAME_HEIGHT (2e-7 mm, D170): heights at a corner closer than it are one, so two flat cells
+/// a step just under it apart meet without a wall; a step just past it keeps both heights,
+/// joined by a wall.
+#[test]
+fn heights_within_same_height_merge_and_ones_past_it_keep_a_wall() {
+    // The bottom and one top height.
+    assert_eq!(heights_on_the_common_edge(1.9e-7), 2);
+    // The bottom and two top heights.
+    assert_eq!(heights_on_the_common_edge(2.1e-7), 3);
+    assert_eq!(heights_on_the_common_edge(3e-7), 3);
+}
