@@ -1517,6 +1517,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   chose (D75, issue #328) that the reference derives the engraved part, in an oracle-only package
   the owner assigns; until then `verify_part` is needed. The corpus part
   `29-engrave-plate` carries a model generated in code, its V-grooves as stairs of 0.01 mm.
+- The engrave editor's Font offers the built-in fonts only: the engine's host reads files and
+  lists no directory, so a font file of `PATHCRAFT_FONTS_DIR` is named in the job file, where
+  the editor shows and keeps it. The 3D view draws no preview of the text before it is
+  calculated.
 - The UI's engrave editor has no fields for an engraving projected onto a 3D part
   (`kind.engrave.onto`, M5.14): applying keeps it, but the editor still asks for a bottom,
   which is then only the lowest the tip goes.

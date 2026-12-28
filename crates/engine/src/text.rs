@@ -26,6 +26,54 @@ use crate::Location;
 use crate::Severity;
 use crate::code;
 
+/// What a setup with engraved text is verified against, from the job alone (D75; architecture
+/// §3 "What a 2D job is verified against"): what `job.run` will judge the setup's program
+/// against, for a front end to say before anything is calculated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifiedAgainst {
+    /// The setup's `verify_part`, by its id.
+    VerifyPart(String),
+    /// No `verify_part`, and the setup's operations machine this one 3D part.
+    OperationsPart(String),
+    /// Nothing the text can be verified against: the run is `unsupported` and writes no
+    /// G-code until the setup names a `verify_part`.
+    Nothing,
+}
+
+/// What setup `setup` of `job` (a `pathcraft.job/1` value), which engraves text, is verified
+/// against. It reads the job as `job.run` does (`pipeline::verification_part`; a test of
+/// `text_tests` runs both): the setup's `verify_part`; else the one 3D part its operations
+/// name; else nothing, since no part is derived for an engraving. `None` for a value that is no
+/// job or has no such setup.
+pub fn verified_against(job: &serde_json::Value, setup: usize) -> Option<VerifiedAgainst> {
+    use pathcraft_job::PartFormat;
+    let job: pathcraft_job::Job = serde_json::from_value(job.clone()).ok()?;
+    let s = job.setups.get(setup)?;
+    if let Some(id) = &s.verify_part {
+        return Some(VerifiedAgainst::VerifyPart(id.clone()));
+    }
+    let mut ids: Vec<&str> = s
+        .operations
+        .iter()
+        .filter_map(|o| job.operation_part(o))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let solid = |id: &str| {
+        job.parts.iter().any(|p| {
+            p.id == id
+                && matches!(
+                    p.source.format,
+                    PartFormat::Stl | PartFormat::Step | PartFormat::ThreeMf
+                )
+        })
+    };
+    Some(match ids.as_slice() {
+        [one] if solid(one) => VerifiedAgainst::OperationsPart((*one).to_owned()),
+        _ => VerifiedAgainst::Nothing,
+    })
+}
+
 /// A font read through the host, and what names it in a plan's key.
 pub(crate) struct Loaded {
     pub(crate) font: font::Font,

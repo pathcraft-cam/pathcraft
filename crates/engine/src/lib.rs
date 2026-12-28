@@ -44,7 +44,7 @@ pub mod sha256;
 pub mod sim;
 pub mod sim_region;
 pub mod sim_rotary;
-mod text;
+pub mod text;
 pub mod transform;
 mod verified;
 

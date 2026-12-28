@@ -64,7 +64,103 @@ pub(crate) struct OpContext {
     /// An inlay's plug (M5.40): its row of what it shares with its pocket
     /// (`crate::inlay::plug_row`), shown in place of the values the plug takes from it.
     pub plug: Option<Field>,
+    /// The Font choice's values (M2n.2): the single-line fonts built into the engine
+    /// (`pathcraft_engine::bundled_fonts`), and the operation's own font when it is none of
+    /// them (a job file's, from the fonts directory), named in `font_texts`.
+    pub fonts: Vec<String>,
+    /// The words of a font that is not built in.
+    pub font_texts: Vec<(String, String)>,
+    /// What the setup's engraved text is verified against, or why it cannot be (D75), said
+    /// under the text's fields before anything is calculated; `None`: no line.
+    pub text_verified: Option<String>,
 }
+
+/// The key of an engraving's *Engrave text* switch (M2n.2): on, the operation engraves its
+/// `geometry.text` and reads no part and no selection.
+pub(crate) const TEXT_ON: &str = "/geometry/text#";
+/// The engrave editor's switch between a drawing's curves and a line of text.
+pub(crate) const ENGRAVE_TEXT: &str = "Engrave text";
+
+/// An engraving's line of text (`geometry.text`, D78; M2n.2): a switch, and under it the text,
+/// its font, size, spacing, alignment and place, and what it is verified against.
+fn text_field(c: &OpContext) -> Field {
+    let mut fields = vec![
+        Field::new("Text", "/content", Kind::Text { required: true })
+            .hint("The line to engrave")
+            .tooltip(
+                "One line, at most 4096 characters. It is laid out with the font into curves \
+                 the engraving follows as it follows a drawing's; a character the font does \
+                 not have is an error when the operation is calculated.",
+            ),
+        Field::new("Font", "/font", Kind::Choice(c.fonts.clone()))
+            .texts(c.font_texts.clone())
+            .hint("A single-line font built into PathCraft")
+            .tooltip(
+                "Single-line fonts are drawn with one stroke of the tool along each letter's \
+                 line. The Hershey and EMS fonts are built in (About PathCraft in the \
+                 preferences has their notices). A job file may name a font file of the \
+                 directory PATHCRAFT_FONTS_DIR instead; a font found in neither is an error \
+                 when the operation is calculated.",
+            ),
+        Field::req("Text height (mm)", "/size")
+            .hint("Height of the capital letters")
+            .tooltip("The height of the font's capital letters; above 0, at most 1000 mm."),
+        Field::num("Letter spacing (mm)", "/spacing")
+            .default_text("0")
+            .hint("Space added between letters")
+            .tooltip("Added after every letter's own advance; negative moves them closer."),
+        choices("Alignment", "/align", &labels::TEXT_ALIGN, "left")
+            .hint("Which point of the line the position places")
+            .tooltip(
+                "The position is the start of the first letter (left-aligned text), the \
+                 middle of the line (centred) or the end of the last letter (right-aligned).",
+            ),
+        Field::new(
+            "Text position (mm)",
+            "/at",
+            Kind::Nums {
+                n: 2,
+                required: true,
+            },
+        )
+        .point()
+        .hint("Where the alignment point lies on the baseline")
+        .tooltip(
+            "X and Y in the setup's workpiece frame (from its origin). The letters stand on \
+             the baseline, in the plane of the stock top; text that reaches beyond the stock \
+             is a warning when the operation is calculated.",
+        ),
+    ];
+    // How it is verified, before Calculate (D75): a line of its own, always shown.
+    if let Some(note) = &c.text_verified {
+        fields.push(
+            Field::new(TEXT_VERIFIED, "", Kind::Buttons(Vec::new()))
+                .note(note)
+                .hint("What the engraved text is verified against")
+                .tooltip(
+                    "Every program is verified against a model of the finished part before \
+                     it is written. No model can be derived for engraved text, so the setup \
+                     names one: Verify against part, under the setup's Advanced setup fields.",
+                ),
+        );
+    }
+    Field::new(
+        ENGRAVE_TEXT,
+        "/geometry/text",
+        Kind::Group {
+            optional: true,
+            fields,
+        },
+    )
+    .hint("A line of text in place of a drawing's contours")
+    .tooltip(
+        "Ticked, the operation engraves the line of text below into the stock top and reads \
+         no part and no selection; unticked, it follows the contours of a drawing.",
+    )
+}
+
+/// The label of the line that says what engraved text is verified against (M2n.2).
+pub(crate) const TEXT_VERIFIED: &str = "Text verification";
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
 pub(crate) const STEP_DOWN_OF_D: f64 = 0.25;
@@ -346,6 +442,17 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
              the curves of a 2D drawing (DXF or SVG); Z-level roughing, raster finishing and \
              waterline machine a 3D part (STL, STEP or 3MF).",
     );
+
+    // An engraving of text reads no part and no selection (D78): they give way to the text.
+    let (part, selection, select_geometry) = if kind == "engrave" {
+        (
+            part.hidden_while(TEXT_ON),
+            selection.hidden_while(TEXT_ON),
+            select_geometry.hidden_while(TEXT_ON),
+        )
+    } else {
+        (part, selection, select_geometry)
+    };
 
     // A laser operation (M5.13) has its own form: a laser, no cutter's fields.
     if matches!(kind, "laser_line" | "laser_fill") {
@@ -1153,6 +1260,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             out.push(Field::section("Geometry selection", vec![part]));
             geometry_advanced.push(selection);
         }
+        "engrave" => out.push(Field::section(
+            "Geometry selection",
+            vec![text_field(c), part, selection, select_geometry],
+        )),
         _ => out.push(Field::section(
             "Geometry selection",
             vec![part, selection, select_geometry],

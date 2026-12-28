@@ -190,6 +190,16 @@ pub(crate) const RETRACT: Table = Table {
 };
 
 /// What of a part an operation works on.
+/// Which point of a line of engraved text its position places (`geometry.text.align`).
+pub(crate) const TEXT_ALIGN: Table = Table {
+    def: "TextAlign",
+    rows: &[
+        ("left", "Starts at the position"),
+        ("center", "Centred on the position"),
+        ("right", "Ends at the position"),
+    ],
+};
+
 pub(crate) const SELECTION: Table = Table {
     def: "Selection",
     rows: &[
@@ -304,6 +314,7 @@ pub(crate) const ALL: &[&Table] = &[
     &LEAD,
     &RETRACT,
     &SELECTION,
+    &TEXT_ALIGN,
     &MATERIAL,
     &STOCK_SHAPE,
     &WORKHOLDING,
