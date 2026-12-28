@@ -899,7 +899,7 @@ impl Job {
     fn adaptive_entry(&self, e: &mut Errors, at: &str, op: &Operation) {
         let why = "adaptive clearing enters closed material with two vertical plunges \
                    of its own, or where the tool is free of material, since a level move \
-                   after a ramp or a helix cuts at full width (D71)";
+                   after a ramp or a helix cuts at full width";
         match op.linking.entry {
             Entry::Plunge => {}
             Entry::Ramp { .. } | Entry::Helix { .. } => e.push(
@@ -1317,7 +1317,7 @@ impl Job {
                 e.push(
                     code::UNSUPPORTED,
                     ptr(&ptr(at, "geometry"), "overlaps"),
-                    "`join` is not implemented yet (D97)",
+                    "`join` is not implemented yet",
                 );
             } else {
                 e.push(
@@ -1742,6 +1742,22 @@ impl Job {
                 true
             }
         };
+
+        // A shared field the kind does not read (D165), where its own check above has not
+        // already said why.
+        for &field in op.kind.ignored_fields() {
+            let pointer = format!("{at}{}", field.pointer());
+            let reported = e.0.iter().any(
+                |d| matches!(&d.location, crate::Location::Pointer(p) if p.starts_with(&pointer)),
+            );
+            if field.is_set(op) && !reported {
+                e.push(
+                    code::IGNORED_FIELD,
+                    pointer,
+                    crate::ignored_message(op.kind.name(), field),
+                );
+            }
+        }
 
         let geo = ptr(at, "geometry");
         if let Some(t) = &op.geometry.text {
@@ -2232,7 +2248,7 @@ mod rotary_setup {
                             ptr(&ptr(&at, "wcs"), "origin"),
                             format!(
                                 "the machine places this WCS origin {} mm from the axis of \
-                                 {joint}; a rotary setup zeroes on the axis (D63), or its \
+                                 {joint}; a rotary setup zeroes on the axis, or its \
                                  program turns about the wrong line",
                                 (off * 1000.0).round() / 1000.0
                             ),

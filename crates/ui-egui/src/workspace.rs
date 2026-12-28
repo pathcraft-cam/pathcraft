@@ -431,7 +431,7 @@ pub(crate) fn location_text(l: &Location) -> String {
         Location::Op { op_id } => format!("operation {op_id}"),
         Location::Point { at } => format!("({}, {}, {})", at[0], at[1], at[2]),
         Location::GcodeLine { line } => format!("G-code line {line}"),
-        Location::Job { pointer } => format!("job {pointer}"),
+        Location::Job { pointer, .. } => format!("job {pointer}"),
         Location::Curves { part, curves, at } => {
             let list: Vec<String> = curves.iter().map(ToString::to_string).collect();
             let mut text = format!("curves {}", list.join(", "));
