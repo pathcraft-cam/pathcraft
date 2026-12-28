@@ -433,6 +433,9 @@ impl<'a> Tracer<'a> {
                 let s = self.sample(from)?;
                 if s.rho.is_some() {
                     self.push(s);
+                } else {
+                    // The path starts off the part: a gap from here to the first contact.
+                    self.gap_from = Some(from);
                 }
                 s
             }
@@ -935,6 +938,10 @@ pub fn plan(
         last = Some(tracer.segment(last, *a, *b, spacing).map_err(stop)?);
     }
     tracer.close(false);
+    // A path that ends off the part: its last gap runs to the path's end.
+    if let (Some(from), Some(&end)) = (tracer.gap_from.take(), path.last()) {
+        tracer.gaps.push((from, end));
+    }
 
     if !tracer.gaps.is_empty() {
         let total: f64 = tracer.gaps.iter().map(|(a, b)| tracer.length(*a, *b)).sum();

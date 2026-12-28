@@ -1094,3 +1094,99 @@ fn the_dense_checks_index_finds_what_a_scan_of_every_triangle_finds() {
         }
     }
 }
+
+/// A round bar of radius 10 from x = 0 to 30 with a slot 8 mm wide (|y| < 4) through it from
+/// `x0` to `x1` at one end: the bar's body, the outer facets that lie beside the slot and its two
+/// walls (the slot's bottom is the body's end cap).
+fn slotted(x0: f64, x1: f64) -> Mesh {
+    let (b0, b1) = if x0 <= 0.0 { (x1, 30.0) } else { (0.0, x0) };
+    let body = revolved_rows(&[(b0, 0.0), (b1, 0.0)], 64, |_| 10.0);
+    let mut v = body.vertices().to_vec();
+    let mut t = body.triangles().to_vec();
+    let mut quad = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| {
+        let k = v.len() as u32;
+        v.extend_from_slice(&[a, b, c, d]);
+        t.push([k, k + 1, k + 2]);
+        t.push([k, k + 2, k + 3]);
+    };
+    for j in 0..64 {
+        let (t0, t1) = (
+            2.0 * m::PI * j as f64 / 64.0,
+            2.0 * m::PI * (j + 1) as f64 / 64.0,
+        );
+        let (y0, z0, y1, z1) = (
+            10.0 * m::sin(t0),
+            10.0 * m::cos(t0),
+            10.0 * m::sin(t1),
+            10.0 * m::cos(t1),
+        );
+        if y0.abs() >= 4.0 && y1.abs() >= 4.0 && y0 * y1 > 0.0 {
+            quad(
+                v3(x0, y0, z0),
+                v3(x1, y0, z0),
+                v3(x1, y1, z1),
+                v3(x0, y1, z1),
+            );
+        }
+    }
+    let h = (100.0_f64 - 16.0).sqrt();
+    for y in [-4.0, 4.0] {
+        quad(v3(x0, y, -h), v3(x1, y, -h), v3(x1, y, h), v3(x0, y, h));
+    }
+    Mesh::new(v, t).unwrap()
+}
+
+/// The off-part warning's count of stretches.
+fn gaps(plan: &PosePlan) -> usize {
+    let d = plan
+        .diagnostics
+        .iter()
+        .find(|d| d.code == dropcutter::OFF_PART)
+        .expect("the stretches are reported");
+    d.message
+        .split("along ")
+        .nth(1)
+        .and_then(|r| r.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap()
+}
+
+#[test]
+fn off_part_stretches_at_the_ends_of_the_passes_are_counted() {
+    let kin = machine();
+    // The slot (8 mm wide, wider than the 6 mm cutter) lies across the axis at angles 0° and
+    // 180°: around passes at x = 0, 2 and 4 cross it twice a turn, the one at 6 reaches the
+    // slot's bottom at 8. The passes start at 0°, in the slot.
+    let start = super::plan(
+        &finish(2.0, RotaryPasses::Around),
+        &ctx(BALL),
+        &kin,
+        &slotted(0.0, 8.0),
+        12.0,
+    )
+    .unwrap();
+    let d = start
+        .diagnostics
+        .iter()
+        .find(|d| d.code == dropcutter::OFF_PART)
+        .unwrap();
+    assert!(
+        d.message.contains("the first from 0 mm at 0°"),
+        "{}",
+        d.message
+    );
+    // The stretch the path starts in, one at 180° on each of the three passes, and the three
+    // that run from a pass's end at 360° (or 0°) over the step to the next pass's start.
+    assert_eq!(gaps(&start), 7, "{}", d.message);
+    // The same slot at the other end: the path ends in it (its last pass at x = 30 ends at 0°
+    // or 360°), and that stretch counts too.
+    let end = super::plan(
+        &finish(2.0, RotaryPasses::Around),
+        &ctx(BALL),
+        &kin,
+        &slotted(22.0, 30.0),
+        12.0,
+    )
+    .unwrap();
+    assert_eq!(gaps(&end), 7);
+}
