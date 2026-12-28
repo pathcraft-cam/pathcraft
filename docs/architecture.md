@@ -2694,6 +2694,8 @@ laser's operations wrap, the other kinds are `unsupported_axis_mode`.
 * On the unrolled plane the cutter's footprint is not a circle: across the axis it is
   `r_w·asin(R/r_w)` wide instead of R. The strategies plan with the circle and return an error
   when the difference, about `R³/(6·r_w²)`, exceeds 0.005 mm, naming the largest tool that fits.
+  It grows as the radius shrinks, so it is measured at the smallest radius the tool cuts at
+  (`r_w` plus the floor's height), never only at `r_w`.
 * What a wrapped job without `verify_part` is verified against is the reference's (D36, an
   oracle path): the cylinder minus the wrapped removals with such walls.
 * **The floor (D144)** of a wrapped removal at depth `d` is the cylinder `ρ = r_w − d`, and
