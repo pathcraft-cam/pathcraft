@@ -334,6 +334,7 @@ pub fn plan_with_report(
                     num(r),
                     num(scallop)
                 ),
+                at: None,
             });
         }
     }
@@ -1009,6 +1010,7 @@ fn edge_note(edges: &[(f64, edge::Outcome, Vec2)], pointer: &str) -> Option<Diag
             num(at.x),
             num(at.y)
         ),
+        at: None,
     })
 }
 
@@ -1078,6 +1080,7 @@ fn noted(
         code: note.code,
         pointer: note.pointer.to_owned(),
         message,
+        at: None,
     };
     let mut out: Vec<Diagnostic> = places
         .iter()

@@ -211,3 +211,59 @@ fn a_laser_job_validates_and_its_spindle_free_operations_say_so() {
         e.diagnostics
     );
 }
+
+/// The heights (WCS Z) at which the rapids of `text` move in XY, in order.
+fn xy_rapid_heights(text: &str) -> Vec<f64> {
+    let mut z = f64::NAN;
+    let mut out = Vec::new();
+    for line in text.lines().filter(|l| !l.starts_with('(')) {
+        let words: Vec<&str> = line.split(' ').collect();
+        let xy = words
+            .iter()
+            .any(|w| w.starts_with('X') || w.starts_with('Y'));
+        if words.first() == Some(&"G0") && xy {
+            out.push(z);
+        }
+        for w in &words {
+            if let Some(v) = w.strip_prefix('Z') {
+                z = v.parse().unwrap();
+            }
+        }
+    }
+    out
+}
+
+/// D161 (M2m.10): a laser's rapids cross at the highest focus height on their way, not at the
+/// clearance height. The sign's lines (the zigzag, then the circle) are joined across at the
+/// focus height, the stock top; a clamp standing 10 mm above the stock across that way lifts
+/// the crossing to its top. The first XY move of the file stays at the clearance height, and
+/// the oracle passes both programs, whose head it judges over every rapid's dog-leg box.
+#[test]
+fn a_laser_crosses_at_the_focus_height_and_over_a_clamp_on_its_way() {
+    let lines = |fixtures: Value| {
+        let mut job = sign_job(&hash());
+        job["setups"][0]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        job["setups"][0]["fixtures"] = fixtures;
+        let (r, host) = run(&job, &[LASER_MACHINE]);
+        let v = ok(r);
+        assert_eq!(v["value"]["report"]["pass"], json!(true), "{v:#}");
+        let path = v["value"]["files"][0]["path"].as_str().unwrap().to_owned();
+        let text = String::from_utf8(host.0.borrow().get(&path).cloned().unwrap()).unwrap();
+        (
+            xy_rapid_heights(&text),
+            v["value"]["cycle_time"]["rapid_s"].as_f64(),
+        )
+    };
+    // The clearance height is 5 mm above the stock top (Z 0); the focus is on the stock top.
+    let (plain, plain_s) = lines(json!([]));
+    assert_eq!(plain, [5.0, 0.0], "{plain:?}");
+    // A clamp from X 50 to 55 across the stock, 10 mm above its top (3 mm): the clearance
+    // height is 5 mm above the clamp.
+    let clamp = json!([{ "name": "clamp", "shape": { "box": { "min": [50, 0, 0], "max": [55, 60, 13] } } }]);
+    let (over, over_s) = lines(clamp);
+    assert_eq!(over, [15.0, 10.0], "{over:?}");
+    assert!(over_s > plain_s, "{over_s:?} {plain_s:?}");
+}
