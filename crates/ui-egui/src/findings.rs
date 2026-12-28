@@ -294,6 +294,10 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
         "The laser would burn the work away from the drawing.",
     ),
     (
+        "focus_off_surface",
+        "The laser would burn out of focus on the part's surface: a wide, faint line, or none.",
+    ),
+    (
         "unburnt",
         "Parts of the drawing would not be burnt into the work.",
     ),
