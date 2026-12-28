@@ -57,7 +57,10 @@ pub(crate) fn validate(ctx: &Ctx, candidate: &Value, origin: &str) -> Result<Job
             .iter()
             .map(|e| {
                 let location = match &e.location {
-                    pathcraft_job::Location::Pointer(p) => Location::Job { pointer: p.clone() },
+                    pathcraft_job::Location::Pointer(p) => Location::Job {
+                        pointer: p.clone(),
+                        at: None,
+                    },
                     pathcraft_job::Location::Line { .. } => param(origin),
                 };
                 // A line and column into the candidate's text mean nothing to the caller; the
@@ -469,11 +472,11 @@ impl Command for New {
         let job = validate(ctx, &v, "").map_err(|mut e| {
             for d in &mut e.diagnostics {
                 match &d.location {
-                    Some(Location::Job { pointer }) if pointer == "/machine/ref/id" => {
+                    Some(Location::Job { pointer, .. }) if pointer == "/machine/ref/id" => {
                         d.location = Some(param("/machine"));
                     }
                     // A library name's problem is the param's.
-                    Some(Location::Job { pointer }) if pointer.starts_with("/libraries") => {
+                    Some(Location::Job { pointer, .. }) if pointer.starts_with("/libraries") => {
                         d.location = Some(param(pointer));
                     }
                     _ => {}
@@ -785,6 +788,7 @@ pub(crate) fn part_path_warnings(job: &Job, old: Option<&str>, path: &str) -> Ve
                 ),
                 Some(Location::Job {
                     pointer: format!("/parts/{i}/source/path"),
+                    at: None,
                 }),
             ));
         }
@@ -1447,7 +1451,9 @@ impl Command for References {
                 .into(),
             body: "Tools are named by the operations' `tool`; parts by a setup's \
                    `verify_part`, its `from_part` stock and `part_point` origin, and the \
-                   operations' `geometry.part`; nothing names a setup or an operation. A \
+                   operations' `geometry.part`; an operation by the `pocket.clears` of a pocket \
+                   that clears its floor and the `vcarve.inlay.of` of its plug; nothing names a \
+                   setup. A \
                    `job.edit` that changes an id replaces the value at each of these pointers \
                    too (what `job.rename` does in one step), so that one undo step renames the \
                    item together with other changes. Changes nothing. Call it before removing \

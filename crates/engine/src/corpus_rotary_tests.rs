@@ -338,7 +338,47 @@ fn a_retract_along_the_tool_axis_at_any_angle_passes_the_oracle() {
     assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
 }
 
-/// The oracle's input for M7.10's simultaneous golden (above).
+/// M7.11's inverse-time golden (`crates/post/tests/golden/linuxcnc/simultaneous-inverse-time.nc`)
+/// verified by the oracle on M7.10's golden's setup (`golden_input`) with the golden's own
+/// stock, round of radius 12 from x 5 to 25: no finding blocks, the oracle reads each `G93`
+/// line as inverse time, and the tip's average speed it reconstructs on each is the IR's feed
+/// (300 and 200 mm/min: the helix and the turn) within 1 % (M7's exit criterion, on the
+/// average, D156).
+#[test]
+fn the_inverse_time_golden_passes_the_oracle_at_the_irs_feeds() {
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_geom::Vec3;
+    use pathcraft_oracle::StockShape;
+
+    let (file, mut input) = golden_input();
+    input.stock = StockShape::Cylinder {
+        base: Vec3::new(5.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 12.0,
+        length: 20.0,
+    };
+    // A 1 mm cell (D111, a quick test): the oracle sweeps a turning feed move in pieces of
+    // cell / 20, so the cost grows with the cube of the cell's inverse; at 1 mm the program's
+    // 180° of turning feed moves take about 11 s in a debug build (78 s at 0.5 mm, the cell of
+    // the oracle's own tests, `oracle/tests/rotary_feed.rs`; over half an hour at the owner's
+    // 0.05 mm). The tip speeds do not depend on the cell: the oracle reads them from the joints.
+    input.resolution.cell = 1.0;
+    let text = include_str!("../../post/tests/golden/linuxcnc/simultaneous-inverse-time.nc");
+    let report = verify(&file, text.to_owned(), &input);
+    assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
+    let speeds: Vec<f64> = report
+        .motion
+        .iter()
+        .filter(|r| r.feed_mode == "inverse_time")
+        .map(|r| r.tip_speed_mm_min)
+        .collect();
+    assert_eq!(speeds.len(), 2, "{:?}", report.motion);
+    for (speed, f) in speeds.iter().zip([300.0, 200.0]) {
+        assert!((speed - f).abs() <= 0.01 * f, "{speed} for {f}");
+    }
+}
+
+/// The oracle's input for M7.10's and M7.11's simultaneous goldens (above).
 fn golden_input() -> (ProgramFile, VerifyInput) {
     use pathcraft_geom::UnitVec3;
     use pathcraft_geom::Vec3;

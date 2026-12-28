@@ -655,12 +655,58 @@ and lands before M2k.3.
 | ID | Work package | h | Done |
 |---|---|---|---|
 | M2k.1 | Send to machine (D148): a preference for the sender's command line with a `{file}` placeholder (argument splitting without a shell, a missing placeholder an error at the preference), *Send to machine* in the ribbon and the Program's inspector, enabled exactly when *Export* is; the program's bytes as *Export* writes them into a file in the cache folder named after the job; the program started directly, a start failure shown with the OS's message; desktop only (no command, no MCP or control-channel method); action tests with a stand-in program that records its argument | 6 | |
-| M2k.2 | Oracle (oracle-only session, D33; assigned by the owner): `reference::tabs` reads `tabs.shape: triangle` (D149): the tab's material a triangle on its span, from the bottom at both ends of `width` to `height` at the middle; material cut from it is a gouge and material left above it outside the tab is leftover, as for a rectangular tab; tests with a correct triangular tab, a flank cut too low and a tab left rectangular | 4 | |
-| M2k.3 | Triangular tabs (D149): `tabs.shape` (`rect` default, `triangle`) in the job, schema regenerated (additive, D27); the profile's stretches climb and descend the flanks at feed below the tab top; a flank steeper than the tool's `max_ramp_angle` refused at `tabs/shape`; the editor's choice; a corpus job with triangular tabs, verified (after M2k.2) | 5 | |
+| M2k.2 | Oracle (oracle-only session, D33; assigned by the owner): `reference::tabs` reads `tabs.shape: triangle` (D149): the tab's material what a flat end mill leaves with its tip on a triangle on its span, from the bottom at both ends of `width` to `height` at the middle; material cut more than `gouge_mm` below it is a blocking `gouge` (D150), material above it is judged as at a rectangular tab; tests with a correct triangular tab, a flank cut just past `gouge_mm` too low and a tab left rectangular | 4 | |
+| M2k.3 | Triangular tabs (D149): `tabs.shape` (`rect` default, `triangle`) in the job, schema regenerated (additive, D27); the profile's stretches climb and descend the flanks at feed below the tab top; flat end mills only, and a flank steeper than the tool's ramp limit refused at `tabs/shape` (D150); the engine passes a triangular tab to the oracle as one; the editor's choice; a corpus job with triangular tabs, verified (after M2k.2) | 5 | |
 
 Exit criteria:
 - [ ] *Send to machine* starts the configured program with a file byte-identical to *Export*'s, only for a verified program (action tests), and is reachable from no command.
 - [ ] The corpus job with triangular tabs passes the oracle with no gouge, its leftover at the tabs only.
+
+## M2l — The owner's review of the examples and the usability review (≈ 121 h)
+
+Blocked by: —
+
+Goal: the findings of the owner's review of the examples and of a usability review from a hobby
+user's view (both 2026-12-27): every built-in example loads and computes or names what it needs,
+the app reads at its default 1280×800 window, long calculations show their progress, drawings get
+a stock with their thickness, fixtures are edited in the setup, the simulation shows move kinds and
+the real tool, every diagnostic with a place can be located, and pocket levels link without
+needless retracts. Packages that wait on an owner question name it; M2l.22 is the oracle's (D33)
+and lands before M2l.23.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2l.1 | Built-in examples: every file a job's `parts[].source.path` names is packed (33 and 37 load), a test loads every built-in example's parts and computes it or gets the error it names; an example whose font is missing is marked so on the start screen with how to set `PATHCRAFT_FONTS_DIR`; the start screen groups examples by kind with a line of their notes; `corpus/README.md` says numbers are package claims and gaps stay reserved; 17's `foot` waterline links `keep_down` | 4 | |
+| M2l.2 | The layout at 1280×800: the ribbon's Add buttons carry short labels (or a categorised strip), the bottom panel takes only the height of what it shows until there is a verification, the inspector gets the rest; a snapshot test at 1280×800 shows an operation editor's main section | 5 | |
+| M2l.3 | Calculation progress: the busy overlay and the program bar name the stage (planning operation k of n by name, linking, posting, verifying) with a progress bar, and which operations came from the cache | 4 | |
+| M2l.4 | Adaptive planning time: the morph field's wall bounds computed once and its outer edges looked up in the existing spatial index; output byte-identical (goldens unchanged), 17's planning time measured before and after | 2 | |
+| M2l.5 | Stock for drawings: *Fit to part* on a part without thickness fills X and Y only, keeps the typed thickness and puts the drawing on the top face; the fit margin is kept after *Add*; the stock is drawn while the form is edited | 3 | |
+| M2l.6 | Fixtures in the setup inspector: a list of the setup's fixture boxes (name, size and position) with add, edit and remove, drawn in the 3D view, written with the existing format and judged by the existing oracle checks | 7 | |
+| M2l.7 | Drill checks before calculation: a tool larger than a selected hole is refused naming both diameters and the contour; the tool chooser offers only tools the operation accepts; the drill editor needs no cut feed, shows the hole-diameter filter outside *Advanced*; advice names no operation that does not exist; new operations are named by their kind | 4 | |
+| M2l.8 | Move kinds in the simulation: the post tags each program line with its move class, `sim.stock`'s path carries it (additive, D27), playback colours rapid, feed, plunge, lead and link as the preview does; the hidden-path class no longer shares the rotary class's number | 6 | |
+| M2l.9 | The real tool in the simulation: `sim.stock`'s tools carry the cutter's profile sampled from `Tool::radius_at` (additive), playback draws its rings and silhouette for every cutter kind | 4 | |
+| M2l.10 | Laser setups play back: on the uncut stock box with the program's path, beam-on moves drawn as burns; the `no_stock_model` explanation no longer blames the stock shape | 3 | |
+| M2l.11 | Rotary playback in step with the frame: `sim.advance` runs on the engine thread while tool and path keep moving (49); the region of a rotary stock goes out thinned or in changed tiles so a part of 51's size plays within the app's cell cap | 8 | |
+| M2l.12 | Diagnostics with a place: a strategy diagnostic carries an optional point (a shared change first), the engine's `Location` passes it on, *Locate* goes to it (14); coordinates in messages are rounded to the job's display decimals; user text names no decision IDs | 4 | |
+| M2l.13 | A setup judged against a fixed model says so: when a setup with `verify_part` fails with gouges, the Verify tab names the fixed model and offers to judge against the drawing (15) | 3 | |
+| M2l.14 | A file-dialog fallback: when the native dialog fails, a built-in path prompt opens for import and export | 2 | |
+| M2l.15 | Geometry picking: the selection banner's chips read as filters, and the banner offers picking every circle of the clicked one's diameter | 3 | |
+| M2l.16 | A quieter editor: the adaptive editor keeps on/off, engagement and stepover in the main section with the allowance, the rest under *Advanced*; *Add 3D* and *Add laser* greyed out with the reason where the job or machine cannot use them; *Duplicate* (Ctrl+D) and *Copy to setup* in the operation's menu | 5 | |
+| M2l.17 | A setup's view dims the parts none of its operations or its `verify_part` use (47), and 47's notes name the plug setup | 3 | |
+| M2l.18 | The default entry as a preference for new operations; a new pocket on closed regions and a new Z-level roughing default to a helix with the format's helix values (D155), an operation that takes no helix (`adaptive`, adaptive Z-level, D71) keeps its own entry, open profiles keep plunge; a job's `entry` and the format's default are unchanged | 2 | |
+| M2l.19 | A chip-load helper in the feeds section (D154): chip load × flutes × rpm, capped by the machine's spindle range and the machine's feed limits, marked "estimate"; no built-in chip loads, the user types one; no new feed presets until the owner gives their values | 4 | |
+| M2l.20 | Pocket and Z-level links within a level: a pocket's finishing passes continue the clearing's chain, a level's pieces link through cleared area without a retract, sliver loops whose material the neighbouring passes remove are left out (08, 18, 20); architecture §3's link rule follows | 12 | |
+| M2l.21 | Smoother roughing on the upper levels: adaptive Z-level keeps a level's morphed passes unless they cost more than 30 % more than its cheapest other plan (D152; every level of 17 morphed, its rough about 3.7 % longer), and offset rings grown from the part and clipped to the stock with slivers filtered (18, 20) | 13 | |
+| M2l.22 | Oracle (oracle-only session, D33; assigned by the owner): a drill's cone tip in the sweep (D151) and any move in material that is not along the tool axis refused, with tests for a correct hole, a hole cut too deep at the tip and a sideways move in material | 8 | |
+| M2l.23 | A drill tool kind (D151): `drill { d, point_angle }` in the tool format (additive, D27), schema regenerated, refused by every operation but `drill`, its depth to the tip; the library's editor and drawing; a corpus job drilling with it, verified (after M2l.22) | 7 | |
+| M2l.24 | The control channel's `job.open` and `job.close` refresh the window's workspace, as the user's own actions do | 1 | |
+| M2l.25 | Bundled single-line fonts (D153): the nine Hershey and nine EMS SVG fonts committed unmodified from Evil Mad Scientist's distribution, each file's licence read, with their `ATTRIBUTION.md` rows, the Hershey notice and `OFL.txt`; the engine finds them after `PATHCRAFT_FONTS_DIR` on every front end; the licences in every package and the About box; example 36 engraves with a bundled font and runs without a font directory | 4 | |
+
+Exit criteria:
+- [ ] Every built-in example loads and computes, or names the font or input it needs (the example test of M2l.1).
+- [ ] At 1280×800 the ribbon's Add buttons are labelled and an operation editor's main section is visible without scrolling (snapshot test).
+- [ ] Every diagnostic that names a point is located by *Locate* (findings tests).
+- [ ] Examples 08, 18 and 20 enter each level's area once per connected region, and their goldens verify.
 
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
@@ -1065,9 +1111,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - D42: whether automatic recalculation is fast enough for large jobs (manual until then), and how
   much simulation and verification productive use needs.
 - Patent freedom-to-operate review before adaptive Stage B (the owner commissions it).
-- The `drill` cutter kind: architecture §3 names it with the M5 kinds, the M5 oracle work does
-  not (V-bit, chamfer mill, engraver); drilling takes flat end mills until the owner decides
-  whether a drill's sweep joins the oracle (an oracle package of its own).
 - A laser-only machine (an engraver without a spindle): `spindle` is required in
   `pathcraft.machine/1`, so the machine library's laser machines are routers with a spindle and a
   laser module; a machine without a spindle needs a format change (D27).
@@ -1472,6 +1515,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   controller handles M6 (LinuxCNC) still gets one file per tool until a post writes M6.
 - engine `cycle_time.rs` `positive()` accepts a subnormal `max_feed`, so a rate ratio can come
   out infinite (found in M7.4's review).
+- *Select geometry* on a solid's faces drops the job's face entries the scene does not name
+  (`geometry_mode::start_of_faces`), and *Done* writes the list without them (rule 2). The edges
+  keep theirs with a banner note (M2j.17); the faces should do the same.
 
 **Nesting** (the job format of M5.17; architecture §3 "Nesting")
 

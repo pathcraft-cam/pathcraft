@@ -3481,6 +3481,14 @@
               "type": "null"
             }
           ]
+        },
+        "stepover": {
+          "description": "Distance between levels along the surface in **mm** (M2m.9), above 0 and at most the\neffective tool diameter: the levels lie closer where the finished faces are shallow, so\nthat the surface between two levels is at most this long, and at most\n`heights.step_down` apart. Default: none, the levels evenly spread at most\n`heights.step_down` apart.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "additionalProperties": false
