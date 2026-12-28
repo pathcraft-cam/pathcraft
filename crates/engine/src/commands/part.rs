@@ -503,11 +503,31 @@ pub(crate) fn anchor_of(
     if part.anchor.is_file_zero() {
         return Ok(([0.0; 3], Vec::new()));
     }
+    page_not_yet(index, part)?;
     let (own, d) = own_box(ctx, loaded, index, part)?;
     Ok((
         crate::pose::anchor_point(&part.anchor, own, &part.transform),
         d,
     ))
+}
+
+/// A page anchor (M2m.13) is refused until the drawings' pages are read, never taken for the
+/// box.
+fn page_not_yet(index: usize, part: &pathcraft_job::Part) -> Result<(), CommandError> {
+    if part.anchor.is_page() {
+        return Err(CommandError::new(
+            code::UNSUPPORTED,
+            format!(
+                "part `{}`'s anchor is a point of its page, which is not supported yet; anchor \
+                 it at a point of its box",
+                part.id
+            ),
+        )
+        .at(crate::Location::Job {
+            pointer: format!("/parts/{index}/anchor"),
+        }));
+    }
+    Ok(())
 }
 
 /// The box of part `index` in its own frame (file coordinates after unit conversion): the part
@@ -970,6 +990,7 @@ impl Command for Pose {
         let own_box = if part.anchor.is_file_zero() {
             None
         } else {
+            page_not_yet(index, part)?;
             let (b, d) = own_box(ctx, &loaded, index, part)?;
             diagnostics.extend(d);
             Some(b)

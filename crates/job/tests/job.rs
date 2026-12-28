@@ -1389,3 +1389,35 @@ fn chamfer_parses_with_its_defaults_and_is_validated() {
         one("unsupported", &format!("{op}/geometry/select"))
     );
 }
+
+/// A page anchor (M2m.13): a drawing's, read and written back; a solid has no page.
+#[test]
+fn a_page_anchor_is_a_drawings() {
+    let page = json!({ "page": { "x": "min", "y": "mid", "z": "min" } });
+    let drawing = |v: &mut Value| {
+        v["parts"][0]["source"]["format"] = json!("svg");
+        v["parts"][0]["source"]["path"] = json!("marks.svg");
+        v["parts"][0]["anchor"] = page.clone();
+    };
+    let mut v = base();
+    drawing(&mut v);
+    let job = parse(&v).unwrap();
+    let want = Anchor::Page(BoxPoint {
+        x: Along::Min,
+        y: Along::Mid,
+        z: Along::Min,
+    });
+    assert_eq!(job.parts[0].anchor, want);
+    assert!(want.is_page() && !want.is_file_zero());
+    assert_eq!(serde_json::to_value(want).unwrap(), page);
+    // The point of a page is taken as of a box, from the page's corners.
+    assert_eq!(
+        want.point([0.0, 0.0, 0.0], [200.0, 28.0, 0.0]),
+        [0.0, 14.0, 0.0]
+    );
+    // A solid: no page.
+    assert_eq!(
+        errors(|v| v["parts"][0]["anchor"] = page.clone()),
+        one("invalid_value", "/parts/0/anchor")
+    );
+}
