@@ -1,6 +1,7 @@
-//! A small G-code writer for the tests that run the oracle on linked pose chains: the post
-//! writes no `Simultaneous` block before M7.10. It writes the joint values `kin::ik` gives each
-//! move's pose and hints, on a machine with linear joints X, Y, Z and the rotary joint A.
+//! Test-only: a small G-code writer for the tests that run the oracle on linked pose chains,
+//! since the post writes no `Simultaneous` block before M7.10. It is no post: it writes the
+//! joint values `kin::ik` gives each move's pose and hints, on a machine with linear joints X,
+//! Y, Z and the rotary joint A, and nothing outside the tests uses it.
 
 use pathcraft_geom::m;
 use pathcraft_ir::Item;
