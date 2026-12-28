@@ -1066,4 +1066,15 @@ fn a_saved_example_reads_its_built_in_part() {
         .unwrap();
     assert!(crate::load::is_absolute("builtin:examples/x/part.dxf"));
     assert!(!crate::load::is_absolute("part.dxf"));
+    // Only the schemes PathCraft serves: any other `name:` is a relative path, read beside the
+    // job file.
+    assert!(!crate::load::is_absolute("ab:c/part.stl"));
+    assert_eq!(
+        crate::load::sibling(Some("/w/jobs/a.json"), "ab:c/part.stl"),
+        "/w/jobs/ab:c/part.stl"
+    );
+    assert_eq!(
+        crate::load::relative_path("/w/jobs/a.json", "/w/jobs/ab:c/part.stl").as_deref(),
+        Some("ab:c/part.stl")
+    );
 }

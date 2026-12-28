@@ -156,9 +156,9 @@ pub(crate) fn no_open_job() -> CommandError {
     )
 }
 
-/// A path from the root (`/…`, `\\…`), with a drive letter (`C:…`), or with a front end's
-/// own scheme of more than one letter before any separator (`builtin:examples/…`, the built-in
-/// examples, M2m.15): none is read beside the job file.
+/// A path from the root (`/…`, `\\…`), with a drive letter (`C:…`), or with one of the front
+/// ends' own [`SCHEMES`] (`builtin:examples/…`, the built-in examples, M2m.15): none is read
+/// beside the job file.
 pub(crate) fn is_absolute(path: &str) -> bool {
     path.starts_with('/')
         || path.starts_with('\\')
@@ -166,11 +166,19 @@ pub(crate) fn is_absolute(path: &str) -> bool {
         || has_scheme(path)
 }
 
-/// Whether `path` starts with a scheme of more than one letter (`builtin:`), before any
-/// separator; one letter is a drive.
+/// The schemes of the paths PathCraft's front ends serve themselves: `builtin:`, the built-in
+/// examples and machines (`pathcraft-mcp`'s `library::BUILTIN`).
+const SCHEMES: [&str; 1] = ["builtin:"];
+
+/// The scheme `path` starts with, one of [`SCHEMES`]; any other `name:` (a relative path such
+/// as `ab:c/part.stl`) is no scheme.
+fn scheme(path: &str) -> Option<&'static str> {
+    SCHEMES.into_iter().find(|s| path.starts_with(s))
+}
+
+/// Whether `path` starts with one of the [`SCHEMES`].
 fn has_scheme(path: &str) -> bool {
-    let head = path.split(['/', '\\']).next().unwrap_or_default();
-    head.find(':').is_some_and(|i| i > 1)
+    scheme(path).is_some()
 }
 
 /// `rel` resolved against the directory of `base` (a file path); absolute paths stay. Under a
@@ -198,12 +206,11 @@ const VERBATIM: &str = r"\\?\";
 /// built-in examples), `/` for any other absolute path, or empty for a relative one. `None`
 /// when `..` climbs above an absolute root.
 fn components(path: &str) -> Option<(String, Vec<String>)> {
-    // A scheme of more than one letter before any separator (one letter is a drive).
-    let head = path.split(['/', '\\']).next().unwrap_or_default();
-    if let Some(i) = head.find(':').filter(|&i| i > 1) {
-        let (scheme, rest) = path.split_at(i + 1);
+    // A front end's own scheme (`builtin:`) is a root of its own.
+    if let Some(s) = scheme(path) {
+        let rest = path.get(s.len()..).unwrap_or_default();
         let (_, parts) = components(&format!("/{rest}"))?;
-        return Some((scheme.to_owned(), parts));
+        return Some((s.to_owned(), parts));
     }
     let (p, unc) = match path.strip_prefix(VERBATIM) {
         Some(rest) => match rest.strip_prefix(r"UNC\") {
