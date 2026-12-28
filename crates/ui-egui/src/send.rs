@@ -162,12 +162,54 @@ pub fn check(line: &str) -> Result<(), String> {
     command(line, "file.nc").map(|_| ())
 }
 
-/// The path of `name` in the folder `dir` (absolute, as the host gave it).
-fn in_folder(dir: &str, name: &str) -> Option<String> {
-    std::path::Path::new(dir)
-        .join(name)
-        .to_str()
+/// Device names Windows reserves in every folder, whatever the extension.
+const RESERVED: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// `name` (the job's name, from the job file: hostile) as one file name and nothing else: path
+/// separators, a drive's colon, the characters Windows refuses in a name and control
+/// characters become `_`, as does a leading dot (no hidden file, no `..`); a Windows device
+/// name gets a `_` before it; nothing left is `job.nc`.
+pub fn file_name(name: &str) -> String {
+    let mut out: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    if out.starts_with('.') {
+        out.replace_range(..1, "_");
+    }
+    let stem = out.split('.').next().unwrap_or_default().trim_end();
+    if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(stem)) {
+        out.insert(0, '_');
+    }
+    if out.trim().is_empty() {
+        return "job.nc".to_owned();
+    }
+    out
+}
+
+/// The path of the file `name` in the folder `dir` (absolute, as the host gave it): `name` is
+/// made one file name ([`file_name`]), and the path is refused unless it is that name right in
+/// `dir`.
+fn in_folder(dir: &str, name: &str) -> Result<String, String> {
+    let name = file_name(name);
+    let folder = std::path::Path::new(dir);
+    let path = folder.join(&name);
+    let whole = std::path::Path::new(&name).file_name() == Some(std::ffi::OsStr::new(&name));
+    if !whole || path.parent() != Some(folder) {
+        return Err(format!(
+            "the file name {name} would leave the cache folder {dir}; nothing was written"
+        ));
+    }
+    path.to_str()
         .map(str::to_owned)
+        .ok_or_else(|| format!("the cache folder {dir} is no usable path"))
 }
 
 /// A send under way: the file and the sender's command for it.
@@ -293,12 +335,12 @@ impl Shell {
         let name = self
             .export_file_name()
             .unwrap_or_else(|| "job.nc".to_owned());
-        let Some(path) = in_folder(&folder, &name) else {
-            self.send_error(
-                code::NO_SENDER,
-                format!("Send to machine: the cache folder {folder} is no usable path"),
-            );
-            return;
+        let path = match in_folder(&folder, &name) {
+            Ok(p) => p,
+            Err(e) => {
+                self.send_error(code::NO_SENDER, format!("Send to machine: {e}"));
+                return;
+            }
         };
         let (program, args) = match command(&line, &path) {
             Ok(c) => c,
@@ -356,6 +398,13 @@ impl Shell {
             .iter()
             .map(|f| f["path"].as_str().unwrap_or_default())
             .collect();
+        if files.is_empty() {
+            self.send_error(
+                code::SEND_FAILED,
+                "Send to machine: job.run wrote no file; the sender was not started".to_owned(),
+            );
+            return;
+        }
         if written != s.shown {
             // Cannot happen while the pipeline is deterministic; never silent if it does.
             self.send_error(
@@ -494,6 +543,41 @@ mod tests {
         );
         assert!(check(&long).unwrap_err().contains("longer"));
         assert_eq!(check("sender {file}"), Ok(()));
+    }
+
+    /// The job's name is hostile: a name that climbs out of the folder, an absolute path, a
+    /// name with separators, a drive, a device or a hidden file stays one file right in the
+    /// cache folder.
+    #[test]
+    fn the_file_stays_in_the_cache_folder() {
+        let dir = if cfg!(windows) {
+            r"C:\cache\pathcraft"
+        } else {
+            "/cache/pathcraft"
+        };
+        let sep = std::path::MAIN_SEPARATOR;
+        for (name, file) in [
+            (
+                "../../../home/me/gcode/fixture.nc",
+                "_._.._.._home_me_gcode_fixture.nc",
+            ),
+            ("/home/me/gcode/fixture.nc", "_home_me_gcode_fixture.nc"),
+            (r"C:\gcode\fixture.nc", "C__gcode_fixture.nc"),
+            ("a/b.nc", "a_b.nc"),
+            ("..", "_."),
+            (".hidden.nc", "_hidden.nc"),
+            ("NUL.nc", "_NUL.nc"),
+            ("con", "_con"),
+            ("tab\tname.nc", "tab_name.nc"),
+            ("", "job.nc"),
+            ("block-top.nc", "block-top.nc"),
+        ] {
+            assert_eq!(file_name(name), file, "{name}");
+            let path = in_folder(dir, name).unwrap();
+            assert_eq!(path, format!("{dir}{sep}{file}"), "{name}");
+            let p = std::path::Path::new(&path);
+            assert_eq!(p.parent(), Some(std::path::Path::new(dir)), "{name}");
+        }
     }
 
     /// A program that is not there is an error with the system's message, and nothing panics.

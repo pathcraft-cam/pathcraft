@@ -377,9 +377,174 @@ fn a_sender_that_does_not_start_is_an_error_with_the_systems_message() {
     assert!(none.started.borrow().is_empty());
 }
 
+/// The job's name comes from the job file and is hostile: a name that climbs out of the cache
+/// folder or is an absolute path is written as one file right in the cache folder, never over
+/// another file (the program of another job, say).
+#[test]
+fn a_hostile_job_name_stays_in_the_cache_folder() {
+    for name in [
+        "../../../out/fixture",
+        crate::abs!("/out/fixture"),
+        "sub/fixture",
+        "..",
+    ] {
+        let files = block_files();
+        let send = TestSend::new();
+        let mut h = ui_with(&files, Some("sender {file}"), Some(&send));
+        let mut job = block_job(100.0, false);
+        job["meta"]["name"] = json!(name);
+        open(&mut h, job);
+        click(&mut h, "Calculate all");
+        click(&mut h, "Job");
+        click(&mut h, SEND);
+        let written = files.written();
+        assert_eq!(written.len(), 1, "{name}: {written:?}");
+        let path = std::path::Path::new(&written[0]);
+        assert_eq!(path.parent(), Some(std::path::Path::new(CACHE)), "{name}");
+        assert_eq!(
+            written[0],
+            format!(
+                "{CACHE}{}{}",
+                std::path::MAIN_SEPARATOR,
+                crate::send::file_name(&format!("{name}.nc"))
+            )
+        );
+        assert!(
+            files.get(crate::abs!("/out/fixture.nc")).is_none(),
+            "{name}"
+        );
+        assert_eq!(send.started.borrow().len(), 1, "{name}");
+        assert_eq!(send.started.borrow()[0].1, [written[0].clone()], "{name}");
+    }
+}
+
+/// The block job with a second tool and a second facing pass with it: two files, one per tool.
+fn two_tool_job() -> serde_json::Value {
+    let mut job = block_job(100.0, false);
+    let mut t2 = job["tools"][0].clone();
+    t2["id"] = json!("flat3");
+    t2["tool"]["number"] = json!(2);
+    t2["tool"]["name"] = json!("3 mm flat");
+    t2["tool"]["cutter"]["d"] = json!(3);
+    t2["tool"]["shank_d"] = json!(3);
+    job["tools"].as_array_mut().unwrap().push(t2);
+    let mut op = job["setups"][0]["operations"][0].clone();
+    op["id"] = json!("op-2");
+    op["tool"] = json!("flat3");
+    job["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(op);
+    job
+}
+
+/// A program split into a file per tool change is written, but the sender, which takes one
+/// file, is not started: the error names the files, in the order to run them.
+#[test]
+fn a_program_of_several_files_starts_no_sender() {
+    let files = block_files();
+    let send = TestSend::new();
+    let mut h = ui_with(&files, Some("sender {file}"), Some(&send));
+    open(&mut h, two_tool_job());
+    click(&mut h, "Calculate all");
+    assert_eq!(h.state().send_ready(), Ok(()));
+    click(&mut h, "Job");
+    click(&mut h, SEND);
+    assert!(send.started.borrow().is_empty());
+    assert!(has_message(&h, code::SEND_FAILED));
+    let sep = std::path::MAIN_SEPARATOR;
+    let t1 = format!("{CACHE}{sep}block.T1.nc");
+    let t2 = format!("{CACHE}{sep}block.T2.nc");
+    assert_eq!(files.written(), [t1.clone(), t2.clone()]);
+    assert!(
+        h.state()
+            .problem_lines()
+            .iter()
+            .any(|l| l.contains("wrote 2 files, one per tool change")
+                && l.contains(&format!("{t1}, {t2}"))),
+        "{:?}",
+        h.state().problem_lines()
+    );
+}
+
+/// D61 for *Send to machine*: a program out of date asks to recalculate first; *Cancel* sends
+/// nothing; *Recalculate* calculates, then writes the newly verified program and starts the
+/// sender with it. A recalculation that fails verification writes and starts nothing.
+#[test]
+fn a_program_out_of_date_is_recalculated_before_it_is_sent() {
+    let files = block_files();
+    let send = TestSend::new();
+    let mut h = ui_with(&files, Some("sender {file}"), Some(&send));
+    open(&mut h, block_job(100.0, false));
+    click(&mut h, "Calculate all");
+    let changed = h.state_mut().edit(
+        "op.update",
+        json!({ "id": "op-1", "changes": { "feeds": { "cut": 1000 } } }),
+    );
+    assert!(changed.is_some());
+    h.run();
+    assert_eq!(
+        h.state().send_ready(),
+        Ok(()),
+        "out of date does not lock it"
+    );
+    click(&mut h, "Job");
+    click(&mut h, SEND);
+    let ask = h.state().recalculate_prompt().cloned().unwrap();
+    assert_eq!(ask.via, crate::export::Via::Send);
+    click(&mut h, crate::export::CANCEL);
+    assert!(files.written().is_empty());
+    assert!(send.started.borrow().is_empty());
+
+    let from = h.state().log().len();
+    click(&mut h, SEND);
+    click(&mut h, crate::export::RECALCULATE);
+    let sent = format!("{CACHE}{}block.nc", std::path::MAIN_SEPARATOR);
+    let runs: Vec<_> = h.state().log()[from..]
+        .iter()
+        .filter(|r| r.id == "job.run")
+        .map(|r| r.params.clone())
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            json!({ "session": true, "setup": "top" }),
+            json!({ "session": true, "setup": "top", "output": sent }),
+        ]
+    );
+    let shown = h.state().program_files("top");
+    let bytes = files.get(&sent).unwrap();
+    assert_eq!(bytes, shown[0].1.as_bytes(), "the newly verified program");
+    assert!(shown[0].1.contains("F1000"));
+    assert_eq!(send.started.borrow().len(), 1);
+
+    // A clamp in the facing passes' way: out of date, and the recalculation fails.
+    let files = block_files();
+    let send = TestSend::new();
+    let mut h = ui_with(&files, Some("sender {file}"), Some(&send));
+    open(&mut h, block_job(100.0, false));
+    click(&mut h, "Calculate all");
+    let clamp = block_job(100.0, true)["setups"][0]["fixtures"].clone();
+    let changed = h.state_mut().edit(
+        "job.edit",
+        json!({ "patch": [{ "op": "add", "path": "/setups/0/fixtures", "value": clamp }] }),
+    );
+    assert!(changed.is_some());
+    h.run();
+    click(&mut h, "Job");
+    click(&mut h, SEND);
+    click(&mut h, crate::export::RECALCULATE);
+    assert!(files.written().is_empty(), "{:?}", files.written());
+    assert!(send.started.borrow().is_empty());
+    assert!(has_message(&h, code::EXPORT_LOCKED));
+    assert!(h.state().send_ready().is_err());
+}
+
 /// D148: no registry command starts a program, so no MCP tool or control-channel request
-/// (which run registry commands, or read the UI) can; *Send to machine* runs `job.run`, which
-/// writes a file and starts nothing.
+/// (they run registry commands, or read the UI) can: the engine and the MCP server hold no
+/// process start, no command is named for one, and in the shell only the two buttons (the
+/// ribbon's and the Program's inspector's) call *Send to machine*, the control channel never.
+/// *Send to machine* runs `job.run`, which writes a file and starts nothing.
 #[test]
 fn no_command_reaches_the_sender() {
     let registry = pathcraft_engine::Registry::new();
@@ -392,4 +557,49 @@ fn no_command_reaches_the_sender() {
     }
     let action = crate::actions::action(SEND).unwrap();
     assert_eq!(action.commands, ["job.run"]);
+
+    /// The `.rs` files under `dir`, with their text.
+    fn sources(dir: &std::path::Path, out: &mut Vec<(PathBuf, String)>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                sources(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                let text = std::fs::read_to_string(&p).unwrap();
+                out.push((p, text));
+            }
+        }
+    }
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for krate in ["engine", "mcp"] {
+        let mut files = Vec::new();
+        sources(&crates.join(krate).join("src"), &mut files);
+        assert!(!files.is_empty(), "{krate}");
+        for (p, text) in files {
+            assert!(
+                !text.contains("process::Command") && !text.contains("Command::new("),
+                "{} starts a process",
+                p.display()
+            );
+        }
+    }
+    let mut shell = Vec::new();
+    sources(&crates.join("ui-egui").join("src"), &mut shell);
+    let mut callers: Vec<String> = shell
+        .iter()
+        .filter(|(p, text)| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            !name.ends_with("tests.rs")
+                && !name.ends_with("send.rs")
+                && (text.contains(".send_to_machine()") || text.contains(".write_send("))
+        })
+        .map(|(p, _)| {
+            p.strip_prefix(crates.join("ui-egui").join("src"))
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    callers.sort();
+    assert_eq!(callers, ["editors/nodes.rs", "export.rs", "ribbon.rs"]);
 }
