@@ -500,7 +500,10 @@ boss). The faces are one cylinder when every normal lies within 0.01° of across
 every vertex within 1e-3 mm of the fitted radius (the owner's values, D139); anything else
 (a plane among them, two cylinders, a hole and a boss together) is `invalid_job` naming the
 face. The checks before planning, in the workpiece frame: an axis other than +Z (within
-0.01°) is `unsupported_axis_mode` (rule 7); a `side` that contradicts the faces (`external`
+0.01°) is `unsupported_axis_mode` (rule 7); faces that leave part of the circle about the axis
+open (a rounded corner, a pocket's corner radius) are `invalid_job` naming how much they cover,
+since the thread is a full helix (the gap is measured against the widest angle one of their
+facets spans, `engine::faces::open_arc`); a `side` that contradicts the faces (`external`
 on a hole, `internal` on a boss) is `invalid_job` naming the faces, not a warning (D132's user
 override does not apply: a hole cannot carry an external thread); the faces' extent along the
 axis sets `heights.bottom` and `heights.top` when the job gives none, and a given one outside
