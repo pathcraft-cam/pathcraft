@@ -95,6 +95,24 @@ impl CommandRecord {
     }
 }
 
+/// The oracle's code of a gouge (oracle.md): material cut where the part stands.
+const GOUGE: &str = "gouge";
+
+/// The Verify tab's button that judges a setup against its drawing in place of its fixed model
+/// (M2l.13).
+pub const JUDGE_AGAINST_DRAWING: &str = "Judge against the drawing";
+
+/// What the Verify tab says of a setup judged against the fixed model `part` that fails with
+/// gouges (M2l.13).
+fn fixed_model_words(part: &str) -> String {
+    format!(
+        "This setup is judged against the fixed model `{part}` (its model to verify against), \
+         which may not match the edited operations: a tab or a hole changed since the model was \
+         made shows as a gouge. Judge against the drawing to verify the program against a part \
+         derived from the drawing and the operations."
+    )
+}
+
 impl Shell {
     pub(crate) fn bottom_ui(&mut self, ui: &mut Ui) {
         // The panel keeps the height it was given whatever the tab shows: a short tab ("No
@@ -103,6 +121,18 @@ impl Shell {
         // The tabs, with the button that collapses the panel to them (M2b.9).
         self.bottom_tabs(ui);
         ui.add_space(theme::space::XS);
+        // One line high (M2l.2): the tab's line, without the scrolled area under it, which
+        // would need more height.
+        if self.panes.bottom_line {
+            match self.bottom {
+                BottomTab::Verify => self.verify_ui(ui),
+                BottomTab::Gcode => self.gcode_ui(ui),
+                BottomTab::Messages | BottomTab::Commands => {
+                    theme::hint(ui, crate::messages::NO_MESSAGES);
+                }
+            }
+            return;
+        }
         // Locating a finding or a message waits while a long command runs (M2e.8); the
         // G-code and the Commands run nothing.
         match self.bottom {
@@ -115,6 +145,28 @@ impl Shell {
             BottomTab::Gcode => self.gcode_ui(ui),
             BottomTab::Commands => self.commands_ui(ui),
             BottomTab::Messages => self.busy_region(ui, |shell, ui| shell.messages_ui(ui)),
+        }
+    }
+
+    /// Whether the open bottom panel is one line high, its tab row and a line (M2l.2): until
+    /// the selected setup has a current verification it is as high as the shown tab's
+    /// content, one line where that is a line (Verify: "No verification yet"; G-code: "No
+    /// program yet"; Messages: its counts, with no message), and the inspector and the 3D view
+    /// keep the rest. The list of Commands, messages, and a verification get the panel's full
+    /// height, which it then keeps on every tab (the owner's UI review).
+    pub fn bottom_one_line(&self) -> bool {
+        if self.verify_report().is_some() {
+            return false;
+        }
+        match self.bottom {
+            BottomTab::Verify => true,
+            BottomTab::Gcode => !self
+                .setup
+                .as_deref()
+                .and_then(|s| self.ws.calcs.get(s))
+                .is_some_and(|c| c.outcome.is_ok()),
+            BottomTab::Messages => self.msgs.current().is_empty() && self.msgs.earlier().is_empty(),
+            BottomTab::Commands => false,
         }
     }
 
@@ -300,6 +352,24 @@ impl Shell {
         });
         counts.push(format!("{} info", r.total(Level::Info)));
         theme::hint(ui, counts.join(" · "));
+        // A setup judged against a fixed model that fails with gouges (M2l.13): the model may
+        // not match the edited operations (a tab added, a hole moved); offer the drawing.
+        let mut judge_drawing = None;
+        if r.findings.iter().any(|f| f.oracle && f.code == GOUGE)
+            && let Some((index, part)) = self.fixed_model(&setup)
+        {
+            theme::status(ui, theme::Severity::Warning, fixed_model_words(&part));
+            if ui
+                .add(ActionButton::new(JUDGE_AGAINST_DRAWING))
+                .on_hover_text(
+                    "Removes the setup's model to verify against, so the next Calculate judges \
+                     the program against a part derived from the drawing and the operations",
+                )
+                .clicked()
+            {
+                judge_drawing = Some((index, part));
+            }
+        }
         // The cycle-time estimate beside the report (M4.10), its split by operation in the
         // tooltip.
         if let Ok(v) = &calc.outcome
@@ -364,6 +434,53 @@ impl Shell {
         if let Some(i) = locate {
             self.locate(i);
         }
+        if let Some((index, part)) = judge_drawing {
+            self.edit(
+                "job.edit",
+                serde_json::json!({
+                    "patch": [{ "op": "remove", "path": format!("/setups/{index}/verify_part") }],
+                    "summary": format!("verify setup {setup} against its drawing, not `{part}`"),
+                }),
+            );
+        }
+    }
+
+    /// The index of setup `setup` and its `verify_part` where the setup has one and the parts
+    /// its operations name are all drawings, so a part could be derived from the drawing and the
+    /// operations instead (architecture §3, "What a 2D job is verified against").
+    fn fixed_model(&self, setup: &str) -> Option<(usize, String)> {
+        let job = &self.ws.job.as_ref()?.job;
+        let setups = job["setups"].as_array()?;
+        let index = setups.iter().position(|s| s["id"] == setup)?;
+        let s = setups.get(index)?;
+        let part = s["verify_part"].as_str()?.to_owned();
+        let parts = job["parts"].as_array()?;
+        let is_drawing = |id: &str| {
+            parts.iter().any(|p| {
+                p["id"] == id
+                    && p["source"]["format"]
+                        .as_str()
+                        .is_some_and(|f| matches!(f, "dxf" | "svg"))
+            })
+        };
+        // An operation's part as the job reads it (`Job::operation_part`): its own, or the
+        // job's only part.
+        let op_part = |o: &serde_json::Value| -> Option<String> {
+            match (o["geometry"]["part"].as_str(), parts.as_slice()) {
+                (Some(id), _) => Some(id.to_owned()),
+                (None, [only]) => only["id"].as_str().map(str::to_owned),
+                _ => None,
+            }
+        };
+        // As the engine derives one: the parts the operations name (a facing names none) are
+        // all drawings.
+        let ids: Vec<String> = s["operations"]
+            .as_array()?
+            .iter()
+            .filter_map(op_part)
+            .collect();
+        let drawings = !ids.is_empty() && ids.iter().all(|id| is_drawing(id));
+        drawings.then_some((index, part))
     }
 
     fn gcode_ui(&mut self, ui: &mut Ui) {
