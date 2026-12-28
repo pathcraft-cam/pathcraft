@@ -53,60 +53,19 @@ pub(super) fn drop(
     region: &Region,
     radius: f64,
     counted: &dyn Fn(&Track) -> Option<Track>,
-) -> Result<Dropped, String> {
+) -> Dropped {
     let swept_r = radius - CHORD_TOL - edge::SWEEP_MARGIN;
     if swept_r <= 0.0 || paths.len() < 2 {
-        return Ok((paths, 0, None));
+        return (paths, 0, None);
     }
-    let geo = |e: pathcraft_geom::GeomError| e.to_string();
     let mut keep = vec![true; paths.len()];
     let mut first = None;
     for (i, (t, _)) in paths.iter().enumerate() {
         if !t.is_closed() || counted(t).as_ref() != Some(t) {
             continue;
         }
-        let Some(ins) = inside(t) else { continue };
-        if !ins
-            .offset(-radius, OffsetLimits::default())
-            .map_err(geo)?
-            .is_empty()
-        {
-            continue;
-        }
-        let grown =
-            crate::rest::grow(std::slice::from_ref(&ins), radius + CHORD_TOL).map_err(geo)?;
-        let outside = pathcraft_geom::difference(
-            &grown,
-            std::slice::from_ref(region),
-            OffsetLimits::default(),
-        )
-        .map_err(geo)?;
-        let mut material: Vec<Region> =
-            pathcraft_geom::difference(&grown, &outside, OffsetLimits::default()).map_err(geo)?;
-        let bb = ins.bbox();
-        let reach = radius + CHORD_TOL + swept_r;
-        'others: for (j, (o, _)) in paths.iter().enumerate() {
-            if j == i || !keep.get(j).copied().unwrap_or(false) {
-                continue;
-            }
-            let Some(o) = counted(o) else { continue };
-            let mut segs = Vec::new();
-            segments(&o, &mut segs);
-            for (a, b) in segs {
-                material.retain(|r| r.area() >= edge::LEFT_TOL);
-                if material.is_empty() {
-                    break 'others;
-                }
-                if !near(a, b, bb.min, bb.max, reach) {
-                    continue;
-                }
-                let s = Segment { a, b, bulge: 0.0 };
-                material = crate::engagement::remove_swept(&material, &s, swept_r)
-                    .map_err(|e| e.to_string())?;
-            }
-        }
-        material.retain(|r| r.area() >= edge::LEFT_TOL);
-        if material.is_empty() {
+        // A ring whose check fails on the geometry stays, as it would without the check.
+        if redundant(i, t, &paths, &keep, region, radius, swept_r, counted).unwrap_or(false) {
             if let Some(k) = keep.get_mut(i) {
                 *k = false;
             }
@@ -119,7 +78,63 @@ pub(super) fn drop(
         .zip(keep)
         .filter_map(|(p, k)| k.then_some(p))
         .collect();
-    Ok((out, n, first))
+    (out, n, first)
+}
+
+/// Whether the other passes still kept cut all the material the closed pass `t` (number `i`
+/// of `paths`) could cut, where its inside shrunk by the radius is empty; `None` where the
+/// geometry fails.
+#[allow(clippy::too_many_arguments)]
+fn redundant(
+    i: usize,
+    t: &Track,
+    paths: &[(Track, f64)],
+    keep: &[bool],
+    region: &Region,
+    radius: f64,
+    swept_r: f64,
+    counted: &dyn Fn(&Track) -> Option<Track>,
+) -> Option<bool> {
+    let ins = inside(t)?;
+    if !ins
+        .offset(-radius, OffsetLimits::default())
+        .ok()?
+        .is_empty()
+    {
+        return Some(false);
+    }
+    let grown = crate::rest::grow(std::slice::from_ref(&ins), radius + CHORD_TOL).ok()?;
+    let outside = pathcraft_geom::difference(
+        &grown,
+        std::slice::from_ref(region),
+        OffsetLimits::default(),
+    )
+    .ok()?;
+    let mut material: Vec<Region> =
+        pathcraft_geom::difference(&grown, &outside, OffsetLimits::default()).ok()?;
+    let bb = ins.bbox();
+    let reach = radius + CHORD_TOL + swept_r;
+    for (j, (o, _)) in paths.iter().enumerate() {
+        if j == i || !keep.get(j).copied().unwrap_or(false) {
+            continue;
+        }
+        let Some(o) = counted(o) else { continue };
+        let mut segs = Vec::new();
+        segments(&o, &mut segs);
+        for (a, b) in segs {
+            material.retain(|r| r.area() >= edge::LEFT_TOL);
+            if material.is_empty() {
+                return Some(true);
+            }
+            if !near(a, b, bb.min, bb.max, reach) {
+                continue;
+            }
+            let s = Segment { a, b, bulge: 0.0 };
+            material = crate::engagement::remove_swept(&material, &s, swept_r).ok()?;
+        }
+    }
+    material.retain(|r| r.area() >= edge::LEFT_TOL);
+    Some(material.is_empty())
 }
 
 #[cfg(test)]
@@ -171,25 +186,25 @@ mod tests {
         let all = |t: &Track| Some(t.clone());
         let small = square(10.0, 10.0, 10.5, 10.5);
         let paths = vec![(lines(30.0), 0.0), (small.clone(), 0.0)];
-        let (out, n, first) = drop(paths, &region(), 3.0, &all).unwrap();
+        let (out, n, first) = drop(paths, &region(), 3.0, &all);
         assert_eq!((out.len(), n, first), (1, 1, Some(v(10.0, 10.0))));
 
         // The lines stop at y = 18: the ring at y = 25 cuts what nothing else does.
         let high = square(10.0, 25.0, 10.5, 25.5);
         let paths = vec![(lines(18.0), 0.0), (high, 0.0)];
-        let (out, n, _) = drop(paths, &region(), 3.0, &all).unwrap();
+        let (out, n, _) = drop(paths, &region(), 3.0, &all);
         assert_eq!((out.len(), n), (2, 0));
 
         // A ring the tool's sweep does not fill is a pass of its own, never a sliver.
         let big = square(5.0, 5.0, 25.0, 25.0);
         let paths = vec![(lines(30.0), 0.0), (big, 0.0)];
-        let (out, n, _) = drop(paths, &region(), 3.0, &all).unwrap();
+        let (out, n, _) = drop(paths, &region(), 3.0, &all);
         assert_eq!((out.len(), n), (2, 0));
 
         // Lines that may not count leave the small ring standing.
         let none = |_: &Track| None;
         let paths = vec![(lines(30.0), 0.0), (small, 0.0)];
-        let (out, n, _) = drop(paths, &region(), 3.0, &none).unwrap();
+        let (out, n, _) = drop(paths, &region(), 3.0, &none);
         assert_eq!((out.len(), n), (2, 0));
     }
 }

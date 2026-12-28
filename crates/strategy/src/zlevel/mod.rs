@@ -711,8 +711,7 @@ pub fn plan_with_report(
                 pocket::clear(region, &zone, &raw, budget, &ctx.cancel).map_err(clear_err)?;
             // Rings the other passes make redundant (`sliver`); the edge ring is checked next.
             let kept = |t: &Track| edge::kept_part(t, smin, smax);
-            let (found, slivers, first) = sliver::drop(found, region, radius, &kept)
-                .map_err(|e| geo(format!("the material at z = {}: {e}", num(level.z))))?;
+            let (found, slivers, first) = sliver::drop(found, region, radius, &kept);
             if let Some(p) = first {
                 out.slivers.push((level.z, slivers, p));
             }
