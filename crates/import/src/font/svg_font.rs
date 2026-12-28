@@ -44,8 +44,14 @@ const MAX_UNITS: f64 = 1e6;
 /// (`<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "…">`, as the bundled Hershey fonts
 /// start, D153). Such a declaration declares no entities, and the parser never fetches the
 /// external DTD, so it is read; one with an internal subset (`[…]`, where entities are
-/// declared) stays refused.
+/// declared) stays refused. The parser's DTD switch holds for the whole document, so the text
+/// must hold exactly one `<!DOCTYPE` and no `<!ENTITY` anywhere: a decoy declaration in a
+/// comment before a real one with a subset would otherwise open the door to entity expansion
+/// (review of #234). A font with either in a comment is refused, the safe side.
 pub(crate) fn external_doctype_only(text: &str) -> bool {
+    if text.matches("<!DOCTYPE").count() != 1 || text.contains("<!ENTITY") {
+        return false;
+    }
     let Some(start) = text.find("<!DOCTYPE") else {
         return false;
     };
