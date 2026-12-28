@@ -469,6 +469,16 @@ before any face is looked up. Reading the same file again gives the same faces, 
 part's transform. The check is on the file, not on a face's shape: a changed file invalidates
 every face selection on it, and a change of the tessellation invalidates none.
 
+**A part's file replaced (M2n.3).** `part.replace` points a part at another file and keeps what
+refers to the part. It is the one place a selection moves to another file, and it never moves an
+index: a picked face (or edge) is carried only when the new file has a face of exactly the same
+triangles (an edge: the same chain of vertices), bit for bit in the part's placement, and is
+then named by that face's entry in the new file. Why exact: any tolerance would be a guess at
+which face the user meant, and a wrong guess cuts a face nobody picked. Every face not carried
+is a `face_lost` warning naming its operation and leaves the selection; an operation left with
+none is switched off and selects `all` (`selection_lost`). The rule and its cases are in
+`engine::commands::replace`.
+
 Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline,
 on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j, and the thread, D139; a strategy
 that does not cut faces, `strategy::cuts_faces`, refuses them with `unsupported` at
@@ -1771,8 +1781,9 @@ editing, with its undo and redo stacks (`job.new`, `job.open`, `job.close`, `job
 `op.remove`, `op.move`, `job.rename`, `job.nest` (a setup's instances packed onto its stock,
 "Nesting" in §3), `part.transform` (a part's transform changed by steps,
 move, turn, mirror, scale and lay flat, in the job frame or a setup's workpiece frame; exact at
-quarter turns and axis mirrors, its moved column on the placement grid), `job.undo` and
-`job.redo`. An item's id is its one name,
+quarter turns and axis mirrors, its moved column on the placement grid), `part.replace` (a part
+pointed at a moved or a revised file, keeping what refers to it; "Face selections" in §3),
+`job.undo` and `job.redo`. An item's id is its one name,
 unique per kind (operations across the job) and 1 to 64 of the POSIX portable file name
 characters (A-Z a-z 0-9 - _ .), since a setup's id is part of an export's suggested file name:
 `job.rename` changes it together with every field that names the item, which the job
@@ -1898,7 +1909,8 @@ a desktop app's working directory is wherever its launcher started it) and the t
 and its thread), and optionally a `WorkClock` (`lib.rs`) that bounds
 playback's work per frame; without one, the buttons that need it are disabled with the reason, and
 without a `WorkClock` one `sim.advance` call reaches the step. A long command (`busy::LONG`:
-`job.run`, `job.nest`, `sim.render_png`, `sim.stock`, `part.import`, `view.scene`) goes through
+`job.run`, `job.nest`, `sim.render_png`, `sim.stock`, `part.import`, `part.replace`, `view.scene`) goes
+through
 `Dispatch::start` and `poll`; the app's dispatcher is a worker thread that owns the engine and runs
 every command in order (M2e.8), and the defaults run it at once, with the same result. While one
 runs the shell invokes nothing: frames keep drawing, every action that would run a command is

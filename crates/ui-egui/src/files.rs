@@ -482,7 +482,7 @@ impl Shell {
     }
 
     /// Puts `path` first in the recent files and stores the list.
-    fn remember(&mut self, path: &str, kind: FileKind) {
+    pub(crate) fn remember(&mut self, path: &str, kind: FileKind) {
         if self.files.settings.is_none() {
             return;
         }

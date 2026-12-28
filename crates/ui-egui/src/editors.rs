@@ -1760,6 +1760,9 @@ impl Shell {
             .forms
             .get(&key)
             .is_some_and(|f| f.source == view && f.changed());
+        // *Replace file…* (M2n.3): the part read from a moved or a revised file.
+        self.replace_file_ui(ui, id, dirty);
+        ui.add_space(theme::space::XS);
         self.anchor_ui(ui, i, &part, dirty);
         // *Align with stock* (M2h.9): the anchor onto the same point of the stock's box.
         self.align_ui(ui);

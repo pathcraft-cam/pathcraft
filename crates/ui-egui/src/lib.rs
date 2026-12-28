@@ -61,6 +61,7 @@ pub mod pcb;
 pub mod placement;
 pub mod prefs;
 pub mod program_bar;
+pub mod replace_file;
 mod ribbon;
 pub mod rotary;
 pub mod selection;

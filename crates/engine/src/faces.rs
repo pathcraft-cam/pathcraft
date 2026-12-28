@@ -249,6 +249,23 @@ impl Faces {
         Some((entry, self.triangles(entry)?.collect()))
     }
 
+    /// Every face a selection can name, each with the entry that names it and its triangles: a
+    /// STEP part's faces by their indices; a mesh's planar faces by their first triangles and,
+    /// with `thread` (D139, [`Faces::named_for_thread`]), its smooth surfaces by theirs.
+    pub(crate) fn nameable(&self, thread: bool) -> Vec<(usize, Vec<usize>)> {
+        if !self.is_by_triangle() {
+            return (0..self.ends.len())
+                .filter_map(|k| Some((k, self.triangles(k)?.collect())))
+                .collect();
+        }
+        let surfaces = self.surfaces.iter().filter(|_| thread);
+        self.sets
+            .iter()
+            .chain(surfaces)
+            .filter_map(|t| Some((*t.first()?, t.clone())))
+            .collect()
+    }
+
     /// The triangles of a STEP part's face `face` (indices into the part's mesh); `None` when
     /// the part has no such face, and for a mesh's faces (see [`Faces::named`]). A face may be
     /// empty (its triangles collapsed in the import).

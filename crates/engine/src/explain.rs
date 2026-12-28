@@ -368,8 +368,42 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "The part file has changed",
         "The part file's content (its SHA-256) is not what the job recorded when the part was \
          imported, so the job may now describe another shape.",
-        "If the new file is the one you want, remove the part and import it again so the job \
-         records it; otherwise restore the original file.",
+        "If the new file is the one you want, select the part and choose Replace file… (the \
+         command part.replace) so the job records it and keeps its operations; otherwise restore \
+         the original file.",
+    ),
+    e(
+        "face_lost",
+        "A picked face is not in the new file",
+        "The part reads another file, and that file has no face (or edge) with exactly the shape \
+         of this picked one, or the old file was not there to compare. The face left the \
+         operation's selection.",
+        "If the operation still needs it, choose the face again in the operation's editor with \
+         Select geometry. Undo takes the replacement back.",
+    ),
+    e(
+        "selection_lost",
+        "An operation lost all its picked faces",
+        "The part reads another file that has none of the faces (or edges) the operation had \
+         picked. So that nothing is cut from faces nobody chose, the operation was switched off \
+         and its selection set to all of the part.",
+        "Choose the operation's faces again with Select geometry, then switch it on (In \
+         program). Undo takes the replacement back.",
+    ),
+    e(
+        "curve_lost",
+        "A selected curve is not in the new drawing",
+        "The part reads another drawing with fewer curves than the number this operation \
+         selects. Curves are known by their order in the file, so the others may be other \
+         curves now too.",
+        "Check the operation's curves in its editor and choose them again with Select geometry.",
+    ),
+    e(
+        "faces_carried",
+        "Picked faces kept",
+        "The part's new file has these picked faces and edges unchanged, triangle for triangle, \
+         so the operations still select them.",
+        "Nothing to do.",
     ),
     e(
         "selection_stale",
