@@ -44,6 +44,7 @@ pub mod thread;
 mod track;
 pub mod vcarve;
 pub mod waterline;
+pub mod wrap;
 pub mod zlevel;
 
 pub use context::Context;
