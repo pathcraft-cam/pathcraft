@@ -1703,6 +1703,12 @@ again; a plan or verification the cancel interrupted is never kept. Playback's p
 cancel may stop between two steps, starts again from step 0. Checking a token changes no result
 (§10). Only the desktop app's worker sets one (the CLI and MCP do not).
 
+**Progress** (M2l.3, `engine::progress`). `Ctx::progress` is where the running command reports
+the pipeline's stage (planning or linking operation k of n, the post, the verification) and the
+operations whose plans came from the plan cache; the desktop app's worker hands each long command
+a fresh one with its token and the shell reads it through `Dispatch::progress`. The engine only
+writes it, so a report changes no result (§10).
+
 **Cycle time** (`engine::cycle_time`, M4.10). `job.run` and `gcode.verify` return `cycle_time`
 beside the report, never in it (the report is the oracle's): the program's estimated run time
 on the job's machine from the canonical motions the oracle's reader gives, per-axis

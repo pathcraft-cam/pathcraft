@@ -12,6 +12,7 @@ use crate::load::Loaded;
 use crate::load::PartGeom;
 use crate::load::sibling;
 use crate::plan_cache;
+use crate::progress::Stage;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Iso3;
 use pathcraft_geom::Pose;
@@ -443,6 +444,11 @@ pub(crate) fn generate(
         blocks = l.blocks;
         summaries = l.summaries;
     }
+    // The progress report's count (`progress`): the enabled operations, then the post and the
+    // verification.
+    let enabled = setup.operations.iter().filter(|o| o.enabled).count();
+    let steps = enabled.saturating_add(2);
+    let mut k = 0usize;
     for (j, op) in setup.operations.iter().enumerate() {
         if laser {
             break;
@@ -459,6 +465,21 @@ pub(crate) fn generate(
             continue;
         }
         ctx.checkpoint()?;
+        let name = if op.name.is_empty() {
+            op.id.clone()
+        } else {
+            op.name.clone()
+        };
+        ctx.progress.stage(
+            Stage::Plan {
+                k: k.saturating_add(1),
+                n: enabled,
+                name: name.clone(),
+            },
+            k,
+            steps,
+        );
+        k = k.saturating_add(1);
         // Engraved text (D78): its font, read through the host, before the plan's key, which
         // names the font's bytes.
         let text_field = |field: &str| {
@@ -522,7 +543,10 @@ pub(crate) fn generate(
             None => None,
         };
         let plan = match ctx.session.plan_cache.get(&key) {
-            Some(plan) => plan,
+            Some(plan) => {
+                ctx.progress.cached(&name);
+                plan
+            }
             None => {
                 if let Some(curves) = text_curves {
                     c.planar = Some(curves);
@@ -669,6 +693,15 @@ pub(crate) fn generate(
             ));
         }
         let from = Pose::new(motion.point(at.p), UnitVec3::Z);
+        ctx.progress.stage(
+            Stage::Link {
+                k,
+                n: enabled,
+                name,
+            },
+            k.saturating_sub(1),
+            steps,
+        );
         let params = LinkParams {
             op_pointer: c.op_pointer.clone(),
             clearance_pointer: clearance_pointer.clone(),
@@ -2642,6 +2675,7 @@ pub(crate) fn check_setup(
     let loaded = resolved.as_ref().unwrap_or(loaded);
     let mut g = generate(ctx, loaded, setup)?;
     let machine = machine(ctx, loaded)?;
+    ctx.progress.after_ops(Stage::Post);
     let (
         pathcraft_post::Posted {
             files: posted,
@@ -2660,6 +2694,7 @@ pub(crate) fn check_setup(
         g.start,
     )?;
     ctx.checkpoint()?;
+    ctx.progress.after_ops(Stage::Verify);
     // Each operation's lines, for the radial engagement per operation (oracle.md §2 step 3c).
     let spans = op_spans(
         &op_lines(&g.program, &lines),

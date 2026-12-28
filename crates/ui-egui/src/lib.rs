@@ -125,6 +125,13 @@ pub trait Dispatch {
     fn cancel(&mut self) -> bool {
         false
     }
+
+    /// What the command [`Dispatch::start`] left running reported last (M2l.3): the stage of
+    /// its pipeline and which plans came from the cache. `None` while it reported nothing, or
+    /// when the dispatcher cannot tell (the default).
+    fn progress(&self) -> Option<pathcraft_engine::progress::Snapshot> {
+        None
+    }
 }
 
 /// What [`Dispatch::start`] did.
