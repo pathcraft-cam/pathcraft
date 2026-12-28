@@ -105,6 +105,7 @@ use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
+use pathcraft_geom::difference;
 use pathcraft_geom::offset_regions;
 use pathcraft_job::Chamfer;
 use pathcraft_job::ChamferSide;
@@ -118,6 +119,50 @@ pub const MAX_PASSES: usize = 10_000;
 /// At most this many places the tool does not fit are reported one by one; the rest are
 /// counted.
 const MAX_REPORTED: usize = 20;
+/// At most this many stretch and path-edge pairs are measured for a short stretch (the limit
+/// of the face chamfer's corner pairs, `faces::MAX_PAIRS`).
+const MAX_STRETCH_WORK: usize = faces::MAX_PAIRS;
+
+/// The stretches the path `edges` keeps farther from than their own distance (plus `extra`),
+/// by more than `picked::FLAT_TOL`: each one's middle and how much farther. Stretches at the
+/// cut's farthest distance `farthest` set the path and are not measured.
+fn short_stretches(
+    stretches: &[Stretch],
+    edges: &[(Vec2, Vec2)],
+    farthest: f64,
+    extra: f64,
+    ctx: &Context,
+) -> Result<Vec<(Vec2, f64)>, StrategyError> {
+    let mut short = Vec::new();
+    for s in stretches {
+        ctx.checkpoint()?;
+        if farthest - s.centre <= crate::picked::FLAT_TOL {
+            continue;
+        }
+        let mid = (s.a + s.b) * 0.5;
+        let d = edges
+            .iter()
+            .map(|&(a, b)| point_segment(mid, a, b))
+            .fold(f64::INFINITY, f64::min);
+        let left = d - (s.centre + extra);
+        if d.is_finite() && left > crate::picked::FLAT_TOL {
+            short.push((mid, left));
+        }
+    }
+    Ok(short)
+}
+
+/// The distance across the axis from `p` to the segment `a`–`b`.
+fn point_segment(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let d = b - a;
+    let l2 = d.dot(d);
+    let t = if l2 > 0.0 {
+        ((p - a).dot(d) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p - (a + d * t)).length()
+}
 
 /// Distance (mm) between the points of an edge that are checked for the tool's reach.
 const EDGE_STEP: f64 = 0.1;
@@ -642,6 +687,7 @@ impl Strategy for Chamfer {
             meet: true,
             upper: Vec::new(),
             upper_width: 0.0,
+            stretches: Vec::new(),
         };
         let cuts: Vec<Cut> = if picked {
             faces::cuts(self, ctx, &cone, &mut diagnostics)?
@@ -723,6 +769,128 @@ pub(super) struct Cut {
     /// over the band (a narrower cut), the cut is checked for reach at them (`bevel`).
     pub upper: Vec<Polyline>,
     pub upper_width: f64,
+    /// A picked band whose faces place the tool at different distances (a cone's chords
+    /// beside planar strips): each segment of its lower loop with its own centre distance, no
+    /// more than `centre`. Empty: every segment takes `centre`.
+    pub stretches: Vec<Stretch>,
+}
+
+/// A segment of a band's lower loop and the centre distance its own facets need.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Stretch {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub centre: f64,
+}
+
+/// The tool-centre areas of a cut whose stretches need different centre distances (module
+/// docs): the regions offset by the nearest stretch's distance `near`, then kept clear of
+/// every stretch that needs more by the capsule round it, as wide as its own distance
+/// (`extra` added to each). Outside, the capsules join the grown regions (taken away from their
+/// complement in a box round them); inside, they are taken away from the shrunk ones.
+fn stretched_sets(
+    regions: &[Region],
+    stretches: &[Stretch],
+    near: f64,
+    extra: f64,
+    outside: bool,
+    ctx: &Context,
+) -> Result<Vec<Region>, StrategyError> {
+    let op = ctx.op_pointer.as_str();
+    let geo = |e: pathcraft_geom::GeomError| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{op}/geometry"),
+            format!("the chamfer's tool-centre path by stretches: {e}"),
+        )
+    };
+    let limits = OffsetLimits::default();
+    let mut caps: Vec<Region> = Vec::new();
+    for s in stretches {
+        let r = s.centre + extra;
+        if s.centre - (near - extra) > crate::picked::FLAT_TOL && r > 0.0 {
+            caps.extend(capsule(s.a, s.b, r).map_err(geo)?);
+        }
+    }
+    let base = if outside {
+        offset_regions(regions, near, limits).map_err(geo)?
+    } else {
+        let mut v = Vec::new();
+        for r in regions {
+            v.extend(r.offset(-near, limits).map_err(geo)?);
+        }
+        v
+    };
+    if caps.is_empty() {
+        return Ok(base);
+    }
+    if outside {
+        let mut bb = base
+            .iter()
+            .chain(caps.iter())
+            .map(Region::bbox)
+            .reduce(pathcraft_geom::Aabb2::union)
+            .ok_or_else(|| geo(pathcraft_geom::GeomError::TooFewVertices))?;
+        let pad = Vec2::new(1.0, 1.0);
+        bb.min = bb.min - pad;
+        bb.max = bb.max + pad;
+        let frame = rect(bb.min, bb.max).map_err(geo)?;
+        let mut free = difference(std::slice::from_ref(&frame), &base, limits).map_err(geo)?;
+        for c in &caps {
+            ctx.checkpoint()?;
+            free = difference(&free, std::slice::from_ref(c), limits).map_err(geo)?;
+        }
+        difference(std::slice::from_ref(&frame), &free, limits).map_err(geo)
+    } else {
+        let mut sets = base;
+        for c in &caps {
+            ctx.checkpoint()?;
+            sets = difference(&sets, std::slice::from_ref(c), limits).map_err(geo)?;
+        }
+        Ok(sets)
+    }
+}
+
+/// The points within `r` of the segment `a`–`b`: two straight sides and a half circle round
+/// each end, counter-clockwise; a segment of no length is the disc.
+fn capsule(a: Vec2, b: Vec2, r: f64) -> Result<Option<Region>, pathcraft_geom::GeomError> {
+    let d = b - a;
+    let len = d.length();
+    let ring = if len <= pathcraft_geom::MIN_SEGMENT {
+        let e = Vec2::new(r, 0.0);
+        vec![
+            pathcraft_geom::Vertex::arc(a + e, 1.0),
+            pathcraft_geom::Vertex::arc(a - e, 1.0),
+        ]
+    } else {
+        let u = d * (1.0 / len);
+        // The left normal.
+        let n = Vec2::new(-u.y, u.x) * r;
+        vec![
+            pathcraft_geom::Vertex::line(a - n),
+            pathcraft_geom::Vertex::arc(b - n, 1.0),
+            pathcraft_geom::Vertex::line(b + n),
+            pathcraft_geom::Vertex::arc(a + n, 1.0),
+        ]
+    };
+    Ok(Some(Region::new(Polyline::new(ring, true)?, Vec::new())?))
+}
+
+/// The axis-aligned rectangle from `min` to `max`, counter-clockwise.
+fn rect(min: Vec2, max: Vec2) -> Result<Region, pathcraft_geom::GeomError> {
+    let v = |x: f64, y: f64| pathcraft_geom::Vertex::line(Vec2::new(x, y));
+    Region::new(
+        Polyline::new(
+            vec![
+                v(min.x, min.y),
+                v(max.x, min.y),
+                v(max.x, max.y),
+                v(min.x, max.y),
+            ],
+            true,
+        )?,
+        Vec::new(),
+    )
 }
 
 /// Bevels the edges of `cut` as `op` asks within the operation's `budget`: appends their
@@ -802,7 +970,13 @@ fn bevel(
         )
     };
     // The areas whose boundaries the centre follows.
-    if outside {
+    if !cut.stretches.is_empty() {
+        // Each stretch at its own distance (module docs): from the nearest, kept clear of the
+        // farther ones.
+        let extra = p.allow_xy + WALL_MARGIN;
+        let near = cut.stretches.iter().map(|s| s.centre).fold(c, f64::min) + extra;
+        sets = stretched_sets(regions, &cut.stretches, near, extra, outside, ctx)?;
+    } else if outside {
         // Grown together: where two regions stand closer than the cone is wide, their
         // grown areas merge, and the centre stays out of the gap between them.
         sets = offset_regions(regions, off, OffsetLimits::default()).map_err(all)?;
@@ -875,6 +1049,51 @@ fn bevel(
             ),
             at: None,
         });
+    }
+
+    // A stretch the path keeps farther from than its own distance (next to one that needs
+    // more): the bevel there is cut short by the difference, a warning with the amount.
+    if !cut.stretches.is_empty() {
+        let extra = p.allow_xy + WALL_MARGIN;
+        let edges: Vec<(Vec2, Vec2)> = paths.iter().flat_map(Traced::edges).collect();
+        let work = cut.stretches.len().saturating_mul(edges.len());
+        if work > MAX_STRETCH_WORK {
+            return err(
+                code::TOO_LARGE,
+                "/geometry",
+                format!(
+                    "the chamfer's stretches and path are too long to check against each \
+                     other ({work} pairs, at most {MAX_STRETCH_WORK})"
+                ),
+            );
+        }
+        let short = short_stretches(&cut.stretches, &edges, c, extra, ctx)?;
+        for (at, left) in short.iter().take(MAX_REPORTED) {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: code::UNREACHABLE,
+                pointer: format!("{op}/geometry"),
+                message: format!(
+                    "near {at} the tool keeps {left:.3} mm farther from the edge than its faces \
+                     need, next to faces that need more room: up to that much of the bevel is \
+                     left along its lower edge there"
+                ),
+                at: None,
+            });
+        }
+        if short.len() > MAX_REPORTED {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: code::UNREACHABLE,
+                pointer: format!("{op}/geometry"),
+                message: format!(
+                    "{} more places where the bevel is left short beside faces that need more \
+                     room",
+                    short.len() - MAX_REPORTED
+                ),
+                at: None,
+            });
+        }
     }
 
     // Where the bevels cut a wall's top away (module docs).

@@ -1362,3 +1362,114 @@ fn a_reflex_corner_is_unreachable_whatever_the_width() {
         assert!(d < 1.0, "{width}: {:?}", unreached[0].message);
     }
 }
+
+/// A band of planar strips and a coarse cone (an L plate filleted with 4 facets, each chord
+/// 2·cos 11.25° wide): the strips are cut by their own width, the centre 1.5 mm off their walls
+/// as on a plate of strips alone, not by the cone's narrower chords, which would leave a strip
+/// of each bevel standing along its lower edge.
+#[test]
+fn each_stretch_of_a_band_places_the_tool_by_its_own_facets() {
+    let s = l_plate_of(4);
+    let mut c = ctx(&s, &[14, 15, 16, 17, 18, 19, 20]);
+    c.stock.min = Vec3::new(0.0, 0.0, 0.0);
+    c.stock.max = Vec3::new(40.0, 40.0, 10.0);
+    let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
+    let deepest = p
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|ch| ch.points.iter())
+        .map(|q| q.z)
+        .fold(f64::INFINITY, f64::min);
+    // Along the side y = 0, away from its corners.
+    let along: Vec<_> = p
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|ch| ch.points.iter())
+        .filter(|q| near(q.z, deepest) && q.y < 0.0 && q.x > 5.0 && q.x < 35.0)
+        .collect();
+    assert!(!along.is_empty());
+    for q in along {
+        assert!((q.y + 1.5 + WALL_MARGIN).abs() < 1e-6, "{q:?}");
+    }
+    // The cone's chords keep their own, wider distance: 3.5 less the chord's width.
+    let fillet: Vec<Vec3> = l_loop_of(5.0, 0.0, 8.0, 4)[3..=7].to_vec();
+    let chord = 2.0 * m::cos(m::PI / 16.0);
+    let need = 3.5 - chord + WALL_MARGIN;
+    let seg = |p: Vec3, a: Vec3, b: Vec3| {
+        let (d, w) = (b - a, p - a);
+        let t = ((w.x * d.x + w.y * d.y) / (d.x * d.x + d.y * d.y)).clamp(0.0, 1.0);
+        {
+            let (ex, ey) = (w.x - t * d.x, w.y - t * d.y);
+            (ex * ex + ey * ey).sqrt()
+        }
+    };
+    for ch in &p.toolpath.chains {
+        for q in dense(ch).into_iter().filter(|q| near(q.z, deepest)) {
+            for w in fillet.windows(2) {
+                let d = seg(q, w[0], w[1]);
+                assert!(d >= need - 1e-6, "{q:?}: {d} from the chord {w:?}");
+            }
+        }
+    }
+}
+
+/// A stretch next to one that needs more room is cut short where the other's capsule reaches
+/// past it, and that is a warning with the amount: a 10 × 4 rectangle whose top side needs 3 mm
+/// and whose other sides need 1 mm leaves its two short sides cut short: the path's nearest point
+/// to the middle of each is where the top's end disc meets the side's own 1 mm offset, at
+/// (1, 4 − √8) from the side's top corner, so the tool keeps √(1 + (√8 − 2)²) − 1 mm too far.
+#[test]
+fn a_stretch_pushed_out_by_its_neighbour_is_reported_with_the_amount() {
+    use super::Stretch;
+    let c = ctx(&plate(), &[8]);
+    let v = |x: f64, y: f64| pathcraft_geom::Vertex::line(Vec2::new(x, y));
+    let region = Region::new(
+        Polyline::new(
+            vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, 4.0), v(0.0, 4.0)],
+            true,
+        )
+        .unwrap(),
+        Vec::new(),
+    )
+    .unwrap();
+    let st = |a: (f64, f64), b: (f64, f64), centre: f64| Stretch {
+        a: Vec2::new(a.0, a.1),
+        b: Vec2::new(b.0, b.1),
+        centre,
+    };
+    let stretches = [
+        st((0.0, 0.0), (10.0, 0.0), 1.0),
+        st((10.0, 0.0), (10.0, 4.0), 1.0),
+        st((10.0, 4.0), (0.0, 4.0), 3.0),
+        st((0.0, 4.0), (0.0, 0.0), 1.0),
+    ];
+    let sets = super::stretched_sets(&[region], &stretches, 1.0, 0.0, true, &c).unwrap();
+    assert_eq!(
+        sets.len(),
+        1,
+        "{:?}",
+        sets.iter()
+            .map(|r| (r.bbox(), r.area()))
+            .collect::<Vec<_>>()
+    );
+    let pts = sets[0].outer().linearize(0.001, 1_000_000).unwrap();
+    let mut edges: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+    edges.push((*pts.last().unwrap(), pts[0]));
+    // The bottom side keeps its own distance below it.
+    let bottom = edges
+        .iter()
+        .map(|&(a, b)| super::point_segment(Vec2::new(5.0, 0.0), a, b))
+        .fold(f64::INFINITY, f64::min);
+    assert!((bottom - 1.0).abs() < 1e-3, "{bottom}");
+    let short = super::short_stretches(&stretches, &edges, 3.0, 0.0, &c).unwrap();
+    // Both short sides, each under one end of the top's capsule.
+    let at: Vec<Vec2> = short.iter().map(|s| s.0).collect();
+    assert_eq!(at, vec![Vec2::new(10.0, 2.0), Vec2::new(0.0, 2.0)]);
+    let k = 8.0_f64.sqrt() - 2.0;
+    let expect = (1.0 + k * k).sqrt() - 1.0;
+    for (_, left) in short {
+        assert!((left - expect).abs() < 1e-3, "{left} {expect}");
+    }
+}
