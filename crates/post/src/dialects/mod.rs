@@ -77,6 +77,11 @@ pub struct Dialect {
     /// Whether the controller's arc semantics are verified (architecture §6): IR arcs are then
     /// written as G2/G3 in the G17 plane with incremental I/J, otherwise as chords.
     pub arcs: bool,
+    /// How far (mm) the path the controller follows for a move that turns a rotary joint in a
+    /// `Simultaneous` block may lie from the IR's path: the joint-space subdivision bound and the
+    /// rounding of the written words together (architecture §6's dialect table, §12.1):
+    /// [`LINEARIZE_TOL_MM`] on every dialect.
+    pub linearize_tol: f64,
     /// The controller setting for how closely it cuts an arc, if it has one the machine
     /// definition must state: `None` asks nothing of the machine.
     pub arc_segments: Option<ArcSegments>,
@@ -154,6 +159,10 @@ pub struct LaserOutput {
     /// Decimals of the S word.
     pub s_decimals: usize,
 }
+
+/// The `linearize_tol` of every dialect (mm): architecture §6's dialect-table value. Its
+/// consequences for inch output and for tips far from a rotary axis are owner question D146.
+pub const LINEARIZE_TOL_MM: f64 = 0.002;
 
 /// Every dialect of this build.
 pub fn all() -> Vec<Dialect> {

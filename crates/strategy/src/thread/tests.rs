@@ -124,6 +124,7 @@ fn ctx(d: f64) -> Context {
         material: None,
         feed_cap: None,
         faces: None,
+        part_edges: None,
         cancel: Default::default(),
         fixtures: Vec::new(),
     }
