@@ -468,6 +468,11 @@ pub const LOCAL: &[&str] = &[
     // editor's fields, which *Apply operation* sends; the feeds prompt's Cancel saves nothing.
     crate::editors::LOAD_FEEDS,
     crate::editors::CANCEL_SAVE_FEEDS,
+    // The chip-load helper (M2l.19): its prompt, its *Use the estimate* that puts the feed into
+    // the editor's fields, which *Apply operation* sends, and its *Close*.
+    crate::editors::chip_load::OPEN,
+    crate::editors::chip_load::USE,
+    crate::editors::chip_load::CLOSE,
     // The Program node's buttons that show the bottom panel's G-code and Verify tabs
     // (M2b.17).
     crate::editors::SHOW_GCODE,
