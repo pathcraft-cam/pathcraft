@@ -628,7 +628,9 @@ pub trait HeightField: StockModel {
      tool's radius, within `safe_r` of the axis and within the stock's extent along it), is
      judged at its lower end: below `safe_r − height_noise_mm` it is `rapid_clearance` at its
      line, the height the value and `safe_r` the limit (`height_noise_mm` is an existing value
-     in a new use, for the owner). The joint-space bound does not enter: the move's ends hold
+     in a new use, for the owner). A rapid across the part reported so is still judged against
+     the stock, as one below a table's clearance plane is, so stock it touches is also
+     `rapid_contact` on either model (#153); a turning one is judged at its lower end alone. The joint-space bound does not enter: the move's ends hold
      the height's least value exactly. A rapid along the tool axis alone (an approach, a
      retract: its part across the axis at most `height_noise_mm`, which the forward
      kinematics' rounding at an angle that is no multiple of 90° stays far within; the owner's
@@ -1076,9 +1078,9 @@ pub trait HeightField: StockModel {
 
    | Severity | Effect | Findings |
    |---|---|---|
-   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `holder_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, or an arc for a controller that cuts arcs as line segments and a machine that states none, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
+   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `holder_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, or an arc for a controller that cuts arcs as line segments and a machine that states none, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside`, `focus_off_surface` (D159) |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code), `part_not_held` (step 4b), `unburnt` (laser, §2b) |
-   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_regions` entry, with its area), `unselected_leftover` (leftover on faces the job does not ask to finish, step 4 "Target faces": its area and height), `coverage_by_face` (a rotary setup's coverage per face, step 4a), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
+   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_regions` entry, with its area), `unselected_leftover` (leftover on faces the job does not ask to finish, step 4 "Target faces": its area and height), `coverage_by_face` (a rotary setup's coverage per face, step 4a), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct`, `laser_off_track_mm` and, with projected lines, `laser_focus_off_mm` (§2b) |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
    hits is a `rapid_contact`, `shank_contact` or `gouge`, because a split job is verified as one
@@ -1148,11 +1150,45 @@ material are not used; its part is what the head must not enter.
    stays blocked until an oracle package judges the head on a turning move and the track
    against the wrapped drawing (M7.7's reference), before M7.18. Tests:
    `oracle/tests/laser_rotary.rs`.
+7. **A projected line's focus on its surface (D159).** A `laser_line` with `onto` keeps the
+   focus on the surface of a 3D part under its curves (architecture's laser operations), lowered
+   `focus_step` after each pass. The caller gives those lines as data, apart from the drawing:
+   `verify_laser_focus(files, input, laser, focus)`, where `FocusInput` holds the `onto` parts'
+   meshes in the WCS and, per projected line of the drawing, its part, the job's
+   `focus_tolerance`, `passes` and `focus_step` (checked by the oracle: an existing line, listed
+   once, an existing part, a finite tolerance above 0, at least one pass, a finite step of at
+   least 0; else `invalid_input`). `verify_laser` is the same call with no projected lines. A
+   burning move is sampled as in item 5; where a sample lies within `laser_track_mm` of a
+   projected line, and of no line at a fixed focus height nor of a filled region, the stretch
+   of the move is judged against that line's part: the focus's height above the part's top
+   along the tool axis (+Z). Along a straight piece that top is the upper envelope of the
+   triangles' planes over the stretches they cover, linear between their ends and the
+   crossings of two planes, so the extremes are computed exactly at those breakpoints; a step
+   or a slope break between samples is not missed, and no sampling step enters the verdict.
+   Pass k holds the focus `k × focus_step` below the surface; the text does not say which pass
+   a move is, so a stretch is judged against the pass that fits it best. Farther from it than
+   the line's `focus_tolerance`, or over no surface of the part, is `focus_off_surface`
+   (block), the farthest per program line, with the distance, above or below, and the point;
+   the metric `laser_focus_off_mm` is the farthest a judged focus lies from its pass. It
+   blocks rather than warns because a laser out of focus burns a wide, faint line, or none,
+   while the track and the coverage still look right: in the owner's ruler test a copy of the
+   program with every burning Z raised 2 mm passed with 100 % coverage. A warning (D159 (b))
+   would let such a program be exported as verified; leaving it to the generator's own
+   `focus_error` (D159 (c)) is the generator judging its own output, which D33 rules out. The
+   tolerance is the job's: the operator knows the laser's depth of focus. Blind spots: a pass
+   at another pass's depth passes; a stretch near a projected line and a line at a fixed height
+   (or a filled region) at once is not judged; the samples at the ends of a stretch bound it, so
+   up to one sample spacing at a stretch's end is not judged; the focus of a line at a fixed
+   height (`heights.top`) is not judged.
 
 Tests: `oracle/tests/laser.rs` (every check with an injected fault; a burn 0.06 mm off the
 drawing is reported, 0.04 mm is not), the reader's laser mode in `crates/gcode`, and
 `oracle/tests/playback.rs`: simulation playback (`StockPlayer`, `stock_snapshots`) of a laser
 program leaves the stock bit for bit as it was at every line, the corpus's laser parts included.
+`oracle/tests/laser_focus.rs`: a ruler with two 16° slopes and tick marks projected onto it;
+the correct program passes, and the focus 2 mm high, 2 mm low, one mark off (by 2 mm, −2 mm
+and 0.6 mm against a 0.5 mm tolerance; 0.4 mm passes), a chord across a slope break, a burn
+over no surface, a pass deeper than the last and bad focus data are each reported.
 
 ## 2c. Thread mills (M5.42; D89, D90, D91, D95, D103)
 
