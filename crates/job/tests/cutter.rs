@@ -103,6 +103,13 @@ fn every_kind() -> Vec<(&'static str, Value)> {
         ("vcarve", json!({ "vcarve": {} })),
         ("chamfer", json!({ "chamfer": { "width": 1 } })),
         ("thread", json!({ "thread": { "major_d": 6, "pitch": 1 } })),
+        // On this table setup they are refused at their tool axis too (tests/turning.rs); the
+        // cutter check is the same.
+        ("rotary_rough", json!({ "rotary_rough": {} })),
+        (
+            "rotary_finish",
+            json!({ "rotary_finish": { "stepover": 1 } }),
+        ),
     ];
     for (name, kind) in &kinds {
         let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
@@ -123,6 +130,8 @@ fn every_kind() -> Vec<(&'static str, Value)> {
             // is left out of the list.
             OpKind::LaserLine(_) => "laser_line",
             OpKind::LaserFill(_) => "laser_fill",
+            OpKind::RotaryRough(_) => "rotary_rough",
+            OpKind::RotaryFinish(_) => "rotary_finish",
         };
         assert_eq!(listed, *name);
     }
@@ -220,7 +229,7 @@ fn every_operation_kind_refuses_the_cutters_it_does_not_cut_with_at_its_tool() {
     ];
     for (name, kind) in every_kind() {
         let (taken, takes): (&str, &[&str]) = match name {
-            "dropcutter" | "waterline" | "zlevel" => (
+            "dropcutter" | "waterline" | "zlevel" | "rotary_rough" | "rotary_finish" => (
                 "flat, ball and bull-nose end mills",
                 &["flat6", "ball6", "bull6"],
             ),

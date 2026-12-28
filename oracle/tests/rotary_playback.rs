@@ -397,7 +397,12 @@ fn a_feed_that_first_sets_the_angle_is_refused_in_every_run() {
         "the refused feed cuts in no run"
     );
     let (r, _) = verify_sequence_with_tri_dexel(&files, &inp, &Cancel::never()).unwrap();
-    assert!(r.with_code(code::UNSUPPORTED_AXIS_MODE).count() > 0);
+    // The feed sets the angle, so it turns A from wherever it stood (D66, M7.6).
+    assert!(
+        r.with_code(code::START_UNKNOWN).count() > 0,
+        "{:?}",
+        r.findings
+    );
 }
 
 /// Review of #609, B3: every snapshot holds at least the stock's rays, so a call whose points

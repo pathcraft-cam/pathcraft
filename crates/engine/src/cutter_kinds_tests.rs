@@ -99,6 +99,9 @@ fn every_kind() -> Vec<Value> {
             // `thread` takes the thread mill only: it is left out of the list
             // (thread_tests.rs).
             OpKind::Thread(_) => 12,
+            // The rotary kinds plan on a rotary setup with a simultaneous tool axis only: they
+            // are left out of the list (the job crate's `turning.rs` refuses a cone for them).
+            OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => 13,
         });
     }
     assert_eq!(seen, (0..11).collect::<Vec<_>>());
