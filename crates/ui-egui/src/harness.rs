@@ -252,6 +252,14 @@ impl crate::files::Settings for MemSettings {
         self.files.0.borrow().contains_key(path)
     }
 
+    /// A folder is there when a file is in it.
+    fn is_dir(&self, path: &str) -> bool {
+        let dir = path.trim_end_matches(['/', '\\']);
+        self.files.0.borrow().keys().any(|f| {
+            f.len() > dir.len() + 1 && f.starts_with(dir) && f[dir.len()..].starts_with(['/', '\\'])
+        })
+    }
+
     fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
         if let Some(e) = self.fail.borrow().clone() {
             return Err(e);
