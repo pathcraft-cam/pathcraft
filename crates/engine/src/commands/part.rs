@@ -525,6 +525,7 @@ fn page_not_yet(index: usize, part: &pathcraft_job::Part) -> Result<(), CommandE
         )
         .at(crate::Location::Job {
             pointer: format!("/parts/{index}/anchor"),
+            at: None,
         }));
     }
     Ok(())
