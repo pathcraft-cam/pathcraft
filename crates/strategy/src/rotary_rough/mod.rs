@@ -1,0 +1,304 @@
+//! Rotary roughing (`rotary_rough`, roadmap M7.15): radial levels from the cylinder stock down to
+//! the part plus its allowance, the part turning on the setup's rotary axis under a radial tool
+//! (architecture §12.1, "`Simultaneous`").
+//!
+//! Source: level (Z-level) roughing as in B. K. Choi, R. B. Jerard, "Sculptured Surface
+//! Machining: Theory and Applications" (Kluwer, 1998), with the levels laid on cylinders about
+//! the rotary axis instead of planes, each pass riding on the higher of its level and the radial
+//! cutter-location surface of the part grown by its allowance (`rotary_finish`, whose module note
+//! has the surface, the samples, the moves between them, the shank's floor, the fixtures and the
+//! radial tool); a radial line's crossings of the part's surface are found by ray casting
+//! (`pathcraft_mesh::Bvh::ray_hit`; T. Möller, B. Trumbore, "Fast, Minimum Storage Ray/Triangle
+//! Intersection", Journal of Graphics Tools 2(1), 1997).
+//!
+//! **Passes.** Those of `rotary_finish` (`around` or `along`), at most `stepover` times the
+//! effective diameter apart.
+//!
+//! **Levels.** First the passes are traced on the cutter-location surface alone: the lowest
+//! tip radius on it, `bottom`, is where the levels end. The levels are the cylinders
+//! `r_s − k·step` (`r_s` the stock's reach, `step` the `heights.step_down`, default
+//! `facing::DEFAULT_STEP_DOWN` times the effective diameter) above `bottom`, and then `bottom`
+//! itself. On a level the tip stays at the higher of the level and the surface, and stands at
+//! the level where the cutter has no part within its radius (it clears stock there). So no
+//! level puts the tool below the part plus its allowance (the surface's guarantee, as in
+//! finishing), and after the last level the tool has stood on the surface at every sample of
+//! the passes: what stays above the part plus its allowance between passes is their scallop,
+//! never a level's step. A pass of a level keeps only the stretches where the tip lies below the
+//! level before (where material stands above it), each with one sample more at either end, so a
+//! level cuts nothing twice; every kept move is one the trace has checked.
+//!
+//! **Chains.** One per kept stretch of a level, the levels from the outside in, in pass order
+//! (linking keeps it, `reorder` off). A chain starts on its level and ends with a radial move out
+//! to the stock's reach (as finishing's: the cutter's column above the tip is empty, the
+//! material beside it is not). `material_above` is how far the top of the material before the
+//! level, the level before plus the scallop its passes leave there, stands above the chain's
+//! first point: linking enters it from there.
+//!
+//! **What the levels cannot reach** (warnings, with the first place):
+//! * `unreachable`: a radial line that crosses the part's surface more than once between the
+//!   stock's reach and the axis has stock under part material (an undercut seen from outside,
+//!   or a bore): the radial tool cannot reach it. Counted on the surface trace's samples, away
+//!   from the part's ends along the axis by `MIN_STEP` (where the end faces lie along the line);
+//!   the message gives the count, the first place and the depth of its gap;
+//! * `off_part`: where the cutter has no part within its radius (a gap between two parts, a
+//!   hole), the levels clear the stock down to `bottom` only.
+//!
+//! **Scallop** (declared): `rotary_finish::scallop` for the passes on the cylinder of the stock's
+//! reach plus `allowance_z`, as for finishing; an error where neighbouring passes do not meet.
+//!
+//! **Heights.** `step_down` (above 0), `allowance_xy` and `allowance_z` as for `rotary_finish`;
+//! `top` and `bottom` do not apply and are errors.
+
+use crate::Diagnostic;
+use crate::Severity;
+use crate::StrategyError;
+use crate::code;
+use crate::context::Context;
+use crate::dropcutter;
+use crate::dropcutter::surface;
+use crate::facing::DEFAULT_STEP_DOWN;
+use crate::rotary_finish::Kind;
+use crate::rotary_finish::PosePlan;
+use crate::rotary_finish::Radial;
+use crate::rotary_finish::Sample;
+use crate::rotary_finish::UNREACHABLE;
+use crate::rotary_finish::scallop;
+use pathcraft_geom::m;
+use pathcraft_job::RotaryPasses;
+use pathcraft_kin::Chain as KinChain;
+use pathcraft_mesh::Mesh;
+
+#[cfg(test)]
+mod tests;
+
+/// The parameters of a rotary roughing operation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RotaryRough {
+    /// Distance between passes as a fraction of the effective diameter, above 0 and at most 1.
+    pub stepover: f64,
+    pub passes: RotaryPasses,
+}
+
+impl RotaryRough {
+    /// The parameters of a job's `rotary_rough` operation.
+    pub fn of(r: &pathcraft_job::RotaryRough) -> RotaryRough {
+        RotaryRough {
+            stepover: r.stepover,
+            passes: r.passes,
+        }
+    }
+}
+
+fn num(x: f64) -> String {
+    format!("{}", (x * 1000.0).round() / 1000.0)
+}
+
+fn deg(q: f64) -> f64 {
+    q * 180.0 / m::PI
+}
+
+/// Splits `run` into the stretches whose tips lie below `top` (material stands above them),
+/// each with one sample more at either end.
+fn kept(run: &[Sample], top: f64) -> Vec<&[Sample]> {
+    let below = |s: &Sample| s.rho.is_some_and(|r| r < top);
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < run.len() {
+        if !run.get(k).is_some_and(below) {
+            k += 1;
+            continue;
+        }
+        let start = k.saturating_sub(1);
+        let mut end = k;
+        while run.get(end + 1).is_some_and(below) {
+            end += 1;
+        }
+        let stop = (end + 2).min(run.len());
+        if let Some(stretch) = run.get(start..stop) {
+            out.push(stretch);
+        }
+        k = end + 1;
+    }
+    out
+}
+
+/// Plans rotary roughing of `part` (a mesh in the workpiece frame) with the tool of `ctx`, on
+/// the machine's kinematic chain `kin`, for stock that reaches `stock_r` from the rotary axis
+/// (`job::rotary::StockSolid::reach`). The module note has the rules.
+pub fn plan(
+    p: &RotaryRough,
+    ctx: &Context,
+    kin: &KinChain,
+    part: &Mesh,
+    stock_r: f64,
+) -> Result<PosePlan, StrategyError> {
+    let kind = Kind {
+        what: "rotary roughing",
+        at: "/kind/rotary_rough",
+        levels: true,
+    };
+    let mut radial = Radial::prepare(ctx, kind, kin, part, stock_r)?;
+    if !(p.stepover.is_finite() && p.stepover > 0.0 && p.stepover <= 1.0) {
+        return Err(radial.fail(
+            code::INVALID_VALUE,
+            &format!("{}/stepover", kind.at),
+            format!(
+                "{} is not above 0 and at most 1 (a fraction of the tool diameter)",
+                p.stepover
+            ),
+        ));
+    }
+    let dia = ctx.tool.effective_diameter();
+    let step = ctx.heights.step_down.unwrap_or(DEFAULT_STEP_DOWN * dia);
+    if !(step.is_finite() && step > 0.0) {
+        return Err(radial.fail(
+            code::INVALID_VALUE,
+            "/heights/step_down",
+            format!("{step} mm is not above 0"),
+        ));
+    }
+    let path = radial.passes(p.passes, p.stepover * dia)?;
+    let r_s = radial.r_s;
+    let (cutter, between) = (radial.cutter, path.between);
+    let cusp = |rho: f64| scallop(cutter, p.passes, between, rho);
+    let declared = cusp(r_s + radial.a_z).ok_or_else(|| {
+        radial.fail(
+            code::INVALID_VALUE,
+            &format!("{}/stepover", kind.at),
+            format!(
+                "passes {} mm apart on the stock's surface ({} mm from the rotary axis) leave \
+                 strips between them that the cutter never touches; use a smaller stepover",
+                num(p.stepover * dia),
+                num(r_s)
+            ),
+        )
+    })?;
+
+    // The surface alone: where the levels end, and what they cannot reach.
+    let surface = radial.trace(&path, None)?;
+    let bottom = surface
+        .runs
+        .iter()
+        .flatten()
+        .filter_map(|s| s.rho)
+        .fold(f64::INFINITY, f64::min);
+    if !bottom.is_finite() {
+        return Err(radial.fail(
+            code::NOTHING_TO_CUT,
+            "/geometry/part",
+            "the cutter touches the part nowhere inside the stock".to_owned(),
+        ));
+    }
+    undercuts(&mut radial, &surface.runs);
+    if !surface.gaps.is_empty() {
+        let (a, _) = surface.gaps.first().copied().unwrap_or_default();
+        let name = radial.turn_name().to_owned();
+        radial.diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            code: dropcutter::OFF_PART,
+            pointer: format!("{}/geometry/part", ctx.op_pointer),
+            message: format!(
+                "the cutter has no part within its radius along {} stretches of the passes, the \
+                 first from {} mm along the axis at {}° of joint {name}: the levels clear the \
+                 stock there down to {} mm from the axis only",
+                surface.gaps.len(),
+                num(a.x),
+                num(deg(a.q)),
+                num(bottom)
+            ),
+        });
+    }
+
+    // The levels, from the outside in.
+    let count = ((r_s - bottom) / step).ceil();
+    if !(count.is_finite() && count <= dropcutter::MAX_DROPS as f64) {
+        return Err(radial.fail(
+            code::TOO_LARGE,
+            "/heights/step_down",
+            format!(
+                "{} mm levels from {} mm to {} mm from the axis are too many",
+                num(step),
+                num(r_s),
+                num(bottom)
+            ),
+        ));
+    }
+    let mut levels: Vec<f64> = (1..count as usize)
+        .map(|k| r_s - step * k as f64)
+        .filter(|&l| l > bottom)
+        .collect();
+    levels.push(bottom);
+    let mut chains = Vec::new();
+    let mut top = r_s;
+    let mut top_cusp = 0.0;
+    let mut lift_reported = false;
+    for level in levels {
+        let traced = radial.trace(&path, Some(level))?;
+        // The shank's lift is reported once, at the first level it holds the tool up.
+        if !lift_reported && traced.lifted() {
+            radial.report_lift(&traced);
+            lift_reported = true;
+        }
+        for run in &traced.runs {
+            for stretch in kept(run, top) {
+                let first = stretch.first().and_then(|s| s.rho).unwrap_or(level);
+                if let Some(c) =
+                    radial.chain(stretch, false, top + top_cusp - first, chains.len())?
+                {
+                    chains.push(c);
+                }
+            }
+        }
+        top = level;
+        top_cusp = cusp(level + radial.a_z).unwrap_or(0.0).max(0.0);
+    }
+    let toolpath = radial.finish(chains, kin)?;
+    Ok(PosePlan {
+        toolpath,
+        diagnostics: radial.diagnostics,
+        scallop: declared,
+    })
+}
+
+/// Warns of the samples of the surface trace whose radial line crosses the part's surface more
+/// than once (module note).
+fn undercuts(radial: &mut Radial<'_>, runs: &[Vec<Sample>]) {
+    let (lo, hi) = radial.extent();
+    let mut count = 0usize;
+    let mut first = None;
+    for s in runs.iter().flatten() {
+        if s.rho.is_none() || s.at.x <= lo + surface::MIN_STEP || s.at.x >= hi - surface::MIN_STEP {
+            continue;
+        }
+        let radii = radial.crossings(s.at);
+        if radii.len() >= 2 {
+            count = count.saturating_add(1);
+            if first.is_none() {
+                let (outer, inner) = (
+                    radii.first().copied().unwrap_or(0.0),
+                    radii.get(1).copied().unwrap_or(0.0),
+                );
+                first = Some((s.at, outer, inner));
+            }
+        }
+    }
+    if let Some((at, outer, inner)) = first {
+        let name = radial.turn_name().to_owned();
+        let pointer = format!("{}/geometry/part", radial.op_pointer());
+        radial.diagnostics.push(Diagnostic {
+            severity: Severity::Warning,
+            code: UNREACHABLE,
+            pointer,
+            message: format!(
+                "the part covers stock that a radial tool cannot reach at {count} places of the \
+                 passes, the first at {} mm along the axis at {}° of joint {name}: there the \
+                 radial line leaves the part {} mm from the axis under its surface at {} mm \
+                 (an undercut or a bore), and that stock stays",
+                num(at.x),
+                num(deg(at.q)),
+                num(inner),
+                num(outer)
+            ),
+        });
+    }
+}

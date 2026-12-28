@@ -4,15 +4,15 @@ use pathcraft_job::Heights;
 use pathcraft_kin::Joint;
 use pathcraft_tool::Tool;
 
-const BALL: Cutter = Cutter::Ball { d: 6.0 };
-const FLAT: Cutter = Cutter::Flat { d: 6.0 };
-const E: f64 = surface::CHORD_TOL;
+pub(crate) const BALL: Cutter = Cutter::Ball { d: 6.0 };
+pub(crate) const FLAT: Cutter = Cutter::Flat { d: 6.0 };
+pub(crate) const E: f64 = surface::CHORD_TOL;
 
-fn v3(x: f64, y: f64, z: f64) -> Vec3 {
+pub(crate) fn v3(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-fn joint(name: &str, dir: UnitVec3, kind: JointKind) -> Joint {
+pub(crate) fn joint(name: &str, dir: UnitVec3, kind: JointKind) -> Joint {
     Joint {
         name: name.into(),
         dir,
@@ -23,7 +23,7 @@ fn joint(name: &str, dir: UnitVec3, kind: JointKind) -> Joint {
 }
 
 /// X, Y, Z and A about `dir` through the origin, part side, in `range` (radians).
-fn machine_about(dir: UnitVec3, range: Range) -> KinChain {
+pub(crate) fn machine_about(dir: UnitVec3, range: Range) -> KinChain {
     let linear = JointKind::Linear { limits: None };
     let joints = vec![
         joint("X", UnitVec3::X, linear),
@@ -41,11 +41,11 @@ fn machine_about(dir: UnitVec3, range: Range) -> KinChain {
     KinChain::new(joints, &["A"], &["X", "Y", "Z"]).unwrap()
 }
 
-fn machine() -> KinChain {
+pub(crate) fn machine() -> KinChain {
     machine_about(UnitVec3::X, Range::Continuous)
 }
 
-fn tool(cutter: Cutter) -> Tool {
+pub(crate) fn tool(cutter: Cutter) -> Tool {
     let d = cutter.diameter();
     Tool {
         number: 3,
@@ -63,7 +63,7 @@ fn tool(cutter: Cutter) -> Tool {
     }
 }
 
-fn ctx(cutter: Cutter) -> Context {
+pub(crate) fn ctx(cutter: Cutter) -> Context {
     let stock = Aabb3 {
         min: v3(0.0, -12.0, -12.0),
         max: v3(30.0, 12.0, 12.0),
@@ -97,7 +97,7 @@ fn ctx(cutter: Cutter) -> Context {
 /// A closed mesh about the X axis through rows at `rows` (x, and how far the row lies below
 /// `rho(θ)`; two rows at one x make a wall), `nt` cells around (θ from +Z towards +Y), closed by
 /// fans at both ends.
-fn revolved_rows(rows: &[(f64, f64)], nt: usize, rho: impl Fn(f64) -> f64) -> Mesh {
+pub(crate) fn revolved_rows(rows: &[(f64, f64)], nt: usize, rho: impl Fn(f64) -> f64) -> Mesh {
     let mut v = Vec::new();
     for &(x, below) in rows {
         for j in 0..nt {
@@ -127,16 +127,16 @@ fn revolved_rows(rows: &[(f64, f64)], nt: usize, rho: impl Fn(f64) -> f64) -> Me
 }
 
 /// A round bar of radius `r` from `x0` to `x1` (64 facets).
-fn bar(x0: f64, x1: f64, r: f64) -> Mesh {
+pub(crate) fn bar(x0: f64, x1: f64, r: f64) -> Mesh {
     revolved_rows(&[(x0, 0.0), (x1, 0.0)], 64, |_| r)
 }
 
-fn cylinder() -> Mesh {
+pub(crate) fn cylinder() -> Mesh {
     bar(0.0, 30.0, 10.0)
 }
 
 /// A cam: a lobe on a round body, with a groove 2 mm deep between walls at x = 10 and 20.
-fn cam() -> Mesh {
+pub(crate) fn cam() -> Mesh {
     let mut rows = Vec::new();
     for i in 0..=30 {
         let x = i as f64;
@@ -155,13 +155,13 @@ fn cam() -> Mesh {
     })
 }
 
-fn finish(stepover: f64, passes: RotaryPasses) -> RotaryFinish {
+pub(crate) fn finish(stepover: f64, passes: RotaryPasses) -> RotaryFinish {
     RotaryFinish { stepover, passes }
 }
 
 /// The closest point of triangle `abc` to `p` (C. Ericson, "Real-Time Collision Detection",
 /// 2005, §5.1.5).
-fn closest(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+pub(crate) fn closest(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 {
@@ -194,7 +194,7 @@ fn closest(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
 }
 
 /// The distance of `p` from the nearest triangle of `mesh`, by a scan of every triangle.
-fn scan_distance(mesh: &Mesh, p: Vec3) -> f64 {
+pub(crate) fn scan_distance(mesh: &Mesh, p: Vec3) -> f64 {
     let v = mesh.vertices();
     mesh.triangles()
         .iter()
@@ -208,7 +208,7 @@ fn scan_distance(mesh: &Mesh, p: Vec3) -> f64 {
 /// Triangles bucketed by x (1 mm slabs) and by angle about X (`SECTORS` sectors from +Z
 /// towards +Y), for the dense check's distance queries. A triangle within 1 mm of the axis, or
 /// whose corners span half a turn or more, is in every sector of its slabs.
-struct Near<'m> {
+pub(crate) struct Near<'m> {
     mesh: &'m Mesh,
     cells: std::collections::BTreeMap<(i64, i64), Vec<usize>>,
     every: std::collections::BTreeMap<i64, Vec<usize>>,
@@ -311,14 +311,14 @@ impl<'m> Near<'m> {
     }
 }
 
-fn hint(p: &PosePoint) -> f64 {
+pub(crate) fn hint(p: &PosePoint) -> f64 {
     assert_eq!(p.hint.len(), 1);
     assert_eq!(p.hint[0].joint, "A");
     p.hint[0].deg
 }
 
 /// The tool axis forward kinematics gives at `deg` of A.
-fn fk_axis(kin: &KinChain, deg: f64) -> Vec3 {
+pub(crate) fn fk_axis(kin: &KinChain, deg: f64) -> Vec3 {
     pathcraft_kin::fk(
         kin,
         &pathcraft_kin::Joints(vec![0.0, 0.0, 0.0, deg * m::PI / 180.0]),
@@ -363,7 +363,12 @@ const DENSE: usize = 64;
 /// from the part less its radius, and the greatest such distance at the chains' points on the
 /// surface (not the entries and exits). Distances of 1 mm and more beyond the radius are not
 /// resolved (the result is then at least 1).
-fn ball_clearance(plan: &PosePlan, kin: &KinChain, part: &Mesh, big_r: f64) -> (f64, f64) {
+pub(crate) fn ball_clearance(
+    plan: &PosePlan,
+    kin: &KinChain,
+    part: &Mesh,
+    big_r: f64,
+) -> (f64, f64) {
     let near = Near::new(part);
     let within = big_r + 1.0;
     let mut least = f64::INFINITY;

@@ -128,7 +128,7 @@ use pathcraft_mesh::Mesh;
 use pathcraft_tool::Cutter;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Diagnostic: a fixture keeps the tool from part of the part's length (a warning).
 pub const UNREACHABLE: &str = code::UNREACHABLE;
@@ -163,7 +163,7 @@ pub struct PosePlan {
 
 /// The rotary joint and its radial tool axes.
 #[derive(Debug, Clone)]
-struct Turn {
+pub(crate) struct Turn {
     pivot: Vec3,
     dir: Vec3,
     /// The tool axis at joint angle 0 and at a quarter turn (`kin::fk`).
@@ -204,10 +204,10 @@ impl Turn {
 }
 
 /// A place on the pass path: `x` along the axis (mm), `q` the joint angle (radians, unwrapped).
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Param {
-    x: f64,
-    q: f64,
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Param {
+    pub x: f64,
+    pub q: f64,
 }
 
 impl Param {
@@ -221,13 +221,13 @@ impl Param {
 
 /// A sample: its place and, where the cutter has part within its radius, the tip's radius.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Sample {
-    at: Param,
-    rho: Option<f64>,
+pub(crate) struct Sample {
+    pub at: Param,
+    pub rho: Option<f64>,
 }
 
 /// Where the tracing stopped.
-enum Stop {
+pub(crate) enum Stop {
     Drop(DropError),
     Budget,
     /// A tip within `ARC_RADIUS_TOL` of the axis, or beyond it, at this place.
@@ -246,7 +246,7 @@ impl From<DropError> for Stop {
 
 /// The lift the shank floor gives: count, most, first place.
 #[derive(Debug, Clone, Copy)]
-struct Lift {
+pub(crate) struct Lift {
     count: usize,
     most: f64,
     first: Param,
@@ -261,6 +261,9 @@ struct Tracer<'a> {
     a_z: f64,
     /// The lowest tip radius the shank and holder allow.
     floor: f64,
+    /// Roughing's level: the lowest tip radius, and the tip's radius where the cutter has no
+    /// part within its radius.
+    level: Option<f64>,
     /// The cylinder the samples are spaced on (the stock's reach).
     r_space: f64,
     drops: usize,
@@ -298,13 +301,14 @@ impl<'a> Tracer<'a> {
         let w = self.turn.unit(q).ok_or(Stop::NoAxis(q))?;
         let dc = DropCutter::new(self.bvh, &self.grown, w)?;
         let Some(c) = dc.drop_at(through)? else {
-            return Ok(None);
+            return Ok(self.level.map(|l| l.max(self.floor)));
         };
         let cl = (c.tip - self.turn.pivot).dot(w.get()) + self.a_z;
+        let cl_level = self.level.map_or(cl, |l| cl.max(l));
         if let Some(at) = at
-            && self.floor > cl + surface::CHORD_TOL
+            && self.floor > cl_level + surface::CHORD_TOL
         {
-            let lift = self.floor - cl;
+            let lift = self.floor - cl_level;
             self.lift = Some(match self.lift {
                 None => Lift {
                     count: 1,
@@ -318,7 +322,7 @@ impl<'a> Tracer<'a> {
                 },
             });
         }
-        Ok(Some(cl.max(self.floor)))
+        Ok(Some(cl_level.max(self.floor)))
     }
 
     /// The tip travel (mm) between two places, on the sampling cylinder.
@@ -525,6 +529,698 @@ pub fn scallop(cutter: Cutter, passes: RotaryPasses, spacing: f64, rho: f64) -> 
     }
 }
 
+/// What a radial operation is, for its messages and pointers.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Kind {
+    /// The operation's name in messages ("rotary finishing").
+    pub what: &'static str,
+    /// The pointer of its kind's fields below the operation ("/kind/rotary_finish").
+    pub at: &'static str,
+    /// Whether it takes `heights.step_down` (roughing's radial levels).
+    pub levels: bool,
+}
+
+/// An operation's radial set-up: the joint, the tool, the part along the axis, the stock's
+/// reach, and the warnings so far; what rotary finishing and roughing share.
+pub(crate) struct Radial<'a> {
+    ctx: &'a Context,
+    kind: Kind,
+    turn: Turn,
+    range: Range,
+    /// The real cutter and the cutter grown by `allowance_xy`.
+    pub cutter: Cutter,
+    grown: Cutter,
+    pub a_z: f64,
+    /// The lowest tip radius the shank and holder allow.
+    floor: f64,
+    /// The stock's reach from the axis.
+    pub r_s: f64,
+    /// The tool centre's extent along the axis.
+    lo: f64,
+    hi: f64,
+    bvh: Bvh,
+    /// The part's triangle count, which bounds the crossings of a line.
+    bvh_triangles: usize,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// A pass path: places in (x, q), joined by straight segments, with the joint's turn it needs
+/// and the spacing of its passes (mm along the axis, or radians about it).
+pub(crate) struct PassPath {
+    path: Vec<Param>,
+    pub between: f64,
+}
+
+/// The runs a trace leaves, with its gaps and lifts.
+pub(crate) struct Traced {
+    pub runs: Vec<Vec<Sample>>,
+    pub gaps: Vec<(Param, Param)>,
+    lift: Option<Lift>,
+}
+
+impl Traced {
+    /// Whether the shank's floor held the tool above the surface anywhere.
+    pub(crate) fn lifted(&self) -> bool {
+        self.lift.is_some()
+    }
+}
+
+impl<'a> Radial<'a> {
+    pub(crate) fn fail(&self, code: &'static str, field: &str, msg: String) -> StrategyError {
+        StrategyError::new(code, format!("{}{field}", self.ctx.op_pointer), msg)
+    }
+
+    /// Checks the operation and resolves its set-up (the module note has the rules).
+    pub(crate) fn prepare(
+        ctx: &'a Context,
+        kind: Kind,
+        kin: &KinChain,
+        part: &Mesh,
+        stock_r: f64,
+    ) -> Result<Radial<'a>, StrategyError> {
+        let op = ctx.op_pointer.as_str();
+        let what = kind.what;
+        let fail =
+            |code, field: &str, msg: String| StrategyError::new(code, format!("{op}{field}"), msg);
+
+        // The policy and the joint.
+        match &ctx.tool_axis {
+            ToolAxis::Simultaneous { policy }
+                if SimultaneousPolicy::parse(policy) == Some(SimultaneousPolicy::Radial) => {}
+            _ => {
+                return Err(fail(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    "/tool_axis",
+                    format!(
+                        "{what} turns the part under a radial tool: it takes \
+                         `{{\"simultaneous\": {{\"policy\": \"radial\"}}}}`"
+                    ),
+                ));
+            }
+        }
+        let axis_mode =
+            |msg: String| fail(code::UNSUPPORTED_AXIS_MODE, "/tool_axis/simultaneous", msg);
+        let ri = kin.single_part_rotary().ok_or_else(|| {
+            axis_mode(
+                "a radial tool needs a machine with exactly one rotary joint, on the part side"
+                    .to_owned(),
+            )
+        })?;
+        let joint = kin
+            .joints()
+            .get(ri)
+            .ok_or_else(|| axis_mode("the machine's rotary joint is missing".to_owned()))?;
+        let JointKind::Rotary { pivot, range } = joint.kind else {
+            return Err(axis_mode(
+                "the machine's rotary joint is not rotary".to_owned(),
+            ));
+        };
+        let d = joint.dir.get();
+        if d.dot(Vec3::new(0.0, 0.0, 1.0)) != 0.0 {
+            return Err(axis_mode(format!(
+                "joint {} turns about {d}, which is not perpendicular to the spindle: no tool \
+                 axis through and perpendicular to it is reachable",
+                joint.name
+            )));
+        }
+        let axis_at = |q: f64| -> Result<Vec3, StrategyError> {
+            let mut v = vec![0.0; kin.joints().len()];
+            if let Some(slot) = v.get_mut(ri) {
+                *slot = q;
+            }
+            pathcraft_kin::fk(kin, &pathcraft_kin::Joints(v))
+                .map(|pose| pose.axis.get())
+                .map_err(|e| axis_mode(format!("the tool axis of joint {}: {e:?}", joint.name)))
+        };
+        let turn = Turn {
+            pivot,
+            dir: d,
+            u0: axis_at(0.0)?,
+            u90: axis_at(m::PI / 2.0)?,
+            name: joint.name.clone(),
+        };
+
+        // The tool and the heights.
+        let tool = &ctx.tool;
+        let cutter = tool.effective_cutter();
+        if cutter.included_angle().is_some() {
+            return Err(fail(
+                code::UNSUPPORTED,
+                "/tool",
+                format!(
+                    "{what} takes flat, ball and bull-nose end mills; tool T{} ({}) is a {}",
+                    tool.number,
+                    tool.name,
+                    cutter.kind_name()
+                ),
+            ));
+        }
+        let h = ctx.heights;
+        let mut refused = vec![(h.top, "top"), (h.bottom, "bottom")];
+        if !kind.levels {
+            refused.push((h.step_down, "step_down"));
+        }
+        for (v, field) in refused {
+            if v.is_some() {
+                return Err(fail(
+                    code::INVALID_VALUE,
+                    &format!("/heights/{field}"),
+                    format!(
+                        "{what} works from the stock's reach about the rotary axis to the part; \
+                         `{field}` does not apply to it"
+                    ),
+                ));
+            }
+        }
+        let allowance = |v: Option<f64>, field: &str| -> Result<f64, StrategyError> {
+            let a = v.unwrap_or(0.0);
+            if a.is_finite() && (0.0..=dropcutter::MAX_ALLOWANCE).contains(&a) {
+                Ok(a)
+            } else {
+                Err(fail(
+                    code::INVALID_VALUE,
+                    &format!("/heights/{field}"),
+                    format!(
+                        "{a} is not a finite allowance from 0 to {} mm",
+                        dropcutter::MAX_ALLOWANCE
+                    ),
+                ))
+            }
+        };
+        let a_xy = allowance(h.allowance_xy, "allowance_xy")?;
+        let a_z = allowance(h.allowance_z, "allowance_z")?;
+        if !matches!(ctx.select, Selection::All) {
+            return Err(fail(
+                code::UNSUPPORTED,
+                "/geometry/select",
+                format!("{what} works on the whole part; it takes no selection yet"),
+            ));
+        }
+        if !(stock_r.is_finite() && stock_r > 0.0) {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{}/stock", ctx.setup_pointer),
+                format!("the stock's reach from the rotary axis, {stock_r} mm, is not above 0"),
+            ));
+        }
+
+        // The part along the axis.
+        let geo_at = format!("{op}/geometry/part");
+        let (mut lo, mut hi, mut reach) = (f64::INFINITY, f64::NEG_INFINITY, 0.0_f64);
+        for &v in part.vertices() {
+            let x = turn.along(v);
+            lo = lo.min(x);
+            hi = hi.max(x);
+            reach = reach.max(turn.reach(v));
+        }
+        if !(lo.is_finite() && hi.is_finite() && reach.is_finite()) {
+            return Err(StrategyError::new(
+                code::NOTHING_TO_CUT,
+                geo_at,
+                "the part has no vertices".to_owned(),
+            ));
+        }
+        // The part lies inside the stock: a part beyond it would hold more material than the
+        // stock's cylinder, which the entries, exits and the shank's floor are measured from.
+        // Within `ARC_RADIUS_TOL` (a part as wide as its round stock) the part's reach counts.
+        if reach > stock_r + ARC_RADIUS_TOL {
+            return Err(StrategyError::new(
+                code::INVALID_VALUE,
+                format!("{}/stock", ctx.setup_pointer),
+                format!(
+                    "the part reaches {} mm from the rotary axis, beyond the stock's {} mm: the \
+                     stock must hold the part",
+                    num(reach),
+                    num(stock_r)
+                ),
+            ));
+        }
+        let r_s = stock_r.max(reach);
+        let bvh =
+            Bvh::new(part).map_err(|e| StrategyError::new(e.code(), geo_at, e.to_string()))?;
+        let grown = surface::grow(cutter, a_xy).ok_or_else(|| {
+            fail(
+                code::UNSUPPORTED,
+                "/tool",
+                format!("the drop-cutter does not model a {}", cutter.kind_name()),
+            )
+        })?;
+        let pieces = dropcutter::body::pieces(tool)
+            .map_err(|msg| fail(code::TOO_LARGE, "/tool/holder", msg))?;
+        let lowest = pieces
+            .iter()
+            .map(|p| p.offset)
+            .fold(f64::INFINITY, f64::min);
+        let widest = pieces
+            .iter()
+            .map(|p| p.cutter.diameter() / 2.0)
+            .fold(grown.diameter() / 2.0, f64::max);
+        let floor = if lowest.is_finite() {
+            r_s - lowest + surface::BODY_CLEARANCE
+        } else {
+            f64::NEG_INFINITY
+        };
+
+        // Fixtures keep the tool away along the axis.
+        let mut diagnostics = Vec::new();
+        for (i, f) in ctx.fixtures.iter().enumerate() {
+            let (mut a, mut b) = (f64::INFINITY, f64::NEG_INFINITY);
+            for k in 0..8 {
+                let c = Vec3::new(
+                    if k & 1 == 0 { f.min.x } else { f.max.x },
+                    if k & 2 == 0 { f.min.y } else { f.max.y },
+                    if k & 4 == 0 { f.min.z } else { f.max.z },
+                );
+                let x = turn.along(c);
+                a = a.min(x);
+                b = b.max(x);
+            }
+            let (a, b) = (a - widest, b + widest);
+            if b < lo || a > hi {
+                continue;
+            }
+            let (was_lo, was_hi) = (lo, hi);
+            if a <= lo {
+                lo = b;
+            } else if b >= hi {
+                hi = a;
+            } else {
+                return Err(StrategyError::new(
+                    code::UNSUPPORTED,
+                    format!("{}/fixtures/{i}", ctx.setup_pointer),
+                    format!(
+                        "the fixture lies between the part's ends along the rotary axis (within \
+                         the tool's reach from {} to {} mm), so the passes cannot run past it",
+                        num(a),
+                        num(b)
+                    ),
+                ));
+            }
+            if lo > hi {
+                return Err(StrategyError::new(
+                    code::NOTHING_TO_CUT,
+                    format!("{}/fixtures/{i}", ctx.setup_pointer),
+                    format!(
+                        "the fixture reaches over the whole part along the rotary axis (from {} \
+                         to {} mm, the tool's widest radius {} mm included): nothing is left to \
+                         cut",
+                        num(a),
+                        num(b),
+                        num(widest)
+                    ),
+                ));
+            }
+            let (from, to) = if lo > was_lo {
+                (was_lo, lo)
+            } else {
+                (hi, was_hi)
+            };
+            diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: UNREACHABLE,
+                pointer: format!("{}/fixtures/{i}", ctx.setup_pointer),
+                message: format!(
+                    "the fixture keeps the tool (its widest radius {} mm) from the part between \
+                     {} and {} mm along the rotary axis: that stretch is not cut",
+                    num(widest),
+                    num(from),
+                    num(to)
+                ),
+            });
+        }
+        Ok(Radial {
+            ctx,
+            kind,
+            turn,
+            range,
+            cutter,
+            grown,
+            a_z,
+            floor,
+            r_s,
+            lo,
+            hi,
+            bvh,
+            bvh_triangles: part.triangles().len(),
+            diagnostics,
+        })
+    }
+
+    /// The pass path for `passes` at most `stepover` mm apart (along the axis, or on the
+    /// cylinder of the stock's reach), its angles within the joint's range.
+    pub(crate) fn passes(
+        &self,
+        passes: RotaryPasses,
+        stepover: f64,
+    ) -> Result<PassPath, StrategyError> {
+        let kind_at = self.kind.at;
+        let (lo, hi) = (self.lo, self.hi);
+        let too_many = || {
+            self.fail(
+                code::TOO_LARGE,
+                &format!("{kind_at}/stepover"),
+                "the passes are too many".to_owned(),
+            )
+        };
+        let turn_full = 2.0 * m::PI;
+        let (path, span, between) = match passes {
+            RotaryPasses::Around => {
+                let n = steps(hi - lo, stepover).ok_or_else(too_many)?;
+                let n = if hi > lo { n } else { 0 };
+                let between = if n > 0 { (hi - lo) / n as f64 } else { 0.0 };
+                let mut path = Vec::new();
+                for i in 0..=n {
+                    let x = if i == n { hi } else { lo + between * i as f64 };
+                    let (q0, q1) = if i % 2 == 0 {
+                        (0.0, turn_full)
+                    } else {
+                        (turn_full, 0.0)
+                    };
+                    path.push(Param { x, q: q0 });
+                    path.push(Param { x, q: q1 });
+                }
+                (path, turn_full, between)
+            }
+            RotaryPasses::Along => {
+                let n = steps(turn_full * self.r_s, stepover).ok_or_else(too_many)?;
+                let between = turn_full / n as f64;
+                let mut path = Vec::new();
+                for j in 0..n {
+                    let q = between * j as f64;
+                    let (x0, x1) = if j % 2 == 0 { (lo, hi) } else { (hi, lo) };
+                    path.push(Param { x: x0, q });
+                    path.push(Param { x: x1, q });
+                }
+                (path, between * n.saturating_sub(1) as f64, between)
+            }
+        };
+        let q0 = match self.range {
+            Range::Continuous => 0.0,
+            Range::Limited { min, max } => {
+                if max - min < span {
+                    return Err(self.fail(
+                        code::UNSUPPORTED,
+                        &format!("{kind_at}/passes"),
+                        format!(
+                            "the passes turn joint {} by {}°, and its range is {}° to {}°",
+                            self.turn.name,
+                            num(deg(span)),
+                            num(deg(min)),
+                            num(deg(max))
+                        ),
+                    ));
+                }
+                // Not `f64::clamp`: `max - span` may round one ulp below `min` after the check
+                // above, and `clamp` panics on that (rule 3); kin's limits allow the ulp.
+                0.0_f64.max(min).min(max - span)
+            }
+        };
+        Ok(PassPath {
+            path: path
+                .into_iter()
+                .map(|a| Param {
+                    x: a.x,
+                    q: a.q + q0,
+                })
+                .collect(),
+            between,
+        })
+    }
+
+    /// The error for a stop of the tracing.
+    fn stop(&self, s: Stop) -> StrategyError {
+        let kind_at = self.kind.at;
+        match s {
+            Stop::Drop(e) => StrategyError::new(
+                e.code(),
+                format!("{}/tool", self.ctx.op_pointer),
+                e.to_string(),
+            ),
+            Stop::Budget => self.fail(
+                code::TOO_LARGE,
+                &format!("{kind_at}/stepover"),
+                format!(
+                    "the passes need more than {} cutter locations; use a larger stepover",
+                    dropcutter::MAX_DROPS
+                ),
+            ),
+            Stop::Cancelled(e) => e,
+            Stop::NoAxis(q) => self.fail(
+                code::INVALID_VALUE,
+                "/tool_axis/simultaneous",
+                format!("the machine's chain gives no tool axis at {}°", num(deg(q))),
+            ),
+            Stop::OnAxis(at, rho) => self.fail(
+                code::INVALID_VALUE,
+                "/geometry/part",
+                format!(
+                    "at {} mm along the rotary axis and {}° of joint {} the tool's tip would \
+                     stand {} mm from the axis: a radial tool needs part around the axis, its tip \
+                     more than {} mm from it (D143)",
+                    num(at.x),
+                    num(deg(at.q)),
+                    self.turn.name,
+                    num(rho),
+                    ARC_RADIUS_TOL
+                ),
+            ),
+        }
+    }
+
+    /// Traces `path` on the radial cutter-location surface; with `level`, the tip stays at
+    /// least that far from the axis and stands there where the cutter has no part within its
+    /// radius (roughing's level), else such stretches are gaps.
+    pub(crate) fn trace(
+        &self,
+        path: &PassPath,
+        level: Option<f64>,
+    ) -> Result<Traced, StrategyError> {
+        let spacing = dropcutter::sample_spacing(self.grown, self.grown.diameter() / 2.0);
+        let mut tracer = Tracer {
+            bvh: &self.bvh,
+            ctx: self.ctx,
+            turn: &self.turn,
+            grown: self.grown,
+            a_z: self.a_z,
+            floor: self.floor,
+            level,
+            r_space: self.r_s,
+            drops: 0,
+            runs: Vec::new(),
+            open: None,
+            gap_from: None,
+            gaps: Vec::new(),
+            lift: None,
+        };
+        let mut last = None;
+        for pair in path.path.windows(2) {
+            let [a, b] = pair else { continue };
+            last = Some(
+                tracer
+                    .segment(last, *a, *b, spacing)
+                    .map_err(|s| self.stop(s))?,
+            );
+        }
+        tracer.close(false);
+        Ok(Traced {
+            runs: tracer.runs,
+            gaps: tracer.gaps,
+            lift: tracer.lift,
+        })
+    }
+
+    /// Adds the warnings of a trace: its gaps (`off_part`) and its lifts (`shank_lift`).
+    pub(crate) fn report(&mut self, t: &Traced) {
+        self.report_gaps(t);
+        self.report_lift(t);
+    }
+
+    fn report_gaps(&mut self, t: &Traced) {
+        let op = &self.ctx.op_pointer;
+        let name = &self.turn.name;
+        if !t.gaps.is_empty() {
+            let total: f64 = t
+                .gaps
+                .iter()
+                .map(|(a, b)| {
+                    let (dx, dq) = (b.x - a.x, (b.q - a.q) * self.r_s);
+                    (dx * dx + dq * dq).sqrt()
+                })
+                .sum();
+            let (a, b) = t
+                .gaps
+                .first()
+                .copied()
+                .unwrap_or((Param { x: 0.0, q: 0.0 }, Param { x: 0.0, q: 0.0 }));
+            self.diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: dropcutter::OFF_PART,
+                pointer: format!("{op}/geometry/part"),
+                message: format!(
+                    "the cutter has no part within its radius along {} stretches of the passes \
+                     ({} mm in all), the first from {} mm at {}° to {} mm at {}° of joint \
+                     {name}: they are not cut",
+                    t.gaps.len(),
+                    num(total),
+                    num(a.x),
+                    num(deg(a.q)),
+                    num(b.x),
+                    num(deg(b.q)),
+                ),
+            });
+        }
+    }
+
+    /// Adds the warning of a trace's lifts (`shank_lift`).
+    pub(crate) fn report_lift(&mut self, t: &Traced) {
+        let op = &self.ctx.op_pointer;
+        let name = &self.turn.name;
+        if let Some(l) = t.lift {
+            self.diagnostics.push(Diagnostic {
+                severity: Severity::Warning,
+                code: dropcutter::SHANK_LIFT,
+                pointer: format!("{op}/tool"),
+                message: format!(
+                    "the shank and holder, kept outside the stock's reach of {} mm from the \
+                     rotary axis, hold the tool up to {} mm above where the cutter would touch \
+                     the part ({} cutter locations, the first at {} mm along the axis at {}° of \
+                     joint {name}): the part is deeper there than the flute length, and the \
+                     flutes leave its surface uncut",
+                    num(self.r_s),
+                    num(l.most),
+                    l.count,
+                    num(l.first.x),
+                    num(deg(l.first.q)),
+                ),
+            });
+        }
+    }
+
+    /// The pose at `at` with the tip `rho` from the axis, its joint angle as its hint.
+    fn point(&self, at: Param, rho: f64) -> Result<PosePoint, StrategyError> {
+        let w = self
+            .turn
+            .unit(at.q)
+            .ok_or_else(|| self.stop(Stop::NoAxis(at.q)))?;
+        Ok(PosePoint {
+            pose: Pose::new(self.turn.tip(at, rho), w),
+            hint: vec![JointHint {
+                joint: self.turn.name.clone(),
+                deg: deg(at.q),
+            }],
+        })
+    }
+
+    /// A chain through `run` (samples with their tip radii), out at the stock's reach after it,
+    /// and before it too with `enter`; `material_above` as `PoseChain`'s. `None` for a run that
+    /// cuts nothing (a lone point at or beyond the stock's reach).
+    pub(crate) fn chain(
+        &self,
+        run: &[Sample],
+        enter: bool,
+        material_above: f64,
+        group: usize,
+    ) -> Result<Option<PoseChain>, StrategyError> {
+        let r_s = self.r_s;
+        let mut points = Vec::new();
+        let (Some(first), Some(last)) = (run.first(), run.last()) else {
+            return Ok(None);
+        };
+        if let Some(r) = first.rho
+            && enter
+            && r < r_s
+        {
+            points.push(self.point(first.at, r_s)?);
+        }
+        for s in run {
+            if let Some(r) = s.rho {
+                points.push(self.point(s.at, r)?);
+            }
+        }
+        if let Some(r) = last.rho
+            && r < r_s
+        {
+            points.push(self.point(last.at, r_s)?);
+        }
+        if points.len() < 2 {
+            return Ok(None);
+        }
+        Ok(Some(PoseChain {
+            points,
+            bends: Vec::new(),
+            feed_scale: Vec::new(),
+            group,
+            material_above: Some(material_above),
+            ..Default::default()
+        }))
+    }
+
+    /// The finished toolpath, checked on `kin`; `nothing_to_cut` without chains.
+    pub(crate) fn finish(
+        &self,
+        chains: Vec<PoseChain>,
+        kin: &KinChain,
+    ) -> Result<PoseToolpath, StrategyError> {
+        if chains.is_empty() {
+            return Err(self.fail(
+                code::NOTHING_TO_CUT,
+                "/geometry/part",
+                "the cutter touches the part nowhere inside the stock".to_owned(),
+            ));
+        }
+        let toolpath = PoseToolpath {
+            chains,
+            reorder: false,
+        };
+        toolpath
+            .check(kin)
+            .map_err(|e| self.fail(code::INVALID_VALUE, "/tool_axis/simultaneous", e))?;
+        Ok(toolpath)
+    }
+
+    pub(crate) fn turn_name(&self) -> &str {
+        &self.turn.name
+    }
+
+    pub(crate) fn op_pointer(&self) -> &str {
+        &self.ctx.op_pointer
+    }
+
+    /// The tool centre's extent along the axis.
+    pub(crate) fn extent(&self) -> (f64, f64) {
+        (self.lo, self.hi)
+    }
+
+    /// The radii, from the outside in, at which the radial line at `at` crosses the part's
+    /// surface between the stock's reach and the axis: a ray cast inwards from twice the stock's
+    /// reach, each next search starting `MIN_STEP` past the last crossing (a crossing on a shared
+    /// edge counts once), at most one per triangle.
+    pub(crate) fn crossings(&self, at: Param) -> Vec<f64> {
+        let w = self.turn.axis(at.q);
+        let start = self.r_s + self.r_s;
+        let mut out = Vec::new();
+        let mut from = start;
+        for _ in 0..=self.bvh_triangles {
+            let origin = self.turn.on_axis(at.x) + w * from;
+            let Some(hit) = self.bvh.ray_hit(origin, w * -1.0) else {
+                break;
+            };
+            let r = from - hit.t;
+            if r <= 0.0 {
+                break;
+            }
+            if r <= self.r_s {
+                out.push(r);
+            }
+            from = r - surface::MIN_STEP;
+            if from <= 0.0 {
+                break;
+            }
+        }
+        out
+    }
+}
+
 /// Plans rotary finishing of `part` (a mesh in the workpiece frame) with the tool of `ctx`,
 /// on the machine's kinematic chain `kin` (the setup's, `Machine::setup_chain`), for stock
 /// that reaches `stock_r` from the rotary axis (`job::rotary::StockSolid::reach`). The module
@@ -536,523 +1232,55 @@ pub fn plan(
     part: &Mesh,
     stock_r: f64,
 ) -> Result<PosePlan, StrategyError> {
-    let op = ctx.op_pointer.as_str();
-    let fail =
-        |code, field: &str, msg: String| StrategyError::new(code, format!("{op}{field}"), msg);
-    let kind_at = "/kind/rotary_finish";
-
-    // The policy and the joint.
-    match &ctx.tool_axis {
-        ToolAxis::Simultaneous { policy }
-            if SimultaneousPolicy::parse(policy) == Some(SimultaneousPolicy::Radial) => {}
-        _ => {
-            return Err(fail(
-                code::UNSUPPORTED_AXIS_MODE,
-                "/tool_axis",
-                "rotary finishing turns the part under a radial tool: it takes \
-                 `{\"simultaneous\": {\"policy\": \"radial\"}}`"
-                    .to_owned(),
-            ));
-        }
-    }
-    let axis_mode = |msg: String| fail(code::UNSUPPORTED_AXIS_MODE, "/tool_axis/simultaneous", msg);
-    let ri = kin.single_part_rotary().ok_or_else(|| {
-        axis_mode(
-            "a radial tool needs a machine with exactly one rotary joint, on the part side"
-                .to_owned(),
-        )
-    })?;
-    let joint = kin
-        .joints()
-        .get(ri)
-        .ok_or_else(|| axis_mode("the machine's rotary joint is missing".to_owned()))?;
-    let JointKind::Rotary { pivot, range } = joint.kind else {
-        return Err(axis_mode(
-            "the machine's rotary joint is not rotary".to_owned(),
-        ));
+    let kind = Kind {
+        what: "rotary finishing",
+        at: "/kind/rotary_finish",
+        levels: false,
     };
-    let d = joint.dir.get();
-    if d.dot(Vec3::new(0.0, 0.0, 1.0)) != 0.0 {
-        return Err(axis_mode(format!(
-            "joint {} turns about {d}, which is not perpendicular to the spindle: no tool axis \
-             through and perpendicular to it is reachable",
-            joint.name
-        )));
-    }
-    let axis_at = |q: f64| -> Result<Vec3, StrategyError> {
-        let mut v = vec![0.0; kin.joints().len()];
-        if let Some(slot) = v.get_mut(ri) {
-            *slot = q;
-        }
-        pathcraft_kin::fk(kin, &pathcraft_kin::Joints(v))
-            .map(|pose| pose.axis.get())
-            .map_err(|e| axis_mode(format!("the tool axis of joint {}: {e:?}", joint.name)))
-    };
-    let turn = Turn {
-        pivot,
-        dir: d,
-        u0: axis_at(0.0)?,
-        u90: axis_at(m::PI / 2.0)?,
-        name: joint.name.clone(),
-    };
-
-    // The tool, the parameters and the heights.
-    let tool = &ctx.tool;
-    let cutter = tool.effective_cutter();
-    let dia = tool.effective_diameter();
-    if cutter.included_angle().is_some() {
-        return Err(fail(
-            code::UNSUPPORTED,
-            "/tool",
-            format!(
-                "rotary finishing takes flat, ball and bull-nose end mills; tool T{} ({}) is a {}",
-                tool.number,
-                tool.name,
-                cutter.kind_name()
-            ),
-        ));
-    }
+    let mut radial = Radial::prepare(ctx, kind, kin, part, stock_r)?;
+    let dia = ctx.tool.effective_diameter();
     if !(p.stepover.is_finite() && p.stepover > 0.0 && p.stepover <= dia) {
-        return Err(fail(
+        return Err(radial.fail(
             code::INVALID_VALUE,
-            &format!("{kind_at}/stepover"),
+            &format!("{}/stepover", kind.at),
             format!(
                 "{} mm is not above 0 and at most the tool diameter {dia} mm",
                 p.stepover
             ),
         ));
     }
-    let h = ctx.heights;
-    for (v, field) in [
-        (h.top, "top"),
-        (h.bottom, "bottom"),
-        (h.step_down, "step_down"),
-    ] {
-        if v.is_some() {
-            return Err(fail(
-                code::INVALID_VALUE,
-                &format!("/heights/{field}"),
-                format!(
-                    "rotary finishing follows the part once around its axis; `{field}` does not \
-                     apply to it"
-                ),
-            ));
-        }
-    }
-    let allowance = |v: Option<f64>, field: &str| -> Result<f64, StrategyError> {
-        let a = v.unwrap_or(0.0);
-        if a.is_finite() && (0.0..=dropcutter::MAX_ALLOWANCE).contains(&a) {
-            Ok(a)
-        } else {
-            Err(fail(
-                code::INVALID_VALUE,
-                &format!("/heights/{field}"),
-                format!(
-                    "{a} is not a finite allowance from 0 to {} mm",
-                    dropcutter::MAX_ALLOWANCE
-                ),
-            ))
-        }
-    };
-    let a_xy = allowance(h.allowance_xy, "allowance_xy")?;
-    let a_z = allowance(h.allowance_z, "allowance_z")?;
-    if !matches!(ctx.select, Selection::All) {
-        return Err(fail(
-            code::UNSUPPORTED,
-            "/geometry/select",
-            "rotary finishing finishes the whole part; it takes no selection yet".to_owned(),
-        ));
-    }
-    if !(stock_r.is_finite() && stock_r > 0.0) {
-        return Err(StrategyError::new(
+    let path = radial.passes(p.passes, p.stepover)?;
+    let tip_r = radial.r_s + radial.a_z;
+    let scallop = scallop(radial.cutter, p.passes, path.between, tip_r).ok_or_else(|| {
+        radial.fail(
             code::INVALID_VALUE,
-            format!("{}/stock", ctx.setup_pointer),
-            format!("the stock's reach from the rotary axis, {stock_r} mm, is not above 0"),
-        ));
-    }
-
-    // The part along the axis.
-    let geo_at = format!("{op}/geometry/part");
-    let (mut lo, mut hi, mut reach) = (f64::INFINITY, f64::NEG_INFINITY, 0.0_f64);
-    for &v in part.vertices() {
-        let x = turn.along(v);
-        lo = lo.min(x);
-        hi = hi.max(x);
-        reach = reach.max(turn.reach(v));
-    }
-    if !(lo.is_finite() && hi.is_finite() && reach.is_finite()) {
-        return Err(StrategyError::new(
-            code::NOTHING_TO_CUT,
-            geo_at,
-            "the part has no vertices".to_owned(),
-        ));
-    }
-    // The part lies inside the stock: a part beyond it would hold more material than the
-    // stock's cylinder, which the entries, exits and the shank's floor are measured from. Within
-    // `ARC_RADIUS_TOL` (a part as wide as its round stock) the part's reach counts.
-    if reach > stock_r + ARC_RADIUS_TOL {
-        return Err(StrategyError::new(
-            code::INVALID_VALUE,
-            format!("{}/stock", ctx.setup_pointer),
-            format!(
-                "the part reaches {} mm from the rotary axis, beyond the stock's {} mm: the \
-                 stock must hold the part",
-                num(reach),
-                num(stock_r)
-            ),
-        ));
-    }
-    let r_s = stock_r.max(reach);
-    let bvh = Bvh::new(part).map_err(|e| StrategyError::new(e.code(), geo_at, e.to_string()))?;
-    let grown = surface::grow(cutter, a_xy).ok_or_else(|| {
-        fail(
-            code::UNSUPPORTED,
-            "/tool",
-            format!("the drop-cutter does not model a {}", cutter.kind_name()),
-        )
-    })?;
-    let pieces =
-        dropcutter::body::pieces(tool).map_err(|msg| fail(code::TOO_LARGE, "/tool/holder", msg))?;
-    let lowest = pieces
-        .iter()
-        .map(|p| p.offset)
-        .fold(f64::INFINITY, f64::min);
-    let widest = pieces
-        .iter()
-        .map(|p| p.cutter.diameter() / 2.0)
-        .fold(grown.diameter() / 2.0, f64::max);
-    let floor = if lowest.is_finite() {
-        r_s - lowest + surface::BODY_CLEARANCE
-    } else {
-        f64::NEG_INFINITY
-    };
-
-    // Fixtures keep the tool away along the axis.
-    let mut diagnostics = Vec::new();
-    for (i, f) in ctx.fixtures.iter().enumerate() {
-        let (mut a, mut b) = (f64::INFINITY, f64::NEG_INFINITY);
-        for k in 0..8 {
-            let c = Vec3::new(
-                if k & 1 == 0 { f.min.x } else { f.max.x },
-                if k & 2 == 0 { f.min.y } else { f.max.y },
-                if k & 4 == 0 { f.min.z } else { f.max.z },
-            );
-            let x = turn.along(c);
-            a = a.min(x);
-            b = b.max(x);
-        }
-        let (a, b) = (a - widest, b + widest);
-        if b < lo || a > hi {
-            continue;
-        }
-        let (was_lo, was_hi) = (lo, hi);
-        if a <= lo {
-            lo = b;
-        } else if b >= hi {
-            hi = a;
-        } else {
-            return Err(StrategyError::new(
-                code::UNSUPPORTED,
-                format!("{}/fixtures/{i}", ctx.setup_pointer),
-                format!(
-                    "the fixture lies between the part's ends along the rotary axis (within the \
-                     tool's reach from {} to {} mm), so the passes cannot run past it",
-                    num(a),
-                    num(b)
-                ),
-            ));
-        }
-        if lo > hi {
-            return Err(StrategyError::new(
-                code::NOTHING_TO_CUT,
-                format!("{}/fixtures/{i}", ctx.setup_pointer),
-                format!(
-                    "the fixture reaches over the whole part along the rotary axis (from {} to \
-                     {} mm, the tool's widest radius {} mm included): nothing is left to finish",
-                    num(a),
-                    num(b),
-                    num(widest)
-                ),
-            ));
-        }
-        let (from, to) = if lo > was_lo {
-            (was_lo, lo)
-        } else {
-            (hi, was_hi)
-        };
-        diagnostics.push(Diagnostic {
-            severity: Severity::Warning,
-            code: UNREACHABLE,
-            pointer: format!("{}/fixtures/{i}", ctx.setup_pointer),
-            message: format!(
-                "the fixture keeps the tool (its widest radius {} mm) from the part between {} and \
-                 {} mm along the rotary axis: that stretch is not finished",
-                num(widest),
-                num(from),
-                num(to)
-            ),
-        });
-    }
-
-    // The passes, their angles within the joint's range, and the scallop.
-    let tip_r = r_s + a_z;
-    let turn_full = 2.0 * m::PI;
-    let (path, span, spacing_between) = match p.passes {
-        RotaryPasses::Around => {
-            let n = steps(hi - lo, p.stepover).ok_or_else(|| {
-                fail(
-                    code::TOO_LARGE,
-                    &format!("{kind_at}/stepover"),
-                    "the passes are too many".to_owned(),
-                )
-            })?;
-            let n = if hi > lo { n } else { 0 };
-            let between = if n > 0 { (hi - lo) / n as f64 } else { 0.0 };
-            let mut path = Vec::new();
-            for i in 0..=n {
-                let x = if i == n { hi } else { lo + between * i as f64 };
-                let (q0, q1) = if i % 2 == 0 {
-                    (0.0, turn_full)
-                } else {
-                    (turn_full, 0.0)
-                };
-                path.push(Param { x, q: q0 });
-                path.push(Param { x, q: q1 });
-            }
-            (path, turn_full, between)
-        }
-        RotaryPasses::Along => {
-            let n = steps(turn_full * r_s, p.stepover).ok_or_else(|| {
-                fail(
-                    code::TOO_LARGE,
-                    &format!("{kind_at}/stepover"),
-                    "the passes are too many".to_owned(),
-                )
-            })?;
-            let between = turn_full / n as f64;
-            let mut path = Vec::new();
-            for j in 0..n {
-                let q = between * j as f64;
-                let (x0, x1) = if j % 2 == 0 { (lo, hi) } else { (hi, lo) };
-                path.push(Param { x: x0, q });
-                path.push(Param { x: x1, q });
-            }
-            (path, between * n.saturating_sub(1) as f64, between)
-        }
-    };
-    let scallop = scallop(cutter, p.passes, spacing_between, tip_r).ok_or_else(|| {
-        fail(
-            code::INVALID_VALUE,
-            &format!("{kind_at}/stepover"),
+            &format!("{}/stepover", kind.at),
             format!(
                 "passes {} mm apart on the stock's surface ({} mm from the rotary axis) leave \
                  strips between them that the cutter never touches; use a smaller stepover",
                 num(p.stepover),
-                num(r_s)
+                num(radial.r_s)
             ),
         )
     })?;
-    let q0 = match range {
-        Range::Continuous => 0.0,
-        Range::Limited { min, max } => {
-            if max - min < span {
-                return Err(fail(
-                    code::UNSUPPORTED,
-                    &format!("{kind_at}/passes"),
-                    format!(
-                        "the passes turn joint {} by {}°, and its range is {}° to {}°",
-                        joint.name,
-                        num(deg(span)),
-                        num(deg(min)),
-                        num(deg(max))
-                    ),
-                ));
-            }
-            // Not `f64::clamp`: `max - span` may round one ulp below `min` after the check
-            // above, and `clamp` panics on that (rule 3); kin's limits allow the ulp.
-            0.0_f64.max(min).min(max - span)
-        }
-    };
-    let path: Vec<Param> = path
-        .into_iter()
-        .map(|a| Param {
-            x: a.x,
-            q: a.q + q0,
-        })
-        .collect();
-
-    // Trace.
-    let spacing = dropcutter::sample_spacing(grown, grown.diameter() / 2.0);
-    let mut tracer = Tracer {
-        bvh: &bvh,
-        ctx,
-        turn: &turn,
-        grown,
-        a_z,
-        floor,
-        r_space: r_s,
-        drops: 0,
-        runs: Vec::new(),
-        open: None,
-        gap_from: None,
-        gaps: Vec::new(),
-        lift: None,
-    };
-    let stop = |s: Stop| match s {
-        Stop::Drop(e) => StrategyError::new(e.code(), format!("{op}/tool"), e.to_string()),
-        Stop::Budget => fail(
-            code::TOO_LARGE,
-            &format!("{kind_at}/stepover"),
-            format!(
-                "the passes need more than {} cutter locations; use a larger stepover",
-                dropcutter::MAX_DROPS
-            ),
-        ),
-        Stop::Cancelled(e) => e,
-        Stop::NoAxis(q) => fail(
-            code::INVALID_VALUE,
-            "/tool_axis/simultaneous",
-            format!("the machine's chain gives no tool axis at {}°", num(deg(q))),
-        ),
-        Stop::OnAxis(at, rho) => fail(
-            code::INVALID_VALUE,
-            "/geometry/part",
-            format!(
-                "at {} mm along the rotary axis and {}° of joint {} the tool's tip would stand \
-                 {} mm from the axis: a radial tool needs part around the axis, its tip more \
-                 than {} mm from it (D143)",
-                num(at.x),
-                num(deg(at.q)),
-                turn.name,
-                num(rho),
-                ARC_RADIUS_TOL
-            ),
-        ),
-    };
-    let mut last = None;
-    for pair in path.windows(2) {
-        let [a, b] = pair else { continue };
-        last = Some(tracer.segment(last, *a, *b, spacing).map_err(stop)?);
-    }
-    tracer.close(false);
-
-    if !tracer.gaps.is_empty() {
-        let total: f64 = tracer.gaps.iter().map(|(a, b)| tracer.length(*a, *b)).sum();
-        let (a, b) = tracer
-            .gaps
-            .first()
-            .copied()
-            .unwrap_or((Param { x: 0.0, q: 0.0 }, Param { x: 0.0, q: 0.0 }));
-        diagnostics.push(Diagnostic {
-            severity: Severity::Warning,
-            code: dropcutter::OFF_PART,
-            pointer: format!("{op}/geometry/part"),
-            message: format!(
-                "the cutter has no part within its radius along {} stretches of the passes ({} mm \
-                 in all), the first from {} mm at {}° to {} mm at {}° of joint {}: they are not \
-                 cut",
-                tracer.gaps.len(),
-                num(total),
-                num(a.x),
-                num(deg(a.q)),
-                num(b.x),
-                num(deg(b.q)),
-                turn.name
-            ),
-        });
-    }
-    if let Some(l) = tracer.lift {
-        diagnostics.push(Diagnostic {
-            severity: Severity::Warning,
-            code: dropcutter::SHANK_LIFT,
-            pointer: format!("{op}/tool"),
-            message: format!(
-                "the shank and holder, kept outside the stock's reach of {} mm from the rotary \
-                 axis, hold the tool up to {} mm above where the cutter would touch the part ({} \
-                 cutter locations, the first at {} mm along the axis at {}° of joint {}): the \
-                 part is deeper there than the flute length, and the flutes leave its surface \
-                 uncut",
-                num(r_s),
-                num(l.most),
-                l.count,
-                num(l.first.x),
-                num(deg(l.first.q)),
-                turn.name
-            ),
-        });
-    }
-
-    // Chains: out at the stock's reach, onto the surface, along it and out again.
-    let point = |at: Param, rho: f64| -> Result<PosePoint, StrategyError> {
-        let w = turn.unit(at.q).ok_or_else(|| {
-            fail(
-                code::INVALID_VALUE,
-                "/tool_axis",
-                format!("no tool axis at {}°", num(deg(at.q))),
-            )
-        })?;
-        Ok(PosePoint {
-            pose: Pose::new(turn.tip(at, rho), w),
-            hint: vec![JointHint {
-                joint: turn.name.clone(),
-                deg: deg(at.q),
-            }],
-        })
-    };
+    let traced = radial.trace(&path, None)?;
+    radial.report(&traced);
     let mut chains = Vec::new();
-    for run in &tracer.runs {
-        let mut points = Vec::new();
-        let (Some(first), Some(last)) = (run.first(), run.last()) else {
-            continue;
-        };
-        if let Some(r) = first.rho
-            && r < r_s
-        {
-            points.push(point(first.at, r_s)?);
-        }
-        for s in run {
-            if let Some(r) = s.rho {
-                points.push(point(s.at, r)?);
-            }
-        }
-        if let Some(r) = last.rho
-            && r < r_s
-        {
-            points.push(point(last.at, r_s)?);
-        }
-        if points.len() < 2 {
-            // A lone point at or beyond the stock's reach cuts nothing.
-            continue;
-        }
+    for run in &traced.runs {
         // The chain starts at the stock's reach, on the material's surface, or beyond it at
         // its first point (above the material by the difference).
-        let material_above = first.rho.map_or(0.0, |r| (r_s - r).min(0.0));
-        chains.push(PoseChain {
-            points,
-            bends: Vec::new(),
-            feed_scale: Vec::new(),
-            group: chains.len(),
-            material_above: Some(material_above),
-            ..Default::default()
-        });
+        let material_above = run
+            .first()
+            .and_then(|s| s.rho)
+            .map_or(0.0, |r| (radial.r_s - r).min(0.0));
+        if let Some(c) = radial.chain(run, true, material_above, chains.len())? {
+            chains.push(c);
+        }
     }
-    if chains.is_empty() {
-        return Err(fail(
-            code::NOTHING_TO_CUT,
-            "/geometry/part",
-            "the cutter touches the part nowhere inside the stock".to_owned(),
-        ));
-    }
-    let toolpath = PoseToolpath {
-        chains,
-        reorder: false,
-    };
-    toolpath
-        .check(kin)
-        .map_err(|e| fail(code::INVALID_VALUE, "/tool_axis/simultaneous", e))?;
+    let toolpath = radial.finish(chains, kin)?;
     Ok(PosePlan {
         toolpath,
-        diagnostics,
+        diagnostics: radial.diagnostics,
         scallop,
     })
 }
