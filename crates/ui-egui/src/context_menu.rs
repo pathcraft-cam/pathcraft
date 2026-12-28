@@ -138,7 +138,11 @@ impl Shell {
                 out.extend(bin(node));
                 out.extend(eye(node));
                 // The part inspector's *Replace file…* (M2n.3).
-                let dirty = self.ws.forms.get(&format!("part:{id}")).is_some_and(|f| f.changed());
+                let dirty = self
+                    .ws
+                    .forms
+                    .get(&format!("part:{id}"))
+                    .is_some_and(|f| f.changed());
                 out.push(Entry::when(
                     crate::replace_file::REPLACE_FILE,
                     self.replace_file_why_not(dirty),

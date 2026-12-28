@@ -646,6 +646,7 @@ impl Shell {
         self.ws.fit_pending.clear();
         self.ws.hidden_ops.clear();
         self.ws.hidden_parts.clear();
+        self.ws.lost_selection.clear();
         self.ws.hidden_rows.clear();
         self.sync_hidden();
         self.ws.last_result = None;

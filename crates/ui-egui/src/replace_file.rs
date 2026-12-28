@@ -3,7 +3,9 @@
 //! changes the job, one undo step: the part keeps its id, placement and anchor, its operations
 //! and nesting instances stay, and the picked faces the new file still has stay picked
 //! (`pathcraft_engine::commands::replace`). What the new file has lost comes as warnings in
-//! the Messages tab, each naming its operation and face.
+//! the Messages tab, each naming its operation and face. An operation that kept none of its faces
+//! is switched off (D169); its editor says why, and what to do, for as long as it stays
+//! switched off and selects all of the part (in this session: the job records no reason).
 //!
 //! `part.replace` reads and tessellates the file, so it runs off the UI thread with *Cancel*
 //! ([`crate::busy`]); a cancelled or failed replacement changes nothing. The part's context
@@ -115,6 +117,7 @@ impl Shell {
         match result {
             Ok(v) => {
                 self.msgs.diagnostics(&v, "part.replace");
+                self.note_lost_selections(part, &v);
                 self.remember(path, FileKind::Part);
                 // The part's form shows the job's values again (its units may be the file's).
                 self.ws.forms.remove(&format!("part:{part}"));
@@ -123,6 +126,41 @@ impl Shell {
             Err(e) => self.msgs.error(&e, "part.replace"),
         }
         self.repaint = true;
+    }
+
+    /// Remembers the operations `part.replace`'s result `v` switched off (`selection_lost`),
+    /// so that their editors say why ([`Shell::lost_selection_note`]).
+    fn note_lost_selections(&mut self, part: &str, v: &Value) {
+        let list = v["diagnostics"].as_array().map_or(&[][..], Vec::as_slice);
+        for d in list.iter().filter(|d| d["code"] == "selection_lost") {
+            // `/setups/<s>/operations/<o>/geometry/select`, in the job as it was.
+            let pointer = d["location"]["pointer"].as_str().unwrap_or_default();
+            let mut words = pointer.split('/').skip(2);
+            let s = words.next().and_then(|w| w.parse::<usize>().ok());
+            let o = words.nth(1).and_then(|w| w.parse::<usize>().ok());
+            let id = self
+                .ws
+                .job
+                .as_ref()
+                .and_then(|j| j.ops(s?).get(o?)?["id"].as_str().map(str::to_owned));
+            if let Some(id) = id {
+                self.ws.lost_selection.insert(id, part.to_owned());
+            }
+        }
+    }
+
+    /// What the editor of operation `id` (`op`) says while *Replace file…* has it switched
+    /// off: why, and what to do. `None` once it is switched on or selects faces again.
+    pub(crate) fn lost_selection_note(&self, id: &str, op: &Value) -> Option<String> {
+        let part = self.ws.lost_selection.get(id)?;
+        let still = op["enabled"] == false && op["geometry"]["select"] == "all";
+        still.then(|| {
+            format!(
+                "Switched off by {REPLACE_FILE}: the new file of part {part} has none of the \
+                 faces this operation had picked, so it selects all of the part and cuts \
+                 nothing. Choose its faces again with Select geometry, then switch it on."
+            )
+        })
     }
 
     /// A cancelled `part.replace`: nothing changed.

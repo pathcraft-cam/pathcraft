@@ -6,6 +6,7 @@ use crate::Selection;
 use crate::Shell;
 use crate::harness::Harness;
 use crate::harness::MemHost;
+use crate::harness::Queryable;
 use crate::harness::Script;
 use crate::harness::TALL;
 use crate::harness::harness_sized;
@@ -28,6 +29,11 @@ fn step_box(size: [f64; 3]) -> Vec<u8> {
 /// The corpus block job, its part the STEP box at `BLOCK`, with a
 /// waterline `finish` on the box's front and top faces.
 fn job(part: &[u8]) -> Value {
+    job_picking(part, json!([2, 1]))
+}
+
+/// [`job`] with the waterline on the faces `faces`.
+fn job_picking(part: &[u8], faces: Value) -> Value {
     let mut v: Value =
         serde_json::from_slice(include_bytes!("../../../../corpus/01-block/job.json")).unwrap();
     let hash = sha256::hex(part);
@@ -35,7 +41,7 @@ fn job(part: &[u8]) -> Value {
     v["tools"][0]["tool"]["cutter"] = json!({ "kind": "ball", "d": 6 });
     v["setups"][0]["operations"] = json!([{
         "id": "finish", "tool": "flat6", "kind": { "waterline": {} },
-        "geometry": { "select": { "faces": [2, 1] }, "faces_sha256": hash },
+        "geometry": { "select": { "faces": faces }, "faces_sha256": hash },
         "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 },
         "heights": { "step_down": 5 }
     }]);
@@ -45,10 +51,13 @@ fn job(part: &[u8]) -> Value {
 /// The job open with the part's inspector, the part's file gone from where the job says and
 /// `files` there instead.
 fn open(files: &[(&str, Vec<u8>)]) -> Harness<'static, Shell> {
-    let old = step_box([100.0, 60.0, 20.0]);
+    open_job(&job(&step_box([100.0, 60.0, 20.0])), files)
+}
+
+fn open_job(job: &Value, files: &[(&str, Vec<u8>)]) -> Harness<'static, Shell> {
     let mut host = MemHost::default();
     host.files
-        .insert(JOB.into(), serde_json::to_vec(&job(&old)).unwrap());
+        .insert(JOB.into(), serde_json::to_vec(job).unwrap());
     for (path, bytes) in files {
         host.files.insert((*path).into(), bytes.clone());
     }
@@ -112,7 +121,10 @@ fn a_revised_file_missing_a_picked_face_warns_naming_the_face() {
         now["parts"][0]["source"],
         json!({ "path": WIDE, "sha256": sha256::hex(&wide), "format": "step" })
     );
-    assert_eq!(now["parts"][0]["transform"], before["parts"][0]["transform"]);
+    assert_eq!(
+        now["parts"][0]["transform"],
+        before["parts"][0]["transform"]
+    );
     let op = &now["setups"][0]["operations"][0];
     assert_eq!(op["geometry"]["select"], json!({ "faces": [2] }));
     assert_eq!(op["geometry"]["faces_sha256"], json!(sha256::hex(&wide)));
@@ -129,6 +141,41 @@ fn a_revised_file_missing_a_picked_face_warns_naming_the_face() {
     assert!(lines[0].contains("face 1"), "{lines:#?}");
     s.click("Undo");
     assert_eq!(job_now(s.h), before);
+}
+
+/// An operation whose only picked face changed is switched off and selects all of the part
+/// (D169), is warned of in the Messages tab, and its editor says why for as long as it stays
+/// so: switched on again, the note is gone.
+#[test]
+fn an_operation_whose_only_face_changed_is_switched_off_and_says_why() {
+    let old = step_box([100.0, 60.0, 20.0]);
+    let j = job_picking(&old, json!([1]));
+    let mut h = open_job(&j, &[(BLOCK, old), (WIDE, step_box([100.0, 80.0, 20.0]))]);
+    let mut s = Script::new(&mut h);
+    s.pick_file(REPLACE_FILE, WIDE);
+    let op = job_now(s.h)["setups"][0]["operations"][0].clone();
+    assert_eq!(op["enabled"], json!(false));
+    assert_eq!(op["geometry"]["select"], json!("all"));
+    assert_eq!(op["geometry"].get("faces_sha256"), None);
+    let lines = s.shell().problem_lines();
+    assert!(
+        lines.iter().any(|l| l.starts_with("face_lost")),
+        "{lines:#?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.starts_with("selection_lost")),
+        "{lines:#?}"
+    );
+    // On the operation: its editor says why it is off and what to do.
+    s.click("Operation finish");
+    let note = s.shell().lost_selection_note("finish", &op).unwrap();
+    assert!(note.contains("Select geometry"), "{note}");
+    assert!(s.h.query_by_label(&note).is_some());
+    // Switched on again, it is the user's choice and the note is gone.
+    s.click(&format!("{}finish", crate::job_tree::SWITCH_ON_OP));
+    let op = job_now(s.h)["setups"][0]["operations"][0].clone();
+    assert_eq!(op["enabled"], json!(true));
+    assert_eq!(s.shell().lost_selection_note("finish", &op), None);
 }
 
 /// A file that does not read changes nothing and says why.

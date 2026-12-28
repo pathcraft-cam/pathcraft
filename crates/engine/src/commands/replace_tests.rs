@@ -103,7 +103,11 @@ fn a_moved_file_relinked_keeps_everything() {
     let (r, mut ctx) = open(&j, &[("w/moved/block.stl", stl)]);
     let before = get(&r, &mut ctx);
     let out = r
-        .invoke(&mut ctx, "part.replace", json!({ "path": "moved/block.stl" }))
+        .invoke(
+            &mut ctx,
+            "part.replace",
+            json!({ "path": "moved/block.stl" }),
+        )
         .unwrap();
     assert_eq!(out["value"]["changed"], json!(["/parts/0/source/path"]));
     assert_eq!(out["value"]["undo"], json!(1));
@@ -113,7 +117,8 @@ fn a_moved_file_relinked_keeps_everything() {
     expected["parts"][0]["source"]["path"] = json!("moved/block.stl");
     assert_eq!(after, expected);
     // The job reads its part again.
-    r.invoke(&mut ctx, "view.scene", json!({ "session": true })).unwrap();
+    r.invoke(&mut ctx, "view.scene", json!({ "session": true }))
+        .unwrap();
     r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
     assert_eq!(get(&r, &mut ctx), before);
 }
@@ -127,10 +132,7 @@ fn a_revised_file_missing_a_picked_face_warns_naming_the_face() {
     // Taller, and its triangles in another order: the bottom's are triangles 10 and 11.
     let new = box_stl([100.0, 60.0, 25.0], 2);
     let j = job("block.stl", "stl", &old, json!({ "faces": [2, 0] }));
-    let (r, mut ctx) = open(
-        &j,
-        &[("w/block.stl", old), ("w/block-v2.stl", new.clone())],
-    );
+    let (r, mut ctx) = open(&j, &[("w/block.stl", old), ("w/block-v2.stl", new.clone())]);
     let before = get(&r, &mut ctx);
     let out = r
         .invoke(
@@ -169,7 +171,8 @@ fn a_revised_file_missing_a_picked_face_warns_naming_the_face() {
     assert_eq!(out["value"]["undo"], json!(1));
     // The carried entry names a face of the new file: the scene reads, and one undo step
     // takes all of it back.
-    r.invoke(&mut ctx, "view.scene", json!({ "session": true })).unwrap();
+    r.invoke(&mut ctx, "view.scene", json!({ "session": true }))
+        .unwrap();
     r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
     assert_eq!(get(&r, &mut ctx), before);
 }
@@ -209,7 +212,8 @@ fn a_file_overwritten_in_place_is_compared_with_the_kept_import() {
     let replace = |seen: bool| {
         let (r, mut ctx) = open(&j, &[("w/block.stl", old.clone())]);
         if seen {
-            r.invoke(&mut ctx, "view.scene", json!({ "session": true })).unwrap();
+            r.invoke(&mut ctx, "view.scene", json!({ "session": true }))
+                .unwrap();
         }
         ctx.host.write("w/block.stl", &new).unwrap();
         let out = r
@@ -250,10 +254,14 @@ fn a_step_parts_faces_are_carried_by_their_triangles() {
     assert_eq!(lost.len(), 5, "{out}");
     assert!(lost.iter().all(|(c, _)| c == "face_lost"));
     let op = get(&r, &mut ctx)["setups"][0]["operations"][0].clone();
-    assert_eq!(op["geometry"]["select"]["faces"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        op["geometry"]["select"]["faces"].as_array().unwrap().len(),
+        1
+    );
     assert_eq!(op["geometry"]["faces_sha256"], json!(sha256::hex(&new)));
     assert_eq!(op["enabled"], json!(true));
-    r.invoke(&mut ctx, "view.scene", json!({ "session": true })).unwrap();
+    r.invoke(&mut ctx, "view.scene", json!({ "session": true }))
+        .unwrap();
 }
 
 /// A drawing is no 3D model: the replacement is refused and nothing changes; so is a file

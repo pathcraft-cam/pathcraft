@@ -1,4 +1,4 @@
-//! `part.replace` (M2n.3): a part of the open job reads another file, a moved or a revised
+//! `part.replace` (M2n.3, D169): a part of the open job reads another file, a moved or a revised
 //! one, and the job keeps what refers to the part: its id, its placement and anchor, the
 //! operations that name it, their selections and the nesting instances.
 //!
@@ -59,7 +59,7 @@ use pathcraft_mesh::Mesh;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 pub struct Replace;
 
@@ -146,8 +146,8 @@ fn solid(p: &LoadedPart) -> Option<(&Mesh, &Faces)> {
 
 /// The entries of the new file's faces by what they are; a face that another has the same
 /// triangles as names nothing (it cannot be told from its twin).
-fn face_entries(new: &LoadedPart, thread: bool) -> HashMap<Vec<Tri>, Option<u32>> {
-    let mut by_key = HashMap::new();
+fn face_entries(new: &LoadedPart, thread: bool) -> BTreeMap<Vec<Tri>, Option<u32>> {
+    let mut by_key = BTreeMap::new();
     let Some((mesh, faces)) = solid(new) else {
         return by_key;
     };
@@ -163,8 +163,8 @@ fn face_entries(new: &LoadedPart, thread: bool) -> HashMap<Vec<Tri>, Option<u32>
     by_key
 }
 
-fn edge_entries(new: &LoadedPart) -> HashMap<Vec<[u64; 3]>, Option<u32>> {
-    let mut by_key = HashMap::new();
+fn edge_entries(new: &LoadedPart) -> BTreeMap<Vec<[u64; 3]>, Option<u32>> {
+    let mut by_key = BTreeMap::new();
     let Some((mesh, faces)) = solid(new) else {
         return by_key;
     };
