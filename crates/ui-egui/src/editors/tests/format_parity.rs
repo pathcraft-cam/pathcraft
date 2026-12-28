@@ -406,13 +406,20 @@ fn pointers_in(fields: &[Field], base: &str, root: &str, out: &mut BTreeSet<Stri
                 out.insert(format!("{root}{at}"));
             }
             Kind::Request { .. } | Kind::Buttons(_) => {}
+            // A choice writes its pointer and each value it offers, so a value of the format
+            // that the choice does not offer is a leaf no editor writes.
+            Kind::Choice(options) => {
+                for o in options.iter().filter(|o| !o.is_empty()) {
+                    out.insert(format!("{here}={o}"));
+                }
+                out.insert(here);
+            }
             Kind::Nums { .. } | Kind::IntList { .. } => {
                 out.insert(format!("{here}/*"));
             }
             Kind::Matrix { .. }
             | Kind::SizedBox { .. }
             | Kind::SizedCylinder { .. }
-            | Kind::Choice(_)
             | Kind::Bool
             | Kind::Text { .. }
             | Kind::Num { .. }
@@ -426,12 +433,6 @@ fn pointers_in(fields: &[Field], base: &str, root: &str, out: &mut BTreeSet<Stri
 /// Whether the editors' `ptrs` write `leaf`.
 fn covered(leaf: &str, ptrs: &BTreeSet<String>) -> bool {
     if ptrs.contains(leaf) {
-        return true;
-    }
-    // A choice writes every value of its enum.
-    if let Some((base, _)) = leaf.split_once('=')
-        && ptrs.contains(base)
-    {
         return true;
     }
     // A matrix writes its rows and columns.
@@ -733,4 +734,16 @@ fn shown_defaults_are_the_formats_constants() {
             "{kind}: {label}"
         );
     }
+}
+
+/// A value of the format that a choice does not offer is not covered (the choice's pointer alone
+/// does not cover its enum).
+#[test]
+fn a_choice_covers_only_the_values_it_offers() {
+    let field = Field::choice("Pattern", "/pattern", &["offset", "zigzag"]);
+    let mut ptrs = BTreeSet::new();
+    pointers(&[field], "/kind/pocket", &mut ptrs);
+    assert!(covered("/kind/pocket/pattern=offset", &ptrs));
+    assert!(covered("/kind/pocket/pattern=zigzag", &ptrs));
+    assert!(!covered("/kind/pocket/pattern=spiral", &ptrs));
 }
