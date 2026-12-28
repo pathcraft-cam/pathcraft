@@ -2024,6 +2024,41 @@ fn a_preset_without_a_material_is_edited_as_the_default() {
     );
 }
 
+/// M2m.2: a profile's or a pocket's bottom on a 3D part is optional, the part's bottom by
+/// default as the job format has it; on a drawing it is required.
+#[test]
+fn the_bottom_on_a_3d_part_defaults_to_the_parts() {
+    for kind in ["profile", "pocket"] {
+        for solid in [false, true] {
+            let ctx = OpContext {
+                solid,
+                ..OpContext::default()
+            };
+            let mut bottom = None;
+            walk(&op_fields(kind, &ctx), false, &mut |f, _| {
+                if f.ptr == "/heights/bottom" {
+                    bottom = Some((required(f), f.placeholder.clone()));
+                }
+            });
+            let want = if solid {
+                (false, Some("part bottom".to_owned()))
+            } else {
+                (true, None)
+            };
+            assert_eq!(bottom, Some(want), "{kind} solid {solid}");
+        }
+    }
+    // The editors know the part: the block job's only part is an STL, the pocket job's a DXF;
+    // a part named by the operation is that one.
+    let new = json!({});
+    assert!(solid_job().state().op_part_is_solid("new-op", &new));
+    assert!(!pocket_job().state().op_part_is_solid("new-op", &new));
+    let named = json!({ "geometry": { "part": "block" } });
+    assert!(solid_job().state().op_part_is_solid("new-op", &named));
+    let other = json!({ "geometry": { "part": "elsewhere" } });
+    assert!(!solid_job().state().op_part_is_solid("new-op", &other));
+}
+
 /// D165: no operation editor offers a shared field its kind ignores
 /// (`pathcraft_job::OpKind::ignored_fields`), so the app never writes one the validator
 /// refuses; with or without a tool and a stock top known.
