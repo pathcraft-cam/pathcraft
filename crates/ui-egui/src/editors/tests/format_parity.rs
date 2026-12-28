@@ -82,11 +82,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "M2n.3: set by Import part and shown; pointing a part at another file",
     ),
     (
-        "/setups/*/fixtures",
-        Class::C,
-        "M2l.6: fixtures in the setup inspector; shown as a count",
-    ),
-    (
         "/setups/*/name",
         Class::D,
         "M2c.1: an item's id is its one name",
@@ -420,6 +415,7 @@ fn pointers_in(fields: &[Field], base: &str, root: &str, out: &mut BTreeSet<Stri
             Kind::Matrix { .. }
             | Kind::SizedBox { .. }
             | Kind::SizedCylinder { .. }
+            | Kind::CornerBox { .. }
             | Kind::Bool
             | Kind::Text { .. }
             | Kind::Num { .. }
