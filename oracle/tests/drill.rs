@@ -455,3 +455,50 @@ fn a_drill_along_its_axis_at_a_tilted_index_is_along_it() {
         blocks(&r)
     );
 }
+
+/// Reproducer for the owner (an `oracle` issue, not fixed here): a hole exactly the tool's
+/// diameter, its floor flat at 6 mm, drilled 2 mm short. The 2 mm of stock left on the floor
+/// should be `unexpected_leftover`, for a flat end mill and for a 118° drill alike. The
+/// achievable surface holds every cutter back half a cell's diagonal at walls
+/// (`achievable::half_diagonal`), so the closing finds no placement in the hole that reaches
+/// below the tool meeting the wall's top, and excuses the floor.
+#[test]
+#[ignore = "oracle blind spot: a hole of exactly the tool's diameter drilled short is excused"]
+fn a_tool_size_hole_drilled_short_is_leftover() {
+    let flat = || holed_block(6.0, None);
+    let mut flat_input = hole_input(flat(), 118.0);
+    flat_input.tools.clear();
+    flat_input.tools.insert(1, flat_tool(1, D));
+    let cases = [
+        ("flat Ø5", flat_input),
+        ("drill Ø5 118°", hole_input(flat(), 118.0)),
+    ];
+    let mut report = Vec::new();
+    for (name, inp) in cases {
+        let r = verify(&text(&plunge(4.0, &[])), &inp);
+        report.push(format!(
+            "{name}: pass {} leftover findings {} max_leftover_mm {} findings {:?}",
+            r.pass,
+            r.count(code::UNEXPECTED_LEFTOVER),
+            r.metrics.max_leftover_mm,
+            r.findings
+                .iter()
+                .map(|f| format!("{}@{}: {}", f.code, f.line, f.message))
+                .collect::<Vec<_>>()
+        ));
+        eprintln!("{}", report.last().unwrap());
+    }
+    for (name, inp) in [
+        ("flat", {
+            let mut i = hole_input(holed_block(6.0, None), 118.0);
+            i.tools.clear();
+            i.tools.insert(1, flat_tool(1, D));
+            i
+        }),
+        ("drill", hole_input(holed_block(6.0, None), 118.0)),
+    ] {
+        let r = verify(&text(&plunge(4.0, &[])), &inp);
+        assert!(r.count(code::UNEXPECTED_LEFTOVER) > 0, "{name}: {report:?}");
+        assert!(r.metrics.max_leftover_mm > 1.9, "{name}: {report:?}");
+    }
+}
