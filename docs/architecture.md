@@ -854,6 +854,16 @@ against (a `verify_part` info).
   limit or envelope error. The engine test
   `the_reference_and_the_strategies_place_every_corpus_tab_alike` compares the reference's tab
   spans with the strategy's.
+* **Declared regions (D141, the owner, 2026-12-27).** A setup's `verify_ignore` (additive, D27)
+  lists polygons in the workpiece XY plane, each with an optional `top`, for material a job
+  leaves on purpose, such as the frame around a 3D part cut out with tabs. The engine hands each
+  to the oracle as an ignore region of that polygon and top, as it hands a tab's: it excuses
+  leftover inside it up to its top and never a `block` finding, and every excused cell is still
+  reported as `ignored_leftover` with its area and height. A polygon of fewer than three
+  points, with a non-finite coordinate or crossing itself is `invalid_value` at its pointer.
+  A finished model built in code for the corpus was rejected because a user with a real part
+  could not do the same, and the frame left as `unexpected_leftover` because the answer to #103
+  asks for the frame to be declared.
 
 **3D operations on the part's mesh.** `job.run` imports the part, moves its mesh into the
 workpiece frame once per setup, and plans every operation on it; the oracle judges the setup
@@ -1693,6 +1703,12 @@ again; a plan or verification the cancel interrupted is never kept. Playback's p
 cancel may stop between two steps, starts again from step 0. Checking a token changes no result
 (§10). Only the desktop app's worker sets one (the CLI and MCP do not).
 
+**Progress** (M2l.3, `engine::progress`). `Ctx::progress` is where the running command reports
+the pipeline's stage (planning or linking operation k of n, the post, the verification) and the
+operations whose plans came from the plan cache; the desktop app's worker hands each long command
+a fresh one with its token and the shell reads it through `Dispatch::progress`. The engine only
+writes it, so a report changes no result (§10).
+
 **Cycle time** (`engine::cycle_time`, M4.10). `job.run` and `gcode.verify` return `cycle_time`
 beside the report, never in it (the report is the oracle's): the program's estimated run time
 on the job's machine from the canonical motions the oracle's reader gives, per-axis
@@ -1797,9 +1813,12 @@ Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 
 **CLI** (`apps/pathcraft-cli/src/main.rs`; its usage text lists the subcommands). Each
 friendly subcommand is one registry id (`SUBCOMMANDS`), `call <id>` reaches any id, and `mcp`
-starts the MCP server. Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}` or
-`{"ok": false, "error"}`); exit codes 0 success, 1 the command failed or a verification did not
-pass, 2 bad usage.
+starts the MCP server. `call <id> --job <file> -o <file>` runs a command of the editing session
+(`part.transform`, `op.update`, `job.edit`, …) on a job file: `job.open`, the command,
+`job.save` to the output, which may be the job file itself; a step that fails writes nothing
+(M2m.12). Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}`, with `saved`, the
+result of `job.save`, after a session call; or `{"ok": false, "error"}`); exit codes 0 success,
+1 the command failed or a verification did not pass, 2 bad usage.
 
 **Where the data comes from** (M5.28; `pathcraft_mcp::library`, its tests). The executables run
 from any directory: the built-in machine library (`machines/*.json`) and examples (every corpus
@@ -2702,6 +2721,16 @@ nothing else.
   move that turns the joint in inch output (4 decimals: 0.0022 mm of linear rounding; D146,
   open).
 * Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
+* **Linking pose chains** (`linking::pose`) writes the `Simultaneous` block in the workpiece
+  frame, every move checked on the machine's chain as it is built. A chain is entered down
+  its tool axis from the cylinder's tangent height: a rapid to the standoff above the material
+  the chain reports over its entry, then a plunge (from the cylinder when it reports none).
+  Ramps and helices are `unsupported`. A link runs at the tangent height as an arc about the
+  joint's line: the joint and the linear axis along the line move together, and the post
+  writes it as one line. The link's end carries the joint's angle as a hint. A wrapped
+  operation's line leads continue the chain on the unrolled plane, as helices; lead arcs stay
+  `unsupported` until linking chords them (D147, below). Feeds are lowered to the joints'
+  rates with `feed_limited`.
 * **Leads on pose chains (D147).** Linking lays a pose chain's leads out on the unrolled plane,
   within the room the chain reports. A lead arc there is no single machine move once wrapped,
   so linking chords it into joint-linear lines within the dialect's `linearize_tol`, the

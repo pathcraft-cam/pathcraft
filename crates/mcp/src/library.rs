@@ -27,7 +27,10 @@ use pathcraft_engine::MachineSource;
 use pathcraft_engine::libraries;
 use pathcraft_engine::libraries::LibraryFile;
 use pathcraft_engine::libraries::LibrarySet;
+use pathcraft_job::Job;
 use pathcraft_job::Machine;
+use pathcraft_job::OpKind;
+use pathcraft_job::Workholding;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
@@ -365,6 +368,70 @@ fn folder_libraries(dir: &Path, file: &dyn Fn(&Path) -> LibraryFile) -> LibraryS
     libraries::assemble(files)
 }
 
+/// What an example shows, for the start screen's groups (M2l.1), in the order they are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ExampleKind {
+    /// Facing, profiles, pockets, holes and chamfers on the table.
+    Milling2d,
+    /// Surfaces: z-level roughing, waterline and drop-cutter finishing.
+    Surfaces3d,
+    /// Engraving and V-carving, onto a surface too.
+    Engraving,
+    /// A laser burning lines and fills.
+    Laser,
+    /// The part turning on a rotary axis.
+    Rotary,
+    /// A job that does not read as a job (an example of `$PATHCRAFT_EXAMPLES`).
+    Other,
+}
+
+impl ExampleKind {
+    /// The heading of its group on the start screen.
+    pub fn label(self) -> &'static str {
+        match self {
+            ExampleKind::Milling2d => "Faces, profiles, pockets and holes",
+            ExampleKind::Surfaces3d => "3D surfaces",
+            ExampleKind::Engraving => "Engraving and V-carving",
+            ExampleKind::Laser => "Laser",
+            ExampleKind::Rotary => "Rotary axis",
+            ExampleKind::Other => "Other jobs",
+        }
+    }
+
+    /// The kind of a job: a rotary setup first, then a laser operation, engraving or
+    /// V-carving, a 3D operation; the rest is 2D milling.
+    pub fn of(job: &Job) -> ExampleKind {
+        let setups = &job.setups;
+        if setups
+            .iter()
+            .any(|s| matches!(s.workholding, Workholding::Rotary { .. }))
+        {
+            return ExampleKind::Rotary;
+        }
+        let ops: Vec<&OpKind> = setups
+            .iter()
+            .flat_map(|s| s.operations.iter().map(|o| &o.kind))
+            .collect();
+        let has = |f: fn(&OpKind) -> bool| ops.iter().any(|k| f(k));
+        if has(|k| matches!(k, OpKind::LaserLine(_) | OpKind::LaserFill(_))) {
+            ExampleKind::Laser
+        } else if has(|k| matches!(k, OpKind::RotaryRough(_) | OpKind::RotaryFinish(_))) {
+            ExampleKind::Rotary
+        } else if has(|k| matches!(k, OpKind::Engrave(_) | OpKind::Vcarve(_))) {
+            ExampleKind::Engraving
+        } else if has(|k| {
+            matches!(
+                k,
+                OpKind::Dropcutter(_) | OpKind::Waterline(_) | OpKind::Zlevel(_)
+            )
+        }) {
+            ExampleKind::Surfaces3d
+        } else {
+            ExampleKind::Milling2d
+        }
+    }
+}
+
 /// One example: a job and what it shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExampleJob {
@@ -374,6 +441,42 @@ pub struct ExampleJob {
     pub job: String,
     /// What it shows (the job's `meta.notes`).
     pub notes: String,
+    /// Its group on the start screen.
+    pub kind: ExampleKind,
+    /// The single-line fonts its engraved text names (by file stem, in name order): fonts are
+    /// never part of PathCraft (golden rule 8), so these come from `PATHCRAFT_FONTS_DIR` (D153).
+    pub fonts: Vec<String>,
+}
+
+impl ExampleJob {
+    fn new(name: String, job: String, bytes: Option<&[u8]>) -> ExampleJob {
+        let notes = bytes.map(notes_of).unwrap_or_default();
+        let parsed = bytes.and_then(|b| serde_json::from_slice::<Job>(b).ok());
+        let (kind, fonts) = match &parsed {
+            Some(j) => (ExampleKind::of(j), fonts_of(j)),
+            None => (ExampleKind::Other, Vec::new()),
+        };
+        ExampleJob {
+            name,
+            job,
+            notes,
+            kind,
+            fonts,
+        }
+    }
+}
+
+/// The fonts a job's engraved text names, in name order without repeats.
+fn fonts_of(job: &Job) -> Vec<String> {
+    let mut fonts: Vec<String> = job
+        .setups
+        .iter()
+        .flat_map(|s| &s.operations)
+        .filter_map(|o| o.geometry.text.as_ref().map(|t| t.font.clone()))
+        .collect();
+    fonts.sort();
+    fonts.dedup();
+    fonts
 }
 
 fn notes_of(job: &[u8]) -> String {
@@ -389,14 +492,12 @@ pub fn builtin_examples() -> Vec<ExampleJob> {
         .iter()
         .filter_map(|(name, files)| {
             let job = files.iter().find(|(f, _)| *f == "job.json")?.1;
-            let notes = inflate(&format!("examples/{name}/job.json"), job)
-                .map(|b| notes_of(&b))
-                .unwrap_or_default();
-            Some(ExampleJob {
-                name: (*name).to_owned(),
-                job: format!("{BUILTIN}examples/{name}/job.json"),
-                notes,
-            })
+            let bytes = inflate(&format!("examples/{name}/job.json"), job).ok();
+            Some(ExampleJob::new(
+                (*name).to_owned(),
+                format!("{BUILTIN}examples/{name}/job.json"),
+                bytes.as_deref(),
+            ))
         })
         .collect()
 }
@@ -437,12 +538,8 @@ pub fn examples(given: Option<String>) -> (Vec<ExampleJob>, Option<String>) {
         .into_iter()
         .filter_map(|(name, job)| {
             let path = job.to_str()?.to_owned();
-            let notes = read_capped(&job).map(|b| notes_of(&b)).unwrap_or_default();
-            Some(ExampleJob {
-                name,
-                job: path,
-                notes,
-            })
+            let bytes = read_capped(&job).ok();
+            Some(ExampleJob::new(name, path, bytes.as_deref()))
         })
         .collect();
     if list.is_empty() {

@@ -516,9 +516,13 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     // The failure is in the Messages tab (and its toast); clearing it runs nothing.
     s.click("Messages");
     s.click("Clear messages");
-    // The three feed edits and the setup's verification against the block, undone.
+    // Judged against its fixed model with gouges, the setup offers its drawing (M2l.13): one
+    // `job.edit` removes its `verify_part`.
+    s.click("Verify");
+    s.click(crate::bottom_panel::JUDGE_AGAINST_DRAWING);
+    // That, the three feed edits and the setup's verification against the block, undone.
     s.click("Job");
-    for _ in 0..4 {
+    for _ in 0..5 {
         s.click("Undo");
     }
     s.click("Setup second");
@@ -801,6 +805,7 @@ fn session_with(
         name: "07-pocket-rect".into(),
         job: EXAMPLE_JOB.into(),
         notes: String::new(),
+        ..Example::default()
     };
     let shell = Shell::new(Box::new(recorder))
         .with_dialog(Box::new(dialog.clone()))
