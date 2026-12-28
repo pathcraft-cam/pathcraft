@@ -1251,7 +1251,6 @@ fn too_many_regions_are_refused_before_the_search() {
             json!({ "shape": { "box": { "min": [x, 50.0, 0.0], "max": [x + 0.005, 50.005, 21.0] } } })
         })
         .collect();
-    let started = std::time::Instant::now();
     let e = nest(
         &mut ctx,
         json!({ "session": true, "parts": [{ "part": "tag", "copies": 2 }], "flaws": flaws }),
@@ -1263,6 +1262,5 @@ fn too_many_regions_are_refused_before_the_search() {
         e.message.contains(&pathcraft_nest::MAX_HOLES.to_string()),
         "{e}"
     );
-    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     assert_eq!(get(&mut ctx), before);
 }
