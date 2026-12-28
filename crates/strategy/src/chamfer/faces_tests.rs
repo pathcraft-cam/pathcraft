@@ -1675,3 +1675,34 @@ fn the_path_grid_stays_small_on_a_wide_part_and_is_exact() {
         assert_eq!(grid.nearest(p).0, exact, "{p:?}");
     }
 }
+
+/// A place far outside the path's grid is found exactly with a few cell visits: the rings start
+/// from its cell clamped into the grid, not from its own far cell.
+#[test]
+fn a_place_far_from_the_path_grid_costs_few_visits() {
+    let v = |x: f64, y: f64| Vec2::new(x, y);
+    // A dense ring of short edges round a 20 mm square, so the grid has many cells.
+    let mut edges = Vec::new();
+    for k in 0..400 {
+        let t = |k: usize| {
+            let s = (k % 100) as f64 * 0.2;
+            match k / 100 {
+                0 => v(s, 0.0),
+                1 => v(20.0, s),
+                2 => v(20.0 - s, 20.0),
+                _ => v(0.0, 20.0 - s),
+            }
+        };
+        edges.push((t(k), t((k + 1) % 400)));
+    }
+    let grid = super::EdgeGrid::new(&edges, 0.1).unwrap();
+    for p in [v(200.0, 10.0), v(-150.0, -150.0), v(10.0, 10.0)] {
+        let exact = edges
+            .iter()
+            .map(|&(a, b)| super::point_segment(p, a, b))
+            .fold(f64::INFINITY, f64::min);
+        let (d, used) = grid.nearest(p);
+        assert_eq!(d, exact, "{p:?}");
+        assert!(used < 4 * edges.len(), "{p:?}: {used} visits");
+    }
+}

@@ -307,55 +307,75 @@ impl<'a> EdgeGrid<'a> {
         })
     }
 
-    /// The distance from `p` to its nearest edge (infinite without edges) and how many edge
-    /// distances it took. A ring k cells out holds only edges at least (k − 1)·cell away, so
-    /// the search stops once the nearest found is within that.
+    /// The distance from `p` to its nearest edge (infinite without edges) and the work it took:
+    /// the cells visited and the edge distances. The rings start from `p`'s cell clamped into
+    /// the grid, and each walks only its perimeter cells inside the grid. A ring k cells out
+    /// holds only edges at least (k − 1)·cell from the clamped cell, and so from `p` (the grid's
+    /// box is convex, so `p` is at least as far from any point of it as its projection onto it
+    /// is), and the search stops once the nearest found is within that.
     fn nearest(&self, p: Vec2) -> (f64, usize) {
-        let cx = ((p.x - self.min.x) / self.cell).floor();
-        let cy = ((p.y - self.min.y) / self.cell).floor();
+        let clamp = |v: f64, n: usize| -> usize {
+            if v.is_finite() && v > 0.0 {
+                (v as usize).min(n - 1)
+            } else {
+                0
+            }
+        };
+        let cx = clamp(((p.x - self.min.x) / self.cell).floor(), self.nx);
+        let cy = clamp(((p.y - self.min.y) / self.cell).floor(), self.ny);
         let mut best = f64::INFINITY;
         let mut used = 0usize;
-        // Far enough to cover every cell from the place's own, inside the grid or not.
-        let far = [cx, cy, self.nx as f64 - 1.0 - cx, self.ny as f64 - 1.0 - cy]
-            .into_iter()
-            .map(f64::abs)
-            .fold(0.0, f64::max);
-        let rings = if far.is_finite() && far < (MAX_STRETCH_WORK as f64) {
-            far as usize + 1
-        } else {
-            0
-        };
-        for k in 0..=rings {
-            let kf = k as f64;
-            if best <= (kf - 1.0) * self.cell {
-                break;
-            }
-            for dy in -(kf as i64)..=(kf as i64) {
-                for dx in -(kf as i64)..=(kf as i64) {
-                    if dx.abs() != k as i64 && dy.abs() != k as i64 {
-                        continue;
-                    }
-                    let (x, y) = (cx + dx as f64, cy + dy as f64);
-                    if x < 0.0 || y < 0.0 || x >= self.nx as f64 || y >= self.ny as f64 {
-                        continue;
-                    }
-                    let Some(cell) = self.cells.get(y as usize * self.nx + x as usize) else {
-                        continue;
-                    };
-                    for &i in cell {
-                        if let Some(&(a, b)) = self.edges.get(i as usize) {
-                            used += 1;
-                            best = best.min(point_segment(p, a, b));
-                        }
+        let visit = |x: usize, y: usize, best: &mut f64, used: &mut usize| {
+            *used += 1;
+            if let Some(cell) = self.cells.get(y * self.nx + x) {
+                for &i in cell {
+                    if let Some(&(a, b)) = self.edges.get(i as usize) {
+                        *used += 1;
+                        *best = best.min(point_segment(p, a, b));
                     }
                 }
             }
-        }
-        if !best.is_finite() {
-            // A place beyond the rings searched: every edge.
-            for &(a, b) in self.edges {
-                used += 1;
-                best = best.min(point_segment(p, a, b));
+        };
+        let rings = self.nx.max(self.ny);
+        for k in 0..=rings {
+            if best <= (k as f64 - 1.0) * self.cell {
+                break;
+            }
+            // The ring's rows and columns, clipped to the grid.
+            let (x0, x1) = (cx.saturating_sub(k), (cx + k).min(self.nx - 1));
+            let (y0, y1) = (cy.saturating_sub(k), (cy + k).min(self.ny - 1));
+            if k == 0 {
+                visit(cx, cy, &mut best, &mut used);
+                continue;
+            }
+            // The top and bottom rows where they lie k away, and the side columns between.
+            if cy >= k {
+                for x in x0..=x1 {
+                    visit(x, cy - k, &mut best, &mut used);
+                }
+            }
+            if cy + k < self.ny {
+                for x in x0..=x1 {
+                    visit(x, cy + k, &mut best, &mut used);
+                }
+            }
+            let (ya, yb) = (
+                if cy >= k { y0 + 1 } else { y0 },
+                if cy + k < self.ny {
+                    y1.saturating_sub(1)
+                } else {
+                    y1
+                },
+            );
+            if ya <= yb {
+                for y in ya..=yb {
+                    if cx >= k {
+                        visit(cx - k, y, &mut best, &mut used);
+                    }
+                    if cx + k < self.nx {
+                        visit(cx + k, y, &mut best, &mut used);
+                    }
+                }
             }
         }
         (best, used)
