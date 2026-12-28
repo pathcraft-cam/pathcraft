@@ -172,8 +172,9 @@ fn random_edit(rng: &mut Rng, ctx: &Ctx) -> (&'static str, Value, bool, Option<&
                     2 => {
                         json!({ "name": format!("pass {}", rng.below(100)), "enabled": rng.chance(80) })
                     }
+                    // A drill takes no step down (D165).
                     3 if kind != "facing" => {
-                        json!({ "heights": { "bottom": -rng.eighths(1.0, 12.0), "step_down": if rng.chance(50) { json!(null) } else { json!(rng.eighths(0.5, 3.0)) } } })
+                        json!({ "heights": { "bottom": -rng.eighths(1.0, 12.0), "step_down": if kind == "drill" || rng.chance(50) { json!(null) } else { json!(rng.eighths(0.5, 3.0)) } } })
                     }
                     3 => json!({ "heights": { "step_down": rng.eighths(0.5, 3.0) } }),
                     4 => {
@@ -188,6 +189,10 @@ fn random_edit(rng: &mut Rng, ctx: &Ctx) -> (&'static str, Value, bool, Option<&
                         let mut c = json!({ "kind": k });
                         if to != "facing" {
                             c["heights"] = json!({ "bottom": -rng.eighths(1.0, 12.0) });
+                        }
+                        // A drill takes no step down (D165): the merge patch removes one.
+                        if to == "drill" {
+                            c["heights"]["step_down"] = json!(null);
                         }
                         return (
                             "op.update",
