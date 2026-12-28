@@ -114,6 +114,9 @@ pub const ACTIONS: &[Action] = &[
     // The prompt for an operation's outer contours in place of its regions, offered with
     // `crossing_curves` (issue 467, `crate::crossings`): one `job.edit` of its selection.
     act(crate::crossings::CHANGE, &["job.edit"]),
+    // A setup judged against a fixed model that fails with gouges (M2l.13): its `verify_part`
+    // removed in one `job.edit`.
+    act(crate::bottom_panel::JUDGE_AGAINST_DRAWING, &["job.edit"]),
     // The start screen, while no job is open (M2b.5): an imported part starts a new job.
     act("Start a new job", &["job.new"]),
     act("Open a job…", &["job.open"]),
