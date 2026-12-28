@@ -969,40 +969,54 @@ impl Shell {
         // The Job's inspector (M2f.3) scrolls on its own: it opens at its top, not where the
         // last editor was scrolled to.
         let job = self.ws.selection == Selection::None;
-        egui::ScrollArea::vertical()
+        // Another node's editor opens at its top too (M2l.2: a new operation's opened where the
+        // setup's editor had been scrolled to, its main section above the fold).
+        let shown_id = egui::Id::unique("pathcraft_inspector_shows");
+        let before: Option<Selection> = ui.data(|d| d.get_temp(shown_id));
+        let other = before.as_ref() != Some(&self.ws.selection);
+        if other {
+            let shown = self.ws.selection.clone();
+            ui.data_mut(|d| d.insert_temp(shown_id, shown));
+        }
+        let area = egui::ScrollArea::vertical()
             .id_salt(("inspector_scroll", job))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                // The 3D view's picks (M2b.6) first, above the node they point to.
-                self.picks_ui(ui);
-                // Any node of the job tree (M2b.17), with the editor that edits it.
-                match self.ws.selection.clone() {
-                    // The Job: the job's own editor (M2c.9, M2f.3).
-                    Selection::None => self.job_inspector(ui),
-                    Selection::Machine => self.machine_editor(ui),
-                    Selection::Tools | Selection::ToolGroup(_) => self.tools_overview(ui),
-                    Selection::Tool(id) => self.tool_editor(ui, &id),
-                    Selection::NewTool => self.new_tool_editor(ui),
-                    Selection::Parts => self.parts_overview(ui),
-                    Selection::Part(id) => self.part_editor(ui, &id),
-                    Selection::Setup(id)
-                    | Selection::SetupItem(id, _)
-                    | Selection::Group(id, crate::workspace::SetupGroup::Properties) => {
-                        self.setup_editor(ui, &id)
-                    }
-                    Selection::Group(id, crate::workspace::SetupGroup::Operations) => {
-                        self.operations_overview(ui, &id)
-                    }
-                    Selection::NewSetup => self.new_setup_editor(ui),
-                    Selection::Op(id) => self.op_editor(ui, &id),
-                    Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
-                    Selection::Nest(setup) => self.nest_editor(ui, &setup),
-                    Selection::NewInlay(pocket) => self.new_inlay_editor(ui, &pocket),
-                    Selection::Program(id) => self.program_inspector(ui, &id),
-                    // A placeholder of the tree (M2b.18): where its step is done.
-                    Selection::Todo(t) => self.todo_inspector(ui, &t),
+            .auto_shrink([false, false]);
+        let area = if other && before.is_some() {
+            area.vertical_scroll_offset(0.0)
+        } else {
+            area
+        };
+        area.show(ui, |ui| {
+            // The 3D view's picks (M2b.6) first, above the node they point to.
+            self.picks_ui(ui);
+            // Any node of the job tree (M2b.17), with the editor that edits it.
+            match self.ws.selection.clone() {
+                // The Job: the job's own editor (M2c.9, M2f.3).
+                Selection::None => self.job_inspector(ui),
+                Selection::Machine => self.machine_editor(ui),
+                Selection::Tools | Selection::ToolGroup(_) => self.tools_overview(ui),
+                Selection::Tool(id) => self.tool_editor(ui, &id),
+                Selection::NewTool => self.new_tool_editor(ui),
+                Selection::Parts => self.parts_overview(ui),
+                Selection::Part(id) => self.part_editor(ui, &id),
+                Selection::Setup(id)
+                | Selection::SetupItem(id, _)
+                | Selection::Group(id, crate::workspace::SetupGroup::Properties) => {
+                    self.setup_editor(ui, &id)
                 }
-            });
+                Selection::Group(id, crate::workspace::SetupGroup::Operations) => {
+                    self.operations_overview(ui, &id)
+                }
+                Selection::NewSetup => self.new_setup_editor(ui),
+                Selection::Op(id) => self.op_editor(ui, &id),
+                Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
+                Selection::Nest(setup) => self.nest_editor(ui, &setup),
+                Selection::NewInlay(pocket) => self.new_inlay_editor(ui, &pocket),
+                Selection::Program(id) => self.program_inspector(ui, &id),
+                // A placeholder of the tree (M2b.18): where its step is done.
+                Selection::Todo(t) => self.todo_inspector(ui, &t),
+            }
+        });
     }
 
     /// What an operation of setup `s` with tool `tool` (a tool choice: the job's, or one of
