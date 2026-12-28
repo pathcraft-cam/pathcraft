@@ -1416,10 +1416,11 @@ fn each_stretch_of_a_band_places_the_tool_by_its_own_facets() {
 }
 
 /// A stretch next to one that needs more room is cut short where the other's capsule reaches
-/// past it, and that is a warning with the amount: a 10 × 4 rectangle whose top side needs 3 mm
-/// and whose other sides need 1 mm leaves its two short sides cut short: the path's nearest point
-/// to the middle of each is where the top's end disc meets the side's own 1 mm offset, at
-/// (1, 4 − √8) from the side's top corner, so the tool keeps √(1 + (√8 − 2)²) − 1 mm too far.
+/// past it, and that is a warning with the largest amount and its place: on a 10 × 4 rectangle
+/// whose top side needs 3 mm and the others 1 mm, each short side is measured every 0.1 mm, its
+/// top corner (shared with the top) against 3 mm. Its worst place is 0.1 mm below that corner,
+/// where the path's nearest point is on the top's end disc, the point of it at x = 1 beside the
+/// side: √(9 + 0.01 − 0.6·√8/3) − 1 mm too far.
 #[test]
 fn a_stretch_pushed_out_by_its_neighbour_is_reported_with_the_amount() {
     use super::Stretch;
@@ -1465,11 +1466,59 @@ fn a_stretch_pushed_out_by_its_neighbour_is_reported_with_the_amount() {
     assert!((bottom - 1.0).abs() < 1e-3, "{bottom}");
     let short = super::short_stretches(&stretches, &edges, 3.0, 0.0, &c).unwrap();
     // Both short sides, each under one end of the top's capsule.
-    let at: Vec<Vec2> = short.iter().map(|s| s.0).collect();
-    assert_eq!(at, vec![Vec2::new(10.0, 2.0), Vec2::new(0.0, 2.0)]);
-    let k = 8.0_f64.sqrt() - 2.0;
-    let expect = (1.0 + k * k).sqrt() - 1.0;
+    assert_eq!(short.len(), 2, "{short:?}");
+    for (at, _) in &short {
+        assert!(
+            (at.x == 10.0 || at.x == 0.0) && (at.y - 3.9).abs() < 1e-9,
+            "{at:?}"
+        );
+    }
+    let expect = (9.01 - 0.6 * 8.0_f64.sqrt() / 3.0).sqrt() - 1.0;
     for (_, left) in short {
         assert!((left - expect).abs() < 1e-3, "{left} {expect}");
+    }
+}
+
+/// A long stretch is measured along its whole length, not only at its middle: a 10 × 20
+/// rectangle whose top side needs 3 mm and the others 1 mm is cut short on both long sides near
+/// their top corners, where the top's end discs reach past their own 1 mm offset, while their
+/// middles are cut at their own distance.
+#[test]
+fn a_long_stretch_short_near_its_end_is_reported_there() {
+    use super::Stretch;
+    let c = ctx(&plate(), &[8]);
+    let v = |x: f64, y: f64| pathcraft_geom::Vertex::line(Vec2::new(x, y));
+    let region = Region::new(
+        Polyline::new(
+            vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, 20.0), v(0.0, 20.0)],
+            true,
+        )
+        .unwrap(),
+        Vec::new(),
+    )
+    .unwrap();
+    let st = |a: (f64, f64), b: (f64, f64), centre: f64| Stretch {
+        a: Vec2::new(a.0, a.1),
+        b: Vec2::new(b.0, b.1),
+        centre,
+    };
+    let stretches = [
+        st((0.0, 0.0), (10.0, 0.0), 1.0),
+        st((10.0, 0.0), (10.0, 20.0), 1.0),
+        st((10.0, 20.0), (0.0, 20.0), 3.0),
+        st((0.0, 20.0), (0.0, 0.0), 1.0),
+    ];
+    let sets = super::stretched_sets(&[region], &stretches, 1.0, 0.0, true, &c).unwrap();
+    let pts = sets[0].outer().linearize(0.001, 1_000_000).unwrap();
+    let mut edges: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+    edges.push((*pts.last().unwrap(), pts[0]));
+    let short = super::short_stretches(&stretches, &edges, 3.0, 0.0, &c).unwrap();
+    assert_eq!(short.len(), 2, "{short:?}");
+    for (at, left) in &short {
+        // Near the top corner of a long side (x 0 or 10, y close to 20), and short by up to
+        // the top disc's reach beyond the side's own 1 mm (2 mm at the corner itself).
+        assert!(at.x == 0.0 || at.x == 10.0, "{at:?}");
+        assert!(at.y > 17.0, "{at:?}");
+        assert!(*left > 1.0 && *left <= 2.0 + 1e-6, "{left}");
     }
 }

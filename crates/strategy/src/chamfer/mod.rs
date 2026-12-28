@@ -119,13 +119,17 @@ pub const MAX_PASSES: usize = 10_000;
 /// At most this many places the tool does not fit are reported one by one; the rest are
 /// counted.
 const MAX_REPORTED: usize = 20;
-/// At most this many stretch and path-edge pairs are measured for a short stretch (the limit
-/// of the face chamfer's corner pairs, `faces::MAX_PAIRS`).
+/// At most this many distances from a place along a stretch to a path edge are measured for a
+/// short stretch (the limit of the face chamfer's corner pairs, `faces::MAX_PAIRS`).
 const MAX_STRETCH_WORK: usize = faces::MAX_PAIRS;
+/// At most this many places are measured along one stretch (beyond it the step grows): a
+/// stretch of a mesh's loop is one facet's edge.
+const MAX_STRETCH_SAMPLES: usize = 64;
 
 /// The stretches the path `edges` keeps farther from than their own distance (plus `extra`),
-/// by more than `picked::FLAT_TOL`: each one's middle and how much farther. Stretches at the
-/// cut's farthest distance `farthest` set the path and are not measured.
+/// by more than `picked::FLAT_TOL`: for each, the place along it (its ends and every
+/// [`EDGE_STEP`] between them) where the path keeps farthest beyond its distance, and by how
+/// much. An end shared with another stretch needs the larger of the two distances. Stretches at the cut's farthest distance `farthest` set the path and are not measured.
 fn short_stretches(
     stretches: &[Stretch],
     edges: &[(Vec2, Vec2)],
@@ -133,21 +137,77 @@ fn short_stretches(
     extra: f64,
     ctx: &Context,
 ) -> Result<Vec<(Vec2, f64)>, StrategyError> {
+    // Every EDGE_STEP along a stretch, its ends included, at most MAX_STRETCH_SAMPLES apart.
+    let samples = |s: &Stretch| -> usize {
+        let len = (s.b - s.a).length();
+        if len.is_finite() {
+            ((len / EDGE_STEP).ceil() as usize).clamp(1, MAX_STRETCH_SAMPLES)
+        } else {
+            1
+        }
+    };
+    let work = stretches
+        .iter()
+        .map(|s| samples(s) + 1)
+        .fold(0usize, usize::saturating_add)
+        .saturating_mul(edges.len());
+    if work > MAX_STRETCH_WORK {
+        return Err(StrategyError::new(
+            code::TOO_LARGE,
+            format!("{}/geometry", ctx.op_pointer),
+            format!(
+                "the chamfer's stretches and path are too long to check against each other \
+                 ({work} distances, at most {MAX_STRETCH_WORK})"
+            ),
+        ));
+    }
+    // The largest distance of the stretches at each end point.
+    let key = |p: Vec2| [(p.x + 0.0).to_bits(), (p.y + 0.0).to_bits()];
+    let mut ends: std::collections::BTreeMap<[u64; 2], f64> = std::collections::BTreeMap::new();
+    for s in stretches {
+        for e in [s.a, s.b] {
+            let c = ends.entry(key(e)).or_insert(s.centre);
+            *c = c.max(s.centre);
+        }
+    }
     let mut short = Vec::new();
     for s in stretches {
         ctx.checkpoint()?;
         if farthest - s.centre <= crate::picked::FLAT_TOL {
             continue;
         }
-        let mid = (s.a + s.b) * 0.5;
-        let d = edges
-            .iter()
-            .map(|&(a, b)| point_segment(mid, a, b))
-            .fold(f64::INFINITY, f64::min);
-        let left = d - (s.centre + extra);
-        if d.is_finite() && left > crate::picked::FLAT_TOL {
-            short.push((mid, left));
+        let n = samples(s);
+        // An end the stretch shares with another belongs to both: it needs the larger of
+        // their distances.
+        let at_end = |e: Vec2| {
+            ends.get(&key(e))
+                .copied()
+                .map_or(s.centre, |c| c.max(s.centre))
+        };
+        let (need_a, need_b) = (at_end(s.a), at_end(s.b));
+        let mut worst: Option<(Vec2, f64)> = None;
+        for k in 0..=n {
+            let p = s.a + (s.b - s.a) * (k as f64 / n as f64);
+            let need = if k == 0 {
+                need_a
+            } else if k == n {
+                need_b
+            } else {
+                s.centre
+            };
+            let d = edges
+                .iter()
+                .map(|&(a, b)| point_segment(p, a, b))
+                .fold(f64::INFINITY, f64::min);
+            let left = d - (need + extra);
+            if d.is_finite()
+                && left > crate::picked::FLAT_TOL
+                && worst.is_none_or(|(_, w)| left > w)
+            {
+                worst = Some((p, left));
+            }
         }
+        short.extend(worst);
     }
     Ok(short)
 }
@@ -1056,17 +1116,6 @@ fn bevel(
     if !cut.stretches.is_empty() {
         let extra = p.allow_xy + WALL_MARGIN;
         let edges: Vec<(Vec2, Vec2)> = paths.iter().flat_map(Traced::edges).collect();
-        let work = cut.stretches.len().saturating_mul(edges.len());
-        if work > MAX_STRETCH_WORK {
-            return err(
-                code::TOO_LARGE,
-                "/geometry",
-                format!(
-                    "the chamfer's stretches and path are too long to check against each \
-                     other ({work} pairs, at most {MAX_STRETCH_WORK})"
-                ),
-            );
-        }
         let short = short_stretches(&cut.stretches, &edges, c, extra, ctx)?;
         for (at, left) in short.iter().take(MAX_REPORTED) {
             diagnostics.push(Diagnostic {
@@ -1078,7 +1127,7 @@ fn bevel(
                      need, next to faces that need more room: up to that much of the bevel is \
                      left along its lower edge there"
                 ),
-                at: None,
+                at: Some(pathcraft_geom::Vec3::new(at.x, at.y, top - depth)),
             });
         }
         if short.len() > MAX_REPORTED {
@@ -1091,7 +1140,9 @@ fn bevel(
                      room",
                     short.len() - MAX_REPORTED
                 ),
-                at: None,
+                at: short
+                    .get(MAX_REPORTED)
+                    .map(|(p, _)| pathcraft_geom::Vec3::new(p.x, p.y, top - depth)),
             });
         }
     }
