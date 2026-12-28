@@ -57,7 +57,8 @@ fn value() -> Value {
                 "lines_f32": f32_b64(&[0.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 10.0, 10.0]),
                 "lines": 2,
                 "curve_lines": [1, 1],
-                "curve_circles": [1]
+                "curve_circles": [1],
+                "curve_circle_diameters": [4.0]
             }
         ],
         "toolpath": {
@@ -106,6 +107,19 @@ fn a_scene_decodes_with_every_part() {
     assert_eq!(d.chords_of(2), None);
     // M2c.12: which curves are full circles.
     assert_eq!(d.circles, [1]);
+    // M2l.15: their diameters, and the circles of one diameter: within the import's measure
+    // of one value (the engine's CIRCLE_DIAMETER_TOL), at the limit and not past it.
+    assert_eq!(d.diameters, [4.0]);
+    assert_eq!((d.diameter(1), d.diameter(0)), (Some(4.0), None));
+    assert_eq!(d.circles_of_diameter(4.0), [1]);
+    assert_eq!(d.circles_of_diameter(4.0 + 1e-7), [1]);
+    let tol = pathcraft_engine::commands::view::CIRCLE_DIAMETER_TOL;
+    assert_eq!(d.circles_of_diameter(4.0 + 0.9 * tol), [1]);
+    assert_eq!(d.circles_of_diameter(4.0 - 0.9 * tol), [1]);
+    assert!(d.circles_of_diameter(4.0 + 1.1 * tol).is_empty());
+    assert!(d.circles_of_diameter(4.0 - 1.1 * tol).is_empty());
+    assert!(d.circles_of_diameter(f64::NAN).is_empty());
+    assert!(d.circles_of_diameter(4.1).is_empty());
     assert!(!d.is_circle(0) && d.is_circle(1) && !d.is_circle(2));
     assert_eq!(t.line_of(0), Some((0, 9)));
     assert_eq!(t.line_of(2), Some((1, 11)));
@@ -216,6 +230,23 @@ fn bad_scene_data_is_rejected() {
         (
             "curve_circles",
             Box::new(|v| v["parts"][1]["curve_circles"] = json!("0")),
+        ),
+        // M2l.15: one positive diameter per circle.
+        (
+            "curve_circle_diameters",
+            Box::new(|v| v["parts"][1]["curve_circle_diameters"] = json!([4.0, 2.0])),
+        ),
+        (
+            "curve_circle_diameters/0",
+            Box::new(|v| v["parts"][1]["curve_circle_diameters"] = json!([0.0])),
+        ),
+        (
+            "curve_circle_diameters/0",
+            Box::new(|v| v["parts"][1]["curve_circle_diameters"] = json!(["4"])),
+        ),
+        (
+            "curve_circle_diameters",
+            Box::new(|v| v["parts"][1]["curve_circle_diameters"] = json!(4.0)),
         ),
         (
             "lines_u32",
@@ -774,20 +805,32 @@ fn a_hidden_part_is_left_out_of_the_draw_calls() {
         ]
     );
     assert_eq!(b.tail_indices, (2 + 12) * 2);
-    let all = b.draw_ranges(0, &[]);
+    let all = b.draw_ranges(0, &[], &[]);
     assert_eq!(all.mesh, vec![0..36]);
     assert_eq!(all.lines, vec![0..36]);
     // The cube hidden: no mesh; every line.
-    let cube = b.draw_ranges(0, &["cube".to_owned()]);
+    let cube = b.draw_ranges(0, &["cube".to_owned()], &[]);
     assert!(cube.mesh.is_empty());
     assert_eq!(cube.lines, vec![0..36]);
     // The drawing hidden: the toolpath's 8 indices, then the stock's 24.
-    let outline = b.draw_ranges(0, &["outline".to_owned()]);
+    let outline = b.draw_ranges(0, &["outline".to_owned()], &[]);
     assert_eq!(outline.mesh, vec![0..36]);
     assert_eq!(outline.lines, [0..8, 12..36]);
     // An unknown part, or an unknown list: nothing more hidden, no line drawn.
-    assert_eq!(b.draw_ranges(0, &["other".to_owned()]), all);
-    assert!(b.draw_ranges(9, &[]).lines.is_empty());
+    assert_eq!(b.draw_ranges(0, &["other".to_owned()], &[]), all);
+    assert!(b.draw_ranges(9, &[], &[]).lines.is_empty());
+    // Dimmed (M2l.17): the part's runs apart, drawn dimmed; hidden wins over dimmed.
+    let dim = b.draw_ranges(0, &[], &["outline".to_owned()]);
+    assert_eq!(dim.mesh, vec![0..36]);
+    assert_eq!(dim.lines, [0..8, 12..36]);
+    assert!(dim.dim_mesh.is_empty());
+    assert_eq!(dim.dim_lines, vec![8..12]);
+    let dim = b.draw_ranges(0, &[], &["cube".to_owned()]);
+    assert!(dim.mesh.is_empty());
+    assert_eq!(dim.dim_mesh, vec![0..36]);
+    assert!(dim.dim_lines.is_empty());
+    let both = b.draw_ranges(0, &["cube".to_owned()], &["cube".to_owned()]);
+    assert!(both.mesh.is_empty() && both.dim_mesh.is_empty());
 
     // In a level of detail the drawing's run is as far from the list's end.
     let mut big = synthetic(200_000);
@@ -795,7 +838,7 @@ fn a_hidden_part_is_left_out_of_the_draw_calls() {
     let b = buffers::build(&big).unwrap();
     let l = b.lods.first().unwrap();
     let tail = b.tail_indices;
-    let r = b.draw_ranges(1, &["outline".to_owned()]);
+    let r = b.draw_ranges(1, &["outline".to_owned()], &[]);
     let start = l.count - tail;
     assert_eq!(r.lines, [0..start, start + 4..l.count]);
     // The indices left out are the drawing's: its four vertices, after the toolpath's.

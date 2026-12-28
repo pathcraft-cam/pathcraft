@@ -12,6 +12,7 @@ use crate::load::Loaded;
 use crate::load::PartGeom;
 use crate::load::sibling;
 use crate::plan_cache;
+use crate::progress::Stage;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Iso3;
 use pathcraft_geom::Pose;
@@ -397,11 +398,8 @@ pub(crate) fn generate(
     // A laser setup's operations are planned, linked and armed by `laser` (one head per setup).
     let laser = crate::laser::is_laser_setup(setup);
     // The keep-outs that stay put while the part turns, the same in every operation frame.
-    let fixed_keep_outs = if laser {
-        Vec::new()
-    } else {
-        crate::keep_outs::machine_keep_outs(loaded, machine, setup_index)?
-    };
+    // A laser's rapids clear them too (D161).
+    let fixed_keep_outs = crate::keep_outs::machine_keep_outs(loaded, machine, setup_index)?;
     // A setup that uses `retract: minimum` is linked with its keep-down rapids (M2h.16, D121),
     // which keep their clearance from every fixture, machine-frame ones and mounted units'
     // bodies included.
@@ -438,11 +436,17 @@ pub(crate) fn generate(
             &parts,
             start,
             feed_limits.as_ref(),
+            &fixed_keep_outs.iter().map(|k| k.bounds).collect::<Vec<_>>(),
             &mut diagnostics,
         )?;
         blocks = l.blocks;
         summaries = l.summaries;
     }
+    // The progress report's count (`progress`): the enabled operations, then the post and the
+    // verification.
+    let enabled = setup.operations.iter().filter(|o| o.enabled).count();
+    let steps = enabled.saturating_add(2);
+    let mut k = 0usize;
     for (j, op) in setup.operations.iter().enumerate() {
         if laser {
             break;
@@ -459,6 +463,21 @@ pub(crate) fn generate(
             continue;
         }
         ctx.checkpoint()?;
+        let name = if op.name.is_empty() {
+            op.id.clone()
+        } else {
+            op.name.clone()
+        };
+        ctx.progress.stage(
+            Stage::Plan {
+                k: k.saturating_add(1),
+                n: enabled,
+                name: name.clone(),
+            },
+            k,
+            steps,
+        );
+        k = k.saturating_add(1);
         // Engraved text (D78): its font, read through the host, before the plan's key, which
         // names the font's bytes.
         let text_field = |field: &str| {
@@ -524,7 +543,10 @@ pub(crate) fn generate(
             None => None,
         };
         let plan = match ctx.session.plan_cache.get(&key) {
-            Some(plan) => plan,
+            Some(plan) => {
+                ctx.progress.cached(&name);
+                plan
+            }
             None => {
                 if let Some(curves) = text_curves {
                     c.planar = Some(curves);
@@ -671,6 +693,15 @@ pub(crate) fn generate(
             ));
         }
         let from = Pose::new(motion.point(at.p), UnitVec3::Z);
+        ctx.progress.stage(
+            Stage::Link {
+                k,
+                n: enabled,
+                name,
+            },
+            k.saturating_sub(1),
+            steps,
+        );
         let params = LinkParams {
             op_pointer: c.op_pointer.clone(),
             clearance_pointer: clearance_pointer.clone(),
@@ -1700,6 +1731,20 @@ pub(crate) fn tab_regions(
         .collect())
 }
 
+/// A setup's declared regions (`verify_ignore`, D141) as the oracle's ignore regions: each
+/// polygon as it is written, in the workpiece XY plane, up to its top. The job's validation
+/// has refused a bad polygon and a setup not cut along +Z.
+pub(crate) fn declared_regions(
+    s: &pathcraft_job::Setup,
+) -> impl Iterator<Item = pathcraft_oracle::IgnoreRegion> + '_ {
+    s.verify_ignore
+        .iter()
+        .map(|r| pathcraft_oracle::IgnoreRegion {
+            shape: pathcraft_oracle::RegionShape::Polygon(r.polygon.clone()),
+            top: r.top,
+        })
+}
+
 /// A 3D part for the reference's reading of its picked faces: its mesh in the workpiece frame,
 /// its face runs, whether it is a STEP part, and a STEP part's edges ([`picked_solids`]).
 type PickedSolid = (
@@ -2176,10 +2221,14 @@ fn verify_input_part(
             } else {
                 pathcraft_oracle::RapidPolicy::Retract
             },
-            ignore_regions: if laser {
-                Vec::new()
-            } else {
-                tab_regions(ctx, loaded, setup, context, parts)?
+            ignore_regions: {
+                let mut regions = if laser {
+                    Vec::new()
+                } else {
+                    tab_regions(ctx, loaded, setup, context, parts)?
+                };
+                regions.extend(declared_regions(s));
+                regions
             },
             // Set by `verify_input_for` for a rotary setup's part (`part_faces`).
             faces: None,
@@ -2626,6 +2675,7 @@ pub(crate) fn check_setup(
     let loaded = resolved.as_ref().unwrap_or(loaded);
     let mut g = generate(ctx, loaded, setup)?;
     let machine = machine(ctx, loaded)?;
+    ctx.progress.after_ops(Stage::Post);
     let (
         pathcraft_post::Posted {
             files: posted,
@@ -2644,6 +2694,7 @@ pub(crate) fn check_setup(
         g.start,
     )?;
     ctx.checkpoint()?;
+    ctx.progress.after_ops(Stage::Verify);
     // Each operation's lines, for the radial engagement per operation (oracle.md §2 step 3c).
     let spans = op_spans(
         &op_lines(&g.program, &lines),

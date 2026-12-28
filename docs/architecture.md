@@ -185,7 +185,7 @@ local/                  # gitignored: research notes, STEP corpus (docs/workflow
   (M5.29: a per-user NSIS setup, a `.deb` and an AppImage, with cargo-packager, a build tool
   listed in `ATTRIBUTION.md`). Every package carries the licence texts under `licences/`
   (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the licences of egui's fonts,
-  D45, and jagua-rs's MPL-2.0 text with a note naming where its source is, AGENTS.md rule 5) and
+  D45, the Hershey Fonts notice and `OFL.txt` of the bundled single-line fonts, D153, and jagua-rs's MPL-2.0 text with a note naming where its source is, AGENTS.md rule 5) and
   icons rendered from the one drawn in code; the Linux packages register the job type
   `application/x-pathcraft-job` (`*.pcjob.json`), and the app opens files given on its command
   line. xtask reads each package back and fails if a licence text is missing.
@@ -588,9 +588,13 @@ mm), spacing, alignment and position in the setup's workpiece frame. The text is
 curves that `engrave` follows as it follows a drawing's (`engine/src/text.rs`).
 
 * `font` is a file stem. The engine resolves it under `PATHCRAFT_FONTS_DIR` through its host's
-  file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`. An
-  unset directory or no font file of that stem is a `font_missing` error naming the stem: fonts
-  are never committed (rule 8), so there is no fallback.
+  file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`, and
+  then among the bundled single-line fonts (**D153**, the owner, 2026-12-27): the nine Hershey
+  and nine EMS SVG fonts, committed unmodified under rule 8's exception and built into every
+  front end, wasm included. A font in the directory overrides a bundled one of the same stem. No
+  font of that stem in either is a `font_missing` error naming the stem. Shipping our
+  code-generated test font was rejected as crude next to the Hershey set, and shipping no font
+  because text engraving should work out of the box.
 * The file's extension chooses the reader: `.svg` is an SVG 1.1 font (`<font>` with `<glyph d
   horiz-adv-x>`, W3C SVG 1.1 §20), its path data parsed as the SVG import parses paths; `.jhf`
   is Hershey's fixed-column format. A stem with a file of each format is an error naming both,
@@ -675,7 +679,7 @@ source, in the strategy module's `//!` docs:
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
 | `engrave` | a drawing | `strategy::engrave` | The tool's tip on the selected curves at `heights.bottom`, open curves as drawn and closed ones as loops, with an end mill, a V-bit or an engraver; cut into the stock top (a `heights.top` other than it is `unsupported`), the depth at most the flute length; one pass unless `step_down` is set, the points of all passes bounded (`too_large`); the allowances, the leads and a helix entry are `unsupported`; reports the line's width at the top (`cut_width`); every pass of a cutter narrower at its tip than its body ends with a feed straight up to the stock top, and the next comes down above the stock top (the oracle sweeps a rapid as the body's cylinder from the tip). With `onto` (a 3D part and a depth, M5.14, `engrave::projected`) the curves are projected along the tool axis (+Z only) onto that part: the tool rides on the part's drop-cutter surface (every cutter `engrave` takes: end mills, V-bits, engravers), lowered by the depth, so no point of it cuts deeper than the depth below the surface along the axis (with a cone the depth also sets the line's width, reported as `cut_width`); the shank and holder clear the part and the in-process material with the tool lowered; stretches without the part in reach, where the curve leaves the part (`off_part`) and where a wall holds the lowered tip above the surface under the curve (`unreachable`) are warnings with their places |
 | `vcarve` | a drawing | `strategy::vcarve` | A V-bit follows the regions' medial axes (`geom::medial_axis`) at the depth where it is as wide as the region, `start_depth + (r − tip_d/2) / tan(angle/2)` for the clearance r, so its flanks cut the outline `start_depth` below the stock top (default 0) and sloped walls below it; above the start depth the cone cuts on at the bit's angle into the material beside the outline, which is an inlay plug's carving (D79), and the depth limits and the floor below stay measured from the stock top; a `heights.top` other than the stock top is `unsupported` (the depth limits and the width cut at the surface count from the material that stands). The depth is limited by the bit's cutting depth (its cone's height, at most the flute length) and by `heights.bottom` when given: where the walls ask for more the tool follows the axis at the limit (`depth_limited`, an info) and the strips it leaves along the walls are an `unreachable` warning, as is every place narrower than a tip flat. `heights.step_down` cuts in passes (default: one). Allowances, a `linking.entry` other than `plunge` and leads are `unsupported`. With `flat_bottom`, `heights.bottom` is required and is the carving's flat floor at the depth F below the stock top, which the bit must reach: the bit follows the axis only where it fits above the floor and the outline's offset curves by `tip_d/2 + (F − start_depth)·tan(angle/2)` with its tip on the floor (with a step-down, each level as a floor of its own, the levels half a step apart: an outline pass's tip lands where the level before left the material its spacing higher, so it cuts twice the spacing), so its flanks cut the walls down to the floor. The floor is cleared by the setup's operations before it: a `pocket` with the same `bottom` and an `allowance_xy` of `(F − start_depth)·tan(angle/2)`, and a `pocket` with `rest` and a smaller end mill for its corners (each one, with `clears` naming the carving, takes both from it). One operation has one tool, so the clearing is no option of `vcarve`; instead the carving reads the in-process material, carves with its tip on the floor what the end mills left in the floor's sharp corners, which no round tool reaches (within a corner allowance and a step of the bit), and reports each piece of the floor that still stands as an `unreachable` warning with its location (`strategy::vcarve::flat`). Every chain ends with a feed move up to the stock top: the oracle sweeps a rapid as the bit's body cylinder, which does not fit the groove. Without `verify_part` the carving is judged against the derived part (below). With `inlay: { of, glue_gap, depth, margin }` it is the plug of an inlay (D79): `of` names the pocket, an enabled flat-bottom `vcarve` carved from the top in another setup, and the plug works on its own part, the pocket's drawing placed mirrored (same file, a transform of the other handedness). Before planning and verifying, the engine resolves the link into a plain flat-bottom carving (`engine::inlay`), which the reference judges as any other (D113): the pocket's V-bit, `start_depth = Df − glue_gap` (`Df` the pocket's floor depth), its floor `depth` below its stock top, and a drawing of its own, the pocket's selected regions read on the plug's part with their outline grown by `margin`, read even-odd (the margin less the design). What it derives may not be set on the plug (`invalid_value`); `glue_gap` below `Df` and `depth` at least `glue_gap` below the start depth are checked there, at their fields. A fit check compares the pocket's cavity and the plug's material, turned over into it, depth by depth from the derived shapes, and refuses an overlap past the oracle's `gouge_mm` (`inlay_interference`, which a tip flat causes at the corners); otherwise it reports the smallest gap (`inlay_fit`, an info) |
-| `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below); with `adaptive` (the `adaptive` kind's parameters) each level is cleared with adaptive passes on the in-process material of its layer, within `adaptive.target_engagement_deg` and entered as `adaptive` enters (D71), with a flat end mill; the offset passes' `stepover`, `pattern`, `angle` and `direction` changed from their defaults, `rest`, and a `linking.entry` other than `plunge` are then `unsupported` |
+| `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below); with `adaptive` (the `adaptive` kind's parameters) each level is cleared with adaptive passes on the in-process material of its layer, within `adaptive.target_engagement_deg` and entered as `adaptive` enters (D71), with a flat end mill; of a level's plans the morphed passes (one family from the stock's edge to the walls) are kept unless they cost more than 30 % more than the cheapest other plan, which is kept otherwise (**D152**, the owner, 2026-12-27); the offset passes' `stepover`, `pattern`, `angle` and `direction` changed from their defaults, `rest`, and a `linking.entry` other than `plunge` are then `unsupported` |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
 | `dropcutter` | a 3D part | `strategy::dropcutter` | Raster on the cutter-location surface; `heights.top` and `step_down` are errors; `rest` as for `zlevel` |
 | `laser_line` | a drawing | `strategy::laser` | A laser burns the selected curves on centre ("Laser operations" below) |
@@ -800,7 +804,16 @@ centred at (k + ½)·L/n and spans `width` along the loop.
   the fields a tab already has and needs no new value. The tool climbs and descends its flanks at
   feed; a flank steeper than the tool's `max_ramp_angle` (when the tool has one) is refused
   (`invalid_value` at `tabs/shape`, naming both angles). The reference reads the same triangle
-  from the job.
+  from the job. Its material is what a flat end mill leaves with its tip on the triangle along
+  the tool-centre loop (the flat bottom reaches ahead of the centre on the rising flank, as at a
+  rectangular tab's ends); material cut more than `gouge_mm` below that is a blocking `gouge`
+  (**D150**, the owner, 2026-12-27), while a rectangular tab stays judged by the hold check
+  alone. A triangular tab is therefore planned for flat end mills only (`unsupported` at
+  `tabs/shape` for any other cutter), and its flanks are checked against the tool's ramp limit
+  as the oracle reads it (`max_ramp_angle`, else 90° for a centre-cutting tool and 0° for one
+  that is not). A warning only, as for a rectangular tab, was rejected because a flank cut too low
+  weakens the tab with no further sign; the same block finding for rectangular tabs was rejected
+  for now because it tightens a check existing jobs pass.
 
 Placement and the wall measure are `strategy::profile::tabs`. The reference places every tab at the
 rule's place, per region, without the move off a barrier and without shared loops, so it
@@ -857,6 +870,16 @@ against (a `verify_part` info).
   limit or envelope error. The engine test
   `the_reference_and_the_strategies_place_every_corpus_tab_alike` compares the reference's tab
   spans with the strategy's.
+* **Declared regions (D141, the owner, 2026-12-27).** A setup's `verify_ignore` (additive, D27)
+  lists polygons in the workpiece XY plane, each with an optional `top`, for material a job
+  leaves on purpose, such as the frame around a 3D part cut out with tabs. The engine hands each
+  to the oracle as an ignore region of that polygon and top, as it hands a tab's: it excuses
+  leftover inside it up to its top and never a `block` finding, and every excused cell is still
+  reported as `ignored_leftover` with its area and height. A polygon of fewer than three
+  points, with a non-finite coordinate or crossing itself is `invalid_value` at its pointer.
+  A finished model built in code for the corpus was rejected because a user with a real part
+  could not do the same, and the frame left as `unexpected_leftover` because the answer to #103
+  asks for the frame to be declared.
 
 **3D operations on the part's mesh.** `job.run` imports the part, moves its mesh into the
 workpiece frame once per setup, and plans every operation on it; the oracle judges the setup
@@ -963,8 +986,14 @@ thread mill is a row of form teeth on a neck narrower than them:
 angle (60 for ISO metric threads), a crest that is flat (`crest_flat`, 0 for sharp) or rounded
 (`crest_r`), one of the two, `teeth` (1 for single-form) and, for more than one, their `pitch`;
 `neck_d` is below `d`, the flute length covers the teeth and the stickout the teeth and the
-neck. There is no drill kind: `drill` takes flat end mills until the owner decides whether a
-drill's sweep joins the oracle ([roadmap](roadmap.md), "Open").
+neck. **A drill (D151, the owner, 2026-12-27)** is a kind of its own, `{"kind": "drill", "d": 5,
+"point_angle": 118}`, with `point_angle` the tip's included angle (required: no default); only
+the `drill` operation takes it, and a hole's depth is the tip's, as a drill cycle reads Z. The
+oracle sweeps its cone tip and refuses any move in material that is not along the tool axis
+(an oracle package of its own, before the kind). Until the kind lands (M2l.22, M2l.23),
+`drill` takes flat end mills. Depth to the full diameter was rejected because the drill cycles
+and the drill operation's `bottom` both read the tip, and keeping end mills only (no kind)
+because a twist drill is the tool most holes are made with.
 
 `Cutter::profile(ρ) -> Option<z>` gives the height of the cutter's lower envelope above the tip
 at radial distance ρ, `None` beyond the radius; `Cutter::radius_at(h)` is its inverse, the
@@ -1696,6 +1725,12 @@ again; a plan or verification the cancel interrupted is never kept. Playback's p
 cancel may stop between two steps, starts again from step 0. Checking a token changes no result
 (§10). Only the desktop app's worker sets one (the CLI and MCP do not).
 
+**Progress** (M2l.3, `engine::progress`). `Ctx::progress` is where the running command reports
+the pipeline's stage (planning or linking operation k of n, the post, the verification) and the
+operations whose plans came from the plan cache; the desktop app's worker hands each long command
+a fresh one with its token and the shell reads it through `Dispatch::progress`. The engine only
+writes it, so a report changes no result (§10).
+
 **Cycle time** (`engine::cycle_time`, M4.10). `job.run` and `gcode.verify` return `cycle_time`
 beside the report, never in it (the report is the oracle's): the program's estimated run time
 on the job's machine from the canonical motions the oracle's reader gives, per-axis
@@ -1800,9 +1835,12 @@ Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 
 **CLI** (`apps/pathcraft-cli/src/main.rs`; its usage text lists the subcommands). Each
 friendly subcommand is one registry id (`SUBCOMMANDS`), `call <id>` reaches any id, and `mcp`
-starts the MCP server. Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}` or
-`{"ok": false, "error"}`); exit codes 0 success, 1 the command failed or a verification did not
-pass, 2 bad usage.
+starts the MCP server. `call <id> --job <file> -o <file>` runs a command of the editing session
+(`part.transform`, `op.update`, `job.edit`, …) on a job file: `job.open`, the command,
+`job.save` to the output, which may be the job file itself; a step that fails writes nothing
+(M2m.12). Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}`, with `saved`, the
+result of `job.save`, after a session call; or `{"ok": false, "error"}`); exit codes 0 success,
+1 the command failed or a verification did not pass, 2 bad usage.
 
 **Where the data comes from** (M5.28; `pathcraft_mcp::library`, its tests). The executables run
 from any directory: the built-in machine library (`machines/*.json`) and examples (every corpus
@@ -2691,6 +2729,16 @@ nothing else.
   move that turns the joint in inch output (4 decimals: 0.0022 mm of linear rounding; D146,
   open).
 * Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
+* **Linking pose chains** (`linking::pose`) writes the `Simultaneous` block in the workpiece
+  frame, every move checked on the machine's chain as it is built. A chain is entered down
+  its tool axis from the cylinder's tangent height: a rapid to the standoff above the material
+  the chain reports over its entry, then a plunge (from the cylinder when it reports none).
+  Ramps and helices are `unsupported`. A link runs at the tangent height as an arc about the
+  joint's line: the joint and the linear axis along the line move together, and the post
+  writes it as one line. The link's end carries the joint's angle as a hint. A wrapped
+  operation's line leads continue the chain on the unrolled plane, as helices; lead arcs stay
+  `unsupported` until linking chords them (D147, below). Feeds are lowered to the joints'
+  rates with `feed_limited`.
 * **Leads on pose chains (D147).** Linking lays a pose chain's leads out on the unrolled plane,
   within the room the chain reports. A lead arc there is no single machine move once wrapped,
   so linking chords it into joint-linear lines within the dialect's `linearize_tol`, the

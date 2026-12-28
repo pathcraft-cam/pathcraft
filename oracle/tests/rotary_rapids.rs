@@ -336,3 +336,41 @@ fn a_circle_across_a_boss_corner_is_contact_and_its_square_is_not() {
         );
     }
 }
+
+/// A rapid that slides along the slot's floor just into it (#153): reaching `height_noise_mm`
+/// and 1e-5 mm into the floor it is `rapid_contact` on both models, beside `rapid_clearance`;
+/// 1e-5 mm short of that it is `rapid_clearance` alone. Before the fix the rotary setup stopped
+/// at the clearance cylinder's finding and never judged the stock.
+#[test]
+fn a_rapid_sliding_into_the_floor_is_contact_on_both_models() {
+    let noise = tolerances().height_noise_mm;
+    let slide = |z: f64| {
+        lines(&[
+            "G0 X5 Y0",
+            "G0 Z11",
+            "G1 Z7 F300",
+            "G1 X35 F1000",
+            &format!("G1 Z{z:.5} F300"),
+            "G1 X20 F1000",
+            "G0 X10",
+            "G0 Z30",
+        ])
+    };
+    for (z, contact) in [(7.0 - noise - 1e-5, true), (7.0 - noise + 1e-5, false)] {
+        for (name, l, r) in setups(&slide(z)) {
+            let at = line_of(&l, "G0 X10");
+            let has = |c| r.with_code(c).any(|x| x.line == at);
+            assert!(
+                has(code::RAPID_CLEARANCE),
+                "{name} at {z}: {:?}",
+                blocks(&r)
+            );
+            assert_eq!(
+                has(code::RAPID_CONTACT),
+                contact,
+                "{name} at {z}: {:?}",
+                blocks(&r)
+            );
+        }
+    }
+}
