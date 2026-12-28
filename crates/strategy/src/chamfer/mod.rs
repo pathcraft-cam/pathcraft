@@ -861,6 +861,7 @@ fn bevel(
                      that); the edge there is not bevelled, or only in part",
                 2.0 * c
             ),
+            at: None,
         });
     }
     if unreached.len() > MAX_REPORTED {
@@ -872,6 +873,7 @@ fn bevel(
                 "{} more places where the tool does not fit beside the edge",
                 unreached.len() - MAX_REPORTED
             ),
+            at: None,
         });
     }
 
@@ -920,6 +922,7 @@ fn bevel(
                      into it from its edges, so the edge drops by up to {:.3} mm",
                 m.length, m.at, m.width, m.drop
             ),
+            at: None,
         });
     }
     if more > 0 {
@@ -928,6 +931,7 @@ fn bevel(
             code: code::BEVELS_MEET,
             pointer: format!("{op}/geometry"),
             message: format!("{more} more places where the bevels cut a wall's top away"),
+            at: None,
         });
     }
 

@@ -163,12 +163,33 @@ pub struct Drawing {
     /// [`super::filter::PickKind::Circle`] while an operation that can use circles chooses
     /// its geometry (M2c.12). Empty when the scene does not say.
     pub circles: Vec<usize>,
+    /// The diameter of each of [`Self::circles`] (`curve_circle_diameters`), mm, in the same
+    /// order: every circle of a clicked one's diameter is picked together (M2l.15). Empty when
+    /// the scene does not say.
+    pub diameters: Vec<f64>,
 }
 
 impl Drawing {
     /// Whether curve `curve` is a full circle.
     pub fn is_circle(&self, curve: usize) -> bool {
         self.circles.binary_search(&curve).is_ok()
+    }
+
+    /// The diameter of curve `curve` when it is a full circle and the scene says it, mm.
+    pub fn diameter(&self, curve: usize) -> Option<f64> {
+        let i = self.circles.binary_search(&curve).ok()?;
+        self.diameters.get(i).copied()
+    }
+
+    /// The circles whose diameter is `d`, their radii as close as a circle's arcs share one
+    /// radius (`pathcraft_strategy::planar::CIRCLE_TOL`), ascending.
+    pub fn circles_of_diameter(&self, d: f64) -> Vec<usize> {
+        self.circles
+            .iter()
+            .zip(&self.diameters)
+            .filter(|(_, e)| ((*e - d) / 2.0).abs() <= pathcraft_strategy::planar::CIRCLE_TOL)
+            .map(|(c, _)| *c)
+            .collect()
     }
 
     /// The curve chord `chord` belongs to, `None` when the scene does not say.
@@ -934,6 +955,32 @@ fn curve_lines(p: &Value, path: &str, lines: usize) -> Result<Vec<usize>, String
     Ok(out)
 }
 
+/// A drawing's `curve_circle_diameters` (absent: empty): one finite, positive diameter for each
+/// of its `circles` circles.
+fn circle_diameters(p: &Value, path: &str, circles: usize) -> Result<Vec<f64>, String> {
+    let Some(list) = p.get("curve_circle_diameters") else {
+        return Ok(Vec::new());
+    };
+    let at = format!("{path}/curve_circle_diameters");
+    let list = list
+        .as_array()
+        .ok_or_else(|| format!("{at} is not a list"))?;
+    if list.len() != circles {
+        return Err(format!(
+            "{at}: {} diameters for the drawing's {circles} circles",
+            list.len()
+        ));
+    }
+    list.iter()
+        .enumerate()
+        .map(|(i, d)| {
+            d.as_f64()
+                .filter(|d| d.is_finite() && *d > 0.0)
+                .ok_or_else(|| format!("{at}/{i} is not a positive number"))
+        })
+        .collect()
+}
+
 /// A drawing's `curve_circles` (absent: empty): strictly ascending indices of its `curves`
 /// curves.
 fn curve_circles(p: &Value, path: &str, curves: usize) -> Result<Vec<usize>, String> {
@@ -1098,11 +1145,13 @@ impl Scene {
                     }
                     instances.extend(part_instances(p, &path, &id, "curves", curves.len())?);
                     let circles = curve_circles(p, &path, curves.len())?;
+                    let diameters = circle_diameters(p, &path, circles.len())?;
                     drawings.push(Drawing {
                         id,
                         lines,
                         curves,
                         circles,
+                        diameters,
                     });
                 }
                 other => return Err(format!("{path}/kind: unknown part kind `{other}`")),
