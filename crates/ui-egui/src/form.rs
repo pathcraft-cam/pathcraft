@@ -312,6 +312,10 @@ pub(crate) struct Field {
     /// An optional text whose format leaves it out when there is none (a wood's or a
     /// plastic's kind, M2h.2): left empty, it is written absent, never as an empty text.
     pub omit_empty: bool,
+    /// A length that stays in the unit its label names whatever the display units are (M2n.1:
+    /// a controller's arc tolerance, a setting the controller holds in mm and far finer than
+    /// the inches a form shows).
+    pub own_unit: bool,
 }
 
 /// A number field's value shown in a second unit as well (M2b.20): a stepover as a fraction of
@@ -375,7 +379,14 @@ impl Field {
             omit_false: false,
             absent_on: false,
             omit_empty: false,
+            own_unit: false,
         }
+    }
+
+    /// A length kept in its label's unit in every display unit ([`Field::own_unit`]).
+    pub fn own_unit(mut self) -> Self {
+        self.own_unit = true;
+        self
     }
 
     /// An optional text the format leaves out when empty ([`Field::omit_empty`]).

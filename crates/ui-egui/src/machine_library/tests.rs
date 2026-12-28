@@ -156,7 +156,9 @@ fn fill_router(f: &mut Fixture, id: &str) {
     }
     // Where G54's zero is on the table, so that verification checks the travel in machine
     // coordinates and not the program's span alone.
-    f.click("Advanced machine fields");
+    if f.h.query_by_label("G54 origin (mm) x").is_none() {
+        f.click("Advanced machine fields");
+    }
     for (axis, at) in [("x", "200"), ("y", "150"), ("z", "-35")] {
         f.type_into(&format!("G54 origin (mm) {axis}"), at);
     }
@@ -762,4 +764,214 @@ fn the_axis_helpers_take_anything() {
         with_rotary(&bare, "A").unwrap()["kinematics"],
         json!({ "part_side": ["A"] })
     );
+}
+
+/// Review of #258: a machine given the id of another of the user's own machines is refused at
+/// its id, when the field is left and at the apply, from *Duplicate*, *New machine* and *Save
+/// machine to library* alike. The other machine's file is as it was.
+#[test]
+fn a_machine_is_never_replaced_by_one_given_its_id() {
+    let mut f = Fixture::new();
+    f.click(OPEN);
+    f.click(NEW);
+    fill_router(&mut f, "my-router");
+    f.click(APPLY);
+    let first = f.stored("machines/my-router.json").expect("stored");
+    assert_eq!(first.spindle.max_rpm, 24000.0);
+
+    // A second machine of the user's own, then given the first one's id.
+    f.click(DUPLICATE);
+    f.type_into("Machine id", "other");
+    f.type_into("X travel to (mm)", "9000");
+    f.type_into("Highest speed (rpm)", "60000");
+    f.click(APPLY);
+    assert!(f.stored("machines/other.json").is_some());
+    assert_eq!(f.shell().machine_window_shown(), Some("other"));
+    f.type_into("Machine id", "my-router");
+    let problems = f.shell().machine_window_problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].0, "/id");
+    assert!(problems[0].1.contains("already"), "{problems:?}");
+    let from = f.shell().log().len();
+    f.click(APPLY);
+    assert!(!f.ran(from).contains(&"machine.add".to_owned()));
+    let lines = f.shell().problem_lines();
+    assert!(
+        lines.iter().any(|l| l.contains("machine_not_saved")),
+        "{lines:?}"
+    );
+    assert_eq!(f.stored("machines/my-router.json"), Some(first.clone()));
+    assert_eq!(
+        f.stored("machines/other.json").unwrap().spindle.max_rpm,
+        60000.0
+    );
+    assert_eq!(f.settings.store.borrow().len(), 2);
+    f.click(RESET);
+
+    // A new machine under an id that is taken.
+    f.click(NEW);
+    fill_router(&mut f, "my-router");
+    f.type_into("Highest speed (rpm)", "30000");
+    f.click(APPLY);
+    assert_eq!(f.stored("machines/my-router.json"), Some(first.clone()));
+    assert_eq!(f.shell().machine_window_problems()[0].0, "/id");
+    f.click(RESET);
+    f.click(CLOSE);
+
+    // The job's own machine under an id that is taken.
+    f.click(EDIT_IN_JOB);
+    f.type_into("Machine id", "my-router");
+    f.type_into("Highest cut feed (mm/min)", "1234");
+    f.click(APPLY_INLINE);
+    assert_eq!(f.inline()["id"], "my-router");
+    let from = f.shell().log().len();
+    f.click(SAVE_TO_LIBRARY);
+    assert_eq!(f.ran(from), ["machine.check"]);
+    assert_eq!(f.stored("machines/my-router.json"), Some(first.clone()));
+
+    // The user's own machine shown is still applied in place.
+    f.click(OPEN);
+    f.click(&format!("{ROW}my-router"));
+    f.type_into("Highest speed (rpm)", "20000");
+    assert!(f.shell().machine_window_problems().is_empty());
+    f.click(APPLY);
+    assert_eq!(
+        f.stored("machines/my-router.json").unwrap().spindle.max_rpm,
+        20000.0
+    );
+}
+
+/// Review of #258: the axis buttons keep what was typed, a text that does not read as its
+/// value and a required field cleared too, each with its mark; in the window and in the
+/// inspector.
+#[test]
+fn the_axis_buttons_keep_what_was_typed() {
+    let add = format!("{ADD_ROTARY}A");
+    let remove = format!("{REMOVE_AXIS}A");
+    // The window.
+    let mut f = Fixture::new();
+    f.click(OPEN);
+    f.type_into("X travel to (mm)", "25O");
+    f.type_into("Highest speed (rpm)", "");
+    f.type_into("Machine name", "Typed");
+    let marks = f.shell().machine_window_problems();
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    let value = |f: &Fixture, key: &str| {
+        let w = f.shell().machine_window().unwrap();
+        w.editing.as_ref().unwrap().form.values[key].clone()
+    };
+    f.click(&add);
+    assert_eq!(value(&f, "/axes/0/max"), "25O");
+    assert_eq!(value(&f, "/spindle/max_rpm"), "");
+    assert_eq!(value(&f, "/name"), "Typed");
+    assert_eq!(value(&f, "/kinematics/part_side"), "A");
+    assert_eq!(f.shell().machine_window_problems(), marks);
+    assert!(f.h.query_by_label("A pivot (mm) x").is_some());
+    // The new axis's own fields typed, then the axis taken away: the rest stays.
+    f.type_into("A highest feed (deg/min)", "720O");
+    f.click(&remove);
+    assert_eq!(value(&f, "/axes/0/max"), "25O");
+    assert_eq!(value(&f, "/spindle/max_rpm"), "");
+    assert_eq!(value(&f, "/kinematics/part_side"), "");
+    assert!(f.h.query_by_label("A pivot (mm) x").is_none());
+    assert_eq!(f.shell().machine_window_problems(), marks);
+    // Nothing of it was stored.
+    assert!(f.settings.store.borrow().is_empty());
+
+    // The inspector.
+    let mut f = Fixture::new();
+    f.click(EDIT_IN_JOB);
+    f.type_into("X travel to (mm)", "25O");
+    f.type_into("Highest speed (rpm)", "");
+    f.click(&add);
+    let form = &f.shell().ws.forms[INLINE_KEY];
+    assert_eq!(form.values["/axes/0/max"], "25O");
+    assert_eq!(form.values["/spindle/max_rpm"], "");
+    assert!(form.errors.contains_key("/axes/0/max"));
+    f.h.run();
+    assert!(f.marks() >= 1);
+}
+
+/// Review of #258: an axis taken away from between others moves the later axes' texts up.
+#[test]
+fn keys_follow_an_axis_taken_away() {
+    assert_eq!(
+        key_after("/axes/2/max", None).as_deref(),
+        Some("/axes/2/max")
+    );
+    assert_eq!(
+        key_after("/axes/2/max", Some(3)).as_deref(),
+        Some("/axes/2/max")
+    );
+    assert_eq!(key_after("/axes/3/max", Some(3)), None);
+    assert_eq!(key_after("/axes/3/range#", Some(3)), None);
+    assert_eq!(
+        key_after("/axes/4/dir/0", Some(3)).as_deref(),
+        Some("/axes/3/dir/0")
+    );
+    assert_eq!(
+        key_after("/axes/4/range#", Some(3)).as_deref(),
+        Some("/axes/3/range#")
+    );
+    assert_eq!(
+        key_after("/spindle/max_rpm", Some(0)).as_deref(),
+        Some("/spindle/max_rpm")
+    );
+    assert_eq!(
+        key_after("/axes/x/max", Some(0)).as_deref(),
+        Some("/axes/x/max")
+    );
+    // Two rotary axes, the first taken away with something typed into the second.
+    let mut machine: Value = serde_json::from_str(MACHINES[7]).unwrap();
+    machine = normal(&machine);
+    let mut two = with_rotary(&machine, "B").unwrap();
+    two["axes"][4] = json!({
+        "kind": "rotary", "name": "B", "dir": [0.0, 1.0, 0.0], "pivot": [1.0, 2.0, 3.0],
+        "range": { "min": -90.0, "max": 90.0 }, "max_feed": 3600.0, "max_accel": 720.0
+    });
+    let mut form = Form::load(&machine_fields(&two, &dialects()), &two);
+    form.values.insert("/axes/4/max_feed".into(), "36OO".into());
+    form.values.insert("/axes/4/range/max".into(), "45".into());
+    let (next, new) = restructured(
+        &form,
+        &two,
+        &two,
+        &dialects(),
+        crate::units::Units::Mm,
+        &AxisAsk::Remove("A".to_owned()),
+    )
+    .unwrap();
+    assert_eq!(rotary_axes(&next), ["B"]);
+    assert_eq!(new.values["/axes/3/max_feed"], "36OO");
+    assert_eq!(new.values["/axes/3/range/max"], "45");
+    assert_eq!(new.values["/axes/3/range#"], "false");
+    assert_eq!(new.values["/kinematics/part_side"], "B");
+    assert!(!new.values.contains_key("/axes/4/max_feed"));
+}
+
+/// Review of #258: the arc tolerance is the controller's setting in mm, far finer than the
+/// inches a form shows, and stays in mm in both display units.
+#[test]
+fn the_arc_tolerance_stays_in_mm() {
+    use crate::units::Units;
+    let mut machine = normal(&serde_json::from_str::<Value>(MACHINES[0]).unwrap());
+    machine["controller"]["arc_tolerance_mm"] = json!(0.001);
+    let fields = machine_fields(&machine, &dialects());
+    let mut form = Form::load_in(&fields, &machine, Units::Inch);
+    assert_eq!(form.values["/controller/arc_tolerance_mm"], "0.001");
+    assert_eq!(form.build(&fields).as_ref(), Some(&machine));
+    form.values
+        .insert("/controller/arc_tolerance_mm".into(), "0.002".into());
+    let built = form.build(&fields).unwrap();
+    assert_eq!(built["controller"]["arc_tolerance_mm"], json!(0.002));
+    let mut labels = Vec::new();
+    crate::form::walk(
+        &crate::units::localise(&fields, Units::Inch),
+        false,
+        &mut |f, _| {
+            labels.push(f.label.clone());
+        },
+    );
+    assert!(labels.contains(&"Arc tolerance (mm)".to_owned()));
+    assert!(labels.contains(&"X travel to (in)".to_owned()));
 }

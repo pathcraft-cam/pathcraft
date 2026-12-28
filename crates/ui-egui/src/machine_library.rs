@@ -26,7 +26,13 @@
 //! **Axes.** The form has a group of fields per axis. *Add rotary axis A* (B, C) and *Remove
 //! axis A* change which axes the definition has; they change the form only, as typing does,
 //! and reach the job or the library with the apply. A new axis turns without limit and stands
-//! on the part side of the kinematic chain; its other values start empty.
+//! on the part side of the kinematic chain; its other values start empty. Every other field
+//! keeps the text typed into it across the change, one that does not read as its value too.
+//!
+//! **One machine per id.** A machine is stored under an id only when no other machine has it:
+//! the user's own machine the form was opened on is stored in place; an id of a machine that
+//! is not the user's, or of another machine of the user's own, is refused at the id field, so
+//! no machine is replaced by one that was given its id.
 //!
 //! **Nothing typed is dropped unseen.** While a library machine has edits that are not
 //! applied, the window shows no other machine and does not close, and PathCraft does not
@@ -190,9 +196,31 @@ fn axis_buttons(ui: &mut Ui, machine: &Value) -> Option<AxisAsk> {
     ask
 }
 
+/// The key a value of the form has after `ask`: its own, but for the axes after one taken
+/// away, which move up, and that axis's own, which are gone (`None`). `removed` is the index
+/// of the axis taken away.
+fn key_after(key: &str, removed: Option<usize>) -> Option<String> {
+    let Some(gone) = removed else {
+        return Some(key.to_owned());
+    };
+    let Some(rest) = key.strip_prefix("/axes/") else {
+        return Some(key.to_owned());
+    };
+    let end = rest.find(['/', '#']).unwrap_or(rest.len());
+    let (index, tail) = rest.split_at(end);
+    match index.parse::<usize>() {
+        Ok(i) if i == gone => None,
+        Ok(i) if i > gone => Some(format!("/axes/{}{tail}", i - 1)),
+        _ => Some(key.to_owned()),
+    }
+}
+
 /// The definition and its form after `ask`: what `form` (over `source`) holds, with the axis
-/// added or taken away, and marked as changed against `saved`. A field that does not read as
-/// its value goes back to the definition's. `None` when the definition has no axes to change.
+/// added or taken away, and marked as changed against `saved`. Every field keeps the text
+/// typed into it, one that does not read as its value too, with its mark: the definition
+/// under the form holds the values that read, and the form the texts. Only the kinematic chain
+/// is written anew, with the axis in it or out of it. `None` when the definition has no axes
+/// to change.
 fn restructured(
     form: &Form,
     source: &Value,
@@ -202,11 +230,35 @@ fn restructured(
     ask: &AxisAsk,
 ) -> Option<(Value, Form)> {
     let typed = form.clone().build_all(&machine_fields(source, dialects));
-    let next = match ask {
-        AxisAsk::Add(letter) => with_rotary(&typed, letter)?,
-        AxisAsk::Remove(name) => without_axis(&typed, name)?,
+    let (next, removed) = match ask {
+        AxisAsk::Add(letter) => (with_rotary(&typed, letter)?, None),
+        AxisAsk::Remove(name) => {
+            let at = typed["axes"]
+                .as_array()?
+                .iter()
+                .position(|a| a["name"] == name.as_str())?;
+            (without_axis(&typed, name)?, Some(at))
+        }
     };
     let mut new = Form::load_in(&machine_fields(&next, dialects), &next, units);
+    for (key, text) in &form.values {
+        if key.starts_with("/kinematics/") {
+            continue;
+        }
+        if let Some(k) = key_after(key, removed)
+            && new.values.contains_key(&k)
+        {
+            new.values.insert(k, text.clone());
+        }
+    }
+    for (key, problem) in &form.errors {
+        if let Some(k) = key_after(key, removed)
+            && new.values.contains_key(&k)
+        {
+            new.errors.insert(k, problem.clone());
+        }
+    }
+    new.checked = new.values.clone();
     new.loaded = Form::load_in(&machine_fields(saved, dialects), saved, units).values;
     Some((next, new))
 }
@@ -336,11 +388,21 @@ impl Shell {
         }
     }
 
-    /// Why machine `id` cannot be stored as the user's own: the library has it, from a file
-    /// that is not the user's.
-    fn not_own(&mut self, id: &str) -> Option<String> {
-        if self.machine_files().contains_key(id) {
+    /// Why a machine cannot be stored under `id`: the library has a machine of that id that
+    /// is not the one being changed. `editing` is the user's own machine the form was opened
+    /// on, which alone may be stored over; a machine of another file is never the user's to
+    /// change, and another of the user's own is changed in its own form, never replaced by one
+    /// that was given its id.
+    fn id_taken(&mut self, id: &str, editing: Option<&str>) -> Option<String> {
+        let own = self.machine_files().contains_key(id);
+        if own && editing == Some(id) {
             return None;
+        }
+        if own {
+            return Some(format!(
+                "a machine {id} is in your machine library already: choose another id, or \
+                 show that machine to change it"
+            ));
         }
         let m = self.ws.machines.iter().find(|m| m["id"] == id)?;
         let whose = match m["source"].as_str() {
@@ -362,7 +424,11 @@ impl Shell {
     /// hands it to the session (`machine.add`). `Ok` with its id; `Err` with the engine's
     /// refusal for the caller to mark (`Some`), or with the error already shown (`None`).
     /// The library stays as it was unless everything went through.
-    fn store_machine(&mut self, definition: &Value) -> Result<String, Option<CommandError>> {
+    fn store_machine(
+        &mut self,
+        definition: &Value,
+        editing: Option<&str>,
+    ) -> Result<String, Option<CommandError>> {
         let checked = self
             .call(CHECK, json!({ "machine": definition }))
             .map_err(Some)?;
@@ -372,7 +438,7 @@ impl Shell {
             .unwrap_or_default()
             .to_owned();
         let id = machine["id"].as_str().unwrap_or_default().to_owned();
-        if let Some(why) = self.not_own(&id) {
+        if let Some(why) = self.id_taken(&id, editing) {
             self.machine_error(format!("The machine was not saved: {why}"));
             return Err(None);
         }
@@ -477,7 +543,7 @@ impl Shell {
             return;
         };
         self.begin(scope());
-        match self.store_machine(&definition) {
+        match self.store_machine(&definition, None) {
             Ok(id) => {
                 self.msgs.push(
                     Severity::Info,
@@ -722,6 +788,7 @@ impl Shell {
             return;
         };
         let fields = machine_fields(&e.source, &dialects);
+        let editing = e.id.clone();
         let mut probe = e.form.clone();
         let value = probe.build_all(&fields);
         let unreadable = std::mem::take(&mut probe.errors);
@@ -744,8 +811,8 @@ impl Shell {
                     }
                 }
             }
-            // A machine that is not the user's keeps its id for itself.
-            if let Some(why) = self.not_own(&id) {
+            // An id another machine has is not this machine's to take.
+            if let Some(why) = self.id_taken(&id, editing.as_deref()) {
                 found.insert("/id".to_owned(), why);
             }
         }
@@ -819,8 +886,9 @@ impl Shell {
             return true;
         }
         let new_id = definition["id"].as_str().unwrap_or_default().to_owned();
-        // A machine that is not the user's keeps its id for itself.
-        if let Some(why) = self.not_own(&new_id) {
+        // An id another machine has is not this machine's to take: a machine that is not the
+        // user's, or another of the user's own, which would be replaced unseen.
+        if let Some(why) = self.id_taken(&new_id, was.as_deref()) {
             if let Some(e) = self
                 .machines
                 .window
@@ -832,7 +900,7 @@ impl Shell {
             self.machine_error(format!("The machine was not applied: {why}"));
             return false;
         }
-        match self.store_machine(&definition) {
+        match self.store_machine(&definition, was.as_deref()) {
             Ok(id) => {
                 let done = match was {
                     None => format!("machine {id} added to the machine library"),

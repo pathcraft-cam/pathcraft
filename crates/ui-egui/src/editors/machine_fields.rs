@@ -200,6 +200,7 @@ pub(crate) fn machine_fields(machine: &Value, dialects: &[String]) -> Vec<Field>
                      controller.",
                 ),
             Field::num("Arc tolerance (mm)", "/controller/arc_tolerance_mm")
+                .own_unit()
                 .default_text("not stated")
                 .hint("How closely the controller's line segments follow an arc")
                 .tooltip(
