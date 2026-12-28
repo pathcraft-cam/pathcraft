@@ -25,7 +25,8 @@
 //!
 //! The verdict and a calculation's error are links: a click shows the Verify tab, or the
 //! Messages tab, and runs no command. While a long command runs, the state says what runs and
-//! the buttons wait (the overlay's *Cancel* stays over the job tree, M2e.9).
+//! the buttons wait (the overlay's *Cancel* stays over the job tree, M2e.9); once it reports
+//! its stage, the state names it inside a progress bar (M2l.3, `crate::busy`).
 //!
 //! The bar replaces the ribbon's strip (*Calculate all*), the Toolpaths tab's Calculate group,
 //! the Export tab, *Simulate* in the 3D view's row, the status bar's export slot and the 3D
@@ -79,6 +80,9 @@ pub struct Bar {
     pub state: String,
     /// The tab a click on the state shows; `None`: the state is no link.
     pub link: Option<BottomTab>,
+    /// While a long command reports its stage (M2l.3): the share done, 0 to 1; the state is
+    /// then drawn in a progress bar.
+    pub progress: Option<f32>,
     /// The buttons, left to right, each with why it is disabled.
     pub actions: Vec<(&'static str, Result<(), String>)>,
 }
@@ -238,6 +242,7 @@ impl Shell {
             color,
             state: text,
             link,
+            progress: self.busy_stage().map(|s| s.fraction),
             actions,
         })
     }
@@ -337,6 +342,15 @@ impl Shell {
                     ui.spacing_mut().item_spacing.x = theme::space::XS + 1.0;
                     theme::icon(ui, bar.icon, theme::size::ICON, bar.color);
                     let text = egui::RichText::new(&bar.state).color(bar.color);
+                    if let Some(fraction) = bar.progress {
+                        ui.add(
+                            egui::ProgressBar::new(fraction)
+                                .desired_width(ui.available_width())
+                                .text(text),
+                        )
+                        .on_hover_text(bar.state.as_str());
+                        return;
+                    }
                     match bar.link {
                         Some(tab) => {
                             let r = ui

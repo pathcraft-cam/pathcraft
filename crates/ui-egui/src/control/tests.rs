@@ -180,3 +180,73 @@ fn malformed_frames_are_errors_not_panics() {
         code::SCREENSHOT_FAILED
     );
 }
+
+/// `job.open`, `job.new` and `job.close` from the control channel replace the window's
+/// workspace as the UI's own actions do (M2l.24): the job's tree and title, then the start
+/// screen.
+#[test]
+fn job_open_and_close_refresh_the_window() {
+    let job = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/07-pocket-rect/job.json"
+    ))
+    .unwrap();
+    let dxf = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/07-pocket-rect/part.dxf"
+    ))
+    .unwrap();
+    let mut host = crate::harness::MemHost::default();
+    host.files.insert(crate::abs!("/w/07/job.json").into(), job);
+    host.files.insert(crate::abs!("/w/07/part.dxf").into(), dxf);
+    let (outbox, inbox) = channel();
+    let mut h = controlled(Controlled {
+        shell: crate::harness::shell_with(host),
+        inbox: Some(inbox),
+    });
+    h.run();
+    h.get_by_label("Start a new job");
+    let run = |h: &mut egui_kittest::Harness<'static, Controlled>, id: &str, params: Value| {
+        let rx = outbox
+            .submit(UiRequest::CommandRun {
+                id: id.into(),
+                params,
+            })
+            .unwrap();
+        h.step();
+        let reply = answer(&rx);
+        h.run();
+        reply
+    };
+    run(
+        &mut h,
+        "job.open",
+        json!({ "path": crate::abs!("/w/07/job.json") }),
+    )
+    .unwrap();
+    assert!(h.query_by_label("Start a new job").is_none());
+    assert_eq!(
+        h.state().shell.job().unwrap()["meta"]["name"],
+        "07-pocket-rect"
+    );
+    h.get_by_label("The job");
+    run(&mut h, "job.close", json!({})).unwrap();
+    assert!(h.state().shell.job().is_none());
+    h.get_by_label("Start a new job");
+    run(
+        &mut h,
+        "job.new",
+        json!({ "machine": "generic-grbl-300x300" }),
+    )
+    .unwrap();
+    assert!(h.state().shell.job().is_some());
+    assert!(h.query_by_label("Start a new job").is_none());
+    // A command that fails changes nothing.
+    let err = run(
+        &mut h,
+        "job.open",
+        json!({ "path": crate::abs!("/w/none.json") }),
+    );
+    assert!(err.is_err());
+    assert!(h.state().shell.job().is_some());
+}

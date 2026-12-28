@@ -309,6 +309,7 @@ fn circles(t: &Thread, ctx: &Context) -> Result<(Vec<Circle>, Vec<Diagnostic>), 
                 not_circles.len(),
                 list(&not_circles)
             ),
+            at: None,
         });
     }
     if !filtered.is_empty() {
@@ -321,6 +322,7 @@ fn circles(t: &Thread, ctx: &Context) -> Result<(Vec<Circle>, Vec<Diagnostic>), 
                 filtered.len(),
                 list(&filtered)
             ),
+            at: None,
         });
     }
     if found.len() > MAX_HOLES {
@@ -1155,6 +1157,7 @@ impl Strategy for Thread {
                  helix's lead angle is {lead_deg:.3}°",
                 self.major_d, profile.minor_d, profile.pitch_d, c_full
             ),
+            at: None,
         });
         Ok(Plan {
             toolpath: Toolpath {
