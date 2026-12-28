@@ -1465,7 +1465,9 @@ impl Command for References {
                 .into(),
             body: "Tools are named by the operations' `tool`; parts by a setup's \
                    `verify_part`, its `from_part` stock and `part_point` origin, and the \
-                   operations' `geometry.part`; nothing names a setup or an operation. A \
+                   operations' `geometry.part`; an operation by the `pocket.clears` of a pocket \
+                   that clears its floor and the `vcarve.inlay.of` of its plug; nothing names a \
+                   setup. A \
                    `job.edit` that changes an id replaces the value at each of these pointers \
                    too (what `job.rename` does in one step), so that one undo step renames the \
                    item together with other changes. Changes nothing. Call it before removing \

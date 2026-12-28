@@ -89,6 +89,15 @@ pub(crate) const CORNER_Z: Table = Table {
     rows: &[("top", "top"), ("bottom", "bottom")],
 };
 
+/// The frame a fixture is given in (M2l.6).
+pub(crate) const FIXTURE_FRAME: Table = Table {
+    def: "FixtureFrame",
+    rows: &[
+        ("workpiece", "Workpiece: moves with the part (default)"),
+        ("machine", "Machine: stays on the table"),
+    ],
+};
+
 /// The controller's work offsets.
 pub(crate) const REGISTER: Table = Table {
     def: "WcsRegister",

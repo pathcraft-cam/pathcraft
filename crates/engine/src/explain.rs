@@ -719,6 +719,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          for a version that handles it.",
     ),
     e(
+        "ignored_field",
+        "A field the operation does not use",
+        "The operation has a field its kind does not read (a step down on a drill, a lead feed \
+         on a facing). It would have no effect, so the job is refused rather than read as if \
+         it did.",
+        "Remove the field the message names from the operation.",
+    ),
+    e(
         "too_large",
         "Too large",
         "A number of triangles, curves, moves or cells, or a file's size, is above PathCraft's \
@@ -1197,6 +1205,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "A move with the beam on runs farther from the drawing than the track tolerance.",
         "Check the drawing, its placement and the operation; the burn must follow the drawn \
          lines or stay inside the filled regions.",
+    ),
+    e(
+        "focus_off_surface",
+        "Laser out of focus on the part",
+        "A laser line projected onto a part burns with its focus farther from the part's surface \
+         than the operation's focus tolerance, or where no surface of the part lies under it.",
+        "Check the operation's focus tolerance against the laser's depth of focus, and the \
+         part it is projected onto; on steep slopes the Z axis may not follow at the burning \
+         feed, so lower the feed or use a larger tolerance.",
     ),
     e(
         "unburnt",

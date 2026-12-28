@@ -1858,6 +1858,50 @@ pub(crate) fn setup_fields_in(
          fixtures). Cylinder: radii about the rotary axis, for a setup held on it (chosen with \
          that workholding, derived from the stock).",
     );
+    // The setup's fixtures (M2l.6): boxes the tool must not touch, in the job format's
+    // `fixtures`, judged by the verifier's fixture check.
+    let fixtures = Field::new(
+        FIXTURES,
+        "/fixtures",
+        Kind::List {
+            item: "fixture".to_owned(),
+            fields: vec![
+                Field::new("Fixture name", "/name", Kind::Text { required: true })
+                    .hint("What holds the stock here: clamp left, vise jaw")
+                    .tooltip("Messages about the fixture name it."),
+                Field::new(
+                    "Fixture size (mm)",
+                    "/shape/box",
+                    Kind::CornerBox {
+                        position: "Fixture position".to_owned(),
+                    },
+                )
+                .hint("Position: its front left bottom corner. Size: X, Y and Z, each above 0")
+                .tooltip(
+                    "A box around the clamp, vise jaw or bolt: its position is its front left \
+                     bottom corner in the job frame, the coordinates the stock box is given in, \
+                     not from the coordinate origin (in machine coordinates for a machine-frame \
+                     fixture). Verification reports every move that touches it, and the default \
+                     safe height clears its top.",
+                ),
+                Field::choice_or_default("Fixture frame", "/frame", &["workpiece", "machine"])
+                    .labels(&labels::FIXTURE_FRAME)
+                    .default_text("workpiece")
+                    .hint("Whether it moves with the part")
+                    .tooltip(
+                        "Workpiece (the default): the position is in the job frame, the stock \
+                         box's coordinates, and the fixture turns with the part on a rotary \
+                         axis. Machine: the position is in machine coordinates and the fixture \
+                         stays on the table.",
+                    ),
+            ],
+        },
+    )
+    .hint("Clamps, vise jaws and bolts the tool must stay clear of")
+    .tooltip(
+        "Each fixture is a box. Verification reports any move that touches one, and the safe \
+         height and the links clear them. The 3D view outlines those that move with the part.",
+    );
     let mut verify_options = vec![String::new()];
     verify_options.extend(parts.iter().cloned());
     let verify = Field::new(
@@ -1883,6 +1927,7 @@ pub(crate) fn setup_fields_in(
                 Field::advanced_for("Advanced origin fields", vec![register]),
             ],
         ),
+        Field::section(FIXTURES, vec![fixtures]),
         Field::advanced_for(
             "Advanced setup fields",
             vec![
@@ -1899,6 +1944,9 @@ pub(crate) fn setup_fields_in(
         ),
     ]
 }
+
+/// The setup's fixtures (M2l.6): its section and its list.
+pub(crate) const FIXTURES: &str = "Fixtures";
 
 /// The section of a setup's fields that holds its name.
 const SETUP_GENERAL: &str = "General";
