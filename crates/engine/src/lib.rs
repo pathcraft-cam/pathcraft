@@ -618,6 +618,8 @@ mod feed_tests;
 #[cfg(test)]
 mod adaptive_tests;
 #[cfg(test)]
+mod chamfer_edges_tests;
+#[cfg(test)]
 mod chamfer_tests;
 #[cfg(test)]
 mod cleared_tests;
