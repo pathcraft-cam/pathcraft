@@ -107,11 +107,18 @@ fn a_scene_decodes_with_every_part() {
     assert_eq!(d.chords_of(2), None);
     // M2c.12: which curves are full circles.
     assert_eq!(d.circles, [1]);
-    // M2l.15: their diameters, and the circles of one diameter (radii within CIRCLE_TOL).
+    // M2l.15: their diameters, and the circles of one diameter: within the import's measure
+    // of one value (the engine's CIRCLE_DIAMETER_TOL), at the limit and not past it.
     assert_eq!(d.diameters, [4.0]);
     assert_eq!((d.diameter(1), d.diameter(0)), (Some(4.0), None));
     assert_eq!(d.circles_of_diameter(4.0), [1]);
     assert_eq!(d.circles_of_diameter(4.0 + 1e-7), [1]);
+    let tol = pathcraft_engine::commands::view::CIRCLE_DIAMETER_TOL;
+    assert_eq!(d.circles_of_diameter(4.0 + 0.9 * tol), [1]);
+    assert_eq!(d.circles_of_diameter(4.0 - 0.9 * tol), [1]);
+    assert!(d.circles_of_diameter(4.0 + 1.1 * tol).is_empty());
+    assert!(d.circles_of_diameter(4.0 - 1.1 * tol).is_empty());
+    assert!(d.circles_of_diameter(f64::NAN).is_empty());
     assert!(d.circles_of_diameter(4.1).is_empty());
     assert!(!d.is_circle(0) && d.is_circle(1) && !d.is_circle(2));
     assert_eq!(t.line_of(0), Some((0, 9)));
