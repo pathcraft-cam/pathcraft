@@ -308,6 +308,27 @@ fn chamfer(width: f64, side: ChamferSide) -> OpKind {
     })
 }
 
+/// The diagnostics but the small `unreachable` warnings round a band's cone: where its strips
+/// meet the cone's facets (the facet next to the junction tilts) and in the shallow valleys
+/// between a concave cone's facets, which a round flank cannot fully enter. Each must be below
+/// `limit` mm and name its place.
+fn beyond_junctions(p: &Plan, limit: f64) -> Vec<&Diagnostic> {
+    p.diagnostics
+        .iter()
+        .filter(|d| {
+            let small = d.code == code::UNREACHABLE
+                && d.at.is_some()
+                && d.message
+                    .split("keeps ")
+                    .nth(1)
+                    .and_then(|r| r.split(' ').next())
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .is_some_and(|v| v < limit);
+            !small
+        })
+        .collect()
+}
+
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
@@ -717,8 +738,8 @@ fn a_lower_edge_that_is_not_level_is_refused_with_the_place() {
     assert!(e.message.contains("near (20, -20)"), "{e}");
 }
 
-/// Coarse cones are measured along their generators: a fillet of 6 facets per quarter and
-/// countersinks of 12 and 16 facets plan without a warning.
+/// Coarse cones are measured along their generators: a fillet of 6 facets per quarter plans
+/// with only the junctions' small warnings, and countersinks of 12 and 16 facets without one.
 #[test]
 fn coarse_cones_are_measured_on_their_surface() {
     let s = l_plate_of(6);
@@ -726,7 +747,7 @@ fn coarse_cones_are_measured_on_their_surface() {
     c.stock.min = Vec3::new(0.0, 0.0, 0.0);
     c.stock.max = Vec3::new(40.0, 40.0, 10.0);
     let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
-    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert!(beyond_junctions(&p, 0.04).is_empty(), "{:?}", p.diagnostics);
     for n in [12, 16] {
         let p = plan(
             &chamfer(1.0, ChamferSide::Inside),
@@ -1047,7 +1068,7 @@ fn a_band_of_strips_and_a_cone_round_a_fillet_is_one_edge() {
     c.stock.min = Vec3::new(0.0, 0.0, 0.0);
     c.stock.max = Vec3::new(40.0, 40.0, 10.0);
     let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
-    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert!(beyond_junctions(&p, 0.01).is_empty(), "{:?}", p.diagnostics);
     assert_eq!(p.toolpath.chains.len(), 1);
     let chain = &p.toolpath.chains[0];
     let (_, cut) = chain.points.split_last().unwrap();
@@ -1446,7 +1467,7 @@ fn a_stretch_pushed_out_by_its_neighbour_is_reported_with_the_amount() {
         st((10.0, 4.0), (0.0, 4.0), 3.0),
         st((0.0, 4.0), (0.0, 0.0), 1.0),
     ];
-    let sets = super::stretched_sets(&[region], &stretches, 1.0, 0.0, true, &c).unwrap();
+    let sets = super::stretched_sets(&[region], &stretches, &[], 1.0, 0.0, true, &c).unwrap();
     assert_eq!(
         sets.len(),
         1,
@@ -1508,7 +1529,7 @@ fn a_long_stretch_short_near_its_end_is_reported_there() {
         st((10.0, 20.0), (0.0, 20.0), 3.0),
         st((0.0, 20.0), (0.0, 0.0), 1.0),
     ];
-    let sets = super::stretched_sets(&[region], &stretches, 1.0, 0.0, true, &c).unwrap();
+    let sets = super::stretched_sets(&[region], &stretches, &[], 1.0, 0.0, true, &c).unwrap();
     let pts = sets[0].outer().linearize(0.001, 1_000_000).unwrap();
     let mut edges: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
     edges.push((*pts.last().unwrap(), pts[0]));

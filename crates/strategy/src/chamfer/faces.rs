@@ -53,9 +53,16 @@
 //! own width. Each segment of the lower loop takes the distance of the face whose facet runs
 //! along it, so a band of strips and cones cuts every strip fully. Where the faces need
 //! different distances, the path keeps each segment's own: the regions grown by the nearest,
-//! joined with the capsule round each segment that needs more (`chamfer::stretched_sets`). A
-//! segment the path passes farther from than its own (next to one that needs more room) is
-//! cut short, an `unreachable` warning with the amount and the place. The checks beside and
+//! joined with the capsule round each segment that needs more (`chamfer::stretched_sets`). In
+//! such a band a cone's steepest facet over-states its clearance (a concave cone's chords tilt
+//! across it), so when the whole band is cut a curved face is kept clear exactly instead: the
+//! flank at height z is ρ(z) = a + (z − z₀)·tan θ wide, ρ is affine in z, so the points of a
+//! planar facet keep the tool centre out of the hull of the discs ρ round its corners, which
+//! the hulls of its edges cover together with the region; its segments then need only ρ at the
+//! loop. A band of one cone keeps its one distance. A segment the path passes farther from than
+//! it needs (beside one that needs more room, or in the valley between two facets of a concave
+//! cone, which the round flank cannot fill) is cut short there, an `unreachable` warning with
+//! the amount and the place. The checks beside and
 //! above the band take the farthest distance. Bands whose cuts lie at one height with one
 //! farthest distance (within `picked::FLAT_TOL`) are grown together, as a drawing's regions
 //! are.
@@ -85,6 +92,7 @@
 use super::Cone;
 use super::Cut;
 use super::Stretch;
+use super::TaperedEdge;
 use crate::Context;
 use crate::Diagnostic;
 use crate::Severity;
@@ -272,7 +280,52 @@ pub(super) fn cuts(
         } else {
             centre_for(width)
         };
-        let stretches = stretches(band, &measured, &face_centre, centre);
+        // A cone's chords are not the slope of its surface: placed by its steepest facet the
+        // tool stands off where its true clearance is nearer. When the whole band is cut, each
+        // curved face is kept clear exactly instead: the flank at height z is ρ(z) wide, so a
+        // planar facet keeps the tool centre out of the hull of the discs ρ(z) round its corners
+        // (module docs), and the hulls of its edges cover it with the region. Its stretches
+        // then need only the lower loop's own distance, ρ at the loop.
+        // Only a band of planar and curved faces together: a band of one cone (a countersink,
+        // a pocket's chamfer) keeps its one distance.
+        let exact = foot <= low + picked::FLAT_TOL
+            && !measured.curved.is_empty()
+            && measured.narrowest.len() > measured.curved.len();
+        let mut face_centre = face_centre;
+        let mut hulls: Vec<TaperedEdge> = Vec::new();
+        if exact {
+            let rho = |z: f64| cone.a + (z - tip).max(0.0) * t;
+            let at_loop = rho(low);
+            for (f, tris) in &measured.curved {
+                face_centre.insert(*f, at_loop);
+                for q in tris {
+                    for k in 0..3 {
+                        let (Some(&a), Some(&b)) = (q.get(k), q.get((k + 1) % 3)) else {
+                            continue;
+                        };
+                        hulls.push(TaperedEdge {
+                            a: Vec2::new(a.x, a.y),
+                            ra: rho(a.z),
+                            b: Vec2::new(b.x, b.y),
+                            rb: rho(b.z),
+                        });
+                    }
+                }
+            }
+        }
+        let mut stretches = stretches(band, &measured, &face_centre, centre);
+        if exact && stretches.is_empty() {
+            // One distance on the loop, but the curved faces keep their own clearance.
+            stretches = band
+                .lower
+                .segments()
+                .map(|s| Stretch {
+                    a: s.a,
+                    b: s.b,
+                    centre: face_centre.values().copied().fold(f64::INFINITY, f64::min),
+                })
+                .collect();
+        }
         check_beside(ctx, &picked, &bvh, band, cone, tip, centre)?;
         check_above(ctx, &picked, &bvh, band, cone, tip, centre)?;
         let alpha = m::atan(g).to_degrees();
@@ -311,6 +364,7 @@ pub(super) fn cuts(
                 c.regions.push(region);
                 c.upper.push(band.upper.clone());
                 c.stretches.extend(stretches);
+                c.hulls.extend(hulls);
             }
             None => out.push(Cut {
                 regions: vec![region],
@@ -322,6 +376,7 @@ pub(super) fn cuts(
                 upper: vec![band.upper.clone()],
                 upper_width: width,
                 stretches,
+                hulls,
             }),
         }
     }
@@ -831,6 +886,7 @@ fn band_width(
     // edges of its facets along the lower loop.
     let mut narrowest: BTreeMap<usize, f64> = BTreeMap::new();
     let mut lower_edges: BTreeMap<([u64; 2], [u64; 2]), usize> = BTreeMap::new();
+    let mut curved: BTreeMap<usize, Vec<[Vec3; 3]>> = BTreeMap::new();
     for &i in &band.faces {
         ctx.checkpoint()?;
         let Some(f) = picked.faces.get(i) else {
@@ -887,6 +943,9 @@ fn band_width(
             let Some(q) = mesh.triangle(t) else {
                 continue;
             };
+            if !planar {
+                curved.entry(i).or_default().push(q);
+            }
             let n = (q[1] - q[0]).cross(q[2] - q[0]);
             let len = n.length();
             if len <= 0.0 || n.z <= 0.0 {
@@ -939,6 +998,7 @@ fn band_width(
         width,
         narrowest,
         lower_edges,
+        curved,
     })
 }
 
@@ -948,6 +1008,8 @@ struct BandWidth {
     width: f64,
     narrowest: BTreeMap<usize, f64>,
     lower_edges: BTreeMap<([u64; 2], [u64; 2]), usize>,
+    /// The triangles of each face that is not one plane (a cone), for its exact clearance.
+    curved: BTreeMap<usize, Vec<[Vec3; 3]>>,
 }
 
 /// An edge across the axis as a key, its ends in order: the same for either direction.

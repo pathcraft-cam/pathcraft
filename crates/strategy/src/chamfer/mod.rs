@@ -106,12 +106,14 @@ use pathcraft_geom::Region;
 use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::difference;
+use pathcraft_geom::m;
 use pathcraft_geom::offset_regions;
 use pathcraft_job::Chamfer;
 use pathcraft_job::ChamferSide;
 use pathcraft_job::CutDirection;
 use pathcraft_job::Selection;
 use pathcraft_tool::Cutter;
+use std::collections::BTreeSet;
 
 /// At most this many passes (AGENTS.md rule 3).
 pub const MAX_PASSES: usize = 10_000;
@@ -206,7 +208,12 @@ fn short_stretches(
                 worst = Some((p, left));
             }
         }
-        short.extend(worst);
+        // A corner two stretches share is reported once.
+        if let Some(w) = worst
+            && !short.iter().any(|(p, _): &(Vec2, f64)| *p == w.0)
+        {
+            short.push(w);
+        }
     }
     Ok(short)
 }
@@ -747,6 +754,7 @@ impl Strategy for Chamfer {
             upper: Vec::new(),
             upper_width: 0.0,
             stretches: Vec::new(),
+            hulls: Vec::new(),
         };
         let cuts: Vec<Cut> = if picked {
             faces::cuts(self, ctx, &cone, &mut diagnostics)?
@@ -832,6 +840,18 @@ pub(super) struct Cut {
     /// beside planar strips): each segment of its lower loop with its own centre distance, no
     /// more than `centre`. Empty: every segment takes `centre`.
     pub stretches: Vec<Stretch>,
+    /// The edges of a band's curved faces, each with the flank's width at its two ends: the
+    /// tool centre stays out of the hull of the two discs (plus the allowance and the margin).
+    pub hulls: Vec<TaperedEdge>,
+}
+
+/// An edge of a curved face's facet and the flank's width at each end (mm).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct TaperedEdge {
+    pub a: Vec2,
+    pub ra: f64,
+    pub b: Vec2,
+    pub rb: f64,
 }
 
 /// A segment of a band's lower loop and the centre distance its own facets need.
@@ -850,6 +870,7 @@ pub(super) struct Stretch {
 fn stretched_sets(
     regions: &[Region],
     stretches: &[Stretch],
+    hulls: &[TaperedEdge],
     near: f64,
     extra: f64,
     outside: bool,
@@ -870,6 +891,21 @@ fn stretched_sets(
         if s.centre - (near - extra) > crate::picked::FLAT_TOL && r > 0.0 {
             caps.extend(capsule(s.a, s.b, r).map_err(geo)?);
         }
+    }
+    // Each curved facet's edges, only where they reach beyond the nearest distance: an edge
+    // whose two discs end inside the regions grown by `near` adds nothing there.
+    let mut seen: BTreeSet<([u64; 2], [u64; 2])> = BTreeSet::new();
+    for h in hulls {
+        let k = |p: Vec2| [(p.x + 0.0).to_bits(), (p.y + 0.0).to_bits()];
+        let key = if k(h.a) <= k(h.b) {
+            (k(h.a), k(h.b))
+        } else {
+            (k(h.b), k(h.a))
+        };
+        if !seen.insert(key) {
+            continue;
+        }
+        caps.extend(tapered(h.a, h.ra + extra, h.b, h.rb + extra).map_err(geo)?);
     }
     let base = if outside {
         offset_regions(regions, near, limits).map_err(geo)?
@@ -932,6 +968,41 @@ fn capsule(a: Vec2, b: Vec2, r: f64) -> Result<Option<Region>, pathcraft_geom::G
             pathcraft_geom::Vertex::arc(a + n, 1.0),
         ]
     };
+    Ok(Some(Region::new(Polyline::new(ring, true)?, Vec::new())?))
+}
+
+/// The hull of the disc of radius `ra` round `a` and that of `rb` round `b`, counter-clockwise:
+/// the larger disc alone where it holds the other.
+fn tapered(
+    a: Vec2,
+    ra: f64,
+    b: Vec2,
+    rb: f64,
+) -> Result<Option<Region>, pathcraft_geom::GeomError> {
+    if !(ra > 0.0 || rb > 0.0) {
+        return Ok(None);
+    }
+    let d = (b - a).length();
+    if d <= pathcraft_geom::MIN_SEGMENT || d <= (ra - rb).abs() {
+        let (c, r) = if ra >= rb { (a, ra) } else { (b, rb) };
+        return capsule(c, c, r);
+    }
+    let u = (b - a) * (1.0 / d);
+    let w = Vec2::new(-u.y, u.x);
+    // The outer tangents touch both circles where the normal makes ψ with u, cos ψ = (ra − rb)/d.
+    let cos_psi = ((ra - rb) / d).clamp(-1.0, 1.0);
+    let sin_psi = (1.0 - cos_psi * cos_psi).max(0.0).sqrt();
+    let n_plus = u * cos_psi + w * sin_psi;
+    let n_minus = u * cos_psi - w * sin_psi;
+    let psi = m::acos(cos_psi);
+    // Counter-clockwise: along the right tangent, round b through +u, back along the left one,
+    // round a through −u.
+    let ring = vec![
+        pathcraft_geom::Vertex::line(a + n_minus * ra),
+        pathcraft_geom::Vertex::arc(b + n_minus * rb, m::tan(psi / 2.0)),
+        pathcraft_geom::Vertex::line(b + n_plus * rb),
+        pathcraft_geom::Vertex::arc(a + n_plus * ra, m::tan((m::PI - psi) / 2.0)),
+    ];
     Ok(Some(Region::new(Polyline::new(ring, true)?, Vec::new())?))
 }
 
@@ -1034,7 +1105,15 @@ fn bevel(
         // farther ones.
         let extra = p.allow_xy + WALL_MARGIN;
         let near = cut.stretches.iter().map(|s| s.centre).fold(c, f64::min) + extra;
-        sets = stretched_sets(regions, &cut.stretches, near, extra, outside, ctx)?;
+        sets = stretched_sets(
+            regions,
+            &cut.stretches,
+            &cut.hulls,
+            near,
+            extra,
+            outside,
+            ctx,
+        )?;
     } else if outside {
         // Grown together: where two regions stand closer than the cone is wide, their
         // grown areas merge, and the centre stays out of the gap between them.
@@ -1122,9 +1201,10 @@ fn bevel(
                 code: code::UNREACHABLE,
                 pointer: format!("{op}/geometry"),
                 message: format!(
-                    "near {at} the tool keeps {left:.3} mm farther from the edge than its faces \
-                     need, next to faces that need more room: up to that much of the bevel is \
-                     left along its lower edge there"
+                    "near {at} the tool keeps {left:.3} mm farther from the edge than the bevel \
+                     needs (beside faces that need more room, or where facets meet at an angle \
+                     the round flank cannot fill): up to that much of the bevel is left along \
+                     its lower edge there"
                 ),
                 at: Some(pathcraft_geom::Vec3::new(at.x, at.y, top - depth)),
             });
@@ -1135,8 +1215,7 @@ fn bevel(
                 code: code::UNREACHABLE,
                 pointer: format!("{op}/geometry"),
                 message: format!(
-                    "{} more places where the bevel is left short beside faces that need more \
-                     room",
+                    "{} more places where the bevel is left short along its lower edge",
                     short.len() - MAX_REPORTED
                 ),
                 at: short
