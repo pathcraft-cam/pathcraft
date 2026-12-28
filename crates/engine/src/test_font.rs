@@ -10,8 +10,6 @@
 pub const CORPUS_FONT_STEM: &str = "pathcraft-corpus-lines";
 /// Where the font is written, relative to the repository root, and the file there.
 pub const CORPUS_FONTS_DIR: &str = "target/corpus-fonts";
-/// The height of the font's capitals (font units).
-pub const CAP: f64 = 700.0;
 
 /// A glyph: its character, its advance and its strokes (open polylines), in font units.
 pub type Glyph = (char, f64, &'static [&'static [(f64, f64)]]);

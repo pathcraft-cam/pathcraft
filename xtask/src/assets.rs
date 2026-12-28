@@ -293,10 +293,8 @@ mod tests {
         assert!(path.ends_with("HersheyGothEnglish.svg"));
         assert!(is_svg_font(&real));
         assert!(!is_svg_font(b"<svg><font-face/></svg>"));
-        let attr = format!(
-            "## Assets\n| Path | Author | Source | Licence |\n|---|---|---|---|\n\
-             | `crates/engine/fonts/` | x | y | Hershey Fonts notice |\n| `a/icon.svg` | x | y | CC0-1.0 |\n"
-        );
+        let attr = "## Assets\n| Path | Author | Source | Licence |\n|---|---|---|---|\n\
+             | `crates/engine/fonts/` | x | y | Hershey Fonts notice |\n| `a/icon.svg` | x | y | CC0-1.0 |\n";
         let f = files(&[path, "a/icon.svg", "a/Other.svg"]);
         let good = real.clone();
         let read = move |p: &str| -> Result<Vec<u8>, String> {
@@ -306,12 +304,12 @@ mod tests {
                 _ => good.clone(),
             })
         };
-        let e = check(&f, &attr, &read);
+        let e = check(&f, attr, &read);
         assert_eq!(e.len(), 1, "{e:?}");
         assert!(e[0].starts_with("a/Other.svg: font files"), "{e:?}");
         let mut changed = real;
         changed.push(b'\n');
-        let e = check(&files(&[path]), &attr, &move |_: &str| Ok(changed.clone()));
+        let e = check(&files(&[path]), attr, &move |_: &str| Ok(changed.clone()));
         assert!(
             e.iter()
                 .any(|e| e.contains("differs from the file as committed")),

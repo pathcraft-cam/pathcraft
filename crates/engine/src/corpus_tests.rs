@@ -2152,11 +2152,14 @@ const TEXT_DEPTH: f64 = 0.2;
 /// The font of `36-engrave-text`, as its job names it.
 const TEXT_FONT: &str = "HersheySans1";
 
+/// A glyph of [`TEXT_FONT`]: its character, its advance and its strokes (font units, y up).
+type TextGlyph = (char, f64, Vec<Vec<(f64, f64)>>);
+
 /// The glyphs of [`TEXT_FONT`]'s file read here by plain string scanning, not by the engine's
 /// SVG font reader (`pathcraft_import::font::svg_font`): the stated `cap-height`, and for a
 /// character its advance and its strokes (font units, y up), from the `glyph` element's
 /// `horiz-adv-x` and its path of `M` and `L` commands (the only ones the font's glyphs use).
-fn text_font() -> (f64, Vec<(char, f64, Vec<Vec<(f64, f64)>>)>) {
+fn text_font() -> (f64, Vec<TextGlyph>) {
     let text = std::str::from_utf8(crate::bundled_fonts::font(TEXT_FONT).unwrap()).unwrap();
     // The value of the attribute `name` of the element text `el` (after any white space).
     let attr = |el: &str, name: &str| -> Option<String> {
