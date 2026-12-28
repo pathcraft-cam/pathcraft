@@ -178,6 +178,39 @@ fn an_operation_whose_only_face_changed_is_switched_off_and_says_why() {
     assert_eq!(s.shell().lost_selection_note("finish", &op), None);
 }
 
+/// D171: a pocket on a 3D part cannot select all, so one that loses its only face is switched
+/// off with the faces it had; its editor says why, and switching it on is refused (the job
+/// stays as it is) until its faces are chosen again.
+#[test]
+fn a_pocket_without_a_face_left_stays_off_and_cannot_be_switched_on() {
+    let old = step_box([100.0, 60.0, 20.0]);
+    let mut j = job_picking(&old, json!([1]));
+    j["tools"][0]["tool"]["cutter"] = json!({ "kind": "flat", "d": 6 });
+    j["setups"][0]["operations"][0]["kind"] = json!({ "pocket": {} });
+    let mut h = open_job(
+        &j,
+        &[(BLOCK, old.clone()), (WIDE, step_box([100.0, 80.0, 20.0]))],
+    );
+    let mut s = Script::new(&mut h);
+    s.pick_file(REPLACE_FILE, WIDE);
+    let op = job_now(s.h)["setups"][0]["operations"][0].clone();
+    assert_eq!(op["enabled"], json!(false));
+    assert_eq!(op["geometry"]["select"], json!({ "faces": [1] }));
+    assert_eq!(op["geometry"]["faces_sha256"], json!(sha256::hex(&old)));
+    s.click("Operation finish");
+    let note = s.shell().lost_selection_note("finish", &op).unwrap();
+    assert!(note.contains("cannot be switched on"), "{note}");
+    assert!(s.h.query_by_label(&note).is_some());
+    // Switching it on is refused: the job is as it was, and the Messages tab says why.
+    s.click(&format!("{}finish", crate::job_tree::SWITCH_ON_OP));
+    assert_eq!(job_now(s.h)["setups"][0]["operations"][0], op);
+    let lines = s.shell().problem_lines();
+    assert!(
+        lines.iter().any(|l| l.contains("selection_stale")),
+        "{lines:#?}"
+    );
+}
+
 /// A file that does not read changes nothing and says why.
 #[test]
 fn a_file_that_does_not_read_changes_nothing() {

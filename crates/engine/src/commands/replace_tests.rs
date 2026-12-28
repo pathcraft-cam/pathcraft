@@ -531,3 +531,129 @@ fn other_units_are_another_shape() {
     assert_eq!(j["parts"][0]["units_in_file"], json!("inch"));
     assert_eq!(j["setups"][0]["operations"][0]["enabled"], json!(false));
 }
+
+/// D171: a pocket, a chamfer and a thread on a 3D part read only picked faces, so `all` is no
+/// selection for them. Each one that loses every face is switched off and keeps the entries it
+/// had (they count in the old file); the job is valid so, with a `selection_stale` warning per
+/// operation wherever it is validated or opened; switching one on is refused until its faces
+/// are chosen again in the new file.
+#[test]
+fn a_pocket_chamfer_or_thread_without_a_face_left_stays_off_with_its_old_faces() {
+    let old = box_stl([100.0, 60.0, 20.0], 0);
+    let new = box_stl([100.0, 60.0, 25.0], 0);
+    let old_hash = sha256::hex(&old);
+    let mut j = job("block.stl", "stl", &old, json!({ "faces": [2] }));
+    let mut chamfer_tool = j["tools"][0].clone();
+    chamfer_tool["id"] = json!("cham");
+    chamfer_tool["tool"]["number"] = json!(3);
+    chamfer_tool["tool"]["cutter"] = json!({ "kind": "chamfer", "d": 12, "angle": 90, "tip_d": 2 });
+    let mut thread_tool = crate::commands::job::thread_tool_example();
+    thread_tool["tool"]["number"] = json!(4);
+    let tools = j["tools"].as_array_mut().unwrap();
+    tools.push(chamfer_tool);
+    tools.push(thread_tool);
+    let op = |id: &str, tool: &str, kind: Value| {
+        json!({
+            "id": id, "tool": tool, "kind": kind,
+            "geometry": { "part": "block", "select": { "faces": [2] }, "faces_sha256": old_hash },
+            "feeds": { "rpm": 18000, "cut": 600, "plunge": 300 }
+        })
+    };
+    j["setups"][0]["operations"] = json!([
+        op("pocket", "flat6", json!({ "pocket": {} })),
+        op(
+            "chamfer",
+            "cham",
+            json!({ "chamfer": { "width": 1, "side": "inside" } })
+        ),
+        op(
+            "thread",
+            "thread-m6",
+            json!({ "thread": { "major_d": 6, "pitch": 1 } })
+        ),
+    ]);
+    let (r, mut ctx) = open(&j, &[("w/block.stl", old), ("w/v2.stl", new.clone())]);
+    let before = ops(&r, &mut ctx);
+    let out = r
+        .invoke(&mut ctx, "part.replace", json!({ "path": "v2.stl" }))
+        .unwrap();
+    let lost: Vec<String> = codes(&out, "warning").into_iter().map(|c| c.0).collect();
+    assert_eq!(lost, ["face_lost", "selection_lost"].repeat(3));
+    let after = ops(&r, &mut ctx);
+    for (was, now) in before.iter().zip(&after) {
+        // Switched off, and otherwise what it was: its faces and the file they count in.
+        let mut expected = was.clone();
+        expected["enabled"] = json!(false);
+        assert_eq!(now, &expected);
+    }
+    // The job is valid so, and says which operations wait for their faces.
+    let v = r
+        .invoke(&mut ctx, "job.validate", json!({ "session": true }))
+        .unwrap();
+    let stale = codes(&v, "warning");
+    assert_eq!(stale.len(), 3, "{v}");
+    for (o, (code, at)) in stale.iter().enumerate() {
+        assert_eq!(code, "selection_stale");
+        assert_eq!(at, &format!("/setups/0/operations/{o}/geometry/select"));
+    }
+    for id in ["pocket", "chamfer", "thread"] {
+        assert!(
+            v["diagnostics"]
+                .to_string()
+                .contains(&format!("operation {id} "))
+        );
+        // Switching it on with the old faces is refused, and changes nothing.
+        let e = r
+            .invoke(
+                &mut ctx,
+                "op.update",
+                json!({ "id": id, "changes": { "enabled": true } }),
+            )
+            .unwrap_err();
+        assert_eq!(e.code, code::INVALID_JOB, "{id}");
+        assert_eq!(e.diagnostics[0].code, "selection_stale", "{id}");
+        // With its faces chosen again in the new file, it switches on.
+        let again = json!({ "id": id, "changes": {
+            "enabled": true,
+            "geometry": { "select": { "faces": [0] }, "faces_sha256": sha256::hex(&new) }
+        } });
+        r.invoke(&mut ctx, "op.update", again).unwrap();
+    }
+    assert_eq!(ops(&r, &mut ctx), {
+        let mut all = before;
+        for op in &mut all {
+            op["geometry"]["select"] = json!({ "faces": [0] });
+            op["geometry"]["faces_sha256"] = json!(sha256::hex(&new));
+        }
+        all
+    });
+    let v = r
+        .invoke(&mut ctx, "job.validate", json!({ "session": true }))
+        .unwrap();
+    assert_eq!(codes(&v, "warning"), vec![]);
+}
+
+/// A job file with a switched-off operation on stale faces opens, with its warning; the same
+/// operation in the program is refused as before.
+#[test]
+fn a_stale_selection_opens_only_on_a_switched_off_operation() {
+    let old = box_stl([100.0, 60.0, 20.0], 0);
+    let new = box_stl([100.0, 60.0, 25.0], 0);
+    let mut j = job("block.stl", "stl", &new, json!({ "faces": [2] }));
+    j["setups"][0]["operations"][0]["geometry"]["faces_sha256"] = json!(sha256::hex(&old));
+    let r = Registry::new();
+    let mut ctx = ctx_with(&[("w/block.stl", new)]);
+    let e = r
+        .invoke(&mut ctx, "job.open", json!({ "job": j }))
+        .unwrap_err();
+    assert_eq!(e.diagnostics[0].code, "selection_stale");
+    j["setups"][0]["operations"][0]["enabled"] = json!(false);
+    let v = r.invoke(&mut ctx, "job.open", json!({ "job": j })).unwrap();
+    assert_eq!(codes(&v, "warning").len(), 1, "{v}");
+    assert!(
+        v["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("operation finish")),
+        "{v}"
+    );
+}

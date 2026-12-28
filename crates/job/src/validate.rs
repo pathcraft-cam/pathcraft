@@ -1796,7 +1796,13 @@ impl Job {
                 );
             }
             if let Selection::Faces(faces) = &op.geometry.select {
-                check_faces(e, &geo, faces, op.geometry.faces_sha256.as_deref(), part);
+                check_faces(
+                    e,
+                    &geo,
+                    faces,
+                    op.geometry.faces_sha256.as_deref(),
+                    in_file(op, part),
+                );
             }
         } else if planar {
             // Profile, pocket, drill, adaptive, engrave, vcarve and chamfer read the curves of a
@@ -1819,7 +1825,13 @@ impl Job {
             };
             match (solid_part, faces) {
                 (Some(p), Some(f)) => {
-                    check_faces(e, &geo, f, op.geometry.faces_sha256.as_deref(), Some(p));
+                    check_faces(
+                        e,
+                        &geo,
+                        f,
+                        op.geometry.faces_sha256.as_deref(),
+                        in_file(op, Some(p)),
+                    );
                 }
                 (Some(_), None) if silhouette => {}
                 (Some(p), None) if edges.is_some() => {
@@ -1843,7 +1855,13 @@ impl Job {
                             ),
                         );
                     } else if let Some(x) = edges {
-                        check_edges(e, &geo, x, op.geometry.faces_sha256.as_deref(), Some(p));
+                        check_edges(
+                            e,
+                            &geo,
+                            x,
+                            op.geometry.faces_sha256.as_deref(),
+                            in_file(op, Some(p)),
+                        );
                     }
                 }
                 (Some(p), None) => e.push(
@@ -1920,7 +1938,13 @@ impl Job {
             match &op.geometry.select {
                 Selection::All => {}
                 Selection::Faces(faces) if op.kind.reads_faces() => {
-                    check_faces(e, &geo, faces, op.geometry.faces_sha256.as_deref(), part);
+                    check_faces(
+                        e,
+                        &geo,
+                        faces,
+                        op.geometry.faces_sha256.as_deref(),
+                        in_file(op, part),
+                    );
                 }
                 _ if op.kind.reads_faces() => e.push(
                     code::UNSUPPORTED,
@@ -2264,6 +2288,30 @@ fn check_faces(
     part: Option<&Part>,
 ) {
     check_indexed(e, geo, Indexed::Faces, faces, sha256, part);
+}
+
+/// The part whose file a `faces` or `edges` selection of `op` must count in: `part` for an
+/// operation in the program, none for one switched off (D171). A switched-off operation may
+/// keep a selection chosen in the file the part read before (*Replace file…* leaves it so when
+/// the new file has none of its faces, architecture §3 "Face selections"): it cuts nothing, and
+/// switching it on brings the check back, so it cannot run until its faces are chosen again.
+fn in_file<'a>(op: &Operation, part: Option<&'a Part>) -> Option<&'a Part> {
+    part.filter(|_| op.enabled)
+}
+
+/// Whether `op`, switched off, keeps a `faces` or `edges` selection that counts in another
+/// file than `part` reads (D171): the engine warns of it wherever it reads the job.
+pub fn stale_selection(op: &Operation, part: &Part) -> bool {
+    !op.enabled
+        && matches!(
+            op.geometry.select,
+            Selection::Faces(_) | Selection::Edges(_)
+        )
+        && op
+            .geometry
+            .faces_sha256
+            .as_deref()
+            .is_some_and(|sha| sha != part.source.sha256)
 }
 
 /// What an index selection of a 3D part names: faces, or a STEP part's edges (D137, M2j.14).

@@ -302,6 +302,40 @@ impl Faces {
     }
 }
 
+/// A warning for every switched-off operation of the job that keeps a `faces` or `edges`
+/// selection chosen in another file than its part reads (D171, `pathcraft_job::stale_selection`):
+/// the validator lets it be while the operation is off, and whoever reads the job is told.
+pub(crate) fn stale_warnings(loaded: &Loaded) -> Vec<crate::Diagnostic> {
+    let job = &loaded.job;
+    let mut out = Vec::new();
+    for (s, setup) in job.setups.iter().enumerate() {
+        for (o, op) in setup.operations.iter().enumerate() {
+            let part = match &op.geometry.part {
+                Some(id) => job.part(id),
+                None => match job.parts.as_slice() {
+                    [only] => Some(only),
+                    _ => None,
+                },
+            };
+            let Some(part) = part.filter(|p| pathcraft_job::stale_selection(op, p)) else {
+                continue;
+            };
+            out.push(crate::Diagnostic::new(
+                crate::Severity::Warning,
+                code::SELECTION_STALE,
+                format!(
+                    "operation {} is switched off and its selection was chosen in another \
+                     file than part `{}` reads now; choose its faces again in the part as it \
+                     is before switching it on (it cannot be switched on until then)",
+                    op.id, part.id
+                ),
+                Some(loaded.locate(&format!("/setups/{s}/operations/{o}/geometry/select"))),
+            ));
+        }
+    }
+    out
+}
+
 /// The faces of a mesh part (STL, 3MF): its planar faces (`pathcraft_mesh::planar`), without
 /// the facets of curved surfaces. Which face holds a triangle depends on the mesh alone.
 pub fn mesh_faces(mesh: &Mesh) -> Faces {

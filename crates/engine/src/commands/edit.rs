@@ -576,6 +576,8 @@ impl Command for Open {
                 session: false,
             },
         )?;
+        // A switched-off operation whose faces count in another file (D171).
+        let stale = crate::faces::stale_warnings(&loaded);
         let doc = match unsaved_for {
             Some(path) => JobDoc::new(loaded.job, Some(path), false),
             None => {
@@ -583,7 +585,9 @@ impl Command for Open {
                 JobDoc::new(loaded.job, loaded.path, saved)
             }
         };
-        Ok(open(ctx, doc))
+        let mut out = open(ctx, doc);
+        out.diagnostics.extend(stale);
+        Ok(out)
     }
 }
 

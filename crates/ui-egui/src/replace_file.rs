@@ -153,12 +153,31 @@ impl Shell {
     /// off: why, and what to do. `None` once it is switched on or selects faces again.
     pub(crate) fn lost_selection_note(&self, id: &str, op: &Value) -> Option<String> {
         let part = self.ws.lost_selection.get(id)?;
-        let still = op["enabled"] == false && op["geometry"]["select"] == "all";
-        still.then(|| {
-            format!(
+        if op["enabled"] != false {
+            return None;
+        }
+        if op["geometry"]["select"] == "all" {
+            return Some(format!(
                 "Switched off by {REPLACE_FILE}: the new file of part {part} has none of the \
                  geometry this operation had selected, so it selects all of the part and cuts \
                  nothing. Choose its geometry again with Select geometry, then switch it on."
+            ));
+        }
+        // A pocket, chamfer or thread on a 3D part keeps its old faces (D171) for as long as
+        // they count in another file than the part's.
+        let j = self.ws.job.as_ref()?;
+        let sha = j
+            .position("parts", part)
+            .and_then(|i| j.job["parts"][i]["source"]["sha256"].as_str())?;
+        let stale = op["geometry"]["faces_sha256"]
+            .as_str()
+            .is_some_and(|s| s != sha);
+        stale.then(|| {
+            format!(
+                "Switched off by {REPLACE_FILE}: the new file of part {part} has none of the \
+                 faces this operation had picked. It still names the old file's faces and \
+                 cannot be switched on. Choose its faces again with Select geometry and apply, \
+                 then switch it on."
             )
         })
     }

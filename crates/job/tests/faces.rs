@@ -94,6 +94,38 @@ fn a_waterline_takes_faces_and_the_job_round_trips_them() {
     assert_eq!(again.to_json(), j.to_json());
 }
 
+/// D171: an operation that is switched off may keep faces chosen in another file (*Replace
+/// file…* leaves a pocket, chamfer or thread so); `stale_selection` says so, and in the
+/// program the same selection is refused. The other face rules hold switched off too.
+#[test]
+fn a_switched_off_operation_may_keep_stale_faces() {
+    let stale = one("selection_stale", "/select/faces");
+    let mut v = waterline(json!({ "select": { "faces": [0] }, "faces_sha256": sha('b') }));
+    assert_eq!(errors(&v), stale);
+    v["setups"][0]["operations"][0]["enabled"] = json!(false);
+    let j = Job::from_json(&v.to_string(), &machines()).unwrap();
+    let op = &j.setups[0].operations[0];
+    assert!(pathcraft_job::stale_selection(op, &j.parts[0]));
+    // Not stale: in the part's file, or in the program.
+    let mut fresh = v.clone();
+    fresh["setups"][0]["operations"][0]["geometry"]["faces_sha256"] = json!(sha('a'));
+    let f = Job::from_json(&fresh.to_string(), &machines()).unwrap();
+    assert!(!pathcraft_job::stale_selection(
+        &f.setups[0].operations[0],
+        &f.parts[0]
+    ));
+    // Switched off, an empty selection and a missing check value are still refused.
+    let mut empty = v.clone();
+    empty["setups"][0]["operations"][0]["geometry"]["select"] = json!({ "faces": [] });
+    assert_eq!(errors(&empty), one("invalid_value", "/select/faces"));
+    let mut bare = v;
+    bare["setups"][0]["operations"][0]["geometry"]
+        .as_object_mut()
+        .unwrap()
+        .remove("faces_sha256");
+    assert_eq!(errors(&bare), one("invalid_value", "/faces_sha256"));
+}
+
 /// Without a face selection nothing of it is written: a job from before the field reads and
 /// writes as it did.
 #[test]

@@ -20,7 +20,12 @@
 //! Every picked face or edge that is not carried is a `face_lost` warning at its entry, naming
 //! the operation and the face, and leaves the selection. An operation left with no entry at
 //! all is switched off and selects `all`, with a `selection_lost` warning: it cuts nothing
-//! until it is switched on again, and what it then cuts is the user's to choose. Nothing is
+//! until it is switched on again, and what it then cuts is the user's to choose. A pocket, a
+//! chamfer and a thread on a 3D part read only picked faces, so `all` is no selection for
+//! them (D171): such an operation is switched off and keeps the entries it had, which count
+//! in the old file; the validator accepts that on a switched-off operation only
+//! (`pathcraft_job::stale_selection`, a `selection_stale` warning wherever the job is opened
+//! or validated), so it cannot be switched on until its faces are chosen again. Nothing is
 //! dropped without its warning (golden rule 2).
 //!
 //! **A drawing's `curves` and `regions`** carry no check value in the job, and are carried the
@@ -360,7 +365,34 @@ fn carry(job: &Job, part: &Part, old: Option<&LoadedPart>, new: &LoadedPart) -> 
                 }
                 continue;
             }
-            if kept.is_empty() {
+            // A pocket, chamfer or thread on a 3D part reads only picked faces: `all` is no
+            // selection for it. It stays switched off with the entries it had, which count in
+            // the old file; the validator lets a switched-off operation keep them, and
+            // switching it on is refused until they are chosen again (D171).
+            let keeps_stale = on_solid
+                && matches!(
+                    op.kind,
+                    OpKind::Pocket(_) | OpKind::Chamfer(_) | OpKind::Thread(_)
+                );
+            if kept.is_empty() && keeps_stale {
+                out.diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    code::SELECTION_LOST,
+                    format!(
+                        "operation {} keeps none of its {key} of part `{}`, so it is switched \
+                         off; its selection still names the old file's {key}, and it cannot be \
+                         switched on until its {key} are chosen again in the new file",
+                        op.id, part.id
+                    ),
+                    Some(Location::Job {
+                        pointer: format!("{geo}/select"),
+                    }),
+                ));
+                out.ops.push(PatchOp::Add {
+                    path: format!("/setups/{s}/operations/{o}/enabled"),
+                    value: json!(false),
+                });
+            } else if kept.is_empty() {
                 out.diagnostics.push(Diagnostic::new(
                     Severity::Warning,
                     code::SELECTION_LOST,
@@ -424,7 +456,10 @@ impl Command for Replace {
                    one's index there; an index is never read in another file. Every picked \
                    face or edge not carried is a `face_lost` warning at its entry and leaves \
                    the selection. An operation that keeps none is switched off and selects \
-                   `all` (`selection_lost`): choose its faces again, then switch it on. The \
+                   `all` (`selection_lost`): choose its faces again, then switch it on; a \
+                   pocket, chamfer or thread on a 3D part, which cannot select `all`, is \
+                   switched off with its old entries and cannot be switched on until its \
+                   faces are chosen again (`selection_stale`). The \
                    old file is compared from its old path, or from this session's kept import \
                    when it was overwritten in place; without either no face is carried. A \
                    drawing's `curves` and `regions` are carried the same way (the same curve; \
