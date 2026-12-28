@@ -318,7 +318,10 @@ fn a_tool_axis_other_than_plus_z_is_unsupported() {
         assert_eq!(e.pointer, "/setups/0/operations/0/tool_axis");
     }
     let mut j = job(r#"{ "major_d": 6, "pitch": 1 }"#);
-    j.setups[0].operations[0].tool_axis = ToolAxis::Wrapped { joint: "A".into() };
+    j.setups[0].operations[0].tool_axis = ToolAxis::Wrapped {
+        joint: "A".into(),
+        radius: None,
+    };
     let e = threads(&j, &[circle(0.0, 0.0, 5.0)]).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE, "{e:?}");
 }

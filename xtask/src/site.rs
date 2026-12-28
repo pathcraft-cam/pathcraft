@@ -999,6 +999,7 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
         units,
         decimals,
         arcs,
+        linearize_tol,
         arc_segments,
         comments,
         max_line_len,
@@ -1056,6 +1057,13 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
                 "written as chords (G1)"
             }
             .to_owned(),
+        ),
+        (
+            "Turning moves".to_owned(),
+            format!(
+                "a move that turns a rotary joint is written in parts whose path, words rounded, \
+                 stays within {linearize_tol} mm of the toolpath"
+            ),
         ),
         (
             "Arc accuracy setting".to_owned(),

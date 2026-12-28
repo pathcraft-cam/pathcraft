@@ -56,6 +56,7 @@ pub fn fluidnc() -> Dialect {
             seconds: 3,
         },
         arcs: true,
+        linearize_tol: super::LINEARIZE_TOL_MM,
         arc_segments: Some(ArcSegments {
             setting: "arc_tolerance_mm",
             min_mm: 0.001,

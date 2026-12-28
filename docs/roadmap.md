@@ -641,6 +641,25 @@ Exit criteria:
 - [ ] In the app, each of the four operations is made by picking in the 3D view, the edge chamfer too (an action test each).
 - [ ] The owner's run on the tealight star, signed off in the pull request that closes M2j.
 
+## M2k — Send to machine and triangular tabs (≈ 15 h)
+
+Blocked by: —
+
+Goal: the owner's requests from the review of the examples (2026-12-27): the verified program
+opened in the user's own G-code sender in one step (D148), and tabs whose section is a triangle,
+easier to break off and climbed at feed instead of stepped (D149). M2k.2 is the oracle's (D33)
+and lands before M2k.3.
+
+| ID | Work package | h | Done |
+|---|---|---|---|
+| M2k.1 | Send to machine (D148): a preference for the sender's command line with a `{file}` placeholder (argument splitting without a shell, a missing placeholder an error at the preference), *Send to machine* in the ribbon and the Program's inspector, enabled exactly when *Export* is; the program's bytes as *Export* writes them into a file in the cache folder named after the job; the program started directly, a start failure shown with the OS's message; desktop only (no command, no MCP or control-channel method); action tests with a stand-in program that records its argument | 6 | |
+| M2k.2 | Oracle (oracle-only session, D33; assigned by the owner): `reference::tabs` reads `tabs.shape: triangle` (D149): the tab's material a triangle on its span, from the bottom at both ends of `width` to `height` at the middle; material cut from it is a gouge and material left above it outside the tab is leftover, as for a rectangular tab; tests with a correct triangular tab, a flank cut too low and a tab left rectangular | 4 | |
+| M2k.3 | Triangular tabs (D149): `tabs.shape` (`rect` default, `triangle`) in the job, schema regenerated (additive, D27); the profile's stretches climb and descend the flanks at feed below the tab top; a flank steeper than the tool's `max_ramp_angle` refused at `tabs/shape`; the editor's choice; a corpus job with triangular tabs, verified (after M2k.2) | 5 | |
+
+Exit criteria:
+- [ ] *Send to machine* starts the configured program with a file byte-identical to *Export*'s, only for a verified program (action tests), and is reachable from no command.
+- [ ] The corpus job with triangular tabs passes the oracle with no gouge, its leftover at the tabs only.
+
 ## M3 — 3D finishing and roughing (≈ 184 h)
 
 Blocked by: —
@@ -1003,12 +1022,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   constant only while the tip's distance ρ from the axis stays constant, so a move whose ρ
   changes varies (ρ 20 → 15 mm with 10° of turn: max/min 1.08). A per-point criterion needs a
   split rule for speed as well as the one for deviation (M7.1).
-- The floor a flat end mill leaves in a wrapped cut (bears on M7.7 and the exit criterion
-  "depth error ≤ `tol.gouge`"): on a pass along the axis the radial tool's flat bottom is a
-  chord, shallower than the intended cylinder by up to √(ρ² + R²) − ρ at the pass edge (Ø6 at
-  ρ = 18 mm: 0.25 mm), and passes leave ridges of about s²/(8ρ) between them; passes around
-  the axis leave the exact cylinder. It is leftover, never a gouge. How the reference models
-  the floor and how depth is measured are the owner's (M7.1).
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a
