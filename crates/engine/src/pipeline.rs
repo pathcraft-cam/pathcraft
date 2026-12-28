@@ -2651,7 +2651,9 @@ pub(crate) fn check_setup(
     // verification returns `cancelled` and no report, so nothing of it is kept.
     let files: Vec<(u32, String)> = posted.into_iter().map(|f| (f.tool, f.text)).collect();
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
-        Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
+        Some((laser, focus)) => {
+            crate::verified::judge_laser(files, &input, &laser, &focus, &ctx.cancel)?
+        }
         None => {
             let threads = thread_specs(ctx, loaded, g.setup_index, &g.context, &g.parts)?;
             let spans =
@@ -2801,9 +2803,15 @@ pub(crate) fn check_files(
     let spans = op_spans(&ops, setup_operations(loaded, setup));
     // A cancelled verification is no report (docs/oracle.md §2 step 3, "Cancellation").
     let (report, stock) = match crate::laser::laser_input(loaded, machine, setup, &parts)? {
-        Some(laser) => (
-            pathcraft_oracle::verify_laser_cancellable(&files, &input, &laser, &ctx.cancel)
-                .map_err(|_| crate::cancelled())?,
+        Some((laser, focus)) => (
+            pathcraft_oracle::verify_laser_focus_cancellable(
+                &files,
+                &input,
+                &laser,
+                &focus,
+                &ctx.cancel,
+            )
+            .map_err(|_| crate::cancelled())?,
             None,
         ),
         None => {

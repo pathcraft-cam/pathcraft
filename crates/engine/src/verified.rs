@@ -109,13 +109,14 @@ pub(crate) fn judge_threads(
     })
 }
 
-/// [`judge`] for a laser setup's files (`laser`, oracle.md §2b): the oracle's laser checks,
-/// with no stock model (a laser removes nothing the oracle models). A laser file carries no T
+/// [`judge`] for a laser setup's files (`laser`, oracle.md §2b): the oracle's laser checks, a
+/// projected line's focus against its surface among them (`focus`, D159), with no stock model (a laser removes nothing the oracle models). A laser file carries no T
 /// number: its name is `laser`, or `<k>.laser` in a sequence of several.
 pub(crate) fn judge_laser(
     files: Vec<(u32, String)>,
     input: &VerifyInput,
     laser: &pathcraft_oracle::LaserInput,
+    focus: &pathcraft_oracle::FocusInput,
     cancel: &Cancel,
 ) -> Result<Judged, CommandError> {
     let names: Vec<String> = if files.len() == 1 {
@@ -135,8 +136,14 @@ pub(crate) fn judge_laser(
             tool: None,
         })
         .collect();
-    let report = pathcraft_oracle::verify_laser_cancellable(&program_files, input, laser, cancel)
-        .map_err(|_| crate::cancelled())?;
+    let report = pathcraft_oracle::verify_laser_focus_cancellable(
+        &program_files,
+        input,
+        laser,
+        focus,
+        cancel,
+    )
+    .map_err(|_| crate::cancelled())?;
     #[cfg(test)]
     probe::judged();
     Ok(Judged {
