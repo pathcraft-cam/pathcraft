@@ -410,6 +410,8 @@ pub(crate) struct Workspace {
     pub new_op_preset: Option<crate::editors::floor_clearing::NewOpPreset>,
     /// The operation whose *Copy to setup…* prompt is open (M2l.16, `crate::op_copy`).
     pub copy_op: Option<String>,
+    /// The chip-load helper's prompt while it is open (M2l.19, `editors::chip_load`).
+    pub chip_load: Option<crate::editors::chip_load::Prompt>,
 }
 
 pub(crate) fn location_text(l: &Location) -> String {

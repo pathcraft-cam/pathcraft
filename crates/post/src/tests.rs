@@ -575,6 +575,7 @@ fn facing_end_to_end() {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        part_edges: None,
     };
     let f = Facing {
         stepover: 0.6,
@@ -1777,6 +1778,35 @@ fn grbl_writes_a_laser_program_in_laser_mode() {
          G0 Z5\n\
          M30\n"
     );
+}
+
+/// A laser file's rapids cross below the clearance height, in X and Y at once (D161): linking
+/// keeps the head clear under them and the oracle judges it. Its first XY move is still written
+/// at the clearance height, and a rapid that moves in XY and along Z on one line is refused.
+#[test]
+fn a_laser_rapid_crosses_below_the_clearance_height() {
+    use pathcraft_ir::LaserMode;
+    let low = |last: Item| {
+        program(vec![
+            laser(LaserMode::Dynamic),
+            rapid(10.0, 0.0, 5.0),
+            rapid(10.0, 0.0, 0.0),
+            beam(0.6, 20.0, 0.0),
+            last,
+            beam(0.5, 35.0, 5.0),
+            laser(LaserMode::Off),
+        ])
+    };
+    let m = laser_machine(1000.0, 0.0, 1.0);
+    let files = run(&low(rapid(30.0, 5.0, 0.0)), &m, &grbl()).unwrap();
+    let text = &files[0].text;
+    assert!(
+        text.contains("M4 S0\nG0 X10 Y0\nG0 Z0\nG1 X20 F1500 S600\nS0\nG0 X30 Y5\nG1 X35 S500\n"),
+        "{text}"
+    );
+    let e = run(&low(rapid(30.0, 5.0, 1.0)), &m, &grbl()).unwrap_err();
+    assert_eq!(e.code, code::INVALID_IR, "{e}");
+    assert!(e.message.contains("XY and along Z"), "{e}");
 }
 
 /// Constant power (M3) is refused: it keeps the beam burning while the machine stands still, and

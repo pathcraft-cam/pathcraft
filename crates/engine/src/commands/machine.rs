@@ -39,15 +39,15 @@ pub struct AxisSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range_deg: Option<[f64; 2]>,
     /// A rotary axis that turns without limit.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub continuous: bool,
     /// A rotary axis that turns the part (on the part side of the kinematic chain), which a
     /// setup can hold its part on (`workholding.rotary.joint`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub part_side: bool,
     /// A rotary unit that can be taken off the table (D44): a setup says whether it is mounted
     /// (`rotary_mounted`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removable: bool,
 }
 
@@ -62,9 +62,15 @@ pub struct MachineSummary {
     pub axes: Vec<AxisSummary>,
     /// The machine has a laser (its definition's `laser`): laser operations need one (M2l.16).
     /// Absent: none.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub laser: bool,
-    #[serde(skip_serializing_if = "String::is_empty")]
+    /// The spindle's slowest and fastest speed, rpm (M2l.19: what a feed estimate's speed is
+    /// held within).
+    pub min_rpm: f64,
+    pub max_rpm: f64,
+    /// The highest feed of cutting moves, mm/min (`feeds.max_cut`).
+    pub max_cut: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
     /// Where the front end found it: `builtin:machines/<file>` for the built-in library, else
     /// the machine file's path (absent when the front end does not say).
@@ -72,7 +78,7 @@ pub struct MachineSummary {
     pub source: Option<String>,
     /// The machine files of the same id it hides, lower in the lookup order (the user's
     /// configuration directory, the built-in library), nearest first.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shadows: Vec<String>,
 }
 
@@ -113,6 +119,9 @@ impl Command for List {
                         { "name": "Y", "kind": "linear", "dir": [0.0, 1.0, 0.0], "min": 0.0, "max": 300.0 },
                         { "name": "Z", "kind": "linear", "dir": [0.0, 0.0, 1.0], "min": -80.0, "max": 0.0 }
                     ],
+                    "min_rpm": 8000.0,
+                    "max_rpm": 24000.0,
+                    "max_cut": 4000.0,
                     "notes": "A generic 3-axis desktop router for tests and examples; not a product. Limits are typical values, check your machine."
                 }]))),
             }],
@@ -173,6 +182,9 @@ impl Command for List {
                             })
                             .collect(),
                         laser: m.laser.is_some(),
+                        min_rpm: m.spindle.min_rpm,
+                        max_rpm: m.spindle.max_rpm,
+                        max_cut: m.feeds.max_cut,
                         notes: m.notes.clone(),
                         source: source.map(|s| s.from.clone()),
                         shadows: source.map(|s| s.shadows.clone()).unwrap_or_default(),

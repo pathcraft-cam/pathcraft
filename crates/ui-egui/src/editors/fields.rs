@@ -48,6 +48,9 @@ pub(crate) struct OpContext {
     /// The row under the Feeds and speeds fields that compares them with the tool's library
     /// preset for the stock material (M2d.9, `library_feeds`); `None`: no row.
     pub library_feeds: Option<Field>,
+    /// The chip-load helper's row under the Feeds and speeds fields (M2l.19,
+    /// `chip_load::row`); `None`: no row (a laser).
+    pub chip_load: Option<Field>,
     /// The flat-bottom V-carving's preset (M5.8, `floor_clearing`): the row whose buttons open
     /// the editors of the pockets that clear its floor; `None`: no row.
     pub floor_clearing: Option<Field>,
@@ -1209,6 +1212,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     }
     out.push(Field::section("Depth", depth));
     feeds.extend(c.library_feeds.clone());
+    feeds.extend(c.chip_load.clone());
     out.push(Field::section("Feeds and speeds", feeds));
 
     // Advanced: everything with a good default.

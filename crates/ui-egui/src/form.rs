@@ -2662,37 +2662,45 @@ impl Form {
 
     /// *Fit to part* (M2h.7) under sized box `key`: one margin, and a button that sets each
     /// size to the part's box `b` plus the margin on both sides and centres the part along
-    /// every axis, so the margin lies on every side. The margin is the form's own; the job
-    /// keeps only the box it gives.
+    /// every axis, so the margin lies on every side. A part without thickness (a drawing,
+    /// M2l.5) fills X and Y only: Z keeps the thickness typed, and the drawing lies on the
+    /// stock's top face. The margin is the form's own, loaded as the one last used in this
+    /// session ([`crate::prefs::new_job::margin`]); the job keeps only the box it gives.
     fn fit_ui(&mut self, ui: &mut Ui, field: &Field, key: &str, b: &Bounds) {
         let unit = theme::split_unit(&field.label).1.unwrap_or("mm");
         let label = format!("{FIT_MARGIN} ({unit})");
         let mkey = format!("{key}/margin");
-        // The margin is the form's own: loaded as the preferences' (M2i.12), else 0, so it
-        // changes nothing until it is used.
+        // The margin is the form's own: loaded as the one last used, else the preferences'
+        // (M2i.12), else 0, so it changes nothing until it is used.
         if !self.values.contains_key(&mkey) {
             let mm = crate::prefs::new_job::margin(ui.ctx());
             self.set_loaded(&mkey, self.units.num(mm));
         }
+        let flat = b.max[2] <= b.min[2];
         let mut text = self.values.get(&mkey).cloned().unwrap_or_default();
         let error = self.error_text(&mkey);
         let mut row = FieldRow::new(&label).error(error.as_deref());
-        row.tooltip = Some(
+        row.tooltip = Some(if flat {
+            "Added on every side of the drawing's outline when you press Fit to part, in X \
+             and Y. The thickness stays as you type it. Not negative; 0 is the drawing's \
+             outline itself."
+        } else {
             "Added on every side of the part's box when you press Fit to part: X and Y each \
-             side, Z top and bottom. Not negative; 0 is the part's box itself.",
-        );
+             side, Z top and bottom. Not negative; 0 is the part's box itself."
+        });
         let mut pressed = false;
         theme::field_row(ui, row, |ui, w| {
             ui.horizontal(|ui| {
                 theme::text_edit(ui, &mut text, &label, "0", (w - 110.0).max(60.0));
                 let b = theme::ActionButton::new(FIT_TO_PART);
-                pressed = ui
-                    .add(b)
-                    .on_hover_text(
-                        "Sets X, Y and Z to the part's box plus the margin on every side, the \
-                         part centred in the stock",
-                    )
-                    .clicked();
+                let tip = if flat {
+                    "Sets X and Y to the drawing's outline plus the margin on every side, the \
+                     drawing centred and on the stock's top face; Z keeps the thickness"
+                } else {
+                    "Sets X, Y and Z to the part's box plus the margin on every side, the \
+                     part centred in the stock"
+                };
+                pressed = ui.add(b).on_hover_text(tip).clicked();
             });
         });
         self.values.insert(mkey.clone(), text.clone());
@@ -2708,7 +2716,9 @@ impl Form {
             }
         };
         self.errors.remove(&mkey);
-        for i in 0..3 {
+        crate::prefs::new_job::set_last_margin(ui.ctx(), margin);
+        let axes = if flat { 0..2 } else { 0..3 };
+        for i in axes {
             let mm = b.max[i] - b.min[i] + 2.0 * margin;
             let k = format!("{key}/size/{i}");
             let shown = match scale(field) {
@@ -2719,6 +2729,10 @@ impl Form {
             self.values.insert(k, shown);
             self.values
                 .insert(format!("{key}/at/{i}"), At::Centre.name().to_owned());
+        }
+        if flat {
+            self.values
+                .insert(format!("{key}/at/2"), At::Max.name().to_owned());
         }
         self.left = true;
     }

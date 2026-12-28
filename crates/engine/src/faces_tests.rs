@@ -645,8 +645,9 @@ fn a_pocket_on_a_picked_floor_passes_the_oracle() {
 
 /// M2j.14 (D137): a chamfer takes edges of a STEP part in the job. The engine checks every index
 /// against the part's B-rep edges (the box has 12) before planning: an index past them is
-/// `invalid_job` at the index. Valid edges reach the strategy, which refuses them, naming the
-/// operation, until it bevels them (M2j.16): nothing is planned from the whole part instead.
+/// `invalid_job` at the index. Valid edges reach the strategy, which bevels the loops they
+/// close (M2j.16, `chamfer_edges_tests`): two edges that close none are `unsupported` at the
+/// selection, naming the chain's ends; nothing is planned from the whole part instead.
 #[cfg(feature = "step")]
 #[test]
 fn a_chamfer_takes_edges_checked_against_the_part() {
@@ -672,11 +673,8 @@ fn a_chamfer_takes_edges_checked_against_the_part() {
         .invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
         .unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED, "{e}");
-    assert_eq!(e.location, at("/select"), "{e}");
-    assert!(
-        e.message.contains("chamfer") && e.message.contains("edges"),
-        "{e}"
-    );
+    assert_eq!(e.location, at("/select/edges"), "{e}");
+    assert!(e.message.contains("do not close into a loop"), "{e}");
     for (edges, bad) in [(json!([12]), 0), (json!([3, 4_000_000_000u32]), 1)] {
         job["setups"][0]["operations"][0]["geometry"]["select"] = json!({ "edges": edges });
         let e = r
@@ -1309,7 +1307,7 @@ fn a_chamfer_on_the_star_plates_band_with_its_cones_passes_the_oracle() {
 
 /// A mushroom in the job frame: a 20 x 20 foot from z 0 to 5 under a 30 x 30 head up to 10,
 /// which overhangs it by 5 on every side, centred on (16.5, 16.5).
-fn mushroom() -> pathcraft_mesh::Mesh {
+pub(crate) fn mushroom() -> pathcraft_mesh::Mesh {
     use pathcraft_geom::Vec3;
     let c = 16.5;
     let ring = |r: f64, z: f64| {
@@ -1340,7 +1338,7 @@ fn mushroom() -> pathcraft_mesh::Mesh {
 
 /// The mushroom on stock 1.5 mm larger than its head, cut out round its silhouette (the head)
 /// by a 6 mm end mill with two tabs `height` mm high.
-fn mushroom_job(stl: &[u8], height: f64) -> Value {
+pub(crate) fn mushroom_job(stl: &[u8], height: f64) -> Value {
     mesh_job(
         stl,
         [0.0, 0.0, 0.0],
