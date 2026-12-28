@@ -1484,6 +1484,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
 
 **Desktop UI, engine and front ends**
 
+- Two parts of the job format no editor writes and no package takes (the format-parity test,
+  `crates/ui-egui/src/editors/tests/format_parity.rs`): a setup's declared regions
+  (`verify_ignore`, D141) in the setup editor, and lasers in the tool library.
 - Playing back a thread's region (M5.49, D92) is slow. Sending and meshing only the changed
   tiles (`take_changed_region`) and a size accessor on the oracle's player would address it;
   so would a mesh per tile. Measured on the M6 × 1 tapped block in the review of #613:
