@@ -892,7 +892,10 @@ impl Command for Edit {
                    pointers of the values that changed. Removing an optional field sets it back \
                    to its default. Call it for any change no other command makes (stock, WCS, \
                    fixtures, tools, parts, a setup's `nesting` with its instances and their \
-                   placements); `op.add` and `op.update` are shorter for operations.\n\n\
+                   placements); `op.add` and `op.update` are shorter for operations. A patch \
+                   that changes an operation's kind keeps the fields it leaves, so a shared \
+                   field the new kind ignores is refused here (`ignored_field`); `op.update` \
+                   drops such fields with the old kind.\n\n\
                    Errors: `invalid_params` when a patch operation does not apply: read the \
                    pointers again with `job.get`; `invalid_job`: fix the fields the diagnostics \
                    point at; `no_open_job`: call `job.open` or `job.new` first."
@@ -1288,7 +1291,7 @@ impl Command for OpUpdate {
         // change itself sets them (then the validator says why they cannot stay), and an info
         // names each, so nothing is dropped unsaid.
         let dropped = if kind_name(&op) != before {
-            drop_ignored(&mut op, &p.changes)
+            drop_ignored(&mut op, &p.changes, &path)
         } else {
             Vec::new()
         };
@@ -1308,8 +1311,9 @@ fn kind_name(op: &Value) -> Option<String> {
 
 /// Removes from `op` (the operation after a change of its kind) every shared field its new kind
 /// ignores (`pathcraft_job::SharedField`, D165) that `changes` does not set itself, an entry
-/// other than `plunge` among them; an info per field removed, at its pointer.
-fn drop_ignored(op: &mut Value, changes: &Value) -> Vec<Diagnostic> {
+/// other than `plunge` among them; an info per field removed, at its pointer under the
+/// operation's `path` in the job.
+fn drop_ignored(op: &mut Value, changes: &Value, path: &str) -> Vec<Diagnostic> {
     let Ok(kind) = serde_json::from_value::<pathcraft_job::OpKind>(op["kind"].clone()) else {
         return Vec::new();
     };
@@ -1341,7 +1345,10 @@ fn drop_ignored(op: &mut Value, changes: &Value) -> Vec<Diagnostic> {
                 field.name(),
                 kind.name()
             ),
-            None,
+            Some(Location::Job {
+                pointer: format!("{path}{ptr}"),
+                at: None,
+            }),
         ));
     }
     out

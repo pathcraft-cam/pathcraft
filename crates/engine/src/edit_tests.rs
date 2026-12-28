@@ -924,8 +924,27 @@ fn a_kind_change_drops_the_fields_the_new_kind_ignores() {
         "{}",
         notes[0]
     );
+    // At the field's pointer in the job: the pocket was added last, after the base job's.
+    let n = r.invoke(&mut ctx, "job.get", json!({})).unwrap()["value"]["job"]["setups"][0]
+        ["operations"]
+        .as_array()
+        .map_or(0, Vec::len);
+    assert_eq!(
+        notes[0]["location"],
+        json!({
+            "kind": "job",
+            "pointer": format!("/setups/0/operations/{}/linking/entry", n - 1)
+        }),
+        "{}",
+        notes[0]
+    );
+    let drilled = get(&mut ctx);
     r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
     assert_eq!(get(&mut ctx)["linking"]["entry"], helix);
+    // Redo: the drill again, without the entry.
+    r.invoke(&mut ctx, "job.redo", json!({})).unwrap();
+    assert_eq!(get(&mut ctx), drilled);
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
 
     // Setting an ignored field in the same change is refused, naming it.
     let e = r
