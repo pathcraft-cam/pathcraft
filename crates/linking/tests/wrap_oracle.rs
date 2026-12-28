@@ -7,7 +7,7 @@
 //! millimetre too deep, which the oracle finds.
 //!
 //! The machine is the generic router with A along +X through the WCS origin (D63), the stock a
-//! Ø30 × 100 mm cylinder on it from X 0 to 100, the clearance cylinder its default (`safe_r`
+//! Ø30 × 30 mm cylinder on it from X 35 to 65, the clearance cylinder its default (`safe_r`
 //! 20 mm), T1 a Ø3 flat cutter.
 
 mod common;
@@ -82,7 +82,7 @@ fn job(kind: Value, depth: f64) -> Job {
         "setups": [{
             "id": "s",
             "stock": { "shape": { "cylinder": {
-                "axis": [1, 0, 0], "center": [50, 0, 0], "radius": R, "length": 100 } },
+                "axis": [1, 0, 0], "center": [50, 0, 0], "radius": R, "length": 30 } },
                 "material": "aluminium" },
             "wcs": { "register": "G54", "origin": { "explicit": [0, 0, 0] } },
             "workholding": { "rotary": { "joint": "A" } },
@@ -191,10 +191,10 @@ fn input(reference_job: &Job, curves: &[Polyline], safe_r: f64) -> VerifyInput {
     VerifyInput {
         part,
         stock: StockShape::Cylinder {
-            base: Vec3::ZERO,
+            base: Vec3::new(35.0, 0.0, 0.0),
             axis: UnitVec3::X,
             radius: R,
-            length: 100.0,
+            length: 30.0,
         },
         dialect: Profile::grbl_1_1().with_arc_tolerance(Some(0.002)),
         tools,
@@ -221,9 +221,11 @@ fn input(reference_job: &Job, curves: &[Polyline], safe_r: f64) -> VerifyInput {
             faces: None,
             target_triangles: None,
         },
-        // Coarser than the owner's cell, so that the tests run in seconds (as the oracle's own
-        // rotary tests do); a gouge of 0.5 mm is far above it.
-        resolution: Resolution { cell: 0.25 },
+        // Coarser than the owner's cell, so that the tests run in seconds. The oracle grows the
+        // cutter on a turning move by its sweep bound, a fraction of the cell
+        // (`arc_chord_cell_fraction`), and a cut exactly to the reference's wall must stay
+        // within the gouge tolerance with it: at 0.125 mm the bound is 0.00625 mm.
+        resolution: Resolution { cell: 0.125 },
         start: Vec3::new(0.0, 0.0, 30.0),
         tessellation_tol: None,
         fixtures: vec![],
@@ -267,8 +269,21 @@ fn run(
     (lines, at, l.items, r)
 }
 
-fn blocks(r: &Report) -> Vec<String> {
+/// The blocking findings, less those of oracle issue #160: the oracle reports `rapid_clearance`
+/// for a rapid along the tool axis alone (a `G0` with only a Z word) over the part wherever A
+/// is not a multiple of 90°, which oracle.md §2 step 3 leaves to the standoff. Every other
+/// finding is kept, a rapid that moves anything but Z among them.
+fn blocks(r: &Report, lines: &[String]) -> Vec<String> {
+    let along_axis = |line: usize| {
+        line.checked_sub(1)
+            .and_then(|i| lines.get(i))
+            .is_some_and(|l| {
+                let w: Vec<&str> = l.split_whitespace().collect();
+                w.len() == 2 && w[0] == "G0" && w[1].starts_with('Z')
+            })
+    };
     r.blocking()
+        .filter(|f| !(f.code == code::RAPID_CLEARANCE && along_axis(f.line)))
         .map(|f| format!("{}@{}: {}", f.code, f.line, f.message))
         .collect()
 }
@@ -279,7 +294,8 @@ fn blocks(r: &Report) -> Vec<String> {
 fn a_wrapped_slot_passes_the_oracle() {
     let j = job(json!({ "pocket": {} }), 1.0);
     let (lines, _, _, r) = run(&j, &j, vec![rect(47.0, 0.0, 53.0, 30.0)]);
-    assert!(r.pass, "{:?}\n{}", blocks(&r), lines.join("\n"));
+    let left = blocks(&r, &lines);
+    assert!(left.is_empty(), "{left:?}\n{}", lines.join("\n"));
     assert!(r.metrics.tri_dexel);
     assert!(r.metrics.removed_volume_mm3 > 0.0);
     assert_eq!(r.count(code::GOUGE), 0);
@@ -292,7 +308,8 @@ fn a_pocket_across_the_seam_passes_the_oracle() {
     let j = job(json!({ "pocket": {} }), 1.0);
     let seam = m::PI * R;
     let (lines, _, _, r) = run(&j, &j, vec![rect(40.0, seam - 6.0, 52.0, seam + 6.0)]);
-    assert!(r.pass, "{:?}\n{}", blocks(&r), lines.join("\n"));
+    let left = blocks(&r, &lines);
+    assert!(left.is_empty(), "{left:?}\n{}", lines.join("\n"));
     assert_eq!(r.count(code::GOUGE), 0);
     // The joint stands both below and above 180° while it cuts.
     let angles: Vec<f64> = lines
@@ -312,7 +329,8 @@ fn a_ring_of_holes_passes_the_oracle() {
     let step = TURN * R / 6.0;
     let holes: Vec<Polyline> = (0..6).map(|k| circle(50.0, k as f64 * step, 1.5)).collect();
     let (lines, _, _, r) = run(&j, &j, holes);
-    assert!(r.pass, "{:?}\n{}", blocks(&r), lines.join("\n"));
+    let left = blocks(&r, &lines);
+    assert!(left.is_empty(), "{left:?}\n{}", lines.join("\n"));
     assert_eq!(r.count(code::GOUGE), 0);
     // Six plunges, each at its own angle.
     let mut angles: Vec<String> = lines
@@ -332,7 +350,12 @@ fn a_slot_cut_too_deep_is_a_gouge() {
     let judged = job(json!({ "pocket": {} }), 1.0);
     let (lines, at, items, r) = run(&planned, &judged, vec![rect(47.0, 0.0, 53.0, 30.0)]);
     let gouges: Vec<usize> = r.with_code(code::GOUGE).map(|f| f.line).collect();
-    assert!(!gouges.is_empty(), "{:?}\n{}", blocks(&r), lines.join("\n"));
+    assert!(
+        !gouges.is_empty(),
+        "{:?}\n{}",
+        blocks(&r, &lines),
+        lines.join("\n")
+    );
     let cuts: Vec<usize> = items
         .iter()
         .zip(&at)
