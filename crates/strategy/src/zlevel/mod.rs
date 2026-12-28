@@ -1054,6 +1054,7 @@ fn sliver_note(slivers: &[(f64, usize, Vec2)], pointer: &str) -> Option<Diagnost
             num(at.x),
             num(at.y)
         ),
+        at: Some(pathcraft_geom::Vec3::new(at.x, at.y, z)),
     })
 }
 
