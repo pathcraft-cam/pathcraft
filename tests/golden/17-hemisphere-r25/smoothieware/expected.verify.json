@@ -41,7 +41,7 @@
         "name": "foot"
       },
       {
-        "cutting_moves": 7874,
+        "cutting_moves": 7904,
         "descending_max": {
           "at": [
             20.1324,
@@ -52,7 +52,7 @@
           "column": 1,
           "deg": 54.967234600262124,
           "file": 1,
-          "line": 4578,
+          "line": 4628,
           "mean_axial_depth_mm": 0.12440000000000043
         },
         "max": {
@@ -65,7 +65,7 @@
           "column": 1,
           "deg": 113.47313237221493,
           "file": 1,
-          "line": 4509,
+          "line": 4559,
           "mean_axial_depth_mm": 0.02685714285714269
         },
         "name": "shallow"
@@ -82,7 +82,7 @@
           "column": 1,
           "deg": 0.0,
           "file": 1,
-          "line": 15600,
+          "line": 15700,
           "mean_axial_depth_mm": 0.0
         },
         "max": {
@@ -95,7 +95,7 @@
           "column": 1,
           "deg": 16.749672346002622,
           "file": 1,
-          "line": 29385,
+          "line": 29485,
           "mean_axial_depth_mm": 0.12469423320931448
         },
         "name": "steep"
@@ -112,10 +112,10 @@
     },
     {
       "counts": {},
-      "moves": 30046,
+      "moves": 30146,
       "name": "T2",
       "pass": true,
-      "removed_volume_mm3": 3733.9084049326207
+      "removed_volume_mm3": 3733.907604933385
     }
   ],
   "findings": [],
@@ -130,7 +130,7 @@
     "max_gouge_mm": 0.0,
     "max_leftover_mm": 0.0,
     "part_closed": true,
-    "removed_volume_mm3": 43052.92078510345,
+    "removed_volume_mm3": 43052.919985104214,
     "scallop_mm": 0.06042634943514713,
     "sweep_error_mm": 0.0,
     "tol_gouge_mm": 0.01,
