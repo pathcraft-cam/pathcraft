@@ -60,6 +60,12 @@ pub struct MachineSummary {
     pub dialect: String,
     /// Every axis, in the order of the machine file.
     pub axes: Vec<AxisSummary>,
+    /// The spindle's slowest and fastest speed, rpm (M2l.19: what a feed estimate's speed is
+    /// held within).
+    pub min_rpm: f64,
+    pub max_rpm: f64,
+    /// The highest feed of cutting moves, mm/min (`feeds.max_cut`).
+    pub max_cut: f64,
     /// The machine has a laser head (its definition has a `laser`), which laser operations
     /// need; absent when it has none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -114,6 +120,9 @@ impl Command for List {
                         { "name": "Y", "kind": "linear", "dir": [0.0, 1.0, 0.0], "min": 0.0, "max": 300.0 },
                         { "name": "Z", "kind": "linear", "dir": [0.0, 0.0, 1.0], "min": -80.0, "max": 0.0 }
                     ],
+                    "min_rpm": 8000.0,
+                    "max_rpm": 24000.0,
+                    "max_cut": 4000.0,
                     "notes": "A generic 3-axis desktop router for tests and examples; not a product. Limits are typical values, check your machine."
                 }]))),
             }],
@@ -173,6 +182,9 @@ impl Command for List {
                                 },
                             })
                             .collect(),
+                        min_rpm: m.spindle.min_rpm,
+                        max_rpm: m.spindle.max_rpm,
+                        max_cut: m.feeds.max_cut,
                         laser: m.laser.is_some(),
                         notes: m.notes.clone(),
                         source: source.map(|s| s.from.clone()),

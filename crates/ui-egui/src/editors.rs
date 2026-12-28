@@ -20,6 +20,7 @@
 //! operation), one undo step; the selection, the active setup and its last calculation follow
 //! the new Name (`Shell::edit_renaming`).
 
+pub(crate) mod chip_load;
 pub(crate) mod fields;
 pub(crate) mod floor_clearing;
 
@@ -1070,8 +1071,10 @@ impl Shell {
                         continuous: false,
                     })
             });
+        let chip_load = Some(chip_load::row(chip_load::flutes_of(entry.as_ref())));
         OpContext {
             index,
+            chip_load,
             tools,
             tool_texts,
             lasers: j.ids("lasers"),
@@ -1238,6 +1241,10 @@ impl Shell {
                     self.select(Selection::Op(of));
                 }
                 return;
+            }
+            (Some(chip_load::OPEN), _) => {
+                let flutes = self.chip_load_flutes(&key);
+                self.chip_load_pressed(&key, flutes);
             }
             (Some(p), _) => self.library_feeds_pressed(&key, p, feeds.as_ref()),
             (None, _) => {}
@@ -1670,6 +1677,13 @@ impl Shell {
             self.ws.forms.remove("new-op");
             self.ws.new_op_preset = None;
             return;
+        }
+        if let Some(form) = self.ws.forms.get_mut("new-op")
+            && form.pressed.as_deref() == Some(chip_load::OPEN)
+        {
+            form.pressed = None;
+            let flutes = self.chip_load_flutes("new-op");
+            self.chip_load_pressed("new-op", flutes);
         }
         let Some(op) = built else { return };
         if !self.validated("new-op", &fields, &Place::NewOp(s), &op) {
