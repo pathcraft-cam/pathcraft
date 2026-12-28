@@ -52,7 +52,7 @@ impl FeedLimits {
     /// The largest feed (mm/min) the post writes exactly that is at most `allowed`, and at
     /// least one step. A division, not a multiplication by the step, so 8000 steps of 0.1 are
     /// 800 exactly.
-    fn written_at_most(&self, allowed: f64) -> f64 {
+    pub(crate) fn written_at_most(&self, allowed: f64) -> f64 {
         let q = self.feed_steps;
         if !q.is_finite() || q <= 0.0 {
             return allowed;

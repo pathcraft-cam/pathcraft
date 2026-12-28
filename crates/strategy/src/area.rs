@@ -144,6 +144,7 @@ pub fn cut_area(kind: &OpKind, ctx: &Context) -> Result<CutArea, StrategyError> 
                                  allowance; it is not cut",
                                 b.min, b.max
                             ),
+                            at: None,
                         });
                     }
                     for g in &centre {
@@ -165,6 +166,7 @@ pub fn cut_area(kind: &OpKind, ctx: &Context) -> Result<CutArea, StrategyError> 
                                 "the band the tool sweeps along contour {no}: {e}",
                                 no = crate::contour_number(i)
                             ),
+                            at: None,
                         }),
                     }
                 }
