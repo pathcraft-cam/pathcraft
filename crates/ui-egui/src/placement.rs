@@ -340,8 +340,10 @@ pub fn stock_over_travel_turning_in(
     })
 }
 
-/// The parts setup `s` uses: its operations' parts, the part its stock is made from and the
-/// one it is verified against; every part when it names none yet.
+/// The parts setup `s` uses: its operations' parts and the parts they work onto (a projected
+/// laser line's or engraving's `onto`), the parts its nesting places, the part its origin is a
+/// point of, the part its stock is made from and the one it is verified against; every part
+/// when it names none yet.
 pub fn used_parts(setup: &Value) -> Option<Vec<String>> {
     let mut ids: Vec<String> = Vec::new();
     let mut add = |v: &Value| {
@@ -356,13 +358,48 @@ pub fn used_parts(setup: &Value) -> Option<Vec<String>> {
         .map_or(&[][..], Vec::as_slice)
     {
         add(&op["geometry"]["part"]);
+        // The part a projected operation works onto (M2l.17): the kind's `onto`.
+        for kind in op["kind"].as_object().into_iter().flat_map(|k| k.values()) {
+            add(&kind["onto"]["part"]);
+        }
     }
+    for instance in setup["nesting"]["instances"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+    {
+        add(&instance["part"]);
+    }
+    add(&setup["wcs"]["origin"]["part_point"]["part"]);
     add(&setup["stock"]["shape"]["from_part"]["part"]);
     add(&setup["verify_part"]);
     (!ids.is_empty()).then_some(ids)
 }
 
 impl Shell {
+    /// The parts of the 3D view's scene that the setup it shows does not use (M2l.17,
+    /// [`used_parts`]), by id: drawn dimmed. None for a scene without a setup, or a setup that
+    /// names no part (it uses them all).
+    pub(crate) fn unused_parts(&self) -> Vec<String> {
+        let (Some(j), ViewState::Ready(l)) = (&self.ws.job, self.view.state()) else {
+            return Vec::new();
+        };
+        if l.frame == Frame::Job {
+            return Vec::new();
+        }
+        let Some(used) = j
+            .setup_index(&l.setup)
+            .and_then(|i| j.setups().get(i))
+            .and_then(used_parts)
+        else {
+            return Vec::new();
+        };
+        l.parts
+            .iter()
+            .filter(|p| !used.contains(&p.id))
+            .map(|p| p.id.clone())
+            .collect()
+    }
+
     /// What placing part `id` on the selected setup's stock needs, or why it cannot be done.
     pub(crate) fn placing(&self, id: &str) -> Result<Placing, String> {
         let j = self.ws.job.as_ref().ok_or("no job is open")?;

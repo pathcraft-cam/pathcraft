@@ -16,9 +16,9 @@ most 2.4 mm normal to the dome, near its top) instead of the 26 mm of stock. Bet
 8 mm end mill finishes the dome's foot by waterline (`foot`, step-down 0.15 mm, from the block
 top to 2.7 mm above it): in the corner between the dome and the block top the ball leaves its
 own fillet, up to 2 mm high, which the end mill's flat bottom and straight side reach, and at
-that step its terraces stand less than 0.02 mm off the sphere. Both finishing
+that step its terraces stand less than 0.02 mm off the sphere. The foot and both finishing
 operations link with keep-down moves (`retract: keep_down`, D77): the raster stays down across
-the steep ring it leaves out, and the waterline from each level to the next. Its floors hold the
+the steep ring it leaves out, and each waterline from one level to the next. Its floors hold the
 coverage within scallop_max + tol and the leftover as measured.
 
 The M3 exit criteria are tested on this part (`crates/engine/src/corpus_3d_tests.rs`):

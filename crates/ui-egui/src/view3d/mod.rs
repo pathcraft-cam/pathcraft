@@ -484,6 +484,10 @@ pub struct View3d {
     out_of_date: bool,
     /// The shell's notices on the scene (M2b.16, D59), outlined on the canvas.
     notices: Vec<ViewNotice>,
+    /// The fixtures of the setup shown (M2l.6), outlined with their names.
+    fixtures: Vec<ViewNotice>,
+    /// The stock a setup's form gives while it is edited (M2l.5), outlined dashed.
+    draft_stock: Option<Bounds>,
     /// One operation's toolpath shown alone or with the others dimmed (M2b.21).
     focus: Option<OperationFocus>,
     /// The canvas's response of the last frame, which the shell's context menu opens on
@@ -495,6 +499,8 @@ pub struct View3d {
     /// The parts hidden with the eye on their row in the job tree (M2g.2), by id: left out of
     /// the draw calls and of picking.
     hidden_parts: Vec<String>,
+    /// The parts the setup shown does not use (M2l.17), by id: drawn dimmed.
+    dimmed_parts: Vec<String>,
     /// The operations' names as the job names them (`rough · pocket · flat6`), by id.
     op_labels: Vec<(String, String)>,
     /// Fit the camera to the next scene loaded (the first calculation of a setup, M2b.21).
@@ -571,10 +577,13 @@ impl View3d {
             shown: None,
             out_of_date: false,
             notices: Vec::new(),
+            fixtures: Vec::new(),
+            draft_stock: None,
             focus: None,
             canvas: None,
             off: Vec::new(),
             hidden_parts: Vec::new(),
+            dimmed_parts: Vec::new(),
             op_labels: Vec::new(),
             fit_next: false,
             choosing: None,
@@ -1126,6 +1135,17 @@ impl View3d {
         &self.hidden_parts
     }
 
+    /// The parts the setup shown does not use (M2l.17), by id: the shell's. They are drawn
+    /// dimmed towards the background ([`failed::DIM`]), still pickable; nothing is rebuilt.
+    pub fn set_parts_dimmed(&mut self, parts: Vec<String>) {
+        self.dimmed_parts = parts;
+    }
+
+    /// The parts dimmed, by id.
+    pub fn parts_dimmed(&self) -> &[String] {
+        &self.dimmed_parts
+    }
+
     /// Whether the parts' bodies and the stock are drawn: the eyes on the job tree's Parts
     /// group and on the active setup's stock (with the groups above it), the shell's. A mask:
     /// nothing is rebuilt.
@@ -1477,9 +1497,12 @@ impl View3d {
                     }
                 },
                 lod,
-                draw: (!self.hidden_parts.is_empty()).then(|| {
-                    l.buffers
-                        .draw_ranges(lod.map_or(0, |n| n + 1), &self.hidden_parts)
+                draw: (!self.hidden_parts.is_empty() || !self.dimmed_parts.is_empty()).then(|| {
+                    l.buffers.draw_ranges(
+                        lod.map_or(0, |n| n + 1),
+                        &self.hidden_parts,
+                        &self.dimmed_parts,
+                    )
                 }),
             };
             ui.painter().set(

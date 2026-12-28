@@ -461,3 +461,79 @@ fn a_three_axis_report_has_no_motion_section() {
     assert!(r.pass, "{:?}", blocks(&r));
     assert!(!r.to_json().contains("\"motion\""));
 }
+
+/// Issue #160 (the owner's option (a)): a rapid straight along the tool axis over the part is
+/// an approach or a retract at any index angle, though the forward kinematics leaves about
+/// 1e-15 mm across the axis at an angle that is no multiple of 90°. M7.12's reproducer.
+#[test]
+fn a_rapid_along_the_tool_axis_over_the_part_passes_at_any_angle() {
+    for a in ["30", "45", "-1", "420", "450.5", "510"] {
+        let l = rotary_program(&[
+            "G0 X0 Y0".to_owned(),
+            "G0 Z20".to_owned(),
+            format!("G0 X20 A{a}"),
+            "G0 Z14".to_owned(),
+            "G0 Z20".to_owned(),
+        ]);
+        let r = verify(&text(&l), &rod());
+        assert!(r.pass, "A{a}: {:?}", blocks(&r));
+    }
+}
+
+/// The relaxed check (D33): a rapid whose part across the tool axis is just past
+/// `height_noise_mm` (1.01×) over the part below the cylinder is still `rapid_clearance`; one
+/// at half of it is the approach it reads as.
+#[test]
+fn a_rapid_just_off_the_tool_axis_over_the_part_is_still_refused() {
+    let noise = tolerances().height_noise_mm;
+    for (k, refused) in [(1.01, true), (0.5, false)] {
+        let y = k * noise;
+        let descent = format!("G0 Y{y:.8} Z14");
+        let l = rotary_program(&[
+            "G0 X0 Y0".to_owned(),
+            "G0 Z20".to_owned(),
+            "G0 X20 A30".to_owned(),
+            descent.clone(),
+            "G0 Z20".to_owned(),
+        ]);
+        let r = verify(&text(&l), &rod());
+        let at = blocks_at(&r, code::RAPID_CLEARANCE);
+        if refused {
+            assert_eq!(at, vec![line_of(&l, &descent)], "{k}: {:?}", blocks(&r));
+        } else {
+            assert!(r.pass, "{k}: {:?}", blocks(&r));
+        }
+    }
+}
+
+/// Issue #160, M7.10's case (#170): a retract straight up the tool axis from a slot in a
+/// Ø52 bar under a Ø60 clearance cylinder, at A420, A480, A510 and A450.5.
+#[test]
+fn a_retract_from_a_slot_passes_at_unwrapped_angles() {
+    let mut inp = rod();
+    inp.part = box_mesh(v(5.0, -15.0, -15.0), v(50.0, 15.0, 15.0));
+    inp.stock = StockShape::Cylinder {
+        base: v(5.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 26.0,
+        length: 45.0,
+    };
+    inp.expect.clearance = Clearance::Cylinder {
+        point: v(0.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 30.0,
+        unit_body_in_fixtures: true,
+    };
+    for a in ["420", "480", "510", "450.5"] {
+        let l = rotary_program(&[
+            "G0 X10 Y0".to_owned(),
+            format!("G0 A{a}"),
+            "G0 Z27".to_owned(),
+            "G1 Z24 F800".to_owned(),
+            "G1 X45".to_owned(),
+            "G0 Z30".to_owned(),
+        ]);
+        let r = verify(&text(&l), &inp);
+        assert!(r.pass, "A{a}: {:?}", blocks(&r));
+    }
+}
