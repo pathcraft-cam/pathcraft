@@ -5932,7 +5932,7 @@
   },
   {
     "docs": {
-      "body": "Tools are named by the operations' `tool`; parts by a setup's `verify_part`, its `from_part` stock and `part_point` origin, and the operations' `geometry.part`; nothing names a setup or an operation. A `job.edit` that changes an id replaces the value at each of these pointers too (what `job.rename` does in one step), so that one undo step renames the item together with other changes. Changes nothing. Call it before removing or replacing an item, to see what names it.\n\nErrors: `unknown_reference` when the job has no item of the kind with the id (`job.get` shows the ids); `no_open_job`: call `job.open` or `job.new` first.",
+      "body": "Tools and lasers are named by the operations' `tool`; parts by a setup's `verify_part`, its `from_part` stock and `part_point` origin, and the operations' `geometry.part`; nothing names a setup or an operation. A `job.edit` that changes an id replaces the value at each of these pointers too (what `job.rename` does in one step), so that one undo step renames the item together with other changes. Changes nothing. Call it before removing or replacing an item, to see what names it.\n\nErrors: `unknown_reference` when the job has no item of the kind with the id (`job.get` shows the ids); `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -6415,6 +6415,7 @@
           "description": "The kinds of item a job names by id.",
           "enum": [
             "tool",
+            "laser",
             "part",
             "setup",
             "operation"
@@ -6431,7 +6432,7 @@
         },
         "kind": {
           "$ref": "#/$defs/ItemKind",
-          "description": "The kind of item: `tool`, `part`, `setup` or `operation`."
+          "description": "The kind of item: `tool`, `laser`, `part`, `setup` or `operation`."
         }
       },
       "required": [
@@ -6444,7 +6445,7 @@
   },
   {
     "docs": {
-      "body": "An item's id is its name. The rename changes it and every field that names the item (`job.references` lists them), so the job stays valid. An unknown item is `unknown_reference` (at `/from`); a new id that is not an id (`invalid_value`) or is taken by another item of the kind (`duplicate_id`) is located at `/to`, and nothing changes. `changed` lists the pointers changed.",
+      "body": "An item's id is its name. The rename changes it and every field that names the item (`job.references` lists them), so the job stays valid. An unknown item is `unknown_reference` (at `/from`); a new id that is not an id (`invalid_value`) or is taken by another item of the kind, or by a tool for a laser and a laser for a tool (`duplicate_id`), is located at `/to`, and nothing changes. `changed` lists the pointers changed.",
       "examples": [
         {
           "before": [
@@ -6889,7 +6890,7 @@
         }
       ],
       "read_only": true,
-      "summary": "Rename a tool, part, setup or operation of the open job, and every field naming it; one undo step."
+      "summary": "Rename a tool, laser, part, setup or operation of the open job, and every field naming it; one undo step."
     },
     "id": "job.rename",
     "output_schema": {
@@ -7177,6 +7178,7 @@
           "description": "The kinds of item a job names by id.",
           "enum": [
             "tool",
+            "laser",
             "part",
             "setup",
             "operation"
@@ -7193,7 +7195,7 @@
         },
         "kind": {
           "$ref": "#/$defs/ItemKind",
-          "description": "The kind of item: `tool`, `part`, `setup` or `operation`."
+          "description": "The kind of item: `tool`, `laser`, `part`, `setup` or `operation`."
         },
         "to": {
           "description": "Its new id: 1 to 64 of A-Z a-z 0-9 - _ ., unique among the job's items of the kind.",

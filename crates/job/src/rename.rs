@@ -1,8 +1,9 @@
 //! Renaming an item of a job: its id and every field that names it (M2c.1).
 //!
-//! An item's id is its one name (tools, parts, setups and operations; the UI shows it as
-//! "Name"). Ids are unique per kind, operations across the whole job. Only tools and parts are
-//! named by other fields: an operation's `tool`; a setup's `verify_part`, its `from_part` stock
+//! An item's id is its one name (tools, lasers, parts, setups and operations; the UI shows it
+//! as "Name"). Ids are unique per kind, operations across the whole job, and tools and lasers
+//! share theirs. Only tools, lasers and parts are named by other fields: an operation's `tool`
+//! (a tool or a laser); a setup's `verify_part`, its `from_part` stock
 //! and `part_point` origin, its nesting instances' `part`, and its operations' `geometry.part`
 //! and the `onto.part` of a projected engraving or laser line.
 //! Nothing names a setup or an operation. A rename changes the id and every one of those fields together, so the job stays
@@ -23,16 +24,19 @@ use serde::Serialize;
 #[serde(rename_all = "snake_case")]
 pub enum ItemKind {
     Tool,
+    // A laser head of the job's `lasers` (M2m.3).
+    Laser,
     Part,
     Setup,
     Operation,
 }
 
 impl ItemKind {
-    /// The kind in words: `tool`, `part`, `setup`, `operation`.
+    /// The kind in words: `tool`, `laser`, `part`, `setup`, `operation`.
     pub fn name(self) -> &'static str {
         match self {
             ItemKind::Tool => "tool",
+            ItemKind::Laser => "laser",
             ItemKind::Part => "part",
             ItemKind::Setup => "setup",
             ItemKind::Operation => "operation",
@@ -49,6 +53,12 @@ impl Job {
                 .iter()
                 .enumerate()
                 .map(|(i, t)| (ptr(&ptr("/tools", i), "id"), t.id.as_str()))
+                .collect(),
+            ItemKind::Laser => self
+                .lasers
+                .iter()
+                .enumerate()
+                .map(|(i, l)| (ptr(&ptr("/lasers", i), "id"), l.id.as_str()))
                 .collect(),
             ItemKind::Part => self
                 .parts
@@ -94,7 +104,7 @@ impl Job {
         for (i, s) in self.setups.iter().enumerate() {
             let at = ptr("/setups", i);
             match kind {
-                ItemKind::Tool => {}
+                ItemKind::Tool | ItemKind::Laser => {}
                 ItemKind::Part => {
                     if let StockShape::FromPart { part, .. } = &s.stock.shape
                         && part == id
@@ -121,7 +131,9 @@ impl Job {
             for (j, op) in s.operations.iter().enumerate() {
                 let oa = ptr(&ptr(&at, "operations"), j);
                 match kind {
-                    ItemKind::Tool if op.tool == id => out.push(ptr(&oa, "tool")),
+                    ItemKind::Tool | ItemKind::Laser if op.tool == id => {
+                        out.push(ptr(&oa, "tool"));
+                    }
                     ItemKind::Part => {
                         if op.geometry.part.as_deref() == Some(id) {
                             out.push(ptr(&ptr(&oa, "geometry"), "part"));
@@ -171,6 +183,13 @@ impl Job {
                 format!("the job has a laser `{to}` already; tools and lasers share their ids"),
             ));
         }
+        if kind == ItemKind::Laser && self.tool(to).is_some() {
+            return Err(DataError::at(
+                code::DUPLICATE_ID,
+                at,
+                format!("the job has a tool `{to}` already; tools and lasers share their ids"),
+            ));
+        }
         if self.id_pointer(kind, to).is_some() {
             return Err(DataError::at(
                 code::DUPLICATE_ID,
@@ -189,6 +208,12 @@ impl Job {
         match kind {
             ItemKind::Tool => {
                 self.tools.iter_mut().for_each(|t| rename(&mut t.id));
+                for s in &mut self.setups {
+                    s.operations.iter_mut().for_each(|o| rename(&mut o.tool));
+                }
+            }
+            ItemKind::Laser => {
+                self.lasers.iter_mut().for_each(|l| rename(&mut l.id));
                 for s in &mut self.setups {
                     s.operations.iter_mut().for_each(|o| rename(&mut o.tool));
                 }
