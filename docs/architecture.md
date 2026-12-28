@@ -477,6 +477,17 @@ before any face is looked up. Reading the same file again gives the same faces, 
 part's transform. The check is on the file, not on a face's shape: a changed file invalidates
 every face selection on it, and a change of the tessellation invalidates none.
 
+One step maps faces into another file: *Replace file…* (D169, M2n.3). When it points a part at
+a revised file, a picked face is carried only where the new file has a face of exactly the same
+triangles, bit for bit in file coordinates, and takes that face's index there; every other
+picked face leaves the selection with a warning naming the operation and the face, and an
+operation left with no face is switched off (`enabled: false`) with a warning. Without the old
+file's geometry every picked face warns. A moved file (the same SHA-256) keeps everything. Why:
+the replace goes through, and nothing is cut from a face nobody picked; identical triangles need
+no tolerance. Rejected: refusing the replace while an operation would be left without a face,
+refusing a revised file while any face is picked, and keeping faces by index, which a CAD
+re-export renumbers.
+
 Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline,
 on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j, and the thread, D139; a strategy
 that does not cut faces, `strategy::cuts_faces`, refuses them with `unsupported` at

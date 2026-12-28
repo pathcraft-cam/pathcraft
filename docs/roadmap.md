@@ -756,7 +756,7 @@ in step from then on.
 |---|---|---|---|
 | M2n.1 | A machine editor: a job's inline machine and a library machine edited in the app (spindle range, travel, feeds, axes and heads, dialect), checked by the validator as typed, saved to the library | 12 | |
 | M2n.2 | Engraved text in the app: `geometry.text` (the text, font, size, alignment and place) in the engrave editor with the bundled fonts (M2l.25, M2l.26); a text job made in the app says how it is verified (D75) | 6 | |
-| M2n.3 | A part's file replaced: *Replace file…* points `source.path` at a revised or moved model, keeps the job's references, and warns of picked faces the new file no longer has (`faces_sha256`) | 5 | |
+| M2n.3 | A part's file replaced: *Replace file…* points `source.path` at a revised or moved model, keeps the job's references, carries a picked face of a revised file only where the new file has its exact triangles, and warns of the others, switching off an operation left without a face (D169) | 5 | |
 | M2n.4 | The tool holder in the job's and the library's tool editors, so the holder checks (D118, M6.21) run on tools made in the app | 3 | |
 | M2n.5 | Floor clearing follows its carving: *Floor clearing* writes `pocket.clears` instead of copying the carving's geometry, bottom and allowance, and an inlay's plug gets its clearing pocket, also from the plug editor (checked by running first: the audit found it by reading) | 6 | |
 | M2n.6 | Nesting keep-outs and flaws in the nest editor and in `job.nest` | 4 | |
