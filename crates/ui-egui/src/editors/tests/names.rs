@@ -28,6 +28,8 @@ fn every_editor_has_one_name_field() {
         let mut free = Vec::new();
         walk(&fields, false, &mut |f, _| match f.ptr.as_str() {
             "/id" => names.push(f.label.clone()),
+            // A fixture's name (M2l.6) is the fixture's own, in the setup's list.
+            "/name" if f.label == "Fixture name" => {}
             "/name" => free.push(f.label.clone()),
             _ => {}
         });
