@@ -99,8 +99,8 @@ commands:
                    wasm32-wasip1 under wasmtime
   dist             the portable zip of this platform: both executables built in release mode
                    with the licence texts under licences/ (LICENSE-MIT, LICENSE-APACHE, NOTICE,
-                   ATTRIBUTION.md, egui's font licences, the Hershey Fonts notice, jagua-rs's MPL-2.0 text and the note on
-                   its source), the packed CLI checked from an empty directory, written to
+                   ATTRIBUTION.md, egui's font licences, the engraving fonts' licences,
+                   jagua-rs's MPL-2.0 text and the note on its source), the packed CLI checked from an empty directory, written to
                    <target>/dist/pathcraft-<version>-<host>.zip
   package [--format <f>[,<f>...]] [--binaries <dir>]
                    the installers with cargo-packager 0.11.8 (ATTRIBUTION.md, \"Build tools\"):
@@ -335,7 +335,7 @@ fn assets(root: &Path) -> Result<(), String> {
     if errs.is_empty() {
         let n = files.iter().filter(|f| assets::is_asset(f)).count();
         println!(
-            "assets: {} files, {n} assets, all attributed, no fonts but the {} of D153",
+            "assets: {} files, {n} assets, all attributed, no fonts but the {} of D153 and D163",
             files.len(),
             assets::BUNDLED_FONTS.len()
         );

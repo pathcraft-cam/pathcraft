@@ -586,9 +586,10 @@ curves that `engrave` follows as it follows a drawing's (`engine/src/text.rs`).
 
 * `font` is a file stem. The engine resolves it under `PATHCRAFT_FONTS_DIR` through its host's
   file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`; a stem
-  the directory does not hold, or any stem without a directory, is one of the nine Hershey
-  fonts built into every front end, wasm included (`engine/src/bundled_fonts.rs`,
-  `crates/engine/fonts/`, unmodified, D153), so the directory's font of a stem overrides the
+  the directory does not hold, or any stem without a directory, is one of the 17 single-line
+  fonts built into every front end, wasm included (`engine/src/bundled_fonts.rs`: nine Hershey
+  fonts in `crates/engine/fonts/hershey/` and eight EMS fonts under the OFL in
+  `crates/engine/fonts/ems/`, unmodified, D153, D163), so the directory's font of a stem overrides the
   built-in one. A stem in neither is a `font_missing` error naming it.
 * The file's extension chooses the reader: `.svg` is an SVG 1.1 font (`<font>` with `<glyph d
   horiz-adv-x>`, W3C SVG 1.1 §20), its path data parsed as the SVG import parses paths; `.jhf`

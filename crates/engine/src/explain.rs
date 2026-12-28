@@ -531,7 +531,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "font_missing",
         "Font not found",
         "Engraved text names a font by its file stem, and PathCraft found no such font: it is \
-         none of the nine Hershey fonts built in (HersheySans1 and the others the message lists), \
+         none of the 17 single-line fonts built in (HersheySans1 and the others the message lists), \
          and no font directory is set (PATHCRAFT_FONTS_DIR) or it holds neither `<stem>.svg` \
          nor `<stem>.jhf`.",
         "Use a built-in font's name, or set PATHCRAFT_FONTS_DIR to the directory of your \
