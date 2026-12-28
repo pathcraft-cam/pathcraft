@@ -945,3 +945,52 @@ fn relative_paths_lead_from_the_job_to_its_parts() {
         some("part.dxf")
     );
 }
+
+/// M2m.15: the undo and redo steps follow a save into another folder: an edit of the part's
+/// path, saved elsewhere and undone, names the part relative to the new file, and it loads.
+#[test]
+fn an_undo_after_save_as_still_finds_the_part() {
+    let r = Registry::new();
+    let dxf = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+    let (mut ctx, host, _) = open_ctx();
+    for f in ["jobs/part.dxf", "jobs/copy.dxf", "other/../jobs/part.dxf"] {
+        host.0.borrow_mut().insert(f.into(), dxf.to_vec());
+    }
+    let mut job = base_job();
+    job["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    job["parts"][0]["source"]["sha256"] = json!(sha256::hex(dxf));
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "job": job, "path": JOB_PATH, "discard": true }),
+    )
+    .unwrap();
+    r.invoke(
+        &mut ctx,
+        "job.edit",
+        json!({ "patch": [{ "op": "replace", "path": "/parts/0/source/path", "value": "copy.dxf" }] }),
+    )
+    .unwrap();
+    r.invoke(
+        &mut ctx,
+        "job.save",
+        json!({ "path": "other/plate.pcjob.json" }),
+    )
+    .unwrap();
+    let path = |ctx: &Ctx| {
+        ctx.session.job.as_ref().unwrap().job().parts[0]
+            .source
+            .path
+            .clone()
+    };
+    assert_eq!(path(&ctx), "../jobs/copy.dxf");
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+    assert_eq!(path(&ctx), "../jobs/part.dxf");
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+    r.invoke(&mut ctx, "job.redo", json!({})).unwrap();
+    assert_eq!(path(&ctx), "../jobs/copy.dxf");
+}

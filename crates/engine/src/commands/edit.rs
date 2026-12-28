@@ -794,6 +794,41 @@ pub(crate) fn part_path_warnings(job: &Job, old: Option<&str>, path: &str) -> Ve
     diagnostics
 }
 
+/// A part path as a job written to a new file names it ([`rebase_path`]).
+pub(crate) enum Rebased {
+    /// Relative to the new file.
+    Relative(String),
+    /// No relative path leads there: the file's own path.
+    Absolute(String),
+    /// A relative path of a job that has no file yet: as it was.
+    Kept(String),
+}
+
+impl Rebased {
+    pub(crate) fn path(self) -> String {
+        match self {
+            Rebased::Relative(p) | Rebased::Absolute(p) | Rebased::Kept(p) => p,
+        }
+    }
+}
+
+/// Part path `now` of a job read from file `old` (if any), named for the job written to `path`
+/// (M2m.15): the same file, relative to `path` where a relative path leads there.
+pub(crate) fn rebase_path(old: Option<&str>, path: &str, now: &str) -> Rebased {
+    let file = if is_absolute(now) {
+        now.to_owned()
+    } else {
+        match old {
+            Some(o) => sibling(Some(o), now),
+            None => return Rebased::Kept(now.to_owned()),
+        }
+    };
+    match relative_path(path, &file) {
+        Some(rel) => Rebased::Relative(rel),
+        None => Rebased::Absolute(file),
+    }
+}
+
 /// The part paths of `job` written to `path` (M2m.15, architecture §3: relative to the job
 /// file), one per part in order, and the warnings: each part's file, found from `old` (the
 /// file the job came from, if any), is named relative to `path`, so the job saved anywhere
@@ -809,19 +844,9 @@ pub(crate) fn rebased_part_paths(
     let mut paths = Vec::with_capacity(job.parts.len());
     let mut diagnostics = Vec::new();
     for (i, part) in job.parts.iter().enumerate() {
-        let now = &part.source.path;
-        let file = if is_absolute(now) {
-            Some(now.clone())
-        } else {
-            old.map(|o| sibling(Some(o), now))
-        };
-        let Some(file) = file else {
-            paths.push(now.clone());
-            continue;
-        };
-        match relative_path(path, &file) {
-            Some(rel) => paths.push(rel),
-            None => {
+        match rebase_path(old, path, &part.source.path) {
+            Rebased::Kept(p) | Rebased::Relative(p) => paths.push(p),
+            Rebased::Absolute(file) => {
                 diagnostics.push(Diagnostic::new(
                     Severity::Warning,
                     code::PART_PATHS_RELATIVE,
@@ -904,6 +929,10 @@ impl Command for Save {
         })?;
         if let Some(d) = ctx.session.job.as_mut() {
             d.set_part_paths(&paths);
+            // The undo and redo steps name the same files for the new file too, so a step
+            // undone after a save into another folder still finds its parts.
+            let old = d.path.clone();
+            d.rebase_history(|p| rebase_path(old.as_deref(), &path, p).path());
             d.mark_saved(path.clone());
         }
         Ok(Output {
