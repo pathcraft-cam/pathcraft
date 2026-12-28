@@ -47,6 +47,8 @@ pub mod waterline;
 pub mod zlevel;
 
 pub use context::Context;
+pub use context::PartEdge;
+pub use context::PartEdges;
 pub use context::SetupContext;
 pub use context::SetupFrame;
 pub use context::cancelled;
@@ -392,6 +394,10 @@ pub struct Diagnostic {
     /// JSON pointer into the job.
     pub pointer: String,
     pub message: String,
+    /// The place the diagnostic is about, where it has one: a point in the workpiece frame
+    /// (mm), such as a piece of `unreachable` material or a drilled hole's centre. The message
+    /// still names it in words; this is the place a front end can show.
+    pub at: Option<Vec3>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -458,11 +464,10 @@ pub fn cuts_faces(kind: &OpKind) -> bool {
     )
 }
 
-/// Whether the strategy of `kind` cuts by an `edges` selection (D137): none yet. The job takes
-/// edges for the chamfer (`pathcraft_job::OpKind::reads_edges`, M2j.14), whose strategy refuses
-/// them with `unsupported` at `geometry/select` until it bevels them (M2j.16).
-pub fn cuts_edges(_kind: &OpKind) -> bool {
-    false
+/// Whether the strategy of `kind` cuts by an `edges` selection (D137): the chamfer, which
+/// bevels the loops of picked edges of a STEP part (M2j.16, `chamfer::edges`).
+pub fn cuts_edges(kind: &OpKind) -> bool {
+    matches!(kind, OpKind::Chamfer(_))
 }
 
 /// The error for a face or edge selection `select` that the strategy of `kind` does not cut
@@ -597,6 +602,12 @@ pub fn reads_material(kind: &OpKind) -> bool {
         OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),
         OpKind::Adaptive(_) => true,
     }
+}
+
+/// A point of the drawing's plane for a message: `(x, y)` in mm to 0.001 mm, as the app shows
+/// lengths (`engrave::mm`), never a float's last digits (M2l.12).
+pub(crate) fn place(p: Vec2) -> String {
+    format!("({}, {})", engrave::mm(p.x), engrave::mm(p.y))
 }
 
 /// Whether an operation of `kind` plans with `Context::feed_cap`: Z-level roughing with adaptive
@@ -741,6 +752,7 @@ pub fn flute_depth(
             code: code::DEEPER_THAN_FLUTES,
             pointer: pointer.clone(),
             message,
+            at: None,
         }))
     };
     if tool.shank_d < d {

@@ -47,8 +47,10 @@ use egui::Ui;
 use pathcraft_engine::CommandError;
 use pathcraft_engine::base64;
 use pathcraft_engine::preview::MAX_SEGMENTS;
+use pathcraft_engine::preview::MoveClass;
 use pathcraft_engine::sim::ARC_FLAG;
 use pathcraft_engine::sim::MAX_CELLS;
+use pathcraft_engine::sim::NO_MOVE;
 use pathcraft_engine::sim::seg;
 use pathcraft_engine::sim_region::RegionColumns;
 use pathcraft_geom::m;
@@ -57,12 +59,25 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-/// Line classes of the playback (palette entries next to the move classes 0…8).
-pub const CLASS_SIM_RAPID: u32 = 9;
-pub const CLASS_SIM_FEED: u32 = 10;
+/// Line classes of the playback (palette entries next to the move classes 0…8): the tool,
+/// and the path's moves from [`CLASS_SIM_BASE`] on, one per move class ([`sim_class`]).
 pub const CLASS_TOOL: u32 = 11;
 /// A class no mask ever shows: the jump between files, which is not a move.
-pub const CLASS_HIDDEN: u32 = 15;
+pub const CLASS_HIDDEN: u32 = 12;
+/// The first of the path's classes: [`sim_class`] of a move class is this plus its id.
+pub const CLASS_SIM_BASE: u32 = 16;
+
+/// The line class of the playback's path for a move of class `c` (M2l.8): coloured as the
+/// preview colours `c`, and hidden with it, yet a class of its own, so the preview's classes
+/// stay hidden or dimmed apart from it.
+pub fn sim_class(c: MoveClass) -> u32 {
+    CLASS_SIM_BASE + u32::from(c.id())
+}
+
+/// Every class of the playback's path.
+pub fn sim_classes() -> impl Iterator<Item = u32> {
+    MoveClass::ALL.into_iter().map(sim_class)
+}
 
 /// The playback speeds offered: seconds of machine time per second of playback (`1×` is real
 /// time): 1× to 20× for a typical job, 50× and 100× for programs of an hour or more.
@@ -186,6 +201,9 @@ pub struct SimData {
     /// Segment `i` runs from `points[i]` to `points[i + 1]`.
     pub points: Vec<PathPoint>,
     pub classes: Vec<u8>,
+    /// One per segment: its move class (`MoveClass::id`, M2l.8), [`NO_MOVE`] for a jump; from
+    /// the rapids and feeds of `classes` when `sim.stock` sends none.
+    pub moves: Vec<u8>,
     /// Per step: the segments run once it has, its file and its line.
     pub step_ends: Vec<u32>,
     pub step_files: Vec<u32>,
@@ -723,6 +741,33 @@ impl SimData {
         }) {
             return Err(format!("{key}: segment {i} has the unknown class {b}"));
         }
+        let moves =
+            match path.get("moves_u8") {
+                Some(m) => {
+                    let key = format!("{p}/moves_u8");
+                    let m = m
+                        .as_str()
+                        .ok_or_else(|| format!("{key} is not a string"))
+                        .and_then(|t| base64::decode(t).map_err(|e| format!("{key}: {e}")))?;
+                    if m.len() != n {
+                        return Err(format!("{key}: {} move classes for {n} segments", m.len()));
+                    }
+                    if let Some((i, b)) = m.iter().enumerate().find(|&(_, &b)| {
+                        b != NO_MOVE && !MoveClass::ALL.iter().any(|c| c.id() == b)
+                    }) {
+                        return Err(format!("{key}: segment {i} has the unknown move class {b}"));
+                    }
+                    m
+                }
+                None => classes
+                    .iter()
+                    .map(|&b| match b & !ARC_FLAG {
+                        seg::RAPID => MoveClass::Rapid.id(),
+                        seg::FEED => MoveClass::Cut.id(),
+                        _ => NO_MOVE,
+                    })
+                    .collect(),
+            };
         let step_ends = words(path, p, "step_ends_u32", steps)?;
         if step_ends.windows(2).any(|w| w[0] > w[1]) || step_ends.iter().any(|&e| e as usize > n) {
             return Err(format!(
@@ -779,11 +824,24 @@ impl SimData {
             tools,
             points,
             classes,
+            moves,
             step_ends,
             step_files,
             step_lines,
             tool_changes,
         })
+    }
+
+    /// Segment `i`'s move class ([`SimData::moves`], or from its rapid or feed when there are
+    /// none); `None` for a jump or past the path.
+    pub fn move_of(&self, i: usize) -> Option<MoveClass> {
+        let b = *self.classes.get(i)? & !ARC_FLAG;
+        match (b, self.moves.get(i)) {
+            (seg::RAPID | seg::FEED, Some(&m)) => MoveClass::from_byte(m),
+            (seg::RAPID, None) => Some(MoveClass::Rapid),
+            (seg::FEED, None) => Some(MoveClass::Cut),
+            _ => None,
+        }
     }
 
     pub fn steps(&self) -> usize {
@@ -1231,14 +1289,6 @@ pub struct FieldMesh {
 /// Bytes of one square's indices.
 const SQUARE_BYTES: usize = 24;
 
-fn class_of(b: u8) -> u32 {
-    match b & !ARC_FLAG {
-        seg::RAPID => CLASS_SIM_RAPID,
-        seg::FEED => CLASS_SIM_FEED,
-        _ => CLASS_HIDDEN,
-    }
-}
-
 fn push_vertex(out: &mut Vec<u8>, p: [f64; 3], class: u32) {
     for v in p {
         out.extend_from_slice(&(v as f32).to_le_bytes());
@@ -1255,10 +1305,12 @@ pub fn build_path(
     let n = data.classes.len();
     let vertices = u32::try_from(data.points.len())
         .map_err(|_| "too many path points for the GPU's 32-bit indices".to_owned())?;
-    let last = data.classes.last().copied().unwrap_or(seg::RAPID);
+    let last = n.saturating_sub(1);
+    // A jump is hidden; the last point carries the last segment's class.
+    let class_at = |i: usize| data.move_of(i).map_or(CLASS_HIDDEN, sim_class);
     out.path = Vec::with_capacity(data.points.len().saturating_mul(LINE_VERTEX_BYTES));
     for (i, p) in data.points.iter().enumerate() {
-        let class = class_of(data.classes.get(i).copied().unwrap_or(last));
+        let class = class_at(i.min(last));
         push_vertex(
             &mut out.path,
             [0, 1, 2].map(|k| f64::from(p.tip[k]) - origin[k]),

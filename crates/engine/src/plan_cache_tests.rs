@@ -396,6 +396,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         cancel: _,
         fixtures: _,
         feed_cap: _,
+        part_edges: _,
     } = &c;
     let resolved: [(&str, &Edit); 15] = [
         ("op_pointer", &|c| c.op_pointer.push('1')),
@@ -435,7 +436,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         ],
         vec![[0, 1, 2]],
     );
-    let derived: [(&str, &Edit<'_>); 5] = [
+    let derived: [(&str, &Edit<'_>); 6] = [
         ("planar", &|c| c.planar = Some(Vec::new())),
         ("solid", &|c| {
             c.solid = mesh.as_ref().ok().map(|m| std::sync::Arc::new(m.clone()));
@@ -449,6 +450,10 @@ fn the_key_covers_every_input_of_a_strategy() {
         // From the part's file and the selection, both in the key (M2h.12).
         ("faces", &|c| {
             c.faces = Some(std::sync::Arc::from(vec![Some(0u32)]))
+        }),
+        // From the part's file and the selection, both in the key (M2j.16).
+        ("part_edges", &|c| {
+            c.part_edges = Some(std::sync::Arc::new(pathcraft_strategy::PartEdges::default()))
         }),
     ];
     for (name, f) in derived {
@@ -863,4 +868,33 @@ fn a_feed_edit_plans_adaptive_z_level_again_and_nothing_else() {
     assert_eq!(to_plan(&mut ctx), ["rough"]);
     run(&mut ctx).unwrap();
     assert_eq!(planned(), ["rough"]);
+}
+
+/// M2l.3: a `job.run` reports its stages to the context's progress handle, ending in the
+/// verification after every operation; the operations whose plans the cache held are named.
+#[test]
+fn a_run_reports_its_stages_and_the_cached_plans() {
+    use crate::progress::Progress;
+    use crate::progress::Stage;
+    let mut ctx = plate(&[]);
+    ctx.progress = Progress::new();
+    run(&mut ctx).unwrap();
+    tests_hook::take();
+    let s = ctx.progress.get().unwrap();
+    assert_eq!(s.stage, Stage::Verify);
+    assert_eq!((s.step, s.steps), (5, 6));
+    assert!(s.cached.is_empty(), "{s:?}");
+
+    // A feed: no strategy reads it, so every plan comes from the cache.
+    ok(
+        &mut ctx,
+        "op.update",
+        json!({ "id": "outline", "changes": { "feeds": { "cut": 900 } } }),
+    );
+    ctx.progress = Progress::new();
+    run(&mut ctx).unwrap();
+    assert_eq!(planned(), Vec::<String>::new());
+    let s = ctx.progress.get().unwrap();
+    assert_eq!(s.cached, ["face", "holes", "pocket", "outline"]);
+    assert_eq!(s.stage, Stage::Verify);
 }

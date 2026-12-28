@@ -359,7 +359,7 @@ fn tool_entry_flat() -> ToolEntry {
 /// since for the operations that cut with a cone are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
-    const SINCE: [&str; 12] = [
+    const SINCE: [&str; 13] = [
         "22-vcarve-letters",
         "28-chamfered-block",
         "29-engrave-plate",
@@ -370,6 +370,7 @@ fn files_from_before_the_cone_kinds_read_unchanged() {
         "34-pcb-isolation",
         "36-engrave-text",
         "42-chamfer-picked-slopes",
+        "45-chamfer-edges",
         "46-chamfer-below-stock-top",
         "47-inlay-pocket",
     ];
@@ -519,4 +520,87 @@ fn a_thread_mill_is_validated_at_its_field() {
     let errs = thread_job_errors(|v| v["tools"][4]["tool"]["cutter"]["angle"] = json!(60));
     assert_eq!(errs.len(), 1);
     assert_eq!(errs[0].code, code::PARSE);
+}
+
+/// D165: a shared field the operation's kind ignores (`OpKind::ignored_fields`) is an error at
+/// its pointer, naming the field and the kind; the fields a kind reads are not. Each field set
+/// on each kind, one at a time.
+#[test]
+fn a_field_the_kind_ignores_is_refused_at_its_pointer() {
+    use pathcraft_job::SharedField;
+    let value = |f: SharedField| -> (&'static str, &'static str, Value) {
+        match f {
+            SharedField::Top => ("heights", "top", json!(21)),
+            SharedField::StepDown => ("heights", "step_down", json!(1)),
+            SharedField::AllowanceXy => ("heights", "allowance_xy", json!(0.1)),
+            SharedField::AllowanceZ => ("heights", "allowance_z", json!(0.1)),
+            SharedField::RampFeed => ("feeds", "ramp", json!(200)),
+            SharedField::LeadFeed => ("feeds", "lead", json!(800)),
+            SharedField::Entry => ("linking", "entry", json!({ "ramp": { "angle": 3 } })),
+            SharedField::LeadIn => ("linking", "lead_in", json!({ "arc": { "r": 2 } })),
+            SharedField::LeadOut => ("linking", "lead_out", json!({ "arc": { "r": 2 } })),
+        }
+    };
+    let mut refused = 0;
+    for (name, kind) in every_kind() {
+        let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
+        for f in SharedField::ALL {
+            let (group, field, v) = value(f);
+            let errs = job_errors(|j| {
+                let op = &mut j["setups"][0]["operations"][0];
+                op["kind"] = kind.clone();
+                op[group][field] = v.clone();
+            });
+            let at = format!("/setups/0/operations/0{}", f.pointer());
+            let here: Vec<&DataError> = errs
+                .iter()
+                .filter(|e| e.location.to_string().starts_with(&at))
+                .collect();
+            if k.ignored_fields().contains(&f) {
+                // One error, the table's or the kind's own check with its reason.
+                assert_eq!(here.len(), 1, "{name} {}: {errs:?}", f.name());
+                if here[0].code == "ignored_field" {
+                    assert_eq!(
+                        here[0].message,
+                        format!(
+                            "`{}` has no effect on a `{name}` operation, whose kind does not \
+                             read it: remove it",
+                            f.name()
+                        )
+                    );
+                    assert!(!here[0].message.contains("(D"));
+                    refused += 1;
+                }
+            } else {
+                assert!(
+                    here.iter().all(|e| e.code != "ignored_field"),
+                    "{name} {}: {errs:?}",
+                    f.name()
+                );
+            }
+        }
+    }
+    // The audit's examples among them: a drill's step down, a facing's lead feed.
+    assert!(refused >= 10, "{refused}");
+    let errs = job_errors(|j| {
+        let op = &mut j["setups"][0]["operations"][0];
+        op["kind"] = json!({ "drill": {} });
+        op["heights"]["step_down"] = json!(1);
+        op["feeds"]["lead"] = json!(800);
+    });
+    let found = located(&errs);
+    for at in ["/heights/step_down", "/feeds/lead"] {
+        assert!(
+            found.contains(&("ignored_field", format!("/setups/0/operations/0{at}"))),
+            "{found:?}"
+        );
+    }
+    let errs = job_errors(|j| j["setups"][0]["operations"][0]["feeds"]["lead"] = json!(800));
+    assert!(
+        located(&errs).contains(&(
+            "ignored_field",
+            "/setups/0/operations/0/feeds/lead".to_owned()
+        )),
+        "{errs:?}"
+    );
 }
