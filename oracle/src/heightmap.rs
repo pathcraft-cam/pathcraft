@@ -1056,9 +1056,11 @@ impl Heightmap {
     /// stack of a +Z tool) swept while the tip moves from `a` to `b`, more than `noise` deep:
     /// `(depth, point, piece index)`. Each column within a piece's reach is the vertical segment
     /// of its material, from the stock's bottom (or the piece's lowest reach) to its height,
-    /// judged with [`crate::holder::Frustum::segment_depth`], the code the tri-dexel and the
-    /// exact check use. A column whose height stays within `noise` of the piece's bottom at the
-    /// lowest tip is skipped without a search.
+    /// judged with [`crate::holder::Frustum::column_depth`]: the search along the move of
+    /// [`crate::holder::Frustum::segment_depth`], the code the tri-dexel and the exact check use,
+    /// with the column's deepest point at each tip place in closed form. A column whose bound
+    /// ([`crate::holder::Frustum::column_bound`]) is within `noise` or no deeper than the deepest
+    /// found so far is skipped without a search: it cannot replace that one (#276).
     pub(crate) fn probe_pieces(
         &self,
         pieces: &[crate::holder::Frustum],
@@ -1067,7 +1069,6 @@ impl Heightmap {
         noise: f64,
     ) -> Option<(f64, Vec3, usize)> {
         let g = self.grid;
-        let u = Vec3::new(0.0, 0.0, 1.0);
         let tmin = a.z.min(b.z);
         let flat = |p: Vec3| Vec3::new(p.x, p.y, 0.0);
         let mut best: Option<(f64, Vec3, usize)> = None;
@@ -1086,12 +1087,17 @@ impl Heightmap {
                         continue;
                     }
                     let c = Vec3::new(g.cx(i), g.cy(j), 0.0);
-                    if crate::tilted::segment_distance(flat(a), flat(b), c, c) > r {
+                    let dist = crate::tilted::segment_distance(flat(a), flat(b), c, c);
+                    if dist > r {
                         continue;
                     }
-                    let p = Vec3::new(c.x, c.y, self.bottom.max(low));
-                    let q = Vec3::new(c.x, c.y, h);
-                    let (d, at) = f.segment_depth(u, a, b, p, q);
+                    // No point of the column can be deeper than this: a column that cannot
+                    // beat the noise or the deepest found so far is not searched (#276).
+                    let bound = f.column_bound(dist, h - tmin);
+                    if bound <= noise || best.is_some_and(|w| bound <= w.0) {
+                        continue;
+                    }
+                    let (d, at) = f.column_depth(a, b, c, self.bottom.max(low), h);
                     if d > noise && best.is_none_or(|w| d > w.0) {
                         best = Some((d, at, k));
                     }

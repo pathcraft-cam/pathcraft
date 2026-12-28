@@ -718,7 +718,12 @@ pub trait HeightField: StockModel {
      `shank_contact`. A tool with holder data also has its holder pieces judged on a table
      setup (M6.21, D118; `oracle/tests/holder_table.rs`), with the pieces and values of M6.9's
      rotary check (below): each heightmap column within a piece's reach is the vertical
-     segment of its material, judged with the same concave search (`Heightmap::probe_pieces`),
+     segment of its material (`Heightmap::probe_pieces`): along the move the same concave
+     search, at each tip place the column's deepest point in closed form (`Frustum::column_depth`),
+     and a column whose bound (its height above the piece's bottom, half the piece's height, its
+     larger radius less the column's distance from the move) cannot beat the noise or the
+     deepest found so far is not searched, so the deepest point is the same and a holder deep
+     in the stock costs no more than one clear of it (#276). Stock
      more than `height_noise_mm` inside a piece is `holder_contact`; the part more than
      `gouge_mm` inside, judged exactly, is `holder_contact`; any overlap with a fixture, judged
      exactly, is `fixture_contact`. The shank keeps the check above, so no piece is judged

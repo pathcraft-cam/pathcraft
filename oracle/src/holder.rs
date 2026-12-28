@@ -168,6 +168,69 @@ impl Frustum {
     }
 }
 
+impl Frustum {
+    /// The largest depth on `[lo, hi]` of the heights above the tip of the concave, piecewise
+    /// linear `h ↦ depth(h, rho)` and where: at an end or where two of its three terms meet
+    /// (module docs), so exact, with no search. `None` for an empty or non-finite interval.
+    fn column_max(&self, lo: f64, hi: f64, rho: f64) -> Option<(f64, f64)> {
+        if !(lo.is_finite() && hi.is_finite() && lo <= hi) {
+            return None;
+        }
+        let (k, cos) = (self.slope(), self.cos());
+        // The flank term is `c0 + kc·(h − z0)`.
+        let (c0, kc) = ((self.r0 - rho) * cos, k * cos);
+        let mut cand = [lo, hi, 0.5 * (self.z0 + self.z1), f64::NAN, f64::NAN];
+        // h − z0 = c0 + kc (h − z0).
+        if (1.0 - kc).abs() > 1e-12 {
+            cand[3] = self.z0 + c0 / (1.0 - kc);
+        }
+        // z1 − h = c0 + kc (h − z0).
+        if (1.0 + kc).abs() > 1e-12 {
+            cand[4] = (self.z1 - c0 + kc * self.z0) / (1.0 + kc);
+        }
+        let mut best: Option<(f64, f64)> = None;
+        for h in cand {
+            if !(h.is_finite() && h >= lo && h <= hi) {
+                continue;
+            }
+            let d = self.depth(h, rho);
+            if best.is_none_or(|b| d > b.0) {
+                best = Some((d, h));
+            }
+        }
+        best
+    }
+
+    /// [`Frustum::segment_depth`] for a vertical segment at the axis +Z: the column over `c`
+    /// (its x and y) from height `zlo` to `zhi`, the tip moving from `a` to `b`. The deepest
+    /// point of the column at one tip place is [`Frustum::column_max`]'s, exact; its value is
+    /// concave in the tip's place (the largest value of a jointly concave function over the
+    /// column, Boyd and Vandenberghe §3.2.5), searched along the move as `segment_depth`
+    /// searches it. `(depth, point)`; a negative depth outside.
+    pub fn column_depth(&self, a: Vec3, b: Vec3, c: Vec3, zlo: f64, zhi: f64) -> (f64, Vec3) {
+        let at = |t: f64| -> (f64, f64) {
+            let tip = a + (b - a) * t;
+            let (dx, dy) = (c.x - tip.x, c.y - tip.y);
+            let rho = (dx * dx + dy * dy).sqrt();
+            self.column_max(zlo - tip.z, zhi - tip.z, rho)
+                .map_or((f64::NEG_INFINITY, zlo), |(d, h)| (d, tip.z + h))
+        };
+        let (t, d) = max_concave(&|t: f64| at(t).0, (b - a).length());
+        (d, Vec3::new(c.x, c.y, at(t).1))
+    }
+
+    /// A bound from above on a positive [`Frustum::column_depth`] for a column of horizontal
+    /// distance at least `dist` from the move, reaching at most `top` above the lowest tip: no
+    /// point of it lies deeper than its height above the piece's bottom, half the piece's
+    /// height, or the piece's larger radius less `dist`. (Outside the piece the depth, being
+    /// negative, may lie above it; the bound is compared with positive values only.)
+    pub fn column_bound(&self, dist: f64, top: f64) -> f64 {
+        (top - self.z0)
+            .min(0.5 * (self.z1 - self.z0))
+            .min(self.rmax() - dist)
+    }
+}
+
 /// The largest value of the concave `g` on `[0, 1]` and where: `(t, g(t))`, to [`ACC`] over a
 /// parameter range of `len` mm, the ends included.
 pub(crate) fn max_concave(g: &dyn Fn(f64) -> f64, len: f64) -> (f64, f64) {
@@ -414,5 +477,73 @@ mod tests {
             Vec3::new(25.0, 10.25, 35.0),
         );
         assert!((d + 0.25).abs() < 1e-6, "{d}");
+    }
+
+    /// The column depth (#276) is the segment depth of the same vertical segment, by its closed
+    /// form at each tip place instead of a second search: narrowing, widening and straight
+    /// pieces, columns inside, on the flank, beside and above, moves along and across.
+    #[test]
+    fn the_column_depth_is_the_segment_depth_of_the_column() {
+        let pieces = [
+            cone(),
+            Frustum {
+                kind: Kind::Holder(0),
+                z0: 2.0,
+                z1: 20.0,
+                r0: 2.0,
+                r1: 20.0,
+            },
+            Frustum {
+                kind: Kind::Holder(0),
+                z0: 2.0,
+                z1: 20.0,
+                r0: 20.0,
+                r1: 20.0,
+            },
+        ];
+        let u = Vec3::new(0.0, 0.0, 1.0);
+        let moves = [
+            (Vec3::new(0.0, 0.0, -3.0), Vec3::new(30.0, 0.0, -3.0)),
+            (Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 0.0, -10.0)),
+            (Vec3::new(-5.0, 4.0, -1.0), Vec3::new(12.0, -7.0, -6.0)),
+        ];
+        let mut n = 0;
+        for f in &pieces {
+            for (a, b) in moves {
+                for (x, y) in [
+                    (0.0, 0.0),
+                    (15.0, 3.0),
+                    (7.0, 12.0),
+                    (40.0, 0.0),
+                    (-3.0, -9.5),
+                ] {
+                    for (zlo, zhi) in [(-20.0, 0.0), (-2.0, -1.0), (0.0, 30.0), (25.0, 50.0)] {
+                        let c = Vec3::new(x, y, 0.0);
+                        let (p, q) = (Vec3::new(x, y, zlo), Vec3::new(x, y, zhi));
+                        let (want, _) = f.segment_depth(u, a, b, p, q);
+                        let (got, at) = f.column_depth(a, b, c, zlo, zhi);
+                        assert!(
+                            (got - want).abs() < 1e-5,
+                            "{f:?} {a:?}->{b:?} at ({x}, {y}) {zlo}..{zhi}: {got} vs {want}"
+                        );
+                        // Never shallower than the search: the closed form is exact per tip.
+                        assert!(got >= want - 1e-9, "{got} vs {want}");
+                        assert!(at.z >= zlo - 1e-9 && at.z <= zhi + 1e-9 && at.x == x && at.y == y);
+                        // The bound holds where it is used: for a point inside the piece.
+                        let dist = crate::tilted::segment_distance(
+                            Vec3::new(a.x, a.y, 0.0),
+                            Vec3::new(b.x, b.y, 0.0),
+                            c,
+                            c,
+                        );
+                        if got > 0.0 {
+                            assert!(got <= f.column_bound(dist, zhi - a.z.min(b.z)) + 1e-12);
+                        }
+                        n += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(n, 180);
     }
 }
