@@ -989,8 +989,16 @@ pub struct Tabs {
     /// Height above `heights.bottom` (mm).
     pub height: f64,
     /// The tab's section along the curve. Default: `rect`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "TabShape::is_rect")]
     pub shape: TabShape,
+}
+
+impl TabShape {
+    /// Whether this is the default, `rect`, which a job leaves unwritten (D27: jobs from before
+    /// D149 read and write back unchanged).
+    pub fn is_rect(&self) -> bool {
+        *self == TabShape::Rect
+    }
 }
 
 /// The section of a profile's tab along the curve (D149).

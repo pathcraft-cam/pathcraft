@@ -3014,8 +3014,7 @@
         },
         "shape": {
           "description": "The tab's section along the curve. Default: `rect`.",
-          "$ref": "#/$defs/TabShape",
-          "default": "rect"
+          "$ref": "#/$defs/TabShape"
         },
         "width": {
           "description": "Length along the curve (mm), measured at the tool centre.",

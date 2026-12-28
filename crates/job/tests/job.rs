@@ -437,6 +437,15 @@ fn profile_pocket_and_drill_parse_with_defaults() {
         panic!()
     };
     assert_eq!(p.tabs.map(|t| t.shape), Some(TabShape::Rect));
+    // The default is not written: a job from before D149 writes back as it was (D27).
+    let tabs_of = |job: &Job| {
+        let v: serde_json::Value = serde_json::from_str(&job.to_json()).unwrap();
+        v["setups"][0]["operations"][0]["kind"]["profile"]["tabs"].clone()
+    };
+    assert_eq!(
+        tabs_of(&parse(&full).unwrap()),
+        json!({ "count": 4, "width": 5.0, "height": 1.5 })
+    );
     let tri = planar(json!({ "profile": {
         "tabs": { "count": 2, "width": 8, "height": 2, "shape": "triangle" }
     }}));
@@ -445,6 +454,7 @@ fn profile_pocket_and_drill_parse_with_defaults() {
     };
     assert_eq!(p.tabs.map(|t| t.shape), Some(TabShape::Triangle));
     let job = parse(&tri).unwrap();
+    assert_eq!(tabs_of(&job)["shape"], json!("triangle"));
     assert_eq!(
         parse(&serde_json::from_str(&job.to_json()).unwrap()).unwrap(),
         job
