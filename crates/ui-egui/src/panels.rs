@@ -306,6 +306,9 @@ pub(crate) struct Panes {
     /// while the pointer was down (a drag of its edge).
     last: [Option<f32>; 3],
     dragged: bool,
+    /// The bottom panel was drawn one line high this frame ([`Shell::bottom_one_line`]): its
+    /// height is not one the user gave it.
+    pub bottom_line: bool,
 }
 
 /// The frame of a collapsed side panel's strip: the panel's colour, a narrow margin.
@@ -361,7 +364,7 @@ impl Shell {
 
     /// The size `pane` was drawn at last frame, while it was open.
     fn drawn_size(&self, pane: Pane) -> Option<f32> {
-        if self.is_collapsed(pane) {
+        if self.is_collapsed(pane) || (pane == Pane::Bottom && self.panes.bottom_line) {
             return None;
         }
         let r = self.regions;
@@ -427,6 +430,11 @@ impl Shell {
     /// pointer is released (a window that grows or shrinks changes none), and the bottom panel
     /// opens on a blocking finding or a new error while it is collapsed.
     pub(crate) fn panels_after_frame(&mut self, ctx: &egui::Context) {
+        // A tab chosen or a calculation finished in this frame changes the bottom panel's
+        // height (M2l.2): drawn again at once.
+        if self.panes.bottom_line != (!self.is_collapsed(Pane::Bottom) && self.bottom_one_line()) {
+            ctx.request_repaint();
+        }
         let (down, released) = ctx.input(|i| (i.pointer.any_down(), i.pointer.any_released()));
         let now = Pane::ALL.map(|p| self.drawn_size(p));
         for (n, l) in now.iter().zip(self.panes.last) {

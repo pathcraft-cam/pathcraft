@@ -121,6 +121,8 @@ fn view_scene_lists_a_drawings_circles() {
         .collect();
     assert_eq!(circles.len(), 12);
     assert!(circles.windows(2).all(|w| w[0] < w[1]) && circles.iter().all(|&i| i < n));
+    // M2l.15: each circle's diameter, in the same order: the drawing's are Ø 6.5 mm.
+    assert_eq!(part["curve_circle_diameters"], json!(vec![6.5; 12]));
 }
 
 /// A drawing of a rectangle has no circles: the list is there, empty.
@@ -137,6 +139,7 @@ fn view_scene_lists_no_circles_of_a_rectangle() {
         .invoke(&mut ctx, "view.scene", json!({ "path": "c/job.json" }))
         .unwrap();
     assert_eq!(v["value"]["parts"][0]["curve_circles"], json!([]));
+    assert_eq!(v["value"]["parts"][0]["curve_circle_diameters"], json!([]));
 }
 
 /// The faces' kinds of a rotary setup's operation are read along +Z of its frame only where it

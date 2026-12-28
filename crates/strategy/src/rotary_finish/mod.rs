@@ -849,6 +849,8 @@ impl<'a> Radial<'a> {
                     num(from),
                     num(to)
                 ),
+                // A stretch along the axis, not one place: the pointer names the fixture.
+                at: None,
             });
         }
         Ok(Radial {
@@ -1074,6 +1076,8 @@ impl<'a> Radial<'a> {
                     num(b.x),
                     num(deg(b.q)),
                 ),
+                // Where the first stretch starts, on the stock's reach.
+                at: Some(self.turn.tip(a, self.r_s)),
             });
         }
     }
@@ -1099,6 +1103,8 @@ impl<'a> Radial<'a> {
                     num(l.first.x),
                     num(deg(l.first.q)),
                 ),
+                // The tip at the first lifted cutter location.
+                at: Some(self.turn.tip(l.first, self.floor)),
             });
         }
     }
@@ -1180,6 +1186,11 @@ impl<'a> Radial<'a> {
 
     pub(crate) fn turn_name(&self) -> &str {
         &self.turn.name
+    }
+
+    /// The point at `at`, `rho` from the axis along its radial tool axis (a diagnostic's place).
+    pub(crate) fn place(&self, at: Param, rho: f64) -> Vec3 {
+        self.turn.tip(at, rho)
     }
 
     pub(crate) fn op_pointer(&self) -> &str {

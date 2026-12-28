@@ -206,6 +206,8 @@ pub fn plan(
                 num(deg(a.q)),
                 num(bottom)
             ),
+            // Where the first stretch starts, at the bottom the levels reach there.
+            at: Some(radial.place(a, bottom)),
         });
     }
 
@@ -283,6 +285,8 @@ fn undercuts(radial: &mut Radial<'_>, runs: &[Vec<Sample>]) {
     if let Some((at, outer, inner)) = first {
         let name = radial.turn_name().to_owned();
         let pointer = format!("{}/geometry/part", radial.op_pointer());
+        // Where the radial line leaves the part above the stock it cannot reach.
+        let place = radial.place(at, inner);
         radial.diagnostics.push(Diagnostic {
             severity: Severity::Warning,
             code: UNREACHABLE,
@@ -297,6 +301,7 @@ fn undercuts(radial: &mut Radial<'_>, runs: &[Vec<Sample>]) {
                 num(inner),
                 num(outer)
             ),
+            at: Some(place),
         });
     }
 }

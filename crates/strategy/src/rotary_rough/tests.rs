@@ -194,6 +194,9 @@ fn an_undercut_is_warned_with_its_place() {
         .and_then(|n| n.parse().ok())
         .unwrap();
     assert!((8.99..=9.0).contains(&inner), "{}", d.message);
+    // Its place: where the line leaves the sleeve, under it.
+    let p = d.at.expect("the undercut has a place");
+    assert!((10.0..=20.0).contains(&p.x) && (v3(0.0, p.y, p.z).length() - inner).abs() < 1e-3);
     // A plain bar has none.
     let plain = super::plan(
         &rough(0.5, RotaryPasses::Around),
