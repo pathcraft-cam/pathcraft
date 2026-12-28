@@ -61,8 +61,10 @@ impl worker::Engine for Engine {
         id: &str,
         params: Value,
         cancel: pathcraft_engine::Cancel,
+        progress: pathcraft_engine::Progress,
     ) -> Result<Value, CommandError> {
         self.ctx.cancel = cancel;
+        self.ctx.progress = progress;
         self.registry.invoke(&mut self.ctx, id, params)
     }
 }
