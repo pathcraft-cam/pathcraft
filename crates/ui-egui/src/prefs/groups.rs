@@ -185,6 +185,11 @@ pub const ROWS: &[Row] = &[
     },
     Row {
         group: Group::NewJobs,
+        label: super::new_op::ENTRY,
+        words: "new operation entry plunge ramp helix angle radius",
+    },
+    Row {
+        group: Group::NewJobs,
         label: super::new_op::LEAD_IN,
         words: "new operation lead-in lead in arc line radius length",
     },

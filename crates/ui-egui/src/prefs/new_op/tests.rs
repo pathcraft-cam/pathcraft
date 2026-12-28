@@ -59,6 +59,7 @@ const CORPUS: [(&str, &[u8], &str, &[u8]); 5] = [
 fn every_default() -> OpDefaults {
     OpDefaults {
         retract: Some(RetractPref::Full),
+        entry: None,
         lead_in: Some(LeadPref::Arc(1.5)),
         lead_out: Some(LeadPref::Line(2.0)),
         allowance_xy: Some(0.2),
@@ -509,5 +510,194 @@ fn the_dialog_sets_the_defaults() {
             stepover: Some(0.35),
             ..OpDefaults::default()
         }
+    );
+}
+
+/// M2l.18: the default entry round-trips in the job format's encoding; an entry the format
+/// would refuse is a problem and left unset.
+#[test]
+fn the_default_entry_round_trips_and_a_bad_one_is_a_problem() {
+    for (entry, v) in [
+        (EntryPref::Plunge, json!("plunge")),
+        (
+            EntryPref::Ramp { angle: 4.0 },
+            json!({ "ramp": { "angle": 4.0 } }),
+        ),
+        (
+            EntryPref::Helix { r: 1.5, angle: 2.5 },
+            json!({ "helix": { "r": 1.5, "angle": 2.5 } }),
+        ),
+    ] {
+        let d = OpDefaults {
+            entry: Some(entry),
+            ..OpDefaults::default()
+        };
+        let bytes = stored(d);
+        assert_eq!(
+            Prefs::parse(&bytes),
+            (
+                Prefs {
+                    new_op: d,
+                    ..Prefs::default()
+                },
+                Vec::new()
+            )
+        );
+        let file: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(file["new_operation"]["entry"], v);
+    }
+    for x in [
+        json!("helix"),
+        json!({ "ramp": { "angle": 0 } }),
+        json!({ "ramp": { "angle": 91 } }),
+        json!({ "ramp": { "angle": 3, "r": 1 } }),
+        json!({ "helix": { "angle": 3 } }),
+        json!({ "helix": { "r": -1, "angle": 3 } }),
+        json!({ "spiral": { "angle": 3 } }),
+        json!(7),
+    ] {
+        let file = json!({ "schema": PREFS_SCHEMA, "new_operation": { "entry": x } });
+        let (p, problems) = Prefs::parse(file.to_string().as_bytes());
+        assert_eq!(problems.len(), 1, "{x}: {problems:?}");
+        assert!(problems[0].contains("default entry"), "{}", problems[0]);
+        assert_eq!(p.new_op.entry, None, "{x}");
+    }
+}
+
+/// M2l.18: the dialog's entry reads its angle in degrees and its radius in the dialog's units,
+/// and asks for what a ramp or a helix needs.
+#[test]
+fn the_dialog_reads_the_default_entry() {
+    let mut d = OpDraft {
+        entry: "helix".into(),
+        entry_angle: "2.5".into(),
+        entry_r: "0.05".into(),
+        ..OpDraft::default()
+    };
+    let read = d.read(Units::Inch).expect("reads");
+    assert_eq!(
+        read.entry,
+        Some(EntryPref::Helix {
+            r: 0.05 * 25.4,
+            angle: 2.5
+        })
+    );
+    d.convert(Units::Inch, Units::Mm);
+    assert_eq!(
+        (d.entry_r.as_str(), d.entry_angle.as_str()),
+        ("1.27", "2.5")
+    );
+    assert_eq!(OpDraft::of(&read, Units::Mm), d);
+    for (entry, angle, r, why) in [
+        ("ramp", "", "", "needs its angle"),
+        ("ramp", "95", "", "at most 90"),
+        ("helix", "3", "", "needs its radius"),
+        ("helix", "3", "0", "above 0"),
+    ] {
+        let d = OpDraft {
+            entry: entry.into(),
+            entry_angle: angle.into(),
+            entry_r: r.into(),
+            ..OpDraft::default()
+        };
+        let e = d.read(Units::Mm).expect_err(entry);
+        assert!(e.contains(why), "{entry} {angle} {r}: {e}");
+    }
+    let plunge = OpDraft {
+        entry: "plunge".into(),
+        ..OpDraft::default()
+    };
+    assert_eq!(
+        plunge.read(Units::Mm).unwrap().entry,
+        Some(EntryPref::Plunge)
+    );
+}
+
+/// M2l.18: a new pocket starts with the default entry, which *Add the operation* writes into
+/// the job; adaptive clearing, which makes its own entries (D71), has no entry field and keeps
+/// them.
+#[test]
+fn a_new_operation_starts_with_the_default_entry_where_it_takes_one() {
+    let helix = OpDefaults {
+        entry: Some(EntryPref::Helix { r: 1.5, angle: 2.5 }),
+        ..OpDefaults::default()
+    };
+    let mut h = shell_over(1, Some(&stored(helix)));
+    open_new(&mut h, "Add pocket");
+    let form = new_op_form(&h);
+    let value = |k: &str| form.values.get(k).cloned().unwrap_or_default();
+    assert_eq!(value("/linking/entry#"), "helix");
+    assert_eq!(value("/linking/entry/helix/r"), "1.5");
+    assert_eq!(value("/linking/entry/helix/angle"), "2.5");
+    for key in ["/linking/entry/helix/r", "/linking/entry/helix/angle"] {
+        assert_eq!(
+            form.sources.get(key).map(|(_, s)| s.as_str()),
+            Some(SOURCE),
+            "{key}: {:?}",
+            form.sources
+        );
+    }
+    assert!(!form.changed());
+    let mut s = Script::new(&mut h);
+    s.type_into("Bottom (mm)", "-2");
+    for (label, v) in [
+        ("Spindle (rpm)", "10000"),
+        ("Cut feed (mm/min)", "800"),
+        ("Plunge feed (mm/min)", "300"),
+    ] {
+        s.type_into(label, v);
+    }
+    s.click("Add the operation");
+    let job = h.state().job().expect("job").clone();
+    let op = job["setups"][0]["operations"]
+        .as_array()
+        .and_then(|o| o.last())
+        .expect("added")
+        .clone();
+    assert_eq!(
+        op["linking"]["entry"],
+        json!({ "helix": { "r": 1.5, "angle": 2.5 } }),
+        "{op} {:?}",
+        h.state().problem_lines()
+    );
+
+    let mut h = shell_over(4, Some(&stored(helix)));
+    open_new(&mut h, "Add adaptive clearing");
+    let form = new_op_form(&h);
+    assert_eq!(
+        form.source.pointer("/linking/entry"),
+        None,
+        "{}",
+        form.source
+    );
+    assert!(!form.sources.contains_key("/linking/entry/helix/r"));
+}
+
+/// M2l.18: the dialog's *Default entry* asks for the angle of a ramp and a helix and the
+/// radius of a helix, and stores what it reads.
+#[test]
+fn the_dialog_sets_the_default_entry() {
+    use crate::prefs::APPLY;
+    use crate::prefs::PREFERENCES;
+    let mut h = shell_over(1, None);
+    let mut s = Script::new(&mut h);
+    s.click(PREFERENCES);
+    s.click(&crate::prefs::groups::group_label(
+        crate::prefs::groups::Group::NewJobs,
+    ));
+    let angle = format!("{ENTRY_ANGLE} (deg)");
+    let radius = format!("{ENTRY_RADIUS} (mm)");
+    assert!(s.h.query_by_label(&angle).is_none());
+    s.choose(ENTRY, "Ramp");
+    assert!(s.h.query_by_label(&radius).is_none());
+    s.choose(ENTRY, "Helix");
+    s.type_into(&angle, "2.5");
+    assert!(s.h.get_by_label(APPLY).accesskit_node().is_disabled());
+    s.type_into(&radius, "1.5");
+    assert!(!s.h.get_by_label(APPLY).accesskit_node().is_disabled());
+    s.click(APPLY);
+    assert_eq!(
+        s.shell().prefs().new_op.entry,
+        Some(EntryPref::Helix { r: 1.5, angle: 2.5 })
     );
 }
