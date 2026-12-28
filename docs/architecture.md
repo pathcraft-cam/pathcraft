@@ -483,13 +483,17 @@ a revised file, a picked face is carried only where the new file has a face of e
 triangles, bit for bit in file coordinates, and takes that face's index there; every other
 picked face leaves the selection with a warning naming the operation and the face, and an
 operation left with no face is switched off (`enabled: false`), its selection set to `all`
-(an empty or stale selection is invalid even on an operation switched off), with a warning
-naming it and its lost faces. Without the old
+(an empty or stale selection is invalid on an operation switched on), with a warning
+naming it and its lost faces. A kind that needs picked faces (a 3D pocket, a chamfer, a thread)
+has no `all`: it stays switched off and keeps its stale picks, which the validator accepts only
+on an operation switched off, with a warning naming it; switching it on is refused until its
+faces are picked again (D171). Without the old
 file's geometry every picked face warns. A moved file (the same SHA-256) keeps everything. Why:
 the replace goes through, and nothing is cut from a face nobody picked; identical triangles need
-no tolerance. Rejected: refusing the replace while an operation would be left without a face,
-refusing a revised file while any face is picked, and keeping faces by index, which a CAD
-re-export renumbers.
+no tolerance; the stale picks show the user what to pick again. Rejected: refusing the replace
+while an operation would be left without a face, refusing a revised file while any face is
+picked, keeping faces by index, which a CAD re-export renumbers, and removing an operation that
+has no `all` in the replace's undo step.
 
 Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline,
 on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j, and the thread, D139; a strategy
