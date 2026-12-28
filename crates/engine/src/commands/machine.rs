@@ -115,6 +115,9 @@ impl Command for List {
                         { "name": "Y", "kind": "linear", "dir": [0.0, 1.0, 0.0], "min": 0.0, "max": 300.0 },
                         { "name": "Z", "kind": "linear", "dir": [0.0, 0.0, 1.0], "min": -80.0, "max": 0.0 }
                     ],
+                    "min_rpm": 8000.0,
+                    "max_rpm": 24000.0,
+                    "max_cut": 4000.0,
                     "notes": "A generic 3-axis desktop router for tests and examples; not a product. Limits are typical values, check your machine."
                 }]))),
             }],
