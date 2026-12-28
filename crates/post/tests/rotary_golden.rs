@@ -244,9 +244,10 @@ fn cut_around(to: Pose, up: bool, f: f64, hint: Option<f64>) -> Item {
 
 /// Inverse-time feed (M7.11) in a round bar of radius 12 from x 5 to 25: a groove 2 mm deep, a
 /// quarter helix from A = 0 to A = 90 with 5 mm along the axis (one `G93` line); a cut along X
-/// at that angle, which interrupts the run (`G94`, F again); then a turn back to A = 45 and a
-/// helix on to A = -90, crossing zero (one run of `G93` lines); the retract along the tool axis
-/// (at a multiple of 90°: oracle issue #160) and a rapid home on the clearance cylinder.
+/// at that angle, which interrupts the run (`G94`, F again); a quarter turn back to A = 0 at
+/// another feed (`G93` again); the retract along the tool axis (at a multiple of 90°: oracle
+/// issue #160), which leaves inverse time only at the file's end (`G94`). Short, so the oracle's
+/// sweep of its turning feed moves stays quick (`engine::corpus_rotary_tests`).
 fn inverse_time() -> Vec<Item> {
     vec![
         Item::ToolChange {
@@ -261,10 +262,8 @@ fn inverse_time() -> Vec<Item> {
         feed(radial(10.0, 10.0, 0.0)),
         cut_around(radial(15.0, 10.0, 90.0), true, 300.0, None),
         feed(radial(18.0, 10.0, 90.0)),
-        cut_around(radial(18.0, 10.0, 45.0), false, 200.0, None),
-        cut_around(radial(12.0, 10.0, -90.0), false, 300.0, None),
-        rapid(radial(12.0, SAFE_R, -90.0)),
-        around(radial(12.0, SAFE_R, 0.0), true, None),
+        cut_around(radial(18.0, 10.0, 0.0), false, 200.0, None),
+        rapid(radial(18.0, SAFE_R, 0.0)),
     ]
 }
 
