@@ -152,3 +152,56 @@ fn a_join_never_crosses_an_island() {
     let out = joined(&zone, vec![a, b], 10.0);
     assert_eq!(out.len(), 2, "{out:?}");
 }
+
+fn polygon(cx: f64, cy: f64, r: f64, n: usize) -> Vec<Vec2> {
+    (0..n)
+        .map(|k| {
+            let a = 2.0 * pathcraft_geom::m::PI * k as f64 / n as f64;
+            v(
+                cx + r * pathcraft_geom::m::cos(a),
+                cy + r * pathcraft_geom::m::sin(a),
+            )
+        })
+        .collect()
+}
+
+/// A way made of moves shorter than the stepover never covers itself: along a 360-sided wall
+/// from one pass to the other, every move lies beside uncut stock, so the passes stay two
+/// chains (each move was checked against the moves before it in the same way, so 63 mm of the
+/// wall were cut as a slot at the pass feed).
+#[test]
+fn a_way_of_short_moves_never_covers_itself() {
+    for n in [8, 360] {
+        let outer = Polyline::new(
+            polygon(0.0, 0.0, 20.0, n)
+                .into_iter()
+                .map(Vertex::line)
+                .collect(),
+            true,
+        )
+        .unwrap();
+        let outer = Region::new(outer, Vec::new()).unwrap();
+        let hole = square(-8.0, -8.0, 8.0, 8.0);
+        let zone = pathcraft_geom::difference(&[outer], &[hole], OffsetLimits::default()).unwrap();
+        let a = Track::lines(vec![v(18.0, 0.0), v(20.0, 0.0)]);
+        let b = Track::lines(vec![v(-20.0, 0.0), v(-18.0, 0.0)]);
+        let out = joined(&zone, vec![a, b], 2.5);
+        assert_eq!(out.len(), 2, "{n} sides: {out:?}");
+    }
+}
+
+/// A ring of short chords beside uncut stock does not go into a chain as a detour: only its
+/// near side lies within the stepover of the chain, and its chords never cover each other.
+#[test]
+fn a_ring_of_short_chords_beside_uncut_stock_stays_out() {
+    let zone = vec![square(0.0, 0.0, 40.0, 40.0)];
+    // A detour leaves from a point of the chain: one every millimetre along y = 10.
+    let mut line: Vec<Vec2> = (2..=38).map(|x| v(x as f64, 10.0)).collect();
+    line.push(v(38.0, 30.0));
+    let a = Track::lines(line);
+    let mut pts = polygon(20.0, 15.0, 3.0, 64);
+    pts.push(pts[0]);
+    let ring = Track::lines(pts);
+    let out = joined(&zone, vec![a, ring], 2.5);
+    assert_eq!(out.len(), 2, "{out:?}");
+}

@@ -159,14 +159,16 @@ impl Cut {
         }
     }
 
-    /// Whether every move of `t`, in its order, lies within the reach of what is cut before it
-    /// (the moves before it in `t` included); each is added as it is checked, so a caller that
-    /// gets `false` rolls back.
+    /// Whether every move of `t` lies within the reach of what was cut before `t`; its own moves
+    /// never count for each other, so a track of moves shorter than the reach cannot cover
+    /// itself. The moves are added when all pass (a caller that adds more and then gives up
+    /// rolls back).
     fn take(&mut self, t: &Track) -> bool {
-        for (a, b, less) in pieces(t) {
-            if !self.covers(a, b, less) {
-                return false;
-            }
+        let moves = pieces(t);
+        if !moves.iter().all(|&(a, b, less)| self.covers(a, b, less)) {
+            return false;
+        }
+        for (a, b, less) in moves {
             self.add_seg(a, b, less);
         }
         true
