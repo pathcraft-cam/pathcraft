@@ -619,3 +619,17 @@ fn a_later_cut_through_the_tab_is_named() {
         );
     });
 }
+
+/// A bridge the job does not declare as a tab keeps the frame on the part: the program leaves
+/// a tab the job does not ask for, and the frame it joins to the part is leftover, not scrap.
+#[test]
+fn stock_joined_to_the_part_by_an_undeclared_bridge_stays_leftover() {
+    let r = one_square(TOP, Some(HELD), BOTTOM, None);
+    assert!(scrap_of(&r).is_empty(), "{}", r.to_json());
+    let left = leftover_of(&r);
+    assert!(
+        left.iter().any(|f| f.value.unwrap() > 5.9),
+        "{}",
+        r.to_json()
+    );
+}

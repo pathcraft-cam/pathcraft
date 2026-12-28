@@ -370,6 +370,11 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
         "Material stays where the job means to leave it (a holding tab): remove it after \
          machining.",
     ),
+    (
+        "scrap",
+        "The material is cut away from the part and stays in the frame or falls out, so nothing \
+         of it is left on the part.",
+    ),
     // The pipeline's warnings met most often.
     (
         "unreachable",
