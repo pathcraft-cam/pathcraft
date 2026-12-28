@@ -18,7 +18,7 @@ use crate::view3d::ViewState;
 use crate::view3d::buffers;
 use crate::view3d::failed::FindingMark;
 use crate::view3d::failed::dim;
-use crate::view3d::playback::CLASS_SIM_FEED;
+use crate::view3d::playback::sim_class;
 use pathcraft_engine::Location;
 use pathcraft_engine::Severity;
 use pathcraft_engine::preview::MoveClass;
@@ -108,7 +108,7 @@ fn a_failing_calculation_is_drawn_dimmed_with_its_findings_marked() {
     assert_eq!(failed.data.setup, "top");
     assert!(failed.data.steps() > 0);
     assert!(v.has_path() && v.dimmed());
-    let feed = CLASS_SIM_FEED as usize;
+    let feed = sim_class(MoveClass::Cut) as usize;
     assert_eq!(v.line_palette()[feed], dim(buffers::palette()[feed]));
     assert_ne!(v.line_palette()[feed], buffers::palette()[feed]);
     // A mark at each finding's point, in its severity's colour.

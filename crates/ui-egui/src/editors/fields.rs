@@ -289,6 +289,46 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     {
         variants.push(faces_variant());
     }
+    // A chamfer on a STEP part picks its B-rep edges in the 3D view instead (M2j.17, D137),
+    // with the part file they count in, kept and never shown. The job refuses edges of a
+    // drawing; the geometry mode picks the kind the part has.
+    if crate::view3d::filter::usable_by(kind).contains(crate::view3d::filter::PickKind::Edge) {
+        variants.push(Variant::with(
+            "edges",
+            vec![
+                Field::new(
+                    "Edges",
+                    "",
+                    Kind::IntList {
+                        first: 1,
+                        one: "edge",
+                        many: "edges",
+                    },
+                )
+                .hint("Chosen in the 3D view with Select geometry")
+                .tooltip(
+                    "The edges of the STEP part this chamfer bevels: its B-rep edges, numbered \
+                     from 1 in the file's order, as the 3D view names them (Edge 1). Select \
+                     geometry picks them in the 3D view, a click taking the edge's whole chain \
+                     round the flat face above it. The job file counts from 0 and records the \
+                     file they were chosen in: after the part's file changes, they are chosen \
+                     again.",
+                ),
+                Field::new(
+                    "",
+                    "#file",
+                    Kind::Kept {
+                        at: "/geometry/faces_sha256",
+                    },
+                )
+                .hint("The part file the edges were chosen in; kept, not shown")
+                .tooltip(
+                    "The SHA-256 of the part file the edges count in, recorded with them (the \
+                     job file's faces_sha256).",
+                ),
+            ],
+        ));
+    }
     let selection = Field::new(
         "Selection",
         "/geometry/select",
@@ -302,8 +342,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     .tooltip(
         "All of the part: every contour or region. Contours: the ones chosen in the 3D view \
          with Select geometry (open ones too). Faces: the faces of a 3D part chosen in the 3D \
-         view (waterline; a pocket's floor and walls). Facing, Z-level roughing and raster \
-         finishing work on the whole part only.",
+         view (waterline; a pocket's floor and walls). Edges: the edges of a STEP part picked in \
+         the 3D view (chamfer). Facing, Z-level roughing and raster finishing work on the whole \
+         part only.",
     );
     // Profile, pocket and drill choose their contours in the 3D view (M2d.1).
     let select_geometry = Field::new(
@@ -873,10 +914,23 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             ],
         ),
         "waterline" => (
-            vec![slope_field(
-                &k,
-                "waterline from 45°, beside a raster up to 45°",
-            )],
+            vec![
+                slope_field(&k, "waterline from 45°, beside a raster up to 45°"),
+                // M2m.9: the levels spaced by the surface's slope.
+                Field::num("Stepover along surface (mm)", &format!("{k}/stepover"))
+                    .default_text("from the step down")
+                    .hint(&format!(
+                        "Distance between levels along the surface, in {}",
+                        c.units.length()
+                    ))
+                    .tooltip(
+                        "Empty (the default): the levels lie evenly, at most the step down \
+                         apart. Set: they lie closer over shallow faces, so that at most this \
+                         much of the surface lies between two levels (this times the sine of \
+                         the slope apart), and still at most the step down apart. Above 0 and \
+                         at most the tool diameter.",
+                    ),
+            ],
             vec![
                 dir(),
                 Field::new("Flat-area levels", &format!("{k}/flat_levels"), Kind::Bool)

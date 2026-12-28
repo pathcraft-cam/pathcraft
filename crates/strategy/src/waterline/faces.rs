@@ -156,6 +156,20 @@ impl Selected {
         })
     }
 
+    /// The lowest point of the selected faces (M2m.9: a faces waterline's default bottom).
+    pub fn lowest(&self) -> f64 {
+        self.by_face
+            .values()
+            .flatten()
+            .flat_map(|t| t.iter().map(|p| p.z))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// The selected triangles not turned down: the surface the loops finish.
+    pub fn touchable(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        self.touchable.iter().map(|t| t.0)
+    }
+
     /// Whether no selected triangle can be touched (every one is turned down).
     pub fn untouchable(&self) -> bool {
         self.touchable.is_empty()
@@ -174,7 +188,7 @@ impl Selected {
 }
 
 /// Whether triangle `t` is turned down (its normal by more than [`DOWN_COS`] below the plane).
-fn faces_down(t: &[Vec3; 3]) -> bool {
+pub(super) fn faces_down(t: &[Vec3; 3]) -> bool {
     let n = (t[1] - t[0]).cross(t[2] - t[0]);
     let len = n.length();
     len > 0.0 && n.z / len < -DOWN_COS

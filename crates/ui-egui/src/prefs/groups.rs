@@ -443,7 +443,7 @@ pub(super) fn libraries_ui(
                 theme::Severity::Warning,
                 format!(
                     "Remove the tool library `{name}`? Its file is set aside (renamed, not \
-                     deleted). Jobs that use it keep their own copies of its tools (D119); \
+                     deleted). Jobs that use it keep their own copies of its tools; \
                      opening them gives a notice that the library is missing."
                 ),
             );

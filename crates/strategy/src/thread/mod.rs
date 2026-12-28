@@ -727,7 +727,7 @@ impl Strategy for Thread {
                     "the teeth of {} are too narrow at the crest for a pitch of {p} mm: with \
                      their flanks on the thread's, the crest reaches {past:.4} mm past \
                      {root_name}, more than the {limit:.4} mm the root may lie deeper (ISO \
-                     965-1, D116); a flat crest must be at least {narrowest:.4} mm wide",
+                     965-1); a flat crest must be at least {narrowest:.4} mm wide",
                     tool_desc(),
                 ),
             );
