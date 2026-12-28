@@ -26,7 +26,8 @@
 //!   V-bit, feeds and step down, `inlay: { of, glue_gap, depth, margin }`, on the mirrored part.
 //!   What the format derives (the plug's start depth, floor and drawing, the clearing pockets'
 //!   part, regions, floor and allowance) is not written. A carving without a clearing pocket
-//!   gets a plug without one: the engine says when the plug's floor stands uncleared.
+//!   gets a plug without one: the engine says when the plug's floor stands uncleared, and the
+//!   plug's editor adds its pockets as a carving's does (`editors::floor_clearing`).
 //!
 //!   An origin at a point of its own (`explicit`, or a `part_point` of the pocket's part, which
 //!   becomes the mirrored part's) is mirrored with the part; a `part_point` of another part is
