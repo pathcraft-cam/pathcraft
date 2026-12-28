@@ -257,6 +257,7 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
             "{}, measured along the tool axis below the part's surface",
             super::width_message(tool, depth, width)
         ),
+        at: None,
     }];
     let top = stock.max.z;
     let mut chains = Vec::new();
@@ -289,6 +290,7 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
                     "contour {no} has no length; it is not engraved",
                     no = crate::contour_number(ci)
                 ),
+                at: None,
             });
             continue;
         }
@@ -483,6 +485,7 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
                 num(b.x),
                 num(b.y)
             ),
+            at: None,
         });
     }
     if let Some(p) = off_curve.first {
@@ -499,6 +502,7 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
                 num(p.x),
                 num(p.y)
             ),
+            at: None,
         });
     }
     if let Some(p) = held.first {
@@ -517,6 +521,7 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
                 num(p.y),
                 num(held.most)
             ),
+            at: None,
         });
     }
     for (lift, code, what) in [
@@ -536,6 +541,7 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
                     num(l.at.x),
                     num(l.at.y)
                 ),
+                at: None,
             });
         }
     }
@@ -551,6 +557,7 @@ pub fn plan(onto: &Onto, ctx: &Context) -> Result<Plan, StrategyError> {
                 num(p.x),
                 num(p.y)
             ),
+            at: None,
         });
     }
     if chains.is_empty() {
