@@ -282,21 +282,9 @@ fn run(
     (lines, at, l.items, r)
 }
 
-/// The blocking findings, less those of oracle issue #160: the oracle reports `rapid_clearance`
-/// for a rapid along the tool axis alone (a `G0` with only a Z word) over the part wherever A
-/// is not a multiple of 90°, which oracle.md §2 step 3 leaves to the standoff. Every other
-/// finding is kept, a rapid that moves anything but Z among them.
-fn blocks(r: &Report, lines: &[String]) -> Vec<String> {
-    let along_axis = |line: usize| {
-        line.checked_sub(1)
-            .and_then(|i| lines.get(i))
-            .is_some_and(|l| {
-                let w: Vec<&str> = l.split_whitespace().collect();
-                w.len() == 2 && w[0] == "G0" && w[1].starts_with('Z')
-            })
-    };
+/// The blocking findings, each with its line.
+fn blocks(r: &Report) -> Vec<String> {
     r.blocking()
-        .filter(|f| !(f.code == code::RAPID_CLEARANCE && along_axis(f.line)))
         .map(|f| format!("{}@{}: {}", f.code, f.line, f.message))
         .collect()
 }
@@ -307,7 +295,7 @@ fn blocks(r: &Report, lines: &[String]) -> Vec<String> {
 fn a_wrapped_slot_passes_the_oracle() {
     let j = job(json!({ "pocket": {} }), 1.0);
     let (lines, _, _, r) = run(&j, &j, vec![rect(47.0, 0.0, 53.0, 12.0)]);
-    let left = blocks(&r, &lines);
+    let left = blocks(&r);
     assert!(left.is_empty(), "{left:?}\n{}", lines.join("\n"));
     assert!(r.metrics.tri_dexel);
     assert!(r.metrics.removed_volume_mm3 > 0.0);
@@ -321,7 +309,7 @@ fn a_pocket_across_the_seam_passes_the_oracle() {
     let j = job(json!({ "pocket": {} }), 1.0);
     let seam = m::PI * R;
     let (lines, _, _, r) = run(&j, &j, vec![rect(40.0, seam - 6.0, 52.0, seam + 6.0)]);
-    let left = blocks(&r, &lines);
+    let left = blocks(&r);
     assert!(left.is_empty(), "{left:?}\n{}", lines.join("\n"));
     assert_eq!(r.count(code::GOUGE), 0);
     // The joint stands both below and above 180° while it cuts.
@@ -342,7 +330,7 @@ fn a_ring_of_holes_passes_the_oracle() {
     let step = TURN * R / 6.0;
     let holes: Vec<Polyline> = (0..6).map(|k| circle(50.0, k as f64 * step, 1.5)).collect();
     let (lines, _, _, r) = run(&j, &j, holes);
-    let left = blocks(&r, &lines);
+    let left = blocks(&r);
     assert!(left.is_empty(), "{left:?}\n{}", lines.join("\n"));
     assert_eq!(r.count(code::GOUGE), 0);
     // Six plunges, each at its own angle.
@@ -363,12 +351,7 @@ fn a_slot_cut_too_deep_is_a_gouge() {
     let judged = job(json!({ "pocket": {} }), 1.0);
     let (lines, at, items, r) = run(&planned, &judged, vec![rect(47.0, 0.0, 53.0, 12.0)]);
     let gouges: Vec<usize> = r.with_code(code::GOUGE).map(|f| f.line).collect();
-    assert!(
-        !gouges.is_empty(),
-        "{:?}\n{}",
-        blocks(&r, &lines),
-        lines.join("\n")
-    );
+    assert!(!gouges.is_empty(), "{:?}\n{}", blocks(&r), lines.join("\n"));
     let cuts: Vec<usize> = items
         .iter()
         .zip(&at)

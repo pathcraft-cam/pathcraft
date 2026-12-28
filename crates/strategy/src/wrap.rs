@@ -50,12 +50,20 @@
 //! `ρ·asin(R/ρ)` of arc length at the radius `ρ` it cuts at, not `R`, so a strategy that plans
 //! with the circle leaves the difference `ρ·asin(R/ρ) − R` (about `R³/(6ρ²)`). It grows as `ρ`
 //! shrinks, so it is measured at the smallest radius a chain reaches; above
-//! [`FOOTPRINT_TOL`] the plan is an error naming the largest tool that fits there.
+//! [`FOOTPRINT_TOL`] the plan is an error naming the largest tool that fits there. A drill's
+//! holes move only along the tool axis, so no move carries the footprint across the axis and
+//! a drill is not held to it (a cross hole may reach the axis itself).
 //!
 //! The room a chain reports maps with it: `material_above` is the plane's material top less the
 //! entry's height (both radial), the waste side is the same seen down the tool axis (the map
 //! does not mirror), and the lead room stays on the plane, where linking lays the leads out.
-//! A drill's dwell, a laser's beam power and keep-down links are not wrapped: `unsupported`.
+//! A drill's dwell, a laser's beam power and keep-down links are not wrapped: `unsupported`;
+//! so is a setup's workpiece-frame fixture, which turns with the part and cannot be seen on the
+//! plane (refused by name). The strategies' diagnostics are passed on with their places mapped
+//! onto the cylinder and their messages saying that the places they name are the plane's; an
+//! error's places, which have no point on a cylinder, are cleared and named in words. The
+//! points of a wrapped toolpath are capped at `adaptive::MAX_POINTS`, counted as the chains
+//! are mapped, so that no piece count past the cap is ever allocated.
 
 use crate::Bend;
 use crate::Chain;
@@ -284,6 +292,31 @@ pub fn unrolled_context(
     ctx.part_top = None;
     // The clearance cylinder's tangent height, radial from the wrap cylinder.
     ctx.safe_z -= wrap.radius;
+    // A workpiece-frame fixture turns with the part, and the plane's strategies cannot see it
+    // there: refused by name, never planned past. Machine-frame keep-outs are linking's and
+    // the oracle's, as on any rotary setup.
+    if let Some(s) = job.setups.get(setup)
+        && let Some((i, f)) = s
+            .fixtures
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.frame == pathcraft_job::FixtureFrame::Workpiece)
+    {
+        let name = if f.name.is_empty() {
+            format!("fixture {i}")
+        } else {
+            format!("fixture `{}`", f.name)
+        };
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("/setups/{setup}/fixtures/{i}"),
+            format!(
+                "{name} turns with the part, and a wrapped operation is planned on the unrolled \
+                 plane, where it cannot be seen; a wrapped setup takes no workpiece-frame \
+                 fixtures"
+            ),
+        ));
+    }
     ctx.fixtures.clear();
     ctx.keep_down = false;
     Ok((ctx, wrap))
@@ -354,7 +387,7 @@ pub fn plan_wrapped(
     let d = ctx.tool.effective_diameter();
     ctx.stock.min.y -= d;
     ctx.stock.max.y += d;
-    let plan = crate::plan(kind, &ctx)?;
+    let plan = crate::plan(kind, &ctx).map_err(on_the_plane)?;
     if !plan.toolpath.links.is_empty() {
         return Err(StrategyError::new(
             code::UNSUPPORTED,
@@ -377,23 +410,16 @@ pub fn plan_wrapped(
             "a laser's chains are wrapped by the laser's operation (roadmap M7.18)",
         ));
     }
-    footprint(&plan.toolpath.chains, wrap, d / 2.0, op)?;
+    // A drilled hole moves only along its tool axis: no move carries the footprint across the
+    // axis, so its excess does not apply.
+    if !matches!(kind, OpKind::Drill(_)) {
+        footprint(&plan.toolpath.chains, wrap, d / 2.0, op)?;
+    }
     let mut chains = Vec::with_capacity(plan.toolpath.chains.len());
     let mut points = 0usize;
     for (i, c) in plan.toolpath.chains.iter().enumerate() {
-        let mapped = map_chain(c, wrap, chord_tol)
+        let mapped = map_chain(c, wrap, chord_tol, &mut points)
             .map_err(|e| StrategyError::new(code::INVALID_VALUE, op, format!("chain {i}: {e}")))?;
-        points = points.saturating_add(mapped.points.len());
-        if points > crate::adaptive::MAX_POINTS {
-            return Err(StrategyError::new(
-                code::INVALID_VALUE,
-                op,
-                format!(
-                    "the wrapped toolpath needs more than {} points",
-                    crate::adaptive::MAX_POINTS
-                ),
-            ));
-        }
         chains.push(mapped);
     }
     Ok(WrappedPlan {
@@ -401,8 +427,39 @@ pub fn plan_wrapped(
             chains,
             reorder: plan.toolpath.reorder,
         },
-        diagnostics: plan.diagnostics,
+        diagnostics: plan
+            .diagnostics
+            .into_iter()
+            .map(|d| diagnostic_on_cylinder(d, wrap))
+            .collect(),
     })
+}
+
+/// What the plane's strategies say about places, in the frames callers read: an error's places
+/// (`ErrorDetail::at`, a point of the workpiece frame's XY) have no such point on a cylinder,
+/// so each is cleared and named in its message as a place on the unrolled plane.
+fn on_the_plane(mut e: StrategyError) -> StrategyError {
+    for d in &mut e.details {
+        if let Some(p) = d.at.take() {
+            d.message.push_str(&format!(
+                " (at x {:.3}, σ {:.3} mm on the unrolled plane: x along the axis, σ around it)",
+                p.x, p.y
+            ));
+        }
+    }
+    e
+}
+
+/// A diagnostic of the plane's strategy with its place (`Diagnostic::at`, a point of the
+/// workpiece frame) mapped onto the cylinder. The places its message names in words are the
+/// plane's, which every such message then says.
+fn diagnostic_on_cylinder(mut d: Diagnostic, wrap: &Wrap) -> Diagnostic {
+    d.at = d.at.and_then(|p| wrap.pose_at(p).ok().map(|q| q.pose.p));
+    d.message.push_str(
+        " (planned on the unrolled plane: places named here are x along the axis and σ around \
+         it at the wrap radius)",
+    );
+    d
 }
 
 /// `ρ·asin(R/ρ) − R`: how much wider than the circle a radial tool of radius `R` cuts across the
@@ -524,7 +581,13 @@ fn around(
 
 /// One straight move of the plane from `a` to `b`, as pose-chain moves after `a`: the points
 /// it ends at and their bends.
-fn straight(a: Vec3, b: Vec3, wrap: &Wrap, tol: f64) -> Result<Vec<(Vec3, PoseBend)>, String> {
+fn straight(
+    a: Vec3,
+    b: Vec3,
+    wrap: &Wrap,
+    tol: f64,
+    cap: usize,
+) -> Result<Vec<(Vec3, PoseBend)>, String> {
     let r_w = wrap.radius;
     let (ds, dh) = (b.y - a.y, b.z - a.z);
     let turn = ds / r_w;
@@ -537,9 +600,11 @@ fn straight(a: Vec3, b: Vec3, wrap: &Wrap, tol: f64) -> Result<Vec<(Vec3, PoseBe
         let bound = (turn * turn * rho + 2.0 * turn.abs() * dh.abs()) / 8.0;
         halves.max((bound / tol).sqrt().ceil())
     };
-    if !(n.is_finite() && n >= 1.0 && n <= crate::adaptive::MAX_POINTS as f64) {
+    if !(n.is_finite() && n >= 1.0 && n <= cap as f64) {
         return Err(format!(
-            "a move from {a} to {b} needs {n} pieces on the cylinder"
+            "a move from {a} to {b} on the unrolled plane needs {n} pieces on the cylinder, more \
+             than the {cap} points left of the toolpath's {} (adaptive::MAX_POINTS)",
+            crate::adaptive::MAX_POINTS
         ));
     }
     // A whole number within the points' cap, so the conversion is exact.
@@ -572,6 +637,7 @@ fn arc_chords(
     ccw: bool,
     wrap: &Wrap,
     tol: f64,
+    cap: usize,
 ) -> Result<Vec<Vec3>, String> {
     let (u0x, u0y) = (a.x - center.x, a.y - center.y);
     let (u1x, u1y) = (b.x - center.x, b.y - center.y);
@@ -597,8 +663,12 @@ fn arc_chords(
         let step = 2.0 * m::acos(1.0 - t / rho);
         (sweep / step).ceil().max(1.0)
     };
-    if !(n.is_finite() && n <= crate::adaptive::MAX_POINTS as f64) {
-        return Err(format!("an arc of radius {rho} mm needs {n} chords"));
+    if !(n.is_finite() && n <= cap as f64) {
+        return Err(format!(
+            "an arc of radius {rho} mm on the unrolled plane needs {n} chords, more than the \
+             {cap} points left of the toolpath's {} (adaptive::MAX_POINTS)",
+            crate::adaptive::MAX_POINTS
+        ));
     }
     let n = n as usize;
     let sign = if ccw { 1.0 } else { -1.0 };
@@ -619,7 +689,10 @@ fn arc_chords(
 }
 
 /// A chain of the plane mapped onto the cylinder (module note).
-fn map_chain(c: &Chain, wrap: &Wrap, tol: f64) -> Result<PoseChain, String> {
+/// The points of a wrapped toolpath are capped at [`crate::adaptive::MAX_POINTS`] in all:
+/// `used` counts them over the chains, and a piece count past what is left is an error before
+/// anything is allocated for it.
+fn map_chain(c: &Chain, wrap: &Wrap, tol: f64, used: &mut usize) -> Result<PoseChain, String> {
     if c.is_laser() {
         return Err("a laser's chain is wrapped by the laser's operation (roadmap M7.18)".into());
     }
@@ -632,6 +705,12 @@ fn map_chain(c: &Chain, wrap: &Wrap, tol: f64) -> Result<PoseChain, String> {
     let Some(&first) = c.points.first() else {
         return Err("it has no points".into());
     };
+    let cap = crate::adaptive::MAX_POINTS;
+    let left = |used: usize| cap.saturating_sub(used);
+    *used = used.saturating_add(1);
+    if *used > cap {
+        return Err(format!("the wrapped toolpath needs more than {cap} points"));
+    }
     let mut points = vec![wrap.pose_at(first)?];
     let mut bends = Vec::new();
     let mut scales = Vec::new();
@@ -640,22 +719,32 @@ fn map_chain(c: &Chain, wrap: &Wrap, tol: f64) -> Result<PoseChain, String> {
         let (a, b) = (*a, *b);
         let scale = c.feed_scale(k);
         let pieces = match c.bend(k) {
-            Bend::Straight => straight(a, b, wrap, tol)?,
+            Bend::Straight => straight(a, b, wrap, tol, left(*used))?,
             Bend::Arc { center, ccw } => {
                 // Chords on the plane, then each chord onto the cylinder; each gets half where
                 // both chord.
                 let both = b.z != a.z;
                 let t = if both { tol / 2.0 } else { tol };
-                let chords = arc_chords(a, b, center, ccw, wrap, t)?;
+                let chords = arc_chords(a, b, center, ccw, wrap, t, left(*used))?;
                 let mut out = Vec::new();
                 let mut from = a;
                 for q in chords {
-                    out.extend(straight(from, q, wrap, t)?);
+                    out.extend(straight(
+                        from,
+                        q,
+                        wrap,
+                        t,
+                        left(used.saturating_add(out.len())),
+                    )?);
                     from = q;
                 }
                 out
             }
         };
+        *used = used.saturating_add(pieces.len());
+        if *used > cap {
+            return Err(format!("the wrapped toolpath needs more than {cap} points"));
+        }
         for (q, bend) in pieces {
             points.push(wrap.pose_at(q)?);
             bends.push(bend);

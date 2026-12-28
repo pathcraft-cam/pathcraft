@@ -457,3 +457,114 @@ fn a_wrapped_drill_with_a_dwell_is_unsupported_at_the_dwell() {
         e.pointer
     );
 }
+
+/// A drilled hole moves only along its tool axis, so the footprint's excess does not apply: a
+/// Ø6 hole into the R15 rod plans, and so does a cross hole down to the axis.
+#[test]
+fn radial_drilling_is_not_held_to_the_footprint() {
+    let j = job(json!({ "drill": {} }), 6.0);
+    let (p, _, chain) = plan(&j, vec![circle(50.0, 0.0, 3.0)]);
+    assert_radial(&p, &chain);
+    assert_eq!(p.toolpath.chains.len(), 1);
+    let mut j = job(json!({ "drill": {} }), 6.0);
+    j.setups[0].operations[0].heights.bottom = Some(-R);
+    let (p, _, chain) = plan(&j, vec![circle(50.0, 0.0, 3.0)]);
+    p.toolpath.check(&chain).unwrap();
+    let low = p.toolpath.chains[0]
+        .points
+        .iter()
+        .map(|pt| radial(pt.pose.p))
+        .fold(f64::INFINITY, f64::min);
+    assert!(low < 1e-9, "{low}");
+    // A slot's sideways moves are held to it.
+    let j = job(json!({ "engrave": {} }), 6.0);
+    let (c, w, _) = context(&j, vec![line((50.0, 0.0), (50.0, 30.0))]);
+    let kind = j.setups[0].operations[0].kind.clone();
+    assert!(plan_wrapped(&kind, &c, &w, TOL).is_err());
+}
+
+/// A diagnostic's place is mapped onto the cylinder, and its message says that the places it
+/// names are the plane's: a Ø5 hole drilled with the Ø3 tool at σ a quarter turn round, and a
+/// place a quarter turn round mapped to workpiece +Y.
+#[test]
+fn a_diagnostics_place_is_on_the_cylinder() {
+    let j = job(json!({ "drill": {} }), 3.0);
+    let quarter = TURN * R / 4.0;
+    let (p, w, _) = plan(&j, vec![circle(50.0, quarter, 2.5)]);
+    let d = p
+        .diagnostics
+        .iter()
+        .find(|d| d.code == code::HOLE_LARGER_THAN_TOOL)
+        .unwrap_or_else(|| panic!("{:?}", p.diagnostics));
+    assert!(d.message.contains("unrolled plane"), "{}", d.message);
+    let d = diagnostic_on_cylinder(
+        Diagnostic {
+            severity: crate::Severity::Warning,
+            code: "c",
+            pointer: "/x".into(),
+            message: "m".into(),
+            at: Some(Vec3::new(50.0, quarter, -1.0)),
+        },
+        &w,
+    );
+    let at = d.at.unwrap();
+    assert!((at - Vec3::new(50.0, R - 1.0, 0.0)).length() < 1e-9, "{at}");
+}
+
+/// An error's places (`ErrorDetail::at`, a point of the workpiece frame's XY) have no point on
+/// a cylinder: cleared, and named in the message as the plane's.
+#[test]
+fn an_errors_places_are_named_on_the_plane() {
+    let e = on_the_plane(StrategyError {
+        code: code::INVALID_VALUE,
+        pointer: "/x".into(),
+        message: "m".into(),
+        details: vec![crate::ErrorDetail {
+            code: "c",
+            message: "here".into(),
+            curves: vec![0],
+            at: Some(Vec2::new(12.0, 34.5)),
+        }],
+    });
+    assert_eq!(e.details[0].at, None);
+    assert!(
+        e.details[0]
+            .message
+            .contains("x 12.000, σ 34.500 mm on the unrolled plane"),
+        "{}",
+        e.details[0].message
+    );
+}
+
+/// The point cap is checked as the chains are mapped, before a piece count past it is
+/// allocated: a profile of a circle chorded to 1e-12 mm needs millions of chords.
+#[test]
+fn the_point_cap_stops_the_mapping_before_it_allocates() {
+    let j = job(json!({ "profile": { "side": "outside" } }), 3.0);
+    let (c, w, _) = context(&j, vec![circle(50.0, 10.0, 8.0)]);
+    let kind = j.setups[0].operations[0].kind.clone();
+    let e = plan_wrapped(&kind, &c, &w, 1e-12).unwrap_err();
+    assert_eq!(e.code, code::INVALID_VALUE);
+    assert!(e.message.contains("MAX_POINTS"), "{}", e.message);
+}
+
+/// A workpiece-frame fixture turns with the part, unseen on the unrolled plane: refused by
+/// name.
+#[test]
+fn a_workpiece_fixture_is_refused_by_name() {
+    let mut j = job(json!({ "engrave": {} }), 3.0);
+    j.setups[0].fixtures.push(pathcraft_job::Fixture {
+        name: "dog".into(),
+        shape: pathcraft_job::FixtureShape::Box {
+            min: [0.0, -2.0, -2.0],
+            max: [3.0, 2.0, 2.0],
+        },
+        frame: pathcraft_job::FixtureFrame::Workpiece,
+    });
+    let none = BTreeMap::new();
+    let m = j.resolve_machine(&none).unwrap();
+    let e = unrolled_context(&j, m, 0, 0, &bbox).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert_eq!(e.pointer, "/setups/0/fixtures/0");
+    assert!(e.message.contains("`dog`"), "{}", e.message);
+}
