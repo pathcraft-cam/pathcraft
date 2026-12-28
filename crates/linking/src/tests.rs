@@ -688,6 +688,8 @@ fn a_helix_or_plunge_falls_back_per_area() {
     assert_eq!(notes.len(), 1, "{:?}", l.diagnostics);
     assert_eq!(notes[0].severity, Severity::Info);
     assert_eq!(notes[0].pointer, "/o/linking/entry/helix/r");
+    // Its place: the plunged area's entry, in the operation frame.
+    assert_eq!(notes[0].at, Some(Vec3::new(0.0, 20.0, -3.0)));
     let text = &notes[0].message;
     assert!(
         text.contains("2.000 mm of room") && text.contains("needs 3 mm") && text.contains("20"),
