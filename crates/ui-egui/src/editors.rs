@@ -22,6 +22,7 @@
 
 pub(crate) mod fields;
 pub(crate) mod floor_clearing;
+pub(crate) mod machine_fields;
 
 #[cfg(test)]
 pub(crate) use fields::ADAPTIVE_ENTRY_NOTE;

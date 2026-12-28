@@ -162,6 +162,24 @@ pub(crate) enum Kind {
         advanced: bool,
         fields: Vec<Field>,
     },
+    /// An array of strings (M2n.1: a machine's kinematic chain, its spindle's directions). With
+    /// `options`, a check box per option, labelled "<label>: <option>", and the array holds the
+    /// checked ones in the order they were loaded and then checked; without, the array is typed
+    /// as words separated by commas or spaces (`X, Y, Z`). The value is kept as those words
+    /// joined by `, `. An empty array is written as one: whether it may be empty is the
+    /// validator's to say.
+    Strings {
+        options: Vec<String>,
+    },
+    /// A value that is the bare word `word` or an object of `fields` (pointers relative to the
+    /// object): an untagged choice of the format (M2n.1: a rotary axis's range, `"continuous"`
+    /// or `{min, max}`). A switch labelled by the field stands for the word; off, the fields
+    /// show. Its state is kept under the pointer with `#` appended, as a group's switch; an
+    /// absent value shows the switch on.
+    WordOr {
+        word: String,
+        fields: Vec<Field>,
+    },
     /// An array of objects, each with `fields` (pointers relative to the item), added and
     /// removed with buttons; `item` names one ("preset"). No items leave the value out.
     List {
@@ -804,6 +822,7 @@ impl Form {
                 | Kind::Text { .. }
                 | Kind::Bool
                 | Kind::Choice(_)
+                | Kind::Strings { .. }
                 | Kind::IntList { .. } => add(self.differs(&key)),
                 // A button, no value of its own (M2d.1); a kept value is not shown, and
                 // changes only with the field it belongs to.
@@ -843,6 +862,12 @@ impl Form {
                         add(self.differs(&ckey));
                     }
                     if !*optional || self.text(&ckey) == "true" {
+                        self.changed_labels(fields, &key, out);
+                    }
+                }
+                Kind::WordOr { fields, .. } => {
+                    add(self.differs(&ckey));
+                    if self.text(&ckey) != "true" {
                         self.changed_labels(fields, &key, out);
                     }
                 }
@@ -950,6 +975,23 @@ impl Form {
             Kind::Group { fields, .. } => {
                 self.values
                     .insert(format!("{key}#"), v.is_some().to_string());
+                for sub in fields {
+                    self.load_field(sub, &key, root);
+                }
+            }
+            Kind::Strings { .. } => {
+                let s = v
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        let words: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
+                        words.join(", ")
+                    })
+                    .unwrap_or_default();
+                self.values.insert(key, s);
+            }
+            Kind::WordOr { fields, .. } => {
+                let word = !v.is_some_and(Value::is_object);
+                self.values.insert(format!("{key}#"), word.to_string());
                 for sub in fields {
                     self.load_field(sub, &key, root);
                 }
@@ -1414,6 +1456,32 @@ impl Form {
             Kind::Group { optional, fields } => {
                 if *optional && self.text(&format!("{key}#")) != "true" {
                     return remove(out, &key);
+                }
+                if !out.pointer(&key).is_some_and(Value::is_object) {
+                    set(out, &key, Value::Object(Map::new()));
+                }
+                for sub in fields {
+                    self.build_field(sub, &key, out);
+                }
+            }
+            Kind::Strings { options } => {
+                let words: Vec<&str> = words_of(&s).collect();
+                if let Some(other) = words
+                    .iter()
+                    .find(|w| !options.is_empty() && !options.iter().any(|o| o == *w))
+                {
+                    return self.fail(
+                        &field.label,
+                        &key,
+                        &format!("`{other}` is not one of {}", options.join(", ")),
+                    );
+                }
+                let list = words.into_iter().map(Value::from).collect();
+                set(out, &key, Value::Array(list));
+            }
+            Kind::WordOr { word, fields } => {
+                if self.text(&format!("{key}#")) == "true" {
+                    return set(out, &key, Value::String(word.clone()));
                 }
                 if !out.pointer(&key).is_some_and(Value::is_object) {
                     set(out, &key, Value::Object(Map::new()));
@@ -2420,6 +2488,83 @@ impl Form {
                     });
                 }
             }
+            Kind::Strings { options } if options.is_empty() => {
+                let error = self.error_text(&key);
+                let note = self.note(&key, |was| match was {
+                    "" => "none".to_owned(),
+                    was => was.to_owned(),
+                });
+                let row =
+                    Self::row(field, &field.label, hint, error.as_deref()).changed(note.as_deref());
+                let mut s = self.values.get(&key).cloned().unwrap_or_default();
+                let r = theme::field_row(ui, row, |ui, w| {
+                    theme::text_edit(ui, &mut s, &field.label, "none", w)
+                });
+                let r = describe(ui, r, note.as_deref(), field);
+                self.take_focus(&key, &r);
+                self.left |= r.lost_focus();
+                self.values.insert(key, s);
+            }
+            Kind::Strings { options } => {
+                let mut chosen: Vec<String> =
+                    words_of(self.text(&key)).map(str::to_owned).collect();
+                let error = self.error_text(&key);
+                let note = self.note(&key, |was| match was {
+                    "" => "none".to_owned(),
+                    was => was.to_owned(),
+                });
+                let (name, _) = theme::split_unit(&field.label);
+                for (i, option) in options.iter().enumerate() {
+                    let label = format!("{name}: {}", field.words(option));
+                    // The field's problem and its change stand on its first row; the rows
+                    // have no reset arrows of their own.
+                    let first = i == 0;
+                    let mut row = Self::row(
+                        field,
+                        &label,
+                        hint.filter(|_| first),
+                        error.as_deref().filter(|_| first),
+                    )
+                    .changed(note.as_deref().filter(|_| first));
+                    row.reset = false;
+                    let mut on = chosen.iter().any(|c| c == option);
+                    let r = check_row(ui, row, &label, &mut on);
+                    let r = describe(ui, r, note.as_deref().filter(|_| first), field);
+                    if first {
+                        self.take_focus(&key, &r);
+                    }
+                    if r.changed() {
+                        chosen.retain(|c| c != option);
+                        if on {
+                            chosen.push(option.clone());
+                        }
+                        self.values.insert(key.clone(), chosen.join(", "));
+                        self.left = true;
+                    }
+                }
+            }
+            Kind::WordOr { fields, .. } => {
+                let ckey = format!("{key}#");
+                let mut on = self.text(&ckey) == "true";
+                let error = self.error_text(&ckey);
+                let note = self.note(&ckey, on_off);
+                let row =
+                    Self::row(field, &field.label, hint, error.as_deref()).changed(note.as_deref());
+                let r = check_row(ui, row, &field.label, &mut on);
+                let r = describe(ui, r, note.as_deref(), field);
+                self.take_focus(&ckey, &r);
+                if r.changed() {
+                    self.values.insert(ckey, on.to_string());
+                    self.left = true;
+                }
+                if !on {
+                    ui.indent(format!("{salt}{key}/indent"), |ui| {
+                        for sub in fields {
+                            self.field_ui(ui, salt, sub, &key);
+                        }
+                    });
+                }
+            }
             Kind::Section {
                 title,
                 advanced,
@@ -2886,6 +3031,7 @@ fn without_hints(fields: &[Field]) -> Vec<Field> {
             match &mut f.kind {
                 Kind::Section { fields, .. }
                 | Kind::Group { fields, .. }
+                | Kind::WordOr { fields, .. }
                 | Kind::List { fields, .. } => *fields = without_hints(fields),
                 Kind::Variant { variants, .. } | Kind::Tagged { variants, .. } => {
                     for v in variants.iter_mut() {
@@ -2966,7 +3112,7 @@ fn label_of(fields: &[Field], base: &str, key: &str) -> Option<String> {
                 && matches!(f.kind, Kind::Nums { .. } | Kind::Matrix { .. }));
         let inner = match &f.kind {
             Kind::Section { fields, .. } => label_of(fields, base, key),
-            Kind::Group { fields, .. } => label_of(fields, &k, key),
+            Kind::Group { fields, .. } | Kind::WordOr { fields, .. } => label_of(fields, &k, key),
             Kind::Tagged { variants, .. } => {
                 variants.iter().find_map(|v| label_of(&v.fields, &k, key))
             }
@@ -3001,7 +3147,9 @@ pub(crate) fn walk(fields: &[Field], advanced: bool, f: &mut dyn FnMut(&Field, b
                 advanced: a,
                 ..
             } => walk(fields, advanced || *a, f),
-            Kind::Group { fields, .. } | Kind::List { fields, .. } => walk(fields, advanced, f),
+            Kind::Group { fields, .. }
+            | Kind::WordOr { fields, .. }
+            | Kind::List { fields, .. } => walk(fields, advanced, f),
             Kind::Variant { variants, .. } | Kind::Tagged { variants, .. } => {
                 for v in variants {
                     walk(&v.fields, advanced, f);
@@ -3010,6 +3158,11 @@ pub(crate) fn walk(fields: &[Field], advanced: bool, f: &mut dyn FnMut(&Field, b
             _ => {}
         }
     }
+}
+
+/// The words of a [`Kind::Strings`] value as typed: separated by commas or spaces.
+fn words_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split([',', ' ']).filter(|w| !w.is_empty())
 }
 
 /// `preset` gives "Preset".

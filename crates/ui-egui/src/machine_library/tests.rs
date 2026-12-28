@@ -1,0 +1,743 @@
+//! M2n.1: the machine editors through the shell. A machine made in the machine library's
+//! window from nothing runs a corpus job to a verified program (M2n's exit criterion); input
+//! the validator refuses (a lowest spindle speed above the highest, a negative travel) is
+//! marked when its field is left and never stored or sent; the job's own machine is edited
+//! field by field, gains and loses a rotary axis and is saved to the library; a machine that
+//! is not the user's is not changed in place; nothing typed is dropped unseen; and the field
+//! table reads and writes every machine of the repository's library without changing it.
+
+use super::*;
+use crate::harness::EngineDispatch;
+use crate::harness::Harness;
+use crate::harness::MemSettings;
+use crate::harness::Queryable;
+use crate::harness::Script;
+use crate::harness::SharedHost;
+use crate::harness::TALL;
+use crate::harness::harness_sized;
+use crate::harness::library;
+use crate::job_tree::MACHINE;
+use crate::program_bar::CALCULATE_ALL;
+
+const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
+const POCKET_JOB: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/job.json");
+const JOB: &str = crate::abs!("/w/07/job.json");
+
+/// Every machine file of the repository's library.
+const MACHINES: [&str; 11] = [
+    include_str!("../../../../machines/generic-grbl-300x300.json"),
+    include_str!("../../../../machines/generic-grbl-dc-300x180.json"),
+    include_str!("../../../../machines/generic-grbl-dc-laser-400x400.json"),
+    include_str!("../../../../machines/generic-grbl-trim-600x600.json"),
+    include_str!("../../../../machines/generic-grbl-vfd-1000x1000.json"),
+    include_str!("../../../../machines/generic-grbl-vfd-laser-800x800.json"),
+    include_str!("../../../../machines/generic-linuxcnc-400x300.json"),
+    include_str!("../../../../machines/generic-linuxcnc-4axis-400x300.json"),
+    include_str!("../../../../machines/generic-linuxcnc-mill-250x150.json"),
+    include_str!("../../../../machines/generic-linuxcnc-mill-400x200.json"),
+    include_str!("../../../../machines/generic-linuxcnc-vfd-600x900.json"),
+];
+
+const DIALECTS: [&str; 4] = ["grbl-1.1", "linuxcnc", "fluidnc", "smoothieware"];
+
+/// `v` as the format reads and writes it (a file's `300` is the format's `300.0`).
+fn normal(v: &Value) -> Value {
+    let m = pathcraft_job::Machine::from_json(&v.to_string()).expect("a valid machine");
+    serde_json::to_value(m).expect("a machine is JSON")
+}
+
+fn dialects() -> Vec<String> {
+    DIALECTS.iter().map(|d| (*d).to_owned()).collect()
+}
+
+struct Fixture {
+    h: Harness<'static, Shell>,
+    settings: MemSettings,
+}
+
+impl Fixture {
+    /// The shell over the corpus 07 files and an empty settings store, the corpus job open
+    /// and its Machine node selected.
+    fn new() -> Fixture {
+        let files = SharedHost::with(&[
+            (JOB, POCKET_JOB),
+            (crate::abs!("/w/07/part.dxf"), POCKET_DXF),
+        ]);
+        let settings = MemSettings::over(&files);
+        let engine = EngineDispatch::over(Box::new(files.clone()), library());
+        let shell = Shell::new(Box::new(engine)).with_settings(Box::new(settings.clone()));
+        let mut h = harness_sized(shell, TALL);
+        h.run();
+        let r = h
+            .state_mut()
+            .call("job.open", json!({ "path": JOB, "discard": true }));
+        assert!(r.is_ok(), "{r:?}");
+        h.state_mut().refresh();
+        h.run();
+        let mut f = Fixture { h, settings };
+        f.click(MACHINE);
+        f
+    }
+
+    fn click(&mut self, label: &str) {
+        Script::new(&mut self.h).click(label);
+    }
+
+    fn type_into(&mut self, label: &str, text: &str) {
+        let mut s = Script::new(&mut self.h);
+        s.type_into(label, text);
+        s.leave();
+        // What leaving the field marked is drawn with the next frame.
+        self.h.run();
+    }
+
+    fn choose(&mut self, label: &str, option: &str) {
+        Script::new(&mut self.h).choose(label, option);
+    }
+
+    fn shell(&self) -> &Shell {
+        self.h.state()
+    }
+
+    /// The commands run since `from`, by id.
+    fn ran(&self, from: usize) -> Vec<String> {
+        self.shell().log()[from..]
+            .iter()
+            .map(|r| r.id.clone())
+            .collect()
+    }
+
+    /// The machine file stored under `name`, read as the format reads it.
+    fn stored(&self, name: &str) -> Option<pathcraft_job::Machine> {
+        let bytes = self.settings.store.borrow().get(name).cloned()?;
+        let text = String::from_utf8(bytes).ok()?;
+        Some(pathcraft_job::Machine::from_json(&text).expect("a stored machine is valid"))
+    }
+
+    fn inline(&self) -> Value {
+        self.shell().job().expect("a job is open")["machine"]["inline"].clone()
+    }
+
+    /// How many problems stand under the fields on screen ("⚠ …").
+    fn marks(&self) -> usize {
+        self.h.query_all_by_label_contains("⚠").count()
+    }
+
+    /// Whether a problem on screen says `words`.
+    fn marked(&self, words: &str) -> bool {
+        self.h.query_all_by_label_contains(words).count() > 0
+    }
+}
+
+/// Fills the window's form for a new machine: a GRBL router of 400 × 300 × 70 mm.
+fn fill_router(f: &mut Fixture, id: &str) {
+    f.type_into("Machine id", id);
+    f.type_into("Machine name", "My router 400x300");
+    f.choose("Controller dialect", "grbl-1.1");
+    f.type_into("Arc tolerance (mm)", "0.002");
+    f.choose("Spindle control", "Speed set by the program");
+    f.type_into("Lowest speed (rpm)", "8000");
+    f.type_into("Highest speed (rpm)", "24000");
+    f.click("Spindle turns: clockwise (M3)");
+    f.type_into("Spin-up time (s)", "3");
+    f.type_into("Highest cut feed (mm/min)", "3000");
+    f.type_into("Highest plunge feed (mm/min)", "600");
+    f.type_into("Rapid speed (mm/min)", "4000");
+    f.choose("Tools are changed", "By hand");
+    for (axis, from, to, feed, accel) in [
+        ("X", "0", "400", "4000", "400"),
+        ("Y", "0", "300", "4000", "400"),
+        ("Z", "-70", "0", "800", "150"),
+    ] {
+        f.type_into(&format!("{axis} travel from (mm)"), from);
+        f.type_into(&format!("{axis} travel to (mm)"), to);
+        f.type_into(&format!("{axis} highest feed (mm/min)"), feed);
+        f.type_into(&format!("{axis} acceleration (mm/s²)"), accel);
+    }
+    // Where G54's zero is on the table, so that verification checks the travel in machine
+    // coordinates and not the program's span alone.
+    f.click("Advanced machine fields");
+    for (axis, at) in [("x", "200"), ("y", "150"), ("z", "-35")] {
+        f.type_into(&format!("G54 origin (mm) {axis}"), at);
+    }
+}
+
+/// M2n's exit criterion: a machine made in the app, from nothing, runs a corpus job to a
+/// verified program. It is stored as a machine file every front end reads.
+#[test]
+fn a_machine_made_in_the_app_runs_a_corpus_job_to_a_verified_program() {
+    let mut f = Fixture::new();
+    f.click(OPEN);
+    assert!(f.shell().machine_window().is_some());
+    f.click(NEW);
+    fill_router(&mut f, "my-router");
+    assert_eq!(f.marks(), 0);
+    let from = f.shell().log().len();
+    f.click(APPLY);
+    assert_eq!(f.shell().problem_lines(), Vec::<String>::new());
+    assert_eq!(
+        f.ran(from),
+        ["machine.check", "machine.add", "machine.list", GET]
+    );
+
+    // The file every front end looks machines up in, valid as the format reads it.
+    let m = f
+        .stored("machines/my-router.json")
+        .expect("the machine is stored");
+    assert_eq!(m.id, "my-router");
+    assert_eq!(m.controller.dialect, "grbl-1.1");
+    assert_eq!(m.controller.arc_tolerance_mm, Some(0.002));
+    assert_eq!((m.spindle.min_rpm, m.spindle.max_rpm), (8000.0, 24000.0));
+    assert_eq!(m.axes.len(), 3);
+    assert_eq!(m.kinematics.tool_side, ["X", "Y", "Z"]);
+    assert_eq!(
+        m.wcs_hint.get(&pathcraft_job::WcsRegister::G54),
+        Some(&[200.0, 150.0, -35.0])
+    );
+    // The window shows it as the library holds it, with nothing left to apply.
+    assert_eq!(f.shell().machine_window_shown(), Some("my-router"));
+    assert!(!f.shell().machine_edits_unapplied());
+
+    // The corpus job on it: calculated, posted for its controller and passed by the oracle.
+    f.click(CLOSE);
+    assert!(f.shell().machine_window().is_none());
+    f.choose("Machine", "my-router");
+    assert_eq!(
+        f.shell().job().unwrap()["machine"],
+        json!({ "ref": { "id": "my-router" } })
+    );
+    f.click(CALCULATE_ALL);
+    assert_eq!(f.shell().problem_lines(), Vec::<String>::new());
+    assert_eq!(
+        f.shell().verdict("top"),
+        Some(crate::findings::Verdict::Passed)
+    );
+    let files = f.shell().program_files("top");
+    assert_eq!(files.len(), 1, "one tool, one file");
+    let run = f
+        .shell()
+        .log()
+        .iter()
+        .rev()
+        .find(|r| r.id == "job.run")
+        .expect("the job ran");
+    assert!(run.error.is_none(), "{:?}", run.error);
+}
+
+/// Input the validator refuses is marked beside its field when the field is left, in the
+/// window: a lowest spindle speed above the highest, a negative travel. Nothing of it is
+/// stored, and *Apply* stores nothing while a problem stands.
+#[test]
+fn invalid_input_is_refused_as_typed_in_the_library_window() {
+    let mut f = Fixture::new();
+    f.click(OPEN);
+    f.click(NEW);
+    fill_router(&mut f, "my-router");
+    assert!(f.shell().machine_window_problems().is_empty());
+
+    // The lowest speed above the highest: marked as the field is left, by `machine.check`.
+    let from = f.shell().log().len();
+    f.type_into("Lowest speed (rpm)", "30000");
+    assert_eq!(f.ran(from), [CHECK]);
+    let problems = f.shell().machine_window_problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].0, "/spindle/max_rpm");
+    assert!(problems[0].1.contains("min_rpm <= max_rpm"), "{problems:?}");
+    assert_eq!(f.marks(), 1);
+
+    // A negative travel beside it: the axis ends before it starts.
+    f.type_into("X travel to (mm)", "-400");
+    let problems = f.shell().machine_window_problems();
+    let keys: Vec<&str> = problems.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(keys, ["/axes/0/max", "/spindle/max_rpm"]);
+    assert!(problems[0].1.contains("not above min"), "{problems:?}");
+
+    // What does not read as a number is marked too, and the validator's marks stay.
+    f.type_into("Y highest feed (mm/min)", "fast");
+    let keys: Vec<String> = f
+        .shell()
+        .machine_window_problems()
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    assert_eq!(
+        keys,
+        ["/axes/0/max", "/axes/1/max_feed", "/spindle/max_rpm"]
+    );
+    f.type_into("Y highest feed (mm/min)", "4000");
+
+    // Apply stores nothing while a problem stands, and says why.
+    f.click(APPLY);
+    assert!(f.settings.store.borrow().is_empty());
+    assert!(f.shell().ws.machines.iter().all(|m| m["id"] != "my-router"));
+    let lines = f.shell().problem_lines();
+    assert!(
+        lines.iter().any(|l| l.contains("invalid_machine")),
+        "{lines:?}"
+    );
+    assert_eq!(f.shell().machine_window_problems().len(), 2);
+    assert!(f.shell().machine_edits_unapplied());
+
+    // Corrected, each mark goes as its field is left, and the machine is stored.
+    f.type_into("Lowest speed (rpm)", "8000");
+    f.type_into("X travel to (mm)", "400");
+    assert!(f.shell().machine_window_problems().is_empty());
+    f.click(APPLY);
+    assert!(f.stored("machines/my-router.json").is_some());
+}
+
+/// The job's own machine: *Edit machine in the job* puts the library machine's definition
+/// into the job, and its fields are checked by the job's validator as they are left and
+/// before the apply; an apply changes the job in one undo step.
+#[test]
+fn the_jobs_machine_is_edited_in_the_inspector_and_refuses_invalid_input_as_typed() {
+    let mut f = Fixture::new();
+    let from = f.shell().log().len();
+    f.click(EDIT_IN_JOB);
+    let ran = f.ran(from);
+    assert_eq!(ran[..2], [GET, "job.edit"], "{ran:?}");
+    let inline = f.inline();
+    assert_eq!(inline["id"], "generic-grbl-300x300");
+    let mut library = normal(&serde_json::from_str::<Value>(MACHINES[0]).unwrap());
+    library.as_object_mut().unwrap().remove("$schema");
+    assert_eq!(inline, library);
+    assert!(inline.get("$schema").is_none());
+
+    // A lowest speed above the highest: marked when the field is left, nothing sent.
+    let from = f.shell().log().len();
+    f.type_into("Lowest speed (rpm)", "30000");
+    assert_eq!(f.ran(from), ["job.validate"]);
+    assert_eq!(f.marks(), 1);
+    assert!(f.marked("min_rpm <= max_rpm"));
+    f.click(APPLY_INLINE);
+    assert_eq!(f.inline(), inline, "nothing was sent");
+    assert!(!f.shell().problem_lines().is_empty());
+    f.type_into("Lowest speed (rpm)", "6000");
+    assert_eq!(f.marks(), 0);
+
+    // A negative travel.
+    f.type_into("Z travel to (mm)", "-90");
+    assert_eq!(f.marks(), 1);
+    assert!(f.marked("not above min"));
+    f.type_into("Z travel to (mm)", "5");
+
+    // Valid: one job.edit, one undo step.
+    let from = f.shell().log().len();
+    f.click(APPLY_INLINE);
+    let ran = f.ran(from);
+    assert_eq!(ran[..2], ["job.validate", "job.edit"], "{ran:?}");
+    assert_eq!(f.shell().problem_lines(), Vec::<String>::new());
+    let now = f.inline();
+    assert_eq!(now["spindle"]["min_rpm"], json!(6000.0));
+    assert_eq!(now["axes"][2]["max"], json!(5.0));
+    // Only what was typed changed.
+    let mut back = now.clone();
+    back["spindle"]["min_rpm"] = inline["spindle"]["min_rpm"].clone();
+    back["axes"][2]["max"] = inline["axes"][2]["max"].clone();
+    assert_eq!(back, inline);
+    f.click("Undo");
+    assert_eq!(f.inline(), inline);
+
+    // Back to a machine of the library.
+    f.click(MACHINE);
+    f.choose("Machine", "generic-linuxcnc-400x300");
+    assert_eq!(
+        f.shell().job().unwrap()["machine"],
+        json!({ "ref": { "id": "generic-linuxcnc-400x300" } })
+    );
+}
+
+/// A rotary axis is added to the job's machine and taken away again with the axis buttons:
+/// they change the form only, the apply sends the axis, and *Reset all* drops one not applied.
+#[test]
+fn a_rotary_axis_is_added_and_removed() {
+    let mut f = Fixture::new();
+    f.click(EDIT_IN_JOB);
+    let before = f.inline();
+    let add = format!("{ADD_ROTARY}A");
+    let remove = format!("{REMOVE_AXIS}A");
+
+    // Added to the form only: nothing ran, the job is as it was; its values are required.
+    let from = f.shell().log().len();
+    f.click(&add);
+    assert_eq!(f.ran(from), Vec::<String>::new());
+    assert_eq!(f.inline(), before);
+    assert!(f.h.query_by_label("A pivot (mm) x").is_some());
+    assert!(f.h.query_by_label(&add).is_none());
+    assert!(f.h.query_by_label(&format!("{ADD_ROTARY}B")).is_some());
+
+    // *Reset all* drops it.
+    f.click("Reset all: machine");
+    assert!(f.h.query_by_label("A pivot (mm) x").is_none());
+    assert!(f.h.query_by_label(&add).is_some());
+
+    // Added again and filled in, with the work offset it needs; what was typed before the
+    // button is kept.
+    f.type_into("Machine name", "Router with a rotary axis");
+    f.click(&add);
+    for (label, text) in [
+        ("A highest feed (deg/min)", "7200"),
+        ("A acceleration (deg/s²)", "1440"),
+        ("A pivot (mm) x", "0"),
+        ("A pivot (mm) y", "150"),
+        ("A pivot (mm) z", "-60"),
+        ("A direction x", "-1"),
+        ("A direction y", "0"),
+        ("A direction z", "0"),
+    ] {
+        f.type_into(label, text);
+    }
+    assert_eq!(f.marks(), 0);
+    f.click(APPLY_INLINE);
+    assert_eq!(f.shell().problem_lines(), Vec::<String>::new());
+    let now = f.inline();
+    assert_eq!(now["name"], "Router with a rotary axis");
+    assert_eq!(
+        now["axes"][3],
+        json!({
+            "kind": "rotary", "name": "A", "dir": [-1.0, 0.0, 0.0], "pivot": [0.0, 150.0, -60.0],
+            "range": "continuous", "max_feed": 7200.0, "max_accel": 1440.0
+        })
+    );
+    assert_eq!(now["kinematics"]["part_side"], json!(["A"]));
+
+    // Its range limited: the switch off shows the two angles.
+    f.click("A turns without limit");
+    f.type_into("A range from (deg)", "-90");
+    f.type_into("A range to (deg)", "90");
+    f.click(APPLY_INLINE);
+    assert_eq!(
+        f.inline()["axes"][3]["range"],
+        json!({ "min": -90.0, "max": 90.0 })
+    );
+
+    // Taken away: out of the axes and out of the chain, with the apply.
+    f.click(&remove);
+    assert_eq!(f.inline()["axes"].as_array().unwrap().len(), 4);
+    f.click(APPLY_INLINE);
+    assert_eq!(f.shell().problem_lines(), Vec::<String>::new());
+    let now = f.inline();
+    assert_eq!(now["axes"], before["axes"]);
+    assert_eq!(now["kinematics"], before["kinematics"]);
+}
+
+/// A machine that is not the user's is not changed in place: applying it under its own id is
+/// refused at the id; *Duplicate machine* starts a machine of the user's own, which is.
+#[test]
+fn a_built_in_machine_is_duplicated_not_changed() {
+    let mut f = Fixture::new();
+    f.click(OPEN);
+    // The window opens on the job's machine.
+    assert_eq!(
+        f.shell().machine_window_shown(),
+        Some("generic-grbl-300x300")
+    );
+    f.type_into("Highest cut feed (mm/min)", "3500");
+    let problems = f.shell().machine_window_problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].0, "/id");
+    assert!(
+        problems[0].1.contains("not yours to change"),
+        "{problems:?}"
+    );
+    f.click(APPLY);
+    assert!(f.settings.store.borrow().is_empty());
+    let lines = f.shell().problem_lines();
+    assert!(
+        lines.iter().any(|l| l.contains("machine_not_saved")),
+        "{lines:?}"
+    );
+    f.click(RESET);
+    assert!(!f.shell().machine_edits_unapplied());
+
+    f.click(DUPLICATE);
+    assert_eq!(f.shell().machine_window_shown(), None);
+    assert!(f.shell().machine_edits_unapplied() || f.h.query_by_label(APPLY).is_some());
+    f.type_into("Highest cut feed (mm/min)", "3500");
+    f.click(APPLY);
+    assert_eq!(f.shell().problem_lines(), Vec::<String>::new());
+    let m = f
+        .stored("machines/generic-grbl-300x300-2.json")
+        .expect("the copy is stored");
+    assert_eq!(m.id, "generic-grbl-300x300-2");
+    assert_eq!(m.feeds.max_cut, 3500.0);
+    assert_eq!(
+        f.shell().machine_window_shown(),
+        Some("generic-grbl-300x300-2")
+    );
+
+    // The user's own machine is applied in place, to the same file.
+    f.type_into("Highest cut feed (mm/min)", "3600");
+    assert!(f.shell().machine_window_problems().is_empty());
+    f.click(APPLY);
+    assert_eq!(f.settings.store.borrow().len(), 1);
+    assert_eq!(
+        f.stored("machines/generic-grbl-300x300-2.json")
+            .unwrap()
+            .feeds
+            .max_cut,
+        3600.0
+    );
+}
+
+/// Nothing typed is dropped unseen: while the window's machine has edits that are not
+/// applied, no other machine is shown, the window stays open and PathCraft stays open.
+#[test]
+fn unapplied_edits_hold_the_window_and_the_close() {
+    let mut f = Fixture::new();
+    f.click(OPEN);
+    f.type_into("Machine name", "Renamed");
+    assert!(f.shell().machine_edits_unapplied());
+    // The other rows and the window's buttons wait.
+    f.click(&format!("{ROW}generic-linuxcnc-400x300"));
+    assert_eq!(
+        f.shell().machine_window_shown(),
+        Some("generic-grbl-300x300")
+    );
+    f.click(CLOSE);
+    assert!(f.shell().machine_window().is_some());
+    // PathCraft's close is held, with a message.
+    if let Some(v) = f.h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT) {
+        v.events.push(egui::ViewportEvent::Close);
+    }
+    f.h.run_steps(2);
+    let lines = f.shell().problem_lines();
+    assert!(
+        lines.iter().any(|l| l.contains("machine_edits_open")),
+        "{lines:?}"
+    );
+    // Reset frees it.
+    f.click(RESET);
+    assert!(!f.shell().machine_edits_unapplied());
+    f.click(&format!("{ROW}generic-linuxcnc-400x300"));
+    assert_eq!(
+        f.shell().machine_window_shown(),
+        Some("generic-linuxcnc-400x300")
+    );
+    f.click(CLOSE);
+    assert!(f.shell().machine_window().is_none());
+}
+
+/// *Save machine to library* stores the job's own machine under its id once that is its own;
+/// a job on a library machine that changes is calculated again.
+#[test]
+fn the_jobs_machine_is_saved_to_the_library_and_a_changed_machine_recalculates() {
+    let mut f = Fixture::new();
+    f.click(EDIT_IN_JOB);
+    // Under a built-in machine's id it is refused.
+    f.click(SAVE_TO_LIBRARY);
+    assert!(f.settings.store.borrow().is_empty());
+    let lines = f.shell().problem_lines();
+    assert!(
+        lines.iter().any(|l| l.contains("machine_not_saved")),
+        "{lines:?}"
+    );
+    // Under an id of its own it is stored, with the arc tolerance GRBL needs stated.
+    f.type_into("Machine id", "shop-router");
+    f.type_into("Arc tolerance (mm)", "0.002");
+    f.click(APPLY_INLINE);
+    let from = f.shell().log().len();
+    f.click(SAVE_TO_LIBRARY);
+    assert_eq!(
+        f.ran(from),
+        ["machine.check", "machine.add", "machine.list"]
+    );
+    assert_eq!(f.shell().problem_lines(), Vec::<String>::new());
+    assert_eq!(
+        f.stored("machines/shop-router.json").unwrap().id,
+        "shop-router"
+    );
+    // The job keeps its own; the library's is chosen like any other.
+    assert_eq!(f.inline()["id"], "shop-router");
+    f.choose("Machine", "shop-router");
+    f.click(CALCULATE_ALL);
+    assert_eq!(
+        f.shell().verdict("top"),
+        Some(crate::findings::Verdict::Passed)
+    );
+
+    // The library's machine changed: the job's program was for the machine as it was.
+    f.click(MACHINE);
+    f.click(OPEN);
+    assert_eq!(f.shell().machine_window_shown(), Some("shop-router"));
+    f.type_into("Highest cut feed (mm/min)", "500");
+    f.click(APPLY);
+    assert_eq!(f.shell().problem_lines(), Vec::<String>::new());
+    assert_eq!(f.shell().verdict("top"), None);
+    assert_eq!(
+        f.shell().program_state("top"),
+        crate::job_tree::ProgramState::NotCalculated
+    );
+}
+
+/// Without a settings store a machine cannot be kept, and the window says so; a store that
+/// fails is an error and the library is as it was.
+#[test]
+fn a_store_that_cannot_be_written_is_an_error() {
+    let mut f = Fixture::new();
+    *f.settings.fail.borrow_mut() = Some("disk full".to_owned());
+    f.click(OPEN);
+    f.click(DUPLICATE);
+    let from = f.shell().log().len();
+    f.click(APPLY);
+    assert_eq!(f.ran(from), ["machine.check"]);
+    let lines = f.shell().problem_lines();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("machine_not_saved") && l.contains("disk full")),
+        "{lines:?}"
+    );
+    assert_eq!(f.shell().ws.machines.len(), 2);
+    assert!(f.settings.store.borrow().is_empty());
+    // The new machine is still in the form.
+    let w = f.shell().machine_window().unwrap();
+    assert!(w.editing.as_ref().is_some_and(|e| e.id.is_none()));
+}
+
+/// The field table reads every machine of the repository's library and writes it back
+/// unchanged, and has a field for every value of it: nothing of a machine file is out of the
+/// editor's reach but its format id, its axes' kinds and letters (the axis buttons') and the
+/// empty `overrides`.
+#[test]
+fn the_fields_cover_every_library_machine_and_write_it_back_unchanged() {
+    fn leaves(v: &Value, at: &str, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) if !m.is_empty() => {
+                for (k, v) in m {
+                    leaves(v, &format!("{at}/{k}"), out);
+                }
+            }
+            Value::Array(a) if a.iter().any(|v| v.is_object() || v.is_array()) => {
+                for (i, v) in a.iter().enumerate() {
+                    leaves(v, &format!("{at}/{i}"), out);
+                }
+            }
+            _ => out.push(at.to_owned()),
+        }
+    }
+    let mut seen = 0;
+    for text in MACHINES {
+        let machine: Value = serde_json::from_str(text).unwrap();
+        let id = machine["id"].as_str().unwrap();
+        let fields = machine_fields(&machine, &dialects());
+        let mut form = Form::load(&fields, &machine);
+        assert!(!form.changed(), "{id}");
+        // As a file has it, and as the engine hands it out: the same machine, and the latter
+        // to the letter (no value is written that was not there, none in another form).
+        let built = form.build(&fields).expect("every field reads");
+        assert_eq!(normal(&built), normal(&machine), "{id}");
+        let handed = normal(&machine);
+        let mut form = Form::load(&machine_fields(&handed, &dialects()), &handed);
+        assert_eq!(
+            form.build(&machine_fields(&handed, &dialects())).as_ref(),
+            Some(&handed),
+            "{id}"
+        );
+        let mut all = Vec::new();
+        leaves(&machine, "", &mut all);
+        for leaf in all {
+            let not_a_field = ["/schema", "/$schema", "/controller/overrides"]
+                .contains(&leaf.as_str())
+                || (leaf.starts_with("/axes/")
+                    && (leaf.ends_with("/kind") || leaf.ends_with("/name")));
+            let owned = form.field_key(&leaf).is_some_and(|k| {
+                k.trim_end_matches('#').starts_with(&leaf)
+                    || leaf.starts_with(k.trim_end_matches('#'))
+            });
+            assert!(owned || not_a_field, "{id}: no field for {leaf}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 300, "{seen} values");
+}
+
+/// The table's conventions, as the job's editors keep them: every field says what it is (a
+/// one-line hint) and has a tooltip, every number names its unit (the S value has none), and
+/// no two fields share a label, however many axes there are.
+#[test]
+fn every_field_has_a_hint_a_tooltip_a_unit_and_a_label_of_its_own() {
+    use crate::form::Kind;
+    let mut machine: Value = serde_json::from_str(MACHINES[7]).unwrap();
+    machine = with_rotary(&machine, "B").unwrap();
+    machine["axes"][4]["range"] = json!({ "min": -90, "max": 90 });
+    let fields = machine_fields(&machine, &dialects());
+    let mut labels = std::collections::BTreeSet::new();
+    let mut problems = Vec::new();
+    let mut count = 0;
+    crate::form::walk(&fields, false, &mut |f, _| {
+        if matches!(f.kind, Kind::Section { .. }) {
+            return;
+        }
+        count += 1;
+        if !labels.insert(f.label.clone()) {
+            problems.push(format!("{}: a label used twice", f.label));
+        }
+        match f.hint.as_deref() {
+            Some(h) if !h.is_empty() && !h.contains('\n') && h.len() <= 100 => {}
+            other => problems.push(format!("{}: hint {other:?}", f.label)),
+        }
+        if f.tooltip.as_deref().is_none_or(str::is_empty) {
+            problems.push(format!("{}: no tooltip", f.label));
+        }
+        for text in [&f.hint, &f.tooltip].into_iter().flatten() {
+            if text.contains("  ") {
+                problems.push(format!("{}: a run of spaces in {text:?}", f.label));
+            }
+        }
+        let unit = crate::theme::split_unit(&f.label).1;
+        let no_unit = f.hint.as_deref().is_some_and(|h| h.contains("no unit"));
+        match &f.kind {
+            Kind::Num { .. } if unit.is_none() && f.label != "Full-power S value" => {
+                problems.push(format!("{}: no unit", f.label));
+            }
+            Kind::Nums { .. } if unit.is_none() && !no_unit => {
+                problems.push(format!("{}: no unit", f.label));
+            }
+            _ => {}
+        }
+    });
+    assert!(count > 60, "{count} fields");
+    assert!(problems.is_empty(), "{problems:#?}");
+    assert!(
+        fields
+            .last()
+            .is_some_and(|f| matches!(f.kind, Kind::Section { advanced: true, .. })),
+        "Advanced comes last"
+    );
+}
+
+/// The axis helpers on values that are no machine: no change, never a panic.
+#[test]
+fn the_axis_helpers_take_anything() {
+    for junk in [
+        json!(null),
+        json!(3),
+        json!([]),
+        json!({}),
+        json!({ "axes": 7 }),
+    ] {
+        assert_eq!(with_rotary(&junk, "A"), None, "{junk}");
+        assert_eq!(without_axis(&junk, "A"), None, "{junk}");
+        assert_eq!(rotary_axes(&junk), Vec::<String>::new());
+        assert_eq!(free_rotary_letters(&junk), ["A", "B", "C"]);
+        // A form over it loads and builds.
+        let fields = machine_fields(&junk, &dialects());
+        let mut form = Form::load(&fields, &junk);
+        let _ = form.build_all(&fields);
+    }
+    let blank = blank_machine();
+    assert_eq!(free_rotary_letters(&blank), ["A", "B", "C"]);
+    let with = with_rotary(&blank, "B").unwrap();
+    assert_eq!(rotary_axes(&with), ["B"]);
+    assert_eq!(free_rotary_letters(&with), ["A", "C"]);
+    assert_eq!(with["kinematics"]["part_side"], json!(["B"]));
+    assert_eq!(without_axis(&with, "B"), Some(blank.clone()));
+    assert_eq!(without_axis(&blank, "B"), None);
+    // A machine without a chain gets one for its new axis.
+    let bare = json!({ "axes": [] });
+    assert_eq!(
+        with_rotary(&bare, "A").unwrap()["kinematics"],
+        json!({ "part_side": ["A"] })
+    );
+}

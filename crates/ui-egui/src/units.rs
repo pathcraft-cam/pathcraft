@@ -197,6 +197,7 @@ pub(crate) fn localise(fields: &[Field], units: Units) -> Vec<Field> {
             match &mut f.kind {
                 Kind::Section { fields, .. }
                 | Kind::Group { fields, .. }
+                | Kind::WordOr { fields, .. }
                 | Kind::List { fields, .. } => *fields = localise(fields, units),
                 Kind::Variant { variants, .. } | Kind::Tagged { variants, .. } => {
                     for v in variants.iter_mut() {

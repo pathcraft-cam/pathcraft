@@ -282,6 +282,39 @@ pub(crate) const TOOL_AXIS: Table = Table {
     ],
 };
 
+/// How a machine's controller runs its spindle (M2n.1).
+pub(crate) const SPINDLE_CONTROL: Table = Table {
+    def: "SpindleControl",
+    rows: &[
+        ("pwm", "Speed set by the program"),
+        ("on_off", "Switched by the program, speed set by hand"),
+        ("manual", "Started and set by hand"),
+    ],
+};
+
+/// The ways a machine's spindle turns.
+pub(crate) const SPINDLE_DIR: Table = Table {
+    def: "SpindleDir",
+    rows: &[("cw", "clockwise (M3)"), ("ccw", "counterclockwise (M4)")],
+};
+
+/// Who changes a machine's tools.
+pub(crate) const TOOL_CHANGE: Table = Table {
+    def: "ToolChangeKind",
+    rows: &[("manual", "By hand"), ("automatic", "Automatic changer")],
+};
+
+/// What a program does at a tool change.
+pub(crate) const TOOL_CHANGE_PROCEDURE: Table = Table {
+    def: "ToolChangeProcedure",
+    rows: &[
+        ("split_files", "One file per tool"),
+        ("m6", "M6"),
+        ("m6_then_probe", "M6, then probe the tool"),
+        ("pause_m0", "Pause (M0)"),
+    ],
+};
+
 /// Every table, for the test that each covers its enum.
 #[cfg(test)]
 pub(crate) const ALL: &[&Table] = &[
@@ -312,6 +345,10 @@ pub(crate) const ALL: &[&Table] = &[
     &UNITS,
     &PART_FORMAT,
     &TOOL_AXIS,
+    &SPINDLE_CONTROL,
+    &SPINDLE_DIR,
+    &TOOL_CHANGE,
+    &TOOL_CHANGE_PROCEDURE,
 ];
 
 /// An operation kind in words: `dropcutter` is "Raster finishing".
