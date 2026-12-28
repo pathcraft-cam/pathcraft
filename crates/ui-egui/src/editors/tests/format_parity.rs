@@ -167,6 +167,11 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "M4: the validator refuses it as not implemented",
     ),
     (
+        "/setups/*/verify_ignore",
+        Class::C,
+        "M2n (proposed): a setup's declared regions (D141) in the setup editor",
+    ),
+    (
         "/setups/*/wcs/orientation",
         Class::D,
         "architecture §3 multi-axis fields: anything but the identity is refused",
