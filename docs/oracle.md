@@ -72,6 +72,35 @@ against the derived part exactly as against their `carved_plate` models, which t
 must match within 0.002 mm, the owner's bound (issue #397, 2026-12-06: twice the facet
 tolerance; measured at most 0.000975 mm); a wall cut past the outline and a floor too deep caught at their lines).
 
+**The derived surface's cell arrangement (D142).** `reference::sloped` clips each triangle of the
+stock's faces into convex cells on its own, in floating point, so the cells' corners and edges
+are computed once per cell, and where the drawing and a carving's distance field coincide in
+exact arithmetic (an inlay plug's margin arcs centred on the design's corners) they leave
+slivers from 1e-9 to 1.2e-8 mm wide. `reference::terrain` therefore welds copies of a corner
+within `terrain::WELD` and then snap rounds the arrangement of the cells' edges (J. D. Hobby,
+CGTA 13, 1999; Guibas and Marimont, IJCGA 8, 1998) on a grid of `terrain::SNAP` = **2⁻²³ mm** (about 1.19e-7),
+the owner's value (D170): every pixel of the grid that holds a corner or a crossing of two edges is hot,
+every edge runs through the centre of each hot pixel it meets, and each snapped cell, weakly
+simple, is split into simple loops. Neighbouring cells share their edges corner for corner, and
+a sliver whose corners fall in hot pixels the edges beside it pass closes up. The limit: snap
+rounding keeps the topology of its input, so it holds for cells whose copies of a corner, and
+corners on another cell's edge, agree within `WELD` (`sloped`'s differ by about 1e-14 mm);
+copies farther apart on either side of a pixel's border, or a corner exactly on a border one
+float step off its neighbour's edge (coordinates on odd multiples of 2⁻²⁴ mm, which designs
+drawn in decimal or binary fractions do not meet, as they met the borders of a 1e-7 mm grid at
+multiples of 1/256 mm), are refused, never repaired. Heights at one snapped corner within
+`terrain::SAME_HEIGHT` = **2e-7 mm** are one (D170): half a pixel off where two cells meet, a
+60° bit's slope splits them by up to that. The grid is about 10 times the largest rounding seen
+and 8e4 times below `gouge_mm`, so the derived part moves by less than a pixel. Rejected: one
+scale of 1e-7 mm for the earlier weld, on-edge and sliver distances (a cascade of distance
+tolerances, which moved the failure elsewhere with every ordering tried), and exact shared
+corners carrying the lines that make them (the most robust, but days of work for no difference
+the oracle can see). Tests: `crates/reference/src/terrain/tests.rs` (a sliver closing up,
+copies of a corner across a pixel's border, partitions whose copies agree within `WELD`, a
+weakly simple loop split, an edge too long to file refused, a T-junction a float step across
+a border), `crates/reference/tests/inlay_plug_margins.rs` (the plug of issue #143 at every margin
+from 3 to 7 mm in steps of 0.1 mm, and moved by multiples of 1/256 mm and in, and a groove 0.02 mm too deep at a snapped corner reported at its line).
+
 **Chamfers on picked edges (D137, M2j.15).** A chamfer that picks a STEP part's edges is judged
 against the part with the bevel it asks for taken off, which the reference derives from the job
 and the part alone (`reference::bevel`): the picked edges chained into closed loops where a
