@@ -1,6 +1,9 @@
 //! `cargo xtask assets`: golden rule 8 (AGENTS.md).
 //!
-//! - No font files in the repository; fonts are a build input (`PATHCRAFT_FONTS_DIR`).
+//! - No font files in the repository; fonts are a build input (`PATHCRAFT_FONTS_DIR`). An SVG
+//!   file holding a `<font` element is a font file too. The one exception is the fonts of
+//!   D153, by name and by the SHA-256 of their bytes as committed ([`BUNDLED_FONTS`]), so a
+//!   changed or added font fails the gate.
 //! - Every asset (images, icons, part and CAD files, machine definitions) has a row in the
 //!   "Assets" table of `ATTRIBUTION.md`. A row names a file or, ending in `/`, a directory.
 //! - Every row matches at least one file, names a licence, and that licence allows
@@ -10,6 +13,47 @@
 const FONT_EXTENSIONS: &[&str] = &[
     "ttf", "otf", "ttc", "otc", "woff", "woff2", "eot", "pfa", "pfb", "fon", "fnt", "bdf", "pcf",
     "jhf",
+];
+
+/// The fonts PathCraft ships (D153): the nine Hershey fonts in Evil Mad Scientist's SVG
+/// conversion, unmodified: (path, SHA-256 of the committed bytes).
+pub const BUNDLED_FONTS: &[(&str, &str)] = &[
+    (
+        "crates/engine/fonts/HersheyGothEnglish.svg",
+        "6b231e466926154d400ba18c272a4d47a35753be958266f929787a9876f59ff2",
+    ),
+    (
+        "crates/engine/fonts/HersheySans1.svg",
+        "998705d56cf5148e5b6ef8149801edda3e594ff778f65c84e97977e809db5ed3",
+    ),
+    (
+        "crates/engine/fonts/HersheySansMed.svg",
+        "09caef2942baa1fb7db349ff5b6cf01424001b909839276debac5a0937e371f1",
+    ),
+    (
+        "crates/engine/fonts/HersheyScript1.svg",
+        "42605d6d41c800d6d22fab4f0943123125728a61a37f4c13d3e3ddd246b2fe09",
+    ),
+    (
+        "crates/engine/fonts/HersheyScriptMed.svg",
+        "7286fce347f840ed139fa1e1eb0a36b8de8a423158f0921dd688cc54a666bd6b",
+    ),
+    (
+        "crates/engine/fonts/HersheySerifBold.svg",
+        "d99da2b18a7800637609d36daf689c68e5060573587519e7021981ad2778b7a0",
+    ),
+    (
+        "crates/engine/fonts/HersheySerifBoldItalic.svg",
+        "b8c822f61f747bcdd588fdd81467a379f30ade8ffe0a776c2523a7463cb58950",
+    ),
+    (
+        "crates/engine/fonts/HersheySerifMed.svg",
+        "5d1bbcfcac94806c6345737add65ed94fc16b40d4716c95c4502ab1c8474a01c",
+    ),
+    (
+        "crates/engine/fonts/HersheySerifMedItalic.svg",
+        "67b3597c7167e9bc7779b3788fba2c2f93b69807912fe44fef8b8dfe70542b26",
+    ),
 ];
 
 const ASSET_EXTENSIONS: &[&str] = &[
@@ -86,11 +130,41 @@ fn restricts_use(licence: &str) -> bool {
         .any(|tok| tok == "NC" || tok == "ND")
 }
 
-pub fn check(files: &[String], attribution: &str) -> Vec<String> {
+/// Whether the bytes of an `.svg` file are an SVG font (a `<font` element).
+pub fn is_svg_font(bytes: &[u8]) -> bool {
+    bytes
+        .windows(6)
+        .any(|w| w.starts_with(b"<font") && matches!(w[5], b' ' | b'>' | b'\n' | b'\r' | b'\t'))
+}
+
+/// The golden rule 8 check of the repository's `files`; `read` gives a file's bytes, for the
+/// SVG files (whether one is a font) and the bundled fonts (their hashes).
+pub fn check(
+    files: &[String],
+    attribution: &str,
+    read: &dyn Fn(&str) -> Result<Vec<u8>, String>,
+) -> Vec<String> {
     let rows = asset_rows(attribution);
     let mut errs = Vec::new();
     for f in files {
-        if is_font(f) {
+        let bundled = BUNDLED_FONTS.iter().find(|(p, _)| p == f);
+        let svg_font =
+            || extension(f).as_deref() == Some("svg") && read(f).is_ok_and(|b| is_svg_font(&b));
+        if let Some((_, want)) = bundled {
+            match read(f) {
+                Ok(bytes) if crate::sha256::hex(&bytes) == *want => {}
+                Ok(_) => errs.push(format!(
+                    "{f}: a bundled font (D153) differs from the file as committed; they are kept \
+                     unmodified"
+                )),
+                Err(e) => errs.push(format!("{f}: {e}")),
+            }
+            if !rows.iter().any(|r| covers(&r.path, f)) {
+                errs.push(format!(
+                    "{f}: asset without a row in the ATTRIBUTION.md \"Assets\" table"
+                ));
+            }
+        } else if is_font(f) || svg_font() {
             errs.push(format!(
                 "{f}: font files are never committed; supply fonts via PATHCRAFT_FONTS_DIR"
             ));
@@ -143,6 +217,11 @@ mod tests {
 | `machines/` | PathCraft contributors | original | MIT OR Apache-2.0 |
 ";
 
+    /// A repository whose files read as nothing in particular.
+    fn none(_: &str) -> Result<Vec<u8>, String> {
+        Ok(b"<svg/>".to_vec())
+    }
+
     fn files(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_owned()).collect()
     }
@@ -155,7 +234,7 @@ mod tests {
             "machines/generic-router.json",
             "src/lib.rs",
         ]);
-        assert_eq!(check(&f, ATTR), Vec::<String>::new());
+        assert_eq!(check(&f, ATTR, &none), Vec::<String>::new());
     }
 
     #[test]
@@ -174,7 +253,7 @@ mod tests {
             "docs/icon.PNG",
             "assets/Font.TTF",
         ]);
-        let e = check(&f, ATTR);
+        let e = check(&f, ATTR, &none);
         assert_eq!(e.len(), 2, "{e:?}");
         assert!(
             e[0].starts_with("docs/icon.PNG: asset without a row"),
@@ -187,7 +266,7 @@ mod tests {
     fn rejects_stale_rows_and_restricted_licences() {
         let attr = "## Assets\n| Path | Author | Source | Licence |\n|---|---|---|---|\n\
             | `a.png` | x | y | CC-BY-NC-4.0 |\n| `b.png` | x | y |  |\n| `gone.svg` | x | y | CC0-1.0 |\n";
-        let e = check(&files(&["a.png", "b.png"]), attr);
+        let e = check(&files(&["a.png", "b.png"]), attr, &none);
         assert_eq!(e.len(), 3, "{e:?}");
         assert!(e[0].contains("CC-BY-NC-4.0"), "{e:?}");
         assert!(e[1].contains("names no licence"), "{e:?}");
@@ -199,5 +278,44 @@ mod tests {
         assert!(restricts_use("CC-BY-ND-4.0"));
         assert!(!restricts_use("CC-BY-4.0"));
         assert!(!restricts_use("BSD-3-Clause AND Unicode-3.0"));
+    }
+
+    /// An SVG font is a font file unless it is a bundled font of D153 with its committed bytes
+    /// and its row; a bundled font changed by a byte fails.
+    #[test]
+    fn svg_fonts_are_fonts_but_the_bundled_ones_by_name_and_hash() {
+        let (path, _) = BUNDLED_FONTS[0];
+        let real = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../crates/engine/fonts/HersheyGothEnglish.svg"
+        ))
+        .unwrap();
+        assert!(path.ends_with("HersheyGothEnglish.svg"));
+        assert!(is_svg_font(&real));
+        assert!(!is_svg_font(b"<svg><font-face/></svg>"));
+        let attr = format!(
+            "## Assets\n| Path | Author | Source | Licence |\n|---|---|---|---|\n\
+             | `crates/engine/fonts/` | x | y | Hershey Fonts notice |\n| `a/icon.svg` | x | y | CC0-1.0 |\n"
+        );
+        let f = files(&[path, "a/icon.svg", "a/Other.svg"]);
+        let good = real.clone();
+        let read = move |p: &str| -> Result<Vec<u8>, String> {
+            Ok(match p {
+                "a/icon.svg" => b"<svg><path d=\"M0 0\"/></svg>".to_vec(),
+                "a/Other.svg" => b"<svg><defs><font id=\"x\"></font></defs></svg>".to_vec(),
+                _ => good.clone(),
+            })
+        };
+        let e = check(&f, &attr, &read);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].starts_with("a/Other.svg: font files"), "{e:?}");
+        let mut changed = real;
+        changed.push(b'\n');
+        let e = check(&files(&[path]), &attr, &move |_: &str| Ok(changed.clone()));
+        assert!(
+            e.iter()
+                .any(|e| e.contains("differs from the file as committed")),
+            "{e:?}"
+        );
     }
 }

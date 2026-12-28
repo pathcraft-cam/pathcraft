@@ -2131,10 +2131,10 @@ const ENTRIES_FACES: &[Entry] = &[
     },
 ];
 
-/// The engraved-text corpus (M5.4, D78): a line of text in the corpus font (generated in code,
-/// `crate::test_font`, written under the build directory before a run) engraved into a plate
-/// with a sharp 90° V-bit; the setup's `verify_part` is the engraved plate, modelled in code
-/// from the font's strokes ([`engraved_text`]).
+/// The engraved-text corpus (M5.4, D78): a line of text in the built-in font HersheySans1
+/// (D153, [`crate::bundled_fonts`]) engraved into a plate with a sharp 90° V-bit; the setup's
+/// `verify_part` is the engraved plate, modelled in code from the font's strokes
+/// ([`engraved_text`]).
 const ENTRIES_TEXT: &[Entry] = &[Entry {
     name: "36-engrave-text",
     part: Source::Stl(engraved_text),
@@ -2149,15 +2149,69 @@ const TEXT_AT: (f64, f64) = (20.0, 7.0);
 const TEXT_PLATE: (f64, f64, f64) = (40.0, 20.0, 5.0);
 const TEXT_DEPTH: f64 = 0.2;
 
+/// The font of `36-engrave-text`, as its job names it.
+const TEXT_FONT: &str = "HersheySans1";
+
+/// The glyphs of [`TEXT_FONT`]'s file read here by plain string scanning, not by the engine's
+/// SVG font reader (`pathcraft_import::font::svg_font`): the stated `cap-height`, and for a
+/// character its advance and its strokes (font units, y up), from the `glyph` element's
+/// `horiz-adv-x` and its path of `M` and `L` commands (the only ones the font's glyphs use).
+fn text_font() -> (f64, Vec<(char, f64, Vec<Vec<(f64, f64)>>)>) {
+    let text = std::str::from_utf8(crate::bundled_fonts::font(TEXT_FONT).unwrap()).unwrap();
+    // The value of the attribute `name` of the element text `el` (after any white space).
+    let attr = |el: &str, name: &str| -> Option<String> {
+        let key = format!("{name}=\"");
+        let at = el.match_indices(&key).find(|(i, _)| {
+            el[..*i]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace)
+        })?;
+        let rest = &el[at.0 + key.len()..];
+        Some(rest[..rest.find('"')?].to_owned())
+    };
+    let face = &text[text.find("<font-face").unwrap()..];
+    let cap: f64 = attr(&face[..face.find("/>").unwrap()], "cap-height")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut glyphs = Vec::new();
+    for el in text.split("<glyph").skip(1) {
+        let el = &el[..el.find("/>").unwrap()];
+        let Some(c) = attr(el, "unicode").and_then(|u| {
+            let mut cs = u.chars();
+            cs.next().filter(|_| cs.next().is_none())
+        }) else {
+            continue;
+        };
+        let advance: f64 = attr(el, "horiz-adv-x").unwrap().parse().unwrap();
+        let mut strokes: Vec<Vec<(f64, f64)>> = Vec::new();
+        let d = attr(el, "d").unwrap_or_default();
+        let words: Vec<&str> = d.split_whitespace().collect();
+        let mut i = 0;
+        while i < words.len() {
+            let (x, y): (f64, f64) = (words[i + 1].parse().unwrap(), words[i + 2].parse().unwrap());
+            match words[i] {
+                "M" => strokes.push(vec![(x, y)]),
+                "L" => strokes.last_mut().unwrap().push((x, y)),
+                other => panic!("{TEXT_FONT} {c:?}: path command {other}"),
+            }
+            i += 3;
+        }
+        glyphs.push((c, advance, strokes));
+    }
+    (cap, glyphs)
+}
+
 /// The strokes of `36-engrave-text`'s line on its plate (mm), placed here by plain arithmetic on
-/// the corpus font's data, not by the engine's layout (`pathcraft_import::font::layout`), so
-/// the model checks the layout: each glyph scaled by `TEXT_SIZE / CAP`, the pen moving by its
-/// advance plus the spacing, the line centred on `TEXT_AT`, the baseline through it.
+/// the font's data ([`text_font`]), not by the engine's layout
+/// (`pathcraft_import::font::layout`), so the model checks the layout: each glyph scaled by
+/// `TEXT_SIZE / cap-height`, the pen moving by its advance plus the spacing, the line centred
+/// on `TEXT_AT`, the baseline through it.
 fn text_strokes() -> Vec<Vec<(f64, f64)>> {
-    use crate::test_font::CAP;
-    use crate::test_font::GLYPHS;
-    let scale = TEXT_SIZE / CAP;
-    let glyph = |c: char| GLYPHS.iter().find(|g| g.0 == c).unwrap();
+    let (cap, glyphs) = text_font();
+    let scale = TEXT_SIZE / cap;
+    let glyph = |c: char| glyphs.iter().find(|g| g.0 == c).unwrap();
     let chars: Vec<char> = TEXT_CONTENT.chars().collect();
     let advances: f64 = chars.iter().map(|&c| glyph(c).1 * scale).sum();
     let width = advances + TEXT_SPACING * (chars.len() - 1) as f64;

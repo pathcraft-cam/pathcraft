@@ -1741,8 +1741,9 @@ pub struct Text {
     /// spaces.
     pub content: String,
     /// A single-line font by its file stem: `<stem>.svg` (an SVG 1.1 font) or `<stem>.jhf` (a
-    /// Hershey font) in the directory `PATHCRAFT_FONTS_DIR` names. Fonts are never part of a
-    /// job or of PathCraft (golden rule 8). ASCII letters, digits, `-` and `_`, at most 64.
+    /// Hershey font) in the directory `PATHCRAFT_FONTS_DIR` names, else one of the Hershey fonts
+    /// built into PathCraft (`HersheySans1` and the others, D153). Fonts are never part of a
+    /// job. ASCII letters, digits, `-` and `_`, at most 64.
     pub font: String,
     /// The height of the font's capital letters (mm); above 0 and at most 1000.
     pub size: f64,

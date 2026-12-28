@@ -2996,7 +2996,7 @@
           "type": "string"
         },
         "font": {
-          "description": "A single-line font by its file stem: `<stem>.svg` (an SVG 1.1 font) or `<stem>.jhf` (a\nHershey font) in the directory `PATHCRAFT_FONTS_DIR` names. Fonts are never part of a\njob or of PathCraft (golden rule 8). ASCII letters, digits, `-` and `_`, at most 64.",
+          "description": "A single-line font by its file stem: `<stem>.svg` (an SVG 1.1 font) or `<stem>.jhf` (a\nHershey font) in the directory `PATHCRAFT_FONTS_DIR` names, else one of the Hershey fonts\nbuilt into PathCraft (`HersheySans1` and the others, D153). Fonts are never part of a\njob. ASCII letters, digits, `-` and `_`, at most 64.",
           "type": "string"
         },
         "size": {

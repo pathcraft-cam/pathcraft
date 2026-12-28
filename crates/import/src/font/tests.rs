@@ -226,6 +226,23 @@ fn malformed_svg_fonts_are_errors() {
     assert!(svg_font::read(deep.as_bytes()).is_err());
     let dtd = "<!DOCTYPE svg [<!ENTITY a \"b\">]><svg xmlns=\"http://www.w3.org/2000/svg\"/>";
     assert!(svg_font::read(dtd.as_bytes()).is_err());
+    // An internal subset after an external identifier is refused too; one without, as the
+    // bundled Hershey fonts start (D153), is read: it declares no entities.
+    let dtd = "<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"x.dtd\" [<!ENTITY a \"b\">]>\
+               <svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    assert!(svg_font::read(dtd.as_bytes()).is_err());
+    let font = "<?xml version=\"1.0\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \
+                \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\" >\n\
+                <svg xmlns=\"http://www.w3.org/2000/svg\"><defs><font horiz-adv-x=\"500\">\
+                <font-face units-per-em=\"1000\" cap-height=\"700\"/>\
+                <glyph unicode=\"I\" d=\"M 0 0 L 0 700\"/></font></defs></svg>";
+    let f = svg_font::read(font.as_bytes()).unwrap();
+    assert!(f.has('I'));
+    // A `[` inside the quoted identifiers is no subset.
+    assert!(svg_font::external_doctype_only(
+        "<!DOCTYPE svg PUBLIC \"a[b\" 'c[d'><svg/>"
+    ));
+    assert!(!svg_font::external_doctype_only("<!DOCTYPE svg"));
     let huge = vec![b' '; MAX_FONT_BYTES + 1];
     assert!(matches!(
         svg_font::read(&huge),
