@@ -23,9 +23,12 @@
 //!
 //! Every circle of one diameter (M2l.15): while the current contour (the last one clicked or
 //! reached by the keyboard) is a full circle of the drawing, the banner offers *Every Ø d
-//! circle*, which adds every circle of the drawing whose radius agrees with it as closely as a
-//! circle's arcs do (`pathcraft_strategy::planar::CIRCLE_TOL`) and that a click could pick;
-//! none is removed. The diameters are `view.scene`'s `curve_circle_diameters`.
+//! circle (n)*, which adds every circle of the drawing whose diameter agrees with it as closely
+//! as the import takes two values of a drawing for one (the engine's `CIRCLE_DIAMETER_TOL`) and
+//! that a click could pick; none is removed. `n` is how many circles that is, chosen or not: the
+//! number chosen of that diameter once the button is clicked, so a circle that reads as the
+//! same size and is not counted is seen before it is missed. The diameters are `view.scene`'s
+//! `curve_circle_diameters`.
 //!
 //! The keyboard (the banner's tooltip says so): Up and Down move a current contour, drawn with
 //! a halo, through the drawing's contours a click can choose (greyed ones are skipped); Space or Enter adds or removes it; Escape cancels.
@@ -266,19 +269,26 @@ impl GeometryMode {
         scene.drawing(&self.part)?.diameter(self.current?)
     }
 
-    /// Adds every circle of the drawing of diameter `d` a click could pick (its chip on) and
-    /// not chosen yet; how many it added (M2l.15). One chosen stays chosen.
-    pub fn choose_diameter(&mut self, scene: &PickScene, d: f64) -> usize {
+    /// The circles of the drawing of diameter `d` that a click could pick (its chip on),
+    /// chosen or not, ascending: what *Every Ø d circle* counts and leaves chosen (M2l.15).
+    pub fn circles_of_diameter(&self, scene: &PickScene, d: f64) -> Vec<usize> {
         let Some(drawing) = scene.drawing(&self.part) else {
-            return 0;
+            return Vec::new();
         };
         let choosing = self.choosing();
+        drawing
+            .circles_of_diameter(d)
+            .into_iter()
+            .filter(|&c| c < self.count && choosing.pickable(scene, &choosing.picked(c)))
+            .collect()
+    }
+
+    /// Adds every circle of [`Self::circles_of_diameter`] not chosen yet; how many it added
+    /// (M2l.15). One chosen stays chosen.
+    pub fn choose_diameter(&mut self, scene: &PickScene, d: f64) -> usize {
         let mut added = 0usize;
-        for c in drawing.circles_of_diameter(d) {
-            if self.chosen.binary_search(&c).is_err()
-                && c < self.count
-                && choosing.pickable(scene, &choosing.picked(c))
-            {
+        for c in self.circles_of_diameter(scene, d) {
+            if self.chosen.binary_search(&c).is_err() {
                 self.toggle(c);
                 added = added.saturating_add(1);
             }
@@ -1052,7 +1062,11 @@ impl Shell {
             ))
         });
         let mut like_clicked = false;
-        let diameter = self.view.pick_scene().and_then(|s| m.current_diameter(s));
+        // The current circle's diameter, and how many circles a click can pick have it.
+        let diameter = self.view.pick_scene().and_then(|s| {
+            let d = m.current_diameter(s)?;
+            Some((d, m.circles_of_diameter(s, d).len()))
+        });
         let units = crate::units::of(ui.ctx());
         // Along the top, right of the view cube (it stays in view), centred in the room left
         // there, or under the cube where that room is narrow (M2g.11).
@@ -1115,11 +1129,11 @@ impl Shell {
                     });
                 }
                 // Every circle of the clicked one's diameter (M2l.15).
-                if let Some(d) = diameter {
+                if let Some((d, n)) = diameter {
                     let size = format!("Ø {}", units.len(d));
                     if ui
                         .add(
-                            ActionButton::new(&format!("Every {size} circle"))
+                            ActionButton::new(&format!("Every {size} circle ({n})"))
                                 .named(SAME_DIAMETER)
                                 .small(),
                         )

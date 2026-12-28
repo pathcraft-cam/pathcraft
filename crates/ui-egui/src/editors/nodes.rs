@@ -215,9 +215,6 @@ impl Shell {
                 ),
             );
         }
-        if let Some(n) = setup["fixtures"].as_array().map(Vec::len) {
-            theme::hint(ui, format!("Fixtures: {n} (kept; edited with job.edit)"));
-        }
         ui.add_space(theme::space::XS);
         let around = self.stock_around(Some(&setup));
         let mut fields = setup_fields_in(&parts, &around, self.units(), &self.rotary_axes());
@@ -247,6 +244,11 @@ impl Shell {
         }
         let place = Place::At(format!("/setups/{i}"));
         let applied = self.form_ui(ui, &key, &setup, &fields, &place, apply);
+        // The fixtures as edited, in the 3D view (M2l.6).
+        if let Some(form) = self.ws.forms.get(&key) {
+            let edited = form.clone().build_all(&fields);
+            self.show_fixtures(id, &edited);
+        }
         // The stock as edited, in the 3D view (M2l.5).
         self.show_draft_stock(&key, &fields);
         if let Some(new) = applied {
