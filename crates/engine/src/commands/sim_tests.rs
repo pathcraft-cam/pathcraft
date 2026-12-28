@@ -854,8 +854,10 @@ fn a_laser_setup_plays_on_its_uncut_stock() {
 }
 
 /// M2l.10 with M2l.8: a laser setup's path carries the preview's move classes, so playback
-/// draws its burns as the preview does: every feed with the beam on is a cut (the burn
-/// colour), the beam-off moves between burns are links, and rapids stay rapids.
+/// draws its burns as the preview does. Each segment is checked against the posted G-code read
+/// independently: a feed on a line where the beam is armed (`M3`/`M4`, not `M5`) at a power
+/// above 0 (the modal `S`) is a cut (the burn colour), any other feed a link, a rapid a rapid;
+/// one misclassed segment fails.
 #[test]
 fn a_laser_setup_s_burns_are_drawn_as_cuts() {
     use crate::preview::MoveClass;
@@ -865,20 +867,67 @@ fn a_laser_setup_s_burns_are_drawn_as_cuts() {
     let path = &v["value"]["path"];
     let classes = base64::decode(path["classes_u8"].as_str().unwrap()).unwrap();
     let moves = base64::decode(path["moves_u8"].as_str().unwrap()).unwrap();
+    let ends = u32s(&path["step_ends_u32"]);
+    let files = u32s(&path["step_files_u32"]);
+    let lines = u32s(&path["step_lines_u32"]);
     assert_eq!(moves.len(), classes.len());
-    let count = |c: MoveClass| moves.iter().filter(|&&m| m == c.id()).count();
-    assert!(count(MoveClass::Cut) > 10, "{}", count(MoveClass::Cut));
-    for (c, m) in classes.iter().zip(&moves) {
-        let kind = c & !sim::ARC_FLAG;
-        if kind == sim::seg::RAPID {
-            assert_eq!(*m, MoveClass::Rapid.id());
+    // The beam at each line of each posted file: armed and above 0, from the modal words.
+    let sim = ctx.session.simulations.values().next().unwrap();
+    let burning: Vec<Vec<bool>> = sim
+        .files
+        .iter()
+        .map(|f| {
+            let (mut armed, mut power) = (false, 0.0f64);
+            String::from_utf8_lossy(&f.text)
+                .lines()
+                .map(|line| {
+                    let code = line
+                        .split('(')
+                        .next()
+                        .unwrap_or("")
+                        .split(';')
+                        .next()
+                        .unwrap();
+                    let words: Vec<&str> = code.split_whitespace().collect();
+                    for w in &words {
+                        match *w {
+                            "M3" | "M03" | "M4" | "M04" => armed = true,
+                            "M5" | "M05" => armed = false,
+                            _ => {}
+                        }
+                        if let Some(v) = w.strip_prefix('S') {
+                            power = v.parse().unwrap();
+                        }
+                    }
+                    armed && power > 0.0
+                })
+                .collect()
+        })
+        .collect();
+    let (mut cuts, mut links) = (0, 0);
+    let mut step = 0;
+    for (i, (c, m)) in classes.iter().zip(&moves).enumerate() {
+        while ends[step] as usize <= i {
+            step += 1;
         }
-        if kind == sim::seg::FEED {
-            // A laser's feed is a burn or a beam-off move, never another class.
-            assert!(
-                *m == MoveClass::Cut.id() || *m == MoveClass::Link.id(),
-                "feed of class {m}"
-            );
-        }
+        let (file, line) = (files[step] as usize, lines[step] as usize);
+        let want = match c & !sim::ARC_FLAG {
+            sim::seg::RAPID => MoveClass::Rapid.id(),
+            sim::seg::FEED if burning[file][line - 1] => {
+                cuts += 1;
+                MoveClass::Cut.id()
+            }
+            sim::seg::FEED => {
+                links += 1;
+                MoveClass::Link.id()
+            }
+            _ => sim::NO_MOVE,
+        };
+        assert_eq!(*m, want, "segment {i}, file {file} line {line}");
     }
+    // Both kinds occur, so the check above tells them apart.
+    assert!(
+        cuts > 10 && links > 0,
+        "{cuts} burns, {links} beam-off feeds"
+    );
 }
