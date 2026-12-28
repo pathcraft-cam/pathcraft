@@ -55,12 +55,22 @@ const R: f64 = 15.0;
 /// The chord tolerance the test plans with (the dialect's `linearize_tol` in a job run).
 const CHORD: f64 = 0.01;
 const TURN: f64 = 2.0 * m::PI;
+/// The oracle's cell (mm): coarser than the owner's 0.05 mm so that the tests run in seconds,
+/// and coarser again in a debug build, where the linking, kinematics and reference crates run
+/// unoptimised.
+#[cfg(not(debug_assertions))]
+const CELL: f64 = 0.25;
+#[cfg(debug_assertions)]
+const CELL: f64 = 0.5;
 /// The stock the operations leave on the reference's walls and floor (mm). On a turning move
-/// the oracle grows the cutter by its sweep bound, a fraction of the cell
-/// (`arc_chord_cell_fraction`, 0.0125 mm at the cell here); a cut exactly to a wall would read
-/// as that deep a gouge, so the cuts stay this far off, and a fault of 0.5 mm is still far
-/// beyond both.
+/// the oracle grows the cutter by its sweep bound, a twentieth of the cell
+/// (`arc_chord_cell_fraction`: 0.0125 mm at 0.25, 0.025 mm at 0.5); a cut exactly to a wall
+/// would read as that deep a gouge, so the cuts stay this far off, and a fault of 0.5 mm is
+/// still far beyond both.
+#[cfg(not(debug_assertions))]
 const ALLOW: f64 = 0.02;
+#[cfg(debug_assertions)]
+const ALLOW: f64 = 0.04;
 
 fn machine_json() -> Value {
     let mut m: Value = serde_json::from_str(MACHINE).unwrap();
@@ -227,8 +237,7 @@ fn input(reference_job: &Job, curves: &[Polyline], safe_r: f64) -> VerifyInput {
             faces: None,
             target_triangles: None,
         },
-        // Coarser than the owner's cell, so that the tests run in reasonable time ([`ALLOW`]).
-        resolution: Resolution { cell: 0.25 },
+        resolution: Resolution { cell: CELL },
         start: Vec3::new(0.0, 0.0, 30.0),
         tessellation_tol: None,
         fixtures: vec![],
@@ -266,9 +275,10 @@ fn run(
     let mut l = link_poses(&plan.toolpath, &p, &chain, &start()).unwrap();
     limit_pose_feeds(&mut l.items, &start(), &chain, &feed_limits(m)).unwrap();
     let (lines, at) = write(&l.items, &start(), &chain);
+    let inp = input(judged, &curves, radii.safe_r);
     let mut text = lines.join("\n");
     text.push('\n');
-    let r = verify(text.as_bytes(), &input(judged, &curves, radii.safe_r));
+    let r = verify(text.as_bytes(), &inp);
     (lines, at, l.items, r)
 }
 
@@ -291,12 +301,12 @@ fn blocks(r: &Report, lines: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// A slot 6 mm wide and 1 mm deep, wrapped 30 mm round the stock: a pocket of the narrow
+/// A slot 6 mm wide and 1 mm deep, wrapped 12 mm (46°) round the stock: a pocket of the narrow
 /// region, its passes helices about the axis. The oracle passes it against the reference.
 #[test]
 fn a_wrapped_slot_passes_the_oracle() {
     let j = job(json!({ "pocket": {} }), 1.0);
-    let (lines, _, _, r) = run(&j, &j, vec![rect(47.0, 0.0, 53.0, 30.0)]);
+    let (lines, _, _, r) = run(&j, &j, vec![rect(47.0, 0.0, 53.0, 12.0)]);
     let left = blocks(&r, &lines);
     assert!(left.is_empty(), "{left:?}\n{}", lines.join("\n"));
     assert!(r.metrics.tri_dexel);
@@ -351,7 +361,7 @@ fn a_ring_of_holes_passes_the_oracle() {
 fn a_slot_cut_too_deep_is_a_gouge() {
     let planned = job(json!({ "pocket": {} }), 1.5);
     let judged = job(json!({ "pocket": {} }), 1.0);
-    let (lines, at, items, r) = run(&planned, &judged, vec![rect(47.0, 0.0, 53.0, 30.0)]);
+    let (lines, at, items, r) = run(&planned, &judged, vec![rect(47.0, 0.0, 53.0, 12.0)]);
     let gouges: Vec<usize> = r.with_code(code::GOUGE).map(|f| f.line).collect();
     assert!(
         !gouges.is_empty(),

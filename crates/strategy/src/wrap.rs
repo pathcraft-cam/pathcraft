@@ -1,3 +1,10 @@
+//! Source: the map is D145's (architecture §12.1); the research behind wrapping a drawing onto
+//! a cylinder and its footprint error is M7.1's (the research repository, gcode.md). A turn
+//! about a unit axis by Rodrigues' formula: R. M. Murray, Z. Li, S. S. Sastry, "A Mathematical
+//! Introduction to Robotic Manipulation" (CRC Press, 1994), §2.2. The chord bound: R. L.
+//! Burden, J. D. Faires, "Numerical Analysis", 9th ed. (2011), §3.1, Theorem 3.3 for n = 1, as
+//! in `pathcraft_kin::joint_move`.
+//!
 //! Wrapping (M7.13; architecture §12.1, "Wrapped 2.5D", D69, D144, D145): a 2D operation's
 //! drawing laid on the cylinder of the wrap radius `r_w` about the setup's rotary joint, planned
 //! on the unrolled plane by the 2D strategies and mapped to poses whose tool axis passes through
@@ -49,13 +56,6 @@
 //! entry's height (both radial), the waste side is the same seen down the tool axis (the map
 //! does not mirror), and the lead room stays on the plane, where linking lays the leads out.
 //! A drill's dwell, a laser's beam power and keep-down links are not wrapped: `unsupported`.
-//!
-//! Source: the map is D145's (architecture §12.1); the research behind wrapping a drawing onto
-//! a cylinder and its footprint error is M7.1's (the research repository, gcode.md). A turn
-//! about a unit axis by Rodrigues' formula: R. M. Murray, Z. Li, S. S. Sastry, "A Mathematical
-//! Introduction to Robotic Manipulation" (CRC Press, 1994), §2.2. The chord bound: R. L.
-//! Burden, J. D. Faires, "Numerical Analysis", 9th ed. (2011), §3.1, Theorem 3.3 for n = 1, as
-//! in `pathcraft_kin::joint_move`.
 
 use crate::Bend;
 use crate::Chain;
