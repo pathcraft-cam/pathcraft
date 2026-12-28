@@ -349,8 +349,10 @@ on fresh stock would let a rapid through remaining material pass as a move throu
      stay within `path_error_mm` (at most `ε_arc`) of the tip's path, and the axes
      interpolated along them within it of the tool axis. An arc in `G93` gives the chord points
      of step 3. The section is omitted when it is empty, so a 3-axis report is unchanged.
-     Whether M7's inverse-time exit criterion reads the average or the speed at every point is
-     open ([roadmap.md](roadmap.md), "Open"): the record gives both.
+     M7's inverse-time exit criterion reads each move's average (D156); the record also gives
+     the per-point spread, the least and the largest tip speed over the average
+     (`tip_speed_spread`, `[1, 1]` where the speed is constant), as information that no check
+     holds to a limit (M7.23).
 3. **Simulation** through the `StockModel` trait:
 
 ```rust
