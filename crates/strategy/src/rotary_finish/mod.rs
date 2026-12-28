@@ -94,6 +94,9 @@
 //! curvature across the passes (a lobe's nose) or a face inclined to them leaves more, which the
 //! verifier's coverage shows.
 //!
+//! **Places.** A diagnostic's `at` is in the workpiece frame, as the poses are: a pipeline that
+//! maps an operation frame's places back (`operation_motion(..).inverse()`) leaves these alone.
+//!
 //! **Heights.** `allowance_xy` and `allowance_z` as for `dropcutter` (from 0 to
 //! `dropcutter::MAX_ALLOWANCE`); `top`, `bottom` and `step_down` do not apply and are errors.
 //! Selections other than the whole part are `unsupported`.
