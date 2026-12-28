@@ -14,7 +14,9 @@
 //!   while it keeps it; *Add* writes it into the job, which holds it from then on. Without it
 //!   the origin is asked for, as before. An existing setup never changes with it.
 //! * **Fit margin.** Every stock editor's *Fit to part* margin starts with it, in the display
-//!   units (0 without it). The margin is the form's own: the job keeps only the box it gives.
+//!   units (0 without it), until *Fit to part* uses one: the margin last used then starts
+//!   every stock editor's for the rest of the session (M2l.5), so a new setup's margin stays
+//!   once it is added. The margin is the form's own: the job keeps only the box it gives.
 //! * **Open the last job.** At start, once the recent files are read, the newest job among them
 //!   opens through the usual `job.open`, unless a job is open already; a file that is gone is
 //!   the usual open error, and the start screen stays.
@@ -134,9 +136,25 @@ pub(crate) fn set_margin(ctx: &egui::Context, mm: Option<f64>) {
     ctx.data_mut(|d| d.insert_temp(margin_id(), mm.unwrap_or(0.0)));
 }
 
-/// The margin *Fit to part* starts with, mm (0 without a preference).
+/// Where the shell keeps the margin *Fit to part* last used in this session (M2l.5).
+fn last_margin_id() -> egui::Id {
+    egui::Id::unique("pathcraft_last_fit_margin")
+}
+
+/// Keeps `mm` as the margin *Fit to part* last used: every stock editor starts with it from
+/// now on in this session.
+pub(crate) fn set_last_margin(ctx: &egui::Context, mm: f64) {
+    ctx.data_mut(|d| d.insert_temp(last_margin_id(), mm));
+}
+
+/// The margin *Fit to part* starts with, mm: the one last used in this session, else the
+/// preferences' (0 without a preference).
 pub(crate) fn margin(ctx: &egui::Context) -> f64 {
-    ctx.data(|d| d.get_temp::<f64>(margin_id()).unwrap_or(0.0))
+    ctx.data(|d| {
+        d.get_temp::<f64>(last_margin_id())
+            .or_else(|| d.get_temp::<f64>(margin_id()))
+            .unwrap_or(0.0)
+    })
 }
 
 #[cfg(test)]
