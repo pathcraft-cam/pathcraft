@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 
 /// The cutter kinds in the order the tree and the *Add* menu list them, with the words for
 /// several of a kind.
-pub const KINDS: [(&str, &str); 7] = [
+pub const KINDS: [(&str, &str); 8] = [
     ("flat", "Flat end mills"),
     ("ball", "Ball end mills"),
     ("bull", "Bull-nose end mills"),
@@ -20,6 +20,7 @@ pub const KINDS: [(&str, &str); 7] = [
     ("chamfer", "Chamfer mills"),
     ("engraver", "Engravers"),
     ("thread_mill", "Thread mills"),
+    ("drill", "Drills"),
 ];
 
 /// One library as the window shows it.
