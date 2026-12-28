@@ -134,16 +134,6 @@ struct Ring {
     path: Traced,
 }
 
-/// A boundary of a pocket's zone traced in the cutting direction (`reverse`: conventional), for
-/// callers that clear a zone their own way.
-pub(crate) fn boundary_ring(
-    p: &Polyline,
-    reverse: bool,
-    budget: &mut usize,
-) -> Result<Traced, String> {
-    ring(p, reverse, budget)
-}
-
 fn ring(p: &Polyline, reverse: bool, budget: &mut usize) -> Result<Traced, String> {
     let pl = if reverse { p.reversed() } else { p.clone() };
     // The zone is on the left of its boundaries; its walls and islands on the right.
