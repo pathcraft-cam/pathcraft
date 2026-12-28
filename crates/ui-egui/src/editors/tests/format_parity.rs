@@ -25,8 +25,8 @@ use std::collections::BTreeSet;
 /// Why a leaf is not in the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Class {
-    /// Absent or only shown, and wanted: the package that adds it, or `M2n (proposed)` until
-    /// the owner gives it one.
+    /// Absent or only shown, and wanted: the package that adds it, or `open (docs/roadmap.md
+    /// Open)` while no package does (the item is on the roadmap's Open list).
     C,
     /// Deliberately absent: the decision or the format rule that says so.
     D,
@@ -72,14 +72,14 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
     (
         "/machine/inline",
         Class::C,
-        "M2n (proposed): a machine editor; the app chooses a library machine and shows an inline \
+        "M2n.1: a machine editor; the app chooses a library machine and shows an inline \
          one's id, dialect and axes",
     ),
-    ("/meta/notes", Class::C, "M2n (proposed): the job's notes"),
+    ("/meta/notes", Class::C, "M2n.7: the job's notes"),
     (
         "/parts/*/source",
         Class::C,
-        "M2n (proposed): set by Import part and shown; pointing a part at another file",
+        "M2n.3: set by Import part and shown; pointing a part at another file",
     ),
     (
         "/setups/*/fixtures",
@@ -94,12 +94,12 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
     (
         "/setups/*/nesting/keep_outs",
         Class::C,
-        "M2n (proposed): keep-outs in the nesting editor",
+        "M2n.6: keep-outs in the nesting editor",
     ),
     (
         "/setups/*/nesting/flaws",
         Class::C,
-        "M2n (proposed): flaws in the nesting editor",
+        "M2n.6: flaws in the nesting editor",
     ),
     (
         "/setups/*/operations/*/name",
@@ -119,12 +119,12 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
     (
         "/setups/*/operations/*/geometry/text",
         Class::C,
-        "M2n (proposed): engraved text (D78) in the engrave editor",
+        "M2n.2: engraved text (D78) in the engrave editor",
     ),
     (
         "/setups/*/operations/*/kind/pocket/clears",
         Class::C,
-        "M2n (proposed): Floor clearing links its pockets with `clears` (D79)",
+        "M2n.5: Floor clearing links its pockets with `clears` (D79)",
     ),
     (
         "/setups/*/operations/*/kind/engrave/onto",
@@ -169,7 +169,7 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
     (
         "/setups/*/verify_ignore",
         Class::C,
-        "M2n (proposed): a setup's declared regions (D141) in the setup editor",
+        "open (docs/roadmap.md Open): a setup's declared regions (D141) in the setup editor",
     ),
     (
         "/setups/*/wcs/orientation",
@@ -179,7 +179,7 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
     (
         "/tools/*/tool/holder",
         Class::C,
-        "M2n (proposed): the holder's sections in the tool editor; drawn, not edited",
+        "M2n.4: the holder's sections in the tool editor; drawn, not edited",
     ),
 ];
 
@@ -207,12 +207,12 @@ const TOOLS_NOT_IN_APP: &[(&str, Class, &str)] = &[
     (
         "/lasers",
         Class::C,
-        "M2n (proposed): a library's lasers, left open by M2m.3",
+        "open (docs/roadmap.md Open): a library's lasers, left open by M2m.3",
     ),
     (
         "/tools/*/tool/holder",
         Class::C,
-        "M2n (proposed): the holder's sections in the tool editor; drawn, not edited",
+        "M2n.4: the holder's sections in the tool editor; drawn, not edited",
     ),
 ];
 
@@ -581,7 +581,7 @@ fn problems(
     let mut out = Vec::new();
     let labels = action_labels();
     let reason_names_a_source = |why: &str| {
-        why.contains("M2n (proposed)")
+        why.contains("open (docs/roadmap.md Open)")
             || why.contains('§')
             || why
                 .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
