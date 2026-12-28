@@ -23,9 +23,9 @@
 //!   `line_room` the chain reports: a line lead carries the chain's end point on along its end
 //!   move's unrolled direction, so it is a helix about the joint's line at the end point's
 //!   radius (a line along it where the joint stands still), as a wrapped straight is. A lead
-//!   arc is a circle on that plane, no single move of the machine's: it would be chorded, and
-//!   its chord tolerance is the owner's open question D147, so it is `unsupported`; so is a
-//!   lead of an operation that is not wrapped.
+//!   arc is a circle on that plane, no single move of the machine's: it is chorded within the
+//!   dialect's `linearize_tol` (D147), which this linking does not do yet, so it is
+//!   `unsupported`; so is a lead of an operation that is not wrapped.
 //! * **Links on the clearance cylinder.** After a chain the tool retracts up its axis to the
 //!   tangent height. Between two points at the tangent height the link turns the joint and moves
 //!   the linear axis along the joint's line together, the tip keeping its distance from that
@@ -482,7 +482,7 @@ fn leads(
                     code::UNSUPPORTED,
                     format!("{op}/linking/{name}/arc"),
                     "a lead arc on the unrolled plane is no move of the machine's (it would be \
-                     chorded, and its chord tolerance is the open question D147); use a line lead",
+                     chorded within linearize_tol (D147), which is not built yet); use a line lead",
                 ));
             }
             Some(Lead::Line { length }) => *length,

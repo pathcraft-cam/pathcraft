@@ -33,6 +33,13 @@ probing, hold and resume) adds failure modes the oracle cannot see, such as lost
 overruns or a resume from the wrong line; if one comes after 1.0, it is a separate crate, not
 reachable from MCP, with its own safety review and owner decision.
 
+**Send to machine (D148, the owner, 2026-12-27)** is no sender: the desktop app writes the
+verified program, the bytes *Export* writes, to a file in its cache folder and starts the user's
+own G-code sender with it, as a preference's command line with a `{file}` placeholder, started
+directly (no shell). It is enabled exactly when *Export* is, reaches no network, exists in the
+desktop app only (never in the CLI, MCP or the control channel, so no agent starts a program)
+and leaves the file in place, since the sender may read it after PathCraft closes.
+
 ---
 
 ## 2. Crate map and layers
@@ -533,7 +540,10 @@ by index, counted by the import from the file and independent of the tessellatio
 file's check value `geometry.faces_sha256` (additive, D27); only `chamfer` reads them, and a mesh
 part has none. A chamfer on picked edges bevels a sharp edge the model keeps, its width the
 operation's `width`, so the oracle judges it against the model with that bevel taken off, which
-the reference derives from the job alone (D36).
+the reference derives from the job alone (D36). The strategy cuts only what that model covers
+(`strategy::chamfer::edges`, M2j.16): closed loops of picked edges where a vertical wall below
+meets a horizontal face above at the stock top, each bevelled as a drawing's edge; anything else
+is `unsupported` with the reference's reason.
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
@@ -780,6 +790,14 @@ centred at (k + ½)·L/n and spans `width` along the loop.
   profile with tabs and a lead in or out is refused (`unsupported` at `linking`, naming the
   tabs), and a stretch between two tabs reports no room for a lead (`lead_room` and
   `line_room` 0).
+
+* **Tab shape (D149, the owner, 2026-12-27).** `tabs.shape` is `rect` (default) or
+  `triangle`. A triangular tab's section along the loop is a triangle on the tab's span: it
+  rises from the bottom at both ends of `width` to `height` at the middle, so it is defined by
+  the fields a tab already has and needs no new value. The tool climbs and descends its flanks at
+  feed; a flank steeper than the tool's `max_ramp_angle` (when the tool has one) is refused
+  (`invalid_value` at `tabs/shape`, naming both angles). The reference reads the same triangle
+  from the job.
 
 Placement and the wall measure are `strategy::profile::tabs`. The reference places every tab at the
 rule's place, per region, without the move off a barrier and without shared loops, so it
@@ -1212,9 +1230,9 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    the way each move turns the tool: a line the short way along its great circle, an arc by its
    sweep about the joint's direction (an arc whose axis turns about another line is an error).
    A hint fixes the turn count where the nearest angle would not, as at the end of an arc over
-   half a turn. A `Reorient`, a tilted axis or a hint in a `Fixed` block returns
-   `unsupported_axis_mode` from `ir::validate`, and the post returns it for a `Simultaneous`
-   block until it writes one (M7.10); nothing is silently dropped or flattened.
+   half a turn. The post and the engine judge a program with a `Simultaneous` block on the
+   setup's chain. A `Reorient`, a tilted axis or a hint in a `Fixed` block returns
+   `unsupported_axis_mode` from `ir::validate`; nothing is silently dropped or flattened.
    `Program::moved` carries a program into another frame (§12.1, the operation frame).
 3. Arcs: `|to − center| ≈ |from − center|` within 1e-6 mm after projection onto the arc plane.
    `normal` is ±`axis` (the arc lies in the plane normal to the tool axis). The post emits G17
@@ -1480,8 +1498,13 @@ Dialect {
   clearance surface unless the block is `Simultaneous`. Built (M6.13): on a dialect with a
   verified `rotary` entry (LinuxCNC), a rotary setup's file sets the joint's angle in a `G0` of
   its own right after its retract, and a `Reorient` is a `G0` with the rotary word alone, both at
-  or above the clearance height (`crates/post/src/lib.rs`); any other move that turns a rotary
-  joint is `unsupported_axis_mode`, and a dialect without the entry is `unsupported`.
+  or above the clearance height (`crates/post/src/lib.rs`); outside a `Simultaneous` block any
+  other move that turns a rotary joint is `unsupported_axis_mode`, and a dialect without the
+  entry is `unsupported`. Built (M7.10): in a `Simultaneous` block a move that turns the joint
+  is written in parts with the unwrapped rotary word (§12.1; `crates/post/src/simultaneous.rs`),
+  a rapid's parts as `G0`s that turn the joint only with Z at or above the clearance height and
+  move no Z while it turns; a feed move that turns it is `unsupported` until inverse-time feed
+  (M7.11).
 * **Errors, never omissions**: unsupported tool axis, rotary axis, inch output on a dialect
   without G20, or a feed above machine limits all return `PostError` with the op id and IR
   index.
@@ -2557,7 +2580,14 @@ dialect is `unsupported`.
 * **Rounding (M7).** In a `Simultaneous` block a rounded angle moves the tip by up to
   `ρ · 0.0005° · π/180` at distance ρ from the axis. The post checks, per move, that this, the
   linear rounding and the subdivision bound together stay within `linearize_tol`, and returns
-  an error otherwise.
+  an error otherwise. **(D146)** `linearize_tol` stays the §6 value, 0.002 mm, with the
+  decimals of §6. The linear rounding is half the grid diagonal, `√3/2 · 10^-dec` mm (0.00087
+  at 3 decimals), so inch output (4 decimals, 0.0022) leaves no budget: a `Simultaneous` move
+  with rotary motion in inch is an error that says to post in mm. In mm the budget runs out
+  near ρ ≈ 130 mm, and such a move is an error naming ρ; close to that limit the subdivision
+  is very fine. More decimals were rejected because every rotary controller would first have to
+  be checked to read them, and a larger tolerance because it loosens a cut's accuracy for parts
+  a hobby 4th axis rarely holds.
 * **Feed (D67).** M6 writes no rotary feed: rotary joints move in rapids only.
   M7 writes a feed move with rotary motion in inverse time: `G93` before a run of such moves,
   `F = f / L` on every line (f: the IR's tip feed, L: the move's tip path length in the
@@ -2606,8 +2636,8 @@ axis, the second is arc length at `r_w`, heights are radial distances from that 
 The joint is the setup's rotary workholding joint; profile, pocket, drill, engrave and the
 laser's operations wrap, the other kinds are `unsupported_axis_mode`.
 
-* **The map (D145).** The drawing's point `(x, σ)` at height `h` lies at
-  `O + x·u + (r_w − h)·R_u(−σ/r_w)·Ẑ`: `O` is the WCS origin, which lies on the axis (D63),
+* **The map (D145).** The drawing's point `(x, σ)` at height `h` (radial, negative below the
+  surface) lies at `O + x·u + (r_w + h)·R_u(−σ/r_w)·Ẑ`: `O` is the WCS origin, on the axis (D63),
   `u` the joint's unit direction from the machine with its sign, `R_u(θ)` the turn by θ about
   `u`. So `σ = 0` is the top (+Z), and the point at `σ` is under the tool when the joint stands
   at `a = σ/r_w` rad, kin's convention for a part-side joint (tool axis `R_u(−a)·Ẑ`). Seen from
@@ -2650,7 +2680,13 @@ nothing else.
   joint's turn in radians, ρ: the largest distance of the move's tip from the axis, Δx: the
   move's linear travel). The post splits a move into the fewest equal parts for which this
   bound and the rounding stay within `linearize_tol`: a count from a closed form, never a
-  search (§10). Every written end point is the `ik` of a point of the IR path.
+  search (§10). Every written end point is the `ik` of a point of the IR path, so a part's
+  linear travel is bounded by the IR's travel plus the turn at ρ (`Δx ≤ |Δp| + Δa·ρ`), and an
+  arc's parts add their chords' sagitta. The rounding is the written grid's: half its diagonal
+  for X, Y and Z, and the angle's half step at ρ; the parts get what is left of
+  `linearize_tol` (the dialect table's), and a move with nothing left is an error, as is every
+  move that turns the joint in inch output (4 decimals: 0.0022 mm of linear rounding; D146,
+  open).
 * Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
 * **Linking pose chains** (`linking::pose`) writes the `Simultaneous` block in the workpiece
   frame, every move checked on the machine's chain as it is built. A chain is entered down
@@ -2659,9 +2695,14 @@ nothing else.
   Ramps and helices are `unsupported`. A link runs at the tangent height as an arc about the
   joint's line: the joint and the linear axis along the line move together, and the post
   writes it as one line. The link's end carries the joint's angle as a hint. A wrapped
-  operation's line leads continue the chain on the unrolled plane, as helices; lead arcs are
-  `unsupported` until their chord tolerance is decided. Feeds are lowered to the joints' rates
-  with `feed_limited`.
+  operation's line leads continue the chain on the unrolled plane, as helices; lead arcs stay
+  `unsupported` until linking chords them (D147, below). Feeds are lowered to the joints'
+  rates with `feed_limited`.
+* **Leads on pose chains (D147).** Linking lays a pose chain's leads out on the unrolled plane,
+  within the room the chain reports. A lead arc there is no single machine move once wrapped,
+  so linking chords it into joint-linear lines within the dialect's `linearize_tol`, the
+  budget every other joint-linear approximation uses. The oracle's arc chord limit was rejected
+  because the generator does not take the oracle's tolerances (D33).
 * A G2/G3 block never carries a rotary word (§7).
 
 **Research first.** M6.1 and M7.1 collect, from controller documentation and papers only

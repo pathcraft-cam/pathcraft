@@ -382,19 +382,28 @@ fn an_indexed_block_is_refused_at_its_reorientation() {
     assert_eq!(run(&p, &machine(), &grbl()).unwrap_err().code, "invalid_ir");
 }
 
-/// `ir::validate` accepts Simultaneous blocks (M7.3), but no dialect writes one yet (M7.10): the
-/// post refuses the block, a valid one included, with its location, before writing anything.
+/// A Simultaneous block whose axis does not turn is written as a Fixed one is, on any machine
+/// (M7.10); one the machine's chain cannot follow is refused by `ir::validate_on_chain`, before
+/// anything is written.
 #[test]
-fn a_simultaneous_block_is_refused() {
+fn a_simultaneous_block_is_judged_on_the_machines_chain() {
     let mut items = head(1);
-    items.push(rapid(0.0, 0.0, 5.0));
-    let mut p = program(items);
+    items.extend([rapid(10.0, 0.0, 5.0), feed(500.0, 10.0, 0.0, 1.0)]);
+    let mut p = program(items.clone());
+    let fixed = run(&p, &machine(), &grbl()).unwrap();
     p.blocks[0].axis_mode = AxisMode::Simultaneous;
+    assert_eq!(run(&p, &machine(), &grbl()).unwrap(), fixed);
+    // A tool axis a 3-axis machine cannot reach: the chain's check names it.
+    p.blocks[0].items.push(mv(
+        MoveKind::Rapid,
+        Pose::new(Vec3::new(10.0, 0.0, 5.0), UnitVec3::Y),
+    ));
     let e = run(&p, &machine(), &grbl()).unwrap_err();
-    assert_eq!(e.code, "unsupported_axis_mode");
-    assert_eq!((e.block, e.item), (Some(0), Some(0)));
-    assert!(e.message.contains("Simultaneous"), "{}", e.message);
+    assert_eq!(e.code, "invalid_ir");
+    assert_eq!((e.block, e.item), (Some(0), Some(5)));
+    assert!(e.message.contains("cannot reach the pose"), "{}", e.message);
     // An invalid one is invalid IR first.
+    p.blocks[0].items.pop();
     p.blocks[0].items.push(Item::Move(Move {
         kind: MoveKind::Rapid,
         shape: Shape::Line,
@@ -566,6 +575,7 @@ fn facing_end_to_end() {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        part_edges: None,
     };
     let f = Facing {
         stepover: 0.6,
@@ -2341,4 +2351,295 @@ fn the_default_arc_tolerance_of_each_controller() {
     assert_eq!(dialects::default_arc_tolerance_mm("grbl-1.1"), Some(0.002));
     assert_eq!(dialects::default_arc_tolerance_mm("linuxcnc"), None);
     assert_eq!(dialects::default_arc_tolerance_mm("no-such"), None);
+}
+
+// Simultaneous output (M7.10, architecture §12.1).
+
+/// `items` as one Simultaneous block of a setup on the A axis.
+fn run_simultaneous(items: Vec<Item>, m: &Machine) -> Result<Vec<PostedFile>, PostError> {
+    run_blocks(vec![(AxisMode::Simultaneous, items)], m)
+}
+
+fn run_blocks(
+    blocks: Vec<(AxisMode, Vec<Item>)>,
+    m: &Machine,
+) -> Result<Vec<PostedFile>, PostError> {
+    let p = Program {
+        setup: "bar".into(),
+        blocks: blocks
+            .into_iter()
+            .enumerate()
+            .map(|(i, (axis_mode, items))| Block {
+                source: OpRef {
+                    op_id: format!("op-{}", i + 1),
+                    region: None,
+                },
+                axis_mode,
+                items,
+            })
+            .collect(),
+    };
+    post(&PostInput {
+        program: &p,
+        start: at(0.0, 0.0, SAFE_R),
+        safe_z: SAFE_R,
+        machine: m,
+        workholding: &on_a(),
+        dialect: &dialects::linuxcnc(),
+        wcs: WcsRegister::G54,
+        job_name: "bar",
+        tool_names: &BTreeMap::new(),
+        keep_down: false,
+    })
+}
+
+/// The tool axis at A = `deg` (the joint turns about -X, so +Z goes to -Y at 90°).
+fn axis_at(deg: f64) -> UnitVec3 {
+    let (s, c) = pathcraft_geom::m::sin_cos_deg(deg);
+    UnitVec3::new(Vec3::new(0.0, -s, c)).unwrap()
+}
+
+/// The tip at `r` from the A axis along the tool axis of A = `deg`, at `x`.
+fn on_axis_at(x: f64, r: f64, deg: f64) -> Pose {
+    let a = axis_at(deg);
+    Pose::new(Vec3::new(x, 0.0, 0.0) + a.get() * r, a)
+}
+
+/// A turn with the tip about the A axis (an arc about +X through the WCS origin) to the pose
+/// `to`, by `turns` whole turns more, with `hint` (degrees) at its end.
+fn about_a(kind: MoveKind, to: Pose, turns: u32, hint: Option<f64>) -> Item {
+    Item::Move(Move {
+        kind,
+        shape: Shape::Arc {
+            center: Vec3::new(to.p.x, 0.0, 0.0),
+            normal: UnitVec3::X,
+            ccw: true,
+            turns,
+        },
+        to,
+        hint: hint
+            .map(|deg| pathcraft_ir::JointHint {
+                joint: "A".into(),
+                deg,
+            })
+            .into_iter()
+            .collect(),
+    })
+}
+
+fn after_wcs(text: &str) -> Vec<&str> {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('(')).collect();
+    let from = lines.iter().position(|l| *l == "G54").unwrap();
+    lines[from + 1..].to_vec()
+}
+
+#[test]
+fn a_rapid_about_the_rotary_axis_is_one_line_with_its_unwrapped_word() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        // A quarter turn with a travel along the axis: one line, the joint's own motion.
+        about_a(MoveKind::Rapid, on_axis_at(20.0, SAFE_R, 90.0), 0, None),
+        // A turn and a quarter more, by hint: the word is the unwrapped angle.
+        about_a(
+            MoveKind::Rapid,
+            on_axis_at(20.0, SAFE_R, 180.0),
+            1,
+            Some(540.0),
+        ),
+    ]);
+    let files = run_simultaneous(items, &m).unwrap();
+    assert_eq!(
+        after_wcs(&files[0].text),
+        [
+            "G0 Z30",
+            "G0 A0",
+            "M3 S18000",
+            "G4 P3",
+            "G0 X10 Y0",
+            "G0 X20 A90",
+            "G0 A540",
+            "M5",
+            "M9",
+            "M30"
+        ]
+    );
+}
+
+#[test]
+fn a_feed_move_that_turns_the_joint_needs_inverse_time() {
+    let m = rotary_machine(continuous());
+    for turning in [
+        about_a(
+            MoveKind::Feed {
+                f: 500.0,
+                class: FeedClass::Cut,
+            },
+            on_axis_at(20.0, SAFE_R, 90.0),
+            0,
+            None,
+        ),
+        mv(
+            MoveKind::Feed {
+                f: 500.0,
+                class: FeedClass::Cut,
+            },
+            Pose::new(Vec3::new(30.0, -10.0, 20.0), axis_at(20.0)),
+        ),
+    ] {
+        let mut items = head(1);
+        items.extend([rapid(10.0, 0.0, SAFE_R), turning]);
+        let e = run_simultaneous(items, &m).unwrap_err();
+        assert_eq!(e.code, "unsupported", "{e}");
+        assert!(
+            e.message.contains("G93") && e.message.contains("M7.11"),
+            "{e}"
+        );
+        assert_eq!((e.block, e.item), (Some(0), Some(4)));
+    }
+}
+
+#[test]
+fn a_rapid_turns_the_joint_only_on_the_clearance_surface() {
+    let m = rotary_machine(continuous());
+    // Below the clearance height.
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        rapid(10.0, 0.0, 20.0),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, 20.0, 90.0), 0, None),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert!(e.message.contains("turn the rotary axis A"), "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(5)));
+    // A straight rapid that turns the joint: its parts move Z with it.
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        mv(
+            MoveKind::Rapid,
+            Pose::new(Vec3::new(10.0, -SAFE_R, SAFE_R), axis_at(45.0)),
+        ),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert!(e.message.contains("move along Z"), "{e}");
+}
+
+#[test]
+fn the_rotary_range_and_the_envelope_hold_along_a_move() {
+    // The rotary range at a turn's end: the chain's check of the IR finds it first, as a pose
+    // the machine cannot reach.
+    let m = rotary_machine(pathcraft_job::RotaryRange::Limited {
+        min: -10.0,
+        max: 100.0,
+    });
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, SAFE_R, 180.0), 0, None),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir", "{e}");
+    assert!(e.message.contains("joint A would move to"), "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(4)));
+    // A turn to the range's end, rounded past it as written: the word is checked as well.
+    let m = rotary_machine(pathcraft_job::RotaryRange::Limited {
+        min: -10.0,
+        max: 99.9996,
+    });
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, SAFE_R, 99.9996), 0, None),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "envelope", "{e}");
+    assert!(e.message.contains("written as 100°"), "{e}");
+    // A line whose ends lie inside Z's travel while its middle does not: from A = 45 to
+    // A = -45 at 20 mm from the axis, the tip straight, Z (along the tool axis) dips to 14.1 mm
+    // halfway. Z's travel ends 15 mm above the axis.
+    let mut m = rotary_machine(continuous());
+    m.wcs_hint.insert(WcsRegister::G54, [200.0, 150.0, -135.0]);
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, SAFE_R, 45.0), 0, None),
+        mv(
+            MoveKind::Feed {
+                f: 300.0,
+                class: FeedClass::Plunge,
+            },
+            on_axis_at(10.0, 20.0, 45.0),
+        ),
+        mv(
+            MoveKind::Feed {
+                f: 500.0,
+                class: FeedClass::Cut,
+            },
+            Pose::new(
+                Vec3::new(10.0, 20.0 * 0.5_f64.sqrt(), 20.0 * 0.5_f64.sqrt()),
+                axis_at(-45.0),
+            ),
+        ),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "envelope", "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(6)));
+}
+
+/// A turn may end off the grid of rotary words: it is written rounded, within its budget. A
+/// later Indexed block at that angle is refused; it needs an exact angle.
+#[test]
+fn an_angle_off_the_grid_is_rounded_in_a_simultaneous_block_only() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(20.0, SAFE_R, 45.0004), 0, None),
+        mv(MoveKind::Rapid, on_axis_at(30.0, SAFE_R, 45.0004)),
+    ]);
+    let files = run_simultaneous(items.clone(), &m).unwrap();
+    let lines = after_wcs(&files[0].text);
+    assert!(lines.contains(&"G0 X20 A45"), "{lines:?}");
+    assert!(lines.contains(&"G0 X30"), "{lines:?}");
+    let next = vec![mv(MoveKind::Rapid, on_axis_at(40.0, SAFE_R, 45.0004))];
+    let e = run_blocks(
+        vec![(AxisMode::Simultaneous, items), (AxisMode::Indexed, next)],
+        &m,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    assert!(
+        e.message.contains("a reorientation sets an exact angle"),
+        "{e}"
+    );
+    assert_eq!((e.block, e.item), (Some(1), Some(0)));
+}
+
+/// A turn whose arc does not turn about the joint's direction is not one the machine makes:
+/// `ir::validate_on_chain` refuses it (architecture §4, invariant 2).
+#[test]
+fn a_turn_the_machine_cannot_make_is_invalid_ir() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        Item::Move(Move {
+            kind: MoveKind::Rapid,
+            shape: Shape::Arc {
+                center: Vec3::new(10.0, 0.0, 0.0),
+                normal: UnitVec3::Y,
+                ccw: true,
+                turns: 0,
+            },
+            to: Pose::new(Vec3::new(10.0 + SAFE_R, 0.0, 0.0), UnitVec3::X),
+            hint: vec![],
+        }),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir", "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(4)));
 }
