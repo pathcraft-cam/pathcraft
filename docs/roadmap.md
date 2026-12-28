@@ -564,7 +564,7 @@ Exit criteria:
 - [ ] No preference changes a program: the corpus jobs give byte-identical G-code under non-default preferences (D120).
 - [ ] The owner's walkthrough of the review's points, signed off in the pull request that closes M2i.
 
-## M2j — Machining picked faces (≈ 100 h)
+## M2j — Machining picked faces (≈ 107 h)
 
 Blocked by: —
 
@@ -625,7 +625,7 @@ outline, a 4 mm × 45° chamfer on the outline's top edge, a Ø60 × 15 mm centr
 | M2j.9 | Pocket picking in the geometry selection mode: the faces chip for a pocket on a 3D part; a click on a floor picks it with the walls bounding it; the editor fills in the depth from the floor, which stays editable; a click on a face a pocket cannot use is refused with the reason in the banner (after M2j.4 and M2j.8) | 4 | |
 | M2j.10 | Profile picking: a click on a wall picks its whole loop of walls, hovering shows the loop; the editor fills in the side and bottom from the walls, which stay editable, and the tabs as on a drawing (after M2j.5 and M2j.8) | 4 | |
 | M2j.11 | Chamfer picking: a click on a slope picks its band, hovering shows the band; the editor fills in the width and side from the band, which stay editable, and warns of a tool whose angle is not the face's. A cone whose facets lie at one angle, up to its tessellation's spread, is a slope in `picked`'s face kinds and so in `view.scene`, so that a part's conical chamfer faces (the star plate's corner cones and its pocket's cone, M2j.12) are offered as a band (after M2j.6 and M2j.8) | 5 | |
-| M2j.12 | Corpus: a star plate with a centre pocket, a chamfer on the outline and one at the pocket's edge, written as a STEP file in code (planes, a cylinder, a cone; original, CC0); a job with the pocket, the profile with tabs and both chamfers picked from its faces, verified, with its floors (after M2j.4–M2j.7 and M2j.11) | 5 | |
+| M2j.12 | Corpus: a star plate with a centre pocket, a chamfer on the outline and one at the pocket's edge, written as a STEP file in code (planes, a cylinder, a cone; original, CC0); a job with the pocket, the profile with tabs and both chamfers picked from its faces, its frame declared in `verify_ignore`, verified, with its floors (after M2j.4–M2j.7, M2j.11 and M2j.20) | 5 | |
 | M2j.13 | Edges of a STEP part in the import: each B-rep edge with its index, its polyline as the tessellation of its two faces shares it, and its two faces, the order read from the file and independent of the tessellation; `view.scene` gives them (each edge's points and faces) with the file's check value. Tests: a box's 12 edges, a cylinder's, the order stable across tessellation tolerances, the STEP corpus importing as before | 6 | |
 | M2j.14 | Shared change: `select: edges` in the format (additive, D27): the entries name a STEP part's edges by M2j.13's index, with the file's check value `faces_sha256`; `OpKind::reads_edges` (`chamfer`); `Job::validate` and the engine check each index against the part's edges (`invalid_job` past them); a mesh part's edges and every other operation's stay `unsupported`; the schema and the round trip of every old file (after M2j.1 and M2j.13) | 3 | |
 | M2j.15 | Oracle (oracle-only session, D33; assigned by the owner): the part a chamfer on picked edges is judged against is the model with the bevel the job asks for taken off, derived by `pathcraft-reference` from the job alone (the picked edges, the `width`, the tool's angle; D36), so the bevel is no gouge, a cut past it still is, and a bevel left uncut is leftover (after M2j.14) | 8 | |
@@ -633,6 +633,8 @@ outline, a 4 mm × 45° chamfer on the outline's top edge, a Ø60 × 15 mm centr
 | M2j.17 | Edge picking: the edges chip in the geometry selection mode for a chamfer on a STEP part, the edges drawn and highlighted on hover, a click picking the edge's whole chain round the outline, the width field required (after M2j.8 and M2j.16) | 5 | |
 | M2j.18 | Oracle (oracle-only session, D33; assigned by the owner): `reference::tabs` reads a profile's `select: all` on a 3D part as the part's silhouette along Z, the union of its projected triangles with the holes it encloses, built in the reference from the job alone (after M2j.3) | 5 | |
 | M2j.19 | Tabs on a silhouette profile: M2j.5's `unsupported` for tabs on a 3D part's silhouette lifted, a corpus job with tabs on a silhouette verified (after M2j.5 and M2j.18) | 1 | |
+| M2j.20 | Declared regions (D141): a setup's `verify_ignore`, polygons with an optional `top`, in the format and schema (additive, D27); the engine hands each to the oracle as an ignore region; `invalid_value` at its pointer for a bad polygon; tests that leftover inside a region is excused and reported, and that a gouge inside one is still a block | 5 | |
+| M2j.21 | Oracle (oracle-only session, D33; assigned by the owner): oracle.md says a job may declare ignore regions as well as tabs (D141), and the floor on the area of declared regions (oracle.md §5) | 2 | |
 
 Exit criteria:
 - [ ] Each package's behaviour has its tests; every refusal (a tool axis other than +Z, a face turned away, an undercut, an open loop of walls) has one, and so has every warning of a value the faces contradict (a side, a width, a bottom, a tool's angle).
@@ -1059,7 +1061,7 @@ Exit criteria:
 - [ ] Round trip: IR pose → post (`ik`) → parser → `oracle::fk` reproduces every pose within 1e-6 mm (M6.14's engine test over every rotary corpus program, against the pose of the joint values as written; M6.4's `fk`∘`ik` tests).
 - [ ] Owner hardware sign-off on the owner's Smoothieware machine with its rotary A axis. Before its rotary post is written, Smoothieware's rotary behaviour is verified on that machine (axis word, wrap and rollover, feed units for rotary moves) and recorded in gcode.md. LinuxCNC's simulator serves as the second reference (M6.2 before M6.15; M6.19).
 
-## M7 — Wrapped and simultaneous 4th axis (≈ 204 h, ±100 %)
+## M7 — Wrapped and simultaneous 4th axis (≈ 222 h, ±100 %)
 
 Blocked by: —
 
@@ -1092,14 +1094,17 @@ setups, tri-dexel stock and rotary post.
 | M7.15 | `rotary_rough`: roughing by radial levels from the cylinder stock down to the part plus allowance (after M7.14) | 12 | |
 | M7.16 | Engine, CLI and MCP: wrapped and simultaneous operations through `job.run`, the oracle's inputs, the tests that compare the oracle's reconstructed path and tip speeds with the IR, cycle time of moves with rotary motion, `op.region` and `view.scene` for wrapped operations (after M7.6, M7.10–M7.13) | 12 | |
 | M7.17 | Desktop UI: the tool-axis editor for `wrapped` and `simultaneous`, the rotary operations, the wrapped drawing shown on the cylinder, playback of a turning part with a turning tool axis (after M7.16) | 14 | |
-| M7.18 | Laser engraving wrapped onto a cylinder: M5's laser operation through M7.13's wrap, focus on the surface (after M5's laser, M7.8, M7.13) | 8 | |
-| M7.19 | Corpus: a wrapped slot on cylinders of three diameters, a wrapped pocket with an island and a ring of holes, a part roughed and finished around the axis (a cam generated in code), a wrapped laser engraving; goldens, floors, injected faults (a rotary feed above its limit, a rapid inside the clearance cylinder) and the exit-criterion tests (after M7.14–M7.16, M7.18) | 14 | |
+| M7.18 | Laser engraving wrapped onto a cylinder: M5's laser operation through M7.13's wrap, focus on the surface (after M5's laser, M7.8, M7.13, M7.22) | 8 | |
+| M7.19 | Corpus: a wrapped slot on cylinders of three diameters, a wrapped pocket with an island and a ring of holes, a part roughed and finished around the axis (a cam generated in code), a wrapped laser engraving; goldens, floors, injected faults (a rotary feed above its limit, a rapid inside the clearance cylinder) and the exit-criterion tests (after M7.14–M7.16, M7.18, M7.21) | 14 | |
 | M7.20 | Owner sign-off: the wrapped slot and the cam cut on the owner's machine, the corpus programs run in LinuxCNC's simulator; results in gcode.md (waits on the owner; after M7.19) | 6 | |
+| M7.21 | Oracle (oracle-only session, D33; assigned by the owner): the tri-dexel sweep's time (D157), findings unchanged on every corpus program, `job.run` of examples 49 and 51 measured before and after (before M7.19) | 10 | |
+| M7.22 | Oracle (oracle-only session, D33; assigned by the owner): M5's geometric laser checks (the head against the stock, the beam's track) on rotary moves, which M7.8 refuses by name (D158; before M7.18) | 6 | |
+| M7.23 | Oracle (oracle-only session, D33; assigned by the owner): each move's per-point tool-tip spread (the highest and lowest tip speed along it over its average) reported as an info in the result, beside M7.6's tip speeds (D156) | 2 | |
 
 Exit criteria:
 - [ ] Wrapped slot on cylinders of 3 diameters: depth error ≤ `tol.gouge`, width error ≤ 0.02 mm (M7.19's three corpus parts, measured by the oracle against M7.7's reference).
 - [ ] Every emitted rotary move: the oracle-reconstructed path stays within `linearize_tol` of the IR path (M7.16's engine test over every rotary corpus program, on M7.6's reconstructed path; M7.10's tests of the bound).
-- [ ] Inverse-time feed: tool-tip speed reconstructed by the oracle within 1 % of the IR feed on every move (M7.16's engine test on M7.6's tip speeds; M7.11's rounding tests).
+- [ ] Inverse-time feed: each move's average tool-tip speed, reconstructed by the oracle, within 1 % of the IR feed (D156; M7.16's engine test on M7.6's tip speeds; M7.11's rounding tests), and each move's per-point spread reported (M7.23).
 
 ## Open
 
@@ -1125,12 +1130,6 @@ Items that belong to no work package yet. Remove an item when a package takes it
   heightmap, and a rotary setup is judged on the tri-dexel stock (D68), so the oracle refuses
   operation spans there and no M6 or M7 package measures it. `job.run` passes none for a rotary
   setup and warns `engagement_not_measured` at each operation that declares a target (M6.14).
-- M7's inverse-time exit criterion ("tool-tip speed ... within 1 % of the IR feed on every
-  move"): per point or as the move's average (before M7.6; it bears on M7.6, M7.10 and M7.11).
-  `F = f / L` makes only the average tip speed equal f. Inside a joint-linear move the speed is
-  constant only while the tip's distance ρ from the axis stays constant, so a move whose ρ
-  changes varies (ρ 20 → 15 mm with 10° of turn: max/min 1.08). A per-point criterion needs a
-  split rule for speed as well as the one for deviation (M7.1).
 - A V-bit leaves its groove by a feed move: the oracle sweeps every rapid as the cylinder of
   the cutter's body from its tip (oracle.md §2), which a cone's own groove does not hold, so
   `vcarve` ends each chain with a move up to the stock top at the plunge feed. Whether a

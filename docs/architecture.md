@@ -562,7 +562,10 @@ by index, counted by the import from the file and independent of the tessellatio
 file's check value `geometry.faces_sha256` (additive, D27); only `chamfer` reads them, and a mesh
 part has none. A chamfer on picked edges bevels a sharp edge the model keeps, its width the
 operation's `width`, so the oracle judges it against the model with that bevel taken off, which
-the reference derives from the job alone (D36).
+the reference derives from the job alone (D36). The strategy cuts only what that model covers
+(`strategy::chamfer::edges`, M2j.16): closed loops of picked edges where a vertical wall below
+meets a horizontal face above at the stock top, each bevelled as a drawing's edge; anything else
+is `unsupported` with the reference's reason.
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
@@ -890,6 +893,16 @@ against (a `verify_part` info).
   limit or envelope error. The engine test
   `the_reference_and_the_strategies_place_every_corpus_tab_alike` compares the reference's tab
   spans with the strategy's.
+* **Declared regions (D141, the owner, 2026-12-27).** A setup's `verify_ignore` (additive, D27)
+  lists polygons in the workpiece XY plane, each with an optional `top`, for material a job
+  leaves on purpose, such as the frame around a 3D part cut out with tabs. The engine hands each
+  to the oracle as an ignore region of that polygon and top, as it hands a tab's: it excuses
+  leftover inside it up to its top and never a `block` finding, and every excused cell is still
+  reported as `ignored_leftover` with its area and height. A polygon of fewer than three
+  points, with a non-finite coordinate or crossing itself is `invalid_value` at its pointer.
+  A finished model built in code for the corpus was rejected because a user with a real part
+  could not do the same, and the frame left as `unexpected_leftover` because the answer to #103
+  asks for the frame to be declared.
 
 **3D operations on the part's mesh.** `job.run` imports the part, moves its mesh into the
 workpiece frame once per setup, and plans every operation on it; the oracle judges the setup
@@ -1744,6 +1757,12 @@ cancel stay cached, which changes no result, and the command that follows needs 
 again; a plan or verification the cancel interrupted is never kept. Playback's player, which a
 cancel may stop between two steps, starts again from step 0. Checking a token changes no result
 (§10). Only the desktop app's worker sets one (the CLI and MCP do not).
+
+**Progress** (M2l.3, `engine::progress`). `Ctx::progress` is where the running command reports
+the pipeline's stage (planning or linking operation k of n, the post, the verification) and the
+operations whose plans came from the plan cache; the desktop app's worker hands each long command
+a fresh one with its token and the shell reads it through `Dispatch::progress`. The engine only
+writes it, so a report changes no result (§10).
 
 **Cycle time** (`engine::cycle_time`, M4.10). `job.run` and `gcode.verify` return `cycle_time`
 beside the report, never in it (the report is the oracle's): the program's estimated run time
@@ -2632,7 +2651,14 @@ dialect is `unsupported`.
 * **Rounding (M7).** In a `Simultaneous` block a rounded angle moves the tip by up to
   `ρ · 0.0005° · π/180` at distance ρ from the axis. The post checks, per move, that this, the
   linear rounding and the subdivision bound together stay within `linearize_tol`, and returns
-  an error otherwise.
+  an error otherwise. **(D146)** `linearize_tol` stays the §6 value, 0.002 mm, with the
+  decimals of §6. The linear rounding is half the grid diagonal, `√3/2 · 10^-dec` mm (0.00087
+  at 3 decimals), so inch output (4 decimals, 0.0022) leaves no budget: a `Simultaneous` move
+  with rotary motion in inch is an error that says to post in mm. In mm the budget runs out
+  near ρ ≈ 130 mm, and such a move is an error naming ρ; close to that limit the subdivision
+  is very fine. More decimals were rejected because every rotary controller would first have to
+  be checked to read them, and a larger tolerance because it loosens a cut's accuracy for parts
+  a hobby 4th axis rarely holds.
 * **Feed (D67).** M6 writes no rotary feed: rotary joints move in rapids only.
   M7 writes a feed move with rotary motion in inverse time: `G93` before a run of such moves,
   `F = f / L` on every line (f: the IR's tip feed, L: the move's tip path length in the
@@ -2733,6 +2759,11 @@ nothing else.
   move that turns the joint in inch output (4 decimals: 0.0022 mm of linear rounding; D146,
   open).
 * Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
+* **Leads on pose chains (D147).** Linking lays a pose chain's leads out on the unrolled plane,
+  within the room the chain reports. A lead arc there is no single machine move once wrapped,
+  so linking chords it into joint-linear lines within the dialect's `linearize_tol`, the
+  budget every other joint-linear approximation uses. The oracle's arc chord limit was rejected
+  because the generator does not take the oracle's tolerances (D33).
 * A G2/G3 block never carries a rotary word (§7).
 
 **Research first.** M6.1 and M7.1 collect, from controller documentation and papers only
