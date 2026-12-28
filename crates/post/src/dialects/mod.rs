@@ -125,7 +125,10 @@ pub struct RotaryOutput {
     /// The axis letters the controller documents as rotary words.
     pub letters: &'static [&'static str],
     pub wrap: Wrap,
-    /// Whether inverse-time feed (`G93`) is verified (gcode.md §2 item 15), for M7's rotary feed.
+    /// Whether the post writes inverse-time feed (`G93`) for a feed move with rotary motion
+    /// (module `inverse`): only once the controller's `G93` is documented (gcode.md §2 item 15)
+    /// and checked on its hardware or official simulator (roadmap M7.2); `false` otherwise, and
+    /// such a move is `unsupported`.
     pub inverse_time: bool,
     /// The controller setting a rotary file's header names, with `{axis}` for the letter: what
     /// the controller's configuration must hold for `wrap` to be true.

@@ -2482,6 +2482,19 @@ fn cut(f: f64) -> MoveKind {
     }
 }
 
+/// LinuxCNC with `G93` on: a test-only copy until M7.2 enables it on the real dialect.
+fn linuxcnc_g93() -> Dialect {
+    let mut d = dialects::linuxcnc();
+    if let Some(r) = d.rotary.as_mut() {
+        r.inverse_time = true;
+    }
+    d
+}
+
+fn run_g93(items: Vec<Item>, m: &Machine) -> Result<Vec<PostedFile>, PostError> {
+    run_blocks_on(vec![(AxisMode::Simultaneous, items)], m, &linuxcnc_g93())
+}
+
 /// The F of each `G1` line with a rotary word, and its line.
 fn inverse_lines(text: &str) -> Vec<(&str, f64)> {
     text.lines()
@@ -2517,7 +2530,7 @@ fn a_feed_move_that_turns_the_joint_is_written_in_inverse_time() {
         about_a(cut(400.0), on_axis_at(30.0, 24.0, 180.0), 0, None),
         mv(MoveKind::Rapid, on_axis_at(30.0, SAFE_R, 180.0)),
     ]);
-    let files = run_simultaneous(items, &m).unwrap();
+    let files = run_g93(items, &m).unwrap();
     let lines = after_wcs(&files[0].text);
     let arc = 24.0 * std::f64::consts::FRAC_PI_2;
     let helix = (arc * arc + 100.0).sqrt();
@@ -2546,15 +2559,18 @@ fn a_feed_move_that_turns_the_joint_is_written_in_inverse_time() {
     );
 }
 
-/// M7.11: a dialect whose `G93` is not verified refuses a feed move that turns the joint,
-/// naming itself, where it is; one that keeps the angle is written as before.
+/// M7.11: a dialect whose `G93` is not enabled refuses a feed move that turns the joint,
+/// naming itself, where it is; one that keeps the angle is written as before. Every real
+/// dialect until M7.2: LinuxCNC's `G93` is documented and waits for its simulator check.
 #[test]
-fn a_dialect_without_verified_g93_refuses_a_turning_feed_move() {
+fn a_dialect_without_enabled_g93_refuses_a_turning_feed_move() {
     let m = rotary_machine(continuous());
-    let mut d = dialects::linuxcnc();
-    if let Some(r) = d.rotary.as_mut() {
-        r.inverse_time = false;
-    }
+    let d = dialects::linuxcnc();
+    assert!(
+        dialects::all()
+            .iter()
+            .all(|d| d.rotary.is_none_or(|r| !r.inverse_time))
+    );
     for turning in [
         about_a(cut(500.0), on_axis_at(20.0, SAFE_R, 90.0), 0, None),
         mv(
@@ -2589,7 +2605,7 @@ fn an_inverse_time_f_is_within_half_a_percent_of_its_length_over_the_feed() {
         // 1 mm/min over 39 mm: F 0.0256 rounds to 0.026, 1.6 % off; quartered, F 0.1026.
         about_a(cut(1.0), on_axis_at(20.0, 24.0, 90.0), 0, None),
     ]);
-    let files = run_simultaneous(items, &m).unwrap();
+    let files = run_g93(items, &m).unwrap();
     let lines = inverse_lines(&files[0].text);
     assert_eq!(lines.len(), 4, "{lines:?}");
     let arc = 24.0 * std::f64::consts::FRAC_PI_2;
@@ -2613,7 +2629,7 @@ fn an_inverse_time_line_past_a_joints_max_feed_is_refused() {
         // A quarter turn at radius 5 at 3000 mm/min: 90° in 0.0026 min, 34 000°/min.
         about_a(cut(3000.0), on_axis_at(10.0, 5.0, 90.0), 0, None),
     ]);
-    let e = run_simultaneous(items, &m).unwrap_err();
+    let e = run_g93(items, &m).unwrap_err();
     assert_eq!(e.code, "feed_limit", "{e}");
     assert!(
         e.message.contains("joint A") && e.message.contains("3600"),

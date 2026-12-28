@@ -39,7 +39,7 @@
 //! and the rotary range. A rapid's parts are `G0`s that turn the joint only with Z at or above
 //! the clearance height and move no Z while it turns. A feed move that turns the joint is
 //! written in inverse time (`G93`, D67, module `inverse`) on a dialect whose `G93` is
-//! verified, and is `unsupported` on any other. No rotary word
+//! enabled (none until M7.2 checks LinuxCNC's), and is `unsupported` on any other. No rotary word
 //! goes on a G2/G3. A move that keeps an angle a turn left off the words' grid is checked for
 //! that rounding; a later block of another mode at such an angle is `unsupported`.
 #![forbid(unsafe_code)]

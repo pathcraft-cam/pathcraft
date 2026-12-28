@@ -268,6 +268,16 @@ fn inverse_time() -> Vec<Item> {
     ]
 }
 
+/// LinuxCNC with `G93` on, for the inverse-time golden: a test-only copy until M7.2 enables it
+/// on the real dialect (the golden is then the real dialect's output unchanged).
+fn linuxcnc_g93() -> pathcraft_post::Dialect {
+    let mut d = dialects::linuxcnc();
+    if let Some(r) = d.rotary.as_mut() {
+        r.inverse_time = true;
+    }
+    d
+}
+
 fn cases() -> Vec<(&'static str, AxisMode, Vec<Item>)> {
     vec![
         ("indexed-three-faces", AxisMode::Indexed, three_faces()),
@@ -345,7 +355,6 @@ fn check_rotary_file(name: &str, text: &str, mode: AxisMode) {
 #[test]
 fn linuxcnc_rotary_goldens_match() {
     let bless = std::env::var_os("PATHCRAFT_BLESS").is_some();
-    let d = dialects::linuxcnc();
     let m = machine();
     let workholding = Workholding::Rotary {
         joint: "A".into(),
@@ -353,6 +362,12 @@ fn linuxcnc_rotary_goldens_match() {
     };
     let mut diffs = Vec::new();
     for (name, axis_mode, items) in cases() {
+        // Inverse time on the test-only copy, until M7.2 (`linuxcnc_g93`).
+        let d = if name == "simultaneous-inverse-time" {
+            linuxcnc_g93()
+        } else {
+            dialects::linuxcnc()
+        };
         let p = Program {
             setup: "bar".into(),
             blocks: vec![Block {

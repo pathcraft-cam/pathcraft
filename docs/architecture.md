@@ -1505,7 +1505,8 @@ Dialect {
   a rapid's parts as `G0`s that turn the joint only with Z at or above the clearance height and
   move no Z while it turns. Built (M7.11): a feed move that turns it is written in inverse time
   (§12.1, "Feed"; `crates/post/src/inverse.rs`) on a dialect whose `rotary.inverse_time` is
-  verified, and is `unsupported` on any other.
+  on, and is `unsupported` on any other. It is on for no dialect until M7.2 has checked
+  LinuxCNC's `G93` in its simulator.
 * **Errors, never omissions**: unsupported tool axis, rotary axis, inch output on a dialect
   without G20, or a feed above machine limits all return `PostError` with the op id and IR
   index.

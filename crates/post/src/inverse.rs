@@ -147,7 +147,8 @@ pub fn feed_parts(
             code::UNSUPPORTED,
             format!(
                 "a feed move that turns rotary axis {} needs inverse-time feed (G93), and \
-                 dialect {} has no verified G93 (gcode.md §2 item 15)",
+                 dialect {} does not write it yet: its G93 is enabled once checked on the \
+                 controller (gcode.md §2 item 15, roadmap M7.2)",
                 r.letter, c.d.id
             ),
         ));
