@@ -175,7 +175,7 @@ pub fn thinned(c: &RegionColumns, stride: u32) -> RegionColumns {
     let s = i64::from(stride);
     let block = |(i, j): (i64, i64)| (i.div_euclid(s), j.div_euclid(s));
     // Each block's rays so far and their intersection.
-    let mut blocks: BTreeMap<(i64, i64), (u64, Vec<(f64, f64)>)> = BTreeMap::new();
+    let mut blocks: BTreeMap<(i64, i64), Block> = BTreeMap::new();
     for (&key, iv) in &c.columns {
         match blocks.entry(block(key)) {
             std::collections::btree_map::Entry::Vacant(e) => {
@@ -199,6 +199,9 @@ pub fn thinned(c: &RegionColumns, stride: u32) -> RegionColumns {
         unsupported: c.unsupported.clone(),
     }
 }
+
+/// A block of [`thinned`]: its rays so far and the material all of them hold.
+type Block = (u64, Vec<(f64, f64)>);
 
 /// The intersection of two rising lists of disjoint intervals.
 fn intersect(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
