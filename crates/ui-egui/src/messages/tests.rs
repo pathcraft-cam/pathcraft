@@ -144,6 +144,7 @@ fn errors_carry_their_problems_and_raise_a_toast() {
         "max below min",
         Some(Location::Job {
             pointer: "/setups/0/stock/shape/box/max".into(),
+            at: None,
         }),
     ));
     m.error(&e, "job.edit");
@@ -733,7 +734,7 @@ fn locate_focuses_the_field_a_message_points_to() {
         .messages()
         .current()
         .iter()
-        .find(|m| matches!(&m.location, Some(Location::Job { pointer }) if pointer.ends_with("/heights/step_down")))
+        .find(|m| matches!(&m.location, Some(Location::Job { pointer, .. }) if pointer.ends_with("/heights/step_down")))
         .cloned()
         .unwrap_or_else(|| panic!("{:?}", h.state().problem_lines()));
     assert_eq!(problem.scope, Scope::Edit("op:pocket".into()));

@@ -52,6 +52,7 @@ pub fn fluidnc() -> Dialect {
             deg: 3,
             feed_mm: 1,
             feed_inch: 2,
+            feed_inverse: 3,
             rpm: 0,
             seconds: 3,
         },
