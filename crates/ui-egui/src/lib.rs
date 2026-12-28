@@ -667,12 +667,23 @@ impl Shell {
         // the side panels to a strip; the 3D view takes the room. An open panel starts at the
         // size the user gave it, within the same limits.
         use panels::Pane;
+        self.panes.bottom_line = !self.is_collapsed(Pane::Bottom) && self.bottom_one_line();
         let bottom = if self.is_collapsed(Pane::Bottom) {
             egui::Panel::bottom("bottom_panel_collapsed")
                 .frame(panel_frame(color::PANEL))
                 .resizable(false)
                 .exact_size(panels::BOTTOM_COLLAPSED)
                 .show(ui, |ui| self.bottom_tabs(ui))
+                .response
+                .rect
+        } else if self.panes.bottom_line {
+            // No verification yet: the panel is its tab row and a line high, and the inspector
+            // and the 3D view keep the rest (M2l.2).
+            egui::Panel::bottom("bottom_panel_line")
+                .frame(panel_frame(color::PANEL))
+                .resizable(false)
+                .exact_size(BOTTOM_MIN)
+                .show(ui, |ui| self.bottom_ui(ui))
                 .response
                 .rect
         } else {
@@ -711,6 +722,9 @@ impl Shell {
                 .response
                 .rect
         };
+        // The stock a setup's editor gives while it is edited (M2l.5): set again by that editor
+        // when the inspector shows it.
+        self.view.set_draft_stock(None);
         let inspector = if self.is_collapsed(Pane::Inspector) {
             egui::Panel::right("inspector_collapsed")
                 .frame(panels::strip_frame())
@@ -878,7 +892,7 @@ impl Shell {
 }
 
 /// The least height of the bottom panel (its tab row and a line) and width of a side panel.
-const BOTTOM_MIN: f32 = 80.0;
+pub(crate) const BOTTOM_MIN: f32 = 80.0;
 const SIDE_MIN: f32 = 160.0;
 
 /// The default and the greatest size of the bottom panel (height) and of the side panels
