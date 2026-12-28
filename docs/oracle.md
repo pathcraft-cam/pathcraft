@@ -1709,8 +1709,12 @@ not an area) and `max_warnings` (the report's `warn` findings). A laser part (§
 stock grid to measure; its floors measure the drawing it burns instead of the first three:
 `min_laser_coverage_pct` (the report's `laser_coverage_pct`, the drawing's burnt share by length
 and area) and `max_laser_off_track_mm` (`laser_off_track_mm`, the farthest any burning sample lies
-from the drawing), with `max_warnings` as for every part. Planned, not built yet: a
-runtime floor (max runtime ×) and a floor on the area of declared `ignore_regions`.
+from the drawing), with `max_warnings` as for every part. A part whose ignore regions (§2: its
+tabs and its declared `verify_ignore` regions) excuse leftover also holds
+`max_ignored_leftover_area_mm2`, a ceiling on the report's `ignored_leftover_area_mm2`, the area
+they excuse: like every floor it may only tighten, so a region grown to excuse a defect fails the
+corpus, while one excusing less lowers it (`floors --raise`); a part that excuses nothing needs
+none. Planned, not built yet: a runtime floor (max runtime ×).
 
 The corpus runs on every dialect of the build (M5.21): GRBL 1.1, LinuxCNC and FluidNC. `floors`
 are those of the job's machine's own dialect. `dialects` holds, for every other dialect, either
