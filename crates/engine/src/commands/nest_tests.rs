@@ -1170,3 +1170,68 @@ fn a_part_without_an_outline_is_checked_by_its_boxes() {
         v["diagnostics"]
     );
 }
+
+/// `keep_outs` and `flaws` as parameters (M2n.6): the nest avoids a keep-out and a flaw by the
+/// separation, and both are stored with the placements in the one undo step; an empty list
+/// removes them; a region that is no box of finite size is refused at its parameter and
+/// changes nothing.
+#[test]
+fn a_nest_avoids_a_keep_out_and_a_flaw_given_as_params() {
+    let (files, job) = tag_job(100.0, 60.0, |_| {});
+    let mut ctx = open(&files, &job);
+    // A keep-out across the stock's middle and a flaw in its front left corner.
+    let keep_out = [40.0, 0.0, 60.0, 60.0];
+    let flaw = [0.0, 0.0, 12.0, 12.0];
+    let region = |name: &str, r: [f64; 4]| json!({ "name": name, "shape": { "box": { "min": [r[0], r[1], 0.0], "max": [r[2], r[3], 21.0] } } });
+    let v = nest(
+        &mut ctx,
+        json!({
+            "session": true,
+            "parts": [{ "part": "tag", "copies": 4 }],
+            "keep_outs": [region("clamp rail", keep_out)],
+            "flaws": [region("knot", flaw)],
+        }),
+    )
+    .unwrap();
+    let sep = v["value"]["separation"].as_f64().unwrap();
+    assert_eq!(sep, 6.0);
+    let b = boxes(&v["value"]["instances"], 20.0, 10.0);
+    assert_eq!(b.len(), 4);
+    assert_layout(&b, 100.0, 60.0, sep - 1e-6);
+    for (i, x) in b.iter().enumerate() {
+        for (what, r) in [("keep-out", keep_out), ("flaw", flaw)] {
+            let g = box_gap(*x, r);
+            assert!(g >= sep - 1e-6, "{i} is {g} mm from the {what}: {x:?}");
+        }
+    }
+    // Stored with the placements, one undo step.
+    assert_eq!(v["value"]["edit"]["undo"], json!(1));
+    let stored = get(&mut ctx)["job"]["setups"][0]["nesting"].clone();
+    assert_eq!(stored["keep_outs"], json!([region("clamp rail", keep_out)]));
+    assert_eq!(stored["flaws"], json!([region("knot", flaw)]));
+    assert_eq!(stored["instances"].as_array().unwrap().len(), 4);
+    // Left out, they stay; an empty list removes them.
+    nest(&mut ctx, json!({ "session": true, "seed": 3 })).unwrap();
+    let stored = get(&mut ctx)["job"]["setups"][0]["nesting"].clone();
+    assert_eq!(stored["flaws"], json!([region("knot", flaw)]));
+    nest(&mut ctx, json!({ "session": true, "flaws": [] })).unwrap();
+    let stored = get(&mut ctx)["job"]["setups"][0]["nesting"].clone();
+    assert_eq!(stored.get("flaws"), None);
+    assert_eq!(stored["keep_outs"], json!([region("clamp rail", keep_out)]));
+    // A box turned inside out is refused at its parameter; nothing changes.
+    let before = get(&mut ctx);
+    let e = nest(
+        &mut ctx,
+        json!({ "session": true, "flaws": [region("bad", [30.0, 0.0, 10.0, 5.0])] }),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+    let at = serde_json::to_value(&e.location).unwrap();
+    assert!(
+        at["pointer"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("/flaws/0")),
+        "{at}"
+    );
+    assert_eq!(get(&mut ctx), before);
+}

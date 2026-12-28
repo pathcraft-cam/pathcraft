@@ -27,8 +27,11 @@
 //!
 //! **Turns.** A part's `nest_rotations`, or the quarter turns (`nesting::DEFAULT_TURNS`) when
 //! it has none. Stored turns are exactly those values. `parts[].rotations` sets a part's
-//! `nest_rotations` and `gap` the setup's nesting gap (M5.20, the UI's *Nest* editor): both
-//! count from the start (separation, seed, packing) and are stored with the placements.
+//! `nest_rotations`, `gap` the setup's nesting gap (M5.20, the UI's *Nest* editor) and
+//! `keep_outs` and `flaws` its regions closed to parts (M2n.6): all count from the start
+//! (separation, seed, packing) and are stored with the placements. The regions given are
+//! checked as the job's are before anything is packed; a problem is `invalid_params` at the
+//! region's parameter.
 //!
 //! **Search.** `pathcraft_nest::pack`: sparrow's placement search on jagua-rs, `budget`
 //! attempts at most, seeded by `seed` or by a number derived from the nesting problem (the
@@ -133,6 +136,17 @@ pub struct NestParams {
     /// (the same undo step). Default: the gap the setup has.
     #[serde(default)]
     pub gap: Option<f64>,
+    /// The setup's nesting keep-outs: places on the stock no part is put in, each a `shape`
+    /// (a box in the job frame, its footprint counts) and an optional `name`, as in the job
+    /// file. Stored in the setup's `nesting` with the placements (the same undo step); an
+    /// empty list removes them. Default: the keep-outs the setup has.
+    #[serde(default)]
+    pub keep_outs: Option<Vec<pathcraft_job::NestRegion>>,
+    /// The setup's nesting flaws: places of the stock (a knot, a scratch, a hole from an
+    /// earlier job) no part is put on, given and stored as `keep_outs` are. Default: the flaws
+    /// the setup has.
+    #[serde(default)]
+    pub flaws: Option<Vec<pathcraft_job::NestRegion>>,
 }
 
 /// Instances of one part to place.
@@ -215,8 +229,10 @@ impl Command for Nest {
                    the operations machining them plus the setup's nesting `gap`, and keep that \
                    far from every fixture, keep-out and flaw; their material stays on the \
                    stock. A part turns only by its `nest_rotations`, or by quarter turns when it \
-                   has none; `parts[].rotations` sets them and `gap` the setup's gap, both \
-                   stored with the placements in the same undo step. The search (sparrow on jagua-rs) is random but repeatable: `seed` \
+                   has none; `parts[].rotations` sets them, `gap` the setup's gap and \
+                   `keep_outs` and `flaws` the places on the stock closed to parts (boxes in \
+                   the job frame; a keep-out is a place to leave free, a flaw a defect of the \
+                   stock), all stored with the placements in the same undo step. The search (sparrow on jagua-rs) is random but repeatable: `seed` \
                    (default: derived from the job) and `budget` (attempts, default 16) decide \
                    it, never the clock. The placements are checked with the true outlines \
                    before they are stored; on the session's job (`session: true`) they are one \
@@ -270,6 +286,12 @@ impl Command for Nest {
                     title: "A gap that is no number of millimetres".into(),
                     before: vec![],
                     params: json!({ "job": example_job(), "gap": -1 }),
+                    expect: Expect::Error(code::INVALID_PARAMS.into()),
+                },
+                Example {
+                    title: "A keep-out that is no box".into(),
+                    before: vec![],
+                    params: json!({ "job": example_job(), "keep_outs": [{ "shape": { "disc": {} } }] }),
                     expect: Expect::Error(code::INVALID_PARAMS.into()),
                 },
                 Example {
@@ -402,6 +424,48 @@ impl Command for Nest {
             && let Some(s) = loaded.job.setups.get_mut(si)
         {
             s.nesting.get_or_insert_with(Nesting::default).gap = g;
+        }
+        let regions_given = p.keep_outs.is_some() || p.flaws.is_some();
+        if let Some(s) = loaded.job.setups.get_mut(si) {
+            if let Some(k) = &p.keep_outs {
+                s.nesting
+                    .get_or_insert_with(Nesting::default)
+                    .keep_outs
+                    .clone_from(k);
+            }
+            if let Some(f) = &p.flaws {
+                s.nesting
+                    .get_or_insert_with(Nesting::default)
+                    .flaws
+                    .clone_from(f);
+            }
+        }
+        if regions_given {
+            // The regions are the job's from here on, so they are checked as the job's are
+            // before anything is packed around them; a problem points at the parameter.
+            let v = serde_json::to_value(&loaded.job)
+                .map_err(|e| CommandError::new(code::INVALID_JOB, format!("the job: {e}")))?;
+            crate::commands::edit::validate(ctx, &v, "/keep_outs").map_err(|mut e| {
+                let prefix = format!("/setups/{si}/nesting");
+                let to_param = |l: &mut Option<Location>| {
+                    if let Some(Location::Job { pointer }) = l
+                        && let Some(rest) = pointer.strip_prefix(&prefix)
+                        && (rest.starts_with("/keep_outs") || rest.starts_with("/flaws"))
+                    {
+                        *l = Some(param(rest));
+                    }
+                };
+                to_param(&mut e.location);
+                for d in &mut e.diagnostics {
+                    to_param(&mut d.location);
+                }
+                e.code = code::INVALID_PARAMS.into();
+                e.message = match e.diagnostics.first() {
+                    Some(d) => format!("the keep-outs and flaws are not valid: {}", d.message),
+                    None => e.message,
+                };
+                e
+            })?;
         }
         let loaded = loaded;
         let job = &loaded.job;
