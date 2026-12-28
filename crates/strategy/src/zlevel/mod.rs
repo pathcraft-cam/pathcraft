@@ -721,7 +721,8 @@ pub fn plan_with_report(
             if let Some((o, p)) = outcome {
                 out.edges.push((level.z, o, p));
             }
-            let settled = pocket::settle(found, &zone, &clearing, budget).map_err(clear_err)?;
+            let settled =
+                pocket::settle(found, &zone, &clearing, budget, &ctx.cancel).map_err(clear_err)?;
             out.paths.extend(settled);
         }
         Ok(Some(out))

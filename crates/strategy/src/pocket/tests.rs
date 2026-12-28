@@ -979,15 +979,16 @@ fn an_unresolved_clears_link_is_refused_at_the_link() {
 }
 
 /// A level's pieces and finishing rings continue one chain where the way between them runs
-/// through what the chain has cut (`join`): round an island, a zigzag needs one entry per level
-/// (corpus 08 entered 4 times a level before, each with a helix), an offset pocket one for each
-/// of its two spirals (each starts in uncut stock, on either side of the island), and both
-/// still clear everything without a gouge.
+/// through what the chain has cut (`join`): round an island, a zigzag needs one entry for each
+/// of its two pieces (corpus 08 entered 4 times a level before, each with a helix; the
+/// finishing rings follow the last piece), an offset pocket one for each of its two spirals
+/// (each starts in uncut stock, on either side of the island), and both still clear everything
+/// without a gouge.
 #[test]
-fn a_level_round_an_island_is_one_chain() {
+fn a_level_round_an_island_needs_an_entry_per_piece() {
     let curves = vec![rect(0.0, 0.0, 70.0, 50.0), circle(35.0, 25.0, 8.0)];
     for (kind, per_level) in [
-        (zigzag(30.0, 0.45), 1),
+        (zigzag(30.0, 0.45), 2),
         (pocket(PocketPattern::Offset, 0.45), 2),
     ] {
         let mut c = ctx(curves.clone());
@@ -1002,4 +1003,24 @@ fn a_level_round_an_island_is_one_chain() {
         );
         check_in(c, curves.clone(), kind, 1500);
     }
+}
+
+/// The joins' work grows with the passes' length, not with its square per segment (rule 3):
+/// a 200 mm square at a fine stepover plans at 45° about as fast as at 0°, where every
+/// diagonal line would otherwise be filed under each cell of its bounding box.
+#[test]
+#[allow(clippy::disallowed_methods)] // A timing measurement, not an output path (§10).
+fn joins_at_a_fine_stepover_cost_the_same_at_any_angle() {
+    let curves = vec![rect(0.0, 0.0, 200.0, 200.0)];
+    let mut c = ctx(curves);
+    c.heights.step_down = Some(10.0);
+    let mut took = Vec::new();
+    for angle in [0.0, 45.0] {
+        let t = std::time::Instant::now();
+        let p = plan(&zigzag(angle, 0.025), &c).unwrap();
+        took.push(t.elapsed().as_secs_f64());
+        assert!(!p.toolpath.chains.is_empty());
+    }
+    eprintln!("0°: {:.2} s, 45°: {:.2} s", took[0], took[1]);
+    assert!(took[1] < 5.0 * took[0].max(0.2), "{took:?}");
 }

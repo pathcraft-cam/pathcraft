@@ -2,23 +2,32 @@
 //! the tool can get there through what the level has cut already, so the level needs no
 //! retract and no new entry in between.
 //!
-//! Source: elementary geometry of the plane. The passes of one level (zigzag pieces, offset
-//! spirals, finishing rings) are taken in their order; after each, the next is the nearest
-//! remaining one whose start the tool reaches by a *join*: a straight move inside the zone, or,
-//! when both ends lie on one of the zone's boundaries, the shorter way along that boundary
-//! (as a zigzag's connector, `along_ring`). A closed pass (a finishing ring) may start at the
-//! point of it nearest to the chain's end, and a zigzag piece may run backwards (its lines
-//! alternate direction anyway); an offset spiral keeps its start and direction.
+//! Source: elementary geometry of the plane. The open passes of one level (zigzag pieces,
+//! offset spirals) are taken in their order; after each, the next is the nearest remaining open
+//! pass whose start the tool reaches by a *join*: a straight move inside the zone, or, when both
+//! ends lie on one of the zone's boundaries, the shorter way along that boundary (as a zigzag's
+//! connector, `along_ring`). A zigzag piece may run backwards (its lines alternate direction
+//! anyway); an offset spiral keeps its direction and may start at the point of its first ring
+//! nearest the chain's end, each next ring entered at its point nearest the one before.
 //!
-//! A join is taken only where every point of it lies within the stepover of a move the level has
-//! already cut (the chains before it and the chain so far). The tool then cuts at most what a
-//! pass at the stepover beside a cut pass cuts, never into a full slot, and it stays in the zone,
-//! so it keeps the allowance from every wall and island. The check is exact for straight moves:
-//! the points of a join within a distance of a cut move form one interval along the join (the
-//! move's capsule is convex), and the join is covered when the intervals cover it. Arcs count as
-//! their chords within [`crate::zlevel::CHORD_TOL`], with the distance less that tolerance, so
-//! what counts as cut is never more than what was cut. Where no remaining pass can be joined, the
-//! chain ends there and the next starts with an entry of its own.
+//! The closed passes (finishing rings, the rings an offset leaves in corners) come after every
+//! open pass of the level, as before the joins, so that they clean up and never cut beside stock
+//! the open passes have not cleared: they continue the level's last chain where it reaches them,
+//! each starting at its point nearest the chain's end. A closed pass the last chain does not
+//! reach goes into the chain that passes nearest it, out from that point and back, only where
+//! every move of it lies within the stepover of what that chain has cut up to there.
+//!
+//! A join is taken only where every point of it lies within the stepover of a move the same
+//! chain has already cut (the chains of a level may be cut in any order). The tool then cuts at
+//! most what a pass at the stepover beside a cut pass cuts, never into a full slot, and it stays
+//! in the zone, so it keeps the allowance from every wall and island. The check is exact for
+//! straight moves: the points of a join within a distance of a cut move form one interval along
+//! the join (the move's capsule is convex), and the join is covered when the intervals cover it.
+//! Arcs count as their chords within [`crate::zlevel::CHORD_TOL`], with the distance less that
+//! tolerance, so what counts as cut is never more than what was cut. The moves are filed in a
+//! grid under the cells along them only, its cells grown with the passes' length so that the
+//! filing stays within the pocket's point cap. Where no remaining pass can be joined, the chain
+//! ends there and the next starts with an entry of its own.
 
 use super::EPS;
 use super::Edges;
@@ -28,6 +37,8 @@ use crate::track::Bend2;
 use crate::track::LINEARIZE_TOL;
 use crate::track::Track;
 use crate::zlevel::CHORD_TOL;
+use pathcraft_geom::Cancel;
+use pathcraft_geom::Cancelled;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::m;
@@ -38,7 +49,7 @@ struct Cut {
     /// The distance a point may lie from a straight move and count as reached (mm); from an
     /// arc's chord, [`CHORD_TOL`] less.
     reach: f64,
-    /// The grid's cell size (mm): the reach.
+    /// The grid's cell size (mm), at least the reach.
     cell: f64,
     /// Each move's segments with their reach.
     segs: Vec<(Vec2, Vec2, f64)>,
@@ -50,14 +61,66 @@ fn cell_of(p: Vec2, cell: f64) -> (i64, i64) {
     ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64)
 }
 
+/// The cells within `k` of those of the points along `a`–`b` a cell apart (at most the pocket's
+/// point cap of points: past it they lie further apart).
+fn cells_along(a: Vec2, b: Vec2, cell: f64, k: i64) -> Vec<(i64, i64)> {
+    let d = b - a;
+    let steps = (d.length() / cell)
+        .ceil()
+        .clamp(1.0, super::MAX_POINTS as f64);
+    let mut out = Vec::new();
+    for i in 0..=(steps as usize) {
+        let (x, y) = cell_of(a + d * (i as f64 / steps), cell);
+        for dx in -k..=k {
+            for dy in -k..=k {
+                out.push((x.saturating_add(dx), y.saturating_add(dy)));
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The moves of `t` as straight segments, each with how much less than the reach it counts
+/// for: an arc's chords [`CHORD_TOL`] less.
+fn pieces(t: &Track) -> Vec<(Vec2, Vec2, f64)> {
+    let mut segs = Vec::new();
+    for (k, w) in t.pts.windows(2).enumerate() {
+        let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
+            continue;
+        };
+        match t.bends.get(k).copied().unwrap_or(Bend2::Straight) {
+            Bend2::Straight => segs.push((a, b, 0.0)),
+            bend => {
+                let mut chords = Vec::new();
+                let arc = Track {
+                    pts: vec![a, b],
+                    bends: vec![bend],
+                };
+                crate::zlevel::segments(&arc, &mut chords);
+                segs.extend(chords.into_iter().map(|(a, b)| (a, b, CHORD_TOL)));
+            }
+        }
+    }
+    segs
+}
+
 impl Cut {
-    fn new(reach: f64) -> Cut {
+    fn new(reach: f64, cell: f64) -> Cut {
         Cut {
             reach,
-            cell: reach,
+            cell: cell.max(reach),
             segs: Vec::new(),
             grid: BTreeMap::new(),
         }
+    }
+
+    /// The cells a segment is filed under: those within two of its points a cell apart, which
+    /// hold every point within the reach of it (each such point lies at most a cell and a half
+    /// from one of them along each axis).
+    fn filed(&self, a: Vec2, b: Vec2) -> Vec<(i64, i64)> {
+        cells_along(a, b, self.cell, 2)
     }
 
     /// A mark to [`Cut::rollback`] to.
@@ -72,88 +135,65 @@ impl Cut {
                 break;
             };
             let i = self.segs.len() as u32;
-            let g = Vec2::new(self.reach, self.reach);
-            let (x0, y0) = cell_of(a.min(b) - g, self.cell);
-            let (x1, y1) = cell_of(a.max(b) + g, self.cell);
-            for x in x0..=x1 {
-                for y in y0..=y1 {
-                    if let Some(v) = self.grid.get_mut(&(x, y))
-                        && v.last() == Some(&i)
-                    {
-                        v.pop();
-                    }
+            for c in self.filed(a, b) {
+                if let Some(v) = self.grid.get_mut(&c)
+                    && v.last() == Some(&i)
+                {
+                    v.pop();
                 }
             }
+        }
+    }
+
+    fn add_seg(&mut self, a: Vec2, b: Vec2, less: f64) {
+        let i = self.segs.len() as u32;
+        self.segs.push((a, b, self.reach - less));
+        for c in self.filed(a, b) {
+            self.grid.entry(c).or_default().push(i);
         }
     }
 
     fn add(&mut self, t: &Track) {
-        let mut segs = Vec::new();
-        for (k, w) in t.pts.windows(2).enumerate() {
-            let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
-                continue;
-            };
-            match t.bends.get(k).copied().unwrap_or(Bend2::Straight) {
-                Bend2::Straight => segs.push((a, b, self.reach)),
-                bend => {
-                    let mut chords = Vec::new();
-                    let arc = Track {
-                        pts: vec![a, b],
-                        bends: vec![bend],
-                    };
-                    crate::zlevel::segments(&arc, &mut chords);
-                    let r = self.reach - CHORD_TOL;
-                    segs.extend(chords.into_iter().map(|(a, b)| (a, b, r)));
-                }
-            }
-        }
-        for (a, b, r) in segs {
-            let i = self.segs.len() as u32;
-            self.segs.push((a, b, r));
-            let g = Vec2::new(self.reach, self.reach);
-            let (x0, y0) = cell_of(a.min(b) - g, self.cell);
-            let (x1, y1) = cell_of(a.max(b) + g, self.cell);
-            for x in x0..=x1 {
-                for y in y0..=y1 {
-                    self.grid.entry((x, y)).or_default().push(i);
-                }
-            }
+        for (a, b, less) in pieces(t) {
+            self.add_seg(a, b, less);
         }
     }
 
-    /// Whether every point of the segment `a`–`b` lies within the reach of a cut move.
-    fn covers(&self, a: Vec2, b: Vec2) -> bool {
+    /// Whether every move of `t`, in its order, lies within the reach of what is cut before it
+    /// (the moves before it in `t` included); each is added as it is checked, so a caller that
+    /// gets `false` rolls back.
+    fn take(&mut self, t: &Track) -> bool {
+        for (a, b, less) in pieces(t) {
+            if !self.covers(a, b, less) {
+                return false;
+            }
+            self.add_seg(a, b, less);
+        }
+        true
+    }
+
+    /// Whether every point of the segment `a`–`b` lies within the reach (less `less`) of a cut
+    /// move.
+    fn covers(&self, a: Vec2, b: Vec2, less: f64) -> bool {
         let d = b - a;
-        // The cells along the move: its points a cell apart and the cells round each, which
-        // hold every cell the move passes through. Past the pocket's point cap the points lie
-        // further apart: cells are missed, which can only refuse a join.
-        let steps = (d.length() / self.cell)
-            .ceil()
-            .clamp(1.0, super::MAX_POINTS as f64);
+        // The cells along the move (and round each of its points a cell apart, which hold
+        // every cell it passes through): every move within reach is filed there.
         let mut ids: Vec<u32> = Vec::new();
-        for i in 0..=(steps as usize) {
-            let (x, y) = cell_of(a + d * (i as f64 / steps), self.cell);
-            for (dx, dy) in [-1, 0, 1]
-                .into_iter()
-                .flat_map(|dx| [(dx, -1), (dx, 0), (dx, 1)])
-            {
-                if let Some(v) = self.grid.get(&(x.saturating_add(dx), y.saturating_add(dy))) {
-                    ids.extend_from_slice(v);
-                }
+        for c in cells_along(a, b, self.cell, 1) {
+            if let Some(v) = self.grid.get(&c) {
+                ids.extend_from_slice(v);
             }
         }
         ids.sort_unstable();
         ids.dedup();
+        let near = ids.iter().filter_map(|&i| self.segs.get(i as usize));
         if d.length() <= EPS {
-            return ids
-                .iter()
-                .filter_map(|&i| self.segs.get(i as usize))
-                .any(|&(c, e, r)| super::seg_dist(a, c, e) <= r);
+            return near
+                .clone()
+                .any(|&(c, e, r)| super::seg_dist(a, c, e) <= r - less);
         }
-        let mut spans: Vec<(f64, f64)> = ids
-            .iter()
-            .filter_map(|&i| self.segs.get(i as usize))
-            .filter_map(|&(c, e, r)| capsule_span(a, d, c, e, r))
+        let mut spans: Vec<(f64, f64)> = near
+            .filter_map(|&(c, e, r)| capsule_span(a, d, c, e, r - less))
             .collect();
         spans.sort_by(|p, q| p.0.total_cmp(&q.0));
         let mut to = 0.0;
@@ -384,94 +424,161 @@ impl Zone<'_> {
     }
 }
 
+/// Where a closed pass goes into a chain as a detour: the length of the way out, the chain, the
+/// chain's point it leaves from, and the ring's point and the move it lies on.
+type Detour = (f64, usize, usize, Vec2, usize);
+
+/// A pass of the level: its track, and its rings where it is made of rings ([`rings_of`]).
+struct Pass {
+    track: Track,
+    rings: Option<Vec<Track>>,
+}
+
 /// The passes of one level joined into chains (module note), each with the index of the pass
 /// it starts with: `over` is the stepover (mm), `reversible` whether a straight open pass may
-/// run backwards (zigzag).
+/// run backwards (zigzag). `Err` when `cancel` is set.
 pub(super) fn join(
     paths: Vec<Track>,
     zone: &Zone,
     over: f64,
     reversible: bool,
-) -> Vec<(Track, usize)> {
+    cancel: &Cancel,
+) -> Result<Vec<(Track, usize)>, Cancelled> {
     let reach = over;
     if paths.len() < 2 || reach.is_nan() || reach <= CHORD_TOL {
-        return paths.into_iter().enumerate().map(|(i, t)| (t, i)).collect();
+        return Ok(paths.into_iter().enumerate().map(|(i, t)| (t, i)).collect());
     }
-    let mut left: Vec<Option<Track>> = paths.into_iter().map(Some).collect();
+    // The grid's cells grow with the passes' length, so that filing every segment under the
+    // cells along it stays within the pocket's point cap (25 cells round each point).
+    let length: f64 = paths
+        .iter()
+        .flat_map(pieces)
+        .map(|(a, b, _)| (b - a).length())
+        .sum();
+    let cell = reach.max(25.0 * length / super::MAX_POINTS as f64);
+    let mut left: Vec<Option<Pass>> = paths
+        .into_iter()
+        .map(|track| {
+            let rings = rings_of(&track);
+            Some(Pass { track, rings })
+        })
+        .collect();
     let mut out: Vec<(Track, usize)> = Vec::new();
-    // Chains start with the passes that are not closed, in their order; closed passes
-    // (finishing rings, the rings an offset leaves in corners) are joined onto them where they
-    // can be.
+    // Chains start with the passes that are not closed, in their order, and join only those:
+    // a closed pass (a finishing ring, a ring an offset leaves in a corner) is cut after every
+    // open pass of the level, as it was before the joins, so that it cleans up instead of
+    // cutting beside stock the open passes have not cleared yet.
     while let Some(i) = left
         .iter()
-        .position(|t| t.as_ref().is_some_and(|t| !t.is_closed()))
+        .position(|t| t.as_ref().is_some_and(|t| !t.track.is_closed()))
     {
         let Some(first) = left.get_mut(i).and_then(Option::take) else {
             break;
         };
-        out.push((grow(first, &mut left, zone, reach, reversible), i));
+        let chain = grow(
+            first.track,
+            &mut left,
+            zone,
+            reach,
+            cell,
+            reversible,
+            false,
+            cancel,
+        )?;
+        out.push((chain, i));
+    }
+    // The closed passes continue the last chain where they can.
+    if let Some((last, _)) = out.last_mut() {
+        let chain = std::mem::take(last);
+        *last = grow(
+            chain, &mut left, zone, reach, cell, reversible, true, cancel,
+        )?;
     }
     // A closed pass left goes into the chain that passes nearest to it: out from the chain's
-    // point nearest to it and back to that point, where the chain has cut the way there.
-    for slot in &mut left {
-        let Some(ring) = slot.as_ref() else { continue };
-        let best = out
-            .iter()
-            .enumerate()
-            .filter_map(|(c, (chain, _))| detour(chain, ring, zone, reach).map(|d| (c, d)))
-            .min_by(|x, y| x.1.0.total_cmp(&y.1.0).then(x.0.cmp(&y.0)));
-        if let Some((c, (_, k, q, m))) = best
-            && let Some((chain, _)) = out.get_mut(c)
-        {
-            let ring = started_at(ring, m, q);
-            let mut with = Track {
-                pts: chain.pts.get(..=k).unwrap_or_default().to_vec(),
-                bends: chain.bends.get(..k).unwrap_or_default().to_vec(),
-            };
-            let back = with.last();
-            with.append(&ring);
-            if let Some(back) = back {
-                with.line_to(back);
-            }
-            with.pts.extend(chain.pts.get(k + 1..).unwrap_or_default());
-            with.bends.extend(chain.bends.get(k..).unwrap_or_default());
-            *chain = with;
-            *slot = None;
+    // point nearest to it and back to that point, where the chain has cut the way there and
+    // round the ring.
+    let mut best: Vec<Option<Detour>> = vec![None; left.len()];
+    for (c, (chain, _)) in out.iter().enumerate() {
+        detours(chain, c, &left, &mut best, zone, reach, cell, cancel)?;
+    }
+    let mut inserts: Vec<(usize, usize, usize, Vec2, usize)> = best
+        .iter()
+        .enumerate()
+        .filter_map(|(j, b)| b.map(|(_, c, k, q, m)| (c, k, j, q, m)))
+        .collect();
+    // From the last point of each chain back, so the points before stay where they were.
+    inserts.sort_by(|x, y| x.0.cmp(&y.0).then(y.1.cmp(&x.1)).then(x.2.cmp(&y.2)));
+    for (c, k, j, q, m) in inserts {
+        let (Some((chain, _)), Some(slot)) = (out.get_mut(c), left.get_mut(j)) else {
+            continue;
+        };
+        let Some(pass) = slot.take() else { continue };
+        let ring = started_at(&pass.track, m, q);
+        let mut with = Track {
+            pts: chain.pts.get(..=k).unwrap_or_default().to_vec(),
+            bends: chain.bends.get(..k).unwrap_or_default().to_vec(),
+        };
+        let back = with.last();
+        with.append(&ring);
+        if let Some(back) = back {
+            with.line_to(back);
         }
+        with.pts.extend(chain.pts.get(k + 1..).unwrap_or_default());
+        with.bends.extend(chain.bends.get(k..).unwrap_or_default());
+        *chain = with;
     }
     // The rest start chains of their own.
     while let Some(i) = left.iter().position(Option::is_some) {
         let Some(first) = left.get_mut(i).and_then(Option::take) else {
             break;
         };
-        out.push((grow(first, &mut left, zone, reach, reversible), i));
+        let chain = grow(
+            first.track,
+            &mut left,
+            zone,
+            reach,
+            cell,
+            reversible,
+            true,
+            cancel,
+        )?;
+        out.push((chain, i));
     }
-    out
+    Ok(out)
 }
 
 /// The chain that starts with `first`, each next pass joined onto its end (module note) and
-/// taken out of `left`, nearest first, until none can be.
+/// taken out of `left`, nearest first, until none can be; closed passes only with `closed`.
+#[allow(clippy::too_many_arguments)]
 fn grow(
     first: Track,
-    left: &mut [Option<Track>],
+    left: &mut [Option<Pass>],
     zone: &Zone,
     reach: f64,
+    cell: f64,
     reversible: bool,
-) -> Track {
+    closed: bool,
+    cancel: &Cancel,
+) -> Result<Track, Cancelled> {
     let mut chain = first;
-    let mut cut = Cut::new(reach);
+    let mut cut = Cut::new(reach, cell);
     cut.add(&chain);
     while let Some(p) = chain.last() {
+        cancel.check()?;
         // Every way to start every remaining pass, nearest first.
         let mut starts: Vec<(f64, usize, Start, Vec2)> = Vec::new();
-        for (j, t) in left.iter().enumerate() {
-            let Some(t) = t else { continue };
-            if let Some(first) = rings_of(t).and_then(|r| r.into_iter().next()) {
-                if let Some((d, k, q)) = nearest_on(&first, p) {
+        for (j, pass) in left.iter().enumerate() {
+            let Some(pass) = pass else { continue };
+            if !closed && pass.track.is_closed() {
+                continue;
+            }
+            if let Some(first) = pass.rings.as_ref().and_then(|r| r.first()) {
+                if let Some((d, k, q)) = nearest_on(first, p) {
                     starts.push((d, j, Start::At(k, q), q));
                 }
                 continue;
             }
+            let t = &pass.track;
             if let Some(s) = t.first() {
                 starts.push(((s - p).length(), j, Start::First, s));
             }
@@ -486,63 +593,75 @@ fn grow(
         starts.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
         let mut found = None;
         for (_, j, how, s) in starts {
+            let Some(pass) = left.get(j).and_then(Option::as_ref) else {
+                continue;
+            };
             let Some(via) = zone.way(p, s) else { continue };
-            let mut from = p;
-            let covered = via.iter().chain(std::iter::once(&s)).all(|&q| {
-                let ok = cut.covers(from, q);
-                from = q;
-                ok
-            });
-            let Some(t) = left.get(j).and_then(Option::as_ref) else {
-                continue;
-            };
-            if !covered {
-                continue;
-            }
-            let next = match how {
-                Start::First => Some(t.clone()),
-                Start::Last => Some(reversed(t)),
-                Start::At(k, q) => {
-                    let mark = cut.mark();
-                    let rebuilt = rings_of(t).and_then(|r| rebuilt(&r, k, q, zone, &mut cut));
-                    cut.rollback(mark);
-                    rebuilt
+            let mut link = Track::lines(std::iter::once(p).chain(via).collect());
+            link.line_to(s);
+            // The way there lies within reach of what is cut before it.
+            let mark = cut.mark();
+            let next = if cut.take(&link) {
+                match how {
+                    Start::First => Some(pass.track.clone()),
+                    Start::Last => Some(reversed(&pass.track)),
+                    Start::At(k, q) => pass
+                        .rings
+                        .as_ref()
+                        .and_then(|r| rebuilt(r, k, q, zone, &mut cut)),
                 }
+            } else {
+                None
             };
-            if let Some(next) = next {
-                found = Some((j, s, via, next));
-                break;
+            match next {
+                Some(next) => {
+                    cut.add(&next);
+                    found = Some((j, link, next));
+                    break;
+                }
+                None => cut.rollback(mark),
             }
         }
-        let Some((j, s, via, next)) = found else {
+        let Some((j, link, next)) = found else {
             break;
         };
         if let Some(slot) = left.get_mut(j) {
             *slot = None;
         }
-        let mut link = Track::lines(std::iter::once(p).chain(via).collect());
-        link.line_to(s);
-        cut.add(&link);
-        cut.add(&next);
         chain.append(&link);
         chain.append(&next);
     }
-    chain
+    Ok(chain)
 }
 
-/// Where the closed pass `ring` may go into `chain` as a detour: the length of the way out, the
-/// chain's point `k` it leaves from, and the ring's point `q` on its move `m` it starts at, for
-/// the point of the chain nearest to the ring whose straight way to it stays in the zone and
-/// within the reach of what the chain has cut up to there.
-fn detour(
+/// For each closed pass left, the best place to go into `chain` (number `c`) as a detour, kept
+/// in `best` where it is nearer than the best so far: the length of the way out, the chain, the
+/// chain's point `k` it leaves from, and the ring's point `q` on its move `m` it starts at. The
+/// way out stays in the zone and, with every move of the ring, within the reach of what the
+/// chain has cut up to there.
+#[allow(clippy::too_many_arguments)]
+fn detours(
     chain: &Track,
-    ring: &Track,
+    c: usize,
+    left: &[Option<Pass>],
+    best: &mut [Option<Detour>],
     zone: &Zone,
     reach: f64,
-) -> Option<(f64, usize, Vec2, usize)> {
-    let mut cut = Cut::new(reach);
-    let mut best: Option<(f64, usize, Vec2, usize)> = None;
+    cell: f64,
+    cancel: &Cancel,
+) -> Result<(), Cancelled> {
+    let rings: Vec<(usize, &Track)> = left
+        .iter()
+        .enumerate()
+        .filter_map(|(j, p)| p.as_ref().map(|p| (j, &p.track)))
+        .filter(|(_, t)| t.is_closed())
+        .collect();
+    if rings.is_empty() {
+        return Ok(());
+    }
+    let mut cut = Cut::new(reach, cell);
     for (k, &p) in chain.pts.iter().enumerate() {
+        cancel.check()?;
         if k > 0
             && let Some(&a) = chain.pts.get(k - 1)
         {
@@ -552,17 +671,24 @@ fn detour(
                 bends: vec![bend],
             });
         }
-        let Some((d, m, q)) = nearest_on(ring, p) else {
-            continue;
-        };
-        if best.is_some_and(|b| b.0 <= d) {
-            continue;
-        }
-        if zone.straight(p, q) && cut.covers(p, q) {
-            best = Some((d, k, q, m));
+        for &(j, ring) in &rings {
+            let Some((d, m, q)) = nearest_on(ring, p) else {
+                continue;
+            };
+            let Some(slot) = best.get_mut(j) else {
+                continue;
+            };
+            if slot.is_some_and(|b| b.0 <= d) || !zone.straight(p, q) {
+                continue;
+            }
+            let mark = cut.mark();
+            if cut.take(&Track::lines(vec![p, q])) && cut.take(&started_at(ring, m, q)) {
+                *slot = Some((d, c, k, q, m));
+            }
+            cut.rollback(mark);
         }
     }
-    best
+    Ok(())
 }
 
 /// A pass made of closed rings, each joined to the next by a straight move from its end (a
@@ -600,22 +726,30 @@ fn rings_of(t: &Track) -> Option<Vec<Track>> {
 
 /// The rings started at `q` on move `k` of the first, each next one entered at its point nearest
 /// to where the one before ends by a straight move inside the zone within the reach of what is
-/// cut (the rings before it included, which are added to `cut`); `None` where such a move
-/// fails.
+/// cut (the rings before it included); `None` where such a move fails. The rings' moves are
+/// added to `cut` only to check the moves between them: the caller rolls back to before them
+/// and adds the result.
 fn rebuilt(rings: &[Track], k: usize, q: Vec2, zone: &Zone, cut: &mut Cut) -> Option<Track> {
+    let mark = cut.mark();
     let mut rings = rings.iter();
     let mut out = started_at(rings.next()?, k, q);
     cut.add(&out);
+    let mut ok = true;
     for r in rings {
-        let p = out.last()?;
-        let (_, k, q) = nearest_on(r, p)?;
-        if !zone.straight(p, q) || !cut.covers(p, q) {
-            return None;
+        let (Some(p), Some((_, k, q))) = (out.last(), out.last().and_then(|p| nearest_on(r, p)))
+        else {
+            ok = false;
+            break;
+        };
+        if !zone.straight(p, q) || !cut.covers(p, q, 0.0) {
+            ok = false;
+            break;
         }
         let next = started_at(r, k, q);
         cut.add(&Track::lines(vec![p, q]));
         cut.add(&next);
         out.append(&next);
     }
-    Some(out)
+    cut.rollback(mark);
+    ok.then_some(out)
 }

@@ -39,7 +39,7 @@ fn joined(zone: &[Region], paths: Vec<Track>, over: f64) -> Vec<(Track, usize)> 
         edges: &edges,
         rings: rings.iter().map(|r| r.lin.as_slice()).collect(),
     };
-    join(paths, &z, over, true)
+    join(paths, &z, over, true, &Default::default()).unwrap()
 }
 
 /// A line is joined to the next where the way there lies within the stepover of what is cut,
