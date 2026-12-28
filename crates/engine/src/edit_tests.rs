@@ -458,7 +458,8 @@ fn rejected_edits_point_at_the_problem() {
     assert_eq!(
         e.location,
         Some(Location::Job {
-            pointer: "/setups/0/operations/2/kind/pocket/stepover".into()
+            pointer: "/setups/0/operations/2/kind/pocket/stepover".into(),
+            at: None,
         })
     );
     let e = r

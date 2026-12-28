@@ -1,7 +1,7 @@
 ; PathCraft job: 15-plate-two-tools
 ; Tool T3: 7 mm flat _drill size_
 ; Load this tool, then set Z zero for it before running
-; Not accepted on hardware: written from Smoothieware's docs, D100
+; Not accepted on hardware: written from Smoothieware's docs
 ; Controller config: grbl_mode true
 G21
 G17 G90 G94
