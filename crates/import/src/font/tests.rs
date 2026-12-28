@@ -261,6 +261,23 @@ fn malformed_svg_fonts_are_errors() {
         );
     }
     std::fs::remove_dir_all(&dir).unwrap();
+    // A decoy declaration in a comment before one with an entity subset is refused, and so
+    // is any `<!ENTITY`, even in a comment (review of #234: flat repetition of one large
+    // entity would expand a small file a thousandfold).
+    let decoy = "<!-- <!DOCTYPE x> --><!DOCTYPE svg [<!ENTITY a \"I\">]>\
+                 <svg xmlns=\"http://www.w3.org/2000/svg\"><defs><font horiz-adv-x=\"500\">\
+                 <font-face cap-height=\"700\"/><glyph unicode=\"&a;\" d=\"M 0 0 L 0 700\"/>\
+                 </font></defs></svg>";
+    assert!(!svg_font::external_doctype_only(decoy));
+    assert!(svg_font::read(decoy.as_bytes()).is_err());
+    let entity = "<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"x.dtd\"><!-- <!ENTITY a \"b\"> -->\
+                  <svg xmlns=\"http://www.w3.org/2000/svg\"><defs><font horiz-adv-x=\"500\">\
+                  <font-face cap-height=\"700\"/><glyph unicode=\"I\" d=\"M 0 0 L 0 700\"/>\
+                  </font></defs></svg>";
+    assert!(!svg_font::external_doctype_only(entity));
+    assert!(svg_font::read(entity.as_bytes()).is_err());
+    let two = "<!DOCTYPE svg SYSTEM \"a.dtd\"><!-- <!DOCTYPE svg SYSTEM \"b.dtd\"> --><svg/>";
+    assert!(!svg_font::external_doctype_only(two));
     // A `[` inside the quoted identifiers is no subset.
     assert!(svg_font::external_doctype_only(
         "<!DOCTYPE svg PUBLIC \"a[b\" 'c[d'><svg/>"
