@@ -977,6 +977,63 @@ fn a_slope_limited_waterline_cuts_no_slot_beside_the_part() {
     assert!(cut > 0);
 }
 
+/// A vertical wall above a slope in the range (D160): a prism whose section rises from a 15°
+/// slope (z 0.64 at x = −20 to 6 at x = 0) up a vertical wall to a flat top at z = 15. Limited to
+/// 10°–20°, the waterline finishes the wall only within its band (the step down) above the
+/// slope, where its cutter comes within the band of the slope's facets; above that the wall's
+/// loops are left out, as is the top.
+#[test]
+fn a_wall_above_a_slope_in_range_is_finished_only_within_the_band() {
+    let section = [
+        (20.0, 0.0),
+        (-20.0, 0.0),
+        (-20.0, 6.0 - 20.0 * m::tan(m::deg_to_rad(15.0))),
+        (0.0, 6.0),
+        (0.0, 15.0),
+        (20.0, 15.0),
+    ];
+    let mut b = Builder::default();
+    let a: Vec<u32> = section.iter().map(|&(x, z)| b.v(v3(x, 0.0, z))).collect();
+    let e: Vec<u32> = section.iter().map(|&(x, z)| b.v(v3(x, 10.0, z))).collect();
+    for k in 0..6 {
+        let j = (k + 1) % 6;
+        b.quad(a[k], a[j], e[j], e[k]);
+    }
+    for k in 1..5 {
+        b.tri(a[0], a[k + 1], a[k]);
+        b.tri(e[0], e[k], e[k + 1]);
+    }
+    let part = b.mesh();
+    let stock = Aabb3 {
+        min: v3(-20.0, 0.0, 0.0),
+        max: v3(20.0, 10.0, 15.0),
+    };
+    let c = ctx(stock, Cutter::Ball { d: 6.0 }, step(0.5));
+    let w = Waterline {
+        slope: Some(Slope {
+            min_deg: Some(10.0),
+            max_deg: Some(20.0),
+        }),
+        ..Waterline::default()
+    };
+    let p = super::plan(&w, &c, &part).unwrap();
+    let band = super::faces::band(0.5, 3.0);
+    let (mut on_wall, mut on_slope) = (0, 0);
+    for ch in &p.toolpath.chains {
+        for q in &ch.points[..ch.points.len() - 1] {
+            // Beside the wall: the ball's centre within its radius (and the loops' margins)
+            // of the wall's plane, the slope's top at z = 6 below it.
+            if q.x > -3.1 && q.x < 0.0 && q.y > 0.5 && q.y < 9.5 {
+                assert!(q.z <= 6.0 + band + 1e-6, "{q} on the wall above the band");
+                on_wall += 1;
+            } else if q.x < -4.0 {
+                on_slope += 1;
+            }
+        }
+    }
+    assert!(on_slope > 0 && on_wall > 0, "{on_slope} {on_wall}");
+}
+
 #[test]
 fn a_slope_limit_up_to_vertical_keeps_the_loops_around_vertical_walls() {
     // A box: its walls are vertical, 90° by D53 and so in every range that reaches 90°. A
