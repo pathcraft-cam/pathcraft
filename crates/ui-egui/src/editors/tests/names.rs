@@ -35,6 +35,7 @@ fn every_editor_has_one_name_field() {
             "setup" | "new setup" => "Setup name",
             "part" => "Part name",
             "tool" => "Tool name",
+            "laser" => "Laser name",
             _ => "Operation name",
         };
         assert_eq!(names, [want], "{editor}");

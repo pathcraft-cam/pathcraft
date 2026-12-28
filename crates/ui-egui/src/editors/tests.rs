@@ -22,6 +22,7 @@ mod changed;
 mod close;
 mod ergonomics;
 mod footer;
+mod lasers;
 mod names;
 mod slopes;
 mod stock;
@@ -150,6 +151,7 @@ fn every_editor() -> Vec<(String, Vec<Field>)> {
     out.push(("setup".into(), setup_fields(&parts, &around)));
     out.push(("part".into(), part_fields()));
     out.push(("tool".into(), tool_fields()));
+    out.push(("laser".into(), super::fields::laser_entry_fields()));
     out
 }
 

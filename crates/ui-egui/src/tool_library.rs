@@ -246,9 +246,10 @@ pub enum Origin {
 #[derive(Debug, Clone, Default)]
 pub struct ToolLibrary {
     pub tools: Vec<Value>,
-    /// The library's laser heads (`{ id, laser, demo, notes }`, M5.10). Nothing edits them
-    /// yet: they are read, counted in the library window and written back with every change
-    /// to the tools, so a library that holds lasers keeps them.
+    /// The library's laser heads (`{ id, laser, demo, notes }`, M5.10). The library window
+    /// does not edit them: they are read, counted in it and written back with every change to
+    /// the tools, so a library that holds lasers keeps them; the new laser editor copies one
+    /// into a job (M2m.3).
     pub lasers: Vec<Value>,
     pub origin: Origin,
     /// An import waiting on the prompt (M2d.7).

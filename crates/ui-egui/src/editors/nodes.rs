@@ -426,10 +426,15 @@ impl Shell {
                  tab) makes a new one. The tools stand under the library each is from, or \
                  under Not in a library; a tool from a library is refreshed from it when \
                  the job is opened, and a library's row opens it in the tool library's \
-                 window.",
+                 window. The job's lasers follow its tools; Add laser head in the New tool editor \
+                 makes one on a machine with a laser head.",
             ),
         );
         theme::label(ui, count_text(count, "tool", "tools"));
+        let lasers = self.ws.job.as_ref().map_or(0, |j| j.ids("lasers").len());
+        if lasers > 0 {
+            theme::label(ui, count_text(lasers, "laser", "lasers"));
+        }
     }
 
     /// The job's parts as a group: its name and how many (D62, M2f.4); where one is imported

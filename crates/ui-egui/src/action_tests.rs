@@ -80,6 +80,21 @@ impl Dispatch for Recorder {
 static SIGN_JOB: std::sync::LazyLock<Vec<u8>> =
     std::sync::LazyLock::new(crate::crossings_tests::sign_job);
 
+/// The example's pocket job on a machine with a laser head (M2m.3), its machine inline, beside
+/// the example's drawing.
+const LASER_JOB_PATH: &str = crate::abs!("/w/examples/07-pocket-rect/laser.json");
+static LASER_JOB: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+    let mut job: Value = serde_json::from_slice(POCKET_JOB).unwrap();
+    let machine: Value = serde_json::from_str(include_str!(
+        "../../../machines/generic-grbl-dc-laser-400x400.json"
+    ))
+    .unwrap();
+    job["machine"] = json!({ "inline": machine });
+    // Its spindle turns at most 12000 rpm.
+    job["setups"][0]["operations"][0]["feeds"]["rpm"] = json!(12000);
+    serde_json::to_vec(&job).unwrap()
+});
+
 fn input_files() -> SharedHost {
     SharedHost::with(&[
         (PART_PATH, POCKET_DXF),
@@ -91,6 +106,7 @@ fn input_files() -> SharedHost {
             crate::crossings_tests::SIGN_SVG.as_bytes(),
         ),
         (crate::crossings_tests::SIGN_JOB_PATH, &SIGN_JOB),
+        (LASER_JOB_PATH, &LASER_JOB),
         (INLAY_JOB_PATH, INLAY_JOB),
         (crate::abs!("/w/inlay/part.dxf"), INLAY_DXF),
         (crate::abs!("/w/inlay/part.stl"), INLAY_STL),
@@ -808,7 +824,7 @@ fn session_with(
 /// the dialog (into a new job), an example, a part dropped without a job, a recent part, and the
 /// 3D view's empty states of a new job, which need one without a part (M2b.10).
 type StartScript = fn(&mut Script<'_, '_>, &FakeDialog);
-const START_SCREEN: [StartScript; 10] = [
+const START_SCREEN: [StartScript; 11] = [
     // A step on the start screen first, so that its buttons are among those seen (the main
     // script's first step is a click on New job, which leaves it).
     |s, _| {
@@ -858,6 +874,41 @@ const START_SCREEN: [StartScript; 10] = [
         crate::harness::fill_new_setup(s, "top", [80, 60, 15]);
         s.click(crate::editors::ADD_PROPERTIES);
         s.click("To do: add an operation to top");
+    },
+    // The job's lasers (M2m.3), on a machine with a laser head: *Add tool* offers *Add laser head*,
+    // whose editor is closed, then copies a laser of the tool library into the job; the copy
+    // is edited; a laser of the user's own is added and removed.
+    |s, d| {
+        use crate::editors::lasers::*;
+        d.pick(LASER_JOB_PATH);
+        s.click("Open a job…");
+        if let Some(l) = s.h.state_mut().libraries.first_mut() {
+            l.lasers.push(json!({ "id": "diode",
+                "laser": { "name": "5 W diode", "spot_d": 0.2, "focus_distance": 20 } }));
+        }
+        let library = s.h.state().libraries.first().map(|l| l.name.clone());
+        s.click("Job");
+        s.click("Add tool");
+        s.click(ADD_LASER);
+        s.click(CLOSE_NEW_LASER);
+        s.click("Add tool");
+        s.click(ADD_LASER);
+        s.click(&copy_label("diode", &library.unwrap_or_default()));
+        s.click("Advanced laser fields");
+        s.type_into("Highest power (× full)", "0.9");
+        s.click(APPLY_LASER);
+        s.click("Close laser");
+        s.click("Add tool");
+        s.click(ADD_LASER);
+        for (label, text) in [
+            ("Laser name", "co2"),
+            ("Spot diameter (mm)", "0.3"),
+            ("Focus distance (mm)", "15"),
+        ] {
+            s.type_into(label, text);
+        }
+        s.click(ADD_THE_LASER);
+        s.click("Remove laser co2");
     },
     // A drawing whose shapes overlap (issue 467): the calculation is refused, the message
     // shows the curves in the 3D view (no command), offers the outer contour, and the prompt

@@ -1287,6 +1287,8 @@ impl Shell {
             "part" if j.position("parts", id).is_some() => Selection::Part(id.to_owned()),
             "tool" if j.position("tools", id).is_some() => Selection::Tool(id.to_owned()),
             "new-tool" => Selection::NewTool,
+            "laser" if j.position("lasers", id).is_some() => Selection::Laser(id.to_owned()),
+            "new-laser" => Selection::NewLaser,
             _ => return false,
         };
         self.select(node);

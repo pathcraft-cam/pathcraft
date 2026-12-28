@@ -167,6 +167,16 @@ pub const ACTIONS: &[Action] = &[
     // A tool of the job.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),
+    // A laser of the job (M2m.3), as a tool: checked, then one `job.edit` (a rename reads
+    // `job.references` first).
+    act(
+        crate::editors::lasers::ADD_THE_LASER,
+        &["job.validate", "job.edit"],
+    ),
+    act(
+        crate::editors::lasers::APPLY_LASER,
+        &["job.validate", "job.edit"],
+    ),
     // The user's tool library (M2b.25), managed in its window (M2d.8): a library tool copied
     // into the job; a job tool not in the library saved to it, which the engine checks before
     // the shell stores it in its settings and links the job tool to it (M2i.7). A tool from a
@@ -247,6 +257,10 @@ pub const ACTIONS: &[Action] = &[
 pub const ROWS: &[Action] = &[
     act(crate::job_tree::REMOVE_OP, &["op.remove"]),
     act(crate::job_tree::REMOVE_TOOL, &["job.edit"]),
+    act(crate::job_tree::REMOVE_LASER, &["job.edit"]),
+    // A laser of the user's tool library copied into the job (M2m.3): "Copy laser diode from
+    // My tools".
+    act(crate::editors::lasers::COPY_LIBRARY_LASER, &["job.edit"]),
     act(crate::job_tree::REMOVE_PART, &["job.edit"]),
     act(crate::job_tree::REMOVE_SETUP, &["job.edit"]),
     act(crate::job_tree::SWITCH_OFF_OP, &["op.update"]),
@@ -379,6 +393,10 @@ pub const LOCAL: &[&str] = &[
     crate::inlay::SHOW_POCKET,
     crate::editors::CLOSE_NEW_PROPERTIES,
     crate::editors::CLOSE_NEW_TOOL,
+    // A laser (M2m.3): *Add laser head* opens a new laser's editor, which its *Close* drops.
+    crate::editors::lasers::ADD_LASER,
+    crate::editors::lasers::CLOSE_NEW_LASER,
+    "Close laser",
     "Close operation",
     "Close setup",
     "Close properties",
@@ -475,6 +493,7 @@ pub const LOCAL: &[&str] = &[
     "Advanced setup fields",
     "Advanced part fields",
     "Advanced tool fields",
+    "Advanced laser fields",
     // A tool's list of feed presets (M2b.4): an item added to the form; *Apply tool* sends it.
     "Add preset",
     "Hide",
@@ -721,6 +740,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &[
             crate::job_tree::REMOVE_OP,
             crate::job_tree::REMOVE_TOOL,
+            crate::job_tree::REMOVE_LASER,
             crate::job_tree::REMOVE_PART,
             crate::job_tree::REMOVE_SETUP,
         ],
@@ -899,6 +919,7 @@ pub fn home(label: &str) -> Option<Area> {
     let tree = [
         crate::job_tree::REMOVE_OP,
         crate::job_tree::REMOVE_TOOL,
+        crate::job_tree::REMOVE_LASER,
         crate::job_tree::REMOVE_PART,
         crate::job_tree::REMOVE_SETUP,
         crate::job_tree::SWITCH_OFF_OP,

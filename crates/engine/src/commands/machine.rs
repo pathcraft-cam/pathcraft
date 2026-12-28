@@ -60,6 +60,10 @@ pub struct MachineSummary {
     pub dialect: String,
     /// Every axis, in the order of the machine file.
     pub axes: Vec<AxisSummary>,
+    /// The machine has a laser head (its definition has a `laser`), which laser operations
+    /// need; absent when it has none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub laser: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notes: String,
     /// Where the front end found it: `builtin:machines/<file>` for the built-in library, else
@@ -92,7 +96,8 @@ impl Command for List {
                    machine coordinates. A rotary axis gives its range in degrees (none when \
                    continuous), `part_side` when it turns the part, which a setup's rotary \
                    workholding names, and `removable` when it is a unit a setup mounts or not \
-                   (`rotary_mounted`, D44). The dialect is the controller's G-code dialect the post \
+                   (`rotary_mounted`, D44). `laser` says that the machine has a laser head, which \
+                   laser operations need. The dialect is the controller's G-code dialect the post \
                    writes for and the oracle reads with."
                 .into(),
             read_only: true,
@@ -168,6 +173,7 @@ impl Command for List {
                                 },
                             })
                             .collect(),
+                        laser: m.laser.is_some(),
                         notes: m.notes.clone(),
                         source: source.map(|s| s.from.clone()),
                         shadows: source.map(|s| s.shadows.clone()).unwrap_or_default(),
