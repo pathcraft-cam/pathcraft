@@ -11346,6 +11346,20 @@
             "id": {
               "type": "string"
             },
+            "max_cut": {
+              "description": "The highest feed of cutting moves, mm/min (`feeds.max_cut`).",
+              "format": "double",
+              "type": "number"
+            },
+            "max_rpm": {
+              "format": "double",
+              "type": "number"
+            },
+            "min_rpm": {
+              "description": "The spindle's slowest and fastest speed, rpm (M2l.19: what a feed estimate's speed is\nheld within).",
+              "format": "double",
+              "type": "number"
+            },
             "name": {
               "type": "string"
             },
@@ -11372,6 +11386,9 @@
             "name",
             "dialect",
             "axes",
+            "min_rpm",
+            "max_rpm",
+            "max_cut",
             "notes",
             "shadows"
           ],

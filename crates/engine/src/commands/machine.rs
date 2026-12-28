@@ -60,6 +60,12 @@ pub struct MachineSummary {
     pub dialect: String,
     /// Every axis, in the order of the machine file.
     pub axes: Vec<AxisSummary>,
+    /// The spindle's slowest and fastest speed, rpm (M2l.19: what a feed estimate's speed is
+    /// held within).
+    pub min_rpm: f64,
+    pub max_rpm: f64,
+    /// The highest feed of cutting moves, mm/min (`feeds.max_cut`).
+    pub max_cut: f64,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notes: String,
     /// Where the front end found it: `builtin:machines/<file>` for the built-in library, else
@@ -168,6 +174,9 @@ impl Command for List {
                                 },
                             })
                             .collect(),
+                        min_rpm: m.spindle.min_rpm,
+                        max_rpm: m.spindle.max_rpm,
+                        max_cut: m.feeds.max_cut,
                         notes: m.notes.clone(),
                         source: source.map(|s| s.from.clone()),
                         shadows: source.map(|s| s.shadows.clone()).unwrap_or_default(),
