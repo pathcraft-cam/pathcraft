@@ -5411,8 +5411,8 @@ impl<'a> Run<'a> {
                 cands.is_empty(),
                 cands.iter().map(|&k| k % g.nx).min(),
                 cands.iter().map(|&k| k % g.nx).max(),
-                cands.first().map(|&k| k / g.nx),
-                cands.last().map(|&k| k / g.nx),
+                cands.iter().map(|&k| k / g.nx).min(),
+                cands.iter().map(|&k| k / g.nx).max(),
             ) {
                 let win = achievable::Window {
                     i0,
@@ -5444,7 +5444,13 @@ impl<'a> Run<'a> {
                     let mut dead: BTreeMap<u64, Vec<[f64; 2]>> = BTreeMap::new();
                     for &k in &cands {
                         let (i, j) = (k % g.nx, k / g.nx);
-                        let w = (j - win.j0) * win.width() + (i - win.i0);
+                        let Some(w) = j
+                            .checked_sub(win.j0)
+                            .zip(i.checked_sub(win.i0))
+                            .map(|(dj, di)| dj * win.width() + di)
+                        else {
+                            continue;
+                        };
                         let Some(&a) = ach.get(&k) else { continue };
                         if !excused(k, a) || shrunk.get(w).is_none_or(|&v| excused(k, v)) {
                             continue;
