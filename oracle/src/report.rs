@@ -67,6 +67,9 @@ pub mod code {
     pub const HEAD_CONTACT: &str = "head_contact";
     /// Laser: the beam burns farther from the drawing than the track tolerance.
     pub const BURN_OUTSIDE: &str = "burn_outside";
+    /// Laser (D159): the focus of a line projected onto a part lies farther from that part's
+    /// surface than the job's `focus_tolerance`, or over no surface of it.
+    pub const FOCUS_OFF_SURFACE: &str = "focus_off_surface";
     /// Laser: drawn lines or filled regions the beam never burns (quality).
     pub const UNBURNT: &str = "unburnt";
     /// The caller's cancellation token stopped the run (`geom::cancel::CANCELLED`): the error of
@@ -240,6 +243,10 @@ pub struct Metrics {
     pub laser_coverage_pct: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub laser_off_track_mm: Option<f64>,
+    /// The farthest the focus of a burning move near a projected line lies from the surface
+    /// under it, for the pass that fits it best (mm; D159); omitted without projected lines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub laser_focus_off_mm: Option<f64>,
     pub part_closed: bool,
     /// Informational; set by the caller (the oracle has no clock), excluded from goldens.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -302,6 +309,16 @@ pub struct Report {
     pub blind_spot: &'static str,
 }
 
+/// The least and the largest of `lo` and `hi` over `mean` (D156); `[0, 0]` for a mean that is
+/// not a positive number.
+pub(crate) fn spread(lo: f64, hi: f64, mean: f64) -> [f64; 2] {
+    if mean.is_finite() && mean > 0.0 {
+        [lo / mean, hi / mean]
+    } else {
+        [0.0, 0.0]
+    }
+}
+
 /// One feed move's timing and path as the oracle reads them (M7.6). Speeds are the tool tip's
 /// in the workpiece frame; the controller interpolates the joints linearly, so each joint's
 /// rate is constant over the move.
@@ -324,6 +341,10 @@ pub struct MoveRecord {
     pub tip_speed_mm_min: f64,
     pub tip_speed_min_mm_min: f64,
     pub tip_speed_max_mm_min: f64,
+    /// The per-point spread, reported as information (D156: M7's criterion judges the
+    /// average): the least and the largest tip speed along the move over its average, `[low,
+    /// high]`, `[1, 1]` where the speed is constant. 0 where the move takes no time.
+    pub tip_speed_spread: [f64; 2],
     /// Each joint's rate by axis letter (mm/min, or degrees per minute for a rotary joint).
     pub joint_rates: BTreeMap<String, f64>,
     /// The poses along the move at equal steps of joint-space interpolation, ends included:

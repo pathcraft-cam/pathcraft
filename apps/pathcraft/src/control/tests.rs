@@ -259,6 +259,8 @@ fn loopback_runs_commands_and_reads_state() {
             .iter()
             .map(|l| l["id"].as_str().unwrap())
             .collect();
+        // The window reads the new job and its scene after `job.new`, as after the UI's own
+        // New job (M2l.24).
         assert_eq!(
             ids,
             [
@@ -266,6 +268,8 @@ fn loopback_runs_commands_and_reads_state() {
                 "machine.list",
                 "tools.load",
                 "job.new",
+                "job.get",
+                "view.scene",
                 "no.such"
             ]
         );
@@ -285,10 +289,11 @@ fn loopback_runs_commands_and_reads_state() {
         std::thread::sleep(Duration::from_millis(2));
     }
     client.join().unwrap();
-    // The commands are in the shell's log, as UI actions are (after the start-up commands).
+    // The commands are in the shell's log, as UI actions are (after the start-up commands), with
+    // the refresh after `job.new` (`job.get`, `view.scene`, M2l.24).
     assert_eq!(
         h.state().shell.log().len(),
-        pathcraft_ui_egui::actions::START.len() + 2
+        pathcraft_ui_egui::actions::START.len() + 4
     );
     server.stop();
     // Stopped: nothing listens any more.

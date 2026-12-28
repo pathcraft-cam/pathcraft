@@ -43,6 +43,10 @@ pub const MAX_SCREENSHOTS: usize = 8;
 /// capture, such as the headless harness, would otherwise hold its slot for ever).
 pub const SCREENSHOT_FRAMES: u64 = 30;
 
+/// The commands that replace the open job: after one that succeeds, the window shows the new
+/// job (or the start screen) as after the UI's own action.
+pub const REPLACES_JOB: [&str; 3] = ["job.open", "job.new", "job.close"];
+
 /// Error codes of the control channel (the command's own codes pass through `command.run`).
 pub mod code {
     /// The request line is not JSON.
@@ -218,7 +222,13 @@ impl Inbox {
                     shell.run_for_control(id, params, p.reply);
                 }
                 UiRequest::CommandRun { id, params } => {
-                    let reply = crate::busy::reply_of(shell.call(&id, params));
+                    let result = shell.call(&id, params);
+                    // A job opened, started or closed replaces the window's workspace, as the
+                    // UI's own Open, New job and Close job do (M2l.24).
+                    if result.is_ok() && REPLACES_JOB.contains(&id.as_str()) {
+                        shell.job_replaced(id != "job.close");
+                    }
+                    let reply = crate::busy::reply_of(result);
                     // A client that went away no longer needs its answer.
                     let _ = p.reply.send(reply);
                 }
