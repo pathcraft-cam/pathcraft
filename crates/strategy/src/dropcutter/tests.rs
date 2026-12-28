@@ -882,6 +882,38 @@ fn a_roll_off_over_air_is_kept_and_one_beside_stock_is_not() {
     assert_eq!(below(wide), 0, "the roll-off beside stock is left out");
 }
 
+/// With keep-down links, a slope range's runs are cut nearest first (`near_first`): after a run,
+/// the run starting nearest its end within the budget, else the first one left. Runs on either
+/// side of a band of the other range are cut side by side, and every run is cut once.
+#[test]
+fn runs_of_a_slope_range_are_cut_nearest_first() {
+    let run = |x0: f64, x1: f64, y: f64| vec![v3(x0, y, 0.0), v3(x1, y, 0.0)];
+    // Three passes, each a run left and right of a band from x = 4 to 16, zigzag.
+    let chains = vec![
+        run(0.0, 4.0, 0.0),
+        run(16.0, 20.0, 0.0),
+        run(20.0, 16.0, 1.0),
+        run(4.0, 0.0, 1.0),
+        run(0.0, 4.0, 2.0),
+        run(16.0, 20.0, 2.0),
+    ];
+    let order = near_first(chains.clone(), 6.0);
+    let firsts: Vec<Vec3> = order.iter().map(|c| c[0]).collect();
+    assert_eq!(
+        firsts,
+        [
+            v3(0.0, 0.0, 0.0),
+            v3(4.0, 1.0, 0.0),
+            v3(0.0, 2.0, 0.0),
+            v3(16.0, 0.0, 0.0),
+            v3(20.0, 1.0, 0.0),
+            v3(16.0, 2.0, 0.0),
+        ]
+    );
+    // Nothing within the budget: the order as given.
+    assert_eq!(near_first(chains.clone(), 0.5), chains);
+}
+
 // ---- Rest finishing (M4.9) ----
 
 use crate::material::Cut;

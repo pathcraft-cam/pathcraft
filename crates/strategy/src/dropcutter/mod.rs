@@ -107,7 +107,10 @@
 //!
 //! **Keep-down links** (`retract: keep_down`): between two chains whose ends lie within the
 //! keep-down budget the strategy offers a link along this surface, without the slope range
-//! ([`links`]): a pass that crosses a band of the other slope range stays down across it.
+//! ([`links`]): a pass that crosses a band of the other slope range stays down across it. With
+//! a slope range, the runs are cut nearest first (`near_first`): each run is followed by the
+//! run that starts nearest its end within the keep-down budget, so that the links join runs of
+//! neighbouring passes on one side of a band instead of crossing it.
 //!
 //! **Slope range** (`slope`, D53, D160): only the cutter locations whose contact with the part
 //! lies on a facet in the range are kept ([`crate::slope`]).
@@ -653,6 +656,15 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         });
     }
     let top = stock.max.z;
+    // A slope range cuts the passes into runs on either side of the other range's bands: with
+    // keep-down links, each run is followed by the nearest run that starts within the keep-down
+    // budget of its end, where there is one (`near_first`), so that the links join neighbouring
+    // runs of the next passes instead of crossing the band.
+    let chains = if ctx.keep_down && r.slope.is_some() {
+        near_first(chains, crate::keep_down_budget(d))
+    } else {
+        chains
+    };
     let chains: Vec<Chain> = chains
         .into_iter()
         .map(|mut points| {
@@ -925,4 +937,75 @@ fn proper_cross(a: Vec2, b: Vec2, p: Vec2, q: Vec2) -> bool {
     let (s1, s2) = (side(a, b, p), side(a, b, q));
     let (s3, s4) = (side(p, q, a), side(p, q, b));
     s1 * s2 < 0 && s3 * s4 < 0
+}
+
+/// `chains` in cutting order for keep-down links: from the first, each next the one not yet
+/// taken whose start lies nearest the end of the one before, within `reach` in the plan (the
+/// lowest index on a tie), else the lowest index not yet taken. The starts are held in square
+/// buckets of side `reach`, so a step looks only at the buckets around the end.
+fn near_first(chains: Vec<Vec<Vec3>>, reach: f64) -> Vec<Vec<Vec3>> {
+    if !(reach.is_finite() && reach > 0.0) || chains.len() < 3 {
+        return chains;
+    }
+    let bucket = |p: Vec2| ((p.x / reach).floor() as i64, (p.y / reach).floor() as i64);
+    let mut buckets: std::collections::BTreeMap<(i64, i64), std::collections::BTreeSet<usize>> =
+        std::collections::BTreeMap::new();
+    for (k, c) in chains.iter().enumerate() {
+        if let Some(p) = c.first() {
+            buckets.entry(bucket(p.xy())).or_default().insert(k);
+        }
+    }
+    let mut left: std::collections::BTreeSet<usize> = (0..chains.len()).collect();
+    let mut order: Vec<usize> = Vec::with_capacity(chains.len());
+    let take = |k: usize,
+                buckets: &mut std::collections::BTreeMap<
+        (i64, i64),
+        std::collections::BTreeSet<usize>,
+    >,
+                left: &mut std::collections::BTreeSet<usize>,
+                order: &mut Vec<usize>| {
+        left.remove(&k);
+        if let Some(p) = chains.get(k).and_then(|c| c.first())
+            && let Some(b) = buckets.get_mut(&bucket(p.xy()))
+        {
+            b.remove(&k);
+        }
+        order.push(k);
+    };
+    let mut next = 0usize;
+    while let Some(k) = Some(next)
+        .filter(|k| left.contains(k))
+        .or_else(|| left.first().copied())
+    {
+        take(k, &mut buckets, &mut left, &mut order);
+        let Some(end) = chains.get(k).and_then(|c| c.last()).map(|p| p.xy()) else {
+            continue;
+        };
+        let (bx, by) = bucket(end);
+        let mut best: Option<(f64, usize)> = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                let Some(set) = buckets.get(&(bx + dx, by + dy)) else {
+                    continue;
+                };
+                for &j in set {
+                    let Some(p) = chains.get(j).and_then(|c| c.first()) else {
+                        continue;
+                    };
+                    let dist = (p.xy() - end).length();
+                    if dist <= reach
+                        && best.is_none_or(|(bd, bj)| dist < bd || (dist == bd && j < bj))
+                    {
+                        best = Some((dist, j));
+                    }
+                }
+            }
+        }
+        next = best.map_or(usize::MAX, |(_, j)| j);
+    }
+    let mut slots: Vec<Option<Vec<Vec3>>> = chains.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|k| slots.get_mut(k).and_then(Option::take))
+        .collect()
 }
