@@ -419,9 +419,10 @@ impl worker::Engine for Slow200 {
         id: &str,
         params: Value,
         cancel: pathcraft_engine::Cancel,
+        progress: pathcraft_engine::Progress,
     ) -> Result<Value, CommandError> {
         std::thread::sleep(std::time::Duration::from_millis(200));
-        self.0.run(id, params, cancel)
+        self.0.run(id, params, cancel, progress)
     }
 }
 
