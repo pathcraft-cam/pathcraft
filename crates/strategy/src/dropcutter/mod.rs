@@ -183,7 +183,7 @@ const EDGE_NUDGE: f64 = 1e-6;
 /// Chords per quarter circle of the default boundary's corners.
 const CORNER_CHORDS: usize = 16;
 /// A point this close (mm) to the boundary counts as inside it.
-const ON_EDGE: f64 = 1e-6;
+pub(crate) const ON_EDGE: f64 = 1e-6;
 /// The largest sample spacing (mm) along a pass.
 const MAX_SPACING: f64 = 0.5;
 
