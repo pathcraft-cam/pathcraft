@@ -1,6 +1,6 @@
 //! Lists the built-in machine library and examples for `include_bytes!` (M5.28): every
 //! `machines/*.json`, and every corpus directory with a `job.json`, embedded with its job and
-//! its part files (`part.*` of a part format). The list is generated, so a new machine file or
+//! every file its `parts[].source.path` names (M2l.1), each a file of that directory. The list is generated, so a new machine file or
 //! corpus part is built in without a code change. Each file is embedded Deflate-compressed
 //! (RFC 1951, miniz_oxide; the corpus's ASCII STL parts shrink about fivefold) and inflated when
 //! read; nothing is read from disk at run time.
@@ -9,8 +9,42 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
 
-/// The part formats an example may carry (`pathcraft-import`).
-const PART_EXTENSIONS: &[&str] = &["stl", "dxf", "svg", "3mf", "step", "stp"];
+/// The files a job's parts name (`parts[].source.path`), in name order without repeats: each a
+/// plain file name of the job's directory, so that `builtin:examples/<dir>/<file>` finds it.
+fn part_files(dir: &Path) -> Result<Vec<String>, String> {
+    let path = dir.join("job.json");
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let job: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut files = Vec::new();
+    for part in job["parts"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        let Some(file) = part["source"]["path"].as_str() else {
+            continue;
+        };
+        let plain = Path::new(file).file_name().and_then(|n| n.to_str()) == Some(file);
+        if !plain || file == "job.json" {
+            return Err(format!(
+                "{}: the part file {file:?} is not a file beside the job; a built-in example \
+                 carries only the files of its own directory",
+                path.display()
+            ));
+        }
+        if !dir.join(file).is_file() {
+            return Err(format!(
+                "{}: the part file {file} is missing",
+                path.display()
+            ));
+        }
+        files.push(file.to_owned());
+    }
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
 
 fn sorted_entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -79,19 +113,15 @@ fn main() -> Result<(), String> {
             continue;
         }
         let _ = writeln!(out, "    ({:?}, &[", name(&dir)?);
-        for p in sorted_entries(&dir)? {
-            let file = name(&p)?;
-            let part = file.starts_with("part.")
-                && p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| PART_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
-            if p.is_file() && (file == "job.json" || part) {
-                let _ = writeln!(
-                    out,
-                    "        ({file:?}, include_bytes!({})),",
-                    packed(&p, &out_dir, &mut n)?
-                );
-            }
+        let mut files = vec!["job.json".to_owned()];
+        files.extend(part_files(&dir)?);
+        files.sort();
+        for file in files {
+            let _ = writeln!(
+                out,
+                "        ({file:?}, include_bytes!({})),",
+                packed(&dir.join(&file), &out_dir, &mut n)?
+            );
         }
         out.push_str("    ]),\n");
     }

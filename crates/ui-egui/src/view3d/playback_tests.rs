@@ -563,7 +563,11 @@ fn the_vertex_data_follows_the_oracle_data() {
     };
     assert_eq!(
         [class(0), class(1), class(2)],
-        [CLASS_SIM_RAPID, CLASS_SIM_FEED, CLASS_SIM_FEED]
+        [
+            sim_class(MoveClass::Rapid),
+            sim_class(MoveClass::Cut),
+            sim_class(MoveClass::Cut)
+        ]
     );
     // The stock box covers the first three columns of cells; the fourth is the tool margin.
     let stock_box = Some(Bounds {
@@ -822,7 +826,7 @@ fn the_view_plays_back_and_reports_the_line() {
     // The preview's classes give way to the playback's path and tool.
     let mask = v.visible_mask();
     assert_eq!(mask & 0x1ff, 0);
-    assert_ne!(mask & 1 << CLASS_SIM_FEED, 0);
+    assert_ne!(mask & 1 << sim_class(MoveClass::Cut), 0);
     assert_ne!(mask & 1 << CLASS_TOOL, 0);
     v.playback_mut().unwrap().player.step_back();
     assert_eq!(v.current_line().unwrap().line, 9);
@@ -1694,4 +1698,74 @@ fn the_tool_is_drawn_with_its_profile() {
     bad["tools"][0]["profile"] = json!([[0.0, 0.0], [3.0, 0.0], [3.0, 20.0]]);
     let d = SimData::from_value(&bad).unwrap();
     assert_eq!(d.tool_at(1).unwrap().profile.len(), 3);
+}
+
+/// M2l.8: the path's segments take the move classes `sim.stock` sends, coloured as the preview
+/// colours them; a jump is hidden; a hidden move class hides its playback segments too; and
+/// the playback's classes share no number with the stock, rotary or drawing classes.
+#[test]
+fn the_path_is_drawn_in_its_move_classes() {
+    let mut value = sim_value(3);
+    let plunge = MoveClass::Plunge.id();
+    let link = MoveClass::Link.id();
+    value["path"]["classes_u8"] = json!(base64::encode(&[0, 1, 1 | 16, 2]));
+    value["path"]["moves_u8"] = json!(base64::encode(&[0, plunge, link, 255]));
+    let d = SimData::from_value(&value).unwrap();
+    let mut b = PlaybackBuffers::default();
+    build_path(&d, [0.0; 3], &mut b).unwrap();
+    let class = |i: usize| {
+        let at = i * buffers::LINE_VERTEX_BYTES + 12;
+        u32::from_le_bytes(b.path[at..at + 4].try_into().unwrap())
+    };
+    assert_eq!(
+        [class(0), class(1), class(2), class(3)],
+        [
+            sim_class(MoveClass::Rapid),
+            sim_class(MoveClass::Plunge),
+            sim_class(MoveClass::Link),
+            CLASS_HIDDEN
+        ]
+    );
+    let p = buffers::palette();
+    for c in MoveClass::ALL {
+        assert_eq!(p[sim_class(c) as usize], buffers::class_color(c), "{c:?}");
+    }
+    // Every class number is one class's.
+    let mut numbers = vec![
+        CLASS_TOOL,
+        CLASS_HIDDEN,
+        buffers::CLASS_DRAWING,
+        buffers::CLASS_STOCK,
+        buffers::CLASS_ROTARY,
+    ];
+    numbers.extend(MoveClass::ALL.map(|c| u32::from(c.id())));
+    numbers.extend(sim_classes());
+    let n = numbers.len();
+    numbers.sort_unstable();
+    numbers.dedup();
+    assert_eq!(numbers.len(), n);
+    assert!(numbers.iter().all(|&c| (c as usize) < buffers::PALETTE_LEN));
+    // A jump stays hidden with the stock and rotary axis shown.
+    let mask = buffers::visible_mask(&[], true, true);
+    assert_eq!(mask & 1 << CLASS_HIDDEN, 0);
+
+    // In the view: the links hidden in the key hide the playback's links, not its plunges.
+    let mut v = View3d::default();
+    v.load(Ok(scene_value("top")));
+    v.load_playback(Ok(json!({ "value": value })));
+    assert!(v.playback_error().is_none(), "{:?}", v.playback_error());
+    let mask = v.visible_mask();
+    assert_ne!(mask & 1 << sim_class(MoveClass::Link), 0);
+    v.set_hidden(MoveClass::Link, true);
+    let mask = v.visible_mask();
+    assert_eq!(mask & 1 << sim_class(MoveClass::Link), 0);
+    assert_ne!(mask & 1 << sim_class(MoveClass::Plunge), 0);
+    assert_eq!(mask & 1 << CLASS_HIDDEN, 0);
+
+    // A move class that is none, or a count that does not match, is refused.
+    let mut bad = sim_value(3);
+    bad["path"]["moves_u8"] = json!(base64::encode(&[0, 1, 17, 1]));
+    assert!(SimData::from_value(&bad).unwrap_err().contains("moves_u8"));
+    bad["path"]["moves_u8"] = json!(base64::encode(&[0, 1]));
+    assert!(SimData::from_value(&bad).unwrap_err().contains("moves_u8"));
 }

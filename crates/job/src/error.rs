@@ -13,6 +13,8 @@ pub mod code {
     pub const UNSUPPORTED_AXIS_MODE: &str = "unsupported_axis_mode";
     /// A value this build does not implement yet.
     pub const UNSUPPORTED: &str = "unsupported";
+    /// A field the operation's kind does not read (D165): it would have no effect.
+    pub const IGNORED_FIELD: &str = "ignored_field";
     pub const TOO_LARGE: &str = "too_large";
     /// A `faces` selection counts in another part file than the part's
     /// (`geometry.faces_sha256` differs from `parts[].source.sha256`).

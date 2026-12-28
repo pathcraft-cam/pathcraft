@@ -14,6 +14,7 @@ use crate::fixture::Obstacle;
 use crate::fixture::ToolColumn;
 use crate::fk;
 use crate::fk::PoseSegment;
+use crate::focus::FocusInput;
 use crate::heightmap::CellRect;
 use crate::heightmap::FeedContact;
 use crate::heightmap::Heightmap;
@@ -687,6 +688,39 @@ pub fn verify_laser_cancellable(
     laser: &LaserInput,
     cancel: &Cancel,
 ) -> Result<Report, Cancelled> {
+    verify_laser_focus_cancellable(files, input, laser, &FocusInput::default(), cancel)
+}
+
+/// [`verify_laser`] with the drawing's lines projected onto parts (oracle.md §2b item 7,
+/// D159): the focus of every burning move near one is judged against that part's surface.
+pub fn verify_laser_focus(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    focus: &FocusInput,
+) -> Report {
+    match verify_laser_focus_cancellable(files, input, laser, focus, &Cancel::never()) {
+        Ok(r) => r,
+        Err(Cancelled) => {
+            let mut col = Collector::default();
+            col.push(Finding::new(
+                code::CANCELLED,
+                Severity::Block,
+                "the verification stopped before its end",
+            ));
+            finish(col, Vec::new(), empty_metrics(0.0))
+        }
+    }
+}
+
+/// [`verify_laser_focus`] that checks `cancel` as [`verify_laser_cancellable`] does.
+pub fn verify_laser_focus_cancellable(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    focus: &FocusInput,
+    cancel: &Cancel,
+) -> Result<Report, Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
     let tol = match Tolerances::owner() {
@@ -761,10 +795,80 @@ pub fn verify_laser_cancellable(
             Err(Ok(m)) => col.push(Finding::new(code::UNSUPPORTED, Severity::Block, m)),
             Err(Err(Cancelled)) => return Err(Cancelled),
         }
+        laser_focus(
+            &lz.pieces,
+            &lz.input,
+            focus,
+            tol.laser_track_mm,
+            cancel,
+            &mut col,
+            &mut metrics,
+        )?;
     }
     let mut report = finish(col, file_reports, metrics);
     report.motion = std::mem::take(&mut run.motion);
     Ok(report)
+}
+
+/// The focus of a laser program's projected lines (oracle.md §2b item 7, D159): bad focus
+/// data is `invalid_input`, a focus past its tolerance `focus_off_surface`.
+fn laser_focus(
+    pieces: &[BurnPiece],
+    laser: &LaserInput,
+    focus: &FocusInput,
+    track: f64,
+    cancel: &Cancel,
+    col: &mut Collector,
+    metrics: &mut Metrics,
+) -> Result<(), Cancelled> {
+    if let Err(m) = focus.check(laser) {
+        col.push(Finding::new(
+            code::INVALID_INPUT,
+            Severity::Block,
+            format!("laser focus: {m}"),
+        ));
+        return Ok(());
+    }
+    let r = match crate::focus::judge_focus(pieces, laser, focus, track, cancel) {
+        Ok(r) => r,
+        Err(Ok(m)) => {
+            col.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
+            return Ok(());
+        }
+        Err(Err(c)) => return Err(c),
+    };
+    metrics.laser_focus_off_mm = r.worst_mm;
+    for (&(fi, line), off) in &r.off {
+        let p = off.at;
+        let f = match off.height {
+            Some(h) => Finding::new(
+                code::FOCUS_OFF_SURFACE,
+                Severity::Block,
+                format!(
+                    "the focus lies {} mm {} the surface of `{}` (focus tolerance {} mm)",
+                    h.abs(),
+                    if h > 0.0 { "above" } else { "below" },
+                    off.surface,
+                    off.tolerance
+                ),
+            )
+            .value(h.abs()),
+            None => Finding::new(
+                code::FOCUS_OFF_SURFACE,
+                Severity::Block,
+                format!(
+                    "the beam burns a line projected onto `{}` where no surface of it lies under the focus",
+                    off.surface
+                ),
+            ),
+        };
+        col.push(
+            f.at_line(fi, line, off.column)
+                .point(p.x, p.y, p.z)
+                .limit(off.tolerance),
+        );
+    }
+    Ok(())
 }
 
 /// A point of a sequence: after the first `line` lines of file `file` (0: before its first
@@ -1217,6 +1321,7 @@ fn empty_metrics(cell: f64) -> Metrics {
         fine_cells: 0,
         laser_coverage_pct: None,
         laser_off_track_mm: None,
+        laser_focus_off_mm: None,
         part_closed: false,
         runtime_ms: None,
     }
@@ -3354,6 +3459,7 @@ impl<'a> Run<'a> {
             tip_speed_mm_min: length / minutes,
             tip_speed_min_mm_min: vmin,
             tip_speed_max_mm_min: vmax,
+            tip_speed_spread: crate::report::spread(vmin, vmax, length / minutes),
             joint_rates: rates,
             path,
             path_error_mm: path_error_mm.as_ref().ok().copied(),
@@ -3425,6 +3531,7 @@ impl<'a> Run<'a> {
             tip_speed_mm_min: speed,
             tip_speed_min_mm_min: speed,
             tip_speed_max_mm_min: speed,
+            tip_speed_spread: crate::report::spread(speed, speed, speed),
             joint_rates: rates,
             path,
             path_error_mm: path_error_mm.as_ref().ok().copied(),
@@ -3683,7 +3790,14 @@ impl<'a> Run<'a> {
                 .value(low)
                 .limit(cyl.radius),
             );
-            return CylinderRapid::Stop;
+            // A rapid across the part inside the cylinder is still judged against the stock,
+            // as a rapid below a table's clearance plane is (#153): on the tri-dexel, or at +Z
+            // on the heightmap. A turning one is judged at its lower end alone (D64).
+            return if !self.rotating && (self.rotary.is_some() || plus_z(s)) {
+                CylinderRapid::Inside
+            } else {
+                CylinderRapid::Stop
+            };
         }
         if plus_z(s) {
             return CylinderRapid::PlusZ;
@@ -4592,7 +4706,7 @@ impl<'a> Run<'a> {
                     }
                     return false;
                 }
-                CylinderRapid::PlusZ => {}
+                CylinderRapid::PlusZ | CylinderRapid::Inside => {}
             }
             if self.rotary.is_some() {
                 if !self.checks {
@@ -5885,6 +5999,9 @@ enum CylinderRapid {
     /// Judged on the stock model: the heightmap's checks at +Z as at any 3-axis rapid, or a
     /// rotary setup's tri-dexel (M6.8).
     PlusZ,
+    /// Inside the cylinder, reported as `rapid_clearance`, and judged on the stock model as
+    /// `PlusZ` is (#153).
+    Inside,
 }
 
 /// A table setup's holder check (M6.21): the holder stacks of the tools with holder data,

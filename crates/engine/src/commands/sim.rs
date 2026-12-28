@@ -19,9 +19,11 @@ use crate::load::load_job;
 use crate::pipeline;
 use crate::sim;
 use pathcraft_oracle::heightmap::CellRect;
+use pathcraft_oracle::heightmap::Heightmap;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
+use std::sync::Arc;
 
 pub struct Stock;
 
@@ -137,6 +139,11 @@ pub struct SimPath {
     /// Base64, one byte per segment: 0 rapid, 1 feed, 2 a jump to the next file's start (not
     /// a move), plus 16 for a chord of an arc.
     pub classes_u8: String,
+    /// Base64, one byte per segment (M2l.8): the move class of the program line that drew it,
+    /// as the post's line map gives it and the preview numbers it (0 rapid, 1 cut, 2 plunge,
+    /// 3 ramp, 4 lead-in, 5 lead-out, 6 link, 7 drill, 8 reorient); a feed on a line no
+    /// operation's move wrote is a cut, a jump is 255.
+    pub moves_u8: String,
     /// Base64 of little-endian `u32`, one per step: the number of segments once it has run.
     pub step_ends_u32: String,
     /// Base64 of little-endian `u32`, one per step: its file (index into `files`).
@@ -467,7 +474,8 @@ fn table_stocks(
 ) -> Result<Option<(Vec<SimStockAt>, usize)>, CommandError> {
     // The grid depends only on the stock, the resolution and the tools, so the final
     // stock's is every snapshot's.
-    let Some(final_stock) = sim.final_stock.as_ref() else {
+    // A laser setup plays on its uncut stock (M2l.10): the same at every step.
+    let Some(final_stock) = sim.final_stock.as_ref().or(sim.blank.as_ref()) else {
         return Ok(None);
     };
     let final_grid = final_stock.grid;
@@ -494,8 +502,16 @@ fn table_stocks(
             ),
         ));
     }
-    let stocks = sim::stocks_after(sim, &timeline.steps, asked, cancel)?;
-    let regions = sim::regions_after(sim, &timeline.steps, asked, cancel)?;
+    let (stocks, regions) = match (&sim.final_stock, &sim.blank) {
+        (None, Some(blank)) => (
+            vec![Some(Heightmap::clone(blank)); asked.len()],
+            vec![Ok(None); asked.len()],
+        ),
+        _ => (
+            sim::stocks_after(sim, &timeline.steps, asked, cancel)?,
+            sim::regions_after(sim, &timeline.steps, asked, cancel)?,
+        ),
+    };
     let mut grids = Vec::with_capacity(asked.len());
     for ((k, hm), region) in asked.iter().zip(stocks).zip(regions) {
         let Some(hm) = hm else {
@@ -859,6 +875,7 @@ impl Command for Stock {
                 segments: timeline.classes.len(),
                 points_f32: base64::encode(&pts),
                 classes_u8: base64::encode(&timeline.classes),
+                moves_u8: base64::encode(&timeline.moves),
                 step_ends_u32: base64::encode(&u32_le(timeline.steps.iter().map(|s| s.end))?),
                 step_files_u32: base64::encode(&u32_le(timeline.steps.iter().map(|s| s.file))?),
                 step_lines_u32: base64::encode(&u32_le(timeline.steps.iter().map(|s| s.line))?),
@@ -1111,9 +1128,54 @@ impl Command for Advance {
         // A rotary setup's stock is the oracle's tri-dexel one (M6.17), whose lattice the
         // player gives; a table setup's grid is its final stock's.
         let rotary = crate::sim_rotary::check(&sim.input)?.is_some();
-        let table_grid = sim.final_stock.as_ref().map(|s| s.grid);
+        let table_grid = sim
+            .final_stock
+            .as_ref()
+            .or(sim.blank.as_ref())
+            .map(|s| s.grid);
         if !rotary && table_grid.is_none() {
             return Err(no_model(&diagnostics));
+        }
+        // A laser setup's stock is its uncut stock at every step (M2l.10): nothing to run.
+        if let (None, Some(blank)) = (&sim.final_stock, &sim.blank) {
+            let blank = Arc::clone(blank);
+            let t = sim::timeline(sim, 10.0, crate::preview::MAX_SEGMENTS)?;
+            let steps = t.steps.len();
+            if p.to > steps {
+                return Err(param_error(
+                    "/to",
+                    format!("to {} is past the last step ({steps})", p.to),
+                ));
+            }
+            if let Some(f) = p.from
+                && f > steps
+            {
+                return Err(param_error(
+                    "/from",
+                    format!("from {f} is past the last step ({steps})"),
+                ));
+            }
+            let stride = sim::pick_stride(blank.grid.nx, blank.grid.ny, p.stride, max_cells)?;
+            let change = match p.from {
+                Some(f) if f <= p.to => crate::play::Change::Cells(None),
+                _ => crate::play::Change::Full,
+            };
+            let point =
+                p.to.checked_sub(1)
+                    .and_then(|k| t.steps.get(k))
+                    .map(|s| (s.file, s.line));
+            let value = table_advance(&blank, &sim.input.stock, &change, stride)?;
+            return Ok(Output {
+                value: SimAdvance {
+                    setup: sim.setup.clone(),
+                    steps,
+                    at: p.to,
+                    file: point.map(|p| p.0),
+                    line: point.map(|p| p.1),
+                    ..value
+                },
+                diagnostics,
+            });
         }
         if sim.play.is_none() {
             // The steps do not depend on the chord tolerance (a step is a line with a move), so
@@ -1187,33 +1249,7 @@ impl Command for Advance {
             });
         }
         let hm = play.stock().ok_or_else(|| no_model(&diagnostics))?;
-        let (full, rect) = match change {
-            crate::play::Change::Full => (true, sim::reduced_rect(hm, stride, None)),
-            crate::play::Change::Cells(None) => (
-                false,
-                sim::GridRect {
-                    i: 0,
-                    j: 0,
-                    nx: 0,
-                    ny: 0,
-                },
-            ),
-            crate::play::Change::Cells(Some(r)) => (false, sim::reduced_rect(hm, stride, Some(r))),
-        };
-        let heights = sim::reduce_rect(hm, &shape, stride, rect)?;
-        let (bottom, top) = match shape {
-            pathcraft_oracle::StockShape::Box { min, max } => (min.z, max.z),
-            pathcraft_oracle::StockShape::Cylinder { .. } => {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED_AXIS_MODE,
-                    "cylindrical stock has no height field (tri-dexel: roadmap M6)",
-                ));
-            }
-        };
-        let g = hm.grid;
-        let s = stride.max(1) as usize;
-        let half = (s as f64 - 1.0) / 2.0 * g.cell;
-        let bytes: Vec<u8> = heights.iter().flat_map(|h| h.to_le_bytes()).collect();
+        let value = table_advance(hm, &shape, &change, stride)?;
         Ok(Output {
             value: SimAdvance {
                 setup,
@@ -1221,29 +1257,76 @@ impl Command for Advance {
                 at,
                 file: point.map(|p| p.file),
                 line: point.map(|p| p.line),
-                full,
-                grid: SimGridShape {
-                    nx: g.nx.div_ceil(s),
-                    ny: g.ny.div_ceil(s),
-                    stride: s as u32,
-                    cell_mm: g.cell * s as f64,
-                    oracle_cell_mm: g.cell,
-                    origin: [g.cx(0) + half, g.cy(0) + half],
-                    bottom,
-                    top,
-                },
-                rect: SimRect {
-                    i: rect.i,
-                    j: rect.j,
-                    nx: rect.nx,
-                    ny: rect.ny,
-                },
-                heights_f32: base64::encode(&bytes),
                 region,
+                ..value
             },
             diagnostics,
         })
     }
+}
+
+/// `sim.advance`'s result on a table setup for heightmap `hm` after `change`, reduced by
+/// `stride`: the whole grid, the changed cells or none. `setup`, `steps`, `at`, `file`, `line`
+/// and `region` are the caller's to fill.
+fn table_advance(
+    hm: &Heightmap,
+    shape: &pathcraft_oracle::StockShape,
+    change: &crate::play::Change,
+    stride: u32,
+) -> Result<SimAdvance, CommandError> {
+    let (full, rect) = match change {
+        crate::play::Change::Full => (true, sim::reduced_rect(hm, stride, None)),
+        crate::play::Change::Cells(None) => (
+            false,
+            sim::GridRect {
+                i: 0,
+                j: 0,
+                nx: 0,
+                ny: 0,
+            },
+        ),
+        crate::play::Change::Cells(Some(r)) => (false, sim::reduced_rect(hm, stride, Some(*r))),
+    };
+    let heights = sim::reduce_rect(hm, shape, stride, rect)?;
+    let (bottom, top) = match shape {
+        pathcraft_oracle::StockShape::Box { min, max } => (min.z, max.z),
+        pathcraft_oracle::StockShape::Cylinder { .. } => {
+            return Err(CommandError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                "cylindrical stock has no height field (tri-dexel: roadmap M6)",
+            ));
+        }
+    };
+    let g = hm.grid;
+    let s = stride.max(1) as usize;
+    let half = (s as f64 - 1.0) / 2.0 * g.cell;
+    let bytes: Vec<u8> = heights.iter().flat_map(|h| h.to_le_bytes()).collect();
+    Ok(SimAdvance {
+        setup: String::new(),
+        steps: 0,
+        at: 0,
+        file: None,
+        line: None,
+        full,
+        grid: SimGridShape {
+            nx: g.nx.div_ceil(s),
+            ny: g.ny.div_ceil(s),
+            stride: s as u32,
+            cell_mm: g.cell * s as f64,
+            oracle_cell_mm: g.cell,
+            origin: [g.cx(0) + half, g.cy(0) + half],
+            bottom,
+            top,
+        },
+        rect: SimRect {
+            i: rect.i,
+            j: rect.j,
+            nx: rect.nx,
+            ny: rect.ny,
+        },
+        heights_f32: base64::encode(&bytes),
+        region: None,
+    })
 }
 
 /// `sim.advance`'s result on a rotary setup (M6.17) for tri-dexel stock `t` after `change`

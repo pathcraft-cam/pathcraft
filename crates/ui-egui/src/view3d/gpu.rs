@@ -853,6 +853,10 @@ impl ViewRenderer {
                     for r in d.mesh.iter().filter(|r| r.end <= *n) {
                         pass.draw(r.clone(), 0..1);
                     }
+                    // The dimmed parts (M2l.17): instance 1, which the shader dims.
+                    for r in d.dim_mesh.iter().filter(|r| r.end <= *n) {
+                        pass.draw(r.clone(), 1..2);
+                    }
                 }
             }
         }
@@ -866,6 +870,9 @@ impl ViewRenderer {
                 Some(d) => {
                     for r in d.lines.iter().filter(|r| r.end <= *n) {
                         pass.draw_indexed(r.clone(), 0, 0..1);
+                    }
+                    for r in d.dim_lines.iter().filter(|r| r.end <= *n) {
+                        pass.draw_indexed(r.clone(), 0, 1..2);
                     }
                 }
             }
@@ -1123,13 +1130,13 @@ mod tests {
             lod: None,
             draw: None,
         };
-        // mat4 + 2 × vec4 + 16 × vec4 + vec4<u32> + vec4 (the simulated stock) + vec4<u32>
+        // mat4 + 2 × vec4 + 32 × vec4 (the palette, M2l.8) + vec4<u32> + vec4 (the simulated stock) + vec4<u32>
         // (the focus and the dashed classes) + vec4 (the target and the dashes) + vec4 (the
         // background and the dimming) + 2 × vec4 and 2 × vec4<u32> (the highlight, M2g.6) +
         // 8 × vec4<u32> (the operations switched off, M2d.4).
         assert_eq!(
             u.bytes([8, 6]).len(),
-            64 + 32 + 256 + 16 + 16 + 16 + 16 + 16 + 64 + 128
+            64 + 32 + 512 + 16 + 16 + 16 + 16 + 16 + 64 + 128
         );
         assert_eq!(u.bytes([8, 6]).len(), super::UNIFORM_BYTES);
         let with = u.bytes_with_stock(Some([1.0, -2.0]), [640, 480]);

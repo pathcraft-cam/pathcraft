@@ -41,6 +41,7 @@ pub mod export;
 mod failed_view;
 pub mod files;
 pub mod findings;
+mod fixtures;
 pub mod fonts;
 mod form;
 pub mod geometry_mode;
@@ -725,6 +726,9 @@ impl Shell {
                 .response
                 .rect
         };
+        // The fixtures of the setup the 3D view shows (M2l.6), as the job holds them; that
+        // setup's editor draws them as its fields give them when the inspector shows it.
+        self.show_job_fixtures();
         // The stock a setup's editor gives while it is edited (M2l.5): set again by that editor
         // when the inspector shows it.
         self.view.set_draft_stock(None);
@@ -883,6 +887,7 @@ impl Shell {
         self.library_leave_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());
         self.feeds_prompt_ui(ui.ctx());
+        self.chip_load_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
         self.recovery_ui(ui.ctx());
         self.title_ui(ui.ctx());
@@ -967,6 +972,8 @@ mod context_menu_tests;
 #[cfg(test)]
 mod crossings_tests;
 #[cfg(test)]
+mod edge_selection_tests;
+#[cfg(test)]
 mod editor_tests;
 #[cfg(test)]
 mod empty_state_tests;
@@ -992,6 +999,8 @@ mod pocket_picking_tests;
 mod profile_picking_tests;
 #[cfg(test)]
 mod program_bar_tests;
+#[cfg(test)]
+mod unused_parts_tests;
 
 #[cfg(test)]
 mod cut_region_tests;

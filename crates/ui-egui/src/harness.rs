@@ -985,6 +985,27 @@ pub fn solid_face_pos(shell: &mut Shell, part: &str, face: usize) -> Option<egui
     })
 }
 
+/// Where edge `edge` of solid `part` is on the 3D view's canvas, as drawn last frame, while a
+/// chamfer's edges are chosen (M2j.17): the middle of one of its chords, where a pick finds
+/// that edge. `None` when the edge is nowhere in front or no edges are being chosen.
+pub fn solid_edge_pos(shell: &mut Shell, part: &str, edge: usize) -> Option<egui::Pos2> {
+    let middles: Vec<[f64; 3]> = shell
+        .view()
+        .pick_scene()?
+        .edge_lines(part, edge)
+        .into_iter()
+        .map(|[a, b]| [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0))
+        .collect();
+    let want = crate::view3d::pick::Picked::Edge {
+        part: part.to_owned(),
+        edge,
+    };
+    middles.into_iter().find_map(|m| {
+        let pos = shell.view().screen_pos(m)?;
+        (shell.view_mut().pick_at(pos).as_ref() == Some(&want)).then_some(pos)
+    })
+}
+
 /// Where the offered facet of solid `part` whose outward normal is `normal` (the scene's frame,
 /// snapped) is on the 3D view's canvas, as drawn last frame, while that part is laid flat
 /// (M2e.6, M2g.7): its centroid, when a pick there finds that facet. `None` when no offered

@@ -35,7 +35,7 @@ fn machine() -> Machine {
     m
 }
 
-fn with_ctx<R>(d: &Dialect, f: impl FnOnce(&MoveCtx<'_>) -> R) -> R {
+pub(crate) fn with_ctx<R>(d: &Dialect, f: impl FnOnce(&MoveCtx<'_>) -> R) -> R {
     let m = machine();
     let on_a = pathcraft_job::Workholding::Rotary {
         joint: "A".into(),
@@ -66,7 +66,7 @@ fn with_ctx<R>(d: &Dialect, f: impl FnOnce(&MoveCtx<'_>) -> R) -> R {
 }
 
 /// Joint values (X, Y, Z, A in degrees) in the chain's order.
-fn q(c: &MoveCtx<'_>, x: f64, y: f64, z: f64, a: f64) -> Joints {
+pub(crate) fn q(c: &MoveCtx<'_>, x: f64, y: f64, z: f64, a: f64) -> Joints {
     let mut v = vec![0.0; c.chain.joints().len()];
     v[c.ix] = x;
     v[c.iy] = y;
