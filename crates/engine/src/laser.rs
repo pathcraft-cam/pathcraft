@@ -224,6 +224,30 @@ pub(crate) fn blocks(
     Ok(LaserBlocks { blocks, summaries })
 }
 
+/// The 3D parts the enabled operations of laser setup `setup` burn onto (`onto`), in the
+/// workpiece frame of origin `origin`, once each (M2l.10: playback shows their surface).
+pub(crate) fn onto_solids(
+    loaded: &Loaded,
+    setup: usize,
+    parts: &BTreeMap<String, PartGeom>,
+    origin: Vec3,
+) -> Result<Vec<Arc<Mesh>>, CommandError> {
+    let mut ids: Vec<&str> = loaded
+        .job
+        .setups
+        .get(setup)
+        .into_iter()
+        .flat_map(|s| &s.operations)
+        .filter(|op| op.enabled)
+        .filter_map(|op| op.kind.onto().map(|(id, _)| id))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .map(|id| onto_solid(parts, id, origin))
+        .collect()
+}
+
 /// The 3D part `id` a laser line is projected onto, in the workpiece frame: an error when the
 /// setup's parts hold no 3D part of that id (`Job::validate` refuses that before; this is the
 /// engine's own check).

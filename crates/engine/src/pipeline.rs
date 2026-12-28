@@ -2704,7 +2704,11 @@ pub(crate) fn check_setup(
     // verification returns `cancelled` and no report, so nothing of it is kept.
     let files: Vec<(u32, String)> = posted.into_iter().map(|f| (f.tool, f.text)).collect();
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
-        Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
+        Some(laser) => {
+            let onto =
+                crate::laser::onto_solids(loaded, g.setup_index, &g.parts, g.context.wcs_origin)?;
+            crate::verified::judge_laser(files, &input, &laser, onto, &ctx.cancel)?
+        }
         None => {
             let threads = thread_specs(ctx, loaded, g.setup_index, &g.context, &g.parts)?;
             let spans =

@@ -88,23 +88,73 @@ pub struct Simulation {
     /// ([`blank_stock`]). The oracle's laser checks keep no stock model (a laser removes
     /// nothing it models), so playback shows the path over the stock as it was; `None` on any
     /// other setup and where the stock has no height field.
-    pub blank: Option<Arc<Heightmap>>,
+    pub blank: Option<Arc<Blank>>,
+}
+
+/// A laser setup's uncut stock ([`blank_stock`]): heights on the oracle's grid, `-inf` where
+/// there is no material, between the stock box's `bottom` and `top`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Blank {
+    pub grid: pathcraft_oracle::heightmap::Grid,
+    pub heights: Vec<f32>,
+    pub bottom: f64,
+    pub top: f64,
+}
+
+impl Blank {
+    /// Its heights as a field playback reduces ([`reduce_heights`]).
+    pub fn field(&self) -> Heights<'_> {
+        Heights {
+            grid: self.grid,
+            src: &self.heights,
+            bottom: self.bottom,
+            top: self.top,
+        }
+    }
 }
 
 /// The uncut stock of `input` on the grid the oracle's heightmap would take for it (its
 /// `from_stock` with the owner's cell cap and coarsening, no tool margin: a laser has no
-/// cutter); `None` where the oracle cannot model the stock as a height field.
-pub fn blank_stock(input: &VerifyInput) -> Option<Heightmap> {
+/// cutter), lowered to the surface of the 3D parts the setup burns onto (`onto`) where they
+/// cover a cell: what a laser setup's program burns on is the part's top, not the stock box's
+/// (`heightmap::part_heights`, the oracle's upper envelope). `None` where the oracle cannot
+/// model the stock as a height field.
+pub fn blank_stock(input: &VerifyInput, onto: &[Arc<pathcraft_mesh::Mesh>]) -> Option<Blank> {
     use pathcraft_oracle::heightmap::StockModel;
     let tol = pathcraft_oracle::Tolerances::owner().ok()?;
-    Heightmap::from_stock(
+    let hm = Heightmap::from_stock(
         &input.stock,
         &input.resolution,
         0.0,
         tol.cell_cap,
         &tol.cell_coarsening_mm,
     )
-    .ok()
+    .ok()?;
+    let StockShape::Box { min, max } = input.stock else {
+        return None;
+    };
+    let mut heights = hm.heights().to_vec();
+    if !onto.is_empty() {
+        // The highest surface of the parts over each cell.
+        let mut surface = vec![f32::NEG_INFINITY; heights.len()];
+        for mesh in onto {
+            let part = pathcraft_oracle::heightmap::part_heights(mesh, &hm.grid);
+            for (s, p) in surface.iter_mut().zip(part) {
+                *s = s.max(p);
+            }
+        }
+        for (h, s) in heights.iter_mut().zip(surface) {
+            if h.is_finite() && s.is_finite() {
+                *h = h.min(s);
+            }
+        }
+    }
+    Some(Blank {
+        grid: hm.grid,
+        heights,
+        bottom: min.z,
+        top: max.z,
+    })
 }
 
 /// One step of the timeline: a line of a file with at least one move.
