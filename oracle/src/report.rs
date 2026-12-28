@@ -40,6 +40,9 @@ pub mod code {
     pub const FIXTURE_CONTACT: &str = "fixture_contact";
     pub const SPINDLE_OFF_CUT: &str = "spindle_off_cut";
     pub const RAMP_ANGLE: &str = "ramp_angle";
+    /// A drill removes material on a move that is not along its axis: its part across the
+    /// axis exceeds `height_noise_mm`, or the axis turns (D151, oracle.md §2 step 3).
+    pub const DRILL_OFF_AXIS: &str = "drill_off_axis";
     pub const GOUGE: &str = "gouge";
     /// The controller cuts arcs as line segments within a tolerance above the gouge tolerance
     /// (`controller.arc_tolerance_mm`, D94): a cut arc could lie inside the part by more than

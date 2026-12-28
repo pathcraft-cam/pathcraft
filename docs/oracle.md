@@ -164,9 +164,10 @@ the oracle's cone (`profile::cone_shape`): its tip flat (`tip_d`, an engraver's 
 included angle and its body diameter, checked by the oracle itself (angle above 0° and below
 180°, tip at least 0 and below the diameter, a finite cone height), else `invalid_input`. A
 measured diameter on a cone kind is `invalid_input` too: its cut width comes from its angle and
-tip, and the oracle cannot know which of them the measurement changed. A thread mill is read as
-§2c item 1 says. A cutter kind the tool crate gains later (a drill) is `invalid_input` until the
-oracle simulates it. A cutter whose shank is narrower than itself (a necked tool, a cone wider
+tip, and the oracle cannot know which of them the measurement changed. A drill (D151) becomes
+the same cone with no tip flat: its `point_angle` the included angle, its `d` the body diameter,
+checked the same way; a measured diameter on it is `invalid_input` as on a cone kind, and it
+may cut only along its axis (§2 step 3, "A drill"). A thread mill is read as §2c item 1 says. A cutter whose shank is narrower than itself (a necked tool, a cone wider
 than its shank among them) is simulated with its neck (§2 step 3, "A necked cutter", #41).
 
 **The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
@@ -702,6 +703,13 @@ pub trait HeightField: StockModel {
      tool-side or second rotary joint breaks this argument, as it breaks the subdivision
      bound's.
    * A **feed move that removes material with the spindle off** is an error.
+   * **A drill** (D151) is swept as the sharp cone of its point angle under the cylinder of its
+     diameter, so a hole's depth is its tip's and the floor it leaves is that cone. A feed move
+     of a drill that removes material is `drill_off_axis` when its part across the tool axis
+     exceeds `height_noise_mm` (along the axis within the noise, as #160 reads a retract), with
+     that length as its value and `height_noise_mm` as its limit, or when the axis turns. On a
+     rotary setup a drill is refused as every cone cutter is (step 2). Tests:
+     `oracle/tests/drill.rs`.
    * **Ramp angle.** A feed move that descends along the tool axis and lowers a cell below the
      tip height at the move's start is `ramp_angle` if its descent angle (measured from the plane
      normal to the tool axis) exceeds the tool's `max_ramp_angle`. The default is 90° (plunging
@@ -1035,7 +1043,7 @@ pub trait HeightField: StockModel {
 
    | Severity | Effect | Findings |
    |---|---|---|
-   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `holder_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, or an arc for a controller that cuts arcs as line segments and a machine that states none, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
+   | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `holder_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `drill_off_axis` (step 3, "A drill"), `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, or an arc for a controller that cuts arcs as line segments and a machine that states none, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside` |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code), `part_not_held` (step 4b), `unburnt` (laser, §2b) |
    | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_regions` entry, with its area), `unselected_leftover` (leftover on faces the job does not ask to finish, step 4 "Target faces": its area and height), `coverage_by_face` (a rotary setup's coverage per face, step 4a), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct` and `laser_off_track_mm` (§2b) |
 
@@ -1658,6 +1666,12 @@ move's cut depends on the stock the moves before it left.
   the groove 0.05 mm too deep (0.025 mm into the walls), 0.05 mm off its path (0.043 mm), and cut
   by a 90° V-bit (too wide). A 0.04 mm line between the main grid's cell centres is found on the
   fine cells alone.
+* **Drilled holes** (`oracle/tests/drill.rs`, M2l.22): a drill's plunge leaves its cone in the
+  stock, the tip's depth on the axis and `R / tan(angle / 2)` above it at the full diameter; a
+  hole drilled to its depth passes; the tip just past `gouge_mm` too deep is a gouge, just within
+  it is not; a move in material across the axis by twice `height_noise_mm` is `drill_off_axis`,
+  by less is not; the floor's leftover follows the point angle; at a 30° index a plunge along the
+  tool axis is along it within the noise.
 * **Metamorphic tests** (transformations with a known effect on the report): translating part,
   stock and program together by a whole number of cells gives the same report, translated; a 90°
   rotation about Z that maps grid onto grid gives the same counts and extremes

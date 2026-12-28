@@ -202,6 +202,16 @@ pub struct PoseSegment {
     pub to: Pose,
 }
 
+impl PoseSegment {
+    /// The length of the move's part across the start's tool axis (mm): 0 for a move straight
+    /// along it, about 1e-15 mm for one at an index angle that is no multiple of 90°.
+    pub fn across_axis(&self) -> f64 {
+        let u = self.from.axis.get();
+        let d = self.to.p - self.from.p;
+        (d - u * d.dot(u)).length()
+    }
+}
+
 /// Most pieces one move may be split into by [`subdivide`].
 pub const MAX_PIECES: usize = 1 << 16;
 

@@ -4318,6 +4318,41 @@ impl<'a> Run<'a> {
     /// ([`crate::turned`]), the cut on the tri-dexel stock, and the spindle, shank and ramp
     /// checks measured along the tool axis. Thread mills and cone cutters are refused at the
     /// start (`Run::new_with`).
+    /// A drill that removes material moves only along its axis (D151): a feed piece whose part
+    /// across the axis exceeds `height_noise_mm`, read as #160 reads a retract along the axis,
+    /// or whose axis turns, is `drill_off_axis` at `at`, the deepest point it cut.
+    fn drill_off_axis(
+        &self,
+        tool: &ToolModel,
+        s: &PoseSegment,
+        at: [f64; 3],
+        out: &mut Vec<Finding>,
+    ) {
+        if !tool.drill {
+            return;
+        }
+        let across = s.across_axis();
+        let turns = s.from.axis != s.to.axis;
+        let noise = self.tol.height_noise_mm;
+        if !turns && across <= noise {
+            return;
+        }
+        let message = if turns {
+            "a drill removes material while its axis turns: a drill cuts only along its axis"
+                .to_string()
+        } else {
+            format!(
+                "a drill removes material on a move {across} mm across its axis: a drill cuts only along its axis"
+            )
+        };
+        out.push(
+            Finding::new(code::DRILL_OFF_AXIS, Severity::Block, message)
+                .point(at[0], at[1], at[2])
+                .value(across)
+                .limit(noise),
+        );
+    }
+
     fn feed_rotary(
         &mut self,
         st: &mut FileState,
@@ -4407,6 +4442,10 @@ impl<'a> Run<'a> {
         };
         st.removed += c.contact.removed_volume;
         self.changed = union_rect(self.changed, c.changed);
+        if c.contact.cells > 0 {
+            let p = c.deepest.unwrap_or([b.x, b.y, b.z]);
+            self.drill_off_axis(tool, s, p, out);
+        }
         if c.contact.cells > 0 && !st.spindle_on {
             let p = c.deepest.unwrap_or([b.x, b.y, b.z]);
             out.push(
@@ -4776,6 +4815,10 @@ impl<'a> Run<'a> {
             && let (Some(meter), Some(e)) = (&mut self.meter, &engaged)
         {
             meter.record(e);
+        }
+        if c.contact.cells > 0 {
+            let p = c.deepest.unwrap_or([s.to.p.x, s.to.p.y, s.to.p.z]);
+            self.drill_off_axis(tool, s, p, out);
         }
         if c.contact.cells > 0 && !st.spindle_on {
             let p = c.deepest.unwrap_or([s.to.p.x, s.to.p.y, s.to.p.z]);

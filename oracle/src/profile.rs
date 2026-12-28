@@ -247,6 +247,9 @@ pub struct ToolModel {
     /// Whether the tool is a thread mill, whose pieces [`thread_mill_shape`] gives (oracle.md
     /// §2c item 1).
     pub thread: bool,
+    /// Whether the tool is a drill (D151): a sharp cone in [`ToolModel::shape`] that may cut
+    /// only along its axis (oracle.md §2, `drill_off_axis`).
+    pub drill: bool,
     /// Steepest allowed descent into material, degrees from the plane normal to the tool axis.
     pub max_ramp_deg: f64,
 }
@@ -294,28 +297,21 @@ impl ToolModel {
                     shank_radius: shank_d / 2.0,
                 },
                 thread: true,
+                drill: false,
                 max_ramp_deg: ramp,
             });
         }
-        // A drill (D151) is not read yet: its cone tip and the check that it moves in material
-        // only along the tool axis come with roadmap M2l.22. Until then it is refused, never
-        // read as another cutter.
-        if let Cutter::Drill { .. } = t.cutter {
-            return Err(
-                "a drill is not supported by the verifier yet: its cone tip and its moves along \
-                 the tool axis are not modelled"
-                    .to_string(),
-            );
-        }
+        // A drill (D151) is a sharp cone of its point angle under a cylinder of its diameter
+        // (oracle.md §2): a cone cutter with no tip flat, which may cut only along its axis.
         let cone = match t.cutter {
             Cutter::Vbit { d, angle, tip_d } | Cutter::Chamfer { d, angle, tip_d } => {
                 Some((d, angle, tip_d, "tip_d"))
             }
             Cutter::Engraver { d, angle, tip_flat } => Some((d, angle, tip_flat, "tip_flat")),
+            Cutter::Drill { d, point_angle } => Some((d, point_angle, 0.0, "tip")),
             Cutter::Flat { .. }
             | Cutter::Ball { .. }
             | Cutter::Bull { .. }
-            | Cutter::Drill { .. }
             | Cutter::ThreadMill { .. } => None,
         };
         if let Some((d, angle, tip, tip_name)) = cone {
@@ -330,6 +326,7 @@ impl ToolModel {
                 number: t.number,
                 shape,
                 thread: false,
+                drill: matches!(t.cutter, Cutter::Drill { .. }),
                 max_ramp_deg: ramp,
             });
         }
@@ -377,6 +374,7 @@ impl ToolModel {
             number: t.number,
             shape,
             thread: false,
+            drill: false,
             max_ramp_deg: ramp,
         })
     }

@@ -1258,6 +1258,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          a centre-cutting tool.",
     ),
     e(
+        "drill_off_axis",
+        "Drill moved sideways in material",
+        "A drill removes material on a move that is not straight along its axis. A drill cuts \
+         only at its point, so a sideways move in material would bend or break it.",
+        "For PathCraft's own program this is a bug: report it. For another file, move the drill \
+         sideways only above the stock, and drill each hole straight down along the tool axis.",
+    ),
+    e(
         "gouge",
         "Gouge into the part",
         "The cutter removes material of the finished part, more than 0.01 mm deep: the part would \

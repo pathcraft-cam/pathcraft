@@ -325,6 +325,10 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
         "The tool would go down into material more steeply than it can cut, and can break.",
     ),
     (
+        "drill_off_axis",
+        "A drill would move sideways in material, which can bend or break it.",
+    ),
+    (
         "gouge",
         "The cutter would cut into the finished part: the part would be damaged there.",
     ),
