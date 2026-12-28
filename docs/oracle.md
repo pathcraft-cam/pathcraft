@@ -1019,13 +1019,16 @@ pub trait HeightField: StockModel {
    finish it, so it is the info finding `scrap` (a metric: its area as the value, located at its
    highest cell) and leaves the coverage share (`metrics.scrap_area_mm2`); it is not judged
    against the achievable surface. Leftover on the part's side of the cut is judged as before.
-   The check reads the final stock on the heightmap (`oracle::scrap`): a column is *cut
-   through* where its stock stands at most the leftover slack (`scallop_max + tol.leftover`)
-   above the stock's bottom, the margin within which step 4 already counts the bottom as
-   reached, or never held stock; the other columns are material, joined through their four
-   edge neighbours. A declared tab's own material (the `Tab` body, step 4b) counts as cut
-   through, because the tab is broken when the part is taken out: the frame a tab joins to the
-   part is scrap. Every component of material without a cell over the part's footprint is
+   The check reads the final stock on the heightmap (`oracle::scrap`); the other columns are
+   material, joined through their four edge neighbours. Two rules decide what separates (D162):
+   * **Cut through** is a column whose stock stands at most the leftover slack
+     (`scallop_max + tol.leftover`) above the stock's bottom, or that never held stock. Why:
+     step 4 already counts the bottom as reached within that margin, so the check needs no new
+     number, and a skin thinner than it is not leftover anywhere else either.
+   * **A declared tab's body counts as cut through** (the `Tab` body, step 4b). Why: the tab is
+     broken when the part is taken out, so the frame it joins to the part is scrap. Material
+     that joins the stock to the part and is not a declared tab (a bridge the job does not ask
+     for, a floor) keeps the stock on the part's side, judged as leftover. Every component of material without a cell over the part's footprint is
    scrap; a part with no cell on the grid separates nothing. A cell whose leftover a declared
    region excuses is reported as scrap when its component is scrap, a gouged cell never. The
    tab hold check (step 4b) is unchanged: a part held only by its tabs is still `part_not_held`
