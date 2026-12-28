@@ -929,7 +929,12 @@ pub trait HeightField: StockModel {
      (`oracle/tests/ignore_regions.rs`). The tabs come from the verification reference
      (`reference::tabs`, D47), which rebuilds each profile's tool-centre loops from the job and
      the placement rule of architecture §3, and the engine passes them as `Tab` regions with
-     the tab's top. A profile on picked walls of a 3D part (D134, M2j.3) runs on the walls' own
+     the tab's top. A job declares regions of its own as well (D141, architecture §3): a
+     setup's `verify_ignore` lists polygons in the workpiece XY plane, each with an optional
+     `top`, for material it leaves on purpose (the frame around a 3D part cut out with tabs),
+     and the engine passes each as a `Polygon` region with that top, as it passes a tab. Like
+     every region it excuses leftover only, never a `block` finding, and its cells are reported
+     as `ignored_leftover`. A profile on picked walls of a 3D part (D134, M2j.3) runs on the walls' own
      loops, which the reference reads from the part's triangles (`reference::walls`): the
      bottom boundary of each band of picked faces joined by shared edges, projected along the
      tool axis; a band with one boundary (an open chain) is an error naming its ends. Its side
