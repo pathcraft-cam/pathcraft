@@ -39,7 +39,6 @@ use pathcraft_oracle::RapidPolicy;
 use pathcraft_oracle::Report;
 use pathcraft_oracle::Resolution;
 use pathcraft_oracle::StockShape;
-use pathcraft_oracle::Tolerances;
 use pathcraft_oracle::VerifyInput;
 use pathcraft_oracle::code;
 use pathcraft_oracle::verify;
@@ -189,7 +188,6 @@ fn input(reference_job: &Job, curves: &[Polyline], safe_r: f64) -> VerifyInput {
             }
         })
         .collect();
-    let tolerances = Tolerances::owner().unwrap();
     VerifyInput {
         part,
         stock: StockShape::Cylinder {
@@ -223,7 +221,9 @@ fn input(reference_job: &Job, curves: &[Polyline], safe_r: f64) -> VerifyInput {
             faces: None,
             target_triangles: None,
         },
-        resolution: Resolution::owner(&tolerances),
+        // Coarser than the owner's cell, so that the tests run in seconds (as the oracle's own
+        // rotary tests do); a gouge of 0.5 mm is far above it.
+        resolution: Resolution { cell: 0.25 },
         start: Vec3::new(0.0, 0.0, 30.0),
         tessellation_tol: None,
         fixtures: vec![],
