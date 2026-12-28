@@ -685,7 +685,15 @@ pub trait HeightField: StockModel {
      a workpiece-frame one in the turned frame, a machine-frame one in machine coordinates.
      `detail` names the piece (`shank`, `holder[i]`, `above holder[i]`). A feed sweeps each
      piece along its move exactly (a piece swept along a line is convex, so the depth along a
-     material interval is a concave maximum). A rapid takes each holder piece as the cylinder
+     material interval is a concave maximum). Against the part, a triangle whose bound (its
+     height above the piece's bottom at the lowest tip, half the piece's height, the larger
+     radius less the horizontal gap between the triangle's and the tips' boxes) is within the
+     search's accuracy (1e-7 mm) of `gouge_mm` or of the deepest reach found so far is not
+     searched (#276): the bound is the true largest depth's, and the search reads a triangle
+     at most the GJK tolerance (a few 1e-9 mm) deeper than it is, so the verdict is the same
+     and the reported depth within that accuracy. Only a GJK query undecided after its steps,
+     which reads a meeting on the safe side, can lie past the bound; on a skipped triangle that
+     reading is not made. A rapid takes each holder piece as the cylinder
      of its larger radius over the box its axes span against the stock (it can only over-report,
      by the piece's taper) and exactly over the whole box against the part and the fixtures:
      the piece swept over the box is the Minkowski sum of two convex sets, whose support is the

@@ -177,11 +177,6 @@ impl ExactPart {
         let (a, b) = (seg.from.p, seg.to.p);
         let r = piece.rmax();
         let mut best: Option<ExactGouge> = None;
-        let mut take = |g: ExactGouge| {
-            if g.depth > tol && best.is_none_or(|b| g.depth > b.depth) {
-                best = Some(g);
-            }
-        };
         let min = Vec3::new(
             a.x.min(b.x) - r + tol,
             a.y.min(b.y) - r + tol,
@@ -193,15 +188,34 @@ impl ExactPart {
             a.z.max(b.z) + piece.z1 - tol,
         );
         if min.x <= max.x && min.y <= max.y && min.z <= max.z {
+            let (lo_tip, hi_tip) = (a.min(b), a.max(b));
             self.bvh.for_each_overlapping(min, max, |tri| {
+                // A triangle that cannot reach deeper than the tolerance, or than the deepest
+                // found so far, by more than the search's own accuracy is not searched (#276).
+                // The search can read a triangle a few 1e-9 mm deeper than it is (the GJK
+                // tolerance); the margin keeps every triangle it could read past the
+                // tolerance, so the verdict is the same, and the reported depth stays within
+                // that accuracy.
+                let bound = piece_bound(tri, piece, lo_tip, hi_tip) + T_ACCURACY_MM;
+                let floor = best.map_or(tol, |w| w.depth.max(tol) + T_ACCURACY_MM);
+                if bound <= floor {
+                    return;
+                }
                 let (t, d) = max_along(a, b, &|c: Vec3| depth_frustum(tri, c, piece));
-                take(ExactGouge {
-                    depth: d,
-                    at: a + (b - a) * t,
-                    inside: false,
-                });
+                if d > tol && best.is_none_or(|w| d > w.depth) {
+                    best = Some(ExactGouge {
+                        depth: d,
+                        at: a + (b - a) * t,
+                        inside: false,
+                    });
+                }
             });
         }
+        let mut take = |g: ExactGouge| {
+            if g.depth > tol && best.is_none_or(|b| g.depth > b.depth) {
+                best = Some(g);
+            }
+        };
         let mid = a + Vec3::new(
             0.0,
             0.0,
@@ -538,6 +552,25 @@ fn contact_height(tri: &[Vec3; 3], x: f64, y: f64, cutter: &CutterShape) -> Opti
         }
     }
     Some(lo)
+}
+
+/// A bound from above on a triangle's positive depth into `piece` (axis +Z) for every tip in
+/// the box from `lo` to `hi`: no point of it lies deeper than its height above the piece's
+/// bottom at the lowest tip, half the piece's height, or the piece's larger radius less the
+/// horizontal gap between the triangle's box and the tips' box ([`Frustum::depth`]: the depth
+/// is the least of those three terms, and the flank term is at most the radius less the
+/// distance from the axis).
+fn piece_bound(tri: &[Vec3; 3], piece: &Frustum, lo: Vec3, hi: Vec3) -> f64 {
+    let (mut t0, mut t1) = (tri[0], tri[0]);
+    for &p in &tri[1..] {
+        t0 = t0.min(p);
+        t1 = t1.max(p);
+    }
+    let dx = (t0.x - hi.x).max(lo.x - t1.x).max(0.0);
+    let dy = (t0.y - hi.y).max(lo.y - t1.y).max(0.0);
+    (t1.z - lo.z - piece.z0)
+        .min(0.5 * (piece.z1 - piece.z0))
+        .min(piece.rmax() - (dx * dx + dy * dy).sqrt())
 }
 
 /// `max_t g(t)` and its argument for one triangle (golden-section on the concave `g`), with
@@ -1288,5 +1321,63 @@ mod frustum_tests {
             }
         }
         assert!(edges <= 0.0, "an edge already meets it: {edges}");
+    }
+
+    /// The bound that skips a triangle in `piece_contact` (#276) is never below the depth the
+    /// search finds along a move, for widening, narrowing and straight sections and
+    /// triangles inside, across the flank, beside and above the piece.
+    #[test]
+    fn the_piece_bound_holds_every_found_depth() {
+        let moves = [
+            (Vec3::new(0.0, 0.0, -4.0), Vec3::new(20.0, 0.0, -4.0)),
+            (Vec3::new(3.0, 3.0, 2.0), Vec3::new(3.0, 3.0, -6.0)),
+            (Vec3::new(-6.0, 5.0, -1.0), Vec3::new(8.0, -9.0, -3.0)),
+        ];
+        let tris = [
+            [
+                Vec3::new(-5.0, -5.0, 0.0),
+                Vec3::new(25.0, -5.0, 0.0),
+                Vec3::new(0.0, 25.0, 0.0),
+            ],
+            [
+                Vec3::new(10.0, 2.0, -2.0),
+                Vec3::new(12.0, 2.0, 4.0),
+                Vec3::new(11.0, 6.0, 1.0),
+            ],
+            [
+                Vec3::new(30.0, 0.0, -1.0),
+                Vec3::new(31.0, 1.0, -1.0),
+                Vec3::new(30.0, 2.0, 0.5),
+            ],
+            [
+                Vec3::new(-2.0, -2.0, 20.0),
+                Vec3::new(2.0, -2.0, 20.0),
+                Vec3::new(0.0, 2.0, 30.0),
+            ],
+        ];
+        let mut found = 0;
+        for (r0, r1) in [(20.0, 20.0), (4.0, 20.0), (20.0, 4.0)] {
+            let piece = Frustum {
+                kind: Kind::Holder(0),
+                z0: 3.0,
+                z1: 15.0,
+                r0,
+                r1,
+            };
+            for (a, b) in moves {
+                for tri in &tris {
+                    let (_, d) = max_along(a, b, &|c: Vec3| depth_frustum(tri, c, &piece));
+                    let bound = piece_bound(tri, &piece, a.min(b), a.max(b));
+                    if d > 0.0 {
+                        found += 1;
+                        assert!(
+                            d <= bound + T_ACCURACY_MM,
+                            "{piece:?} {a:?}->{b:?} {tri:?}: {d} > {bound}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(found >= 10, "{found}");
     }
 }
