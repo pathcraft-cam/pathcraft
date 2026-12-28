@@ -5379,6 +5379,110 @@ impl<'a> Run<'a> {
                 }
             }
         }
+        // Placements off the cell lattice (step 4, D167, D168): leftover the lattice's surface
+        // excuses is reached when some placement of a program's tool within its radius fits
+        // the part's mesh within tol.gouge at the cell's target. Without allowances only (the
+        // part itself is then the target), and only where a cutter shrunk by half a cell's
+        // diagonal on the lattice reaches the cell, which every such placement implies.
+        if let Some(ex) = self.exact.as_ref()
+            && e.allowance_xy == 0.0
+            && e.allowance_z == 0.0
+            && !ach.is_empty()
+        {
+            let excused = |k: usize, a: f64| -> bool {
+                let (i, j) = (k % g.nx, k / g.nx);
+                let h = hm.cell(i, j).map_or(bottom, |c| f64::from(c.0));
+                normal(k, h - a.max(target(i, j))) <= slack
+            };
+            let cands: Vec<usize> = high
+                .iter()
+                .map(|&(k, _)| k)
+                .filter(|k| ach.get(k).is_some_and(|&a| excused(*k, a)))
+                .collect();
+            let top = self
+                .input
+                .part
+                .vertices()
+                .iter()
+                .map(|v| v.z)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let mut budget = profile_work;
+            if let (false, Some(i0), Some(i1), Some(j0), Some(j1)) = (
+                cands.is_empty(),
+                cands.iter().map(|&k| k % g.nx).min(),
+                cands.iter().map(|&k| k % g.nx).max(),
+                cands.first().map(|&k| k / g.nx),
+                cands.last().map(|&k| k / g.nx),
+            ) {
+                let win = achievable::Window {
+                    i0,
+                    i1: i1 + 1,
+                    j0,
+                    j1: j1 + 1,
+                };
+                let hd = achievable::half_diagonal(g.cell);
+                for s in &shapes {
+                    let r = s.radius();
+                    let gm = self.tol.gouge_mm;
+                    if r <= hd + gm {
+                        continue;
+                    }
+                    let shrunk = achievable::closing_flat_radii(
+                        &target,
+                        g.nx,
+                        g.ny,
+                        g.cell,
+                        r - hd - gm,
+                        r + hd,
+                        win,
+                        cancel,
+                    )?;
+                    let fit = crate::reach::Fit::new(ex.bvh(), s, top, self.tol.gouge_mm);
+                    // Placements found: (x, y, tip height, the radius credited about it).
+                    let mut found: Vec<[f64; 4]> = Vec::new();
+                    // Where searches ended without a fit, per tip height (its bits).
+                    let mut dead: BTreeMap<u64, Vec<[f64; 2]>> = BTreeMap::new();
+                    for &k in &cands {
+                        let (i, j) = (k % g.nx, k / g.nx);
+                        let w = (j - win.j0) * win.width() + (i - win.i0);
+                        let Some(&a) = ach.get(&k) else { continue };
+                        if !excused(k, a) || shrunk.get(w).is_none_or(|&v| excused(k, v)) {
+                            continue;
+                        }
+                        let x = [g.cx(i), g.cy(j)];
+                        let reached = |found: &[[f64; 4]]| -> f64 {
+                            found
+                                .iter()
+                                .filter_map(|p| {
+                                    let rho = {
+                                        let (dx, dy) = (p[0] - x[0], p[1] - x[1]);
+                                        (dx * dx + dy * dy).sqrt()
+                                    };
+                                    (rho <= p[3])
+                                        .then(|| crate::profile::height(s, rho))
+                                        .flatten()
+                                        .map(|up| p[2] + up)
+                                })
+                                .fold(f64::INFINITY, f64::min)
+                        };
+                        let mut v = reached(&found);
+                        if excused(k, v.min(a)) && budget > 0 {
+                            let t = target(i, j);
+                            let dead_here = dead.entry(t.to_bits()).or_default();
+                            if let Some((p, rho)) =
+                                fit.place(x, t, dead_here, &mut budget, cancel)?
+                            {
+                                found.push([p[0], p[1], t, rho]);
+                                v = v.min(reached(&found));
+                            }
+                        }
+                        if v < a {
+                            ach.insert(k, v);
+                        }
+                    }
+                }
+            }
+        }
         // The target faces (M2h.13): leftover nearer a face the job does not ask for is
         // `unselected_leftover`, a metric, and leaves the coverage share. Built only when
         // there is leftover to attribute; the input check has matched the mask to the part.

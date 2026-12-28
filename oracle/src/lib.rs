@@ -52,6 +52,7 @@ mod play;
 pub mod profile;
 mod ray_judge;
 pub mod ray_sweep;
+mod reach;
 mod report;
 mod rotary;
 pub mod solid;

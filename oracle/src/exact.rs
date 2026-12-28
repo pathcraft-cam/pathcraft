@@ -1080,7 +1080,7 @@ fn feasible(tri: &[Vec3; 3], c: Vec3, r: f64, l: f64, d: f64) -> bool {
 }
 
 /// Sutherland–Hodgman against `z ≥ k` (`keep_above`) or `z ≤ k`.
-fn clip(poly: &[Vec3], k: f64, keep_above: bool) -> Vec<Vec3> {
+pub(crate) fn clip(poly: &[Vec3], k: f64, keep_above: bool) -> Vec<Vec3> {
     let inside = |p: &Vec3| if keep_above { p.z >= k } else { p.z <= k };
     let mut out = Vec::with_capacity(poly.len() + 2);
     let n = poly.len();
@@ -1104,7 +1104,7 @@ fn clip(poly: &[Vec3], k: f64, keep_above: bool) -> Vec<Vec3> {
 
 /// XY distance from `(x, y)` to the convex polygon's projection (0 inside; degenerate
 /// polygons are their edges).
-fn dist_to_polygon(x: f64, y: f64, poly: &[Vec3]) -> f64 {
+pub(crate) fn dist_to_polygon(x: f64, y: f64, poly: &[Vec3]) -> f64 {
     let n = poly.len();
     if n == 1 {
         return poly.first().map_or(f64::INFINITY, |p| {
