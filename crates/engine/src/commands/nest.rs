@@ -141,12 +141,48 @@ pub struct NestParams {
     /// file. Stored in the setup's `nesting` with the placements (the same undo step); an
     /// empty list removes them. Default: the keep-outs the setup has.
     #[serde(default)]
-    pub keep_outs: Option<Vec<pathcraft_job::NestRegion>>,
+    pub keep_outs: Option<Vec<Region>>,
     /// The setup's nesting flaws: places of the stock (a knot, a scratch, a hole from an
     /// earlier job) no part is put on, given and stored as `keep_outs` are. Default: the flaws
     /// the setup has.
     #[serde(default)]
-    pub flaws: Option<Vec<pathcraft_job::NestRegion>>,
+    pub flaws: Option<Vec<Region>>,
+}
+
+/// A place on the stock closed to parts, as the job's `nesting.keep_outs` and `nesting.flaws`
+/// hold it.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Region {
+    /// What it is, for the messages that name it. Default: none.
+    #[serde(default)]
+    pub name: String,
+    /// What it covers, in the job frame (mm).
+    pub shape: RegionShape,
+}
+
+/// The shape of a [`Region`].
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum RegionShape {
+    /// A box; its footprint seen along the placements' axis is what is closed, whatever its
+    /// height.
+    Box {
+        /// The corner with the smaller coordinates, `[x, y, z]` (mm).
+        min: [f64; 3],
+        /// The corner with the larger coordinates, `[x, y, z]` (mm).
+        max: [f64; 3],
+    },
+}
+
+impl Region {
+    fn to_job(&self) -> pathcraft_job::NestRegion {
+        let RegionShape::Box { min, max } = self.shape;
+        pathcraft_job::NestRegion {
+            name: self.name.clone(),
+            shape: pathcraft_job::FixtureShape::Box { min, max },
+        }
+    }
 }
 
 /// Instances of one part to place.
@@ -428,16 +464,12 @@ impl Command for Nest {
         let regions_given = p.keep_outs.is_some() || p.flaws.is_some();
         if let Some(s) = loaded.job.setups.get_mut(si) {
             if let Some(k) = &p.keep_outs {
-                s.nesting
-                    .get_or_insert_with(Nesting::default)
-                    .keep_outs
-                    .clone_from(k);
+                s.nesting.get_or_insert_with(Nesting::default).keep_outs =
+                    k.iter().map(Region::to_job).collect();
             }
             if let Some(f) = &p.flaws {
-                s.nesting
-                    .get_or_insert_with(Nesting::default)
-                    .flaws
-                    .clone_from(f);
+                s.nesting.get_or_insert_with(Nesting::default).flaws =
+                    f.iter().map(Region::to_job).collect();
             }
         }
         if regions_given {

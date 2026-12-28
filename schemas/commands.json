@@ -4402,47 +4402,6 @@
     },
     "params_schema": {
       "$defs": {
-        "FixtureShape": {
-          "oneOf": [
-            {
-              "additionalProperties": false,
-              "properties": {
-                "box": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "max": {
-                      "items": {
-                        "format": "double",
-                        "type": "number"
-                      },
-                      "maxItems": 3,
-                      "minItems": 3,
-                      "type": "array"
-                    },
-                    "min": {
-                      "items": {
-                        "format": "double",
-                        "type": "number"
-                      },
-                      "maxItems": 3,
-                      "minItems": 3,
-                      "type": "array"
-                    }
-                  },
-                  "required": [
-                    "min",
-                    "max"
-                  ],
-                  "type": "object"
-                }
-              },
-              "required": [
-                "box"
-              ],
-              "type": "object"
-            }
-          ]
-        },
         "NestPart": {
           "additionalProperties": false,
           "description": "Instances of one part to place.",
@@ -4476,23 +4435,69 @@
           ],
           "type": "object"
         },
-        "NestRegion": {
+        "Region": {
           "additionalProperties": false,
-          "description": "A place on the stock closed to parts: everything of the stock that `shape` covers, seen\nalong the placements' axis.",
+          "description": "A place on the stock closed to parts, as the job's `nesting.keep_outs` and `nesting.flaws`\nhold it.",
           "properties": {
             "name": {
-              "description": "Default: empty.",
+              "default": "",
+              "description": "What it is, for the messages that name it. Default: none.",
               "type": "string"
             },
             "shape": {
-              "$ref": "#/$defs/FixtureShape",
-              "description": "In the job frame, mm."
+              "$ref": "#/$defs/RegionShape",
+              "description": "What it covers, in the job frame (mm)."
             }
           },
           "required": [
             "shape"
           ],
           "type": "object"
+        },
+        "RegionShape": {
+          "description": "The shape of a [`Region`].",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A box; its footprint seen along the placements' axis is what is closed, whatever its\nheight.",
+              "properties": {
+                "box": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max": {
+                      "description": "The corner with the larger coordinates, `[x, y, z]` (mm).",
+                      "items": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "min": {
+                      "description": "The corner with the smaller coordinates, `[x, y, z]` (mm).",
+                      "items": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "min",
+                    "max"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "box"
+              ],
+              "type": "object"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4509,10 +4514,9 @@
           ]
         },
         "flaws": {
-          "default": null,
           "description": "The setup's nesting flaws: places of the stock (a knot, a scratch, a hole from an\nearlier job) no part is put on, given and stored as `keep_outs` are. Default: the flaws\nthe setup has.",
           "items": {
-            "$ref": "#/$defs/NestRegion"
+            "$ref": "#/$defs/Region"
           },
           "type": [
             "array",
@@ -4533,10 +4537,9 @@
           "description": "The job itself; the nested job comes back in `job`, or is written to `output`."
         },
         "keep_outs": {
-          "default": null,
           "description": "The setup's nesting keep-outs: places on the stock no part is put in, each a `shape`\n(a box in the job frame, its footprint counts) and an optional `name`, as in the job\nfile. Stored in the setup's `nesting` with the placements (the same undo step); an\nempty list removes them. Default: the keep-outs the setup has.",
           "items": {
-            "$ref": "#/$defs/NestRegion"
+            "$ref": "#/$defs/Region"
           },
           "type": [
             "array",
