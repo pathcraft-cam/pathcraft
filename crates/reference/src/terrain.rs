@@ -561,25 +561,51 @@ pub fn terrain(stock: Aabb3, cells: &[Cell]) -> Result<Mesh, String> {
         }
         *list = merged;
     }
-    // The merged height at corner i nearest h.
-    let canon = |i: u32, h: f64| -> f64 {
-        let Some(list) = at.get(i as usize) else {
-            return h;
-        };
+    // The merged height at corner i nearest h, by its place in `at`.
+    let nearest = |i: u32, h: f64| -> Option<usize> {
+        let list = at.get(i as usize)?;
         let k = list.partition_point(|&x| x < h);
-        let below = k.checked_sub(1).and_then(|j| list.get(j));
-        match (below, list.get(k)) {
-            (Some(&a), Some(&b)) => {
-                if h - a <= b - h {
-                    a
-                } else {
-                    b
+        match (k.checked_sub(1), list.get(k)) {
+            (Some(j), Some(&b)) => {
+                let a = list.get(j).copied().unwrap_or(b);
+                Some(if h - a <= b - h { j } else { k })
+            }
+            (Some(j), None) => Some(j),
+            (None, Some(_)) => Some(k),
+            (None, None) => None,
+        }
+    };
+    // The heights as the mesh takes them: each merged height lowered to the least of its cells'
+    // planes at the pixel's centre, where the corner is placed. A snapped corner lies up to half
+    // a pixel from where the cells meet; there the lowest plane of the cells meeting in that
+    // height is at or below the surface the cells describe (their least, on a ridge; above it
+    // only where a neighbour stands higher), so the derived part stays no larger than the
+    // carving, never above it by the snap. Lowered, they keep their order and stay above the
+    // bottom.
+    let mut low: Vec<Vec<f64>> = at.clone();
+    for ((ids, z), hs) in full.iter().zip(&heights) {
+        let Some(hs) = hs else { continue };
+        for (&i, &h) in ids.iter().zip(hs) {
+            let placed = z.at(pos(i)).min(zt);
+            if let Some(slot) = nearest(i, h).and_then(|k| low.get_mut(i as usize)?.get_mut(k)) {
+                *slot = slot.min(placed).max(zb);
+            }
+        }
+    }
+    for list in &mut low {
+        for k in 1..list.len() {
+            if let (Some(&prev), Some(cur)) = (list.get(k - 1), list.get(k)) {
+                let up = cur.max(prev);
+                if let Some(slot) = list.get_mut(k) {
+                    *slot = up;
                 }
             }
-            (Some(&a), None) => a,
-            (None, Some(&b)) => b,
-            (None, None) => h,
         }
+    }
+    let canon = |i: u32, h: f64| -> f64 {
+        nearest(i, h)
+            .and_then(|k| low.get(i as usize)?.get(k).copied())
+            .unwrap_or(h)
     };
 
     let mut verts: Vec<Vec3> = Vec::new();
@@ -685,9 +711,12 @@ pub fn terrain(stock: Aabb3, cells: &[Cell]) -> Result<Mesh, String> {
             ));
         };
         let chain = |i: u32, lo: f64, hi: f64| -> Vec<f64> {
-            at.get(i as usize)
+            let mut c: Vec<f64> = low
+                .get(i as usize)
                 .map(|l| l.iter().copied().filter(|&z| z >= lo && z <= hi).collect())
-                .unwrap_or_default()
+                .unwrap_or_default();
+            c.dedup();
+            c
         };
         let (cu, cv) = (chain(u, lu, hu), chain(v, lv, hv));
         let (mut i, mut j) = (0usize, 0usize);
