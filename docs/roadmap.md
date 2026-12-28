@@ -1515,6 +1515,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   controller handles M6 (LinuxCNC) still gets one file per tool until a post writes M6.
 - engine `cycle_time.rs` `positive()` accepts a subnormal `max_feed`, so a rate ratio can come
   out infinite (found in M7.4's review).
+- *Select geometry* on a solid's faces drops the job's face entries the scene does not name
+  (`geometry_mode::start_of_faces`), and *Done* writes the list without them (rule 2). The edges
+  keep theirs with a banner note (M2j.17); the faces should do the same.
 
 **Nesting** (the job format of M5.17; architecture §3 "Nesting")
 
