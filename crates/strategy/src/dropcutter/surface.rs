@@ -85,7 +85,7 @@ pub struct Surface<'a> {
     /// Where the passes may cut by their contact (picked faces, M2m.5, `crate::contact`): a
     /// sample whose cutter touches the part elsewhere is left out, as one outside `mask` is,
     /// with the same refinement between samples. `None`: everywhere.
-    pub faces: Option<&'a ContactMask>,
+    pub contact: Option<&'a ContactMask>,
     /// The labels (picked faces) the kept samples' contacts lie on.
     pub reached: BTreeSet<u32>,
     /// The tool above its flutes (shank, holder), each piece grown by the radial allowance.
@@ -272,7 +272,7 @@ impl<'a> Surface<'a> {
             limit: budget,
             floored: None,
             mask: None,
-            faces: None,
+            contact: None,
             reached: BTreeSet::new(),
             body: Vec::new(),
             grid: None,
@@ -496,7 +496,7 @@ impl<'a> Surface<'a> {
             limit: self.limit,
             floored: None,
             mask: self.mask,
-            faces: self.faces,
+            contact: self.contact,
             reached: BTreeSet::new(),
             body: self.body.clone(),
             grid: self.grid,
@@ -667,7 +667,7 @@ impl<'a> Surface<'a> {
     }
 
     /// The tip height at `p` where a pass may cut: `None` outside the mask (without a query),
-    /// where the cutter's contact lies outside `faces`, and where the cutter has no part
+    /// where the cutter's contact lies outside `contact`, and where the cutter has no part
     /// beneath it, which the flag tells apart (true: no part). A kept sample's contact counts
     /// its faces as reached.
     fn sample(&mut self, p: Vec2) -> Result<(Option<f64>, bool), SurfaceError> {
@@ -679,8 +679,8 @@ impl<'a> Surface<'a> {
         let Some((z, c)) = self.at_contact(p)? else {
             return Ok((None, true));
         };
-        if let Some(faces) = self.faces {
-            let on = faces.labels(&c);
+        if let Some(mask) = self.contact {
+            let on = mask.labels(&c);
             if on.is_empty() {
                 return Ok((None, false));
             }

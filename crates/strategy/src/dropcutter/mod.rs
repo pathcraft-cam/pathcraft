@@ -414,7 +414,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         .and_then(|s| s.with_body(&pieces, a_xy, &grid, material.as_ref()))
         .map_err(drop_err)?;
     surf.mask = region.as_ref();
-    surf.faces = picked.as_ref().map(|p| &p.mask);
+    surf.contact = picked.as_ref().map(|p| &p.mask);
     let spacing = sample_spacing(surf.grown(), surf.smallest_radius());
     let rings = boundary_rings(&r.boundary, ctx, surf.grown().diameter() / 2.0).map_err(|msg| {
         StrategyError::new(

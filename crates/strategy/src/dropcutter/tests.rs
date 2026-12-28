@@ -630,12 +630,21 @@ fn hostile_parameters_are_errors() {
     c.heights.step_down = Some(1.0);
     check(&raster(1.0), &c, code::INVALID_VALUE, "/heights/step_down");
     let mut c = base.clone();
+    // Faces without their triangles (M2m.5, `tests/faces.rs`): never the whole part instead.
     c.select = Selection::Faces(vec![0]);
     check(
         &raster(1.0),
         &c,
-        code::UNSUPPORTED,
+        code::INVALID_VALUE,
         "/geometry/select/faces",
+    );
+    let mut c = base.clone();
+    c.select = Selection::Curves(vec![0]);
+    check(
+        &raster(1.0),
+        &c,
+        code::UNSUPPORTED,
+        "/geometry/select/curves",
     );
     let mut c = base.clone();
     c.tool_axis = ToolAxis::Fixed([1.0, 0.0, 0.0]);
