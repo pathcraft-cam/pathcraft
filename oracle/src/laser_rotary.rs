@@ -30,8 +30,9 @@
 //! **The wrapped drawing** ([`Wrap`]): the drawing's point `(x, s)` lies at
 //! `O + x·u + r_w·R_u(−s/r_w)·Ẑ` (M7.7's map, D145; `u` the joint's direction). A focus point
 //! `p` maps back to `x = (p − O)·u`, `s = −r_w·atan2((p − O)·(u × Ẑ), (p − O)·Ẑ)` and its
-//! distance `ρ` from the axis. Along a feed move whose focus stays on one ray from the axis in
-//! the machine frame, `x` and `s` are linear in the move, so the move is a straight piece of
+//! distance `ρ` from the axis. Along a feed move whose focus stays on the line straight above
+//! the axis in the machine frame (exactly; there the beam, along +Z, meets the wrap cylinder at
+//! the focus's own angle, whatever its height), `x` and `s` are linear in the move, so the move is a straight piece of
 //! the unrolled plane, which the track judges as M5's on the plane, its `s` taken modulo the
 //! circumference ([`crate::laser::judge_track`] with a period). The map is an isometry of the
 //! cylinder of radius `r_w` onto the plane, so the track's distances are distances on it.

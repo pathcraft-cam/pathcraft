@@ -1128,13 +1128,14 @@ material are not used; its part is what the head must not enter.
      wrapped onto the cylinder, given with `verify_laser_wrapped`: the drawing in the unrolled
      plane, `x` along the axis and `y` the arc length `s` at the wrap radius, by M7.7's map (the
      reference's convention, D145), the wrap's axis the joint's line (else `invalid_input`).
-     A burning feed move whose focus stays on one ray from the axis in the machine frame (an
-     offset across the axis and a height above it in a fixed ratio) is a straight piece there,
-     `s` moving by `r_w·Δθ`; item 5 judges the pieces with `s` modulo the circumference (each
+     A burning feed move whose focus stays on the line straight above the axis in the machine
+     frame (no offset across it, exactly, and above it), where the beam meets the wrap cylinder
+     at the focus's own angle, is a straight piece there, `s` moving by `r_w·Δθ`; item 5 judges the pieces with `s` modulo the circumference (each
      piece shifted by whole turns towards the drawing's middle, every distance the least over
      the point and its copies a turn either way). A burning move without a wrap, an arc on a
-     wrapped drawing and a move whose focus leaves its ray are `unsupported_axis_mode` by
-     name for the track. Findings give their points in the WCS.
+     wrapped drawing and a move whose focus leaves that line are `unsupported_axis_mode` by
+     name for the track: off it the beam meets the cylinder at another angle, which needs the
+     focus on the surface (open, below). Findings give their points in the WCS.
    * **Open:** the focus's distance from the axis is not held to the wrap radius (focus on the
      surface); 3-axis has D159's `focus_off_surface` with a job tolerance, which the wrapped
      case can follow once M7.18 defines its field. The engine passes the wrap with M7.16 and

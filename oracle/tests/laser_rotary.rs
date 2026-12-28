@@ -448,8 +448,8 @@ fn the_track_crosses_the_seam() {
     );
 }
 
-/// A burning move that takes the focus off its ray from the axis (a move in Y) is refused for
-/// the track by name on a wrapped drawing.
+/// A burning move that takes the focus off the line straight above the axis (a move in Y) is
+/// refused for the track by name on a wrapped drawing.
 #[test]
 fn a_burn_off_the_ray_from_the_axis_is_refused_on_a_wrapped_drawing() {
     let l = program(&["G1 Y2 S500 F1000", "G1 S0"]);
@@ -460,7 +460,41 @@ fn a_burn_off_the_ray_from_the_axis_is_refused_on_a_wrapped_drawing() {
         line_of(&l, "G1 Y2 S500 F1000"),
     );
     assert_eq!(refused.len(), 1, "{:?}", blocks(&r));
-    assert!(refused[0].message.contains("ray"), "{}", refused[0].message);
+    assert!(
+        refused[0].message.contains("straight above"),
+        "{}",
+        refused[0].message
+    );
+}
+
+/// Review of #274: a burn off the line above the axis with the focus off the wrap radius lands
+/// at another angle than the focus's radial projection (`G0 Y-5 / G0 Z5`, then a burn along X
+/// at A0: the beam meets the cylinder at s = −7.854, the projection says −5.236). Refused by
+/// name for the track, never judged at the projection.
+#[test]
+fn a_burn_off_the_line_above_the_axis_is_refused_on_a_wrapped_drawing() {
+    let mut lz = laser();
+    lz.lines = vec![LaserLine {
+        points: vec![Vec2::new(10.0, -7.854), Vec2::new(20.0, -7.854)],
+        closed: false,
+    }];
+    let l = program(&[
+        "G0 Z15",
+        "G0 Y-5",
+        "G0 Z5",
+        "G1 S500 F1000",
+        "G1 X20",
+        "G1 S0",
+    ]);
+    let r = run_with(&l, &rod(), &lz, Some(&wrap()));
+    let refused = findings_at(&r, code::UNSUPPORTED_AXIS_MODE, line_of(&l, "G1 X20"));
+    assert_eq!(refused.len(), 1, "{:?}", blocks(&r));
+    assert!(
+        refused[0].message.contains("straight above"),
+        "{}",
+        refused[0].message
+    );
+    assert!(!r.pass);
 }
 
 /// A wrap off the joint's line is `invalid_input`.

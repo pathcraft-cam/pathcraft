@@ -733,7 +733,9 @@ fn wrap_fits(input: &VerifyInput, wrap: &crate::laser_rotary::Wrap) -> Result<()
     if !(w.origin.is_finite() && w.axis.is_finite() && w.radius.is_finite() && w.radius > 0.0) {
         return Err("the wrap needs a finite origin and axis and a radius above 0".to_owned());
     }
-    if (w.axis.length() - 1.0).abs() > 1e-9 || w.axis.z.abs() > 1e-9 {
+    use crate::rotary::PERPENDICULAR;
+    use crate::rotary::SAME_LINE;
+    if (w.axis.length() - 1.0).abs() > SAME_LINE || w.axis.z.abs() > PERPENDICULAR {
         return Err("the wrap's axis must be a unit vector normal to Z".to_owned());
     }
     if !matches!(input.expect.clearance, Clearance::Cylinder { .. }) {
@@ -753,7 +755,8 @@ fn wrap_fits(input: &VerifyInput, wrap: &crate::laser_rotary::Wrap) -> Result<()
     let k = dir.get();
     let off = w.origin - *pivot;
     let across = off - k * off.dot(k);
-    if k.cross(w.axis).length() > 1e-9 || across.length() > 1e-9 * (1.0 + pivot.length()) {
+    if k.cross(w.axis).length() > SAME_LINE || across.length() > SAME_LINE * (1.0 + pivot.length())
+    {
         return Err("the wrap's axis is not the line of the rotary joint".to_owned());
     }
     Ok(())
@@ -3348,7 +3351,8 @@ impl<'a> Run<'a> {
     /// against the part, the stock (a box as a solid, a cylinder in closed form) and the
     /// fixtures. A burning feed move adds its track: on the WCS XY plane at an angle of 0
     /// exactly, else in the unrolled plane of the wrapped drawing; without a wrap, or where the
-    /// focus leaves its ray from the axis or follows an arc, the track is refused by name.
+    /// focus leaves the line straight above the axis or follows an arc, the track is refused by
+    /// name.
     #[allow(clippy::too_many_arguments)]
     fn laser_rotary_motion(
         &mut self,
@@ -3722,14 +3726,15 @@ impl<'a> Run<'a> {
                     "the burnt track of an arc on a wrapped drawing is not judged",
                 )),
                 Some(w) => {
-                    // The focus stays on one ray from the axis in the machine frame: the offset
-                    // across the axis and the height above it keep their ratio.
+                    // The focus stands on the line straight above the axis in the machine
+                    // frame (no offset across it, above it at both ends), exactly: there the
+                    // beam, along +Z, meets the wrap cylinder at the focus's own angle. Off
+                    // that line the beam meets the cylinder at another angle, which needs the
+                    // focus on the surface (open), so the track is refused.
                     let across = k.cross(Vec3::new(0.0, 0.0, 1.0));
                     let (e0, h0) = ((a - pivot).dot(across), (a - pivot).z);
                     let (e1, h1) = ((b - pivot).dot(across), (b - pivot).z);
-                    let scale = 1.0 + e0.abs() + e1.abs() + h0.abs() + h1.abs();
-                    let same_ray = (e0 * h1 - e1 * h0).abs() <= 1e-9 * scale * scale
-                        && e0 * e1 + h0 * h1 > 0.0;
+                    let same_ray = e0 == 0.0 && e1 == 0.0 && h0 > 0.0 && h1 > 0.0;
                     if same_ray {
                         let (u0, u1) = (w.unroll(p0.p), w.unroll(p1.p));
                         let turn = (t1 - t0) * (m::PI / 180.0) * k.dot(w.axis);
@@ -3745,8 +3750,10 @@ impl<'a> Run<'a> {
                         found.push(Finding::new(
                             code::UNSUPPORTED_AXIS_MODE,
                             Severity::Block,
-                            "the burnt track of a move whose focus leaves its ray from the rotary \
-                             axis is not judged on a wrapped drawing",
+                            "the burnt track on a wrapped drawing is judged only with the focus on \
+                             the line straight above the rotary axis, where the beam meets the \
+                             wrap at the focus's own angle; off it, the focus would have to lie on \
+                             the surface, which is not judged yet",
                         ));
                     }
                 }
