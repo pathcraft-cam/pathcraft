@@ -32,7 +32,7 @@ pub const SHOW_REPORT: &str = "Open the Verify tab";
 pub const APPLY_JOB: &str = "Apply job";
 
 /// The job's notes in its own editor (M2n.7, `meta.notes`).
-pub const NOTES: &str = "Notes";
+pub const NOTES: &str = "Job notes";
 
 /// The buttons of a quiet setup's editors (M2c.10: the job's only setup, shown as the job's
 /// properties): the first setup's *Add* and *Close*, the setup's *Apply* (its *Close* is
