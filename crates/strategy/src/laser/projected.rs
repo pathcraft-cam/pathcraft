@@ -72,7 +72,6 @@ use pathcraft_geom::m;
 use pathcraft_job::LaserLine;
 use pathcraft_job::LaserOnto;
 use pathcraft_mesh::Bvh;
-use pathcraft_mesh::DropCutter;
 use pathcraft_mesh::DropError;
 use pathcraft_tool::Cutter;
 
@@ -241,7 +240,8 @@ pub fn plan(
         }
         e => StrategyError::new(e.code(), format!("{at_onto}/part"), e.to_string()),
     };
-    let needle = DropCutter::new(&bvh, &Cutter::Ball { d: NEEDLE }, axis).map_err(drop_err)?;
+    let needle = crate::dropcutter::drop_along_z(&bvh, &Cutter::Ball { d: NEEDLE }, axis)
+        .map_err(drop_err)?;
     let mut drops = dropcutter::MAX_DROPS;
     let mut under = |p: Vec2| -> Result<Option<f64>, StrategyError> {
         drops = drops.checked_sub(1).ok_or_else(|| {

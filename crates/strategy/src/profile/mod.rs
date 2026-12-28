@@ -430,7 +430,7 @@ impl Strategy for Profile {
         let top = h.top.unwrap_or(ctx.stock.max.z);
         // A 3D part's picked walls or silhouette (M2j.5): the contours, and the bottom where
         // the operation sets none (D132, D134).
-        let from_part = walls::read(self, ctx)?;
+        let from_part = walls::read(ctx)?;
         let Some(bottom) = h.bottom.or(from_part.as_ref().map(|f| f.bottom)) else {
             return err(
                 code::INVALID_VALUE,

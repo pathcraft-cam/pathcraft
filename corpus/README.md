@@ -27,7 +27,9 @@ repository, with its source and licence (golden rule 8).
 - `job.json`: the job (setups, tools, operations).
 - `expect.json`: the operations that apply and the **floors** (`min_coverage_pct`,
   `max_gouge_mm`, `max_leftover_mm`, `max_warnings`; a laser part, whose report measures the
-  drawing it burns, `min_laser_coverage_pct`, `max_laser_off_track_mm` and `max_warnings`) on
+  drawing it burns, `min_laser_coverage_pct`, `max_laser_off_track_mm` and `max_warnings`; a
+  rotary part, whose report gives the coverage of each face of the part (`coverage_by_face`),
+  also `min_face_coverage_pct`, the lowest of them as the report gives it) on
   the job's machine's own dialect, and in
   `dialects`, for every other dialect of the build, either the floors of the same job on the
   same machine with that controller (`{ "floors": { ... } }`) or why it does not apply there
@@ -42,6 +44,11 @@ repository, with its source and licence (golden rule 8).
   new value, and the decision. Each entry holds exactly these four fields; the list holds at most
   64. The entries stay in the file as the record.
 - `README.md`: what the part tests.
+
+A job of several setups runs one setup per part: `expect.json`'s `setup` names it, and the
+part that runs another setup of the same job names that job in `job` as
+`../<part>/job.json` and has no `job.json` of its own (the inlay pair `47-inlay-pocket` and
+`48-inlay-plug`, one job holding both boards, D79).
 
 The posted G-code and verify report of each job are its golden in `tests/golden/<part>/`, and
 on each other dialect it runs on in `tests/golden/<part>/<dialect>/`.

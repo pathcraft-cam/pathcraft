@@ -1,0 +1,43 @@
+{
+  "dialects": {
+    "fluidnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 0.0,
+        "max_warnings": 0.0,
+        "min_coverage_pct": 100.0
+      }
+    },
+    "linuxcnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 0.0,
+        "max_warnings": 0.0,
+        "min_coverage_pct": 100.0
+      }
+    },
+    "smoothieware": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_leftover_mm": 0.0,
+        "max_warnings": 0.0,
+        "min_coverage_pct": 100.0
+      },
+      "golden": false
+    }
+  },
+  "floors": {
+    "max_gouge_mm": 0.0,
+    "max_leftover_mm": 0.0,
+    "max_warnings": 0.0,
+    "min_coverage_pct": 100.0
+  },
+  "job": "../47-inlay-pocket/job.json",
+  "operations": [
+    "plug-clear",
+    "plug-corners",
+    "plug"
+  ],
+  "schema": "pathcraft.corpus-expect/1",
+  "setup": "plug-board"
+}

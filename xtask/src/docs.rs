@@ -10,7 +10,7 @@
 //!   as `cargo xtask roadmap` counts them), and one that is `not started` has none done.
 //!   On a pull request the check counts the pull request's own package as done for that second
 //!   rule ([`Inputs::own`]), so the first package of a milestone sets it `under way` itself and
-//!   its merge cannot turn `main` red. Two first packages in one merge-queue batch make the same
+//!   its merge cannot turn `main` red. Two first packages in one merge group make the same
 //!   one-word change, which git merges without a conflict. The first rule counts only what is
 //!   merged or ticked.
 //! - Open owner questions: the `Dn` in **(proposed, open: Dn)** markers, in the "Blocked by" lines

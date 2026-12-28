@@ -197,7 +197,7 @@ fn a_silhouette_side_other_than_outside_is_a_warning_and_an_error() {
         let OpKind::Profile(p) = &kind else {
             continue;
         };
-        let f = walls::read(p, &ctx).unwrap().unwrap();
+        let f = walls::read(&ctx).unwrap().unwrap();
         let d = f.differences(p, None, "/setups/0/operations/0");
         assert_eq!(d.len(), 1, "{d:?}");
         assert_eq!(d[0].code, code::FACES_DIFFER);
@@ -303,13 +303,49 @@ fn select_all_on_a_3d_part_is_its_silhouette() {
     assert_eq!(differ(&p), Vec::<&Diagnostic>::new());
 }
 
+/// Tabs on a 3D part's silhouette (M2j.19): the profile with tabs round the mushroom's
+/// silhouette (its overhanging head, 30 x 30) plans as the same profile with tabs on a drawing
+/// of that outline with the part's lowest point as its bottom; the tabs stand their height
+/// above that bottom, never above the bottom of the head.
 #[test]
-fn tabs_on_a_silhouette_are_unsupported() {
-    let part = lathe(4, PLATE, true);
-    let e = plan(&with_tabs(outside()), &on_part(&part, None)).unwrap_err();
-    assert_eq!(e.code, code::UNSUPPORTED, "{e}");
-    assert_eq!(e.pointer, "/setups/0/operations/0/kind/profile/tabs");
-    assert!(e.message.contains("M2j.18"), "{e}");
+fn tabs_on_a_silhouette_plan_as_on_the_drawing_of_its_outline() {
+    let part = lathe(4, MUSHROOM, true);
+    let kind = with_tabs(outside());
+    let silhouette = plan(&kind, &on_part(&part, None)).unwrap();
+    let mut drawn = on_part(&part, None);
+    drawn.solid = None;
+    drawn.planar = Some(vec![super::tests::rect(-15.0, -15.0, 15.0, 15.0)]);
+    drawn.heights.bottom = Some(0.0);
+    let drawing = plan(&kind, &drawn).unwrap();
+    let (s, d) = (extent(&silhouette), extent(&drawing));
+    assert!(near(s.0, d.0) && near(s.1, d.1), "{s:?} {d:?}");
+    assert!(near(s.0, 15.0 + OFF), "{s:?}");
+    assert_eq!(
+        silhouette.toolpath.chains.len(),
+        drawing.toolpath.chains.len()
+    );
+    assert_eq!(silhouette.diagnostics, drawing.diagnostics);
+    // The tabs' tops: on the passes down to the bottom (0) the tool rides over them at their
+    // height (2), below the head's underside (5).
+    assert!(near(s.1, 0.0), "{s:?}");
+    let mut zs: Vec<f64> = silhouette
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(crate::dense)
+        .map(|q| q.z)
+        .collect();
+    zs.sort_by(f64::total_cmp);
+    zs.dedup_by(|a, b| near(*a, *b));
+    // Every height the tool cuts at is a level of 2.5 mm from the top down to 0, or the tabs'
+    // top: 2, and nothing else between the bottom and the head's underside.
+    let off_levels: Vec<f64> = zs
+        .iter()
+        .copied()
+        .filter(|z| !near(z / 2.5, (z / 2.5).round()))
+        .collect();
+    assert_eq!(off_levels.len(), 1, "{zs:?}");
+    assert!(near(off_levels[0], 2.0) && off_levels[0] < 5.0, "{zs:?}");
 }
 
 #[test]

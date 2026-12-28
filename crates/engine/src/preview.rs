@@ -281,12 +281,13 @@ impl Builder {
         let pieces = pieces as usize;
         let c = center - n * (center - from.p).dot(n);
         let rise = (to.p - from.p).dot(n);
-        let (a0, a_end) = (from.axis.get(), to.axis.get());
+        // The tool axis turns with the tip about the arc's line (a Simultaneous block's arc,
+        // `pathcraft_ir::arc_turned_axis`); along the normal, as in the other modes, it stays.
         for k in 1..pieces {
             let t = k as f64 / pieces as f64;
             let a = if ccw { sweep * t } else { -sweep * t };
             let p = c + u * (r * m::cos(a)) + v * (r * m::sin(a)) + n * (rise * t);
-            let axis = UnitVec3::new(a0 * (1.0 - t) + a_end * t).unwrap_or(to.axis);
+            let axis = pathcraft_ir::arc_turned_axis(from, p, center, normal).unwrap_or(to.axis);
             self.push(Pose::new(p, axis), class)?;
         }
         self.push(to, class)
@@ -544,6 +545,30 @@ mod tests {
         assert_eq!(s.points[1].p, Vec3::new(5.0, 5.0, 5.0));
         assert_eq!(s.points[3].p, Vec3::new(5.0, 5.0, -4.0));
         assert_eq!(s.points[8].p, Vec3::new(15.0, 5.0, 1.0));
+    }
+
+    /// A Simultaneous block's helix about the X axis turns the tool with the tip: every chord
+    /// point keeps its tool axis radial, as the arc's end does (M7.3).
+    #[test]
+    fn an_arc_turns_the_tool_axis_with_the_tip() {
+        let down = UnitVec3::new(Vec3::new(0.0, -1.0, 0.0)).unwrap();
+        let mut p = program(vec![mv(
+            feed(FeedClass::Cut),
+            Shape::Arc {
+                center: Vec3::ZERO,
+                normal: UnitVec3::X,
+                ccw: true,
+                turns: 0,
+            },
+            Pose::new(Vec3::new(10.0, -20.0, 0.0), down),
+        )]);
+        p.blocks[0].axis_mode = AxisMode::Simultaneous;
+        let s = segments(&p, pose(0.0, 0.0, 20.0), 0.01, 1000).unwrap();
+        assert!(s.points.len() > 10);
+        for q in &s.points {
+            let radial = Vec3::new(0.0, q.p.y, q.p.z) * (1.0 / 20.0);
+            assert!((q.axis.get() - radial).length() < 1e-9, "{q:?}");
+        }
     }
 
     #[test]

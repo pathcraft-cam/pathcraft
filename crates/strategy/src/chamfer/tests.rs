@@ -93,6 +93,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        part_edges: None,
     }
 }
 
@@ -730,7 +731,13 @@ fn other_tool_axes_are_unsupported_axis_modes() {
     );
     for (axis, field) in [
         (ToolAxis::Fixed([1.0, 0.0, 0.0]), "fixed"),
-        (ToolAxis::Wrapped { joint: "a".into() }, "wrapped"),
+        (
+            ToolAxis::Wrapped {
+                joint: "a".into(),
+                radius: None,
+            },
+            "wrapped",
+        ),
         (
             ToolAxis::Simultaneous {
                 policy: "normal".into(),

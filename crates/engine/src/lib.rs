@@ -528,6 +528,10 @@ mod nesting_tests;
 mod tests;
 
 #[cfg(test)]
+mod corpus_rotary;
+#[cfg(test)]
+mod corpus_rotary_tests;
+#[cfg(test)]
 mod corpus_tests;
 
 #[cfg(test)]
@@ -608,6 +612,8 @@ mod feed_tests;
 #[cfg(test)]
 mod adaptive_tests;
 #[cfg(test)]
+mod chamfer_edges_tests;
+#[cfg(test)]
 mod chamfer_tests;
 #[cfg(test)]
 mod cleared_tests;
@@ -652,6 +658,8 @@ mod projected_tests;
 mod reuse_tests;
 #[cfg(test)]
 mod rotary_tests;
+#[cfg(test)]
+mod turning_tests;
 #[cfg(test)]
 mod vcarve_tests;
 #[cfg(test)]

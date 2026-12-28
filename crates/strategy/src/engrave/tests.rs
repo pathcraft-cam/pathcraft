@@ -106,6 +106,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        part_edges: None,
     }
 }
 
@@ -569,7 +570,10 @@ fn another_tool_axis_is_unsupported() {
     c.tool_axis = ToolAxis::Fixed([1.0, 0.0, 0.0]);
     let e = plan(&engrave(), &c).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE);
-    c.tool_axis = ToolAxis::Wrapped { joint: "A".into() };
+    c.tool_axis = ToolAxis::Wrapped {
+        joint: "A".into(),
+        radius: None,
+    };
     let e = plan(&engrave(), &c).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE);
 }

@@ -33,9 +33,12 @@ use std::collections::BTreeMap;
 /// `warnings` counts the report's `warn` findings, from its per-code `counts` (the findings
 /// list itself is capped). A laser program's report (oracle.md §2b) measures the drawing it
 /// burns instead of a stock: `laser_coverage_pct` and `laser_off_track_mm` replace the first
-/// three ([`measure`]).
+/// three ([`measure`]). A rotary setup's report gives the coverage per face of the part
+/// (`coverage_by_face`, oracle.md §2 step 4a): `face_coverage_pct` is the lowest of them, read
+/// from the report, never recomputed, and measured only where the report has them (M6.18).
 pub const METRICS: &[&str] = &[
     "coverage_pct",
+    "face_coverage_pct",
     "gouge_mm",
     "leftover_mm",
     "warnings",
@@ -464,6 +467,22 @@ pub fn measure(result: &Value) -> Result<Measured, String> {
     for &(metric, name) in names {
         m.insert(metric.to_owned(), num(&metrics[name], name)?);
     }
+    // The lowest coverage of a face; a face without samples has no coverage and is not one.
+    if let Some(faces) = metrics.get("coverage_by_face") {
+        let faces = faces
+            .as_array()
+            .ok_or("the report's `coverage_by_face` is not a list")?;
+        let lowest = faces
+            .iter()
+            .filter_map(|f| f.get("coverage_pct"))
+            .map(|c| num(c, "coverage_by_face[].coverage_pct"))
+            .try_fold(None, |low: Option<f64>, c| {
+                c.map(|c| Some(low.map_or(c, |l: f64| l.min(c))))
+            })?;
+        if let Some(low) = lowest {
+            m.insert("face_coverage_pct".to_owned(), low);
+        }
+    }
     let findings = report["findings"]
         .as_array()
         .ok_or("the report has no findings")?;
@@ -840,6 +859,43 @@ mod tests {
         // The counts, not the (capped) findings list.
         assert_eq!(m["warnings"], 48.0);
         assert!(measure(&json!({})).is_err());
+    }
+
+    /// A rotary setup's report: `face_coverage_pct` is the lowest coverage of a face, read from
+    /// `coverage_by_face` (a face without samples has none); a report without the list does not
+    /// measure it, and a floor of it is a minimum that `floors --raise` sets.
+    #[test]
+    fn the_lowest_face_coverage_is_read_from_a_rotary_report() {
+        let r = json!({ "value": { "report": {
+            "metrics": { "coverage_pct": 99.9, "max_gouge_mm": 0.0, "max_leftover_mm": 0.0,
+                         "coverage_by_face": [
+                            { "face": 0, "coverage_pct": 100.0, "samples": 10 },
+                            { "face": 1, "samples": 0 },
+                            { "face": 2, "coverage_pct": 99.6, "samples": 10 }
+                         ] },
+            "findings": [], "counts": {}
+        } } });
+        let m = measure(&r).unwrap();
+        assert_eq!(m["face_coverage_pct"], 99.6);
+        assert_eq!(
+            parse_floor("min_face_coverage_pct").unwrap(),
+            (Bound::Min, "face_coverage_pct")
+        );
+        let mut e = json!({ "floors": { "min_coverage_pct": 99.0 } });
+        let changed = raise(&mut e, None, &m).unwrap();
+        assert!(
+            changed.contains(&"min_face_coverage_pct: set to 99.6".to_owned()),
+            "{changed:?}"
+        );
+        let mut bad = r.clone();
+        bad["value"]["report"]["metrics"]["coverage_by_face"] = json!({});
+        assert!(measure(&bad).is_err());
+        let mut none = r;
+        none["value"]["report"]["metrics"]
+            .as_object_mut()
+            .unwrap()
+            .remove("coverage_by_face");
+        assert!(!measure(&none).unwrap().contains_key("face_coverage_pct"));
     }
 
     /// A laser program's report: its drawing's coverage and off-track distance replace the
