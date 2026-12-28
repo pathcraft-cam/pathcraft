@@ -7,7 +7,7 @@
     "edge_offset_mm": 0.03535533905932738,
     "operations": [
       {
-        "cutting_moves": 8770,
+        "cutting_moves": 8741,
         "max": {
           "at": [
             19.2,
@@ -30,10 +30,10 @@
       "counts": {
         "unexpected_leftover": 4
       },
-      "moves": 9570,
+      "moves": 9582,
       "name": "T1",
       "pass": true,
-      "removed_volume_mm3": 24183.963424055437
+      "removed_volume_mm3": 24183.96342405524
     }
   ],
   "findings": [
