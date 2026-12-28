@@ -106,8 +106,11 @@
 //! start within the ramp's reach.
 //!
 //! **Keep-down links** (`retract: keep_down`): between two chains whose ends lie within the
-//! keep-down budget the strategy offers a link along this surface, without the slope mask
+//! keep-down budget the strategy offers a link along this surface, without the slope range
 //! ([`links`]): a pass that crosses a band of the other slope range stays down across it.
+//!
+//! **Slope range** (`slope`, D53, D160): only the cutter locations whose contact with the part
+//! lies on a facet in the range are kept ([`crate::slope`]).
 //! The straight way between the two cuts in the plane stays inside the boundary, as a zigzag
 //! join's does. Rest finishing offers none.
 //!
@@ -132,9 +135,10 @@ use crate::Severity;
 use crate::StrategyError;
 use crate::Toolpath;
 use crate::code;
+use crate::contact::ContactMask;
 use crate::fixed_axis;
 use crate::rest3d::Rest;
-use crate::slope::SlopeRegion;
+use crate::slope::SlopeRange;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
@@ -177,7 +181,7 @@ const EDGE_NUDGE: f64 = 1e-6;
 /// Chords per quarter circle of the default boundary's corners.
 const CORNER_CHORDS: usize = 16;
 /// A point this close (mm) to the boundary counts as inside it.
-const ON_EDGE: f64 = 1e-6;
+pub(crate) const ON_EDGE: f64 = 1e-6;
 /// The largest sample spacing (mm) along a pass.
 const MAX_SPACING: f64 = 0.5;
 
@@ -201,8 +205,8 @@ pub struct Raster {
     pub angle: f64,
     pub pattern: FacingPattern,
     pub boundary: Boundary,
-    /// Cut only where the cutter's footprint covers a facet with its slope in this range
-    /// (D53, [`crate::slope`]); `None`: everywhere in the boundary.
+    /// Cut only where the cutter's contact lies on a facet with its slope in this range (D53,
+    /// D160, [`crate::slope`]); `None`: everywhere in the boundary.
     pub slope: Option<Slope>,
     /// Keep only where the earlier operations of the setup left material (`leftover`).
     pub rest: bool,
@@ -361,18 +365,18 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             ),
         ),
     };
-    let grown = surface::grow(cutter, a_xy).ok_or_else(|| {
+    // A cutter the allowance cannot grow is refused before anything else is prepared.
+    surface::grow(cutter, a_xy).ok_or_else(|| {
         drop_err(SurfaceError::Drop(DropError::UnsupportedCutter {
             kind: cutter.kind_name(),
         }))
     })?;
+    // A slope range keeps the locations whose contact lies on a facet in it (D160).
     let region = match &r.slope {
-        Some(s) => Some(SlopeRegion::new(
-            part,
-            s,
-            grown.diameter() / 2.0,
-            &format!("{op}/kind/dropcutter/slope"),
-        )?),
+        Some(s) => {
+            let range = SlopeRange::new(part, s, &format!("{op}/kind/dropcutter/slope"))?;
+            Some(ContactMask::new(part, range.labels()))
+        }
         None => None,
     };
     ctx.checkpoint()?;
@@ -396,7 +400,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     let mut surf = Surface::new(&bvh, cutter, a_xy, a_z, bottom, MAX_DROPS)
         .and_then(|s| s.with_body(&pieces, a_xy, &grid, material.as_ref()))
         .map_err(drop_err)?;
-    surf.mask = region.as_ref();
+    surf.contact = region.as_ref();
     let spacing = sample_spacing(surf.grown(), surf.smallest_radius());
     let rings = boundary_rings(&r.boundary, ctx, surf.grown().diameter() / 2.0).map_err(|msg| {
         StrategyError::new(

@@ -115,8 +115,8 @@ pub(crate) struct Offered {
 /// apart, for those whose ends lie at most `budget` apart in the plane, whose straight way in
 /// the plane `allowed` accepts (the operation's boundary) and that stay above the lower of
 /// their ends ([`crate::KEEP_DOWN_BELOW`]). The surface's own query budget running out ends the
-/// links there (the chains retract after); its other errors are returned. The surface's mask is
-/// not consulted: a link crosses what the passes leave out.
+/// links there (the chains retract after); its other errors are returned. The surface's slope
+/// range (`Surface::contact`) is not consulted: a link crosses what the passes leave out.
 pub(crate) fn offer(
     chains: &[Chain],
     surf: &mut Surface,
@@ -124,9 +124,9 @@ pub(crate) fn offer(
     budget: f64,
     allowed: &dyn Fn(pathcraft_geom::Vec2, pathcraft_geom::Vec2) -> bool,
 ) -> Result<Offered, SurfaceError> {
-    let mask = surf.mask.take();
+    let mask = surf.contact.take();
     let out = offer_unmasked(chains, surf, spacing, budget, allowed);
-    surf.mask = mask;
+    surf.contact = mask;
     out
 }
 

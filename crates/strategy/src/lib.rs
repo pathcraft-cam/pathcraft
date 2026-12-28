@@ -17,6 +17,7 @@
 pub mod adaptive;
 pub mod area;
 pub mod chamfer;
+pub mod contact;
 mod context;
 pub mod drill;
 pub mod dropcutter;

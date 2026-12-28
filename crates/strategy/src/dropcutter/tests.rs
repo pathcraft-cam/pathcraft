@@ -700,10 +700,12 @@ fn the_chains_link_with_plunges_and_refuse_leads() {
 }
 
 #[test]
-fn a_slope_limit_keeps_the_passes_where_the_footprint_covers_shallow_facets() {
-    // A dome R25 over 16 × 16 mm: slopes up to about 27°. Up to 10° the facets lie within
-    // 25 · sin 10° ≈ 4.34 mm of the axis, so the ball R3 keeps every position within about
-    // 7.34 mm of it, and there exactly the positions of the unlimited raster.
+fn a_slope_limit_keeps_the_passes_whose_contact_lies_on_shallow_facets() {
+    // A dome R25 over 16 × 16 mm: slopes up to about 27°. The ball R3 touches the sphere where
+    // the line from its centre to the ball's meets it, so its contact lies on a facet up to 10°
+    // while its centre is within 28 · sin 10° ≈ 4.86 mm of the axis (D160), and there the
+    // positions are exactly the unlimited raster's. A footprint over those facets kept every
+    // position within 25 · sin 10° + 3 ≈ 7.34 mm.
     let part = cap(25.0, 12.0, 0.0, 120);
     let stock = Aabb3 {
         min: v3(-8.0, -8.0, 0.0),
@@ -718,7 +720,7 @@ fn a_slope_limit_keeps_the_passes_where_the_footprint_covers_shallow_facets() {
     });
     let p = plan(&limited, &c, &part).unwrap();
     assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
-    let reach = 25.0 * m::sin(m::deg_to_rad(10.0)) + 3.0;
+    let reach = 28.0 * m::sin(m::deg_to_rad(10.0));
     let pts: Vec<Vec3> = p
         .toolpath
         .chains
@@ -761,6 +763,87 @@ fn a_slope_limit_keeps_the_passes_where_the_footprint_covers_shallow_facets() {
             "/setups/0/operations/0/kind/dropcutter/slope"
         )
     );
+}
+
+/// A bar shaped like a ruler, 10 mm long: a flat top at z = 3 for |x| < 7, two planar slopes
+/// of about 16° down to z = 1 at |x| = 14, vertical sides below them to the base at z = 0.
+fn ruler_bar() -> Mesh {
+    let section = [
+        (14.0, 0.0),
+        (-14.0, 0.0),
+        (-14.0, 1.0),
+        (-7.0, 3.0),
+        (7.0, 3.0),
+        (14.0, 1.0),
+        (14.0, 0.0),
+    ];
+    let mut b = Builder::default();
+    b.sweep(&section, 0.0, 10.0);
+    for y in [0.0, 10.0] {
+        let ids: Vec<u32> = section[..6]
+            .iter()
+            .map(|&(x, z)| b.v(v3(x, y, z)))
+            .collect();
+        for k in 1..5 {
+            let (a, p, q) = (ids[0], ids[k], ids[k + 1]);
+            let n = (b.vertices[p as usize] - b.vertices[a as usize])
+                .cross(b.vertices[q as usize] - b.vertices[a as usize]);
+            // Outward: -y at the start, +y at the end.
+            if (n.y > 0.0) == (y > 0.0) {
+                b.triangles.push([a, p, q]);
+            } else {
+                b.triangles.push([a, q, p]);
+            }
+        }
+    }
+    b.mesh()
+}
+
+/// The owner's ruler (D160): a raster from 5° to 45° in a stock wider than the bar keeps the
+/// locations whose ball touches the slopes, the ball's centre from 7 + 3 · sin θ to
+/// 14 + 3 · sin θ off the axis, its tip never below where it touches the foot of a slope. A
+/// footprint over the slopes kept the locations beside the bar too, where the ball touches
+/// nothing and rode down to the stock bottom: a slot round the bar.
+#[test]
+fn a_slope_limited_raster_cuts_no_slot_beside_the_part() {
+    let part = ruler_bar();
+    let stock = Aabb3 {
+        min: v3(-16.0, -2.0, 0.0),
+        max: v3(16.0, 12.0, 3.0),
+    };
+    let c = ctx(stock, BALL);
+    let mut r = raster(0.5);
+    r.slope = Some(Slope {
+        min_deg: Some(5.0),
+        max_deg: Some(45.0),
+    });
+    let p = plan(&r, &c, &part).unwrap();
+    let theta = m::atan2(2.0, 7.0);
+    let side = 3.0 * m::sin(theta);
+    let low = 1.0 - 3.0 * (1.0 - m::cos(theta));
+    let pts: Vec<Vec3> = p
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|ch| ch.points[..ch.points.len() - 1].iter().copied())
+        .collect();
+    assert!(pts.len() > 20, "{}", pts.len());
+    let (mut inner, mut outer) = (f64::INFINITY, 0.0f64);
+    for q in &pts {
+        let x = q.x.abs();
+        assert!(
+            x >= 7.0 + side - 0.01 && x <= 14.0 + side + 0.01,
+            "{q} touches no slope"
+        );
+        assert!(q.y >= -0.01 && q.y <= 10.01, "{q} beyond the bar's ends");
+        assert!(q.z >= low - 1e-6, "{q} below the foot of the slope ({low})");
+        inner = inner.min(x);
+        outer = outer.max(x);
+    }
+    assert!(inner < 7.0 + side + 0.05, "{inner}");
+    assert!(outer > 14.0 + side - 0.05, "{outer}");
+    let (dip, _) = worst_dip(&p, &cl(&part, BALL, 0.0), 8);
+    assert!(dip <= CHORD_TOL, "{dip}");
 }
 
 // ---- Rest finishing (M4.9) ----
