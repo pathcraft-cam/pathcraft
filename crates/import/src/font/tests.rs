@@ -238,6 +238,29 @@ fn malformed_svg_fonts_are_errors() {
                 <glyph unicode=\"I\" d=\"M 0 0 L 0 700\"/></font></defs></svg>";
     let f = svg_font::read(font.as_bytes()).unwrap();
     assert!(f.has('I'));
+    // The external DTD is never read: with its system identifier naming a file that is there
+    // and declares an entity, a use of that entity is still undefined.
+    let dir = std::env::temp_dir().join(format!("pathcraft-dtd-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dtd_file = dir.join("ent.dtd");
+    std::fs::write(&dtd_file, "<!ENTITY x \"I\">").unwrap();
+    for system in [
+        dtd_file.display().to_string(),
+        format!("file://{}", dtd_file.display()),
+    ] {
+        let uses = format!(
+            "<!DOCTYPE svg SYSTEM \"{system}\"><svg xmlns=\"http://www.w3.org/2000/svg\"><defs>\
+             <font horiz-adv-x=\"500\"><font-face cap-height=\"700\"/>\
+             <glyph unicode=\"&x;\" d=\"M 0 0 L 0 700\"/></font></defs></svg>"
+        );
+        assert!(svg_font::external_doctype_only(&uses));
+        let err = svg_font::read(uses.as_bytes()).unwrap_err();
+        assert!(
+            err.to_string().contains("unknown entity reference 'x'"),
+            "{system}: {err}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
     // A `[` inside the quoted identifiers is no subset.
     assert!(svg_font::external_doctype_only(
         "<!DOCTYPE svg PUBLIC \"a[b\" 'c[d'><svg/>"

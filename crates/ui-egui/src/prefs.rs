@@ -1213,6 +1213,7 @@ impl Shell {
                                                 answer = Some(a);
                                             }
                                         }
+                                        Group::About => groups::about_rows(ui, &mut f),
                                     }
                                 });
                         });
