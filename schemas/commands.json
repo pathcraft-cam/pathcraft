@@ -16203,6 +16203,19 @@
                 "box"
               ],
               "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A point of a drawing's page in its own frame (M2m.13), as for `box`: an SVG's page (its\n`width` and `height` from the `viewBox`'s corner), a DXF's drawing extents (`$EXTMIN`,\n`$EXTMAX`). A drawing is flat: its page has no height. Only a DXF or SVG part has one.",
+              "properties": {
+                "page": {
+                  "$ref": "#/$defs/BoxPoint"
+                }
+              },
+              "required": [
+                "page"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -16442,7 +16455,7 @@
               "description": "The part's `anchor`, as the job states it."
             },
             "box": {
-              "description": "The part's box in its own frame, `[min, max]`, mm: given for an anchor on its box (its\nfile is read); `null` for `file_zero`, which reads no file.",
+              "description": "The box in the part's own frame the anchor is a point of, `[min, max]`, mm: the part's\nbox for an anchor on its box, a drawing's page for one on its page (its file is read);\n`null` for `file_zero`, which reads no file.",
               "items": {
                 "items": {
                   "format": "double",
