@@ -65,7 +65,7 @@ use pathcraft_tool::Tool;
 pub const DEMO_NOTE: &str = "demo values: check against your tool maker's figures";
 
 /// The notes of a demo tool with presets.
-const PRESET_NOTES: &str = "Demo tool (D58). Presets worked out from TC 9-524 Fundamentals of \
+const PRESET_NOTES: &str = "Demo tool. Presets worked out from TC 9-524 Fundamentals of \
      Machine Tools (US Army, 1996) Tables 8-1, 8-3 and 4-4 for aluminium, and NAVEDTRA 12204-A \
      Machinery Repairman (US Navy, 1993) chapter 3 and Table 7-4 for acrylic; both public \
      domain. Demo values: check against your tool maker's figures. Measure the tool's lengths.";
@@ -106,11 +106,11 @@ fn acrylic() -> FeedPreset {
 }
 
 /// The notes of the demo V-bit and engraver (module note).
-const ENGRAVING_NOTES: &str = "Demo tool (D58) without feed presets, for engraving: the line \
+const ENGRAVING_NOTES: &str = "Demo tool without feed presets, for engraving: the line \
      it cuts is as wide as the cone is at the depth of the cut. Measure the tool's angle, tip \
      and lengths.";
 /// The notes of the demo chamfer mill (module note).
-const CHAMFER_NOTES: &str = "Demo tool (D58) without feed presets, for the `chamfer` \
+const CHAMFER_NOTES: &str = "Demo tool without feed presets, for the `chamfer` \
      operation. Measure the tool's angle, tip and lengths.";
 
 fn tool(number: u32, name: &str, cutter: Cutter, shank: f64, lengths: [f64; 3]) -> Tool {
@@ -175,7 +175,7 @@ pub fn demo_library() -> ToolLibrary {
                 )),
                 presets: Vec::new(),
                 demo: true,
-                notes: "Demo tool (D58) without feed presets: the public tables PathCraft's \
+                notes: "Demo tool without feed presets: the public tables PathCraft's \
                         demo presets come from cover end mills from 1/4 in and warn that small \
                         end mills need lighter feeds. Take this tool's feeds from its maker. \
                         Measure the tool's lengths."

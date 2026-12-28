@@ -505,9 +505,10 @@ fn check_open(
                     code::UNSUPPORTED,
                     pointer,
                     format!(
-                        "contour {no} is open and leaves the part's outline at {p}: the outline is \
+                        "contour {no} is open and leaves the part's outline at {}: the outline is \
                          the drawing's closed regions, and an open curve machined outside them \
                          would be cut where nesting may place another part",
+                        crate::place(p),
                         no = crate::contour_number(i)
                     ),
                 ))
