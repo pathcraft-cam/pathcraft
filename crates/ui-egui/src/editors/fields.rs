@@ -1974,6 +1974,48 @@ fn preset_fields() -> Vec<Field> {
     ]
 }
 
+/// The tool's holder stack (M2n.4, `tool.holder`): its sections from the tip upwards, each a
+/// cylinder or a cone between two heights above the tip, as the tool format has them. Every
+/// number is typed in: a holder is measured, and none has a default. No section leaves the
+/// holder out, and the tool is then one without holder data (architecture §3, "Tool"; D123).
+fn holder_field() -> Field {
+    Field::new(
+        "Holder sections",
+        "/tool/holder",
+        Kind::List {
+            item: "holder section".to_owned(),
+            fields: vec![
+                Field::req("Section bottom (mm)", "/z0")
+                    .hint("Height of the section's lower end above the tool tip")
+                    .tooltip(
+                        "At least the stickout, and at least the top of the section before \
+                         it: the sections stand one above the other.",
+                    ),
+                Field::req("Section top (mm)", "/z1")
+                    .hint("Height of the section's upper end above the tool tip")
+                    .tooltip("Above the section's bottom."),
+                Field::req("Bottom diameter (mm)", "/d0")
+                    .hint("The section's diameter at its lower end")
+                    .tooltip("Above 0."),
+                Field::req("Top diameter (mm)", "/d1")
+                    .hint("The section's diameter at its upper end")
+                    .tooltip(
+                        "Above 0. The bottom diameter again for a cylinder (a collet nut, a \
+                         holder's body), another for a cone.",
+                    ),
+            ],
+        },
+    )
+    .hint("The collet nut and holder above the stickout, as measured, from the tip upwards")
+    .tooltip(
+        "Verification checks each section against the stock, the part and the fixtures and \
+         reports a holder that would hit them. Only what is described here is checked: a tool \
+         without sections has no holder to check, and neither has a gap between sections or \
+         the height above the last one. Rapids that stay low (retract: minimum) keep what is \
+         not described above the setup's highest stock and fixture.",
+    )
+}
+
 /// The fields of a tool library entry.
 #[cfg(test)]
 pub(crate) fn tool_fields() -> Vec<Field> {
@@ -2128,6 +2170,7 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                     ),
             ],
         ),
+        Field::section("Holder", vec![holder_field()]),
         Field::section(
             "Feeds per material",
             vec![
