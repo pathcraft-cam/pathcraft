@@ -28,9 +28,10 @@
 //!   [`MAX_HOLDER`]) is left out or simplified with a note ([`Drawing::notes`]), shown under the
 //!   picture. Nothing is drawn differently from the values without saying so.
 
-use pathcraft_geom::m;
 use pathcraft_tool::Cutter;
 use pathcraft_tool::Tool;
+use pathcraft_tool::outline;
+pub use pathcraft_tool::outline::MAX_TEETH;
 
 mod link;
 pub(crate) use link::drawing_ui;
@@ -39,23 +40,6 @@ pub mod widget;
 /// A point of the side view in mm: ρ (the distance from the axis) and h (the height above the
 /// tip).
 pub type Point = [f64; 2];
-
-/// The steps a rounding (a ball, a bull-nose corner) is sampled in, even in angle, and a thread
-/// mill's lower side, closing up towards the rim.
-const ARC_STEPS: u32 = 256;
-
-/// How often the first step of a rounding is halved towards its start. There the rounding
-/// leaves the flat end (or the axis) level, and a chord from its start would lie inside the
-/// tool by a share of the step's angle; halved this often the share is far below a line's
-/// width.
-const ARC_HALVINGS: u32 = 10;
-
-/// The steps one tooth of a thread mill is sampled in, between its exact break points.
-const TOOTH_STEPS: u32 = 64;
-
-/// The most teeth of a thread mill drawn one by one; a tool with more shows them as a block of
-/// the crest diameter, with a note.
-pub const MAX_TEETH: u32 = 64;
 
 /// The most holder sections drawn; the rest are left out, with a note.
 pub const MAX_HOLDER: usize = 64;
@@ -221,132 +205,34 @@ fn field_label(field: &str) -> &'static str {
     }
 }
 
-/// The radii the lower envelope is sampled at, rising from the axis to the rim `big_r`: the
-/// kind's break points exactly, and a rounding in steps that close up towards the rim, where
-/// it turns upright.
-fn envelope_radii(cutter: &Cutter, big_r: f64) -> Vec<f64> {
-    let mut radii = vec![0.0, big_r];
-    if let Some(corner) = cutter.corner_radius()
-        && corner > 0.0
-        && corner <= big_r
-    {
-        // Even in angle from where the rounding leaves the flat end to the rim, and the first
-        // step halved again and again towards its start.
-        let step = std::f64::consts::FRAC_PI_2 / f64::from(ARC_STEPS);
-        let at = |angle: f64| big_r - corner + corner * m::sin(angle);
-        radii.extend((0..=ARC_STEPS).map(|j| at(step * f64::from(j))));
-        let mut angle = step;
-        for _ in 0..ARC_HALVINGS {
-            angle /= 2.0;
-            radii.push(at(angle));
-        }
-    }
-    if let Some(tip) = cutter.tip_diameter() {
-        radii.push(tip / 2.0);
-    }
-    if let Some(form) = cutter.thread_form() {
-        // Straight but for a rounded crest, which turns upright at the rim: u in 0..=1 to
-        // 1 − (1 − u)², dense towards the rim.
-        let eased = |j: u32| {
-            let rest = 1.0 - f64::from(j) / f64::from(ARC_STEPS);
-            1.0 - rest * rest
-        };
-        radii.push(form.neck_radius());
-        radii.extend((0..=ARC_STEPS).map(|j| big_r * eased(j)));
-    }
-    radii.retain(|r| r.is_finite() && (0.0..=big_r).contains(r));
-    radii.sort_by(f64::total_cmp);
-    radii.dedup();
-    radii
-}
-
-/// The heights a thread mill's side is sampled at above `from` (the first crest's lower edge):
-/// every tooth's crest edges and where its flanks meet the core or the next tooth's exactly,
-/// and [`TOOTH_STEPS`] steps a tooth between them.
-fn tooth_heights(form: &pathcraft_tool::ThreadForm, from: f64) -> Vec<f64> {
-    let teeth = form.teeth().min(MAX_TEETH);
-    let top = form.teeth_height();
-    let c0 = form.crest_height(0);
-    let crest = c0 - from;
-    // A flank ends at the core, c0 from the tooth's centre, or at the next tooth's, half a
-    // pitch from it, whichever is nearer.
-    let reach = if form.pitch() > 0.0 {
-        c0.min(form.pitch() / 2.0)
-    } else {
-        c0
-    };
-    let steps = teeth.saturating_mul(TOOTH_STEPS);
-    let mut heights: Vec<f64> = (0..=steps)
-        .map(|i| from + (top - from) * f64::from(i) / f64::from(steps.max(1)))
-        .collect();
-    for k in 0..teeth {
-        let c = form.crest_height(k);
-        heights.extend([c - reach, c - crest, c, c + crest, c + reach]);
-    }
-    heights.retain(|h| h.is_finite() && *h > from && *h <= top);
-    heights.sort_by(f64::total_cmp);
-    heights.dedup();
-    heights
-}
-
-/// The cutter's half outline up to `top` and the notes it gives rise to.
+/// The cutter's half outline up to `top` and the notes it gives rise to
+/// ([`pathcraft_tool::outline`]).
 fn cutter_outline(
     cutter: &Cutter,
     big_r: f64,
     top: f64,
 ) -> Result<(Vec<Point>, Vec<String>), String> {
-    let mut notes = Vec::new();
-    let mut points: Vec<Point> = Vec::new();
-    let mut cut_short = false;
-    for rho in envelope_radii(cutter, big_r) {
-        let Some(h) = cutter.profile(rho) else {
-            continue;
-        };
-        if h > top {
-            cut_short = true;
-            break;
-        }
-        points.push([rho, h]);
-    }
-    let Some(&[rim, rim_h]) = points.last() else {
+    let Some(o) = outline::outline(cutter, big_r, top) else {
         return Err(format!(
             "the values of the {} give no shape",
             cutter.kind_name()
         ));
     };
-    if let Some(form) = cutter.thread_form() {
-        let neck = form.neck_radius();
-        if form.teeth() > MAX_TEETH {
-            // The teeth as a block from the first crest's lower edge to the last one's upper.
-            points.push([rim, form.teeth_height() - rim_h]);
-            notes.push(format!(
-                "{} teeth are too many to draw one by one: they are shown as a block of the \
-                 cutter diameter",
-                form.teeth()
-            ));
-        } else {
-            for h in tooth_heights(&form, rim_h) {
-                if let Some(r) = form.section_radius(h) {
-                    points.push([r, h]);
-                }
-            }
-        }
-        points.push([neck, form.teeth_height()]);
-        points.push([neck, form.neck_top()]);
-    } else if cut_short {
-        // The flutes end before the cutter is as wide as its diameter.
-        if let Some(r) = cutter.section_radius(top).filter(|r| r.is_finite()) {
-            points.push([r, top]);
-        }
+    let mut notes = Vec::new();
+    if let (true, Some(form)) = (o.teeth_as_block, cutter.thread_form()) {
+        notes.push(format!(
+            "{} teeth are too many to draw one by one: they are shown as a block of the \
+             cutter diameter",
+            form.teeth()
+        ));
+    }
+    if o.cut_short {
         notes.push(format!(
             "The flutes end below the height where the {} reaches its diameter",
             cutter.kind_name()
         ));
-    } else if rim_h < top {
-        points.push([rim, top]);
     }
-    points.dedup();
-    Ok((points, notes))
+    Ok((o.points, notes))
 }
 
 /// The holder's sections that are frusta standing at or above the stickout, and a note for

@@ -575,6 +575,7 @@ fn facing_end_to_end() {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        thread_faces: None,
         part_edges: None,
     };
     let f = Facing {

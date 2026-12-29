@@ -3,7 +3,7 @@
   "schema": "pathcraft.job/1",
   "meta": {
     "name": "36-engrave-text",
-    "notes": "A line of text, TEXT, engraved 0.2 mm deep with a sharp 90 degree V-bit into a 40 x 20 x 5 mm plate: capitals 6 mm tall, 0.6 mm apart, centred on (20, 7). The font is the corpus font pathcraft-corpus-lines, generated in code and read from PATHCRAFT_FONTS_DIR (fonts are never committed). Verified against a 3D model of the engraved plate generated in code (verify_part)."
+    "notes": "A line of text, TEXT, engraved 0.2 mm deep with a sharp 90 degree V-bit into a 40 x 20 x 5 mm plate: size 6, 0.6 mm apart, centred on (20, 7). The font is HersheySans1, one of the single-line fonts built into PathCraft, so it runs without a font directory; its stated cap height is 500 units and its capitals are drawn 662 units tall, so they come out 7.9 mm tall. Verified against a 3D model of the engraved plate generated in code (verify_part)."
   },
   "machine": {
     "ref": {
@@ -36,7 +36,7 @@
       "id": "engraved",
       "source": {
         "path": "part.stl",
-        "sha256": "efe6fc7cb83e133c3e44d96219983f7a363feb920a5bff589f1397ca6fe0e4e0",
+        "sha256": "82167a4bf5a274d908d440f50615e7cfa4ee430fd8b3cc9c1ab12ff8e0b263bd",
         "format": "stl"
       }
     }
@@ -82,7 +82,7 @@
           "geometry": {
             "text": {
               "content": "TEXT",
-              "font": "pathcraft-corpus-lines",
+              "font": "HersheySans1",
               "size": 6,
               "spacing": 0.6,
               "align": "center",

@@ -3,10 +3,12 @@
 //!
 //! The font is a file stem: `<stem>.svg` (an SVG 1.1 font) or `<stem>.jhf` (a Hershey font) in
 //! the directory the front end names (`Ctx::fonts_dir`, from `PATHCRAFT_FONTS_DIR`), read
-//! through the host, so the engine touches no file system or environment itself. Fonts are
-//! never part of PathCraft (golden rule 8): without the directory, or without a file of the
-//! stem in it, the run stops with `font_missing`; a stem with a file of each format is
-//! `font_invalid`, never a silent choice (golden rule 2). The text lies in the plane of the
+//! through the host, so the engine touches no file system or environment itself. A stem the
+//! directory does not hold, or any stem without a directory, is looked up among the fonts built
+//! into PathCraft ([`crate::bundled_fonts`], D153), so the directory's font of a stem is used
+//! in place of the built-in one; a stem in neither stops the run with `font_missing`, and a
+//! stem with a file of each format in the directory is `font_invalid`, never a silent choice
+//! (golden rule 2). The text lies in the plane of the
 //! setup's workpiece frame normal to the tool axis; the engrave strategy refuses every tool axis
 //! but +Z (`unsupported_axis_mode`, golden rule 7).
 
@@ -47,15 +49,30 @@ fn candidates(dir: &str, stem: &str) -> [(String, bool); 2] {
 /// reason, never passed over for the other format (golden rule 2).
 pub(crate) fn load(ctx: &Ctx, text: &Text, at: &Location) -> Result<Loaded, CommandError> {
     let stem = &text.font;
+    let built_in = || {
+        crate::bundled_fonts::font(stem).map(|bytes| {
+            (
+                format!("{}{stem}.svg", crate::bundled_fonts::BUILTIN_FONTS),
+                true,
+                bytes.to_vec(),
+            )
+        })
+    };
+    let names = || crate::bundled_fonts::stems().join(", ");
     let Some(dir) = ctx.fonts_dir.as_deref().filter(|d| !d.is_empty()) else {
-        return Err(CommandError::new(
-            code::FONT_MISSING,
-            format!(
-                "engraved text needs the font `{stem}`, and no font directory is set: set \
-                 PATHCRAFT_FONTS_DIR to a directory holding `{stem}.svg` or `{stem}.jhf`"
-            ),
-        )
-        .at(at.clone()));
+        let Some(found) = built_in() else {
+            return Err(CommandError::new(
+                code::FONT_MISSING,
+                format!(
+                    "engraved text needs the font `{stem}`, which is not built in ({}), and no \
+                     font directory is set: set PATHCRAFT_FONTS_DIR to a directory holding \
+                     `{stem}.svg` or `{stem}.jhf`",
+                    names()
+                ),
+            )
+            .at(at.clone()));
+        };
+        return finish(found, at);
     };
     let mut found: Vec<(String, bool, Vec<u8>)> = Vec::new();
     let mut absent: Vec<String> = Vec::new();
@@ -72,18 +89,22 @@ pub(crate) fn load(ctx: &Ctx, text: &Text, at: &Location) -> Result<Loaded, Comm
             }
         }
     }
-    let (path, svg, bytes) = match found.len() {
-        0 => {
-            return Err(CommandError::new(
-                code::FONT_MISSING,
-                format!(
-                    "no font `{stem}` in PATHCRAFT_FONTS_DIR ({dir}): neither `{stem}.svg` nor \
-                     `{stem}.jhf` is there ({}); fonts are never part of PathCraft",
-                    absent.join(", ")
-                ),
-            )
-            .at(at.clone()));
-        }
+    let found = match found.len() {
+        0 => match built_in() {
+            Some(f) => f,
+            None => {
+                return Err(CommandError::new(
+                    code::FONT_MISSING,
+                    format!(
+                        "no font `{stem}` in PATHCRAFT_FONTS_DIR ({dir}): neither `{stem}.svg` \
+                         nor `{stem}.jhf` is there ({}), and it is not built in ({})",
+                        absent.join(", "),
+                        names()
+                    ),
+                )
+                .at(at.clone()));
+            }
+        },
         1 => found.remove(0),
         _ => {
             return Err(CommandError::new(
@@ -96,6 +117,14 @@ pub(crate) fn load(ctx: &Ctx, text: &Text, at: &Location) -> Result<Loaded, Comm
             .at(at.clone()));
         }
     };
+    finish(found, at)
+}
+
+/// Reads the font file found: (its path, whether it is an SVG font, its bytes).
+fn finish(
+    (path, svg, bytes): (String, bool, Vec<u8>),
+    at: &Location,
+) -> Result<Loaded, CommandError> {
     let read = if svg {
         font::svg_font::read(&bytes)
     } else {

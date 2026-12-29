@@ -1378,6 +1378,8 @@ impl Shell {
             // The job's inline machine, in the Machine node's inspector (M2n.1).
             "machine" if j.job["machine"].get("inline").is_some() => Selection::Machine,
             "new-tool" => Selection::NewTool,
+            "laser" if j.position("lasers", id).is_some() => Selection::Laser(id.to_owned()),
+            "new-laser" => Selection::NewLaser,
             _ => return false,
         };
         self.select(node);

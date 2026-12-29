@@ -51,6 +51,7 @@ const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
         crate::machine_library::EDIT_IN_JOB,
     ),
     ("/meta/name", crate::editors::APPLY_JOB),
+    ("/meta/notes", crate::editors::APPLY_JOB),
     // A library tool copied into the job names its library (D119, `library_link`).
     ("/libraries", "Add to job"),
     ("/tools/*/library", "Add to job"),
@@ -85,7 +86,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         Class::D,
         "architecture §3: the format's identifier",
     ),
-    ("/lasers", Class::C, "M2m.3: lasers in the app"),
     (
         "/machine/inline/$schema",
         Class::D,
@@ -96,7 +96,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         Class::D,
         "architecture §5: no override is defined yet",
     ),
-    ("/meta/notes", Class::C, "M2n.7: the job's notes"),
     (
         "/parts/*/source",
         Class::C,
@@ -558,6 +557,12 @@ fn job_pointers(kinds: &BTreeSet<String>) -> BTreeSet<String> {
         &mut out,
     );
     out.extend(machine_pointers());
+    // The job's lasers (M2m.3).
+    pointers(
+        &crate::editors::fields::laser_entry_fields(),
+        "/lasers/*",
+        &mut out,
+    );
     out
 }
 
