@@ -4,7 +4,7 @@
 //! smooth surface) and on a STEP part (exact cylinders); faces of two cylinders, a planar face,
 //! a tilted axis, a `side` that contradicts the faces, heights outside the faces and malformed
 //! entries are errors at their fields, never panics. `job.run` checks the target before
-//! anything is planned; the cutting is M5.54's.
+//! anything is planned, and the strategy cuts it as a drawing's circle (M5.54).
 
 use crate::faces::Faces;
 use crate::faces::ThreadFacesError;
@@ -311,14 +311,21 @@ fn holes_on_a_step_part_are_exact() {
     let faces = Faces::from_runs(&report.face_triangles, mesh.triangle_count()).unwrap();
     let mut found = Vec::new();
     let mut planar = None;
+    let mut corners = 0;
     for k in 0..faces.len() as u32 {
         match target("internal", &mesh, &faces, &[k], Heights::default()) {
             Ok(t) => found.push(t),
             Err(e) if e.message.contains("planar") => planar = planar.or(Some(k)),
+            // The block's rounded vertical edges: a quarter of a cylinder each, no target.
+            Err(e) if e.message.contains("covers only 90.0°") => {
+                assert_eq!(e.at, "/geometry/select/faces", "face {k}: {e:?}");
+                corners += 1;
+            }
             Err(e) => assert_eq!(e.at, "/kind/thread/side", "face {k}: {e:?}"),
         }
     }
     assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(corners, 4);
     for [x, y, r] in holes {
         assert!(
             found
@@ -345,10 +352,11 @@ fn holes_on_a_step_part_are_exact() {
     assert!(e.message.contains(&format!("face {hole}")), "{}", e.message);
 }
 
-/// The tapped block's STL (`thread_tests::bored_block`, Ø 4.9) threaded M6 × 1 on the faces
+/// The tapped block's STL (`thread_tests::bored_block`, Ø 4.92, above the minor diameter's
+/// window) threaded M6 × 1 on the faces
 /// `select`, with `edit` applied to the operation.
 fn stl_job(select: Value, edit: impl Fn(&mut Value)) -> Vec<(&'static str, Vec<u8>)> {
-    let stl = pathcraft_mesh::stl::write_binary(&bored_block(2.45));
+    let stl = pathcraft_mesh::stl::write_binary(&bored_block(2.46));
     let mut op = json!({
         "id": "thread", "tool": "thread-m6", "geometry": {
             "part": "tapped", "select": { "faces": select }, "faces_sha256": sha256::hex(&stl)
@@ -401,20 +409,14 @@ fn pointer(e: &crate::CommandError) -> String {
     }
 }
 
-/// End to end: `job.validate` takes a thread on a mesh part's faces; `job.run` checks its
-/// target before planning (a contradicting side is `invalid_job` at the side, an entry off the
-/// mesh at the entry) and, the target valid, says that cutting it is not implemented yet, at
-/// the selection: nothing is planned, nothing written.
+/// End to end: `job.validate` takes a thread on a mesh part's faces, and `job.run` checks its
+/// target before planning: a contradicting side is `invalid_job` at the side, an entry off the
+/// mesh at the entry, a bottom below the faces at the height. (A valid target is planned, and
+/// verified once the reference derives the thread from the faces, M5.55.)
 #[test]
 fn job_run_checks_the_target_before_planning() {
     let ok = stl_job(json!([BORE]), |_| {});
     call(&ok, "job.validate").unwrap();
-    let e = run(&ok);
-    assert_eq!(e.code, "unsupported", "{e}");
-    assert!(
-        pointer(&e).ends_with("/operations/0/geometry/select"),
-        "{e:?}"
-    );
     let e = run(&stl_job(json!([BORE]), |op| {
         op["kind"]["thread"]["side"] = json!("external");
     }));
@@ -434,6 +436,79 @@ fn job_run_checks_the_target_before_planning() {
         pointer(&e).ends_with("/operations/0/heights/bottom"),
         "{e:?}"
     );
+}
+
+/// M5.54: the strategy cuts a thread on a mesh's bore exactly as on a drawing's circle of the
+/// bore's diameter at its axis: the same program, move for move, with the heights the faces
+/// give (the bore's floor −12 and its top 0 in the workpiece frame) written into the drawing's
+/// job. The strategy's own reading of the target agrees (one thread, its crest at the bore).
+#[test]
+fn a_thread_on_a_bore_is_cut_as_on_its_circle() {
+    let rc = 2.46 / pathcraft_geom::m::cos(std::f64::consts::PI / 256.0);
+    let on_faces = stl_job(json!([BORE]), |_| {});
+    let dxf = crate::corpus_tests::dxf(4, &[], &[(10.0, 10.0, rc)]).into_bytes();
+    let mut job: Value = serde_json::from_slice(&on_faces[1].1).unwrap();
+    job["parts"] = json!([{
+        "id": "tapped",
+        "source": { "path": "plate.dxf", "sha256": sha256::hex(&dxf), "format": "dxf" },
+        "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 15]]
+    }]);
+    let op = &mut job["setups"][0]["operations"][0];
+    op["geometry"] = json!({ "part": "tapped" });
+    op["heights"] = json!({ "bottom": -12, "top": 0 });
+    let on_circle = vec![
+        ("j/plate.dxf", dxf),
+        ("j/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ];
+    let program = |files: &[(&'static str, Vec<u8>)]| {
+        let ctx = crate::tests::ctx_with(files);
+        let source = crate::load::JobSource {
+            path: Some("j/job.json".into()),
+            job: None,
+            session: false,
+        };
+        let loaded = crate::load::load_job(&ctx, &source).unwrap();
+        let g = crate::pipeline::generate(&ctx, &loaded, None).unwrap_or_else(|e| panic!("{e}"));
+        format!("{:?}", g.program)
+    };
+    let (a, b) = (program(&on_faces), program(&on_circle));
+    assert!(a.contains("Arc"), "{a}");
+    // The STL's vertices are f32: the fitted axis lies within 1e-7 mm of the drawn centre, so
+    // every number is compared at 1e-5 mm.
+    assert_eq!(rounded(&a), rounded(&b));
+}
+
+/// `text` with every number in it rounded to 5 decimals (−0 as 0).
+fn rounded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut num = String::new();
+    let flush = |num: &mut String, out: &mut String| {
+        if num.is_empty() {
+            return;
+        }
+        match num.parse::<f64>() {
+            Ok(x) if num.contains('.') => {
+                let r = format!("{:.5}", x);
+                out.push_str(if r == "-0.00000" { "0.00000" } else { &r });
+            }
+            _ => out.push_str(num),
+        }
+        num.clear();
+    };
+    for ch in text.chars() {
+        let continues = ch.is_ascii_digit()
+            || ch == '.'
+            || (ch == '-' && num.is_empty())
+            || ((ch == 'e' || ch == '-') && !num.is_empty() && num.contains('.'));
+        if continues {
+            num.push(ch);
+        } else {
+            flush(&mut num, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut num, &mut out);
+    out
 }
 
 /// M5.55: the verification reference reads a thread on a mesh part's faces by itself
@@ -502,4 +577,74 @@ fn the_reference_reads_a_thread_on_faces_as_the_engine_does() {
     let c0 = 0.0625 + 0.6 * pathcraft_geom::m::tan(std::f64::consts::PI / 6.0);
     assert!((r.z_lo - (e.bottom + c0 - 0.5)).abs() < 1e-9, "{r:?} {e:?}");
     assert!((r.z_hi - e.top).abs() < 1e-9, "{r:?} {e:?}");
+}
+
+/// A wall of `n` flats round a circle of radius `r` about +Z through (10, 10), from z = −12 to
+/// 0, of which only the flats `flats` are built: facing away from the axis (`boss`) or at it.
+fn arc_wall(r: f64, n: usize, flats: std::ops::Range<usize>, boss: bool) -> Mesh {
+    use pathcraft_geom::m;
+    let at = |k: usize, z: f64| {
+        let a = std::f64::consts::TAU * k as f64 / n as f64;
+        Vec3::new(10.0 + r * m::cos(a), 10.0 + r * m::sin(a), z)
+    };
+    let (mut verts, mut tris) = (Vec::new(), Vec::new());
+    for k in flats {
+        let i = verts.len() as u32;
+        verts.extend([at(k, -12.0), at(k + 1, -12.0), at(k + 1, 0.0), at(k, 0.0)]);
+        if boss {
+            tris.extend([[i, i + 1, i + 2], [i, i + 2, i + 3]]);
+        } else {
+            tris.extend([[i, i + 2, i + 1], [i, i + 3, i + 2]]);
+        }
+    }
+    Mesh::new(verts, tris).unwrap()
+}
+
+/// A thread is a full helix: faces that are only part of a cylinder (a rounded corner's quarter
+/// boss, half a hole, a ring with flats missing) are refused at the selection, saying how much
+/// they cover, before anything is planned; a closed ring passes however coarse its flats are
+/// (the gap is measured against the flats' own width).
+#[test]
+fn faces_that_do_not_close_the_circle_are_refused() {
+    for (what, mesh, side, covered) in [
+        (
+            "quarter boss",
+            arc_wall(3.0, 64, 0..16, true),
+            "external",
+            "90.0°",
+        ),
+        (
+            "half hole",
+            arc_wall(2.6, 64, 0..32, false),
+            "internal",
+            "180.0°",
+        ),
+        (
+            "ring missing three flats",
+            arc_wall(3.0, 24, 0..21, true),
+            "external",
+            "315.0°",
+        ),
+    ] {
+        let faces = mesh_faces(&mesh);
+        let e = target(side, &mesh, &faces, &[0], Heights::default()).unwrap_err();
+        assert_eq!(e.code, crate::code::INVALID_JOB, "{what}: {e:?}");
+        assert_eq!(e.at, "/geometry/select/faces", "{what}");
+        assert!(
+            e.message.contains(&format!("covers only {covered}")),
+            "{what}: {e:?}"
+        );
+    }
+    // Closed rings, coarse and fine, hole and boss, are targets.
+    for (n, boss, side) in [
+        (24, true, "external"),
+        (24, false, "internal"),
+        (256, true, "external"),
+        (256, false, "internal"),
+    ] {
+        let mesh = arc_wall(if boss { 2.95 } else { 2.55 }, n, 0..n, boss);
+        let faces = mesh_faces(&mesh);
+        let t = target(side, &mesh, &faces, &[0], Heights::default());
+        assert!(t.is_ok(), "{n} flats, boss {boss}: {t:?}");
+    }
 }

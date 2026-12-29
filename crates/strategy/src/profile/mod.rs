@@ -56,6 +56,7 @@ use pathcraft_geom::Vec2;
 use pathcraft_job::CutDirection;
 use pathcraft_job::Profile;
 use pathcraft_job::ProfileSide;
+use pathcraft_job::TabShape;
 use pathcraft_job::Tabs;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -480,6 +481,19 @@ impl Strategy for Profile {
                     "{step} is more than the flute length {}",
                     ctx.tool.flute_length
                 ),
+            );
+        }
+        // Triangular tabs (D149) are cut from M2k.3 on; until then they are refused, never cut
+        // as rectangles (rule 2).
+        if let Some(Tabs {
+            shape: TabShape::Triangle,
+            ..
+        }) = self.tabs
+        {
+            return err(
+                code::UNSUPPORTED,
+                "/kind/profile/tabs/shape",
+                "triangular tabs are not supported yet; use `rect`".to_owned(),
             );
         }
         // Tabs thinner than asked for, because the stock ends above the profile's bottom.

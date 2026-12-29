@@ -1265,6 +1265,7 @@ impl Shell {
                                                 answer = Some(a);
                                             }
                                         }
+                                        Group::About => groups::about_rows(ui, &mut f),
                                     }
                                 });
                         });
@@ -1664,6 +1665,7 @@ fn new_op_rows(ui: &mut Ui, f: &mut Filter<'_>, draft: &mut Draft) {
     let op = &mut draft.op;
     let any = [
         new_op::RETRACT,
+        new_op::ENTRY,
         new_op::LEAD_IN,
         new_op::LEAD_OUT,
         new_op::ALLOWANCE_XY,
@@ -1695,6 +1697,34 @@ fn new_op_rows(ui: &mut Ui, f: &mut Filter<'_>, draft: &mut Draft) {
             )
         }));
         choice(ui, new_op::RETRACT, &options, &mut op.retract);
+    }
+    if f.show(new_op::ENTRY) {
+        let mut options = vec![(String::new(), new_op::KIND_DEFAULT.to_owned())];
+        options.extend(
+            ["plunge", "ramp", "helix"]
+                .iter()
+                .map(|k| ((*k).to_owned(), crate::labels::ENTRY.text(k).to_owned())),
+        );
+        choice(ui, new_op::ENTRY, &options, &mut op.entry);
+        if matches!(op.entry.as_str(), "ramp" | "helix") {
+            number_row(
+                ui,
+                new_op::ENTRY_ANGLE,
+                "deg",
+                "The slope down into material: above 0, at most 90 and at most the tool's max \
+                 ramp angle",
+                &mut op.entry_angle,
+            );
+        }
+        if op.entry == "helix" {
+            number_row(
+                ui,
+                new_op::ENTRY_RADIUS,
+                length,
+                "The spiral's radius: below the tool radius, so the helix leaves no core",
+                &mut op.entry_r,
+            );
+        }
     }
     for (label, size_label, kind, size) in [
         (

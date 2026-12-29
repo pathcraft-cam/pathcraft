@@ -2028,7 +2028,12 @@ impl View3d {
             } else {
                 "click to add"
             };
-            pick_label(painter, at, format!("{} · {what}", h.describe()));
+            // Its kind and slope against the tool axis (M2m.15), where the scene reads them.
+            let text = match scene.face_kind(&c.part, face) {
+                Some(k) => format!("{} · {} · {what}", h.describe(), groups::kind_words(k)),
+                None => format!("{} · {what}", h.describe()),
+            };
+            pick_label(painter, at, text);
         }
     }
 

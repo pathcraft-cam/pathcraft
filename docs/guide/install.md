@@ -13,7 +13,8 @@ A release has, for Windows, a setup (`…-setup.exe`, installed for your user on
 portable zip; for Linux x86_64, a `.deb` and a portable zip; and `SHA256SUMS`, the checksums of
 them all. No macOS package is released. The portable zip,
 `pathcraft-<version>-<platform>.zip`, holds one folder with the two programs and, in `licences/`, the licence texts (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`,
-`ATTRIBUTION.md`, the licences of the app's fonts, and jagua-rs's MPL-2.0 licence with where
+`ATTRIBUTION.md`, the licences of the app's fonts and the notice of its built-in Hershey
+engraving fonts, and jagua-rs's MPL-2.0 licence with where
 its source is). Unpack it where you keep programs and
 start `pathcraft` from there. To use `pathcraft-cli` from any terminal, put the folder on your
 `PATH`.
