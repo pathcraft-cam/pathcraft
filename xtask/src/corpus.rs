@@ -33,9 +33,14 @@ use std::collections::BTreeMap;
 /// `warnings` counts the report's `warn` findings, from its per-code `counts` (the findings
 /// list itself is capped). A laser program's report (oracle.md §2b) measures the drawing it
 /// burns instead of a stock: `laser_coverage_pct` and `laser_off_track_mm` replace the first
-/// three ([`measure`]). A rotary setup's report gives the coverage per face of the part
+/// three ([`measure`]), and a projected laser line's `laser_focus_off_mm` (the focus's farthest
+/// distance from its surface, oracle.md §2b, D159) is measured where the report gives it. A rotary setup's report gives the coverage per face of the part
 /// (`coverage_by_face`, oracle.md §2 step 4a): `face_coverage_pct` is the lowest of them, read
 /// from the report, never recomputed, and measured only where the report has them (M6.18).
+/// `ignored_leftover_area_mm2` is the area of leftover the job's ignore regions excuse (its tabs
+/// and its declared `verify_ignore` regions, oracle.md §2 and §5): a ceiling that may only
+/// shrink, so a region grown to excuse a defect fails the corpus. A part that excuses nothing
+/// needs no floor of it ([`missing_metrics`]).
 pub const METRICS: &[&str] = &[
     "coverage_pct",
     "face_coverage_pct",
@@ -44,7 +49,12 @@ pub const METRICS: &[&str] = &[
     "warnings",
     "laser_coverage_pct",
     "laser_off_track_mm",
+    "laser_focus_off_mm",
+    "ignored_leftover_area_mm2",
 ];
+
+/// The metrics a part needs no floor of while it measures 0.
+const FLOOR_ONLY_ABOVE_ZERO: &[&str] = &["ignored_leftover_area_mm2"];
 
 /// Whether a floor of `metric` is a minimum (coverage) or a maximum (everything else).
 fn bound_of(metric: &str) -> Bound {
@@ -186,7 +196,11 @@ pub fn missing_metrics(floors: &BTreeMap<String, f64>, measured: &Measured) -> V
     METRICS
         .iter()
         .copied()
-        .filter(|m| measured.contains_key(*m))
+        .filter(|m| {
+            measured
+                .get(*m)
+                .is_some_and(|&v| v != 0.0 || !FLOOR_ONLY_ABOVE_ZERO.contains(m))
+        })
         .filter(|m| {
             !floors
                 .keys()
@@ -426,8 +440,8 @@ pub fn raise(
         }
     }
     for metric in missing_metrics(&current, measured) {
-        // Coverage is a minimum; gouge, leftover, warnings and the off-track distance are
-        // maxima.
+        // Coverage is a minimum; gouge, leftover, warnings, the off-track distance and the
+        // excused area are maxima.
         let k = match bound_of(metric) {
             Bound::Min => format!("min_{metric}"),
             Bound::Max => format!("max_{metric}"),
@@ -466,6 +480,19 @@ pub fn measure(result: &Value) -> Result<Measured, String> {
     };
     for &(metric, name) in names {
         m.insert(metric.to_owned(), num(&metrics[name], name)?);
+    }
+    // A projected laser line's focus off its surface (D159), where the report gives it.
+    if laser && !metrics["laser_focus_off_mm"].is_null() {
+        let d = num(&metrics["laser_focus_off_mm"], "laser_focus_off_mm")?;
+        m.insert("laser_focus_off_mm".to_owned(), d);
+    }
+    // The area the ignore regions excuse, where the report gives it (a laser report has none).
+    if !laser && !metrics["ignored_leftover_area_mm2"].is_null() {
+        let a = num(
+            &metrics["ignored_leftover_area_mm2"],
+            "ignored_leftover_area_mm2",
+        )?;
+        m.insert("ignored_leftover_area_mm2".to_owned(), a);
     }
     // The lowest coverage of a face; a face without samples has no coverage and is not one.
     if let Some(faces) = metrics.get("coverage_by_face") {
@@ -898,6 +925,69 @@ mod tests {
         assert!(!measure(&none).unwrap().contains_key("face_coverage_pct"));
     }
 
+    /// The area ignore regions excuse (oracle.md §5): read from the report, a ceiling that
+    /// `floors --raise` sets where it is above 0, that a part measuring 0 needs no floor of, and
+    /// that a larger area misses.
+    #[test]
+    fn the_excused_area_is_a_ceiling_of_the_parts_that_excuse_any() {
+        let report = |area: f64| {
+            json!({ "value": { "report": {
+                "metrics": { "coverage_pct": 100.0, "max_gouge_mm": 0.0, "max_leftover_mm": 0.0,
+                             "ignored_leftover_area_mm2": area },
+                "findings": [], "counts": {}
+            } } })
+        };
+        assert_eq!(
+            parse_floor("max_ignored_leftover_area_mm2").unwrap(),
+            (Bound::Max, "ignored_leftover_area_mm2")
+        );
+        let floors = BTreeMap::from([
+            ("min_coverage_pct".to_owned(), 100.0),
+            ("max_gouge_mm".to_owned(), 0.0),
+            ("max_leftover_mm".to_owned(), 0.0),
+            ("max_warnings".to_owned(), 0.0),
+        ]);
+        // Nothing excused: no floor asked for.
+        let none = measure(&report(0.0)).unwrap();
+        assert_eq!(none["ignored_leftover_area_mm2"], 0.0);
+        assert!(missing_metrics(&floors, &none).is_empty());
+        // Some excused: the floor is asked for and set to the measured area.
+        let some = measure(&report(18.96)).unwrap();
+        assert_eq!(
+            missing_metrics(&floors, &some),
+            ["ignored_leftover_area_mm2"]
+        );
+        let mut e = json!({ "floors": floors.clone() });
+        let changed = raise(&mut e, None, &some).unwrap();
+        assert_eq!(changed, ["max_ignored_leftover_area_mm2: set to 18.96"]);
+        let set = super::floors(&e).unwrap();
+        assert!(check_metrics(&set, &some).is_empty());
+        // A region grown to excuse more misses it; one that excuses less raises it.
+        let more = measure(&report(19.0)).unwrap();
+        assert_eq!(
+            check_metrics(&set, &more),
+            ["max_ignored_leftover_area_mm2: measured 19, floor 18.96"]
+        );
+        let less = measure(&report(12.0)).unwrap();
+        assert_eq!(
+            raise(&mut e, None, &less).unwrap(),
+            ["max_ignored_leftover_area_mm2: 18.96 -> 12"]
+        );
+        // The floor stays checked once set, though the part excuses nothing any more.
+        assert!(check_metrics(&super::floors(&e).unwrap(), &none).is_empty());
+        // A report without the metric (an older oracle's) does not measure it.
+        let mut old = report(0.0);
+        old["value"]["report"]["metrics"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ignored_leftover_area_mm2");
+        assert!(
+            !measure(&old)
+                .unwrap()
+                .contains_key("ignored_leftover_area_mm2")
+        );
+    }
+
     /// A laser program's report: its drawing's coverage and off-track distance replace the
     /// stock's metrics, floors are asked only for what it measures, and a new set gets them.
     #[test]
@@ -926,5 +1016,13 @@ mod tests {
                     "max_laser_off_track_mm": 0.0012 })
         );
         assert_eq!(parse_floor("min_laser_coverage_pct").unwrap().0, Bound::Min);
+        // A projected line's focus off its surface (D159), where the report gives it: a
+        // ceiling.
+        let mut r = r;
+        r["value"]["report"]["metrics"]["laser_focus_off_mm"] = json!(0.017);
+        let m = measure(&r).unwrap();
+        assert_eq!(m["laser_focus_off_mm"], 0.017);
+        assert!(missing_metrics(&BTreeMap::new(), &m).contains(&"laser_focus_off_mm"));
+        assert_eq!(parse_floor("max_laser_focus_off_mm").unwrap().0, Bound::Max);
     }
 }

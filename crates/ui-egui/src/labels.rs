@@ -89,6 +89,15 @@ pub(crate) const CORNER_Z: Table = Table {
     rows: &[("top", "top"), ("bottom", "bottom")],
 };
 
+/// The frame a fixture is given in (M2l.6).
+pub(crate) const FIXTURE_FRAME: Table = Table {
+    def: "FixtureFrame",
+    rows: &[
+        ("workpiece", "Workpiece: moves with the part (default)"),
+        ("machine", "Machine: stays on the table"),
+    ],
+};
+
 /// The controller's work offsets.
 pub(crate) const REGISTER: Table = Table {
     def: "WcsRegister",
@@ -134,6 +143,12 @@ pub(crate) const PROFILE_SIDE: Table = Table {
         ("inside", "Inside"),
         ("on", "On the line"),
     ],
+};
+
+/// The section of a profile's tabs (D149).
+pub(crate) const TAB_SHAPE: Table = Table {
+    def: "TabShape",
+    rows: &[("rect", "Rectangle"), ("triangle", "Triangle")],
 };
 
 /// The side a chamfer's tool runs on.
@@ -250,6 +265,7 @@ pub(crate) const CUTTER: Table = Table {
         ("chamfer", "Chamfer mill"),
         ("engraver", "Engraver"),
         ("thread_mill", "Thread mill"),
+        ("drill", "Drill"),
     ],
 };
 
@@ -296,6 +312,7 @@ pub(crate) const ALL: &[&Table] = &[
     &DIRECTION,
     &WATERLINE_ORDER,
     &PROFILE_SIDE,
+    &TAB_SHAPE,
     &CHAMFER_SIDE,
     &THREAD_SIDE,
     &THREAD_HAND,

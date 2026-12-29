@@ -246,9 +246,10 @@ pub enum Origin {
 #[derive(Debug, Clone, Default)]
 pub struct ToolLibrary {
     pub tools: Vec<Value>,
-    /// The library's laser heads (`{ id, laser, demo, notes }`, M5.10). Nothing edits them
-    /// yet: they are read, counted in the library window and written back with every change
-    /// to the tools, so a library that holds lasers keeps them.
+    /// The library's laser heads (`{ id, laser, demo, notes }`, M5.10). The library window
+    /// does not edit them: they are read, counted in it and written back with every change to
+    /// the tools, so a library that holds lasers keeps them; the new laser editor copies one
+    /// into a job (M2m.3).
     pub lasers: Vec<Value>,
     pub origin: Origin,
     /// An import waiting on the prompt (M2d.7).
@@ -825,8 +826,8 @@ impl Shell {
             directory: self.save_dir(),
             file_name: None,
         };
-        if let Some(path) = self.pick(false, request) {
-            self.import_library_from(&path);
+        if let Some(path) = self.pick(crate::path_prompt::PathFor::LibraryImport, request) {
+            self.picked(crate::path_prompt::PathFor::LibraryImport, path);
         }
     }
 
@@ -1011,13 +1012,9 @@ impl Shell {
             directory: self.save_dir(),
             file_name: Some("tools.json".to_owned()),
         };
-        let Some(mut path) = self.pick(true, request) else {
-            return;
-        };
-        if crate::files::extension(&path).is_empty() {
-            path.push_str(".json");
+        if let Some(path) = self.pick(crate::path_prompt::PathFor::LibraryExport, request) {
+            self.picked(crate::path_prompt::PathFor::LibraryExport, path);
         }
-        self.export_library_to(&path);
     }
 
     /// `tools.save` of the library shown to `path`.

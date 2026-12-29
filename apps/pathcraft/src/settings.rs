@@ -117,6 +117,10 @@ impl Settings for ConfigStore {
             None => Path::new(path).is_file(),
         }
     }
+
+    fn is_dir(&self, path: &str) -> bool {
+        !path.starts_with(pathcraft_mcp::library::BUILTIN) && Path::new(path).is_dir()
+    }
 }
 
 /// The start screen's examples (`pathcraft_mcp::library::examples`): the jobs of
@@ -166,6 +170,23 @@ mod tests {
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         move |k| m.get(k).cloned()
+    }
+
+    /// A font the start screen would mark is present when the directory holds it as the
+    /// engine reads it, `<stem>.svg` or `<stem>.jhf` (D153).
+    #[test]
+    fn a_font_is_present_by_either_file() {
+        let dir = std::env::temp_dir().join(format!("pathcraft-fonts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!font_present(None, "lines"));
+        assert!(!font_present(Some(&dir), "lines"));
+        for ext in ["svg", "jhf"] {
+            let file = dir.join(format!("lines.{ext}"));
+            std::fs::write(&file, "font").unwrap();
+            assert!(font_present(Some(&dir), "lines"), "{ext}");
+            std::fs::remove_file(&file).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

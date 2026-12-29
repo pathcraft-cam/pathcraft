@@ -297,6 +297,16 @@ impl ToolModel {
                 max_ramp_deg: ramp,
             });
         }
+        // A drill (D151) is not read yet: its cone tip and the check that it moves in material
+        // only along the tool axis come with roadmap M2l.22. Until then it is refused, never
+        // read as another cutter.
+        if let Cutter::Drill { .. } = t.cutter {
+            return Err(
+                "a drill is not supported by the verifier yet: its cone tip and its moves along \
+                 the tool axis are not modelled"
+                    .to_string(),
+            );
+        }
         let cone = match t.cutter {
             Cutter::Vbit { d, angle, tip_d } | Cutter::Chamfer { d, angle, tip_d } => {
                 Some((d, angle, tip_d, "tip_d"))
@@ -305,6 +315,7 @@ impl ToolModel {
             Cutter::Flat { .. }
             | Cutter::Ball { .. }
             | Cutter::Bull { .. }
+            | Cutter::Drill { .. }
             | Cutter::ThreadMill { .. } => None,
         };
         if let Some((d, angle, tip, tip_name)) = cone {
@@ -357,6 +368,7 @@ impl ToolModel {
             Cutter::Vbit { .. }
             | Cutter::Chamfer { .. }
             | Cutter::Engraver { .. }
+            | Cutter::Drill { .. }
             | Cutter::ThreadMill { .. } => {
                 return Err(format!("{} read as an end mill", t.cutter.kind_name()));
             }
@@ -443,6 +455,7 @@ pub fn thread_mill_data(t: &Tool) -> Option<crate::thread::MillData> {
         | Cutter::Bull { .. }
         | Cutter::Vbit { .. }
         | Cutter::Chamfer { .. }
-        | Cutter::Engraver { .. } => None,
+        | Cutter::Engraver { .. }
+        | Cutter::Drill { .. } => None,
     }
 }

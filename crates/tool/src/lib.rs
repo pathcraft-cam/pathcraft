@@ -19,6 +19,9 @@
 //! always the **included angle**, the full angle between opposite flanks (a 90° V-bit cuts a
 //! groove whose walls stand 90° apart), as the bits are sold; t for 90° is exactly 1.
 //!
+//! A drill (`drill`, D151) is a cone of its included `point_angle` from a sharp tip (a = 0) up
+//! to its diameter, then the cylinder: the cone kinds' formulas with a = 0.
+//!
 //! The thread mill (`thread_mill`) is a form tooth, or a row of them, on a neck narrower than
 //! the teeth: the radius of its section is not monotonic in height. Its shape, with its own
 //! `Source:` note (ISO 68-1), is the `thread` module's.
@@ -33,6 +36,7 @@
 )]
 
 mod laser;
+pub mod outline;
 mod thread;
 
 pub use laser::Laser;
@@ -48,7 +52,7 @@ use thread::ThreadData;
 pub use thread::ThreadForm;
 
 /// The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer
-/// mill, engraver) and the thread mill. A drill follows with the strategy and oracle check that use it (roadmap M5).
+/// mill, engraver), the thread mill and the drill (D151).
 /// Which operations accept which shape is each operation's decision (architecture §3, "Tool").
 /// `d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).
 ///
@@ -138,6 +142,17 @@ pub enum Cutter {
         /// Length of the neck (mm) from the top of the teeth to the shank, at least 0.
         neck_len: f64,
     },
+    /// Twist drill of diameter `d` (mm) with a pointed tip of included angle `point_angle`
+    /// (D151): a cone from a sharp point up to the body diameter, then the cylinder. It cuts at
+    /// its centre, and a hole's depth is its tip's, as a drill cycle reads Z. No operation takes
+    /// it yet (roadmap M2l.23).
+    Drill {
+        /// Diameter (mm), above 0.
+        d: f64,
+        /// Included angle (degrees) of the point, above 0 and below 180: 118 or 135 for most
+        /// twist drills. Required: no default (D151).
+        point_angle: f64,
+    },
 }
 
 /// A cone kind's shape in one place: half its tip diameter `a`, the tangent `t` of its half
@@ -189,14 +204,15 @@ impl Cutter {
             | Cutter::Vbit { d, .. }
             | Cutter::Chamfer { d, .. }
             | Cutter::Engraver { d, .. }
-            | Cutter::ThreadMill { d, .. } => d,
+            | Cutter::ThreadMill { d, .. }
+            | Cutter::Drill { d, .. } => d,
         }
     }
 
     /// The radius of the rounding where an end mill's bottom meets its side: 0 for a flat end
     /// mill, d/2 for a ball, `r` for a bull-nose. `None` for the cone kinds, whose flank is no
     /// rounding: a caller that models end mills must refuse them, never take a cone for a flat.
-    /// `None` for the thread mill too.
+    /// `None` for the thread mill and the drill too.
     pub fn corner_radius(&self) -> Option<f64> {
         match *self {
             Cutter::Flat { .. } => Some(0.0),
@@ -205,12 +221,13 @@ impl Cutter {
             Cutter::Vbit { .. }
             | Cutter::Chamfer { .. }
             | Cutter::Engraver { .. }
-            | Cutter::ThreadMill { .. } => None,
+            | Cutter::ThreadMill { .. }
+            | Cutter::Drill { .. } => None,
         }
     }
 
     /// The kind's tag in files: `flat`, `ball`, `bull`, `vbit`, `chamfer`, `engraver`,
-    /// `thread_mill`.
+    /// `thread_mill`, `drill`.
     pub fn kind(&self) -> &'static str {
         match self {
             Cutter::Flat { .. } => "flat",
@@ -220,6 +237,7 @@ impl Cutter {
             Cutter::Chamfer { .. } => "chamfer",
             Cutter::Engraver { .. } => "engraver",
             Cutter::ThreadMill { .. } => "thread_mill",
+            Cutter::Drill { .. } => "drill",
         }
     }
 
@@ -233,21 +251,33 @@ impl Cutter {
             Cutter::Chamfer { .. } => "chamfer mill",
             Cutter::Engraver { .. } => "engraver",
             Cutter::ThreadMill { .. } => "thread mill",
+            Cutter::Drill { .. } => "drill",
         }
     }
 
     /// The cone kinds' included angle (degrees), tip diameter and body diameter; `None` for an
-    /// end mill and the thread mill.
+    /// end mill, the thread mill and the drill (whose point is [`Cutter::drill_point`]).
     fn cone_data(&self) -> Option<(f64, f64, f64)> {
         match *self {
             Cutter::Flat { .. }
             | Cutter::Ball { .. }
             | Cutter::Bull { .. }
-            | Cutter::ThreadMill { .. } => None,
+            | Cutter::ThreadMill { .. }
+            | Cutter::Drill { .. } => None,
             Cutter::Vbit { d, angle, tip_d } | Cutter::Chamfer { d, angle, tip_d } => {
                 Some((angle, tip_d, d))
             }
             Cutter::Engraver { d, angle, tip_flat } => Some((angle, tip_flat, d)),
+        }
+    }
+
+    /// A drill's point: the cone of its `point_angle` from a sharp tip up to its diameter;
+    /// `None` for every other kind and for a point that is no shape (an angle outside
+    /// 0 < angle < 180, a diameter not finite and above 0).
+    fn drill_point(&self) -> Option<Cone> {
+        match *self {
+            Cutter::Drill { d, point_angle } => Cone::new(point_angle, 0.0, d),
+            _ => None,
         }
     }
 
@@ -314,7 +344,8 @@ impl Cutter {
             | Cutter::Bull { .. }
             | Cutter::Vbit { .. }
             | Cutter::Chamfer { .. }
-            | Cutter::Engraver { .. } => false,
+            | Cutter::Engraver { .. }
+            | Cutter::Drill { .. } => false,
             Cutter::ThreadMill { .. } => true,
         }
     }
@@ -358,6 +389,7 @@ impl Cutter {
                 neck_d,
                 neck_len,
             },
+            Cutter::Drill { point_angle, .. } => Cutter::Drill { d, point_angle },
         }
     }
 
@@ -405,6 +437,11 @@ impl Cutter {
                 }
             }
             Cutter::ThreadMill { .. } => self.thread_form()?.lower(rho)?,
+            // The point: a cone from a sharp tip (D151).
+            Cutter::Drill { .. } => {
+                let c = self.drill_point()?;
+                (rho / c.t).min(c.height())
+            }
         };
         z.is_finite().then_some(z)
     }
@@ -455,6 +492,14 @@ impl Cutter {
                 }
             }
             Cutter::ThreadMill { .. } => return None,
+            Cutter::Drill { .. } => {
+                let c = self.drill_point()?;
+                if h >= c.height() {
+                    big_r
+                } else {
+                    (h * c.t).min(big_r)
+                }
+            }
         };
         (rho.is_finite() && rho <= big_r).then_some(rho)
     }
@@ -493,7 +538,7 @@ pub struct Tool {
     pub number: u32,
     pub name: String,
     /// Cutting shape: the end mills `flat`, `ball` and `bull`, the cone kinds `vbit`, `chamfer`
-    /// and `engraver` (angles are included angles).
+    /// and `engraver`, `thread_mill` and `drill` (angles are included angles).
     pub cutter: Cutter,
     /// Measured cutting diameter (mm); replaces the nominal one everywhere when set.
     /// Default: none.
@@ -640,6 +685,33 @@ impl Tool {
                     return err(&format!("cutter.{field}"), message);
                 }
             }
+            Cutter::Drill { d, point_angle } => {
+                positive("cutter.d", d)?;
+                if !(point_angle > 0.0 && point_angle < 180.0) {
+                    return err(
+                        "cutter.point_angle",
+                        format!(
+                            "must be the point's included angle in degrees, above 0 and below \
+                             180, is {point_angle}"
+                        ),
+                    );
+                }
+                if self.cutter.drill_point().is_none() {
+                    return err(
+                        "cutter.point_angle",
+                        format!(
+                            "{point_angle} degrees is too narrow: the point would have no finite \
+                             height"
+                        ),
+                    );
+                }
+                if !self.center_cutting {
+                    return err(
+                        "center_cutting",
+                        "a drill cuts at its centre: center_cutting must be true".to_owned(),
+                    );
+                }
+            }
             Cutter::Bull { d, r } => {
                 positive("cutter.d", d)?;
                 if !(r.is_finite() && r > 0.0) {
@@ -775,6 +847,8 @@ impl Tool {
 
 #[cfg(test)]
 mod cone_tests;
+#[cfg(test)]
+mod drill_tests;
 #[cfg(test)]
 mod thread_tests;
 

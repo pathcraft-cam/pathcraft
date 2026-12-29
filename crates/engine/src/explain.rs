@@ -530,11 +530,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "font_missing",
         "Font not found",
-        "Engraved text names a font by its file stem, and PathCraft found no such font: no font \
-         directory is set (PATHCRAFT_FONTS_DIR), or it holds neither `<stem>.svg` nor \
-         `<stem>.jhf`. PathCraft ships no fonts, so there is nothing to fall back to.",
-        "Set PATHCRAFT_FONTS_DIR to the directory of your single-line fonts and check that the \
-         text's `font` is a file's name there without its extension.",
+        "Engraved text names a font by its file stem, and PathCraft found no such font: it is \
+         none of the nine Hershey fonts built in (HersheySans1 and the others the message lists), \
+         and no font directory is set (PATHCRAFT_FONTS_DIR) or it holds neither `<stem>.svg` \
+         nor `<stem>.jhf`.",
+        "Use a built-in font's name, or set PATHCRAFT_FONTS_DIR to the directory of your \
+         single-line fonts and check that the text's `font` is a file's name there without its \
+         extension.",
     ),
     e(
         "font_invalid",
@@ -719,6 +721,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          for a version that handles it.",
     ),
     e(
+        "ignored_field",
+        "A field the operation does not use",
+        "The operation has a field its kind does not read (a step down on a drill, a lead feed \
+         on a facing). It would have no effect, so the job is refused rather than read as if \
+         it did.",
+        "Remove the field the message names from the operation.",
+    ),
+    e(
         "too_large",
         "Too large",
         "A number of triangles, curves, moves or cells, or a file's size, is above PathCraft's \
@@ -809,6 +819,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          the stock edge; where the pass inside it already reaches the edge, the edge pass is left \
          out, or cut only at the stock's corners, where the pass inside leaves a sliver.",
         "Nothing to do; the stock is cleared to its edge and corners as before.",
+    ),
+    e(
+        "sliver_passes",
+        "Small passes left out",
+        "Offsetting a Z-level's region can leave small closed passes, such as one in a corner \
+         between two larger ones; where the level's other passes cut all the material such a \
+         pass would, it is left out, with its entry and retract.",
+        "Nothing to do; the level is cleared as before.",
     ),
     e(
         "small_leftover",
@@ -1013,6 +1031,24 @@ pub const EXPLANATIONS: &[Explanation] = &[
          allows.",
         "Nothing to do: these retracts are safe. Keep-down links only raster finishing and \
          waterline cuts that lie close together.",
+    ),
+    e(
+        "kind_change_dropped",
+        "Removed with the change of kind",
+        "The operation's kind was changed, and a field the new kind does not read (an entry, a \
+         lead, an allowance, a step down, …) was removed with the old kind, as if it had never \
+         been set; the message names it.",
+        "Nothing to do. Undo brings the old kind back with the field.",
+    ),
+    e(
+        "helix_plunged",
+        "A plunge where the helix did not fit",
+        "The operation enters with a helix that may fall back to a plunge (the helix a new pocket \
+         or roughing starts with). Where an area's first cut had less room than the helix's \
+         width, twice its radius, the tool plunged there instead; the message names the place \
+         and the room.",
+        "Nothing to do if the tool may plunge there. For a gentler entry, choose a smaller helix \
+         radius or a ramp.",
     ),
     e(
         "keep_down_material",
@@ -1325,6 +1361,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Material stays inside a region the job marks as ignored; it is listed, not counted as a \
          problem.",
         "Nothing to do if the region is meant to be ignored.",
+    ),
+    e(
+        "scrap",
+        "Scrap cut off the part",
+        "A cut through the stock separates this material from the part, as the frame around a \
+         part cut out of a plate or the slug of a hole; it is listed with its area and not \
+         counted against the coverage.",
+        "Nothing to do if the part is meant to be cut out; if the material should stay on the \
+         part, check where the cut goes through the stock.",
     ),
     // --- The G-code reader (`gcode::code`, in an oracle finding's `detail`) --------------------
     e(

@@ -667,38 +667,9 @@ fn the_examples_come_grouped_by_kind_and_name_the_fonts_they_miss() {
     assert_eq!(group_of("37-laser-dome"), groups[3]);
     assert_eq!(group_of("49-hex-bar"), groups[4]);
     assert_eq!(group_of("52-mounted-plate"), groups[0]);
-    // Only 36 needs a font; with the font where PATHCRAFT_FONTS_DIR points, none.
-    let missing: Vec<(&str, &[String])> = examples
-        .iter()
-        .filter(|e| !e.missing_fonts.is_empty())
-        .map(|e| (e.name.as_str(), e.missing_fonts.as_slice()))
-        .collect();
-    assert_eq!(
-        missing,
-        [(
-            "36-engrave-text",
-            &["pathcraft-corpus-lines".to_owned()][..]
-        )]
-    );
-    // Only the file's presence is checked here; the engine reads it when it computes.
-    let fonts = std::env::temp_dir().join(format!("pathcraft-fonts-{}", std::process::id()));
-    std::fs::create_dir_all(&fonts).unwrap();
-    let (examples, _) = settings::examples(None, Some(&fonts));
-    assert_eq!(
-        examples
-            .iter()
-            .filter(|e| !e.missing_fonts.is_empty())
-            .count(),
-        1
-    );
-    for ext in ["svg", "jhf"] {
-        let file = fonts.join(format!("pathcraft-corpus-lines.{ext}"));
-        std::fs::write(&file, "font").unwrap();
-        let (examples, _) = settings::examples(None, Some(&fonts));
-        assert!(examples.iter().all(|e| e.missing_fonts.is_empty()), "{ext}");
-        std::fs::remove_file(&file).unwrap();
-    }
-    std::fs::remove_dir_all(&fonts).unwrap();
+    // No example misses a font: 36 engraves with the built-in HersheySans1 (D153), with no
+    // font directory at all.
+    assert!(examples.iter().all(|e| e.missing_fonts.is_empty()));
 }
 
 #[test]
@@ -751,4 +722,50 @@ fn the_built_in_examples_open_from_any_directory() {
     let err = engine.invoke("job.save", json!({})).unwrap_err();
     assert!(err.message.contains("read-only"), "{err:?}");
     std::fs::remove_dir_all(&config).unwrap();
+}
+
+/// M2l.11: playback's `sim.advance` runs beside the frames: started with no time to wait on a
+/// slow engine it runs on, a command invoked meanwhile waits for it and gets its own answer,
+/// and the advance's answer is kept for `poll_background`, the synchronous path's result.
+#[test]
+fn a_background_advance_runs_beside_the_frames() {
+    let job = corpus("01-block");
+    let (mut w, thread) =
+        worker::spawn(|| Slow200(library_engine()), std::time::Duration::ZERO).unwrap();
+    let mut sync = library_engine();
+    for (id, params) in [
+        ("job.open", json!({ "path": job })),
+        ("job.run", json!({ "session": true })),
+        (
+            "sim.stock",
+            json!({ "session": true, "at": 0, "max_cells": 20000 }),
+        ),
+    ] {
+        sync.invoke(id, params.clone()).unwrap();
+        run_long(&mut w, id, params).unwrap();
+    }
+    let advance = json!({ "session": true, "from": 0, "to": 5, "max_cells": 20000 });
+    let expected = sync.invoke("sim.advance", advance.clone());
+    assert!(w.poll_background(false).is_none(), "nothing runs");
+    assert!(matches!(
+        w.start_background("sim.advance", advance.clone(), 0.0),
+        pathcraft_ui_egui::Started::Running
+    ));
+    // A second one is refused while the first runs.
+    assert!(matches!(
+        w.start_background("sim.advance", advance, 0.0),
+        pathcraft_ui_egui::Started::Done(Err(_))
+    ));
+    // A command invoked meanwhile gets its own answer.
+    let scene = w.invoke("view.scene", json!({ "session": true }));
+    assert_eq!(
+        serde_json::to_string(&scene).unwrap(),
+        serde_json::to_string(&sync.invoke("view.scene", json!({ "session": true }))).unwrap()
+    );
+    let got = w.poll_background(false).expect("kept for the poll");
+    let text = |r: &Result<Value, CommandError>| serde_json::to_string(r).unwrap();
+    assert_eq!(text(&got), text(&expected));
+    assert!(w.poll_background(true).is_none());
+    drop(w);
+    thread.finish(std::time::Duration::from_secs(5)).unwrap();
 }

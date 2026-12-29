@@ -1,0 +1,25 @@
+{
+  "dialects": {
+    "fluidnc": {
+      "skip": "FluidNC has no laser output in this build: its dialect refuses laser work (crates/post, laser output)"
+    },
+    "linuxcnc": {
+      "skip": "LinuxCNC has no laser output in this build: its dialect refuses laser work (crates/post, laser output)"
+    },
+    "smoothieware": {
+      "skip": "Smoothieware has no laser output in this build: its dialect refuses laser work (crates/post, laser output)"
+    }
+  },
+  "floors": {
+    "max_laser_focus_off_mm": 8.602325241025e-10,
+    "max_laser_off_track_mm": 1.7763568394002505e-15,
+    "max_warnings": 0.0,
+    "min_laser_coverage_pct": 100.0
+  },
+  "job": "../55-ruler/job.json",
+  "operations": [
+    "ticks"
+  ],
+  "schema": "pathcraft.corpus-expect/1",
+  "setup": "marks"
+}
