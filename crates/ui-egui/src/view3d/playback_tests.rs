@@ -1700,6 +1700,98 @@ fn the_tool_is_drawn_with_its_profile() {
     assert_eq!(d.tool_at(1).unwrap().profile.len(), 3);
 }
 
+/// A dispatcher whose background `sim.advance` runs when the test releases it (the app's
+/// engine thread, without a thread): every call of it waits beside the frames.
+struct Beside {
+    inner: EngineDispatch,
+    pending: Option<Value>,
+    release: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl crate::Dispatch for Beside {
+    fn invoke(&mut self, id: &str, params: Value) -> Result<Value, CommandError> {
+        self.inner.invoke(id, params)
+    }
+
+    fn start_background(&mut self, id: &str, params: Value, _wait: f64) -> crate::Started {
+        assert_eq!(id, "sim.advance");
+        assert!(self.pending.is_none(), "one advance at a time");
+        self.pending = Some(params);
+        crate::Started::Running
+    }
+
+    fn poll_background(&mut self, block: bool) -> Option<Result<Value, CommandError>> {
+        if !(block || self.release.get()) {
+            return None;
+        }
+        let params = self.pending.take()?;
+        Some(self.inner.invoke("sim.advance", params))
+    }
+}
+
+/// M2l.11: playing, a `sim.advance` slower than the frame's budget runs beside the frames:
+/// the frames go on, the clock (and the tool and path with it) moves into the steps the call
+/// brings while the stock stays where it was, and waits at the call's last step; once the call
+/// is in, the stock is that step's and the next call starts.
+#[test]
+fn a_slow_advance_runs_beside_the_frames() {
+    let stl = crate::tests::box_stl();
+    let mut host = MemHost::default();
+    host.files.insert("part.stl".into(), stl);
+    let release = std::rc::Rc::new(std::cell::Cell::new(false));
+    let beside = Beside {
+        inner: EngineDispatch::new(host),
+        pending: None,
+        release: release.clone(),
+    };
+    let mut h = harness(Shell::new(Box::new(beside)));
+    h.state_mut()
+        .call("job.open", json!({ "job": two_ops_job() }))
+        .unwrap();
+    h.state_mut().refresh();
+    h.run();
+    h.get_by_label("Calculate all").click();
+    h.run();
+    h.get_by_label("Simulate").click();
+    h.run();
+    h.state_mut().work_clock = Some(Box::new(Ticking(Default::default(), 0.001)));
+    h.get_by_label("Play").click();
+    let mut times = Vec::new();
+    for _ in 0..30 {
+        h.step();
+        let p = h.state().view().playback().unwrap();
+        times.push((
+            p.player.time(),
+            p.player.position(),
+            p.stock.at,
+            p.advancing,
+        ));
+    }
+    let (_, _, at, Some(a)) = *times.last().unwrap() else {
+        panic!("no call beside the frames: {times:?}");
+    };
+    assert_eq!((at, a.from), (0, 0), "{times:?}");
+    // The clock moved on while the call ran, into its steps and no further.
+    assert!(times.last().unwrap().0 > times[0].0, "{times:?}");
+    assert!(times.iter().all(|t| t.1 <= a.to), "{times:?}");
+    assert!(times.iter().any(|t| t.1 > 0), "{times:?}");
+    assert!(!h.state().busy());
+    // Released: the stock comes, and the next call starts from it.
+    release.set(true);
+    h.step();
+    let p = h.state().view().playback().unwrap();
+    assert!(p.stock.at >= a.to.min(1), "{:?}", p.stock.at);
+    assert!(p.error.is_none(), "{:?}", p.error);
+    let advances = h
+        .state()
+        .log()
+        .iter()
+        .filter(|r| r.id == "sim.advance")
+        .map(|r| r.count)
+        .sum::<usize>();
+    assert!(advances >= 1);
+}
+
 /// M2l.8: the path's segments take the move classes `sim.stock` sends, coloured as the preview
 /// colours them; a jump is hidden; a hidden move class hides its playback segments too; and
 /// the playback's classes share no number with the stock, rotary or drawing classes.

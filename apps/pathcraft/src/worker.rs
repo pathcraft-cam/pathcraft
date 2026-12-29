@@ -69,6 +69,9 @@ pub struct Worker {
     answers: mpsc::Receiver<Answer>,
     /// The command [`Worker::start`] left running, its cancellation token and its progress.
     running: Option<(String, Cancel, Progress)>,
+    /// The command [`Dispatch::start_background`] left running (M2l.11), and its answer once a
+    /// later command's wait read it first: the thread answers in the order it was asked.
+    background: Option<(String, Option<Answer>)>,
     grace: Duration,
 }
 
@@ -108,6 +111,7 @@ where
             requests,
             answers,
             running: None,
+            background: None,
             grace,
         },
         WorkerThread { handle, ended },
@@ -126,6 +130,14 @@ fn stopped(id: &str) -> CommandError {
 }
 
 impl Worker {
+    /// Reads the background command's answer, which comes before any later command's, and
+    /// keeps it for [`Dispatch::poll_background`].
+    fn settle_background(&mut self) {
+        if let Some((id, answer @ None)) = &mut self.background {
+            *answer = Some(self.answers.recv().unwrap_or_else(|_| Err(stopped(id))));
+        }
+    }
+
     /// `command_running` for `id` while a started command has not been polled yet.
     fn waits(&self, id: &str) -> Option<CommandError> {
         self.running.as_ref().map(|(r, _, _)| {
@@ -159,6 +171,7 @@ impl Dispatch for Worker {
         if let Some(e) = self.waits(id) {
             return Err(e);
         }
+        self.settle_background();
         // The shell waits for it: nothing can cancel it.
         self.send(id, params, Cancel::never(), Progress::none())?;
         self.answers.recv().unwrap_or_else(|_| Err(stopped(id)))
@@ -168,6 +181,7 @@ impl Dispatch for Worker {
         if let Some(e) = self.waits(id) {
             return Started::Done(Err(e));
         }
+        self.settle_background();
         let cancel = Cancel::new();
         let progress = Progress::new();
         if let Err(e) = self.send(id, params, cancel.clone(), progress.clone()) {
@@ -196,6 +210,50 @@ impl Dispatch for Worker {
                 Some(Err(stopped(&id)))
             }
         }
+    }
+
+    fn start_background(&mut self, id: &str, params: Value, wait: f64) -> Started {
+        if let Some(e) = self.waits(id) {
+            return Started::Done(Err(e));
+        }
+        if let Some((other, _)) = &self.background {
+            return Started::Done(Err(CommandError::new(
+                COMMAND_RUNNING,
+                format!("{id} did not run: {other} is still running; try again when it is done"),
+            )));
+        }
+        // Nobody cancels it: it is one step or a few of playback.
+        if let Err(e) = self.send(id, params, Cancel::never(), Progress::none()) {
+            return Started::Done(Err(e));
+        }
+        let wait = Duration::try_from_secs_f64(wait).unwrap_or(Duration::ZERO);
+        match self.answers.recv_timeout(wait) {
+            Ok(answer) => Started::Done(answer),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.background = Some((id.to_owned(), None));
+                Started::Running
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Started::Done(Err(stopped(id))),
+        }
+    }
+
+    fn poll_background(&mut self, block: bool) -> Option<Result<Value, CommandError>> {
+        let (id, kept) = self.background.as_mut()?;
+        if let Some(answer) = kept.take() {
+            self.background = None;
+            return Some(answer);
+        }
+        let answer = if block {
+            self.answers.recv().map_err(|_| stopped(id))
+        } else {
+            match self.answers.try_recv() {
+                Ok(a) => Ok(a),
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => Err(stopped(id)),
+            }
+        };
+        self.background = None;
+        Some(answer.unwrap_or_else(Err))
     }
 
     fn can_cancel(&self) -> bool {
