@@ -29,6 +29,8 @@ use crate::load::JobSource;
 use crate::load::is_absolute;
 use crate::load::load_job;
 use crate::load::no_open_job;
+use crate::load::relative_path;
+use crate::load::sibling;
 use crate::sha256;
 use pathcraft_job::ItemKind;
 use pathcraft_job::JOB_SCHEMA;
@@ -796,6 +798,109 @@ pub(crate) fn part_path_warnings(job: &Job, old: Option<&str>, path: &str) -> Ve
     diagnostics
 }
 
+/// A part path as a job written to a new file names it ([`rebase_path`]).
+pub(crate) enum Rebased {
+    /// Relative to the new file.
+    Relative(String),
+    /// No relative path leads there: the file's own path.
+    Absolute(String),
+    /// As it was: a relative path of a job that has no file yet, or an absolute one outside
+    /// the new file's folder (a relative `..` path there would resolve elsewhere under a linked
+    /// folder).
+    Kept(String),
+    /// A relative path whose old job file has no absolute path here, so that no path from
+    /// the new file is known: as it was, read from the new file's folder from now on.
+    Moved(String),
+}
+
+impl Rebased {
+    pub(crate) fn path(self) -> String {
+        match self {
+            Rebased::Relative(p) | Rebased::Absolute(p) | Rebased::Kept(p) | Rebased::Moved(p) => p,
+        }
+    }
+}
+
+/// Part path `now` of a job read from file `old` (if any), named for the job written to `path`
+/// (M2m.15): the same file, relative to `path` where a relative path leads there. An absolute
+/// path is made relative only to a file in `path`'s folder or below; one elsewhere stays
+/// absolute.
+pub(crate) fn rebase_path(old: Option<&str>, path: &str, now: &str) -> Rebased {
+    let file = if is_absolute(now) {
+        now.to_owned()
+    } else {
+        match old {
+            Some(o) => sibling(Some(o), now),
+            None => return Rebased::Kept(now.to_owned()),
+        }
+    };
+    let absolute = is_absolute(now);
+    match relative_path(path, &file) {
+        Some(rel) if !(absolute && rel.starts_with("..")) => Rebased::Relative(rel),
+        Some(_) => Rebased::Kept(now.to_owned()),
+        None if is_absolute(&file) => Rebased::Absolute(file),
+        None => Rebased::Moved(now.to_owned()),
+    }
+}
+
+/// The part paths of `job` written to `path` (M2m.15, architecture §3: relative to the job
+/// file), one per part in order, and the warnings: each part's file, found from `old` (the
+/// file the job came from, if any), is named relative to `path`, so the job saved anywhere
+/// keeps reading the same files. Where no relative path leads there (another drive or share)
+/// the path is written as it is, absolute, with a `part_paths_relative` warning, as is a relative
+/// path whose old file has no absolute path here; an absolute path outside the new file's
+/// folder stays absolute; a relative path of a job that has no file yet stays as it is, with
+/// the warning of
+/// [`part_path_warnings`].
+pub(crate) fn rebased_part_paths(
+    job: &Job,
+    old: Option<&str>,
+    path: &str,
+) -> (Vec<String>, Vec<Diagnostic>) {
+    let mut paths = Vec::with_capacity(job.parts.len());
+    let mut diagnostics = Vec::new();
+    for (i, part) in job.parts.iter().enumerate() {
+        match rebase_path(old, path, &part.source.path) {
+            Rebased::Kept(p) | Rebased::Relative(p) => paths.push(p),
+            Rebased::Moved(p) => {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    code::PART_PATHS_RELATIVE,
+                    format!(
+                        "part path `{p}` is relative to {}, from which no path to {path} is \
+                         known; it is written as it is and now read from the folder of {path}",
+                        old.unwrap_or("the job's old file")
+                    ),
+                    Some(Location::Job {
+                        pointer: format!("/parts/{i}/source/path"),
+                        at: None,
+                    }),
+                ));
+                paths.push(p);
+            }
+            Rebased::Absolute(file) => {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    code::PART_PATHS_RELATIVE,
+                    format!(
+                        "part path `{file}` has no path relative to {path} (another drive or \
+                         share, or a built-in example's file); it is written as it is"
+                    ),
+                    Some(Location::Job {
+                        pointer: format!("/parts/{i}/source/path"),
+                        at: None,
+                    }),
+                ));
+                paths.push(file);
+            }
+        }
+    }
+    if old.is_none() {
+        diagnostics.extend(part_path_warnings(job, old, path));
+    }
+    (paths, diagnostics)
+}
+
 impl Command for Save {
     const ID: &'static str = "job.save";
     type Params = SaveParams;
@@ -806,9 +911,14 @@ impl Command for Save {
             summary: "Write the open job to its file (or to `path`).".into(),
             body: "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a \
                    final newline), so saving the same job always gives the same bytes. The \
-                   history stays; `modified` becomes false. Part paths are kept as they are, so \
-                   saving into another directory warns (`part_paths_relative`) when a part path \
-                   is relative. Returns the path written, its size and its SHA-256.\n\n\
+                   history stays; `modified` becomes false. A relative part path is written \
+                   relative to the new job file, and an absolute one inside its folder too, so \
+                   the job saved anywhere reads the same part files (their `sha256` unchanged); \
+                   the open job and its undo steps take those paths. An absolute path elsewhere \
+                   stays absolute; where no relative path leads to a part (another drive or \
+                   share, a built-in example's `builtin:` file) it is written absolute, with a \
+                   `part_paths_relative` warning, as is a relative path whose old file has no \
+                   absolute path or a job that had no file yet. Returns the path written, its size and its SHA-256.\n\n\
                    Errors: `invalid_params` when the job has no file yet (a new or inline job, \
                    or a built-in example) and no `path` is given; `io` when the file cannot be \
                    written (a built-in path, or outside the MCP server's workspace roots); \
@@ -838,8 +948,12 @@ impl Command for Save {
             CommandError::new(code::INVALID_PARAMS, "the job has no file yet; give `path`")
                 .at(param("/path"))
         })?;
-        let diagnostics = part_path_warnings(d.job(), d.path.as_deref(), &path);
-        let text = d.job().to_json();
+        let (paths, diagnostics) = rebased_part_paths(d.job(), d.path.as_deref(), &path);
+        let mut job = d.job().clone();
+        for (part, p) in job.parts.iter_mut().zip(&paths) {
+            p.clone_into(&mut part.source.path);
+        }
+        let text = job.to_json();
         ctx.host.write(&path, text.as_bytes()).map_err(|e| {
             CommandError::new(code::IO, format!("cannot write {path}: {e}")).at(Location::File {
                 path: path.clone(),
@@ -849,6 +963,11 @@ impl Command for Save {
             })
         })?;
         if let Some(d) = ctx.session.job.as_mut() {
+            d.set_part_paths(&paths);
+            // The undo and redo steps name the same files for the new file too, so a step
+            // undone after a save into another folder still finds its parts.
+            let old = d.path.clone();
+            d.rebase_history(|p| rebase_path(old.as_deref(), &path, p).path());
             d.mark_saved(path.clone());
         }
         Ok(Output {
