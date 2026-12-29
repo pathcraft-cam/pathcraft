@@ -662,6 +662,29 @@ fn solid(ctx: &Context) -> Result<&pathcraft_mesh::Mesh, StrategyError> {
     })
 }
 
+/// Whether an operation of `kind` plans with a tool of cutter `c`: the cutters its kind takes
+/// (`OpKind::takes_cutter`), narrowed to the flat end mill where the strategy plans with one
+/// only ([`flat_end_mill`]). What a tool chooser offers; planning refuses every other cutter at
+/// the operation's `tool`.
+pub fn takes_tool(kind: &OpKind, c: &pathcraft_tool::Cutter) -> bool {
+    let flat_only = match kind {
+        OpKind::Facing(_) | OpKind::Pocket(_) | OpKind::Drill(_) | OpKind::Adaptive(_) => true,
+        OpKind::Profile(p) => p.isolation.is_none(),
+        OpKind::Dropcutter(_)
+        | OpKind::Waterline(_)
+        | OpKind::Zlevel(_)
+        | OpKind::Engrave(_)
+        | OpKind::Vcarve(_)
+        | OpKind::Chamfer(_)
+        | OpKind::Thread(_)
+        | OpKind::LaserLine(_)
+        | OpKind::LaserFill(_)
+        | OpKind::RotaryRough(_)
+        | OpKind::RotaryFinish(_) => false,
+    };
+    kind.takes_cutter(c) && (!flat_only || matches!(c, pathcraft_tool::Cutter::Flat { .. }))
+}
+
 /// The cutting diameter (the measured one when set) of an operation that cuts with a flat end
 /// mill only, or `unsupported` at the operation's `tool`, naming the cutter and the operation.
 ///
@@ -852,6 +875,8 @@ pub(crate) fn assert_refuses_round_cutters(c: &Context, kind: &OpKind, operation
         plan(kind, c).is_ok(),
         "{operation} plans with its flat end mill"
     );
+    // A tool chooser offers what planning takes, and nothing it refuses.
+    assert!(takes_tool(kind, &c.tool.cutter), "{operation}");
     let d = c.tool.cutter.diameter();
     for (cutter, name) in [
         (Cutter::Ball { d }, "ball end mill"),
@@ -859,6 +884,7 @@ pub(crate) fn assert_refuses_round_cutters(c: &Context, kind: &OpKind, operation
     ] {
         let mut c = c.clone();
         c.tool.cutter = cutter;
+        assert!(!takes_tool(kind, &cutter), "{operation}, {name}");
         // A measured diameter changes nothing: the shape is what is refused.
         for measured in [None, Some(d - 0.01)] {
             c.tool.measured_d = measured;
@@ -894,6 +920,7 @@ pub(crate) fn assert_refuses_round_cutters(c: &Context, kind: &OpKind, operation
     ] {
         let mut c = c.clone();
         c.tool.cutter = cutter;
+        assert!(!takes_tool(kind, &cutter), "{operation}, {cutter:?}");
         let e = plan(kind, &c).unwrap_err();
         assert_eq!(e.code, code::UNSUPPORTED, "{operation}, {cutter:?}: {e:?}");
         assert_eq!(e.pointer, format!("{}/tool", c.op_pointer));
