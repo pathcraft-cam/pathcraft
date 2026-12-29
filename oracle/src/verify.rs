@@ -5506,10 +5506,21 @@ impl<'a> Run<'a> {
                 let h = hm.cell(i, j).map_or(bottom, |c| f64::from(c.0));
                 normal(k, h - a.max(target(i, j))) <= slack
             };
+            // A floor: the cell's eight neighbours have its target exactly. A floor left short
+            // is the defect this reach finds; on a slope every cell has its own target, and a
+            // search per cell would cost a run its time.
+            let floor = |k: usize| -> bool {
+                let (i, j) = (k % g.nx, k / g.nx);
+                if i == 0 || j == 0 || i + 1 >= g.nx || j + 1 >= g.ny {
+                    return false;
+                }
+                let t = target(i, j);
+                (j - 1..=j + 1).all(|jj| (i - 1..=i + 1).all(|ii| target(ii, jj) == t))
+            };
             let cands: Vec<usize> = high
                 .iter()
                 .map(|&(k, _)| k)
-                .filter(|k| ach.get(k).is_some_and(|&a| excused(*k, a)))
+                .filter(|k| ach.get(k).is_some_and(|&a| excused(*k, a)) && floor(*k))
                 .collect();
             let top = self
                 .input
@@ -5539,61 +5550,90 @@ impl<'a> Run<'a> {
                     if r <= hd + gm {
                         continue;
                     }
-                    let shrunk = achievable::closing_flat_radii(
-                        &target,
-                        g.nx,
-                        g.ny,
-                        g.cell,
-                        r - hd - gm,
-                        r + hd,
-                        win,
-                        cancel,
-                    )?;
+                    // Which cells may start a search: those a cutter shrunk by `h + tol.gouge`
+                    // on the lattice reaches (a flat cutter: dilated over `R − h − tol.gouge`,
+                    // eroded over `R + h`, which every placement that fits implies; another
+                    // profile: its closing shrunk by `2h + tol.gouge`, a filter of the search's
+                    // cost only). Every candidate takes the credit of every placement found.
+                    let cells: Vec<(usize, usize)> =
+                        cands.iter().map(|&k| (k % g.nx, k / g.nx)).collect();
+                    let starts: Vec<bool> = if let CutterShape::Flat { .. } = s {
+                        let shrunk = achievable::closing_flat_radii(
+                            &target,
+                            g.nx,
+                            g.ny,
+                            g.cell,
+                            r - hd - gm,
+                            r + hd,
+                            win,
+                            cancel,
+                        )?;
+                        cells
+                            .iter()
+                            .zip(&cands)
+                            .map(|(&(i, j), &k)| {
+                                j.checked_sub(win.j0)
+                                    .zip(i.checked_sub(win.i0))
+                                    .and_then(|(dj, di)| shrunk.get(dj * win.width() + di))
+                                    .is_some_and(|&v| !excused(k, v))
+                            })
+                            .collect()
+                    } else {
+                        let e = 2.0 * hd + gm;
+                        if r <= e {
+                            continue;
+                        }
+                        let mut work = profile_work;
+                        achievable::closing_profile_cancellable(
+                            &target,
+                            g.nx,
+                            g.ny,
+                            g.cell,
+                            &s.grown(-e),
+                            &cells,
+                            &mut work,
+                            cancel,
+                        )?
+                        .iter()
+                        .zip(&cands)
+                        .map(|(v, &k)| v.is_some_and(|v| !excused(k, v)))
+                        .collect()
+                    };
                     let fit = crate::reach::Fit::new(ex.bvh(), s, top, self.tol.gouge_mm);
                     // Placements found: (x, y, tip height, the radius credited about it).
                     let mut found: Vec<[f64; 4]> = Vec::new();
                     // Where searches ended without a fit, per tip height (its bits).
                     let mut dead: BTreeMap<u64, Vec<[f64; 2]>> = BTreeMap::new();
-                    for &k in &cands {
-                        let (i, j) = (k % g.nx, k / g.nx);
-                        let Some(w) = j
-                            .checked_sub(win.j0)
-                            .zip(i.checked_sub(win.i0))
-                            .map(|(dj, di)| dj * win.width() + di)
-                        else {
-                            continue;
-                        };
+                    let reached = |found: &[[f64; 4]], x: [f64; 2]| -> f64 {
+                        found
+                            .iter()
+                            .filter_map(|p| {
+                                let rho = {
+                                    let (dx, dy) = (p[0] - x[0], p[1] - x[1]);
+                                    (dx * dx + dy * dy).sqrt()
+                                };
+                                (rho <= p[3])
+                                    .then(|| crate::profile::height(s, rho))
+                                    .flatten()
+                                    .map(|up| p[2] + up)
+                            })
+                            .fold(f64::INFINITY, f64::min)
+                    };
+                    for ((&k, &(i, j)), &start) in cands.iter().zip(&cells).zip(&starts) {
                         let Some(&a) = ach.get(&k) else { continue };
-                        if !excused(k, a) || shrunk.get(w).is_none_or(|&v| excused(k, v)) {
+                        let x = [g.cx(i), g.cy(j)];
+                        if !start || budget == 0 || !excused(k, reached(&found, x).min(a)) {
                             continue;
                         }
-                        let x = [g.cx(i), g.cy(j)];
-                        let reached = |found: &[[f64; 4]]| -> f64 {
-                            found
-                                .iter()
-                                .filter_map(|p| {
-                                    let rho = {
-                                        let (dx, dy) = (p[0] - x[0], p[1] - x[1]);
-                                        (dx * dx + dy * dy).sqrt()
-                                    };
-                                    (rho <= p[3])
-                                        .then(|| crate::profile::height(s, rho))
-                                        .flatten()
-                                        .map(|up| p[2] + up)
-                                })
-                                .fold(f64::INFINITY, f64::min)
-                        };
-                        let mut v = reached(&found);
-                        if excused(k, v.min(a)) && budget > 0 {
-                            let t = target(i, j);
-                            let dead_here = dead.entry(t.to_bits()).or_default();
-                            if let Some((p, rho)) =
-                                fit.place(x, t, dead_here, &mut budget, cancel)?
-                            {
-                                found.push([p[0], p[1], t, rho]);
-                                v = v.min(reached(&found));
-                            }
+                        let t = target(i, j);
+                        let dead_here = dead.entry(t.to_bits()).or_default();
+                        if let Some((p, rho)) = fit.place(x, t, dead_here, &mut budget, cancel)? {
+                            found.push([p[0], p[1], t, rho]);
                         }
+                    }
+                    for (&k, &(i, j)) in cands.iter().zip(&cells) {
+                        let Some(&a) = ach.get(&k) else { continue };
+                        let v = reached(&found, [g.cx(i), g.cy(j)]);
                         if v < a {
                             ach.insert(k, v);
                         }
