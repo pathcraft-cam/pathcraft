@@ -968,6 +968,12 @@ fn the_along_scallop_is_where_two_profiles_cross_on_the_bisector() {
     // Passes too far apart for the profiles to cross.
     assert_eq!(scallop(FLAT, RotaryPasses::Along, 1.0, 10.0), None);
     assert_eq!(scallop(BALL, RotaryPasses::Along, 1.0, 10.0), None);
+    // A drill has no scallop of its own: no operation but `drill` takes one (D151).
+    let drill = Cutter::Drill {
+        d: 6.0,
+        point_angle: 118.0,
+    };
+    assert_eq!(scallop(drill, RotaryPasses::Around, 1.0, 10.0), None);
     // Around: the raster's flat-floor cusp.
     assert_eq!(scallop(FLAT, RotaryPasses::Around, 3.0, 10.0), Some(0.0));
     let bull = scallop(

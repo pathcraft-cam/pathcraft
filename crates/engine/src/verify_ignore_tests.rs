@@ -56,14 +56,11 @@ fn judge(files: &[(&str, Vec<u8>)], job: Value) -> pathcraft_oracle::Report {
 fn leftover_inside_a_declared_region_is_excused_and_reported() {
     let stl = pathcraft_mesh::stl::write_binary(&mushroom());
     let files = [("dome.stl", stl.clone())];
-    // Undeclared, the frame is unexpected leftover.
+    // Undeclared, the frame the profile cuts free is scrap (D162), not leftover.
     let bare = judge(&files, framed(&stl));
-    assert!(
-        bare.count("unexpected_leftover") > 0,
-        "{:#?}",
-        bare.findings
-    );
-    // Declared, it is excused: the program passes, and every excused cell is reported.
+    assert!(bare.count("scrap") > 0, "{:#?}", bare.findings);
+    assert_eq!(bare.count("unexpected_leftover"), 0, "{:#?}", bare.findings);
+    // Declared, it is the job's: excused and reported as ignored leftover, not scrap.
     let mut job = framed(&stl);
     job["setups"][0]["verify_ignore"] = frame_strips();
     let declared = judge(&files, job);

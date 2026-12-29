@@ -18,7 +18,7 @@
         "center_cutting": true
       },
       "demo": true,
-      "notes": "Demo tool (D58) without feed presets: the public tables PathCraft's demo presets come from cover end mills from 1/4 in and warn that small end mills need lighter feeds. Take this tool's feeds from its maker. Measure the tool's lengths."
+      "notes": "Demo tool without feed presets: the public tables PathCraft's demo presets come from cover end mills from 1/4 in and warn that small end mills need lighter feeds. Take this tool's feeds from its maker. Measure the tool's lengths."
     },
     {
       "id": "flat6.35",
@@ -61,7 +61,7 @@
         }
       ],
       "demo": true,
-      "notes": "Demo tool (D58). Presets worked out from TC 9-524 Fundamentals of Machine Tools (US Army, 1996) Tables 8-1, 8-3 and 4-4 for aluminium, and NAVEDTRA 12204-A Machinery Repairman (US Navy, 1993) chapter 3 and Table 7-4 for acrylic; both public domain. Demo values: check against your tool maker's figures. Measure the tool's lengths."
+      "notes": "Demo tool. Presets worked out from TC 9-524 Fundamentals of Machine Tools (US Army, 1996) Tables 8-1, 8-3 and 4-4 for aluminium, and NAVEDTRA 12204-A Machinery Repairman (US Navy, 1993) chapter 3 and Table 7-4 for acrylic; both public domain. Demo values: check against your tool maker's figures. Measure the tool's lengths."
     },
     {
       "id": "ball6.35",
@@ -104,7 +104,7 @@
         }
       ],
       "demo": true,
-      "notes": "Demo tool (D58). Presets worked out from TC 9-524 Fundamentals of Machine Tools (US Army, 1996) Tables 8-1, 8-3 and 4-4 for aluminium, and NAVEDTRA 12204-A Machinery Repairman (US Navy, 1993) chapter 3 and Table 7-4 for acrylic; both public domain. Demo values: check against your tool maker's figures. Measure the tool's lengths."
+      "notes": "Demo tool. Presets worked out from TC 9-524 Fundamentals of Machine Tools (US Army, 1996) Tables 8-1, 8-3 and 4-4 for aluminium, and NAVEDTRA 12204-A Machinery Repairman (US Navy, 1993) chapter 3 and Table 7-4 for acrylic; both public domain. Demo values: check against your tool maker's figures. Measure the tool's lengths."
     },
     {
       "id": "bull6.35r1",
@@ -148,7 +148,7 @@
         }
       ],
       "demo": true,
-      "notes": "Demo tool (D58). Presets worked out from TC 9-524 Fundamentals of Machine Tools (US Army, 1996) Tables 8-1, 8-3 and 4-4 for aluminium, and NAVEDTRA 12204-A Machinery Repairman (US Navy, 1993) chapter 3 and Table 7-4 for acrylic; both public domain. Demo values: check against your tool maker's figures. Measure the tool's lengths."
+      "notes": "Demo tool. Presets worked out from TC 9-524 Fundamentals of Machine Tools (US Army, 1996) Tables 8-1, 8-3 and 4-4 for aluminium, and NAVEDTRA 12204-A Machinery Repairman (US Navy, 1993) chapter 3 and Table 7-4 for acrylic; both public domain. Demo values: check against your tool maker's figures. Measure the tool's lengths."
     },
     {
       "id": "vbit90",
@@ -169,7 +169,7 @@
         "center_cutting": true
       },
       "demo": true,
-      "notes": "Demo tool (D58) without feed presets, for engraving: the line it cuts is as wide as the cone is at the depth of the cut. Measure the tool's angle, tip and lengths."
+      "notes": "Demo tool without feed presets, for engraving: the line it cuts is as wide as the cone is at the depth of the cut. Measure the tool's angle, tip and lengths."
     },
     {
       "id": "chamfer90",
@@ -190,7 +190,7 @@
         "center_cutting": false
       },
       "demo": true,
-      "notes": "Demo tool (D58) without feed presets, for the `chamfer` operation. Measure the tool's angle, tip and lengths."
+      "notes": "Demo tool without feed presets, for the `chamfer` operation. Measure the tool's angle, tip and lengths."
     },
     {
       "id": "engraver30",
@@ -211,7 +211,7 @@
         "center_cutting": true
       },
       "demo": true,
-      "notes": "Demo tool (D58) without feed presets, for engraving: the line it cuts is as wide as the cone is at the depth of the cut. Measure the tool's angle, tip and lengths."
+      "notes": "Demo tool without feed presets, for engraving: the line it cuts is as wide as the cone is at the depth of the cut. Measure the tool's angle, tip and lengths."
     }
   ]
 }

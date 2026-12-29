@@ -185,7 +185,8 @@ impl Bit {
             | Cutter::Bull { .. }
             | Cutter::Chamfer { .. }
             | Cutter::Engraver { .. }
-            | Cutter::ThreadMill { .. } => {
+            | Cutter::ThreadMill { .. }
+            | Cutter::Drill { .. } => {
                 return refuse(format!(
                     "vcarve cuts with V-bits only: tool T{} ({}) is a {} (cutter kind `{}`)",
                     tool.number,
@@ -799,7 +800,7 @@ impl Strategy for Vcarve {
                 };
                 let (rings, carved) =
                     flat::cleanup(ctx, region, ri, &bit, at, &kept, &mut clean_budget)?;
-                diagnostics.extend(flat::floor_left(ctx, ri, &kept, &carved)?);
+                diagnostics.extend(flat::floor_left(ctx, ri, top - f, &kept, &carved)?);
                 corners.push(rings);
             }
         }

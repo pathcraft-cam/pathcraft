@@ -47,11 +47,13 @@ commands (each is one registry command):
          [--size <px>]                  sim.render_png: hillshade of the oracle's final stock
                                         (of the setup's program, or of the --gcode files)
   nest <job.json> -o <nested.json> [--setup <id>] [--copies <part>=<n>]... [--gap <mm>]
-       [--separation <mm>] [--seed <n>] [--budget <n>]
+       [--rotations <part>=<deg>,<deg>...]... [--separation <mm>] [--seed <n>] [--budget <n>]
                                         job.nest: pack the setup's part instances onto its
                                         stock and write the job with their placements (-o may
                                         be the job file itself). --copies: instances of a
-                                        part (0: it stays where it lies); --gap: the room kept on top of the tool
+                                        part (0: it stays where it lies); --rotations: the
+                                        turns (degrees) a part given --copies may take, stored
+                                        as its nest_rotations; --gap: the room kept on top of the tool
                                         diameter; --separation: the distance between parts
                                         instead of tool diameter plus gap; --seed and
                                         --budget (attempts, default 16): the search, the
@@ -62,6 +64,8 @@ commands (each is one registry command):
                                         as part.transform, op.update or job.edit), job.save
                                         to <out.json> (which may be the job file itself);
                                         nothing is written when a step fails
+  call job.new <params> -o <job.json>   a new job (job.new; its params name the machine),
+                                        saved to <job.json>: there is no job to open
   mcp [--root <dir>]...                 MCP server on stdin/stdout (every command is a tool)
 
 A machine id is looked up in --machines <dir>, else $PATHCRAFT_MACHINES; then in machines/ of the
@@ -97,14 +101,16 @@ struct Call {
     id: String,
     params: Value,
     /// `call --job <job> -o <out>`: the job the command edits, opened before it and saved
-    /// after it (M2m.12).
+    /// after it (M2m.12). `call job.new -o <out>`: the job the command makes, saved
+    /// after it (M2n.9).
     session: Option<SessionFiles>,
 }
 
 /// The job file a `call` opens and the file it saves the job to.
 #[derive(Debug, PartialEq)]
 struct SessionFiles {
-    job: String,
+    /// The job file opened first; `None` when the command makes the job (`job.new`).
+    job: Option<String>,
     output: String,
 }
 
@@ -171,6 +177,30 @@ fn parse(
             .ok_or_else(|| format!("--copies {c}: give <part>=<n>, n a count"))?;
         copies.push(entry);
     }
+    // The turns of a part given `--copies` (`job.nest`'s `parts[].rotations`, M2n.9).
+    let mut rotations = false;
+    while let Some(r) = take_value(&mut args, "--rotations")? {
+        rotations = true;
+        let bad = || format!("--rotations {r}: give <part>=<deg>,<deg>..., finite degrees");
+        let (part, list) = r
+            .rsplit_once('=')
+            .filter(|(part, list)| !part.is_empty() && !list.is_empty())
+            .ok_or_else(bad)?;
+        let turns = list
+            .split(',')
+            .map(|t| t.parse::<f64>().ok().filter(|x| x.is_finite()))
+            .collect::<Option<Vec<f64>>>()
+            .ok_or_else(bad)?;
+        let entry = copies
+            .iter_mut()
+            .find(|e| e["part"] == part)
+            .ok_or_else(|| format!("--rotations {part}: give its --copies {part}=<n> too"))?;
+        if !entry["rotations"].is_null() {
+            return Err(format!("--rotations {part}: given twice"));
+        }
+        entry["rotations"] = json!(turns);
+    }
+
     let mm = |args: &mut Vec<String>, flag: &str| -> Result<Option<f64>, String> {
         take_value(args, flag)?
             .map(|v| match v.parse::<f64>() {
@@ -326,6 +356,7 @@ fn parse(
         "generate" | "run" | "verify" | "render" | "nest"
     );
     let nest_options = !copies.is_empty()
+        || rotations
         || gap.is_some()
         || separation.is_some()
         || seed.is_some()
@@ -341,7 +372,15 @@ fn parse(
         return Err(format!("an option does not apply to {sub}"));
     }
     let session = match (sub.as_str(), job, output) {
-        ("call", Some(job), Some(output)) => Some(SessionFiles { job, output }),
+        // A new job has no file to open: the command makes it, and it is saved (M2n.9).
+        ("call", Some(_), _) if id == "job.new" => {
+            return Err("call job.new makes the job; it takes no --job".to_owned());
+        }
+        ("call", None, Some(output)) if id == "job.new" => Some(SessionFiles { job: None, output }),
+        ("call", Some(job), Some(output)) => Some(SessionFiles {
+            job: Some(job),
+            output,
+        }),
         ("call", Some(_), None) => {
             return Err("call --job needs -o <file> to save the job to".to_owned());
         }
@@ -356,13 +395,13 @@ fn parse(
     })
 }
 
-/// Runs `call`: its command, or with `session` the job opened, the command run on it and the job
-/// saved (M2m.12). The JSON printed, and whether it failed (exit code 1): an error, or a
+/// Runs `call`: its command, or with `session` the job opened (or made by the command, M2n.9),
+/// the command run on it and the job saved (M2m.12). The JSON printed, and whether it failed (exit code 1): an error, or a
 /// verification that does not pass. A failed step writes nothing.
 fn run_call(registry: &Registry, ctx: &mut Ctx, call: Call) -> (Value, bool) {
     let failure = |e| (json!({ "ok": false, "error": e }), true);
-    if let Some(s) = &call.session
-        && let Err(e) = invoke_guarded(registry, ctx, "job.open", json!({ "path": s.job }))
+    if let Some(job) = call.session.as_ref().and_then(|s| s.job.as_ref())
+        && let Err(e) = invoke_guarded(registry, ctx, "job.open", json!({ "path": job }))
     {
         return failure(e);
     }
@@ -916,7 +955,7 @@ mod tests {
         assert_eq!(
             c.session,
             Some(SessionFiles {
-                job: "j.json".to_owned(),
+                job: Some("j.json".to_owned()),
                 output: "out.json".to_owned(),
             })
         );
@@ -935,7 +974,7 @@ mod tests {
         std::fs::write(at("job.json"), serde_json::to_vec(&job).unwrap()).unwrap();
         let session = |output: &str| {
             Some(SessionFiles {
-                job: at("job.json"),
+                job: Some(at("job.json")),
                 output: at(output),
             })
         };
@@ -989,7 +1028,7 @@ mod tests {
                 id: "job.get".to_owned(),
                 params: json!({}),
                 session: Some(SessionFiles {
-                    job: at("broken.json"),
+                    job: Some(at("broken.json")),
                     output: at("never.json"),
                 }),
             },

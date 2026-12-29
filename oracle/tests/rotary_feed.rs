@@ -373,6 +373,11 @@ fn the_record_matches_a_densely_sampled_move() {
     assert!((m.tip_speed_mm_min - len / m.minutes).abs() < 1e-5 * hi);
     assert!((m.tip_speed_max_mm_min - hi).abs() < 1e-3 * hi);
     assert!((m.tip_speed_min_mm_min - lo).abs() < 1e-3 * hi);
+    // The per-point spread (D156): the least and largest speed over the average.
+    let mean = len / m.minutes;
+    let [low, high] = m.tip_speed_spread;
+    assert!((low - lo / mean).abs() < 2e-3, "{low} {}", lo / mean);
+    assert!((high - hi / mean).abs() < 2e-3, "{high} {}", hi / mean);
     // The path: ends exact, every dense pose within `path_error_mm` of its piece's chord.
     let p = &m.path;
     let err = m.path_error_mm.expect("a path");
@@ -536,4 +541,31 @@ fn a_retract_from_a_slot_passes_at_unwrapped_angles() {
         let r = verify(&text(&l), &inp);
         assert!(r.pass, "A{a}: {:?}", blocks(&r));
     }
+}
+
+/// The per-point spread (D156, M7.23): an inverse-time move that turns no joint keeps its tip
+/// speed, `[1, 1]`, and so does one that turns it at a constant distance from the axis; one
+/// that turns it while that distance changes spreads around its average.
+#[test]
+fn each_move_reports_its_tip_speed_spread() {
+    let r = verify(&text(&groove(9.0, 0.0, 10.0)), &rod());
+    assert_eq!(r.motion.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(r.motion[0].tip_speed_spread, [1.0, 1.0]);
+    let r = verify(&text(&groove(9.0, 75.0, 10.0)), &rod());
+    let [low, high] = r.motion[0].tip_speed_spread;
+    assert!(
+        (low - 1.0).abs() < 1e-9 && (high - 1.0).abs() < 1e-9,
+        "{low} {high}"
+    );
+    // From 9 to 12 mm off the axis while A turns 75°: the tip speeds up along the move.
+    let mut b = lead_in(9.0);
+    b.push("G93 G1 X45 Z12 A75 F10".to_owned());
+    b.push("G94".to_owned());
+    let r = verify(&text(&rotary_program(&b)), &rod());
+    assert_eq!(r.motion.len(), 1, "{:?}", blocks(&r));
+    let m = &r.motion[0];
+    let [low, high] = m.tip_speed_spread;
+    assert_eq!(low, m.tip_speed_min_mm_min / m.tip_speed_mm_min);
+    assert_eq!(high, m.tip_speed_max_mm_min / m.tip_speed_mm_min);
+    assert!(low < 1.0 && high > 1.0, "{low} {high}");
 }

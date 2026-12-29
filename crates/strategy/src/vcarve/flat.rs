@@ -746,6 +746,7 @@ fn geo_error(at: &str, ri: usize, e: GeomError) -> StrategyError {
 pub(super) fn floor_left(
     ctx: &Context,
     ri: usize,
+    floor_z: f64,
     kept: &[Region],
     carved: &[Region],
 ) -> Result<Vec<Diagnostic>, StrategyError> {
@@ -768,6 +769,7 @@ pub(super) fn floor_left(
     };
     Ok(rest::report(
         &pieces,
+        floor_z,
         &at,
         &format!(
             "of region {ri}'s flat floor still stand after the setup's earlier operations (no \
