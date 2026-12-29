@@ -37,6 +37,7 @@ enum Class {
 const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     ("/machine/ref/id", "Machine"),
     ("/meta/name", crate::editors::APPLY_JOB),
+    ("/meta/notes", crate::editors::APPLY_JOB),
     // A library tool copied into the job names its library (D119, `library_link`).
     ("/libraries", "Add to job"),
     ("/tools/*/library", "Add to job"),
@@ -78,7 +79,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "M2n.1: a machine editor; the app chooses a library machine and shows an inline \
          one's id, dialect and axes",
     ),
-    ("/meta/notes", Class::C, "M2n.7: the job's notes"),
     (
         "/parts/*/source",
         Class::C,
