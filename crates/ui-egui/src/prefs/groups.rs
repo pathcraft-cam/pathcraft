@@ -80,7 +80,10 @@ impl Group {
                  A job keeps its own copies of its tools: removing a library never changes a \
                  job or its program."
             }
-            Group::Machines => "The machine library, and the machine a new job is for.",
+            Group::Machines => {
+                "The machine library, the machine a new job is for, and the G-code sender Send \
+                 to machine starts."
+            }
             Group::Files => "Where the file dialogs start, and where PathCraft keeps its settings.",
             Group::About => "PathCraft's version and licence, and the fonts built into it.",
         }
@@ -238,6 +241,11 @@ pub const ROWS: &[Row] = &[
         group: Group::Machines,
         label: MACHINE_LIST,
         words: "machines library dialect controller",
+    },
+    Row {
+        group: Group::Machines,
+        label: crate::send::SENDER,
+        words: "send to machine sender gcode program command line start file",
     },
     Row {
         group: Group::Files,
@@ -497,7 +505,7 @@ pub(super) fn libraries_ui(
                 theme::Severity::Warning,
                 format!(
                     "Remove the tool library `{name}`? Its file is set aside (renamed, not \
-                     deleted). Jobs that use it keep their own copies of its tools (D119); \
+                     deleted). Jobs that use it keep their own copies of its tools; \
                      opening them gives a notice that the library is missing."
                 ),
             );
