@@ -13005,7 +13005,7 @@
   },
   {
     "docs": {
-      "body": "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle; thread milling cuts the ring from each selected circle out to the thread's major diameter (a hole) or in to its minor diameter (a boss), and gives the error its calculation would for a thread it cannot cut. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A tool axis other than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen. Call it to check what an operation will cut before adding it, or after changing its geometry selection.\n\nErrors: `no_open_job` with `session: true` and no open job; `invalid_job` when the job with the operation is invalid (an unknown tool, a 3D part where a drawing is needed): fix the fields the diagnostics point at; `unsupported` for an operation kind without an area of its own (facing, the 3D strategies); `invalid_params` for a parameter out of range (`tolerance`).",
+      "body": "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle; thread milling cuts the ring from each selected circle out to the thread's major diameter (a hole) or in to its minor diameter (a boss), and gives the error its calculation would for a thread it cannot cut. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A wrapped profile, pocket or drilling (`tool_axis.wrapped`) gives its area on the unrolled plane, `(x, s)`: along the rotary joint's axis and arc length at the wrap radius, with `wrapped`, the cylinder that lays it on the part. Any other tool axis than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen. Call it to check what an operation will cut before adding it, or after changing its geometry selection.\n\nErrors: `no_open_job` with `session: true` and no open job; `invalid_job` when the job with the operation is invalid (an unknown tool, a 3D part where a drawing is needed): fix the fields the diagnostics point at; `unsupported` for an operation kind without an area of its own (facing, the 3D strategies); `invalid_params` for a parameter out of range (`tolerance`).",
       "examples": [
         {
           "expect": {
@@ -13676,7 +13676,7 @@
               "type": "array"
             },
             "axis": {
-              "description": "The tool axis the area is seen along, in the workpiece frame (v1: +Z only).",
+              "description": "The tool axis the area is seen along, in the workpiece frame: +Z, or with `wrapped` the\ntool axis over the drawing's line `s = 0`, which is +Z too.",
               "items": {
                 "format": "double",
                 "type": "number"
@@ -13730,8 +13730,19 @@
               "format": "double",
               "type": "number"
             },
+            "wrapped": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WrapView"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A wrapped operation (`tool_axis.wrapped`): the cylinder its drawing lies on. `areas` and\n`holes` are then on the unrolled plane, `(x, s)`: along the joint's axis and arc length\nat the wrap radius, which this cylinder's map lays on the part."
+            },
             "z": {
-              "description": "The height of the area along the axis, mm: the operation's bottom with `allowance_z`,\nor its top when it has no bottom yet.",
+              "description": "The height of the area along the axis, mm: the operation's bottom with `allowance_z`,\nor its top when it has no bottom yet. With `wrapped` it is radial, from the wrap\ncylinder (negative below its surface).",
               "format": "double",
               "type": "number"
             }
@@ -13757,6 +13768,51 @@
             "info"
           ],
           "type": "string"
+        },
+        "WrapView": {
+          "description": "The cylinder a wrapped operation's drawing lies on (architecture §12.1, D145), in the\nworkpiece frame: the drawing's point `(x, s)` at height `h` (radial, negative below the\nsurface) lies at `origin + x·axis + (radius + h)·R(−s/radius)·Ẑ`, `R(a)` the right-hand turn\nabout `axis` by `a` radians and `Ẑ` the workpiece frame's +Z. So `s = 0` is the top, and the\npoint at `s` is under the tool when the joint stands at `s/radius` radians.",
+          "properties": {
+            "axis": {
+              "description": "The joint's direction (unit, with its sign), along which the drawing's first coordinate\nruns.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "joint": {
+              "description": "The rotary joint the drawing is wrapped about.",
+              "type": "string"
+            },
+            "op": {
+              "type": "string"
+            },
+            "origin": {
+              "description": "A point of the joint's axis: the WCS origin (D63).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "radius": {
+              "description": "The wrap radius, mm: the operation's `radius`, else the cylinder stock's.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "op",
+            "joint",
+            "origin",
+            "axis",
+            "radius"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -25817,7 +25873,7 @@
   },
   {
     "docs": {
-      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). A part with instances in the setup (`nesting`) is drawn at every placement, its instances' triangles or curves one after another, and `instances` says which run is which instance's, with its box. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). A setup that turns the part on a rotary axis also gets `rotary`: the axis through the WCS origin, the clearance cylinder's radii and each operation's index angle with the motion into its frame; `op` gives the whole scene in that operation's frame (`frame: operation`), the 3D part, the stock's box and the toolpath's tips and tool axes turned as they stand at its angle, a drawing as it is (D65). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`), or `op` on a job without a setup; `unknown_reference` when `op` names no operation of the setup.",
+      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). A part with instances in the setup (`nesting`) is drawn at every placement, its instances' triangles or curves one after another, and `instances` says which run is which instance's, with its box. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). A setup that turns the part on a rotary axis also gets `rotary`: the axis through the WCS origin, the clearance cylinder's radii and each operation's index angle with the motion into its frame, and under `wrapped` each operation whose drawing is wrapped onto a cylinder, with that cylinder (a wrapped or simultaneous operation stands at no one angle and has no frame of its own); `op` gives the whole scene in that operation's frame (`frame: operation`), the 3D part, the stock's box and the toolpath's tips and tool axes turned as they stand at its angle, a drawing as it is (D65). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`), or `op` on a job without a setup; `unknown_reference` when `op` names no operation of the setup.",
       "examples": [
         {
           "expect": {
@@ -26869,6 +26925,13 @@
               "description": "The clearance cylinder's radius about the axis (`safe_r`, D64), mm.",
               "format": "double",
               "type": "number"
+            },
+            "wrapped": {
+              "description": "Each operation of the setup whose drawing is wrapped onto a cylinder about the axis\n(`tool_axis.wrapped`), in the job's order, with that cylinder.",
+              "items": {
+                "$ref": "#/$defs/WrapView"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -27058,6 +27121,51 @@
             "blocks",
             "bbox",
             "tolerance"
+          ],
+          "type": "object"
+        },
+        "WrapView": {
+          "description": "The cylinder a wrapped operation's drawing lies on (architecture §12.1, D145), in the\nworkpiece frame: the drawing's point `(x, s)` at height `h` (radial, negative below the\nsurface) lies at `origin + x·axis + (radius + h)·R(−s/radius)·Ẑ`, `R(a)` the right-hand turn\nabout `axis` by `a` radians and `Ẑ` the workpiece frame's +Z. So `s = 0` is the top, and the\npoint at `s` is under the tool when the joint stands at `s/radius` radians.",
+          "properties": {
+            "axis": {
+              "description": "The joint's direction (unit, with its sign), along which the drawing's first coordinate\nruns.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "joint": {
+              "description": "The rotary joint the drawing is wrapped about.",
+              "type": "string"
+            },
+            "op": {
+              "type": "string"
+            },
+            "origin": {
+              "description": "A point of the joint's axis: the WCS origin (D63).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "radius": {
+              "description": "The wrap radius, mm: the operation's `radius`, else the cylinder stock's.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "op",
+            "joint",
+            "origin",
+            "axis",
+            "radius"
           ],
           "type": "object"
         }
