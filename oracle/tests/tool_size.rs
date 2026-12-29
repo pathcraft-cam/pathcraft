@@ -35,6 +35,12 @@ enum Wall {
 
 /// A 20 × 20 × 10 block (top at 0) with a flat blind hole `depth` deep at [`C`].
 fn holed_block(depth: f64, wall: Wall) -> Mesh {
+    holed_block_point(depth, wall, 0.0)
+}
+
+/// [`holed_block`] with a floor whose centre lies `point` below its rim: a shallow cone, as a
+/// drill's point leaves it (0 for a flat floor).
+fn holed_block_point(depth: f64, wall: Wall, point: f64) -> Mesh {
     let rp = match wall {
         Wall::Around => R / m::cos(m::PI / SIDES as f64),
         Wall::Inside => R,
@@ -67,7 +73,7 @@ fn holed_block(depth: f64, wall: Wall) -> Mesh {
         }
     }
     let centre = verts.len() as u32;
-    verts.push(v(cx, cy, -depth));
+    verts.push(v(cx, cy, -depth - point));
     let rim = |k: u32| 8 + k % n;
     let foot = |k: u32| 8 + n + k % n;
     let up = v(0.0, 0.0, 1.0);
@@ -365,4 +371,42 @@ fn a_tool_size_slot_cut_short_beside_a_slope_is_leftover() {
     };
     let (short, full) = (area(2.0), area(3.0));
     assert!(short - full > 40.0, "{short} against {full}");
+}
+
+/// Out of the search's scope by decision (docs/oracle.md §2 step 4, "Reach between cell
+/// centres": it starts only from floors): a tool-size hole whose floor is a 0.3 mm cone, as a
+/// drill's point leaves it, plunged 2 mm short with the flat end mill, stays excused as on
+/// main. Changing this is a change of that scope.
+#[test]
+fn a_tool_size_hole_with_a_pointed_floor_plunged_short_stays_excused_by_scope() {
+    let body = vec![
+        format!("G0 X{} Y{}", f(C.0), f(C.1)),
+        "G0 Z1".to_owned(),
+        "G1 Z-4 F100".to_owned(),
+        "G0 Z5".to_owned(),
+    ];
+    let r = verify(
+        &text(&program(&body)),
+        &block_input(holed_block_point(6.0, Wall::Around, 0.3), D),
+    );
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{}", r.to_json());
+}
+
+/// Out of the search's scope by decision (docs/oracle.md §2 step 4, "Reach between cell
+/// centres": flat end mills and cone cutters only): #245's hole plunged 2 mm short with a Ø5
+/// ball end mill stays excused as on main. Changing this is a change of that scope.
+#[test]
+fn a_tool_size_hole_plunged_short_with_a_ball_stays_excused_by_scope() {
+    let body = vec![
+        format!("G0 X{} Y{}", f(C.0), f(C.1)),
+        "G0 Z1".to_owned(),
+        "G1 Z-4 F100".to_owned(),
+        "G0 Z5".to_owned(),
+    ];
+    let mut inp = block_input(holed_block(6.0, Wall::Around), D);
+    let mut ball = flat_tool(1, D);
+    ball.cutter = pathcraft_tool::Cutter::Ball { d: D };
+    inp.tools.insert(1, ball);
+    let r = verify(&text(&program(&body)), &inp);
+    assert_eq!(r.count(code::UNEXPECTED_LEFTOVER), 0, "{}", r.to_json());
 }
