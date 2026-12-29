@@ -16499,6 +16499,19 @@
                 "box"
               ],
               "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A point of a drawing's page in its own frame (M2m.13), as for `box`: an SVG's page (its\n`width` and `height` from the `viewBox`'s corner), a DXF's drawing extents (`$EXTMIN`,\n`$EXTMAX`). A drawing is flat: its page has no height. Only a DXF or SVG part has one.",
+              "properties": {
+                "page": {
+                  "$ref": "#/$defs/BoxPoint"
+                }
+              },
+              "required": [
+                "page"
+              ],
+              "type": "object"
             }
           ]
         },

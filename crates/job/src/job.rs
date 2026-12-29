@@ -181,6 +181,10 @@ pub enum Anchor {
     /// A point of the part's bounding box in its own frame (file coordinates after unit
     /// conversion): along each of the file's axes its low side, its middle or its high side.
     Box(BoxPoint),
+    /// A point of a drawing's page in its own frame (M2m.13), as for `box`: an SVG's page (its
+    /// `width` and `height` from the `viewBox`'s corner), a DXF's drawing extents (`$EXTMIN`,
+    /// `$EXTMAX`). A drawing is flat: its page has no height. Only a DXF or SVG part has one.
+    Page(BoxPoint),
 }
 
 impl Anchor {
@@ -188,12 +192,18 @@ impl Anchor {
         *self == Anchor::FileZero
     }
 
+    /// Whether the anchor is a point of the drawing's page (M2m.13).
+    pub fn is_page(&self) -> bool {
+        matches!(self, Anchor::Page(_))
+    }
+
     /// The anchor's point in the part's own frame, for a part whose box there runs from `min`
-    /// to `max` (a flat part's box has `min == max` along its normal, so its levels coincide).
+    /// to `max` (a flat part's box has `min == max` along its normal, so its levels coincide);
+    /// for `page`, `min` and `max` are the page's corners.
     pub fn point(&self, min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
         match self {
             Anchor::FileZero => [0.0; 3],
-            Anchor::Box(b) => {
+            Anchor::Box(b) | Anchor::Page(b) => {
                 let at = |a: Along, i: usize| match a {
                     Along::Min => min[i],
                     Along::Mid => min[i] + (max[i] - min[i]) / 2.0,
