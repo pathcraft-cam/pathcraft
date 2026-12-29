@@ -223,14 +223,14 @@ pub struct BurnPiece {
 
 /// Segments in a uniform grid of cell `g`: every cell a segment passes through lists it, so the
 /// 3 × 3 cells around a point hold every segment within `g` of it.
-struct SegIndex {
+pub(crate) struct SegIndex {
     g: f64,
     segs: Vec<(Vec2, Vec2)>,
     cells: BTreeMap<(i64, i64), Vec<usize>>,
 }
 
 impl SegIndex {
-    fn new(g: f64, segs: Vec<(Vec2, Vec2)>) -> Result<SegIndex, String> {
+    pub(crate) fn new(g: f64, segs: Vec<(Vec2, Vec2)>) -> Result<SegIndex, String> {
         let mut cells: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
         let mut regs = 0usize;
         let key = |v: f64| (v / g).floor();
@@ -271,7 +271,7 @@ impl SegIndex {
     }
 
     /// The distance from `p` to the nearest segment, when one lies within `g`; else `None`.
-    fn near(&self, p: Vec2) -> Option<f64> {
+    pub(crate) fn near(&self, p: Vec2) -> Option<f64> {
         let (i, j) = ((p.x / self.g).floor() as i64, (p.y / self.g).floor() as i64);
         let mut best: Option<f64> = None;
         for dj in -1..=1 {
@@ -285,6 +285,26 @@ impl SegIndex {
             }
         }
         best.filter(|&d| d <= self.g)
+    }
+
+    /// The segments within `r` of `p` (`r` at most the cell `g`), in index order, each once.
+    pub(crate) fn within(&self, p: Vec2, r: f64) -> Vec<usize> {
+        let (i, j) = ((p.x / self.g).floor() as i64, (p.y / self.g).floor() as i64);
+        let mut out = Vec::new();
+        for dj in -1..=1 {
+            for di in -1..=1 {
+                for &n in self.cells.get(&(i + di, j + dj)).into_iter().flatten() {
+                    if let Some(&(a, b)) = self.segs.get(n)
+                        && point_segment(p, a, b) <= r
+                    {
+                        out.push(n);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 }
 
@@ -301,14 +321,14 @@ fn point_segment(p: Vec2, a: Vec2, b: Vec2) -> f64 {
 }
 
 /// Even-odd inside test of the filled regions, with the ring edges banded by y.
-struct Fills {
+pub(crate) struct Fills {
     band: f64,
     edges: Vec<(Vec2, Vec2)>,
     rows: BTreeMap<i64, Vec<usize>>,
 }
 
 impl Fills {
-    fn new(rings: &[Vec<Vec2>], band: f64) -> Result<Fills, String> {
+    pub(crate) fn new(rings: &[Vec<Vec2>], band: f64) -> Result<Fills, String> {
         let mut edges = Vec::new();
         for r in rings {
             for k in 0..r.len() {
@@ -335,7 +355,7 @@ impl Fills {
         Ok(Fills { band, edges, rows })
     }
 
-    fn inside(&self, p: Vec2) -> bool {
+    pub(crate) fn inside(&self, p: Vec2) -> bool {
         let j = (p.y / self.band).floor() as i64;
         let mut inside = false;
         for &n in self.rows.get(&j).into_iter().flatten() {
@@ -351,6 +371,42 @@ impl Fills {
         }
         inside
     }
+}
+
+/// The cell of the drawing's indexes: the larger of 10 × the track tolerance, the spot and
+/// 0.5 mm (§2b item 5).
+pub(crate) fn index_cell(tol: f64, spot: f64) -> f64 {
+    (10.0 * tol).max(spot).max(0.5)
+}
+
+/// A drawn line's segments: its edges (the closing one when closed), a single point as a
+/// segment of length 0.
+pub(crate) fn line_segments(l: &LaserLine) -> Vec<(Vec2, Vec2)> {
+    let n = l.points.len();
+    let last = if l.closed { n } else { n.saturating_sub(1) };
+    let mut out = Vec::new();
+    for k in 0..last {
+        if let (Some(&a), Some(&b)) = (l.points.get(k), l.points.get((k + 1) % n)) {
+            out.push((a, b));
+        }
+    }
+    if n == 1
+        && let Some(&a) = l.points.first()
+    {
+        out.push((a, a));
+    }
+    out
+}
+
+/// The edges of the filled regions' rings.
+pub(crate) fn fill_edges(laser: &LaserInput) -> Vec<(Vec2, Vec2)> {
+    laser
+        .fills
+        .iter()
+        .flat_map(|r| {
+            (0..r.len()).filter_map(move |k| Some((*r.get(k)?, *r.get((k + 1) % r.len())?)))
+        })
+        .collect()
 }
 
 /// What the track judgement found.
@@ -373,43 +429,64 @@ pub struct TrackResult {
 
 /// The burnt track against the drawing (module docs). `Err(Ok(message))`: the track cannot be
 /// judged within the bounds (`unsupported`); `Err(Err(Cancelled))`: cancelled.
+///
+/// `period` (M7.22): the drawing and the pieces lie in a wrapped drawing's unrolled plane, whose
+/// `y` (the arc length `s`) repeats every `period`. Each piece is shifted by whole periods so
+/// its middle lies within half a period of the drawing's middle in `y`, and every distance is
+/// the least over the point and its copies one period either way, so a piece or a line that
+/// crosses the seam is judged against the drawing on both sides of it.
 pub fn judge_track(
     pieces: &[BurnPiece],
     laser: &LaserInput,
     tol: f64,
+    period: Option<f64>,
     cancel: &Cancel,
 ) -> Result<TrackResult, Result<String, Cancelled>> {
+    let period = period.filter(|c| c.is_finite() && *c > 0.0);
+    let shifted: Vec<BurnPiece>;
+    let pieces: &[BurnPiece] = match period {
+        None => pieces,
+        Some(c) => {
+            let ys = laser
+                .lines
+                .iter()
+                .flat_map(|l| l.points.iter())
+                .chain(laser.fills.iter().flatten())
+                .map(|p| p.y);
+            let (lo, hi) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), y| {
+                (l.min(y), h.max(y))
+            });
+            let mid = if lo <= hi { 0.5 * (lo + hi) } else { 0.0 };
+            shifted = pieces
+                .iter()
+                .map(|p| {
+                    let k = ((0.5 * (p.a.y + p.b.y) - mid) / c).round();
+                    let d = Vec3::new(0.0, k * c, 0.0);
+                    BurnPiece {
+                        a: p.a - d,
+                        b: p.b - d,
+                        ..*p
+                    }
+                })
+                .collect();
+            &shifted
+        }
+    };
+    let copies: Vec<f64> = match period {
+        None => vec![0.0],
+        Some(c) => vec![0.0, c, -c],
+    };
     let spot = laser.head.spot_d;
-    let g = (10.0 * tol).max(spot).max(0.5);
+    let g = index_cell(tol, spot);
     let flat = |v: Vec3| Vec2::new(v.x, v.y);
-    let mut drawn = Vec::new();
-    for l in &laser.lines {
-        let n = l.points.len();
-        let last = if l.closed { n } else { n.saturating_sub(1) };
-        for k in 0..last {
-            if let (Some(&a), Some(&b)) = (l.points.get(k), l.points.get((k + 1) % n)) {
-                drawn.push((a, b));
-            }
-        }
-        if n == 1
-            && let Some(&a) = l.points.first()
-        {
-            drawn.push((a, a));
-        }
-    }
-    let fill_edges: Vec<(Vec2, Vec2)> = laser
-        .fills
-        .iter()
-        .flat_map(|r| {
-            (0..r.len()).filter_map(move |k| Some((*r.get(k)?, *r.get((k + 1) % r.len())?)))
-        })
-        .collect();
+    let drawn: Vec<(Vec2, Vec2)> = laser.lines.iter().flat_map(line_segments).collect();
+    let fill_edges = fill_edges(laser);
     let lines = SegIndex::new(g, drawn.clone()).map_err(Ok)?;
     let fill_index = SegIndex::new(g, fill_edges).map_err(Ok)?;
     let fills = Fills::new(&laser.fills, g).map_err(Ok)?;
     let mut out = TrackResult::default();
     // Off the drawing: the distance to the drawn lines, or to a filled region (0 inside).
-    let off = |p: Vec2| -> Option<f64> {
+    let off_one = |p: Vec2| -> Option<f64> {
         if fills.inside(p) {
             return Some(0.0);
         }
@@ -417,6 +494,12 @@ pub fn judge_track(
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
+    };
+    let off = |p: Vec2| -> Option<f64> {
+        copies
+            .iter()
+            .filter_map(|&dy| off_one(Vec2::new(p.x, p.y + dy)))
+            .reduce(f64::min)
     };
     let h = tol / 10.0;
     out.sampling_mm = h / 2.0;
@@ -464,7 +547,13 @@ pub fn judge_track(
     let burnt =
         SegIndex::new(g, pieces.iter().map(|p| (flat(p.a), flat(p.b))).collect()).map_err(Ok)?;
     let reach = spot / 2.0 + tol;
-    let is_burnt = |q: Vec2| burnt.near(q).is_some_and(|d| d <= reach);
+    let is_burnt = |q: Vec2| {
+        copies.iter().any(|&dy| {
+            burnt
+                .near(Vec2::new(q.x, q.y + dy))
+                .is_some_and(|d| d <= reach)
+        })
+    };
     let (mut total, mut missed) = (0.0f64, 0.0f64);
     let step = (spot / 4.0).max(1e-3);
     for (k, &(a, b)) in drawn.iter().enumerate() {

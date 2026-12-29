@@ -13,9 +13,15 @@ layer = 3
 pathcraft-geom = { path = "../geom" }
 pathcraft-ir = { path = "../ir" }
 pathcraft-job = { path = "../job" }
+pathcraft-kin = { path = "../kin" }
 # Its chain types only; whether the strategies run on several cores is the engine's choice.
 pathcraft-strategy = { path = "../strategy", default-features = false }
 pathcraft-tool = { path = "../tool" }
 
 [dev-dependencies]
 serde_json.workspace = true
+# The oracle judges linked output in the tests (crates/linking/tests/pose_oracle.rs).
+pathcraft-gcode = { path = "../gcode" }
+pathcraft-mesh = { path = "../mesh" }
+pathcraft-oracle = { path = "../../oracle" }
+pathcraft-reference = { path = "../reference" }

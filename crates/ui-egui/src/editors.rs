@@ -16,10 +16,11 @@
 //! free-text `name` of setups and operations is not shown; a tool's `tool.name`, which the
 //! program writes as a comment, is its Description, the Name when left empty. A new Name renames
 //! the item wherever the job names it: `job.references` lists those fields and the rename goes
-//! into the editor's one `job.edit` (an operation's into its `op.update`: nothing names an
-//! operation), one undo step; the selection, the active setup and its last calculation follow
+//! into the editor's one `job.edit` (an operation's into its `op.update` while nothing names
+//! it; a carving's pockets and plug do, D79), one undo step; the selection, the active setup and its last calculation follow
 //! the new Name (`Shell::edit_renaming`).
 
+pub(crate) mod chip_load;
 pub(crate) mod fields;
 pub(crate) mod floor_clearing;
 
@@ -930,7 +931,10 @@ impl Shell {
             };
             let mut d = d;
             if let Some(p) = pointer {
-                d.location = Some(Location::Job { pointer: p });
+                d.location = Some(Location::Job {
+                    pointer: p,
+                    at: None,
+                });
             }
             problems.push((d, field));
         }
@@ -969,40 +973,54 @@ impl Shell {
         // The Job's inspector (M2f.3) scrolls on its own: it opens at its top, not where the
         // last editor was scrolled to.
         let job = self.ws.selection == Selection::None;
-        egui::ScrollArea::vertical()
+        // Another node's editor opens at its top too (M2l.2: a new operation's opened where the
+        // setup's editor had been scrolled to, its main section above the fold).
+        let shown_id = egui::Id::unique("pathcraft_inspector_shows");
+        let before: Option<Selection> = ui.data(|d| d.get_temp(shown_id));
+        let other = before.as_ref() != Some(&self.ws.selection);
+        if other {
+            let shown = self.ws.selection.clone();
+            ui.data_mut(|d| d.insert_temp(shown_id, shown));
+        }
+        let area = egui::ScrollArea::vertical()
             .id_salt(("inspector_scroll", job))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                // The 3D view's picks (M2b.6) first, above the node they point to.
-                self.picks_ui(ui);
-                // Any node of the job tree (M2b.17), with the editor that edits it.
-                match self.ws.selection.clone() {
-                    // The Job: the job's own editor (M2c.9, M2f.3).
-                    Selection::None => self.job_inspector(ui),
-                    Selection::Machine => self.machine_editor(ui),
-                    Selection::Tools | Selection::ToolGroup(_) => self.tools_overview(ui),
-                    Selection::Tool(id) => self.tool_editor(ui, &id),
-                    Selection::NewTool => self.new_tool_editor(ui),
-                    Selection::Parts => self.parts_overview(ui),
-                    Selection::Part(id) => self.part_editor(ui, &id),
-                    Selection::Setup(id)
-                    | Selection::SetupItem(id, _)
-                    | Selection::Group(id, crate::workspace::SetupGroup::Properties) => {
-                        self.setup_editor(ui, &id)
-                    }
-                    Selection::Group(id, crate::workspace::SetupGroup::Operations) => {
-                        self.operations_overview(ui, &id)
-                    }
-                    Selection::NewSetup => self.new_setup_editor(ui),
-                    Selection::Op(id) => self.op_editor(ui, &id),
-                    Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
-                    Selection::Nest(setup) => self.nest_editor(ui, &setup),
-                    Selection::NewInlay(pocket) => self.new_inlay_editor(ui, &pocket),
-                    Selection::Program(id) => self.program_inspector(ui, &id),
-                    // A placeholder of the tree (M2b.18): where its step is done.
-                    Selection::Todo(t) => self.todo_inspector(ui, &t),
+            .auto_shrink([false, false]);
+        let area = if other && before.is_some() {
+            area.vertical_scroll_offset(0.0)
+        } else {
+            area
+        };
+        area.show(ui, |ui| {
+            // The 3D view's picks (M2b.6) first, above the node they point to.
+            self.picks_ui(ui);
+            // Any node of the job tree (M2b.17), with the editor that edits it.
+            match self.ws.selection.clone() {
+                // The Job: the job's own editor (M2c.9, M2f.3).
+                Selection::None => self.job_inspector(ui),
+                Selection::Machine => self.machine_editor(ui),
+                Selection::Tools | Selection::ToolGroup(_) => self.tools_overview(ui),
+                Selection::Tool(id) => self.tool_editor(ui, &id),
+                Selection::NewTool => self.new_tool_editor(ui),
+                Selection::Parts => self.parts_overview(ui),
+                Selection::Part(id) => self.part_editor(ui, &id),
+                Selection::Setup(id)
+                | Selection::SetupItem(id, _)
+                | Selection::Group(id, crate::workspace::SetupGroup::Properties) => {
+                    self.setup_editor(ui, &id)
                 }
-            });
+                Selection::Group(id, crate::workspace::SetupGroup::Operations) => {
+                    self.operations_overview(ui, &id)
+                }
+                Selection::NewSetup => self.new_setup_editor(ui),
+                Selection::Op(id) => self.op_editor(ui, &id),
+                Selection::NewOp(kind) => self.new_op_editor(ui, &kind),
+                Selection::Nest(setup) => self.nest_editor(ui, &setup),
+                Selection::NewInlay(pocket) => self.new_inlay_editor(ui, &pocket),
+                Selection::Program(id) => self.program_inspector(ui, &id),
+                // A placeholder of the tree (M2b.18): where its step is done.
+                Selection::Todo(t) => self.todo_inspector(ui, &t),
+            }
+        });
     }
 
     /// What an operation of setup `s` with tool `tool` (a tool choice: the job's, or one of
@@ -1044,8 +1062,10 @@ impl Shell {
                         continuous: false,
                     })
             });
+        let chip_load = Some(chip_load::row(chip_load::flutes_of(entry.as_ref())));
         OpContext {
             index,
+            chip_load,
             tools,
             tool_texts,
             lasers: j.ids("lasers"),
@@ -1105,6 +1125,31 @@ impl Shell {
         }
         ctx.regions = op["geometry"]["select"].get("regions").is_some();
         ctx.choose = self.choose_why_not(key, op);
+        ctx.solid = self.op_part_is_solid(key, op);
+    }
+
+    /// Whether the part operation `op` (form `key`) works on is a 3D part (M2m.2): the part
+    /// chosen in its form, else the one it names, else the job's only part.
+    fn op_part_is_solid(&self, key: &str, op: &Value) -> bool {
+        let Some(j) = &self.ws.job else { return false };
+        let chosen = self
+            .ws
+            .forms
+            .get(key)
+            .and_then(|f| f.values.get("/geometry/part"))
+            .map(|p| p.trim().to_owned())
+            .filter(|p| !p.is_empty())
+            .or_else(|| op["geometry"]["part"].as_str().map(str::to_owned));
+        let parts = j.job["parts"].as_array().map_or(&[][..], Vec::as_slice);
+        let part = match chosen {
+            Some(id) => parts.iter().find(|p| p["id"] == id.as_str()),
+            None => match parts {
+                [only] => Some(only),
+                _ => None,
+            },
+        };
+        part.and_then(|p| p["source"]["format"].as_str())
+            .is_some_and(|f| matches!(f, "stl" | "step" | "3mf"))
     }
 
     fn op_editor(&mut self, ui: &mut Ui, id: &str) {
@@ -1213,6 +1258,10 @@ impl Shell {
                 }
                 return;
             }
+            (Some(chip_load::OPEN), _) => {
+                let flutes = self.chip_load_flutes(&key);
+                self.chip_load_pressed(&key, flutes);
+            }
             (Some(p), _) => self.library_feeds_pressed(&key, p, feeds.as_ref()),
             (None, _) => {}
         }
@@ -1247,6 +1296,7 @@ impl Shell {
             patch.extend(json_patch(&ptr, &op, &changed));
             let summary = format!("change {id}, with {copied}");
             let rename = self.rename_of(&place, &changed);
+            patch.extend(self.renamed_links(rename.as_ref()));
             self.edit_renaming(
                 "job.edit",
                 json!({ "patch": patch, "summary": summary }),
@@ -1254,17 +1304,31 @@ impl Shell {
             );
             return;
         }
-        // A new Name is one more change of the operation (nothing else names an operation,
-        // M2c.1); the selection follows it.
+        // A new Name is one more change of the operation (M2c.1); the selection follows it.
+        // Where a pocket clearing its floor or its plug names it (D79), they take the new Name
+        // in the same edit.
         match merge_diff(&op, &new) {
             Some(changes) => {
                 if self.validated(&key, &fields, &place, &new) {
                     let rename = self.rename_of(&place, &new);
-                    self.edit_renaming(
-                        "op.update",
-                        json!({ "id": id, "changes": changes }),
-                        rename,
-                    );
+                    let links = self.renamed_links(rename.as_ref());
+                    if links.is_empty() {
+                        self.edit_renaming(
+                            "op.update",
+                            json!({ "id": id, "changes": changes }),
+                            rename,
+                        );
+                    } else {
+                        let ptr = format!("/setups/{s}/operations/{o}");
+                        let mut patch = json_patch(&ptr, &op, &new);
+                        patch.extend(links);
+                        let summary = format!("change {id}, renamed");
+                        self.edit_renaming(
+                            "job.edit",
+                            json!({ "patch": patch, "summary": summary }),
+                            rename,
+                        );
+                    }
                 }
             }
             None => self.nothing_changed(&key, &fields, &shown),
@@ -1630,6 +1694,13 @@ impl Shell {
             self.ws.new_op_preset = None;
             return;
         }
+        if let Some(form) = self.ws.forms.get_mut("new-op")
+            && form.pressed.as_deref() == Some(chip_load::OPEN)
+        {
+            form.pressed = None;
+            let flutes = self.chip_load_flutes("new-op");
+            self.chip_load_pressed("new-op", flutes);
+        }
         let Some(op) = built else { return };
         if !self.validated("new-op", &fields, &Place::NewOp(s), &op) {
             return;
@@ -1863,6 +1934,18 @@ impl Shell {
             from: from.to_owned(),
             to: to.to_owned(),
         })
+    }
+
+    /// The patch operations that give every field naming the item `rename` renames its new
+    /// Name; none without a rename.
+    fn renamed_links(&mut self, rename: Option<&Rename>) -> Vec<Value> {
+        let Some(r) = rename else {
+            return Vec::new();
+        };
+        self.references(r)
+            .into_iter()
+            .map(|p| json!({ "op": "replace", "path": p, "value": r.to }))
+            .collect()
     }
 
     /// The pointers of the fields that name the item `r` renames (`job.references`: the job

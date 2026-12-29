@@ -84,6 +84,8 @@ fn session_with(edit: impl Fn(&mut Value)) -> Ctx {
             final_stock,
             limits: crate::cycle_time::Limits::of_machine(&machine),
             play: None,
+            line_moves: Default::default(),
+            blank: None,
         },
     );
     ctx

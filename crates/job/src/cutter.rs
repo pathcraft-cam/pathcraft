@@ -14,6 +14,8 @@
 //! they are planned: they cut with a flat end mill only (`strategy::flat_end_mill`). The thread
 //! mill cuts threads (`thread`, M5.44) and nothing else, and `thread` takes nothing else: its
 //! teeth are wider than its neck, which no other operation models, and the message says so.
+//! The drill (D151) is taken by no operation yet: the `drill` operation takes it once the
+//! oracle sweeps its point (roadmap M2l.22, M2l.23).
 
 use crate::job::Job;
 use crate::job::OpKind;
@@ -28,8 +30,13 @@ impl OpKind {
             Cutter::Vbit { .. }
             | Cutter::Chamfer { .. }
             | Cutter::Engraver { .. }
-            | Cutter::ThreadMill { .. } => false,
+            | Cutter::ThreadMill { .. }
+            | Cutter::Drill { .. } => false,
         };
+        // No operation takes a drill yet (D151: the `drill` operation will, roadmap M2l.23).
+        if matches!(c, Cutter::Drill { .. }) {
+            return false;
+        }
         // Only `thread` models the thread mill, whose teeth overhang its neck
         // (`Cutter::is_undercut`), and it cuts with nothing else.
         let thread_mill = matches!(c, Cutter::ThreadMill { .. });
@@ -63,7 +70,7 @@ impl OpKind {
                 | Cutter::Bull { .. }
                 | Cutter::Vbit { .. }
                 | Cutter::Engraver { .. } => true,
-                Cutter::Chamfer { .. } | Cutter::ThreadMill { .. } => false,
+                Cutter::Chamfer { .. } | Cutter::ThreadMill { .. } | Cutter::Drill { .. } => false,
             },
             // The walls come from the bit's angle: an end mill has none, and a chamfer mill or
             // an engraver is ground for other work (`pathcraft_tool::Cutter`).
@@ -75,7 +82,8 @@ impl OpKind {
                 | Cutter::Ball { .. }
                 | Cutter::Bull { .. }
                 | Cutter::Engraver { .. }
-                | Cutter::ThreadMill { .. } => false,
+                | Cutter::ThreadMill { .. }
+                | Cutter::Drill { .. } => false,
             },
             // Answered above.
             OpKind::Thread(_) => false,
@@ -115,13 +123,16 @@ impl OpKind {
 /// Whether a program PathCraft writes may call a tool of `c`'s shape, so that the verifier is
 /// given it: some operation kind cuts with it (the end mills, the V-bit for `engrave`, `vcarve`
 /// and `chamfer`, the chamfer mill for `chamfer`, the engraver for `engrave`, the thread mill
-/// for `thread`): every shape. Every shape is listed, and a shape some
-/// [`OpKind::takes_cutter`] takes must be true here (the tests check both ways).
+/// for `thread`): every shape but the drill, which no operation takes yet. Every shape is
+/// listed, and a shape some [`OpKind::takes_cutter`] takes must be true here (the tests check
+/// both ways).
 pub fn some_operation_takes(c: &Cutter) -> bool {
     match c {
         Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => true,
         Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => true,
         Cutter::ThreadMill { .. } => true,
+        // No operation takes a drill yet (roadmap M2l.23).
+        Cutter::Drill { .. } => false,
     }
 }
 
@@ -153,11 +164,13 @@ pub fn cutter_problem(
     tool: &str,
 ) -> Option<String> {
     (!kind.takes_cutter(cutter)).then(|| {
-        let why = if matches!(cutter, Cutter::ThreadMill { .. }) {
-            "; a thread mill cuts threads (`thread`) only: its teeth are wider than its neck, \
-             which no other operation models"
-        } else {
-            ""
+        let why = match cutter {
+            Cutter::ThreadMill { .. } => {
+                "; a thread mill cuts threads (`thread`) only: its teeth are wider than its neck, \
+                 which no other operation models"
+            }
+            Cutter::Drill { .. } => "; no operation drills with a drill yet",
+            _ => "",
         };
         format!(
             "{operation} does not cut with {}s, and {tool} is one (cutter kind `{}`); {} cuts \

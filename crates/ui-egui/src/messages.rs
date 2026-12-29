@@ -39,6 +39,10 @@ use pathcraft_engine::explain::explain_at;
 use serde_json::Value;
 use serde_json::json;
 
+/// What the Messages tab says while it has no message.
+pub(crate) const NO_MESSAGES: &str =
+    "No messages: the errors and warnings of your actions show here";
+
 /// Earlier messages kept at most; older ones are counted, not kept.
 pub const MAX_EARLIER: usize = 500;
 /// Messages one action adds at most; one more says how many it had beyond them.
@@ -124,8 +128,16 @@ pub mod code {
     pub const AUTOSAVE_FAILED: &str = "autosave_failed";
     /// An autosave file offered for recovery did not open (M2i.10).
     pub const RECOVERY_FAILED: &str = "recovery_failed";
+    /// *Send to machine* (M2k.1, D148) has no G-code sender to start: the preference is not
+    /// set, or the app has no cache folder or cannot start programs.
+    pub const NO_SENDER: &str = "no_sender";
+    /// *Send to machine* wrote the file, but the G-code sender did not start, or the file is
+    /// not the one program it can be given (M2k.1).
+    pub const SEND_FAILED: &str = "send_failed";
+    /// *Send to machine* started the G-code sender with the program's file (M2k.1).
+    pub const SENT: &str = "sent";
 
-    pub const ALL: [&str; 34] = [
+    pub const ALL: [&str; 37] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -160,6 +172,9 @@ pub mod code {
         NO_FLOOR_TOOL,
         AUTOSAVE_FAILED,
         RECOVERY_FAILED,
+        NO_SENDER,
+        SEND_FAILED,
+        SENT,
     ];
 }
 
@@ -253,8 +268,8 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "File dialog failed",
         "The system's file dialog could not be shown, or it answered with a path that cannot \
          be used (not absolute); nothing was opened or saved.",
-        "Drop the file onto the window instead; on Linux, check that a desktop portal is \
-         running.",
+        "Type the file's path into the prompt that opens, or drop the file onto the window; on \
+         Linux, check that a desktop portal or zenity is installed.",
     ),
     ui(
         code::UNKNOWN_FILE_TYPE,
@@ -436,6 +451,32 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          open (the message before it says why). The file is kept aside under the name the \
          message gives and is not offered again.",
         "Open the kept file in a text editor to copy what you need, or delete it.",
+    ),
+    ui(
+        code::NO_SENDER,
+        "No G-code sender",
+        "Send to machine starts your own G-code sender with the program, but there is none to \
+         start: its command line is not set in the preferences, or this app cannot write the \
+         file or start a program (the message says which). Nothing was written or started.",
+        "Set the sender's command line under Preferences, Machines, G-code sender, with {file} \
+         where the program's file goes; or use Export G-code… and open the file in the sender.",
+    ),
+    ui(
+        code::SEND_FAILED,
+        "Sender not started",
+        "Send to machine wrote the verified program to its file in the cache folder, but the \
+         G-code sender could not be started (the message gives the system's reason), or the \
+         program is several files, one per tool change, and the sender takes one.",
+        "Check the program in the sender's command line under Preferences, Machines, G-code \
+         sender; or open the file the message names in the sender yourself.",
+    ),
+    ui(
+        code::SENT,
+        "Sent to the sender",
+        "Send to machine wrote the verified program, byte for byte as Export writes it, to the \
+         file the message names and started your G-code sender with it. PathCraft does not \
+         talk to the machine: the sender does.",
+        "Run the program from the sender.",
     ),
 ];
 
@@ -1160,7 +1201,7 @@ impl Shell {
         }
         let job = self.ws.job.as_ref();
         match m.location.as_ref()? {
-            Location::Job { pointer } => job_target(&job?.job, pointer, &m.scope),
+            Location::Job { pointer, .. } => job_target(&job?.job, pointer, &m.scope),
             Location::File {
                 path, pointer: p, ..
             } => {
@@ -1355,10 +1396,7 @@ impl Shell {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if self.msgs.current.is_empty() {
-                    theme::hint(
-                        ui,
-                        "No messages: the errors and warnings of your actions show here",
-                    );
+                    theme::hint(ui, NO_MESSAGES);
                 }
                 let current = self.msgs.current.clone();
                 for (sev, heading) in [

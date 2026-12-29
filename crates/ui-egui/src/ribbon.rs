@@ -36,7 +36,10 @@
 //! * Job: New (New job; the machine it is for in its tooltip), File (Open… with the file dialog, Save,
 //!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup; a setup is removed by the
 //!   bin on its row in the job tree, D62), Tools
-//!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
+//!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Send (Send to
+//!   machine: the verified program opened in the user's G-code sender, enabled exactly when
+//!   the program bar's Export is, [`crate::send`], D148), Preferences (Preferences…, the dialog
+//!   of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
 //!   tooltip), Arrange (Align, which opens the selected part's inspector at *Align with
 //!   stock*, [`crate::align`]; Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in
@@ -80,6 +83,30 @@ pub const OP_KINDS: [(&str, &str); 14] = [
     ("laser_fill", "Add laser fill"),
 ];
 
+/// The text an Add button shows under its icon, by its label: the kind alone, as its group's
+/// name says what the button does ("Add 2D", "Add 3D", "Add laser"). Its label stays its
+/// accessibility name and its tooltip's title (M2l.2: at 1280 points the full names did not fit
+/// and the row showed icons alone).
+pub fn short_label(label: &str) -> Option<&'static str> {
+    Some(match label {
+        "Add facing" => "Facing",
+        "Add profile" => "Profile",
+        "Add pocket" => "Pocket",
+        "Add adaptive clearing" => "Adaptive",
+        "Add chamfer" => "Chamfer",
+        "Add drill" => "Drill",
+        "Add thread milling" => "Thread",
+        "Add engraving" => "Engrave",
+        "Add V-carving" => "V-carve",
+        "Add Z-level roughing" => "Z-level",
+        "Add raster finishing" => "Raster",
+        "Add waterline" => "Waterline",
+        "Add laser line" => "Line",
+        "Add laser fill" => "Fill",
+        _ => return None,
+    })
+}
+
 /// The operation kinds of the Add 3D group (M3.10); the others are in Add 2D.
 pub const KINDS_3D: [&str; 3] = ["zlevel", "dropcutter", "waterline"];
 
@@ -119,7 +146,15 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
 /// kinds.
 pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
     match tab {
-        RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools", "Preferences"],
+        RibbonTab::Job => vec![
+            "New",
+            "File",
+            "History",
+            "Setups",
+            "Tools",
+            "Send",
+            "Preferences",
+        ],
         RibbonTab::Geometry => vec!["Import", "Arrange", "Nest"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
@@ -148,6 +183,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add tool" => Icon::Tool,
         crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
+        crate::send::SEND => Icon::Machine,
         "Import part…" => Icon::Import,
         crate::align::ALIGN => Icon::Stock,
         crate::arrange::TURN_X => Icon::TurnX,
@@ -213,6 +249,11 @@ pub fn what(label: &str) -> Option<&'static str> {
         crate::tool_library::OPEN => {
             "Opens your tool library: its tools, Add to job, their T numbers, and the library's \
              import and export"
+        }
+        crate::send::SEND => {
+            "Writes the verified program, as Export writes it, to a file in PathCraft's cache \
+             folder and starts your G-code sender with it (its command line is in the \
+             preferences, under Machines); PathCraft itself sends nothing to the machine"
         }
         crate::prefs::PREFERENCES => {
             "Opens the preferences: when tooltips show, the machine and material of a new job, \
@@ -430,7 +471,10 @@ pub(crate) fn ribbon_button_note(
         {
             ActionButton::icon_only(icon, label)
         }
-        _ => action_button(label),
+        _ => match (short_label(label), action_icon(label)) {
+            (Some(short), Some(icon)) => ActionButton::new(short).icon(icon).named(label),
+            _ => action_button(label),
+        },
     }
     .tone(tone);
     let b = match size {
@@ -612,6 +656,19 @@ impl Shell {
             });
         });
         // The Preferences dialog (M2c.4), with or without a job.
+        // D148 (M2k.1): the verified program opened in the user's own G-code sender, enabled
+        // exactly when Export is ([`crate::send`]).
+        theme::ribbon_group(ui, "Send", |ui| {
+            let ready = self.send_ready();
+            if ribbon_button(
+                ui,
+                crate::send::SEND,
+                Size::Large,
+                ready.as_ref().map(|_| ()).map_err(String::as_str),
+            ) {
+                self.send_to_machine();
+            }
+        });
         theme::ribbon_group(ui, "Preferences", |ui| {
             if ribbon_button(ui, crate::prefs::PREFERENCES, Size::Large, Ok(())) {
                 self.open_prefs();

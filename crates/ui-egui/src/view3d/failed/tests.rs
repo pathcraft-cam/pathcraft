@@ -73,8 +73,8 @@ fn the_failing_program_is_drawn_dimmed_and_plays_back() {
     let p = Arc::new(FailedProgram::from_result(&failing(3)).unwrap());
     v.show_failed(Some(Ok(Arc::clone(&p))));
     assert!(v.has_path() && v.dimmed());
-    let feed = CLASS_SIM_FEED as usize;
-    let rapid = CLASS_SIM_RAPID as usize;
+    let feed = crate::view3d::playback::sim_class(MoveClass::Cut) as usize;
+    let rapid = crate::view3d::playback::sim_class(MoveClass::Rapid) as usize;
     assert_eq!(v.line_palette()[feed], dim(buffers::palette()[feed]));
     assert_eq!(v.line_palette()[rapid], dim(buffers::palette()[rapid]));
     // The move classes of a preview are not dimmed: nothing is out of date.
@@ -82,7 +82,10 @@ fn the_failing_program_is_drawn_dimmed_and_plays_back() {
     assert_eq!(v.line_palette()[cut], buffers::palette()[cut]);
     // Both path classes are drawn.
     let mask = v.visible_mask();
-    assert!(mask & (1 << CLASS_SIM_FEED) != 0 && mask & (1 << CLASS_SIM_RAPID) != 0);
+    assert!(
+        mask & (1 << crate::view3d::playback::sim_class(MoveClass::Cut)) != 0
+            && mask & (1 << crate::view3d::playback::sim_class(MoveClass::Rapid)) != 0
+    );
     // The same program again keeps its buffers.
     let generation = v.failed.as_ref().unwrap().generation;
     v.show_failed(Some(Ok(Arc::clone(&p))));

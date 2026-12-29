@@ -41,6 +41,7 @@ pub mod export;
 mod failed_view;
 pub mod files;
 pub mod findings;
+mod fixtures;
 pub mod fonts;
 mod form;
 pub mod geometry_mode;
@@ -57,6 +58,7 @@ pub mod messages;
 pub mod move_turn;
 pub mod nest;
 pub mod panels;
+pub mod path_prompt;
 pub mod pcb;
 pub mod placement;
 pub mod prefs;
@@ -64,6 +66,7 @@ pub mod program_bar;
 mod ribbon;
 pub mod rotary;
 pub mod selection;
+pub mod send;
 mod shortcuts;
 mod simulation;
 pub mod status_bar;
@@ -113,6 +116,23 @@ pub trait Dispatch {
         None
     }
 
+    /// Starts `id` beside the frames (M2l.11: playback's `sim.advance`, which a step at a
+    /// tilted index makes take seconds): [`Started::Done`] when it finished within `wait`
+    /// seconds (the default runs it here), [`Started::Running`] when it runs on and
+    /// [`Dispatch::poll_background`] returns its result. Unlike [`Dispatch::start`] the shell is
+    /// not busy meanwhile: a command invoked or started after it waits for it on the engine's
+    /// thread, which keeps its result for [`Dispatch::poll_background`].
+    fn start_background(&mut self, id: &str, params: Value, _wait: f64) -> Started {
+        Started::Done(self.invoke(id, params))
+    }
+
+    /// The result of the command [`Dispatch::start_background`] left running, once it is in
+    /// (with `block`, once it is done); `None` while it runs, or when none does. A dispatcher
+    /// that can no longer deliver it returns an error, never `None` for ever.
+    fn poll_background(&mut self, _block: bool) -> Option<Result<Value, CommandError>> {
+        None
+    }
+
     /// Whether [`Dispatch::cancel`] can stop a command this dispatcher left running (M2e.9).
     /// The default runs every command at once, so there is never one to stop.
     fn can_cancel(&self) -> bool {
@@ -124,6 +144,13 @@ pub trait Dispatch {
     /// False when nothing runs that could be asked (the default).
     fn cancel(&mut self) -> bool {
         false
+    }
+
+    /// What the command [`Dispatch::start`] left running reported last (M2l.3): the stage of
+    /// its pipeline and which plans came from the cache. `None` while it reported nothing, or
+    /// when the dispatcher cannot tell (the default).
+    fn progress(&self) -> Option<pathcraft_engine::progress::Snapshot> {
+        None
     }
 }
 
@@ -234,6 +261,9 @@ pub struct Shell {
     /// The front end's clock for a frame's work budget; without one, playback's stock gets to
     /// the clock's step in one call each frame.
     work_clock: Option<Box<dyn WorkClock>>,
+    /// The params of playback's `sim.advance` running beside the frames (M2l.11), for the
+    /// Commands tab once its result is in.
+    advance_params: Option<Value>,
     /// Frames shown so far, and the frame of the last call logged as a run of [`COLLAPSED`]
     /// calls: a call of the same id in that frame or the next joins its entry.
     frame: u64,
@@ -292,6 +322,8 @@ pub struct Shell {
     crossings: crossings::Crossings,
     /// The preferences and their dialog (M2c.4).
     prefs: prefs::PrefsState,
+    /// *Send to machine*'s host and last outcome (M2k.1).
+    send: send::SendState,
     autosave: autosave::Autosave,
     /// An operation's contours being chosen in the 3D view (M2d.1).
     geometry_mode: Option<geometry_mode::GeometryMode>,
@@ -353,6 +385,7 @@ impl Shell {
             setup: None,
             log: Vec::new(),
             work_clock: None,
+            advance_params: None,
             frame: 0,
             collapsed_at: None,
             notices: Vec::new(),
@@ -380,6 +413,7 @@ impl Shell {
             export_ui: export::ExportUi::default(),
             crossings: crossings::Crossings::default(),
             prefs: prefs::PrefsState::default(),
+            send: send::SendState::default(),
             autosave: autosave::Autosave::default(),
             geometry_mode: None,
             lay_flat: None,
@@ -663,12 +697,23 @@ impl Shell {
         // the side panels to a strip; the 3D view takes the room. An open panel starts at the
         // size the user gave it, within the same limits.
         use panels::Pane;
+        self.panes.bottom_line = !self.is_collapsed(Pane::Bottom) && self.bottom_one_line();
         let bottom = if self.is_collapsed(Pane::Bottom) {
             egui::Panel::bottom("bottom_panel_collapsed")
                 .frame(panel_frame(color::PANEL))
                 .resizable(false)
                 .exact_size(panels::BOTTOM_COLLAPSED)
                 .show(ui, |ui| self.bottom_tabs(ui))
+                .response
+                .rect
+        } else if self.panes.bottom_line {
+            // No verification yet: the panel is its tab row and a line high, and the inspector
+            // and the 3D view keep the rest (M2l.2).
+            egui::Panel::bottom("bottom_panel_line")
+                .frame(panel_frame(color::PANEL))
+                .resizable(false)
+                .exact_size(BOTTOM_MIN)
+                .show(ui, |ui| self.bottom_ui(ui))
                 .response
                 .rect
         } else {
@@ -707,6 +752,12 @@ impl Shell {
                 .response
                 .rect
         };
+        // The fixtures of the setup the 3D view shows (M2l.6), as the job holds them; that
+        // setup's editor draws them as its fields give them when the inspector shows it.
+        self.show_job_fixtures();
+        // The stock a setup's editor gives while it is edited (M2l.5): set again by that editor
+        // when the inspector shows it.
+        self.view.set_draft_stock(None);
         let inspector = if self.is_collapsed(Pane::Inspector) {
             egui::Panel::right("inspector_collapsed")
                 .frame(panels::strip_frame())
@@ -862,8 +913,11 @@ impl Shell {
         self.library_leave_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());
         self.feeds_prompt_ui(ui.ctx());
+        self.chip_load_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
         self.recovery_ui(ui.ctx());
+        // Over whatever dialog's action it stands in for (M2l.14).
+        self.path_prompt_ui(ui.ctx());
         self.title_ui(ui.ctx());
         // The keyboard focus, visible on whatever widget has it (M2b.24).
         theme::focus_ring(ui.ctx());
@@ -874,7 +928,7 @@ impl Shell {
 }
 
 /// The least height of the bottom panel (its tab row and a line) and width of a side panel.
-const BOTTOM_MIN: f32 = 80.0;
+pub(crate) const BOTTOM_MIN: f32 = 80.0;
 const SIDE_MIN: f32 = 160.0;
 
 /// The default and the greatest size of the bottom panel (height) and of the side panels
@@ -946,6 +1000,8 @@ mod context_menu_tests;
 #[cfg(test)]
 mod crossings_tests;
 #[cfg(test)]
+mod edge_selection_tests;
+#[cfg(test)]
 mod editor_tests;
 #[cfg(test)]
 mod empty_state_tests;
@@ -971,6 +1027,8 @@ mod pocket_picking_tests;
 mod profile_picking_tests;
 #[cfg(test)]
 mod program_bar_tests;
+#[cfg(test)]
+mod unused_parts_tests;
 
 #[cfg(test)]
 mod cut_region_tests;
@@ -988,6 +1046,8 @@ mod selection_body_tests;
 mod selection_filter_tests;
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod send_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

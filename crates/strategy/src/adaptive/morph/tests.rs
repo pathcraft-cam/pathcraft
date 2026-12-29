@@ -246,3 +246,73 @@ fn slivers_are_merged_into_their_neighbours() {
     let sq = square(0.0, 0.0, 10.0, 10.0);
     assert_eq!(without_slivers(sq.outer()).unwrap().vertices().len(), 4);
 }
+
+/// M2l.4: the index of the outer curve's moves finds, at every point on its grid, exactly the
+/// distance a scan of every move finds (bit for bit), and answers nothing off its grid, where
+/// the field scans instead.
+#[test]
+fn the_index_finds_the_scans_nearest_distance_bit_for_bit() {
+    let disc = Region::new(circle(v(0.0, 0.0), 23.0), Vec::new()).unwrap();
+    for outer in [square(-30.0, -20.0, 35.0, 25.0), disc] {
+        let pieces = boundary(std::slice::from_ref(&outer));
+        let scan = |p: Vec2| {
+            pieces
+                .iter()
+                .map(|e| e.nearest(p).0)
+                .fold(f64::INFINITY, f64::min)
+        };
+        for cell in [OVER * CELL_SHARE, 4.0 * OVER, 17.0] {
+            let index = Buckets::new(pieces.clone(), cell).unwrap();
+            let bb = outer.bbox();
+            let (mut inside, mut off) = (0, 0);
+            for j in -10..=70 {
+                for i in -10..=80 {
+                    let p = v(
+                        bb.min.x - 5.0 + 0.97 * f64::from(i),
+                        bb.min.y - 5.0 + 0.83 * f64::from(j),
+                    );
+                    match index.nearest_inside(p) {
+                        Some(d) => {
+                            assert_eq!(d.to_bits(), scan(p).to_bits(), "{p:?} at cell {cell}");
+                            inside += 1;
+                        }
+                        None => {
+                            assert!(!bb.contains(p) || p.x == bb.max.x || p.y == bb.max.y);
+                            off += 1;
+                        }
+                    }
+                }
+            }
+            assert!(inside > 1000 && off > 100, "{inside} {off}");
+        }
+    }
+}
+
+/// Rule 3: a level whose grid would pass MAX_NODES has no morphed passes, decided before any
+/// index is built; and an index of moves with more cells than MAX_NODES is refused before its
+/// cells are made.
+#[test]
+fn a_huge_grid_is_refused_before_anything_is_allocated() {
+    // A 2 km stock with one island at a 0.01 mm stepover: about 10¹² grid nodes.
+    let outer = square(0.0, 0.0, 2.0e6, 2.0e6);
+    let zone = zone(&outer, 10.0, &[(v(1.0e6, 1.0e6), 50.0)]);
+    let r = passes(
+        &outer,
+        &zone,
+        &Zone::new(&zone),
+        0.01,
+        0.0,
+        0.05,
+        false,
+        &Cancel::new(),
+    );
+    assert!(matches!(r, Ok(None)), "{:?}", r.map(|x| x.is_some()));
+
+    let pieces = boundary(std::slice::from_ref(&square(0.0, 0.0, 1.0e5, 1.0e5)));
+    assert!(matches!(
+        Buckets::new(pieces.clone(), 10.0),
+        Err(Fail::TooLarge(_))
+    ));
+    // The same moves with cells the cap allows are indexed.
+    assert!(Buckets::new(pieces, 100.0).is_ok());
+}

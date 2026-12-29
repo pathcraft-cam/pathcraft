@@ -17,8 +17,6 @@
 use super::View3d;
 use super::ViewState;
 use super::buffers;
-use super::playback::CLASS_SIM_FEED;
-use super::playback::CLASS_SIM_RAPID;
 use super::playback::PlaybackBuffers;
 use super::playback::SimData;
 use super::playback::StockField;
@@ -183,7 +181,7 @@ impl View3d {
             classes.extend(MoveClass::ALL.iter().map(|c| usize::from(c.id())));
         }
         if self.failed.is_some() && self.playback.is_none() {
-            classes.extend([CLASS_SIM_RAPID as usize, CLASS_SIM_FEED as usize]);
+            classes.extend(super::playback::sim_classes().map(|c| c as usize));
         }
         for c in classes {
             if let Some(e) = p.get_mut(c) {

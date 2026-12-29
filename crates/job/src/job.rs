@@ -309,6 +309,12 @@ pub struct Setup {
     /// derived from the drawing and the operations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify_part: Option<String>,
+    /// Material this setup leaves on purpose (D141), such as the frame around a 3D part cut
+    /// out with tabs: the oracle excuses leftover inside each region up to its `top` and
+    /// reports it as `ignored_leftover`; a gouge inside one is judged as anywhere else.
+    /// Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verify_ignore: Vec<DeclaredRegion>,
     /// Parts placed on the stock, each as often as it has instances, and the parameters they
     /// were packed with. Default: none (every part is machined once, where it lies).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -563,6 +569,17 @@ pub enum Workholding {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pivot: Option<[f64; 3]>,
     },
+}
+
+/// A region of a setup's `verify_ignore` (D141): a polygon in the workpiece XY plane (mm),
+/// closed implicitly, with at least three points and not crossing itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredRegion {
+    pub polygon: Vec<[f64; 2]>,
+    /// The highest material the region excuses (workpiece z, mm). Default: any height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<f64>,
 }
 
 /// A region links and rapids must avoid.
@@ -1603,6 +1620,13 @@ pub struct Waterline {
     /// the next stack. Default: `level` (left out of the file).
     #[serde(default, skip_serializing_if = "WaterlineOrder::is_level")]
     pub order: WaterlineOrder,
+    /// Distance between levels along the surface in **mm** (M2m.9), above 0 and at most the
+    /// effective tool diameter: the levels lie closer where the finished faces are shallow, so
+    /// that the surface between two levels is at most this long, and at most
+    /// `heights.step_down` apart. Default: none, the levels evenly spread at most
+    /// `heights.step_down` apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stepover: Option<f64>,
 }
 
 /// The order of a waterline's loops (M2h.14).
@@ -1631,6 +1655,7 @@ impl Default for Waterline {
             flat_levels: true,
             slope: None,
             order: WaterlineOrder::default(),
+            stepover: None,
         }
     }
 }
