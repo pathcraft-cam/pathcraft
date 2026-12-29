@@ -2810,3 +2810,92 @@ fn a_turn_the_machine_cannot_make_is_invalid_ir() {
     assert_eq!(e.code, "invalid_ir", "{e}");
     assert_eq!((e.block, e.item), (Some(0), Some(4)));
 }
+
+/// The joint standing still, a tool passes through the joint's axis, ends on it, runs along it
+/// and cuts beyond it (M7.24, architecture §12.1 "No singularity at the joint's axis"): the
+/// heights along the tool axis are the Z words, negative beyond the axis, in an Indexed block
+/// and in a Simultaneous one, at A = 0 and at an angle, with and without inverse time.
+#[test]
+fn a_move_through_the_joints_axis_with_the_joint_still_is_written_as_any_other() {
+    let m = rotary_machine(continuous());
+    let cuts = |deg: f64| {
+        [
+            mv(MoveKind::Rapid, on_axis_at(10.0, SAFE_R, deg)),
+            mv(cut(300.0), on_axis_at(10.0, 8.0, deg)),
+            // Through the axis, back onto it, along it, and on beyond it.
+            mv(cut(300.0), on_axis_at(10.0, -8.0, deg)),
+            mv(cut(300.0), on_axis_at(10.0, 0.0, deg)),
+            mv(cut(300.0), on_axis_at(20.0, 0.0, deg)),
+            mv(cut(300.0), on_axis_at(20.0, -5.0, deg)),
+            mv(MoveKind::Rapid, on_axis_at(20.0, SAFE_R, deg)),
+        ]
+    };
+    let motion = [
+        "G1 Z8 F300",
+        "G1 Z-8",
+        "G1 Z0",
+        "G1 X20",
+        "G1 Z-5",
+        "G0 Z30",
+        "M5",
+        "M9",
+        "M30",
+    ];
+    let tail = |files: &[PostedFile]| {
+        let lines = after_wcs(&files[0].text);
+        let from = lines.iter().position(|l| *l == "G1 Z8 F300").unwrap();
+        lines[from..]
+            .iter()
+            .map(|l| (*l).to_owned())
+            .collect::<Vec<_>>()
+    };
+    for deg in [0.0, 30.0] {
+        // Indexed: the part is turned by a reorientation before the spindle starts.
+        let mut items = head(1);
+        if deg != 0.0 {
+            items.insert(
+                1,
+                Item::Reorient {
+                    axis: axis_at(deg),
+                    hint: vec![],
+                    to: on_axis_at(0.0, SAFE_R, deg).p,
+                },
+            );
+        }
+        items.extend(cuts(deg));
+        let files = run_blocks(vec![(AxisMode::Indexed, items)], &m).unwrap();
+        assert_eq!(tail(&files), motion, "indexed at {deg}");
+        // Simultaneous: a turn on the clearance cylinder, then the same lines, their joint
+        // standing still.
+        let mut items = head(1);
+        if deg != 0.0 {
+            items.push(about_a(
+                MoveKind::Rapid,
+                on_axis_at(0.0, SAFE_R, deg),
+                0,
+                None,
+            ));
+        }
+        items.extend(cuts(deg));
+        for d in [dialects::linuxcnc(), linuxcnc_g93()] {
+            let files =
+                run_blocks_on(vec![(AxisMode::Simultaneous, items.clone())], &m, &d).unwrap();
+            assert_eq!(tail(&files), motion, "simultaneous at {deg}");
+            assert!(!files[0].text.contains("G93"), "{}", files[0].text);
+        }
+    }
+    // A line that turns the tool with its tip on the joint's axis stays invalid IR (D143).
+    let mut items = head(1);
+    items.extend([
+        mv(MoveKind::Rapid, on_axis_at(10.0, SAFE_R, 0.0)),
+        mv(cut(300.0), on_axis_at(10.0, 0.0, 30.0)),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert_eq!((e.block, e.item), (Some(0), Some(4)));
+    assert!(
+        e.message.contains("lies on the rotary joint's axis"),
+        "{}",
+        e.message
+    );
+}
