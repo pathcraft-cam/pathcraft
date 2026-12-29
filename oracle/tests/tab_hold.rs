@@ -899,22 +899,17 @@ fn a_triangular_tab_without_height_is_invalid_input() {
     }
 }
 
-/// A triangular tab on an arc: the tool centre runs on a circle of radius 13.001 mm about the
-/// square's middle, the flanks are helical arcs, and the declared span is a polygon on the
-/// circle (33 points, up to 0.6 µm inside it; the oracle sweeps the arc within 2.5 µm more).
-/// At the slot's edges the tab's material falls off steeply towards the span, where such a
-/// distance would read as tenths of a millimetre of depth: a cell within `tol.gouge` of the
-/// material's surface across the span is no gouge and holds. A flank cut past the tolerance
-/// is still one.
-#[test]
-fn a_triangular_tab_on_an_arc_passes_and_a_flank_cut_too_low_there_is_a_gouge() {
-    let g = tolerances().gouge_mm;
+/// The square inside a circular profile with one triangular tab `width` long about angle 0: the
+/// tool centre runs on a circle of radius 13.001 mm about the square's middle, the flanks are
+/// helical arcs, the falling one `low` below the triangle. The declared span is a polygon of
+/// 33 points on a circle `off` larger (0: on the tool's circle, up to 0.6 µm inside its arc).
+fn arc_tab(width: f64, off: f64, low: f64) -> Report {
     let (c, rp) = ([5.0, 5.0], 10.0 + OFF);
-    let at = |a: f64| [c[0] + rp * m::cos(a), c[1] + rp * m::sin(a)];
-    // The tab: 8 mm of arc about angle 0.
-    let half = HELD / 2.0 / rp;
+    let on = |r: f64, a: f64| [c[0] + r * m::cos(a), c[1] + r * m::sin(a)];
+    let at = |a: f64| on(rp, a);
+    let half = width / 2.0 / rp;
     let span: Vec<[f64; 2]> = (0..=32)
-        .map(|k| at(-half + 2.0 * half * f64::from(k) / 32.0))
+        .map(|k| on(rp + off, -half + 2.0 * half * f64::from(k) / 32.0))
         .collect();
     let tab = IgnoreRegion {
         shape: RegionShape::TriangleTab {
@@ -940,32 +935,55 @@ fn a_triangular_tab_on_an_arc_passes_and_a_flank_cut_too_low_there_is_a_gouge() 
             f(c[1] - from[1])
         )
     };
-    let cut = |low: f64| {
-        let (s, e, top) = (at(-half), at(half), at(0.0));
-        let far = at(std::f64::consts::PI);
-        let body = vec![
-            format!("G0 X{} Y{}", f(e[0]), f(e[1])),
-            "G0 Z1".to_owned(),
-            format!("G1 Z{} F300", f(BOTTOM)),
-            arc(e, far, BOTTOM),
-            arc(far, s, BOTTOM),
-            arc(s, top, TOP),
-            format!("G1 Z{} F300", f(TOP - low)),
-            arc(top, e, BOTTOM - low),
-            "G1 Z1 F300".to_owned(),
-            "G0 Z5".to_owned(),
-        ];
-        run(&inp, &body).0
-    };
-    let r = cut(0.0);
+    let (s, e, top) = (at(-half), at(half), at(0.0));
+    let far = at(std::f64::consts::PI);
+    let body = vec![
+        format!("G0 X{} Y{}", f(e[0]), f(e[1])),
+        "G0 Z1".to_owned(),
+        format!("G1 Z{} F300", f(BOTTOM)),
+        arc(e, far, BOTTOM),
+        arc(far, s, BOTTOM),
+        arc(s, top, TOP),
+        format!("G1 Z{} F300", f(TOP - low)),
+        arc(top, e, BOTTOM - low),
+        "G1 Z1 F300".to_owned(),
+        "G0 Z5".to_owned(),
+    ];
+    run(&inp, &body).0
+}
+
+/// A triangular tab on an arc. The oracle sweeps the arc as chords within 2.5 µm of it, and
+/// the declared span is a polygon of its own. At the slot's edges the tab's material falls off
+/// steeply towards the span, where such a distance would read as hundredths of a millimetre of
+/// depth, more the steeper the flank: a cell within `tol.gouge` of the material's surface
+/// across the span is no gouge and holds. A flank cut past the tolerance is still one.
+#[test]
+fn a_triangular_tab_on_an_arc_passes_and_a_flank_cut_too_low_there_is_a_gouge() {
+    let g = tolerances().gouge_mm;
+    let r = arc_tab(HELD, 0.0, 0.0);
     assert!(blocks(&r).is_empty(), "{:?}", blocks(&r));
     assert!(held_findings(&r).is_empty(), "{}", r.to_json());
 
-    let past = cut(g + 0.005);
+    let past = arc_tab(HELD, 0.0, g + 0.005);
     let found = tab_gouges(&past);
     assert_eq!(found.len(), 1, "{}", past.to_json());
     // Its depth along Z at the deepest cell, which at the slot's edge includes the polygon's
     // and the sweep's distance from the arc.
     let depth = found[0].value.unwrap();
     assert!(depth > g + 0.004 && depth < g + 0.02, "{depth}");
+}
+
+/// The flank of corpus job 54 (found with M2k.3's generator): a slope of 1 in 3 (2 mm over
+/// half of 12 mm) on helical arcs, the declared span a polygon up to 4 µm off the tool's
+/// circle on either side, as a reference's and a generator's own polygons of one arc may lie.
+/// A correct flank is no gouge; one cut 0.02 mm low is.
+#[test]
+fn a_correct_flank_at_one_in_three_is_no_gouge_and_one_cut_low_is() {
+    for off in [0.0, 0.004, -0.004] {
+        let r = arc_tab(12.0, off, 0.0);
+        assert!(blocks(&r).is_empty(), "{off}: {:?}", blocks(&r));
+        assert!(held_findings(&r).is_empty(), "{off}: {}", r.to_json());
+        let low = arc_tab(12.0, off, 0.02);
+        assert_eq!(tab_gouges(&low).len(), 1, "{off}: {}", low.to_json());
+    }
 }
