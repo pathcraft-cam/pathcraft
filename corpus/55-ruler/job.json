@@ -1,0 +1,236 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "55-ruler",
+    "notes": "A ruler: a beech bar of 120 x 30 x 6 mm whose two long sides slope from the 2 mm edges up to the flat top over 8 mm (26.57 degrees), and the drawing of its tick marks. Two setups on a GRBL router with a spindle and a laser module: `mill` roughs the slopes with a 6 mm flat end mill and finishes the bar with a 6 mm ball; `marks` burns the ticks with a 5 W diode laser, projected along Z onto the front slope and the top (laser_line onto), the focus following the surface. Corpus part 55-ruler runs `mill`, 56-ruler-marks runs `marks`."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-dc-laser-400x400"
+    }
+  },
+  "tools": [
+    {
+      "id": "flat6",
+      "tool": {
+        "number": 1,
+        "name": "6 mm flat",
+        "cutter": {
+          "kind": "flat",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "ball6",
+      "tool": {
+        "number": 2,
+        "name": "6 mm ball",
+        "cutter": {
+          "kind": "ball",
+          "d": 6
+        },
+        "flute_length": 20,
+        "shank_d": 6,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    }
+  ],
+  "lasers": [
+    {
+      "id": "diode",
+      "laser": {
+        "name": "5 W diode",
+        "spot_d": 0.2,
+        "focus_distance": 20
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "ticks",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "d2f08baad6f2a7c24f5470d6b0744e7ae75f722a2ce0588f43de4e26f71c9560",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "ruler",
+      "source": {
+        "path": "part.stl",
+        "sha256": "f7b408d8f82a075576c54bd04d1e44cb904d7896e95df5d3587871cd55de6716",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "mill",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              120,
+              30,
+              6
+            ]
+          }
+        },
+        "material": {
+          "wood": {
+            "kind": "beech"
+          }
+        }
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "ruler",
+      "operations": [
+        {
+          "id": "rough",
+          "name": "Rough the slopes",
+          "tool": "flat6",
+          "kind": {
+            "zlevel": {}
+          },
+          "geometry": {
+            "part": "ruler"
+          },
+          "feeds": {
+            "rpm": 12000,
+            "cut": 1200,
+            "plunge": 300
+          },
+          "heights": {
+            "step_down": 1,
+            "allowance_xy": 0.3,
+            "allowance_z": 0.3
+          }
+        },
+        {
+          "id": "finish",
+          "name": "Finish the bar with the ball",
+          "tool": "ball6",
+          "kind": {
+            "dropcutter": {
+              "stepover": 0.5
+            }
+          },
+          "geometry": {
+            "part": "ruler"
+          },
+          "feeds": {
+            "rpm": 12000,
+            "cut": 1200,
+            "plunge": 300
+          },
+          "linking": {
+            "retract": "keep_down"
+          }
+        }
+      ]
+    },
+    {
+      "id": "marks",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              120,
+              30,
+              6
+            ]
+          }
+        },
+        "material": {
+          "wood": {
+            "kind": "beech"
+          }
+        }
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "operations": [
+        {
+          "id": "ticks",
+          "name": "Burn the tick marks",
+          "tool": "diode",
+          "kind": {
+            "laser_line": {
+              "power": 0.5,
+              "onto": {
+                "part": "ruler",
+                "focus_tolerance": 0.3
+              }
+            }
+          },
+          "geometry": {
+            "part": "ticks"
+          },
+          "feeds": {
+            "rpm": 0,
+            "cut": 1200,
+            "plunge": 300
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -977,8 +977,8 @@ pub trait HeightField: StockModel {
      part's projected triangles as labelled faces of their arrangement, through-holes kept; its
      bottom is `heights.bottom` or else the part's lowest point.
    * **Target faces** (M2h.13, `Expectations::target_triangles`): when the job finishes only
-     some faces of the part (a face-limited waterline, architecture §3 "Face selections"; a
-     profile, pocket or chamfer on picked faces, D135), the
+     some faces of the part (a face-limited waterline or raster, architecture §3 "Face
+     selections"; a profile, pocket or chamfer on picked faces, D135), the
      mask over the part's triangles says which are the target. A cell that ignore regions do not
      excuse, with stock above its target by more than `scallop_max + tol.leftover`, is
      attributed to the part triangle nearest its stock top `(x, y, stock_h)`, the point the
@@ -1163,22 +1163,55 @@ material are not used; its part is what the head must not enter.
    plus `laser_track_mm`; the rest is the warning `unburnt` and lowers `laser_coverage_pct` (by
    length and area). More than 2²⁶ samples is `unsupported`, never a coarser judgement.
 
-6. **The part turned (M7.8).** On a rotary setup (the clearance cylinder; under a plane a rotary
-   move stays `unsupported_axis_mode`, as in §2 step 3) a laser program's moves are read as
-   any program's: a move that turns a rotary joint is timed as §2 step 2 says ("Rotary feeds"),
-   and the move that first commands a joint turns it from wherever it stood (D66). The beam is
-   judged on every move: a rapid with the beam on, a rotation among them, is `beam_on_rapid`,
-   and the power (item 3) and the beam at the end (item 2) are judged at their own events.
-   Items 4 and 5 read the joints' XYZ as workpiece points with the head along +Z, and the
-   drawing lies in the WCS XY plane, which holds only where the forward kinematics is the
-   identity (exactly, at a rotary angle of 0). So a move with the part turned at either end,
-   or turning, or made before the program has commanded every rotary joint (D66: the joint
-   stands anywhere until then, the move that commands it included), is
-   `unsupported_axis_mode` by name (the head, the fixtures, the burnt track and
-   coverage), and its burning pieces are not added to the track: every rotary laser program
-   stays blocked until an oracle package judges the head on a turning move and the track
-   against the wrapped drawing (M7.7's reference), before M7.18. Tests:
-   `oracle/tests/laser_rotary.rs`.
+6. **The part turned (M7.8, M7.22, D158).** On a rotary setup (the clearance cylinder; under a
+   plane a rotary move stays `unsupported_axis_mode`, as in §2 step 3) a laser program's moves
+   are read as any program's: a move that turns a rotary joint is timed as §2 step 2 says
+   ("Rotary feeds"). A move made before the program has commanded every rotary joint stands at
+   an unknown angle (D66: the joint stands anywhere until then, the move that commands it
+   included) and is `unsupported_axis_mode` by name. The beam is judged on every move: a rapid
+   with the beam on, a rotation among them, is `beam_on_rapid`, and the power (item 3) and the
+   beam at the end (item 2) are judged at their own events. Every other move is judged in the
+   **machine frame** at its angle (`oracle/src/laser_rotary.rs`), where the head is item 4's,
+   along +Z with its focus at the joints' XYZ: the part, the stock and the workpiece-frame
+   fixtures are turned into it by the inverse of the forward kinematics' part motion, and
+   machine-frame fixtures stand where they are.
+   * **The head** is judged as in item 4 against the part, against the stock (a box stock as a
+     solid; a cylinder stock in closed form, the column's least distance from its axis over its
+     length, a convex function of the move searched by golden section) and against the
+     fixtures (`head_contact` with `detail` `part` or `stock`; `fixture_contact`). Stricter
+     than on a table, where the head is held to the part alone: on a rotary setup the stock is
+     the larger body under it.
+   * **A feed move that turns the joint** moves the head on the straight line of the joints'
+     XYZ while only the material turns. It is split evenly into pieces judged at the angle of
+     their middle, with the head grown by `ε = safe_r·|Δθ|/2` (radians, `Δθ` a piece's turn):
+     every material point lies within `safe_r` of the axis, so it moves by at most that much
+     within a piece. The pieces are the fewest with `ε ≤ ε_arc`; the largest `ε` is the
+     report's `fk_subdivision_mm`.
+   * **A rapid that turns the joint** keeps the whole tool on or beyond the clearance cylinder
+     (D64). A laser's tool is its head, so its lowest point, `focus_distance` above the focus
+     along the tool axis, is held at or above `safe_r` at the move's lower end, else
+     `rapid_clearance` (the reading of D64 for a laser, the owner's decision with M7.22: the
+     beam is no material, and holding the focus itself there would refuse every rotation at
+     engraving height). Machine-frame fixtures are judged on the joints.
+   * **The burnt track** lies on the WCS XY plane only where the forward kinematics is the
+     identity (exactly: an angle of 0 or whole turns). Elsewhere it is judged against a drawing
+     wrapped onto the cylinder, given with `verify_laser_wrapped`: the drawing in the unrolled
+     plane, `x` along the axis and `y` the arc length `s` at the wrap radius, by M7.7's map (the
+     reference's convention, D145), the wrap's axis the joint's line (else `invalid_input`).
+     A burning feed move whose focus stays on the line straight above the axis in the machine
+     frame (no offset across it, exactly, and above it), where the beam meets the wrap cylinder
+     at the focus's own angle, is a straight piece there, `s` moving by `r_w·Δθ`; item 5 judges the pieces with `s` modulo the circumference (each
+     piece shifted by whole turns towards the drawing's middle, every distance the least over
+     the point and its copies a turn either way). A burning move without a wrap, an arc on a
+     wrapped drawing and a move whose focus leaves that line are `unsupported_axis_mode` by
+     name for the track: off it the beam meets the cylinder at another angle, which needs the
+     focus on the surface (open, below). Findings give their points in the WCS.
+   * **Open:** the focus's distance from the axis is not held to the wrap radius (focus on the
+     surface); 3-axis has D159's `focus_off_surface` with a job tolerance, which the wrapped
+     case can follow once M7.18 defines its field. The engine passes the wrap with M7.16 and
+     M7.18.
+
+   Tests: `oracle/tests/laser_rotary.rs`.
 7. **A projected line's focus on its surface (D159).** A `laser_line` with `onto` keeps the
    focus on the surface of a 3D part under its curves (architecture's laser operations), lowered
    `focus_step` after each pass. The caller gives those lines as data, apart from the drawing:

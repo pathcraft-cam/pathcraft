@@ -159,7 +159,8 @@ pub fn grow(c: Cutter, a: f64) -> Option<Cutter> {
         Cutter::Vbit { .. }
         | Cutter::Chamfer { .. }
         | Cutter::Engraver { .. }
-        | Cutter::ThreadMill { .. } => None,
+        | Cutter::ThreadMill { .. }
+        | Cutter::Drill { .. } => None,
     }
 }
 
@@ -189,6 +190,13 @@ pub fn widen(c: Cutter, h: f64) -> Cutter {
             d: d + 2.0 * h,
             angle,
             tip_flat: tip_flat + 2.0 * h,
+        },
+        // A drill's point with a centre flat of radius h: the V-bit of its angle with that tip,
+        // the same profile.
+        Cutter::Drill { d, point_angle } => Cutter::Vbit {
+            d: d + 2.0 * h,
+            angle: point_angle,
+            tip_d: 2.0 * h,
         },
         // Teeth and neck move out by h together; the form, crest and pitch stay.
         Cutter::ThreadMill {
