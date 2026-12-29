@@ -545,6 +545,105 @@ fn the_certificate_holds_off_the_offset_wall() {
     }
 }
 
+/// #285: the exact check gives the same result on one thread and on several, field for field
+/// (gouges, continued moves, the first move past its budget, the evaluations): each move's
+/// search is its own, and what depends on the moves before is decided in program order. The
+/// program cuts a thread as chords, then runs a helix 0.1 mm too far out in two joined
+/// halves (a gouge and its continuation), then more chords; one move is skipped (the rays
+/// blamed it) and one is no thread mill's.
+#[test]
+fn the_exact_check_is_the_same_on_one_thread_and_on_several() {
+    let shape = mill(Some(0.125), None, 1, None);
+    let mills = BTreeMap::from([(2, shape)]);
+    let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
+    let t = spec();
+    let rise = screw_rise(&t);
+    let at = |e: f64, ang: f64| [e * m::cos(ang), e * m::sin(ang), -1.5 - c0 + rise * ang];
+    let mut moves = Vec::new();
+    let mut tag = 0;
+    let mut push = |path: MillPath| {
+        tag += 1;
+        moves.push(MillMove { tool: 2, path, tag });
+    };
+    for i in 0..3 {
+        let a = 0.3 + 0.1 * f64::from(i);
+        push(MillPath::Line(at(1.4, a), at(1.4, a + 0.1)));
+    }
+    for i in 0..2 {
+        push(MillPath::Helix(
+            Helix {
+                cx: 0.0,
+                cy: 0.0,
+                e: 1.5,
+                alpha0: 0.6 + 0.4 * f64::from(i),
+                sweep: 0.4,
+                z0: -1.5 - c0 + rise * (0.6 + 0.4 * f64::from(i)),
+                k: rise,
+            },
+            0.0,
+        ));
+    }
+    for i in 0..2 {
+        let a = 1.4 + 0.1 * f64::from(i);
+        push(MillPath::Line(at(1.4, a), at(1.4, a + 0.1)));
+    }
+    // A move of a tool that is no thread mill is passed over.
+    moves.push(MillMove {
+        tool: 9,
+        path: MillPath::Line(at(1.4, 0.0), at(1.4, 0.1)),
+        tag: 99,
+    });
+    // The part's mesh lies out of the tool's reach: the thread's wall is the surface here.
+    let bvh = solid_box(Vec3::new(50.0, 50.0, -10.0), Vec3::new(60.0, 60.0, 0.0));
+    let never = pathcraft_geom::Cancel::never();
+    let run = |threads: usize| {
+        let r = crate::par::with_threads(threads, || {
+            exact_gouges(
+                &mills,
+                &moves,
+                &BTreeSet::from([2]),
+                &[t],
+                &bvh,
+                0.01,
+                &never,
+            )
+        });
+        match r {
+            Ok(Ok(r)) => r,
+            other => panic!("{other:?}"),
+        }
+    };
+    let one = run(1);
+    for threads in [3, 8] {
+        assert_eq!(
+            format!("{:?}", run(threads)),
+            format!("{one:?}"),
+            "{threads}"
+        );
+    }
+    assert!(
+        one.gouges.contains_key(&4) && one.gouges.contains_key(&5),
+        "{:?}",
+        one.gouges
+    );
+    assert!(one.evals > 0 && one.unsupported.is_none());
+    // One checkpoint per move, on any number of threads; a token set at one of them ends the
+    // check there.
+    for threads in [1, 3] {
+        let token = pathcraft_geom::Cancel::new();
+        let late = pathcraft_geom::Cancel::after(moves.len() as u64 - 1);
+        let r = crate::par::with_threads(threads, || {
+            let skip = BTreeSet::new();
+            (
+                exact_gouges(&mills, &moves, &skip, &[t], &bvh, 0.01, &token).is_ok(),
+                exact_gouges(&mills, &moves, &skip, &[t], &bvh, 0.01, &late).is_err(),
+            )
+        });
+        assert_eq!(r, Ok((true, true)), "{threads}");
+        assert_eq!(token.checks(), moves.len() as u64, "{threads}");
+    }
+}
+
 /// The witness counts only the chord of its line inside the tool at that instant (review of
 /// #512, point 1): a flat crest at θ = 0, z = −1 reaching `reach` past the minor radius, in
 /// front of a bore 0.0087 mm inside it. The tool's section at one height is a disc, so the

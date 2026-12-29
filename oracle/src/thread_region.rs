@@ -2673,6 +2673,19 @@ mod tests {
         let into = Column::full(-10.0, -2.0 + 0.3);
         assert!(reach.misses(&under, 1.0, 0.0));
         assert!(!reach.misses(&into, 1.0, 0.0));
+        // A column that reaches 0.01 µm into what the tooth sweeps is not missed, and the
+        // sweep removes that much of it.
+        let swept = sweep(tooth, &line, 1.0, 0.0).expect("finite");
+        let &[(lo, hi)] = swept.as_slice() else {
+            panic!("one interval: {swept:?}");
+        };
+        let mut just = Column::full(-10.0, lo + 1e-5);
+        assert!(!reach.misses(&just, 1.0, 0.0));
+        assert!(just.overlap(lo, hi) > 0.0);
+        just.cut(lo, hi);
+        assert_eq!(just, Column::full(-10.0, lo));
+        assert!(reach.misses(&Column::full(-10.0, reach.z.0), 1.0, 0.0));
+        assert!(lo - reach.z.0 < 1.0, "{lo} against {}", reach.z.0);
         let r = tooth.radius();
         assert!(reach.misses(&into, 0.1 + r + 1e-6, 0.0));
         assert!(!reach.misses(&into, 0.1 + r - 1e-6, 0.0));

@@ -120,6 +120,9 @@
 //!   - The verifier reports these gouges for the moves the rays did not blame. A move that
 //!     starts where the one before it ended, inside that move's gouge, holds the same points
 //!     as deep, and is reported again only where it reaches deeper.
+//! * **Several cores.** A move's search is a function of the move alone, with its own budget,
+//!   so the moves run on [`crate::par::map`]; what depends on the moves before (the first
+//!   move past its budget, a continued gouge) is decided afterwards in program order.
 //! * **Bounds.** A move past its evaluation budget or its open cells is `unsupported`, never a
 //!   shortened answer. The check goes on with the moves after it, so their gouges are named
 //!   too (#31); the first move past its budget locates the finding. A tool wholly inside the part meets no surface point; the region's rays
