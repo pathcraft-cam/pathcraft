@@ -73,7 +73,9 @@
 //!     lead angle's 0.007 mm, twice that radially on a 30° flank. The certificate is a
 //!     wall search over the offset wall (on the thread's screw for a coaxial helix, as the
 //!     wall's own), decided against `−2·DIST_EPS`: it rests on no assumption about the move
-//!     or the tool. Samples are `5e-4` mm apart along the chord, so a sampled witness falls
+//!     or the tool. A line that turns about the axis is searched first on the helix fitted
+//!     through it ([`chord_fit`]), its stray added to every depth; a certificate found there
+//!     holds for the line, and the plain search decides where none is found ([`certified`]). Samples are `5e-4` mm apart along the chord, so a sampled witness falls
 //!     short of the line's deepest point by at most that times the measure's Lipschitz
 //!     constant (1 for the mesh's distance, `√(1 + (P/2πr)²)`, 1.0021 for M6×1 at its minor
 //!     radius, for a thread's axial distance): under 0.0006 mm. A value is noted at the move's
@@ -1875,6 +1877,62 @@ fn screw_fit(h: &Helix, t: &ThreadSpec, tol: f64) -> Option<(Helix, f64)> {
     ))
 }
 
+/// Rounding allowance (mm) of [`chord_fit`]'s stray, whose terms are closed forms of the
+/// line's ends: far above their rounding at any coordinate a machine has, far below a depth
+/// that matters.
+const CHORD_ROUNDING: f64 = 1e-9;
+
+/// A line move fitted to the thread's screw, for the witness's certificate ([`certified`];
+/// #285: a controller without arcs gets a helix as short chords, and the plain search of
+/// each is three-dimensional): the coaxial helix through the line's polar angles and
+/// heights, and how far the tool's axis strays from it, or `None` where that passes `tol/4`
+/// ([`screw_fit`]'s rule) or the line does not turn about the axis. As there, the depth is
+/// 1-Lipschitz in the tool's position, so it is at most the helix's plus the stray.
+///
+/// With the axis at the origin, the line `A + u·(B − A)` in XY has the radius `r(u)`, least
+/// at its foot `r_lo` and largest at an end `r_hi`. A line clear of the axis turns one way
+/// about it, by less than a half turn: its polar angle `φ(u)`, from 0 to `Φ`, has `φ′ =
+/// |A × B|/r²`. The helix has the radius `e = (r_lo + r_hi)/2`, the same angles, and rises
+/// from the first height to the last in proportion to the angle. The tool position at `u`
+/// and the helix's at the same polar angle differ by `|r(u) − e| ≤ (r_hi − r_lo)/2` radially
+/// and by `|dz|·|u − φ(u)/Φ|` axially. `g(u) = u − φ(u)/Φ` is 0 at both ends, and `φ′/Φ`
+/// lies between `r_lo²/r_hi²` and `r_hi²/r_lo²` (`Φ` is the mean of `φ′`), so `|g′| ≤ q =
+/// r_hi²/r_lo² − 1` and `|g| ≤ q/2`. The stray is the sum of the two, plus
+/// [`CHORD_ROUNDING`].
+fn chord_fit(a: [f64; 3], b: [f64; 3], t: &ThreadSpec, tol: f64) -> Option<(Helix, f64)> {
+    let (ax, ay) = (t.axis_point[0], t.axis_point[1]);
+    let (px, py) = (a[0] - ax, a[1] - ay);
+    let (qx, qy) = (b[0] - ax, b[1] - ay);
+    let (dx, dy) = (qx - px, qy - py);
+    let dd = dx * dx + dy * dy;
+    if !(dd > 0.0) {
+        return None;
+    }
+    let foot = (-(px * dx + py * dy) / dd).clamp(0.0, 1.0);
+    let r_lo = hypot(px + foot * dx, py + foot * dy);
+    let r_hi = hypot(px, py).max(hypot(qx, qy));
+    // The signed angle from A to B about the axis: under a half turn for a line clear of it.
+    let dth = m::atan2(px * qy - py * qx, px * qx + py * qy);
+    if !(r_lo > 0.0 && r_hi.is_finite() && dth.is_finite()) || dth == 0.0 {
+        return None;
+    }
+    let dz = b[2] - a[2];
+    let q = (r_hi / r_lo) * (r_hi / r_lo) - 1.0;
+    let stray = 0.5 * (r_hi - r_lo) + 0.5 * dz.abs() * q + CHORD_ROUNDING;
+    (stray <= 0.25 * tol).then_some((
+        Helix {
+            cx: ax,
+            cy: ay,
+            e: 0.5 * (r_lo + r_hi),
+            alpha0: m::atan2(py, px),
+            sweep: dth,
+            z0: a[2],
+            k: dz / dth.abs(),
+        },
+        stray,
+    ))
+}
+
 /// A problem looked at for fresh gouge only (module docs): the depth `d(y, u)` counts where it
 /// passes both the limit and, by [`FRESH`], the point's depth at the move's start,
 /// `min(d(y, u), d(y, u) − d(y, 0) − FRESH + tol)`. It passes `tol` exactly where
@@ -2026,17 +2084,7 @@ fn wall<'a>(
     let tip = Tip { path: mv.path };
     match mv.path {
         MillPath::Helix(h, _) if !plain && let Some((fit, off)) = screw_fit(&h, t, tol) => {
-            let c = screw_rise(t);
-            let k = fit.k * fit.sweep.abs() / fit.sweep;
-            Box::new(WallScrew {
-                t,
-                h: fit,
-                section,
-                dk: k - c,
-                c,
-                off,
-                shift,
-            })
+            Box::new(on_screw(t, fit, off, section, shift))
         }
         _ => Box::new(WallMove {
             t,
@@ -2048,11 +2096,36 @@ fn wall<'a>(
     }
 }
 
+/// The wall of `t`, moved `shift` into the material, against the coaxial helix `fit` that a
+/// move strays from by at most `off` ([`screw_fit`], [`chord_fit`]).
+fn on_screw<'a>(
+    t: &'a ThreadSpec,
+    fit: Helix,
+    off: f64,
+    section: &'a Section,
+    shift: f64,
+) -> WallScrew<'a> {
+    let c = screw_rise(t);
+    let k = fit.k * fit.sweep.abs() / fit.sweep;
+    WallScrew {
+        t,
+        h: fit,
+        section,
+        dk: k - c,
+        c,
+        off,
+        shift,
+    }
+}
+
 /// The witness's certificate for a move and a thread (module docs, "The witness"): no point
 /// of the offset wall `tol` into the thread's material ([`offset_radius`]), over the thread's
 /// Z range, lies inside the tool anywhere on the move. It holds when the wall search over that surface, with
 /// `−2·DIST_EPS` as its limit, ends within the budget with no point past the limit: then
 /// every point lies at most `−DIST_EPS` deep (the search's own guarantee), outside the tool.
+/// For a line that search is made first on the helix fitted through it ([`chord_fit`]), with
+/// depths at least the line's: the same guarantee where it ends so, and no answer where it
+/// does not.
 #[allow(clippy::too_many_arguments)]
 fn certified(
     mv: &MillMove,
@@ -2064,8 +2137,25 @@ fn certified(
     plain: bool,
     budget: &mut u64,
 ) -> bool {
-    let pr = wall(mv, t, section, reach, tol, plain, tol);
     let limit = -2.0 * DIST_EPS;
+    // A line that turns about the thread's axis: first on the helix fitted through it, where
+    // the search is the screw's (two-dimensional on the thread's own lead). The line's stray
+    // from the helix is added to every depth, so a certificate found there holds for the
+    // line. Where it is not found the plain search below decides, as for any other move, with
+    // the budget it would have had.
+    if !plain
+        && let MillPath::Line(a, b) = mv.path
+        && let Some((fit, off)) = chord_fit(a, b, t, tol)
+    {
+        let pr = on_screw(t, fit, off, section, tol);
+        let mut left = *budget;
+        let mut best = None;
+        if search(&pr, grow, limit, &mut best, &mut left) && best.is_none_or(|b| b.0 <= limit) {
+            *budget = left;
+            return true;
+        }
+    }
+    let pr = wall(mv, t, section, reach, tol, plain, tol);
     let mut best = None;
     search(pr.as_ref(), grow, limit, &mut best, budget) && best.is_none_or(|b| b.0 <= limit)
 }
