@@ -657,6 +657,15 @@ trait Problem {
     /// The `u` over which some point of the cell may be a point of the part, or `None` where
     /// the cell certainly holds none.
     fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]>;
+    /// [`Problem::kept_u`] and [`Problem::cell_u`] for a caller that holds `p`, the surface
+    /// point [`Problem::point`] gives at `c`: the same answers, without working the point out
+    /// again (an offset wall's costs 17 wall radii).
+    fn kept_u_at(&self, c: [f64; 2], _p: [f64; 3]) -> Option<[f64; 2]> {
+        self.kept_u(c)
+    }
+    fn cell_u_at(&self, c: [f64; 2], h: [f64; 2], _p: [f64; 3]) -> Option<[f64; 2]> {
+        self.cell_u(c, h)
+    }
     /// Where the point at `c` lies in the workpiece when the move is at `u`.
     fn world(&self, c: [f64; 2], u: f64) -> [f64; 3];
     /// The value of the point at `c` held `d` deep in the tool with the move at `u`: `d`, or
@@ -850,11 +859,17 @@ fn inner(
         return (fm, mid, fm);
     }
     let mut best = (fm, mid);
+    let (root, w0) = (fm + l * 0.5 * (u1 - u0), 0.5 * (u1 - u0));
+    // The whole range is decided at once, as the loop below would decide it at its first
+    // step: most cells of a short move end here, and need no heap.
+    if root <= best.0 + eta || root <= stop || *budget == 0 || w0 < 1e-12 {
+        return (best.0, best.1, root.max(best.0));
+    }
     // Intervals by their bound: (bound, centre, half-width).
     let mut heap: BinaryHeap<(Key, u64)> = BinaryHeap::new();
     let mut seq = 0u64;
-    heap.push((Key(fm + l * 0.5 * (u1 - u0), mid, 0.5 * (u1 - u0)), seq));
-    let mut upper = fm + l * 0.5 * (u1 - u0);
+    heap.push((Key(root, mid, w0), seq));
+    let mut upper = root;
     while let Some((Key(bound, c, w), _)) = heap.pop() {
         upper = bound;
         if bound <= best.0 + eta || bound <= stop || *budget == 0 || w < 1e-12 {
@@ -928,12 +943,18 @@ impl Problem for WallMove<'_> {
         depth_at(self.section, p, self.tip.at(u))
     }
     fn kept_u(&self, c: [f64; 2]) -> Option<[f64; 2]> {
-        reach_window(&self.tip.path, self.point(c), self.reach)
+        self.kept_u_at(c, self.point(c))
     }
     fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]> {
+        self.cell_u_at(c, h, self.point(c))
+    }
+    fn kept_u_at(&self, _: [f64; 2], p: [f64; 3]) -> Option<[f64; 2]> {
+        reach_window(&self.tip.path, p, self.reach)
+    }
+    fn cell_u_at(&self, c: [f64; 2], h: [f64; 2], p: [f64; 3]) -> Option<[f64; 2]> {
         let l = self.lip(c, h);
         let rad = l[0] * h[0] + l[1] * h[1];
-        reach_window(&self.tip.path, self.point(c), self.reach + rad)
+        reach_window(&self.tip.path, p, self.reach + rad)
     }
     fn world(&self, c: [f64; 2], _: f64) -> [f64; 3] {
         self.point(c)
@@ -1267,7 +1288,12 @@ impl Problem for TriMove<'_> {
         depth_at(self.section, p, self.tip.at(u))
     }
     fn kept_u(&self, c: [f64; 2]) -> Option<[f64; 2]> {
-        let p = self.point(c);
+        self.kept_u_at(c, self.point(c))
+    }
+    fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]> {
+        self.cell_u_at(c, h, self.point(c))
+    }
+    fn kept_u_at(&self, _: [f64; 2], p: [f64; 3]) -> Option<[f64; 2]> {
         if self.threads.iter().any(|t| in_ring(t, p)) {
             return None;
         }
@@ -1282,7 +1308,7 @@ impl Problem for TriMove<'_> {
         }
         reach_window(&self.tip.path, p, self.reach)
     }
-    fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]> {
+    fn cell_u_at(&self, c: [f64; 2], h: [f64; 2], p: [f64; 3]) -> Option<[f64; 2]> {
         // The cell's image is a bilinear patch, inside the convex hull of its four corners:
         // its heights lie between theirs, its distance from an axis at most their largest and
         // at least the hull's (the distance from the axis to the projected corners' hull).
@@ -1317,11 +1343,7 @@ impl Problem for TriMove<'_> {
             return None;
         }
         let l = self.lip(c, h);
-        reach_window(
-            &self.tip.path,
-            self.point(c),
-            self.reach + l[0] * h[0] + l[1] * h[1],
-        )
+        reach_window(&self.tip.path, p, self.reach + l[0] * h[0] + l[1] * h[1])
     }
     fn world(&self, c: [f64; 2], _: f64) -> [f64; 3] {
         self.point(c)
@@ -1544,16 +1566,16 @@ fn search(pr: &dyn Problem, grow: f64, tol: f64, best: &mut Best, budget: &mut u
     };
     // Makes a cell: notes its centre's depth where kept, and bounds the cell.
     let make = |c: [f64; 2], h: [f64; 2], best: &mut Best, budget: &mut u64| {
-        let range = pr.cell_u(c, h)?;
+        let p = pr.point(c);
+        let range = pr.cell_u_at(c, h, p)?;
         let lips = pr.lip(c, h);
         if !lips.iter().all(|l| l.is_finite()) {
             *budget = 0;
             return None;
         }
         let spread = lips[0] * h[0] + lips[1] * h[1];
-        let p = pr.point(c);
         let stop = floor(best) - spread - grow;
-        let own = pr.kept_u(c);
+        let own = pr.kept_u_at(c, p);
         // The bound needs the inner maximum only to a share of the cell's spread. Each value
         // found is a true depth, and as cells shrink it comes within BEST_ETA of the maximum.
         let loose = (0.25 * spread).max(BEST_ETA);
@@ -1886,6 +1908,12 @@ impl Problem for Fresh<'_> {
     fn cell_u(&self, c: [f64; 2], h: [f64; 2]) -> Option<[f64; 2]> {
         self.inner.cell_u(c, h)
     }
+    fn kept_u_at(&self, c: [f64; 2], p: [f64; 3]) -> Option<[f64; 2]> {
+        self.inner.kept_u_at(c, p)
+    }
+    fn cell_u_at(&self, c: [f64; 2], h: [f64; 2], p: [f64; 3]) -> Option<[f64; 2]> {
+        self.inner.cell_u_at(c, h, p)
+    }
     fn world(&self, c: [f64; 2], u: f64) -> [f64; 3] {
         self.inner.world(c, u)
     }
@@ -2083,19 +2111,46 @@ pub fn exact_gouges(
         ));
         out.unsupported_tag = Some(tag);
     };
-    for (i, mv) in moves.iter().enumerate() {
-        cancel.check()?;
+    // A move's first search is a pure function of the move (its own budget, no state shared
+    // with another move), so the moves of a chunk run on [`crate::par::map`]; what depends on
+    // the moves before (the first move past its budget, a continued gouge) is decided below,
+    // in program order. `None`: the move is skipped or its tool is no thread mill.
+    type First = Option<(Result<Option<(f64, [f64; 3])>, ()>, u64)>;
+    let first = |mv: &MillMove| -> First {
         if skip.contains(&mv.tag) {
-            continue;
+            return None;
         }
-        let Some((section, reach)) = sections.get(&mv.tool) else {
-            continue;
-        };
+        let (section, reach) = sections.get(&mv.tool)?;
         let grow = Tip { path: mv.path }.grow();
         let mut budget = MOVE_EVALS;
         let prs = problems(mv, section, *reach, threads, bvh, tol, false, &mut budget);
         let found = deepest(&prs, grow, tol, &mut budget);
-        out.evals = out.evals.saturating_add(MOVE_EVALS - budget);
+        Some((found, MOVE_EVALS - budget))
+    };
+    // A chunk is a few moves per thread, so a cancel is seen as soon as without threads, give
+    // or take a chunk. The token is checked once per move, before the chunk, on this thread:
+    // the same checkpoints in the same order on any number of threads.
+    let chunk = crate::par::threads().saturating_mul(4).max(1);
+    let mut firsts: Vec<First> = Vec::new();
+    let mut base = 0usize;
+    for (i, mv) in moves.iter().enumerate() {
+        if i >= base.saturating_add(firsts.len()) {
+            let rest = moves.get(i..).unwrap_or(&[]);
+            let batch = rest.get(..chunk.min(rest.len())).unwrap_or(rest);
+            for _ in batch {
+                cancel.check()?;
+            }
+            firsts = crate::par::map(batch.len(), 1, |k| batch.get(k).and_then(&first));
+            base = i;
+        }
+        let Some((found, evals)) = firsts.get(i.saturating_sub(base)).copied().flatten() else {
+            continue;
+        };
+        let Some((section, reach)) = sections.get(&mv.tool) else {
+            continue;
+        };
+        let grow = Tip { path: mv.path }.grow();
+        out.evals = out.evals.saturating_add(evals);
         // Past its budget the move is `unsupported` (the first such move names the finding),
         // and the check goes on: a later move's gouge is still named (#31).
         let Ok(found) = found else {

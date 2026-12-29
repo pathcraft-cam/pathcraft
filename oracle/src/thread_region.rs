@@ -711,6 +711,10 @@ trait Watch {
     fn start_tile(&mut self, grid: &Grid);
     /// Whether the neck and shank of a thread-mill move are swept (they remove nothing).
     fn wants_neck(&self) -> bool;
+    /// Whether [`Watch::neck`] and [`Watch::tooth`] do nothing for a span that meets no
+    /// material of the column (the replay then leaves out a sweep that cannot meet any,
+    /// [`Reach`]).
+    fn idle_off_material(&self) -> bool;
     /// Column `k` at `(x, y)` is about to be capped or cut, or is final.
     fn column(&mut self, k: usize, x: f64, y: f64) -> Result<(), String>;
     /// Column `k` is about to be capped at the tile's height `h` (blame `htag`).
@@ -748,6 +752,9 @@ impl Watch for Quiet {
     fn start_tile(&mut self, _: &Grid) {}
     fn wants_neck(&self) -> bool {
         false
+    }
+    fn idle_off_material(&self) -> bool {
+        true
     }
     fn column(&mut self, _: usize, _: f64, _: f64) -> Result<(), String> {
         Ok(())
@@ -896,6 +903,15 @@ impl TileStock {
                     descent,
                     max_ramp,
                 };
+                // What each piece's sweep can reach at most, to leave out the sweeps that
+                // cannot meet a column's material ([`Reach`]).
+                #[cfg(not(test))]
+                let idle = w.idle_off_material();
+                #[cfg(test)]
+                let idle = w.idle_off_material() && !tests::EVERY_SWEEP.get();
+                let reach_of = |p: &Piece| idle.then(|| Reach::new(p, &path)).flatten();
+                let (neck_reach, shank_reach) = (reach_of(&neck), reach_of(&shank));
+                let teeth_reach: Vec<Option<Reach>> = teeth.iter().map(reach_of).collect();
                 for j in 0..TILE {
                     // A checkpoint a row: a helix of many turns gives a column many candidates.
                     cancel.check()?;
@@ -932,7 +948,13 @@ impl TileStock {
                         }
                         // Neck and shank, against the column as it stands.
                         if w.wants_neck() {
-                            for (name, piece) in [("neck", &neck), ("shank", &shank)] {
+                            for (name, piece, far) in [
+                                ("neck", &neck, &neck_reach),
+                                ("shank", &shank, &shank_reach),
+                            ] {
+                                if far.as_ref().is_some_and(|r| r.misses(col, x, y)) {
+                                    continue;
+                                }
                                 let swept = match sweep(piece, &path, x, y) {
                                     Ok(v) => v,
                                     Err(m) => return Ok(Err(m)),
@@ -949,7 +971,10 @@ impl TileStock {
                                 }
                             }
                         }
-                        for tooth in &teeth {
+                        for (tooth, far) in teeth.iter().zip(&teeth_reach) {
+                            if far.as_ref().is_some_and(|r| r.misses(col, x, y)) {
+                                continue;
+                            }
                             let swept = match sweep(tooth, &path, x, y) {
                                 Ok(v) => v,
                                 Err(m) => return Ok(Err(m)),
@@ -1450,7 +1475,17 @@ impl Watch for Judge<'_> {
         true
     }
 
+    /// An overlap of 0 is a finding only under a negative noise: `neck` and `tooth` compare
+    /// it with `noise`, and everything else they do starts from the material the span meets.
+    fn idle_off_material(&self) -> bool {
+        self.noise >= 0.0
+    }
+
     fn column(&mut self, k: usize, x: f64, y: f64) -> Result<(), String> {
+        // Already computed: nothing to do (and no copy of it to make).
+        if matches!(self.parts.get(k), Some(Some(_))) {
+            return Ok(());
+        }
         cached_part(
             &mut self.parts,
             k,
@@ -1619,6 +1654,109 @@ impl Watch for Judge<'_> {
         } else if !self.gouged(k) && !self.uncovered.holds(self.i0 + i as i64, self.j0 + j as i64) {
             self.good += 1;
         }
+    }
+}
+
+/// An outer bound of what one piece's sweep along one move can reach, to tell without the
+/// sweep that it meets no material of a column. Leaving such a sweep out changes nothing: a
+/// span that meets no material removes nothing, and a watcher that is
+/// [`Watch::idle_off_material`] does nothing for it. A posted program without arcs makes a
+/// helix a run of short lines, each of which reaches only a few of the columns near it (#285).
+///
+/// * **Heights.** [`sweep`]'s intervals lie between the lowest tip height plus the piece's
+///   lowest point and the highest tip height plus its highest point: an end is a surface
+///   height at a tool position, or on a crest arc a certified bound at most
+///   [`crate::thread::ARC_EPS`] beyond one. [`REACH_SLACK`] covers that and the rounding.
+/// * **In XY, on a line.** [`line_intervals`] gives no interval when the column is farther
+///   from the segment than the piece's radius: it asks `ρ(t) ≤ R` at its candidates and
+///   between them, and `ρ(t)` is at least the distance to the segment, give or take rounding
+///   far below [`REACH_REL`] of the lengths involved.
+///
+/// There is a `Reach` only where [`sweep`] cannot fail (finite numbers, a helix of at most
+/// [`crate::thread::MAX_TURNS`] turns): an error is never left out.
+#[derive(Debug, Clone, Copy)]
+struct Reach {
+    /// The heights the piece can reach over the move.
+    z: (f64, f64),
+    /// A line move's ends in XY and the piece's radius.
+    line: Option<([f64; 2], [f64; 2], f64)>,
+}
+
+/// The slack of [`Reach`]'s heights (mm), plus [`REACH_REL`] of their size.
+const REACH_SLACK: f64 = 1.0e-6;
+
+/// The relative slack of [`Reach`].
+const REACH_REL: f64 = 1.0e-9;
+
+impl Reach {
+    fn new(piece: &Piece, path: &MillPath) -> Option<Reach> {
+        let hs = || piece.bot.iter().chain(&piece.top).map(|p| p.1);
+        let rs = || piece.bot.iter().chain(&piece.top).map(|p| p.0);
+        let r = piece.radius();
+        if piece.bot.is_empty() || !hs().chain(rs()).all(f64::is_finite) {
+            return None;
+        }
+        let (mut lo, mut hi) = hs().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| {
+            (lo.min(h), hi.max(h))
+        });
+        if let Some(c) = piece.crest {
+            if !(c.h_c.is_finite() && c.r.is_finite() && c.r >= 0.0) {
+                return None;
+            }
+            lo = lo.min(c.h_c - c.r);
+            hi = hi.max(c.h_c + c.r);
+        }
+        let (z0, z1, line) = match *path {
+            MillPath::Line(a, b) => {
+                if !a.iter().chain(&b).all(|v| v.is_finite()) {
+                    return None;
+                }
+                (a[2], b[2], Some(([a[0], a[1]], [b[0], b[1]], r)))
+            }
+            MillPath::Helix(h, _) => {
+                let fin = [h.cx, h.cy, h.e, h.alpha0, h.sweep, h.z0, h.k];
+                let turns = h.sweep.abs() / TAU;
+                if !fin.iter().all(|v| v.is_finite())
+                    || h.e < 0.0
+                    || turns > crate::thread::MAX_TURNS
+                {
+                    return None;
+                }
+                (h.z0, h.z0 + h.k * h.sweep.abs(), None)
+            }
+        };
+        let (zl, zh) = (z0.min(z1) + lo, z0.max(z1) + hi);
+        let slack = REACH_SLACK + REACH_REL * (z0.abs().max(z1.abs()) + lo.abs().max(hi.abs()));
+        let z = (zl - slack, zh + slack);
+        (z.0.is_finite() && !z.1.is_nan()).then_some(Reach { z, line })
+    }
+
+    /// Whether the sweep surely meets no material of `col`, the column at `(x, y)`.
+    fn misses(&self, col: &Column, x: f64, y: f64) -> bool {
+        if !(x.is_finite() && y.is_finite()) {
+            return false;
+        }
+        if col
+            .iv
+            .iter()
+            .all(|&(lo, hi)| hi <= self.z.0 || lo >= self.z.1)
+        {
+            return true;
+        }
+        let Some((a, b, r)) = self.line else {
+            return false;
+        };
+        let (ux, uy) = (b[0] - a[0], b[1] - a[1]);
+        let (wx, wy) = (a[0] - x, a[1] - y);
+        let uu = ux * ux + uy * uy;
+        let t = if uu > 0.0 {
+            (-(wx * ux + wy * uy) / uu).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (dx, dy) = (wx + t * ux, wy + t * uy);
+        let size = ux.abs() + uy.abs() + wx.abs() + wy.abs();
+        dx * dx + dy * dy > r * r + REACH_REL * (size * size + r * r)
     }
 }
 
@@ -2372,6 +2510,12 @@ fn ray_judge(
 mod tests {
     use super::*;
 
+    thread_local! {
+        /// Set by a test to have the replay make every sweep, as it did before it left out
+        /// those that cannot meet material ([`Reach`]).
+        pub(super) static EVERY_SWEEP: Cell<bool> = const { Cell::new(false) };
+    }
+
     /// A closed box `[0, 20]² × [z0, z1]`, outward-facing.
     fn slab(z0: f64, z1: f64) -> Bvh {
         let v = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
@@ -2400,6 +2544,281 @@ mod tests {
             [3, 4, 7],
         ];
         Bvh::new(&pathcraft_mesh::Mesh::new(verts, tris).expect("a valid mesh"))
+    }
+
+    fn m6_mill(crest_flat: Option<f64>, crest_r: Option<f64>) -> MillShape {
+        crate::thread::MillData {
+            d: 3.2,
+            form_angle: 60.0,
+            crest_flat,
+            crest_r,
+            teeth: 1,
+            pitch: None,
+            neck_d: 2.0,
+            neck_len: 4.0,
+            shank_d: 6.0,
+        }
+        .shape()
+        .expect("a valid mill")
+    }
+
+    /// A small deterministic generator (no dependency, the same numbers on every platform).
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn unit(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 11) as f64 / (1u64 << 53) as f64
+        }
+        fn range(&mut self, a: f64, b: f64) -> f64 {
+            a + (b - a) * self.unit()
+        }
+    }
+
+    /// #285: a sweep [`Reach::misses`] leaves out meets no material of the column: over random
+    /// lines and helices, columns and pieces (a flat and a round crest's tooth, the neck, a
+    /// shank), a missed sweep's intervals overlap none of the column's by any length, so
+    /// nothing is removed and no overlap is found. A missed line by its distance alone has no
+    /// interval at all. The test is not vacuous: sweeps are missed by height, missed by
+    /// distance, and made.
+    #[test]
+    fn a_sweep_the_reach_misses_meets_no_material() {
+        let mut g = Lcg(285);
+        let mut pieces: Vec<Piece> = Vec::new();
+        for shape in [m6_mill(Some(0.125), None), m6_mill(None, Some(0.1))] {
+            pieces.extend(shape.teeth.iter().cloned());
+            pieces.push(shape.neck.grown_radial(0.01));
+            pieces.push(Piece {
+                bot: vec![(0.0, shape.neck_top), (shape.shank_radius, shape.neck_top)],
+                top: vec![(0.0, 1e6), (shape.shank_radius, 1e6)],
+                crest: None,
+            });
+        }
+        let (mut by_height, mut by_distance, mut made) = (0u32, 0u32, 0u32);
+        for n in 0..60_000 {
+            let piece = &pieces[n % pieces.len()];
+            let a = [g.range(-1.0, 1.0), g.range(-1.0, 1.0), g.range(-6.0, 0.0)];
+            let path = if n % 3 == 0 {
+                MillPath::Helix(
+                    Helix {
+                        cx: a[0],
+                        cy: a[1],
+                        e: g.range(0.0, 2.0),
+                        alpha0: g.range(-4.0, 4.0),
+                        sweep: g.range(-14.0, 14.0),
+                        z0: a[2],
+                        k: g.range(-0.3, 0.3),
+                    },
+                    0.0,
+                )
+            } else {
+                // Short chords, long lines and plunges.
+                let len = if n % 2 == 0 { 0.2 } else { 3.0 };
+                let b = [
+                    a[0] + g.range(-len, len),
+                    a[1] + g.range(-len, len),
+                    a[2] + g.range(-1.0, 1.0),
+                ];
+                MillPath::Line(a, b)
+            };
+            let (x, y) = (g.range(-5.0, 5.0), g.range(-5.0, 5.0));
+            // A column of one to three stretches of material.
+            let mut col = Column::full(-10.0, g.range(-9.0, 6.0));
+            for _ in 0..n % 3 {
+                let z = g.range(-10.0, 6.0);
+                col.cut(z, z + g.range(0.0, 2.0));
+            }
+            let reach = Reach::new(piece, &path).expect("finite numbers");
+            let swept = sweep(piece, &path, x, y).expect("finite numbers");
+            if !reach.misses(&col, x, y) {
+                made += 1;
+                continue;
+            }
+            for &(lo, hi) in &swept {
+                assert_eq!(col.overlap(lo, hi), 0.0, "{n}: {path:?} at ({x}, {y})");
+                assert!(intersect(&col.iv, lo, hi).is_empty(), "{n}");
+                let mut cut = col.clone();
+                cut.cut(lo, hi);
+                assert_eq!(cut, col, "{n}");
+            }
+            let clear = col
+                .iv
+                .iter()
+                .all(|&(lo, hi)| hi <= reach.z.0 || lo >= reach.z.1);
+            if clear {
+                by_height += 1;
+            } else {
+                by_distance += 1;
+                assert!(swept.is_empty(), "{n}: {path:?} at ({x}, {y})");
+            }
+        }
+        assert!(by_height > 1000 && by_distance > 1000 && made > 1000);
+    }
+
+    /// The reach is an outer bound with little to spare: a column that ends just under the
+    /// piece's lowest point over the move is missed, one that reaches just into it is not; a
+    /// column just outside the piece's radius from a line is missed, one just inside is not.
+    /// There is no reach, so no sweep is left out, where the sweep itself would fail.
+    #[test]
+    fn the_reach_is_tight_and_never_hides_an_error() {
+        let shape = m6_mill(Some(0.125), None);
+        let tooth = shape.teeth.first().expect("a tooth");
+        let line = MillPath::Line([0.0, 0.0, -2.0], [0.1, 0.0, -1.9]);
+        let reach = Reach::new(tooth, &line).expect("finite numbers");
+        // The tooth's lowest point is its tip's height: the move's lowest tip is at −2.
+        let under = Column::full(-10.0, -2.0 - 1e-5);
+        let into = Column::full(-10.0, -2.0 + 0.3);
+        assert!(reach.misses(&under, 1.0, 0.0));
+        assert!(!reach.misses(&into, 1.0, 0.0));
+        let r = tooth.radius();
+        assert!(reach.misses(&into, 0.1 + r + 1e-6, 0.0));
+        assert!(!reach.misses(&into, 0.1 + r - 1e-6, 0.0));
+        assert!(
+            sweep(tooth, &line, 0.1 + r + 1e-6, 0.0)
+                .expect("finite")
+                .is_empty()
+        );
+        assert!(
+            !sweep(tooth, &line, 0.1 + r - 1e-6, 0.0)
+                .expect("finite")
+                .is_empty()
+        );
+        // Where the sweep fails there is no reach.
+        let nan = MillPath::Line([0.0, 0.0, f64::NAN], [0.1, 0.0, -1.9]);
+        assert!(sweep(tooth, &nan, 1.0, 0.0).is_err());
+        assert!(Reach::new(tooth, &nan).is_none());
+        let turns = MillPath::Helix(
+            Helix {
+                cx: 0.0,
+                cy: 0.0,
+                e: 1.0,
+                alpha0: 0.0,
+                sweep: TAU * 2.0 * crate::thread::MAX_TURNS,
+                z0: 0.0,
+                k: 0.0,
+            },
+            0.0,
+        );
+        assert!(sweep(tooth, &turns, 1.0, 0.0).is_err());
+        assert!(Reach::new(tooth, &turns).is_none());
+        // A column at a non-finite place is never missed.
+        assert!(!reach.misses(&under, f64::NAN, 0.0));
+    }
+
+    /// #285: leaving out the sweeps that meet no material changes nothing. A program that
+    /// mills an M6×1 thread as short chords (a controller without arcs) after a drilled bore,
+    /// then gouges the wall with an arc, cuts with the spindle off and plunges past the
+    /// tool's ramp limit: the judgement with every sweep made is field for field the
+    /// judgement without the left-out ones (every float to its last bit: the volume is a sum
+    /// in replay order), and so is the snapshot of the stock. The findings are there to
+    /// compare.
+    #[test]
+    fn leaving_out_sweeps_that_meet_no_material_changes_nothing() {
+        let build = || {
+            let mut log = RegionLog::new(
+                0.1,
+                u64::MAX,
+                256,
+                BTreeMap::from([(2, m6_mill(Some(0.125), None))]),
+            );
+            // The bore: a flat drill of the minor diameter, pecked down the axis.
+            let drill = CutterShape::Flat {
+                radius: 2.46,
+                flute_length: 20.0,
+                shank_radius: 2.46,
+            };
+            log.record_convex(
+                &drill,
+                Vec3::new(10.0, 10.0, 1.0),
+                Vec3::new(10.0, 10.0, -6.0),
+                1,
+            );
+            // The thread from the bottom up, 24 chords a turn, 3 turns, at 1.4 mm from the axis.
+            let at = |i: u32| {
+                let a = TAU * f64::from(i) / 24.0;
+                [
+                    10.0 + 1.4 * m::cos(a),
+                    10.0 + 1.4 * m::sin(a),
+                    -4.0 + f64::from(i) / 24.0,
+                ]
+            };
+            log.record_mill(2, MillPath::Line([10.0, 10.0, -4.0], at(0)), 10, true, 20.0);
+            for i in 0..72 {
+                log.record_mill(2, MillPath::Line(at(i), at(i + 1)), 11 + i, true, 20.0);
+            }
+            // An arc too far out (a gouge), a cut with the spindle off, a plunge into the wall.
+            let h = Helix {
+                cx: 10.0,
+                cy: 10.0,
+                e: 1.7,
+                alpha0: 0.3,
+                sweep: 1.0,
+                z0: -1.0,
+                k: 0.05,
+            };
+            log.record_mill(2, MillPath::Helix(h, 0.0), 200, true, 20.0);
+            log.record_mill(
+                2,
+                MillPath::Line([8.6, 10.0, -1.5], [8.45, 10.0, -1.5]),
+                201,
+                false,
+                20.0,
+            );
+            log.record_mill(
+                2,
+                MillPath::Line([10.0, 11.5, -1.0], [10.0, 11.7, -2.5]),
+                202,
+                true,
+                20.0,
+            );
+            log
+        };
+        let stock = StockShape::Box {
+            min: Vec3::new(0.0, 0.0, -10.0),
+            max: Vec3::new(20.0, 20.0, 0.0),
+        };
+        let bvh = slab(-10.0, 0.0);
+        let thread = ThreadSpec {
+            crest_d: crate::thread::basic_crest_d(6.0, 1.0, crate::thread::ThreadKind::Internal),
+            root_d: crate::thread::basic_root_d(6.0, 1.0, crate::thread::ThreadKind::Internal),
+            axis_point: [10.0, 10.0, 0.0],
+            axis_dir: [0.0, 0.0, 1.0],
+            major_d: 6.0,
+            pitch: 1.0,
+            hand: crate::thread::Hand::Right,
+            kind: crate::thread::ThreadKind::Internal,
+            z_lo: -4.0,
+            z_hi: 0.0,
+            phase_z: 0.0,
+        };
+        let never = pathcraft_geom::Cancel::never();
+        let run = |every: bool| {
+            EVERY_SWEEP.set(every);
+            let mut log = build();
+            let out = log
+                .judge_rays(&stock, &bvh, &[thread], 0.01, 0.01, 0.0, 0.0005, &never)
+                .expect("not cancelled");
+            let snap = log.stock(&stock, &never, &mut RegionBudget::new());
+            EVERY_SWEEP.set(false);
+            (out, format!("{snap:?}"))
+        };
+        let (all, all_stock) = run(true);
+        let (fast, fast_stock) = run(false);
+        assert_eq!(format!("{fast:?}"), format!("{all:?}"));
+        assert_eq!(fast_stock, all_stock);
+        assert_eq!(fast.unsupported, None);
+        assert!(fast.removed_mm3 > 1.0, "{}", fast.removed_mm3);
+        assert!(fast.gouges.contains_key(&200), "{:?}", fast.gouges);
+        assert!(
+            fast.spindle_off.contains_key(&201),
+            "{:?}",
+            fast.spindle_off
+        );
+        assert!(fast.ramps.contains_key(&202), "{:?}", fast.ramps);
+        assert!(fast.good_columns > 0 && fast.good_columns < fast.columns);
     }
 
     /// The runout bands (D103) lie at a thread's ends inside material, one pitch into the
