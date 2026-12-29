@@ -118,7 +118,8 @@ fn the_origin_corner_picker_writes_the_formats_values() {
     assert!(h.query_by_label("Origin part").is_some());
 }
 
-/// A new setup offers the picker before anything is chosen; a click chooses the corner.
+/// A new setup offers the picker, starting from the current setup's corner (M2m.15); a click
+/// chooses another.
 #[test]
 fn a_new_setup_picks_its_origin_on_the_drawing() {
     let mut h = pocket_job();
@@ -126,9 +127,9 @@ fn a_new_setup_picks_its_origin_on_the_drawing() {
     click(&mut h, "Add setup");
     assert_eq!(
         value(&h, "Coordinate origin").as_deref(),
-        Some("choose one")
+        Some("Stock corner")
     );
-    assert!(!marked(&h, "Origin: top front left corner"));
+    assert!(marked(&h, "Origin: top front left corner"));
     click(&mut h, "Origin: top back right corner");
     assert_eq!(
         value(&h, "Coordinate origin").as_deref(),

@@ -15,6 +15,7 @@
 //! ([`round_material`]) is read from the walls' normals, which point out of the part.
 
 use super::pick::PickScene;
+use super::scene::FaceKind;
 use super::scene::FaceKindName;
 
 /// How an operation picks faces of its 3D part.
@@ -90,10 +91,7 @@ impl Picking {
     fn refusal(self, shown: usize, kind: FaceKindName, angle: Option<f64>) -> String {
         let why = match kind {
             FaceKindName::Slope => match angle {
-                Some(a) => format!(
-                    "is a slope at {}° to the tool axis",
-                    (a * 10.0).round() / 10.0
-                ),
+                Some(a) => format!("is a slope at {}° to the tool axis", angle_text(a)),
                 None => "is a slope".to_owned(),
             },
             FaceKindName::TurnedAway => {
@@ -115,6 +113,58 @@ impl Picking {
             self.article()
         )
     }
+}
+
+/// An angle to the tool axis as the face words show it: to a tenth of a degree.
+fn angle_text(a: f64) -> f64 {
+    (a * 10.0).round() / 10.0
+}
+
+/// What face `k` is against the tool axis, in the words of the label at the pointer
+/// (M2m.15): "floor", "wall", "slope 30° to the tool axis", "facing away", "curved".
+pub fn kind_words(k: &FaceKind) -> String {
+    match (k.kind, k.angle_deg) {
+        (FaceKindName::Floor, _) => "floor".to_owned(),
+        (FaceKindName::Wall, _) => "wall".to_owned(),
+        (FaceKindName::Slope, Some(a)) => format!("slope {}° to the tool axis", angle_text(a)),
+        (FaceKindName::Slope, None) => "slope".to_owned(),
+        (FaceKindName::TurnedAway, _) => "facing away from the tool".to_owned(),
+        (FaceKindName::Curved, _) => "curved".to_owned(),
+        (FaceKindName::Empty, _) => "no area".to_owned(),
+    }
+}
+
+/// The faces of solid `part` like face `face` (M2m.15, *All faces like this*), ascending,
+/// `face` among them: of its kind, a floor at its height within a floor's flatness
+/// (`pathcraft_strategy::picked::FLAT_TOL`), a slope at its angle within the slopes' spread
+/// (`pathcraft_strategy::picked::SLOPE_TOL_DEG`). Empty when the scene does not read the
+/// face.
+pub fn like(scene: &PickScene, part: &str, face: usize) -> Vec<usize> {
+    let Some(this) = scene.face_kind(part, face) else {
+        return Vec::new();
+    };
+    let near = |a: Option<f64>, b: Option<f64>, tol: f64| match (a, b) {
+        (Some(a), Some(b)) => (a - b).abs() <= tol,
+        _ => false,
+    };
+    (0..scene.face_count(part))
+        .filter(|&f| {
+            scene.face_kind(part, f).is_some_and(|k| {
+                k.kind == this.kind
+                    && match k.kind {
+                        FaceKindName::Floor => {
+                            near(k.height, this.height, pathcraft_strategy::picked::FLAT_TOL)
+                        }
+                        FaceKindName::Slope => near(
+                            k.angle_deg,
+                            this.angle_deg,
+                            pathcraft_strategy::picked::SLOPE_TOL_DEG,
+                        ),
+                        _ => true,
+                    }
+            })
+        })
+        .collect()
 }
 
 /// The loop of walls of solid `part` that wall `wall` is in: every wall reached from it

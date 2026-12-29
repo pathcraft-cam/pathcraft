@@ -398,6 +398,7 @@ impl Shell {
             Selection::Op(id) => (format!("op:{id}"), id),
             Selection::Part(id) => (format!("part:{id}"), id),
             Selection::Tool(id) => (format!("tool:{id}"), id),
+            Selection::Laser(id) => (format!("laser:{id}"), id),
             Selection::Setup(id) => (format!("setup:{id}"), id),
             _ => return,
         };
@@ -406,6 +407,7 @@ impl Shell {
             Selection::Op(_) => self.remove_operation(id),
             Selection::Part(_) => self.remove_part(id),
             Selection::Tool(_) => self.remove_tool(id),
+            Selection::Laser(_) => self.remove_laser(id),
             _ => self.remove_setup_named(id),
         }
         // Removed: its editor's edits go with it and choosing its contours ends (M2d.1), so an

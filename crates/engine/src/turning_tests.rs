@@ -85,7 +85,7 @@ fn pointer(e: &CommandError) -> Option<&str> {
     }
 }
 
-/// Every turning axis is a valid job; `rotary_rough` is not planned yet (M7.15) and stays
+/// Every turning axis is a valid job; `job.run` does not run `rotary_rough` yet, which stays
 /// `unsupported_axis_mode` at its tool axis, with nothing written.
 #[test]
 fn turning_axes_validate_and_rotary_roughing_is_unsupported_axis_mode() {

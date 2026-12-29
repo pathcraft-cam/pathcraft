@@ -3,7 +3,7 @@
 //! (`strategy::wrap`) and rotary finishing on the radial cutter-location surface
 //! (`strategy::rotary_finish`); both give pose chains, which `linking::link_poses` links on the
 //! setup's kinematic chain into the moves of a `Simultaneous` block, in the workpiece frame.
-//! `rotary_rough` is not planned yet (M7.15) and stays `unsupported_axis_mode`.
+//! `rotary_rough` is planned by the strategy (M7.15) and not run here: `unsupported_axis_mode`.
 //!
 //! * The setup holds the part on a rotary joint of the job's machine; without either the
 //!   operation is `unsupported_axis_mode` at its tool axis, never planned as if the axis were
