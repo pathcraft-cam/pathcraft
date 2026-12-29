@@ -1468,6 +1468,12 @@ impl std::ops::Deref for InputRef<'_> {
 /// State shared by the files of one sequence.
 #[derive(Clone)]
 pub(crate) struct Run<'a> {
+    /// The axis line on which a drill last entered material: the tool, a point of the line, its
+    /// direction, and where the drill's last piece that removed material ended (D151,
+    /// `drill_off_axis`). Cleared by a rapid or another tool; a cutting piece that starts more
+    /// than the noise from both the line and that end starts a new one. So a drill's drift is
+    /// judged from where it entered, not per move.
+    drill_line: Option<(u32, Vec3, Vec3, Vec3)>,
     input: InputRef<'a>,
     tol: Tolerances,
     tools: BTreeMap<u32, ToolModel>,
@@ -2104,6 +2110,7 @@ impl<'a> Run<'a> {
             StockShape::Cylinder { .. } => (pb.min.x, pb.max.x, pb.min.y, pb.max.y),
         };
         Run {
+            drill_line: None,
             input,
             tol: tol.clone(),
             tools,
@@ -5068,6 +5075,68 @@ impl<'a> Run<'a> {
     /// ([`crate::turned`]), the cut on the tri-dexel stock, and the spindle, shank and ramp
     /// checks measured along the tool axis. Thread mills and cone cutters are refused at the
     /// start (`Run::new_with`).
+    /// A drill that removes material moves only along its axis (D151). The axis line of the
+    /// feed piece on which it entered material is kept, and every piece that removes material
+    /// (`cut`) is judged against it: an end more than `height_noise_mm` from that line (along
+    /// the axis within the noise, as #160 reads a retract) or an axis that differs from it is
+    /// `drill_off_axis` at `at`, the deepest point the piece cut. A piece that removes nothing
+    /// keeps the line. A cutting piece starts a new line only when it begins more than the noise
+    /// across the axis both from the line and from where the last cutting piece ended: the drill
+    /// got there through the air, to the next hole. A rapid or another tool clears the line. So a
+    /// drift of many steps each within the noise, with or without pieces between them that cut
+    /// nothing, is judged by how far it has drifted.
+    fn drill_off_axis(
+        &mut self,
+        tool: &ToolModel,
+        s: &PoseSegment,
+        cut: bool,
+        at: [f64; 3],
+        out: &mut Vec<Finding>,
+    ) {
+        if !tool.drill {
+            self.drill_line = None;
+            return;
+        }
+        if !cut {
+            return;
+        }
+        let noise = self.tol.height_noise_mm;
+        let u = s.from.axis.get();
+        let across = |o: Vec3, lu: Vec3, p: Vec3| {
+            let d = p - o;
+            (d - lu * d.dot(lu)).length()
+        };
+        let (o, lu) = match self.drill_line {
+            Some((n, o, lu, end))
+                if n == tool.number
+                    && (across(o, lu, s.from.p) <= noise || across(end, lu, s.from.p) <= noise) =>
+            {
+                (o, lu)
+            }
+            _ => (s.from.p, u),
+        };
+        self.drill_line = Some((tool.number, o, lu, s.to.p));
+        let off = across(o, lu, s.from.p).max(across(o, lu, s.to.p));
+        let turns = s.from.axis != s.to.axis || u != lu;
+        if !turns && off <= noise {
+            return;
+        }
+        let message = if turns {
+            "a drill removes material while its axis turns or differs from the axis it entered on: a drill cuts only along its axis"
+                .to_string()
+        } else {
+            format!(
+                "a drill removes material {off} mm across the axis line it entered the material on: a drill cuts only along its axis"
+            )
+        };
+        out.push(
+            Finding::new(code::DRILL_OFF_AXIS, Severity::Block, message)
+                .point(at[0], at[1], at[2])
+                .value(off)
+                .limit(noise),
+        );
+    }
+
     fn feed_rotary(
         &mut self,
         st: &mut FileState,
@@ -5157,6 +5226,8 @@ impl<'a> Run<'a> {
         };
         st.removed += c.contact.removed_volume;
         self.changed = union_rect(self.changed, c.changed);
+        let p = c.deepest.unwrap_or([b.x, b.y, b.z]);
+        self.drill_off_axis(tool, s, c.contact.cells > 0, p, out);
         if c.contact.cells > 0 && !st.spindle_on {
             let p = c.deepest.unwrap_or([b.x, b.y, b.z]);
             out.push(
@@ -5222,6 +5293,7 @@ impl<'a> Run<'a> {
 
     /// Rapid checks of one piece; `true` stops the move (a model that cannot represent it).
     fn rapid(&mut self, tool: &ToolModel, s: &PoseSegment, out: &mut Vec<Finding>) -> bool {
+        self.drill_line = None;
         let (a, b) = (s.from.p, s.to.p);
         if let Some(cyl) = self.cylinder {
             match self.cylinder_rapid(&cyl, tool, s, out) {
@@ -5527,6 +5599,8 @@ impl<'a> Run<'a> {
         {
             meter.record(e);
         }
+        let p = c.deepest.unwrap_or([s.to.p.x, s.to.p.y, s.to.p.z]);
+        self.drill_off_axis(tool, s, c.contact.cells > 0, p, out);
         if c.contact.cells > 0 && !st.spindle_on {
             let p = c.deepest.unwrap_or([s.to.p.x, s.to.p.y, s.to.p.z]);
             out.push(
