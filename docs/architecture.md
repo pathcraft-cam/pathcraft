@@ -620,15 +620,16 @@ curves that `engrave` follows as it follows a drawing's (`engine/src/text.rs`).
 * `font` is a file stem. The engine resolves it under `PATHCRAFT_FONTS_DIR` through its host's
   file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`, and
   then among the bundled single-line fonts (**D153**, the owner, 2026-12-27): the nine Hershey
-  SVG fonts and those EMS fonts whose upstream licence is confirmed (**D163**), committed
-  unmodified under rule 8's exception and built into every front end, wasm included. The EMS
-  fonts' distributions (Inkscape's and Evil Mad Scientist's) carry only the unfilled OFL-1.1
-  template and no copyright line, so an EMS font is added only once its upstream font's licence
-  file confirms OFL-1.1 and gives the copyright lines and Reserved Font Names that complete the
-  notice; EMS Elfin, whose upstream Google lists under Apache-2.0, stays out. A font in the directory overrides a bundled one of the same stem. No
-  font of that stem in either is a `font_missing` error naming the stem. Shipping our
-  code-generated test font was rejected as crude next to the Hershey set, and shipping no font
-  because text engraving should work out of the box.
+  SVG fonts (`crates/engine/fonts/hershey/`) and those EMS fonts whose upstream licence is
+  confirmed (**D163**), committed unmodified under rule 8's exception and built into every front
+  end, wasm included (`engine/src/bundled_fonts.rs`). The EMS fonts' distributions (Inkscape's
+  and Evil Mad Scientist's) carry only the unfilled OFL-1.1 template and no copyright line, so an
+  EMS font is added only once its upstream font's licence file confirms OFL-1.1 and gives the
+  copyright lines and Reserved Font Names that complete the notice; EMS Elfin, whose upstream
+  Google lists under Apache-2.0, stays out. A font in the directory overrides a bundled one of
+  the same stem. No font of that stem in either is a `font_missing` error naming the stem.
+  Shipping our code-generated test font was rejected as crude next to the Hershey set, and
+  shipping no font because text engraving should work out of the box.
 * The file's extension chooses the reader: `.svg` is an SVG 1.1 font (`<font>` with `<glyph d
   horiz-adv-x>`, W3C SVG 1.1 §20), its path data parsed as the SVG import parses paths; `.jhf`
   is Hershey's fixed-column format. A stem with a file of each format is an error naming both,

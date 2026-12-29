@@ -636,10 +636,12 @@ Notes:
 ## Assets
 
 Icons, images, part and CAD files, machine and tool data. Fonts are never committed (golden
-rule 8). A path ending in `/` covers a directory.
+rule 8), except the single-line fonts of D153, kept unmodified (`cargo xtask assets` checks
+each by name and SHA-256). A path ending in `/` covers a directory.
 
 | Path | Author | Source | Licence |
 |---|---|---|---|
+| `crates/engine/fonts/hershey/` | The nine Hershey fonts (HersheyGothEnglish, HersheySans1, HersheySansMed, HersheyScript1, HersheyScriptMed, HersheySerifBold, HersheySerifBoldItalic, HersheySerifMed, HersheySerifMedItalic): drawn by Dr. A. V. Hershey at the U.S. National Bureau of Standards, data format by James Hurt (Cognition, Inc.); SVG conversion by Windell H. Oskay, Evil Mad Scientist Laboratories (publisher), adapted from emergent.unpythonic.net/software/hershey by way of Marty McGuire's "Hershey Fonts in SVG" | https://gitlab.com/inkscape/extensions, `svg_fonts/`, commit 8a8775c6aafaa5221369917949f9fe7c1b05b28c; unmodified (D153) | Hershey Fonts notice (in each file's metadata and `crates/engine/fonts/hershey/HERSHEY-NOTICE.txt`; shipped in every package): use for any purpose with the acknowledgements, never converted to the U.S. NTIS format |
 | `machines/generic-grbl-300x300.json` | The PathCraft contributors | original, generic values (architecture §5 example) | MIT OR Apache-2.0 |
 | `machines/generic-linuxcnc-400x300.json` | The PathCraft contributors | original, generic values (a test machine for the LinuxCNC post) | MIT OR Apache-2.0 |
 | `machines/generic-grbl-dc-300x180.json` | The PathCraft contributors | original, generic values (machine library: small router, DC spindle) | MIT OR Apache-2.0 |

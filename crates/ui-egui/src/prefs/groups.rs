@@ -32,10 +32,11 @@ pub enum Group {
     ToolLibraries,
     Machines,
     Files,
+    About,
 }
 
 impl Group {
-    pub const ALL: [Group; 7] = [
+    pub const ALL: [Group; 8] = [
         Group::General,
         Group::Appearance,
         Group::Units,
@@ -43,6 +44,7 @@ impl Group {
         Group::ToolLibraries,
         Group::Machines,
         Group::Files,
+        Group::About,
     ];
 
     /// Its title: the list's entry and the right side's heading.
@@ -55,6 +57,7 @@ impl Group {
             Group::ToolLibraries => "Tool libraries",
             Group::Machines => "Machines",
             Group::Files => "Files and folders",
+            Group::About => "About PathCraft",
         }
     }
 
@@ -82,6 +85,7 @@ impl Group {
                  to machine starts."
             }
             Group::Files => "Where the file dialogs start, and where PathCraft keeps its settings.",
+            Group::About => "PathCraft's version and licence, and the fonts built into it.",
         }
     }
 }
@@ -106,6 +110,8 @@ pub const CONFIG_FOLDER: &str = "Configuration folder";
 pub const OPEN_CONFIG_FOLDER: &str = "Open configuration folder";
 pub const JOBS_FOLDER: &str = "Jobs";
 pub const PARTS_FOLDER: &str = "Parts";
+pub const ABOUT_VERSION: &str = "Version and licence";
+pub const ABOUT_FONTS: &str = "Built-in fonts";
 /// The search field.
 pub const SEARCH: &str = "Search preferences";
 /// What the dialog says when nothing matches the search.
@@ -261,7 +267,55 @@ pub const ROWS: &[Row] = &[
         label: CONFIG_FOLDER,
         words: "configuration settings folder open",
     },
+    Row {
+        group: Group::About,
+        label: ABOUT_VERSION,
+        words: "about version licence license mit apache",
+    },
+    Row {
+        group: Group::About,
+        label: ABOUT_FONTS,
+        words: "about fonts hershey engraving text licence license notice",
+    },
 ];
+
+/// The *About PathCraft* group (M2l.25): read-only text, the version and licence, and the fonts
+/// PathCraft carries (D153) with the Hershey Fonts notice in full, as it asks to be distributed
+/// with the font data.
+pub(super) fn about_rows(ui: &mut Ui, filter: &mut Filter<'_>) {
+    use pathcraft_engine::bundled_fonts;
+    if filter.show(ABOUT_VERSION) {
+        theme::title(ui, ABOUT_VERSION);
+        theme::label(ui, about_version());
+        ui.add_space(theme::space::M);
+    }
+    if filter.show(ABOUT_FONTS) {
+        theme::title(ui, ABOUT_FONTS);
+        theme::label(ui, about_fonts());
+        ui.add_space(theme::space::S);
+        ui.add(
+            egui::Label::new(egui::RichText::new(bundled_fonts::HERSHEY_NOTICE).monospace()).wrap(),
+        );
+    }
+}
+
+/// What the *About PathCraft* group says of the built-in fonts, above their notice.
+pub fn about_fonts() -> String {
+    format!(
+        "Engraved text can use these single-line fonts without a font folder: {}. A font of \
+         the same name in PATHCRAFT_FONTS_DIR is used in their place.",
+        pathcraft_engine::bundled_fonts::stems().join(", ")
+    )
+}
+
+/// The version and licence line of the *About PathCraft* group.
+pub fn about_version() -> String {
+    format!(
+        "PathCraft {}, under MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE, NOTICE and \
+         ATTRIBUTION.md, in the licences folder of every package).",
+        env!("CARGO_PKG_VERSION")
+    )
+}
 
 /// Whether every word of `query` is found in the row's group title, label or words.
 pub fn matches(query: &str, row: &Row) -> bool {

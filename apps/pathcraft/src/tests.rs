@@ -667,38 +667,9 @@ fn the_examples_come_grouped_by_kind_and_name_the_fonts_they_miss() {
     assert_eq!(group_of("37-laser-dome"), groups[3]);
     assert_eq!(group_of("49-hex-bar"), groups[4]);
     assert_eq!(group_of("52-mounted-plate"), groups[0]);
-    // Only 36 needs a font; with the font where PATHCRAFT_FONTS_DIR points, none.
-    let missing: Vec<(&str, &[String])> = examples
-        .iter()
-        .filter(|e| !e.missing_fonts.is_empty())
-        .map(|e| (e.name.as_str(), e.missing_fonts.as_slice()))
-        .collect();
-    assert_eq!(
-        missing,
-        [(
-            "36-engrave-text",
-            &["pathcraft-corpus-lines".to_owned()][..]
-        )]
-    );
-    // Only the file's presence is checked here; the engine reads it when it computes.
-    let fonts = std::env::temp_dir().join(format!("pathcraft-fonts-{}", std::process::id()));
-    std::fs::create_dir_all(&fonts).unwrap();
-    let (examples, _) = settings::examples(None, Some(&fonts));
-    assert_eq!(
-        examples
-            .iter()
-            .filter(|e| !e.missing_fonts.is_empty())
-            .count(),
-        1
-    );
-    for ext in ["svg", "jhf"] {
-        let file = fonts.join(format!("pathcraft-corpus-lines.{ext}"));
-        std::fs::write(&file, "font").unwrap();
-        let (examples, _) = settings::examples(None, Some(&fonts));
-        assert!(examples.iter().all(|e| e.missing_fonts.is_empty()), "{ext}");
-        std::fs::remove_file(&file).unwrap();
-    }
-    std::fs::remove_dir_all(&fonts).unwrap();
+    // No example misses a font: 36 engraves with the built-in HersheySans1 (D153), with no
+    // font directory at all.
+    assert!(examples.iter().all(|e| e.missing_fonts.is_empty()));
 }
 
 #[test]
