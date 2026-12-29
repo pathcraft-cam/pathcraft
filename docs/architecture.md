@@ -1837,7 +1837,8 @@ friendly subcommand is one registry id (`SUBCOMMANDS`), `call <id>` reaches any 
 starts the MCP server. `call <id> --job <file> -o <file>` runs a command of the editing session
 (`part.transform`, `op.update`, `job.edit`, …) on a job file: `job.open`, the command,
 `job.save` to the output, which may be the job file itself; a step that fails writes nothing
-(M2m.12). Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}`, with `saved`, the
+(M2m.12). `call job.new <params> -o <file>` writes a new job the same way, without a job to open
+(M2n.9). Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}`, with `saved`, the
 result of `job.save`, after a session call; or `{"ok": false, "error"}`); exit codes 0 success,
 1 the command failed or a verification did not pass, 2 bad usage.
 
@@ -2358,7 +2359,8 @@ failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`,
 configuration directory; `recent.json` (`pathcraft.recent/1`), the tool libraries of `tool-libraries/`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
 job (its tool libraries among them) and of new operations, the order the tool libraries are listed
-in, the folders the dialogs start in; in groups with a search, `prefs.rs`, `prefs/groups.rs`) are the app's own files, and a malformed one is a
+in, the folders the dialogs start in, the G-code sender's command line of *Send to machine* (D148;
+its file goes to `pathcraft` in the platform's cache folder); in groups with a search, `prefs.rs`, `prefs/groups.rs`) are the app's own files, and a malformed one is a
 start-up notice, never a panic. **A preference never changes a program** (D120, the owner, 2026-12-13): it
 changes how the app behaves and what it shows, and it may set a default that a new job or operation
 starts with, which is then the job's own value; how a job becomes G-code is the job's and the
@@ -2692,6 +2694,8 @@ laser's operations wrap, the other kinds are `unsupported_axis_mode`.
 * On the unrolled plane the cutter's footprint is not a circle: across the axis it is
   `r_w·asin(R/r_w)` wide instead of R. The strategies plan with the circle and return an error
   when the difference, about `R³/(6·r_w²)`, exceeds 0.005 mm, naming the largest tool that fits.
+  It grows as the radius shrinks, so it is measured at the smallest radius the tool cuts at
+  (`r_w` plus the floor's height), never only at `r_w`.
 * What a wrapped job without `verify_part` is verified against is the reference's (D36, an
   oracle path): the cylinder minus the wrapped removals with such walls.
 * **The floor (D144)** of a wrapped removal at depth `d` is the cylinder `ρ = r_w − d`, and
@@ -2713,7 +2717,13 @@ fixed spindle offers. Rotary roughing and finishing drop the cutter along radial
 drop-cutter takes any axis (§3). They are the operation kinds `rotary_rough` (radial levels
 from cylinder stock, `stepover` a fraction of the diameter) and `rotary_finish` (`stepover`
 in mm), each with `passes: around | along`; they take the `simultaneous` axis and it takes
-nothing else.
+nothing else. Rotary finishing's pose chains start on the surface, their `material_above`
+the stock's largest distance from the axis above the first point, so linking enters them along
+the tool axis (a rapid to its standoff, a plunge at the plunge feed, refused for a tool that
+cannot plunge), and end with a radial move out to that distance. A part reaching beyond the
+stock is an error. With no in-process material read for a turning tool axis, rotary finishing
+takes the material before it as that whole cylinder, which its shank and holder stay outside
+(`crates/strategy/src/rotary_finish/`).
 
 * **Joint-space subdivision.** The controller interpolates joints linearly. For one rotary
   joint the written path leaves the IR's line by at most `(Δa²·ρ + 2·Δa·|Δx|)/8` (Δa: the

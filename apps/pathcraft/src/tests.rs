@@ -752,3 +752,49 @@ fn the_built_in_examples_open_from_any_directory() {
     assert!(err.message.contains("read-only"), "{err:?}");
     std::fs::remove_dir_all(&config).unwrap();
 }
+
+/// M2l.11: playback's `sim.advance` runs beside the frames: started with no time to wait on a
+/// slow engine it runs on, a command invoked meanwhile waits for it and gets its own answer,
+/// and the advance's answer is kept for `poll_background`, the synchronous path's result.
+#[test]
+fn a_background_advance_runs_beside_the_frames() {
+    let job = corpus("01-block");
+    let (mut w, thread) =
+        worker::spawn(|| Slow200(library_engine()), std::time::Duration::ZERO).unwrap();
+    let mut sync = library_engine();
+    for (id, params) in [
+        ("job.open", json!({ "path": job })),
+        ("job.run", json!({ "session": true })),
+        (
+            "sim.stock",
+            json!({ "session": true, "at": 0, "max_cells": 20000 }),
+        ),
+    ] {
+        sync.invoke(id, params.clone()).unwrap();
+        run_long(&mut w, id, params).unwrap();
+    }
+    let advance = json!({ "session": true, "from": 0, "to": 5, "max_cells": 20000 });
+    let expected = sync.invoke("sim.advance", advance.clone());
+    assert!(w.poll_background(false).is_none(), "nothing runs");
+    assert!(matches!(
+        w.start_background("sim.advance", advance.clone(), 0.0),
+        pathcraft_ui_egui::Started::Running
+    ));
+    // A second one is refused while the first runs.
+    assert!(matches!(
+        w.start_background("sim.advance", advance, 0.0),
+        pathcraft_ui_egui::Started::Done(Err(_))
+    ));
+    // A command invoked meanwhile gets its own answer.
+    let scene = w.invoke("view.scene", json!({ "session": true }));
+    assert_eq!(
+        serde_json::to_string(&scene).unwrap(),
+        serde_json::to_string(&sync.invoke("view.scene", json!({ "session": true }))).unwrap()
+    );
+    let got = w.poll_background(false).expect("kept for the poll");
+    let text = |r: &Result<Value, CommandError>| serde_json::to_string(r).unwrap();
+    assert_eq!(text(&got), text(&expected));
+    assert!(w.poll_background(true).is_none());
+    drop(w);
+    thread.finish(std::time::Duration::from_secs(5)).unwrap();
+}
