@@ -568,3 +568,172 @@ fn a_workpiece_fixture_is_refused_by_name() {
     assert_eq!(e.pointer, "/setups/0/fixtures/0");
     assert!(e.message.contains("`dog`"), "{}", e.message);
 }
+
+// The seam (M7.27).
+
+fn open(points: &[(f64, f64)]) -> Polyline {
+    Polyline::new(
+        points
+            .iter()
+            .map(|&(x, y)| Vertex::line(Vec2::new(x, y)))
+            .collect(),
+        false,
+    )
+    .unwrap()
+}
+
+/// The rectangle x 40..52, σ P/2 − 4 .. P/2 + 4 drawn as a developed sheet exports it: two
+/// open pieces that end on the sheet's edges σ = ±P/2; the second drawn backwards when
+/// `backwards`.
+fn split_rect(backwards: bool) -> Vec<Polyline> {
+    let h = m::PI * R;
+    let a = open(&[(40.0, h), (40.0, h - 4.0), (52.0, h - 4.0), (52.0, h)]);
+    let mut b = [(52.0, -h), (52.0, -h + 4.0), (40.0, -h + 4.0), (40.0, -h)];
+    if backwards {
+        b.reverse();
+    }
+    vec![a, open(&b)]
+}
+
+#[test]
+fn pieces_that_meet_across_the_seam_are_one_closed_curve() {
+    let p = TURN * R;
+    for backwards in [false, true] {
+        let s = seam::stitch(&split_rect(backwards), p).unwrap();
+        assert_eq!(s.curves.len(), 1, "{s:?}");
+        assert_eq!(s.wound, vec![seam::Wound::Closed]);
+        assert_eq!(s.pieces, vec![vec![0, 1]]);
+        let c = &s.curves[0];
+        assert!(c.is_closed());
+        assert!((c.signed_area().unwrap().abs() - 12.0 * 8.0).abs() < 1e-9);
+        // On the plane it lies across σ = P/2, in one piece.
+        let b = c.bbox();
+        assert!(
+            (b.min.y - (m::PI * R - 4.0)).abs() < 1e-9
+                && (b.max.y - (m::PI * R + 4.0)).abs() < 1e-9
+        );
+    }
+}
+
+#[test]
+fn closed_periodic_and_open_curves_are_told_apart() {
+    let p = TURN * R;
+    let ring = open(&[(30.0, 0.0), (30.0, p)]);
+    let back = open(&[(32.0, p), (32.0, 0.0)]);
+    let path = open(&[(34.0, 0.0), (34.0, 20.0)]);
+    let helix = open(&[(36.0, 0.0), (40.0, 2.0 * p)]);
+    let s = seam::stitch(&[ring, back, path, rect(40.0, 1.0, 45.0, 6.0), helix], p).unwrap();
+    assert_eq!(
+        s.wound,
+        vec![
+            seam::Wound::Periodic(1),
+            seam::Wound::Periodic(-1),
+            seam::Wound::Open,
+            seam::Wound::Closed,
+            seam::Wound::Open,
+        ]
+    );
+    // A ring drawn split at the seam in two pieces is one periodic curve.
+    let h = p / 2.0;
+    let s = seam::stitch(
+        &[
+            open(&[(30.0, -h), (31.0, 0.0), (30.0, h - 5.0)]),
+            open(&[(30.0, -h - 5.0), (30.0, -h)]),
+        ],
+        p,
+    )
+    .unwrap();
+    assert_eq!(s.wound, vec![seam::Wound::Periodic(1)], "{s:?}");
+    assert_eq!(s.pieces, vec![vec![0, 1]]);
+    // A curve that already runs once round is not carried on by a piece at its end.
+    let s = seam::stitch(
+        &[
+            open(&[(30.0, -h), (31.0, 0.0), (30.0, h)]),
+            open(&[(30.0, -h), (29.0, -h + 1.0)]),
+        ],
+        p,
+    )
+    .unwrap();
+    assert_eq!(
+        s.wound,
+        vec![seam::Wound::Periodic(1), seam::Wound::Open],
+        "{s:?}"
+    );
+}
+
+/// A drawing that crosses no seam is returned as it is.
+#[test]
+fn a_drawing_off_the_seam_is_unchanged() {
+    let curves = vec![
+        rect(40.0, 1.0, 45.0, 6.0),
+        line((10.0, 0.0), (20.0, 5.0)),
+        line((20.0, 5.0), (30.0, 0.0)),
+        circle(50.0, 10.0, 2.0),
+    ];
+    let s = seam::stitch(&curves, TURN * R).unwrap();
+    assert_eq!(s.curves, curves);
+    assert_eq!(s.pieces, vec![vec![0], vec![1], vec![2], vec![3]]);
+}
+
+/// A pocket of a region drawn split at the seam is planned as one region: its passes run
+/// across 180° on both sides, as for the region drawn whole.
+#[test]
+fn a_region_split_at_the_seam_is_pocketed_as_one() {
+    let j = job(json!({ "pocket": {} }), 3.0);
+    for backwards in [false, true] {
+        let (p, _, chain) = plan(&j, split_rect(backwards));
+        assert_radial(&p, &chain);
+        let angles: Vec<f64> = p
+            .toolpath
+            .chains
+            .iter()
+            .flat_map(|c| c.points.iter().map(|pt| pt.hint[0].deg))
+            .collect();
+        let (lo, hi) = angles
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &a| {
+                (l.min(a), h.max(a))
+            });
+        assert!(lo < 180.0 && hi > 180.0 && hi - lo < 40.0, "{lo} {hi}");
+        // The joined pieces are named, for a caller that judges against the reference (D181).
+        assert_eq!(p.joined_at_seam, vec![0, 1]);
+        let whole = {
+            let h = m::PI * R;
+            plan(&j, vec![rect(40.0, h - 4.0, 52.0, h + 4.0)]).0
+        };
+        assert_eq!(p.toolpath.chains.len(), whole.toolpath.chains.len());
+        assert!(whole.joined_at_seam.is_empty());
+    }
+}
+
+/// A curve that runs once round the axis: a profile or pocket of it is `unsupported` until
+/// M7.28 and M7.29; an engraving of it, split at the seam, is one path.
+#[test]
+fn a_periodic_curve_is_engraved_as_one_path_and_refused_elsewhere() {
+    let p = TURN * R;
+    let h = p / 2.0;
+    let pieces = vec![
+        open(&[(50.0, 0.0), (50.0, h)]),
+        open(&[(50.0, -h), (50.0, 0.0)]),
+    ];
+    let j = job(json!({ "engrave": {} }), 3.0);
+    let (pl, _, chain) = plan(&j, pieces.clone());
+    assert_radial(&pl, &chain);
+    assert_eq!(
+        pl.toolpath.chains.len(),
+        1,
+        "{:?}",
+        pl.toolpath.chains.len()
+    );
+    let c = &pl.toolpath.chains[0];
+    let turn = c.points.last().unwrap().hint[0].deg - c.points[0].hint[0].deg;
+    assert!((turn.abs() - 360.0).abs() < 1e-6, "{turn}");
+    for kind in [json!({ "pocket": {} }), json!({ "profile": {} })] {
+        let j = job(kind, 3.0);
+        let (c, w, _) = context(&j, pieces.clone());
+        let k = j.setups[0].operations[0].kind.clone();
+        let e = plan_wrapped(&k, &c, &w, TOL).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED);
+        assert!(e.message.contains("M7.28"), "{}", e.message);
+    }
+}
