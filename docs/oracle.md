@@ -716,7 +716,15 @@ pub trait HeightField: StockModel {
      a workpiece-frame one in the turned frame, a machine-frame one in machine coordinates.
      `detail` names the piece (`shank`, `holder[i]`, `above holder[i]`). A feed sweeps each
      piece along its move exactly (a piece swept along a line is convex, so the depth along a
-     material interval is a concave maximum). A rapid takes each holder piece as the cylinder
+     material interval is a concave maximum). Against the part, a triangle whose bound (its
+     height above the piece's bottom at the lowest tip, half the piece's height, the larger
+     radius less the horizontal gap between the triangle's and the tips' boxes) is within the
+     search's accuracy (1e-7 mm) of `gouge_mm` or of the deepest reach found so far is not
+     searched (#276): the bound is the true largest depth's, and the search reads a triangle
+     at most the GJK tolerance (a few 1e-9 mm) deeper than it is, so the verdict is the same
+     and the reported depth within that accuracy. Only a GJK query undecided after its steps,
+     which reads a meeting on the safe side, can lie past the bound; on a skipped triangle that
+     reading is not made. A rapid takes each holder piece as the cylinder
      of its larger radius over the box its axes span against the stock (it can only over-report,
      by the piece's taper) and exactly over the whole box against the part and the fixtures:
      the piece swept over the box is the Minkowski sum of two convex sets, whose support is the
@@ -749,7 +757,12 @@ pub trait HeightField: StockModel {
      `shank_contact`. A tool with holder data also has its holder pieces judged on a table
      setup (M6.21, D118; `oracle/tests/holder_table.rs`), with the pieces and values of M6.9's
      rotary check (below): each heightmap column within a piece's reach is the vertical
-     segment of its material, judged with the same concave search (`Heightmap::probe_pieces`),
+     segment of its material (`Heightmap::probe_pieces`): along the move the same concave
+     search, at each tip place the column's deepest point in closed form (`Frustum::column_depth`),
+     and a column whose bound (its height above the piece's bottom, half the piece's height, its
+     larger radius less the column's distance from the move) cannot beat the noise or the
+     deepest found so far is not searched, so the deepest point is the same and a holder deep
+     in the stock costs no more than one clear of it (#276). Stock
      more than `height_noise_mm` inside a piece is `holder_contact`; the part more than
      `gouge_mm` inside, judged exactly, is `holder_contact`; any overlap with a fixture, judged
      exactly, is `fixture_contact`. The shank keeps the check above, so no piece is judged
