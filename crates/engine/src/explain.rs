@@ -1331,6 +1331,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
          problem.",
         "Nothing to do if the region is meant to be ignored.",
     ),
+    e(
+        "scrap",
+        "Scrap cut off the part",
+        "A cut through the stock separates this material from the part, as the frame around a \
+         part cut out of a plate or the slug of a hole; it is listed with its area and not \
+         counted against the coverage.",
+        "Nothing to do if the part is meant to be cut out; if the material should stay on the \
+         part, check where the cut goes through the stock.",
+    ),
     // --- The G-code reader (`gcode::code`, in an oracle finding's `detail`) --------------------
     e(
         "E-PAREN",

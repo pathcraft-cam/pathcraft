@@ -2716,7 +2716,13 @@ fixed spindle offers. Rotary roughing and finishing drop the cutter along radial
 drop-cutter takes any axis (§3). They are the operation kinds `rotary_rough` (radial levels
 from cylinder stock, `stepover` a fraction of the diameter) and `rotary_finish` (`stepover`
 in mm), each with `passes: around | along`; they take the `simultaneous` axis and it takes
-nothing else.
+nothing else. Rotary finishing's pose chains start on the surface, their `material_above`
+the stock's largest distance from the axis above the first point, so linking enters them along
+the tool axis (a rapid to its standoff, a plunge at the plunge feed, refused for a tool that
+cannot plunge), and end with a radial move out to that distance. A part reaching beyond the
+stock is an error. With no in-process material read for a turning tool axis, rotary finishing
+takes the material before it as that whole cylinder, which its shank and holder stay outside
+(`crates/strategy/src/rotary_finish/`).
 
 * **Joint-space subdivision.** The controller interpolates joints linearly. For one rotary
   joint the written path leaves the IR's line by at most `(Δa²·ρ + 2·Δa·|Δx|)/8` (Δa: the
