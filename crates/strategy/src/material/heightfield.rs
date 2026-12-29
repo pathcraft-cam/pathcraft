@@ -385,6 +385,22 @@ pub(super) fn build(
             }
         }
     }
+    // What the other index positions cut (D174): no cell stands above the carried material
+    // over it.
+    if let Some(slices) = ip.carried_slices()? {
+        for iy in 0..ny {
+            for ix in 0..nx {
+                let lo = hf.origin + Vec2::new(ix as f64 * hf.cell.x, iy as f64 * hf.cell.y);
+                let top = slices.top_in_box(lo, lo + hf.cell);
+                if let Some(t) = hf.tops.get_mut(iy * nx + ix) {
+                    *t = t.min(top);
+                }
+                if let Some(b) = hf.bounds.as_mut().and_then(|b| b.get_mut(iy * nx + ix)) {
+                    *b = b.min(top);
+                }
+            }
+        }
+    }
     for cut in &ip.cuts {
         hf.apply(cut, None)?;
     }
