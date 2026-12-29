@@ -858,13 +858,23 @@ impl Cleared {
             .filter_map(|c| near_moves(c, near).map(std::sync::Arc::new))
             .collect();
         let material = crate::material::InProcess::new(all.op_pointer(), all.stock(), cuts);
-        let deepest = material
-            .cuts()
-            .iter()
-            .flat_map(|c| c.toolpath.chains.iter())
-            .flat_map(|ch| ch.points.iter())
-            .map(|p| p.z)
-            .fold(f64::INFINITY, f64::min);
+        // What the other index positions cut (D174) can have cleared any level.
+        let carried = all.carried().filter(|c| c.is_cut());
+        let material = match carried {
+            Some(c) => material.with_carried(std::sync::Arc::clone(c)),
+            None => material,
+        };
+        let deepest = if carried.is_some() {
+            f64::NEG_INFINITY
+        } else {
+            material
+                .cuts()
+                .iter()
+                .flat_map(|c| c.toolpath.chains.iter())
+                .flat_map(|ch| ch.points.iter())
+                .map(|p| p.z)
+                .fold(f64::INFINITY, f64::min)
+        };
         let candidates = levels
             .iter()
             .take_while(|&&z| z + LAYER_ABOVE >= deepest)
@@ -1136,7 +1146,7 @@ fn rest_sections(
              have",
         ));
     };
-    if material.cuts().is_empty() {
+    if !material.is_cut() {
         return Err(StrategyError::new(
             code::INVALID_VALUE,
             at,

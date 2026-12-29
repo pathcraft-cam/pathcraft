@@ -27,12 +27,19 @@
 //! centre, as the box's flat top). Nothing below the tool axis +Z is implemented: a
 //! cut or a query along any other axis is `unsupported_axis_mode` (golden rule 7).
 
+mod carried;
+#[cfg(test)]
+mod carried_tests;
 mod heightfield;
 mod section;
 #[cfg(test)]
 mod tests;
 mod union;
 
+pub use carried::Carried;
+pub use carried::JointAxis;
+pub use carried::Position;
+pub use carried::Slices;
 pub use heightfield::Above;
 pub use heightfield::Heightfield;
 
@@ -126,6 +133,7 @@ pub struct InProcess {
     stock: Aabb3,
     round: Option<Round>,
     cuts: Vec<Arc<Cut>>,
+    carried: Option<Arc<Carried>>,
 }
 
 impl InProcess {
@@ -138,7 +146,41 @@ impl InProcess {
             stock,
             round: None,
             cuts,
+            carried: None,
         }
+    }
+
+    /// The same material less what the setup's other index positions cut (architecture §12.1,
+    /// D174): `carried` holds them, read in this material's frame, and must leave out the
+    /// positions in this frame, whose cuts are `cuts`. Both views then start from the stock
+    /// less the carried cuts: a heightfield's tops and bounds are at most the carried
+    /// material's top over each cell, and a section loses the cells that hold nothing at its
+    /// height or above it (material under a gap another position cut counts up to the top
+    /// of its column, so sections still only shrink upwards). The carried cuts are taken off within [`Slices::cell`], not within the view's
+    /// `tol`, which holds for this frame's own cuts.
+    pub fn with_carried(mut self, carried: Arc<Carried>) -> Self {
+        self.carried = Some(carried);
+        self
+    }
+
+    /// The other index positions' cuts, if any are carried.
+    pub fn carried(&self) -> Option<&Arc<Carried>> {
+        self.carried.as_ref()
+    }
+
+    /// Whether anything cut the stock before: a cut in this frame, or a carried one.
+    pub fn is_cut(&self) -> bool {
+        !self.cuts.is_empty() || self.carried.as_ref().is_some_and(|c| c.is_cut())
+    }
+
+    /// The carried material's slices over this stock; `None` when nothing is carried or the
+    /// other positions took nothing off.
+    fn carried_slices(&self) -> Result<Option<Arc<Slices>>, StrategyError> {
+        let Some(c) = &self.carried else {
+            return Ok(None);
+        };
+        let slices = c.slices(&self.op_pointer, self.stock)?;
+        Ok((!slices.is_untouched()).then_some(slices))
     }
 
     /// The same material of round stock `round` (D117), which lies in the stock box.
@@ -175,7 +217,43 @@ impl InProcess {
         z: f64,
         tol: f64,
     ) -> Result<Vec<Region>, StrategyError> {
-        section::regions_at(self, axis, z, tol)
+        section::regions(self, axis, z, tol, None)
+    }
+
+    /// What a level at height `z` has to take when the level above it was at `above` (`None`:
+    /// it is the first), for rest machining level by level: [`InProcess::regions_at`] at `z`,
+    /// but of the material the other index positions left (D174) only the columns that hold
+    /// some between the two levels (above `z` and below `above`, each by more than the
+    /// rounding of a height). Material at or above `above` was the upper levels' to take, so
+    /// a column that holds some there and none here is left out, where
+    /// [`InProcess::regions_at`] counts it. A reader may use the result only to choose where
+    /// to cut, never to call a place free of material above it. Without carried material the
+    /// two are the same.
+    pub fn regions_between(
+        &self,
+        axis: UnitVec3,
+        z: f64,
+        above: Option<f64>,
+        tol: f64,
+    ) -> Result<Vec<Region>, StrategyError> {
+        if above.is_some_and(|a| a.is_nan() || a <= z) {
+            return Err(self.err(
+                code::INVALID_VALUE,
+                "",
+                format!(
+                    "the in-process material between two levels needs the upper one above \
+                     {z}, is {above:?}"
+                ),
+            ));
+        }
+        section::regions(self, axis, z, tol, Some(section::Layer { above }))
+    }
+
+    /// How far (mm) the material the other index positions left may stand proud of the true
+    /// material where they cut (about two cells of the carried model, [`Slices::cell`]); 0
+    /// when nothing is carried or they took nothing off.
+    pub fn carried_skin(&self) -> Result<f64, StrategyError> {
+        Ok(self.carried_slices()?.map_or(0.0, |s| 2.0 * s.cell()))
     }
 
     /// The material as a heightfield along `axis` (+Z only): a grid of cells no larger than

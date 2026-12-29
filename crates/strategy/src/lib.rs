@@ -55,6 +55,7 @@ pub use context::SetupFrame;
 pub use context::cancelled;
 pub use context::checkpoint;
 pub use context::operation_motion;
+pub use context::rotary_axis;
 pub use context::round_stock;
 pub use context::setup_context;
 pub use context::setup_context_on;

@@ -376,7 +376,7 @@ pub fn material(
     let Some(m) = ctx.material.as_deref() else {
         return Ok(bare);
     };
-    if m.cuts().is_empty() {
+    if !m.is_cut() {
         return Ok(bare);
     }
     let size = stock.max.xy() - stock.min.xy();
