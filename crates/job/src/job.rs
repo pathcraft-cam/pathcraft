@@ -1914,8 +1914,15 @@ pub enum Entry {
     Plunge,
     /// Ramp at `angle` degrees.
     Ramp { angle: f64 },
-    /// Helix of radius `r` (mm) at `angle` degrees.
-    Helix { r: f64, angle: f64 },
+    /// Helix of radius `r` (mm) at `angle` degrees. With `or_plunge` (D164 (b); default
+    /// false), an area whose first cut has no room for the helix is entered with a plunge
+    /// instead, and an info names it; a tool that cannot plunge still gets the error there.
+    Helix {
+        r: f64,
+        angle: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        or_plunge: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

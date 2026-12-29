@@ -1137,6 +1137,18 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 Field::req("Helix angle (deg)", "/angle")
                     .hint("Slope of the spiral")
                     .tooltip("Above 0, at most 90 and at most the tool's max ramp angle."),
+                Field::new(
+                    "Plunge where the helix does not fit",
+                    "/or_plunge",
+                    Kind::Bool,
+                )
+                .omit_false()
+                .hint("Else such an area is an error")
+                .tooltip(
+                    "On: an area whose first cut has less room than the helix's width is \
+                         entered with a plunge, and a message names it (a tool that does not \
+                         cut at its centre still cannot plunge). Off: such an area is an error.",
+                ),
             ],
         ),
     ];

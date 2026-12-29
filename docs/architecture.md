@@ -284,7 +284,7 @@ Job { schema: "pathcraft.job/1", $schema }
           ├─ feeds: { rpm, cut, plunge, ramp, lead }   # mm/min
           ├─ heights: { top, bottom, step_down, allowance_xy, allowance_z }
           │                                        # overrides along the tool axis
-          └─ linking: { entry: plunge | ramp { angle } | helix { r, angle },
+          └─ linking: { entry: plunge | ramp { angle } | helix { r, angle, or_plunge },
                         lead_in, lead_out: arc { r } | line { length },
                         retract: full | minimum | keep_down }
 ```
@@ -1195,7 +1195,11 @@ The strategy measures, linking decides: a strategy reports the room it knows abo
 (`entry_room`, `lead_room`, `line_room`, `waste`), and linking chooses the entry, leads and order
 within it, or returns an error naming the room it lacks. Strategies never add entries, leads or
 rapids. A tool that cannot plunge needs a ramp or a helix; a plunge into material needs a tool
-that cuts at its centre.
+that cuts at its centre. A helix with `or_plunge` (D164 (b)) is the one exception to the error:
+where an area's first cut lacks the helix's room and the tool cuts at its centre, linking plunges
+there and says so in an info (`helix_plunged`); `op.add` writes such a helix into a new pocket or
+Z-level roughing that names no entry (`engine::new_op`, D155, D164 (a)), and the format's default
+for a job without `entry` stays a plunge.
 
 **Fixed-axis by design.** One `axis` holds for every chain; points are tip positions,
 `material_top` is a height along the axis, and `waste` is a side in the plane normal to it,
