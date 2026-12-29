@@ -11,7 +11,8 @@
 //! arrows, which step an open playback back and on) fire only while no widget has keyboard
 //! focus, so a focused button keeps *Space* and *Enter*; *Delete* and *H* (which switches the
 //! selected operation off or on, M2d.4) also while a row of the job tree has it, whose arrow keys, Home, End and Enter are the tree's (M2b.24). *Ctrl+,* opens
-//! the Preferences (M2c.4) while no text field has focus. None fires while the unsaved edits
+//! the Preferences (M2c.4) while no text field has focus. The view's camera keys (*F*, *1*–*4*)
+//! fire only while the pointer is over the 3D view's canvas or the canvas has focus (M2m.15). None fires while the unsaved edits
 //! prompt, the "Program out of date" prompt (D61) or the Preferences dialog is open. While an
 //! operation's contours are chosen in the 3D view (M2d.1), Up, Down, Escape, and Space and
 //! Enter are the selection mode's first (`crate::geometry_mode`).
@@ -58,6 +59,15 @@ impl Shell {
         self.move_turn_keys(ctx);
         let typing = ctx.text_edit_focused();
         let focused = ctx.memory(|m| m.focused());
+        // The view's camera keys want the view (M2m.15): the pointer over its canvas, or the
+        // canvas focused.
+        let canvas_focused =
+            focused.is_some() && focused == self.view.canvas_response().map(|r| r.id);
+        let over_canvas = self
+            .view
+            .canvas()
+            .zip(ctx.input(|i| i.pointer.hover_pos()))
+            .is_some_and(|(r, p)| r.contains(p));
         let mut fired: Option<Shortcut> = None;
         for s in SHORTCUTS {
             let allowed = match s.when {
@@ -65,6 +75,7 @@ impl Shell {
                 When::NotTyping => !typing,
                 When::Unfocused => focused.is_none(),
                 When::UnfocusedOrTree => focused.is_none() || focused == self.ws.tree_focus,
+                When::InView => canvas_focused || (focused.is_none() && over_canvas),
                 When::InEditorField => {
                     // The field keeps the key: the editor whose field it is applies, when it
                     // is drawn (`Shell::enter_applies`).

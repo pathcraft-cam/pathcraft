@@ -22,6 +22,8 @@ mod changed;
 mod close;
 mod ergonomics;
 mod footer;
+mod format_parity;
+mod lasers;
 mod names;
 mod slopes;
 mod stock;
@@ -150,6 +152,7 @@ fn every_editor() -> Vec<(String, Vec<Field>)> {
     out.push(("setup".into(), setup_fields(&parts, &around)));
     out.push(("part".into(), part_fields()));
     out.push(("tool".into(), tool_fields()));
+    out.push(("laser".into(), super::fields::laser_entry_fields()));
     out
 }
 
@@ -819,15 +822,15 @@ fn a_new_operation_takes_its_feeds_from_the_tool_preset() {
 /// A new setup asks for what the format gives no default: the material and the origin.
 #[test]
 fn a_new_setup_asks_for_its_material_and_origin() {
-    let mut h = pocket_job();
-    click(&mut h, "Job");
+    // A new job's first setup has nothing to start from.
+    let mut h = harness_sized(shell_with(files()), TALL);
+    click(&mut h, "New job");
     let sent = edits_sent(&h);
     click(&mut h, "Add setup");
-    type_into(&mut h, "Setup name", "second");
     for axis in ["x", "y", "z"] {
         type_into(&mut h, &format!("Stock size (mm) {axis}"), "10");
     }
-    click(&mut h, "Add the setup");
+    click(&mut h, crate::editors::ADD_PROPERTIES);
     assert_eq!(edits_sent(&h), sent, "nothing was sent");
     assert_eq!(h.get_all_by_label("⚠ required: choose one").count(), 2);
     let m = h.state().problem_lines();
@@ -1600,7 +1603,8 @@ fn locating_a_message_opens_the_advanced_section_of_its_field() {
     assert_eq!(
         problem.location,
         Some(pathcraft_engine::Location::Job {
-            pointer: format!("{OP}/heights/allowance_xy")
+            pointer: format!("{OP}/heights/allowance_xy"),
+            at: None,
         })
     );
 
@@ -2020,4 +2024,137 @@ fn a_preset_without_a_material_is_edited_as_the_default() {
         fields[0].placeholder.as_deref(),
         Some(fields::DEFAULT_PRESET)
     );
+}
+
+/// M2m.15: a setup added beside another starts from the current setup: its stock, material,
+/// work offset and origin, workholding and clearance are filled in, and its name is all a user has to give.
+#[test]
+fn a_new_setup_starts_from_the_current_one() {
+    let mut h = pocket_job();
+    // A clearance of its own on the current setup, to be copied with the rest.
+    let clearance = json!({ "plane": { "clearance_z": 25.0, "safe_z": 30.0 } });
+    let p =
+        json!({ "patch": [{ "op": "add", "path": "/setups/0/clearance", "value": clearance }] });
+    assert!(
+        h.state_mut().edit("job.edit", p).is_some(),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    h.run();
+    click(&mut h, "Job");
+    let sent = edits_sent(&h);
+    click(&mut h, "Add setup");
+    type_into(&mut h, "Setup name", "second");
+    click(&mut h, "Add the setup");
+    assert_eq!(edits_sent(&h), sent + 1, "{:?}", h.state().problem_lines());
+    let job = h.state().job().unwrap();
+    let (top, second) = (&job["setups"][0], &job["setups"][1]);
+    assert_eq!(second["id"], "second");
+    for key in ["stock", "wcs", "workholding", "clearance"] {
+        assert_eq!(second[key], top[key], "{key}");
+    }
+    assert_eq!(second["clearance"], clearance);
+    assert_eq!(second["operations"], json!([]));
+}
+
+/// M2m.15: the Geometry part choice says what the empty choice means. With one part it is
+/// "default (the only part)"; with several, "none: choose a part", required wherever the
+/// validator needs a part (every kind but facing, and not for engraved text or a clearing
+/// pocket, which read none).
+#[test]
+fn the_part_choice_says_what_empty_means() {
+    let part = |kind: &str, parts: &[&str], reads_no_part: bool| {
+        let ctx = OpContext {
+            parts: parts.iter().map(|p| (*p).to_owned()).collect(),
+            reads_no_part,
+            ..OpContext::default()
+        };
+        let mut out = None;
+        walk(&op_fields(kind, &ctx), false, &mut |f, _| {
+            if f.ptr == "/geometry/part" {
+                out = Some((required(f), f.placeholder.clone().unwrap_or_default()));
+            }
+        });
+        out
+    };
+    let only = Some((false, "default (the only part)".to_owned()));
+    let choose = |required| Some((required, "none: choose a part".to_owned()));
+    assert_eq!(part("profile", &["plate"], false), only);
+    assert_eq!(part("profile", &["plate", "ruler"], false), choose(true));
+    assert_eq!(part("dropcutter", &["plate", "ruler"], false), choose(true));
+    assert_eq!(part("engrave", &["plate", "ruler"], true), choose(false));
+    assert_eq!(part("pocket", &["plate", "ruler"], true), choose(false));
+    let facing = part("facing", &["plate", "ruler"], false);
+    assert!(facing.is_none() || facing == choose(false), "{facing:?}");
+}
+
+/// M2m.2: a profile's or a pocket's bottom on a 3D part is optional, the part's bottom by
+/// default as the job format has it; on a drawing it is required.
+#[test]
+fn the_bottom_on_a_3d_part_defaults_to_the_parts() {
+    for kind in ["profile", "pocket"] {
+        for solid in [false, true] {
+            let ctx = OpContext {
+                solid,
+                ..OpContext::default()
+            };
+            let mut bottom = None;
+            walk(&op_fields(kind, &ctx), false, &mut |f, _| {
+                if f.ptr == "/heights/bottom" {
+                    bottom = Some((required(f), f.placeholder.clone()));
+                }
+            });
+            let want = if solid {
+                (false, Some("part bottom".to_owned()))
+            } else {
+                (true, None)
+            };
+            assert_eq!(bottom, Some(want), "{kind} solid {solid}");
+        }
+    }
+    // The editors know the part: the block job's only part is an STL, the pocket job's a DXF;
+    // a part named by the operation is that one.
+    let new = json!({});
+    assert!(solid_job().state().op_part_is_solid("new-op", &new));
+    assert!(!pocket_job().state().op_part_is_solid("new-op", &new));
+    let named = json!({ "geometry": { "part": "block" } });
+    assert!(solid_job().state().op_part_is_solid("new-op", &named));
+    let other = json!({ "geometry": { "part": "elsewhere" } });
+    assert!(!solid_job().state().op_part_is_solid("new-op", &other));
+}
+
+/// D165: no operation editor offers a shared field its kind ignores
+/// (`pathcraft_job::OpKind::ignored_fields`), so the app never writes one the validator
+/// refuses; with or without a tool and a stock top known.
+#[test]
+fn no_editor_offers_a_field_its_kind_ignores() {
+    let with = OpContext {
+        tools: vec!["flat6".into()],
+        tool_d: Some(6.0),
+        stock_top: Some(0.0),
+        ..OpContext::default()
+    };
+    for kind in KINDS {
+        let body = match kind {
+            "dropcutter" => json!({ "stepover": 1 }),
+            "chamfer" => json!({ "width": 1 }),
+            "thread" => json!({ "major_d": 6, "pitch": 1 }),
+            "laser_line" | "laser_fill" => continue,
+            _ => json!({}),
+        };
+        let k: pathcraft_job::OpKind = serde_json::from_value(json!({ kind: body })).unwrap();
+        for ctx in [&with, &OpContext::default()] {
+            let mut offered = Vec::new();
+            walk(&op_fields(kind, ctx), false, &mut |f, _| {
+                offered.push(f.ptr.clone())
+            });
+            for field in k.ignored_fields() {
+                assert!(
+                    !offered.iter().any(|p| p == field.pointer()),
+                    "the {kind} editor offers {}, which its kind ignores",
+                    field.name()
+                );
+            }
+        }
+    }
 }

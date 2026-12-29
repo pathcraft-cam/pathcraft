@@ -100,6 +100,7 @@ pub(super) fn read(ctx: &Context) -> Result<FromFaces, StrategyError> {
                                 round(q.y)
                             ))
                         ),
+                        at: None,
                     });
                     holes.push(hole.clone());
                 }
@@ -192,6 +193,7 @@ pub(super) fn bottom_note(ctx: &Context, floor: f64) -> Result<Option<Diagnostic
             round(floor),
             round(given)
         ),
+        at: None,
     }))
 }
 

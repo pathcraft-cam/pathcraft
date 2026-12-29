@@ -51,6 +51,7 @@ use super::path::Piece;
 use super::path::Route;
 use super::path::Zone;
 use super::path::boundary;
+use pathcraft_geom::Aabb2;
 use pathcraft_geom::Cancel;
 use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
@@ -88,10 +89,20 @@ const WALL_KEEP: f64 = 4.0 * SIMPLIFY_TOL;
 const LEVEL_STEPS: usize = 12;
 
 /// The level curves of one region's level: the outer curve's distance and the walls'.
+///
+/// The function is evaluated at every node of the grid and at every bisection step, so what
+/// does not depend on the point is computed once: the walls' boxes, and the outer curve's
+/// moves in a [`Buckets`] index (M2l.4). Neither changes a value: a box only skips a wall that
+/// cannot contain the point, and the index finds the same nearest distance as a scan of every
+/// move ([`Buckets::nearest_inside`]).
 struct Field<'a> {
     outer: &'a Region,
+    /// The outer curve's moves, for the points the index does not cover.
     outer_edges: Vec<Piece>,
-    walls: &'a [Region],
+    /// `None` where the index would hold too many moves in one cell.
+    outer_index: Option<Buckets>,
+    /// Each wall with its box.
+    walls: Vec<(&'a Region, Aabb2)>,
     wall_index: Buckets,
 }
 
@@ -99,19 +110,23 @@ impl Field<'_> {
     /// The function's value at `p`: below 0 outside the outer curve, above 1 inside a wall,
     /// d_o / (d_o + d_w) between.
     fn value(&self, p: Vec2) -> f64 {
-        let d_o = self
-            .outer_edges
-            .iter()
-            .map(|e| e.nearest(p).0)
-            .fold(f64::INFINITY, f64::min);
+        let d_o = match self.outer_index.as_ref().and_then(|i| i.nearest_inside(p)) {
+            Some(d) => d,
+            None => self
+                .outer_edges
+                .iter()
+                .map(|e| e.nearest(p).0)
+                .fold(f64::INFINITY, f64::min),
+        };
         if !self.outer.contains(p) {
             return -d_o - f64::MIN_POSITIVE;
         }
         let d_w = self.wall_index.nearest(p);
-        if self.walls.iter().any(|g| {
-            let bb = g.bbox();
-            bb.contains(p) && g.contains(p)
-        }) {
+        if self
+            .walls
+            .iter()
+            .any(|(g, bb)| bb.contains(p) && g.contains(p))
+        {
             return 1.0 + d_w + f64::EPSILON;
         }
         let sum = d_o + d_w;
@@ -144,6 +159,12 @@ impl Buckets {
             .unwrap_or(Vec2::ZERO);
         let count = |w: f64| ((w / cell).floor() + 1.0).clamp(1.0, 4096.0) as usize;
         let (nx, ny) = (count(hi.x - lo.x), count(hi.y - lo.y));
+        // At most as many cells as the grid has nodes (rule 3): checked before they are made.
+        if nx.saturating_mul(ny) > MAX_NODES {
+            return Err(Fail::TooLarge(
+                "the morph's index of moves would have too many cells".into(),
+            ));
+        }
         let mut cells = vec![Vec::new(); nx.saturating_mul(ny)];
         for (i, (a, b)) in boxes.iter().enumerate() {
             let (i0, j0) = Self::index(lo, cell, nx, ny, *a);
@@ -180,6 +201,17 @@ impl Buckets {
             }
         };
         (f(p.x - min.x, nx), f(p.y - min.y, ny))
+    }
+
+    /// The distance from `p` to the nearest move, exactly the least over every move, when `p`
+    /// lies on the index's grid (where each ring of cells around `p`'s cell lies at least one
+    /// cell farther); `None` off it, or without moves.
+    fn nearest_inside(&self, p: Vec2) -> Option<f64> {
+        let inside = p.x >= self.min.x
+            && p.y >= self.min.y
+            && p.x <= self.min.x + self.cell * self.nx as f64
+            && p.y <= self.min.y + self.cell * self.ny as f64;
+        (inside && !self.pieces.is_empty()).then(|| self.nearest(p))
     }
 
     /// The distance from `p` to the nearest move; infinite without moves.
@@ -227,6 +259,21 @@ impl Buckets {
         }
         best
     }
+}
+
+/// The grid the curves inside `outer` are traced on with spacing `cell`: its lowest node and
+/// its node counts along x and y, over the outer curve's box padded by two cells; `None` for
+/// more than [`MAX_NODES`] nodes or a count that is not finite.
+fn grid_size(outer: &Region, cell: f64) -> Option<(Vec2, usize, usize)> {
+    let bb = outer.bbox();
+    let pad = Vec2::new(2.0 * cell, 2.0 * cell);
+    let (min, max) = (bb.min - pad, bb.max + pad);
+    let count = |w: f64| (w / cell).ceil() + 1.0;
+    let (fx, fy) = (count(max.x - min.x), count(max.y - min.y));
+    if !(fx.is_finite() && fy.is_finite() && fx * fy <= MAX_NODES as f64) {
+        return None;
+    }
+    Some((min, fx as usize, fy as usize))
 }
 
 /// The box around a move: its ends, and an arc's points farthest along the axes where they lie
@@ -291,11 +338,19 @@ pub(super) fn passes(
         return Ok(None);
     }
     let cell = over * CELL_SHARE;
+    // A grid of more nodes than MAX_NODES has no passes: decided before the indexes are built,
+    // whose cells are no smaller than the grid's and lie within its box (rule 3: no allocation
+    // sized by input beyond the cap).
+    if grid_size(outer, cell).is_none() {
+        return Ok(None);
+    }
+    let index_cell = (4.0 * over).max(cell);
     let field = Field {
         outer,
+        outer_index: Buckets::new(outer_edges.clone(), index_cell).ok(),
         outer_edges,
-        walls: &walls,
-        wall_index: Buckets::new(wall_edges, (4.0 * over).max(cell))?,
+        walls: walls.iter().map(|g| (g, g.bbox())).collect(),
+        wall_index: Buckets::new(wall_edges, index_cell)?,
     };
     let Some(grid) = Grid::new(&field, cell, cancel)? else {
         return Ok(None);
@@ -414,15 +469,9 @@ struct Grid {
 
 impl Grid {
     fn new(field: &Field<'_>, cell: f64, cancel: &Cancel) -> Result<Option<Grid>, Fail> {
-        let bb = field.outer.bbox();
-        let pad = Vec2::new(2.0 * cell, 2.0 * cell);
-        let (min, max) = (bb.min - pad, bb.max + pad);
-        let count = |w: f64| (w / cell).ceil() + 1.0;
-        let (fx, fy) = (count(max.x - min.x), count(max.y - min.y));
-        if !(fx.is_finite() && fy.is_finite() && fx * fy <= MAX_NODES as f64) {
+        let Some((min, nx, ny)) = grid_size(field.outer, cell) else {
             return Ok(None);
-        }
-        let (nx, ny) = (fx as usize, fy as usize);
+        };
         let mut values = Vec::with_capacity(nx * ny);
         for j in 0..ny {
             cancel.check().map_err(|_| Fail::Cancelled)?;

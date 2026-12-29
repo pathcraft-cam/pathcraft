@@ -47,8 +47,10 @@ use egui::Ui;
 use pathcraft_engine::CommandError;
 use pathcraft_engine::base64;
 use pathcraft_engine::preview::MAX_SEGMENTS;
+use pathcraft_engine::preview::MoveClass;
 use pathcraft_engine::sim::ARC_FLAG;
 use pathcraft_engine::sim::MAX_CELLS;
+use pathcraft_engine::sim::NO_MOVE;
 use pathcraft_engine::sim::seg;
 use pathcraft_engine::sim_region::RegionColumns;
 use pathcraft_geom::m;
@@ -57,12 +59,25 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-/// Line classes of the playback (palette entries next to the move classes 0…8).
-pub const CLASS_SIM_RAPID: u32 = 9;
-pub const CLASS_SIM_FEED: u32 = 10;
+/// Line classes of the playback (palette entries next to the move classes 0…8): the tool,
+/// and the path's moves from [`CLASS_SIM_BASE`] on, one per move class ([`sim_class`]).
 pub const CLASS_TOOL: u32 = 11;
 /// A class no mask ever shows: the jump between files, which is not a move.
-pub const CLASS_HIDDEN: u32 = 15;
+pub const CLASS_HIDDEN: u32 = 12;
+/// The first of the path's classes: [`sim_class`] of a move class is this plus its id.
+pub const CLASS_SIM_BASE: u32 = 16;
+
+/// The line class of the playback's path for a move of class `c` (M2l.8): coloured as the
+/// preview colours `c`, and hidden with it, yet a class of its own, so the preview's classes
+/// stay hidden or dimmed apart from it.
+pub fn sim_class(c: MoveClass) -> u32 {
+    CLASS_SIM_BASE + u32::from(c.id())
+}
+
+/// Every class of the playback's path.
+pub fn sim_classes() -> impl Iterator<Item = u32> {
+    MoveClass::ALL.into_iter().map(sim_class)
+}
 
 /// The playback speeds offered: seconds of machine time per second of playback (`1×` is real
 /// time): 1× to 20× for a typical job, 50× and 100× for programs of an hour or more.
@@ -157,8 +172,12 @@ pub const STOCK_VERTEX_BYTES: usize = 28;
 
 /// Circle segments of the tool's outline.
 const TOOL_SIDES: usize = 24;
-/// Line vertices of the tool's outline: two circles and four lines along the axis.
-pub const TOOL_VERTICES: usize = (2 * TOOL_SIDES + 4) * 2;
+/// The most rings of the tool's outline ([`tool_rings`]).
+const TOOL_RINGS: usize = 3;
+/// The most line vertices of the tool's outline: its rings and its half outline in four
+/// planes through the axis ([`tool_lines`]).
+pub const TOOL_VERTICES: usize =
+    (TOOL_RINGS * TOOL_SIDES + 4 * (pathcraft_tool::outline::MAX_POINTS - 1)) * 2;
 
 /// A file of the program, as `job.run` returned it.
 #[derive(Debug, Clone, PartialEq)]
@@ -167,12 +186,16 @@ pub struct SimFile {
     pub tool: Option<u32>,
 }
 
-/// A tool's size for drawing it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A tool's size and shape for drawing it.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SimTool {
     pub number: u32,
     pub diameter: f64,
     pub flute_length: f64,
+    /// The cutter's half outline, `[ρ, h]` from the axis at the tip up (M2l.9): finite, ρ and
+    /// h at least 0, at most `pathcraft_tool::outline::MAX_POINTS`; empty when `sim.stock` sent
+    /// none (the tool is then drawn as a cylinder).
+    pub profile: Vec<[f64; 2]>,
 }
 
 /// What `sim.stock` returned with `include_path`: the program as the oracle read it.
@@ -186,6 +209,9 @@ pub struct SimData {
     /// Segment `i` runs from `points[i]` to `points[i + 1]`.
     pub points: Vec<PathPoint>,
     pub classes: Vec<u8>,
+    /// One per segment: its move class (`MoveClass::id`, M2l.8), [`NO_MOVE`] for a jump; from
+    /// the rapids and feeds of `classes` when `sim.stock` sends none.
+    pub moves: Vec<u8>,
     /// Per step: the segments run once it has, its file and its line.
     pub step_ends: Vec<u32>,
     pub step_files: Vec<u32>,
@@ -680,6 +706,10 @@ impl SimData {
                     .map_err(|_| format!("{p}/number is not a T number"))?,
                 diameter: finite(t, &p, "diameter")?,
                 flute_length: finite(t, &p, "flute_length")?,
+                profile: match t.get("profile") {
+                    Some(o) => profile_of(o, &format!("{p}/profile"))?,
+                    None => Vec::new(),
+                },
             };
             if !(tool.diameter > 0.0 && tool.flute_length >= 0.0) {
                 return Err(format!("{p}: not a tool size"));
@@ -723,6 +753,33 @@ impl SimData {
         }) {
             return Err(format!("{key}: segment {i} has the unknown class {b}"));
         }
+        let moves =
+            match path.get("moves_u8") {
+                Some(m) => {
+                    let key = format!("{p}/moves_u8");
+                    let m = m
+                        .as_str()
+                        .ok_or_else(|| format!("{key} is not a string"))
+                        .and_then(|t| base64::decode(t).map_err(|e| format!("{key}: {e}")))?;
+                    if m.len() != n {
+                        return Err(format!("{key}: {} move classes for {n} segments", m.len()));
+                    }
+                    if let Some((i, b)) = m.iter().enumerate().find(|&(_, &b)| {
+                        b != NO_MOVE && !MoveClass::ALL.iter().any(|c| c.id() == b)
+                    }) {
+                        return Err(format!("{key}: segment {i} has the unknown move class {b}"));
+                    }
+                    m
+                }
+                None => classes
+                    .iter()
+                    .map(|&b| match b & !ARC_FLAG {
+                        seg::RAPID => MoveClass::Rapid.id(),
+                        seg::FEED => MoveClass::Cut.id(),
+                        _ => NO_MOVE,
+                    })
+                    .collect(),
+            };
         let step_ends = words(path, p, "step_ends_u32", steps)?;
         if step_ends.windows(2).any(|w| w[0] > w[1]) || step_ends.iter().any(|&e| e as usize > n) {
             return Err(format!(
@@ -779,11 +836,24 @@ impl SimData {
             tools,
             points,
             classes,
+            moves,
             step_ends,
             step_files,
             step_lines,
             tool_changes,
         })
+    }
+
+    /// Segment `i`'s move class ([`SimData::moves`], or from its rapid or feed when there are
+    /// none); `None` for a jump or past the path.
+    pub fn move_of(&self, i: usize) -> Option<MoveClass> {
+        let b = *self.classes.get(i)? & !ARC_FLAG;
+        match (b, self.moves.get(i)) {
+            (seg::RAPID | seg::FEED, Some(&m)) => MoveClass::from_byte(m),
+            (seg::RAPID, None) => Some(MoveClass::Rapid),
+            (seg::FEED, None) => Some(MoveClass::Cut),
+            _ => None,
+        }
     }
 
     pub fn steps(&self) -> usize {
@@ -888,7 +958,7 @@ impl SimData {
     }
 
     /// The tool loaded at step `k` (the one the next move cuts with).
-    pub fn tool_at(&self, k: usize) -> Option<SimTool> {
+    pub fn tool_at(&self, k: usize) -> Option<&SimTool> {
         let step = k.saturating_sub(1);
         let t = self
             .tool_changes
@@ -896,7 +966,7 @@ impl SimData {
             .take_while(|&&(s, _)| s <= step)
             .last()
             .map(|&(_, t)| t)?;
-        self.tools.iter().find(|x| x.number == t).copied()
+        self.tools.iter().find(|x| x.number == t)
     }
 }
 
@@ -1103,6 +1173,16 @@ impl Player {
     }
 }
 
+/// A `sim.advance` call under way beside the frames ([`Playback::advancing`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Advancing {
+    /// The stock's step it starts from, and the step it reaches at most.
+    pub from: usize,
+    pub to: usize,
+    /// When it started, by the front end's work clock (s).
+    pub since: f64,
+}
+
 /// What the bar says of the stock shown ([`Playback::stock_state`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StockState {
@@ -1221,14 +1301,6 @@ pub struct FieldMesh {
 /// Bytes of one square's indices.
 const SQUARE_BYTES: usize = 24;
 
-fn class_of(b: u8) -> u32 {
-    match b & !ARC_FLAG {
-        seg::RAPID => CLASS_SIM_RAPID,
-        seg::FEED => CLASS_SIM_FEED,
-        _ => CLASS_HIDDEN,
-    }
-}
-
 fn push_vertex(out: &mut Vec<u8>, p: [f64; 3], class: u32) {
     for v in p {
         out.extend_from_slice(&(v as f32).to_le_bytes());
@@ -1245,10 +1317,12 @@ pub fn build_path(
     let n = data.classes.len();
     let vertices = u32::try_from(data.points.len())
         .map_err(|_| "too many path points for the GPU's 32-bit indices".to_owned())?;
-    let last = data.classes.last().copied().unwrap_or(seg::RAPID);
+    let last = n.saturating_sub(1);
+    // A jump is hidden; the last point carries the last segment's class.
+    let class_at = |i: usize| data.move_of(i).map_or(CLASS_HIDDEN, sim_class);
     out.path = Vec::with_capacity(data.points.len().saturating_mul(LINE_VERTEX_BYTES));
     for (i, p) in data.points.iter().enumerate() {
-        let class = class_of(data.classes.get(i).copied().unwrap_or(last));
+        let class = class_at(i.min(last));
         push_vertex(
             &mut out.path,
             [0, 1, 2].map(|k| f64::from(p.tip[k]) - origin[k]),
@@ -1463,10 +1537,68 @@ fn same_region(a: &Option<Arc<RegionColumns>>, b: &Option<Arc<RegionColumns>>) -
     }
 }
 
-/// The tool's outline at a pose: circles at the tip and at the top of the flutes, joined by
-/// four lines along the tool axis (rule 7: the axis is the pose's, never assumed +Z). Line
-/// vertices relative to `origin`, [`TOOL_VERTICES`] of them.
-pub fn tool_lines(pose: PathPoint, tool: SimTool, origin: [f64; 3]) -> Vec<u8> {
+/// A tool's half outline as `sim.stock` sends it (M2l.9): a list of `[ρ, h]` pairs, finite,
+/// neither below 0, at most `pathcraft_tool::outline::MAX_POINTS`.
+fn profile_of(v: &Value, p: &str) -> Result<Vec<[f64; 2]>, String> {
+    let list = v.as_array().ok_or_else(|| format!("{p} is not a list"))?;
+    if list.len() > pathcraft_tool::outline::MAX_POINTS {
+        return Err(format!(
+            "{p}: {} points, more than an outline has",
+            list.len()
+        ));
+    }
+    list.iter()
+        .enumerate()
+        .map(|(i, q)| {
+            let pair = q
+                .as_array()
+                .and_then(|a| match a.as_slice() {
+                    [r, h] => Some([r.as_f64()?, h.as_f64()?]),
+                    _ => None,
+                })
+                .filter(|[r, h]| r.is_finite() && h.is_finite() && *r >= 0.0 && *h >= 0.0);
+            pair.ok_or_else(|| format!("{p}/{i} is not a point [ρ, h] of a tool"))
+        })
+        .collect()
+}
+
+/// The half outline drawn for `tool`: its profile, or a cylinder of its diameter up to its
+/// flute length (at least as high as it is wide) when it has none.
+fn tool_outline(tool: &SimTool) -> Vec<[f64; 2]> {
+    if tool.profile.len() >= 2 {
+        return tool.profile.clone();
+    }
+    let r = tool.diameter / 2.0;
+    let top = tool.flute_length.max(tool.diameter);
+    vec![[0.0, 0.0], [r, 0.0], [r, top]]
+}
+
+/// The points of `outline` that get a ring, at most [`TOOL_RINGS`], by index: where the end
+/// flat ends (a flat end mill's or a cone's tip flat, its last point at the tip's height with ρ
+/// above 0), where the cutter first reaches its diameter, and the top.
+pub fn tool_rings(outline: &[[f64; 2]]) -> Vec<usize> {
+    let Some(&[_, h0]) = outline.first() else {
+        return Vec::new();
+    };
+    let mut rings = Vec::with_capacity(TOOL_RINGS);
+    if let Some(i) = outline.iter().rposition(|&[r, h]| h == h0 && r > 0.0) {
+        rings.push(i);
+    }
+    let widest = outline.iter().map(|p| p[0]).fold(0.0, f64::max);
+    if let Some(i) = outline.iter().position(|&[r, _]| r >= widest && r > 0.0) {
+        rings.push(i);
+    }
+    rings.push(outline.len() - 1);
+    rings.sort_unstable();
+    rings.dedup();
+    rings
+}
+
+/// The tool's outline at a pose (M2l.9): its half outline in four planes through the axis, a
+/// silhouette for every cutter kind, and rings where its end flat ends, where it reaches its
+/// diameter and at its top (rule 7: the axis is the pose's, never assumed +Z). Line vertices
+/// relative to `origin`, at most [`TOOL_VERTICES`] of them.
+pub fn tool_lines(pose: PathPoint, tool: &SimTool, origin: [f64; 3]) -> Vec<u8> {
     let tip = [0, 1, 2].map(|k| f64::from(pose.tip[k]) - origin[k]);
     let mut a = pose.axis.map(f64::from);
     let len = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
@@ -1492,24 +1624,31 @@ pub fn tool_lines(pose: PathPoint, tool: SimTool, origin: [f64; 3]) -> Vec<u8> {
     let ul = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt().max(1e-12);
     u = u.map(|x| x / ul);
     let v = cross(a, u);
-    let r = tool.diameter / 2.0;
-    let top = tool.flute_length.max(tool.diameter);
-    let at = |angle: f64, h: f64| -> [f64; 3] {
+    let at = |angle: f64, [r, h]: [f64; 2]| -> [f64; 3] {
         let (c, s) = (m::cos(angle), m::sin(angle));
         [0, 1, 2].map(|k| tip[k] + (u[k] * c + v[k] * s) * r + a[k] * h)
     };
+    let mut outline = tool_outline(tool);
+    outline.truncate(pathcraft_tool::outline::MAX_POINTS);
     let step = 2.0 * m::PI / TOOL_SIDES as f64;
     let mut out = Vec::with_capacity(TOOL_VERTICES * LINE_VERTEX_BYTES);
-    for h in [0.0, top] {
-        for i in 0..TOOL_SIDES {
-            push_vertex(&mut out, at(i as f64 * step, h), CLASS_TOOL);
-            push_vertex(&mut out, at((i + 1) as f64 * step, h), CLASS_TOOL);
+    for i in tool_rings(&outline) {
+        let Some(&p) = outline.get(i) else {
+            continue;
+        };
+        for k in 0..TOOL_SIDES {
+            push_vertex(&mut out, at(k as f64 * step, p), CLASS_TOOL);
+            push_vertex(&mut out, at((k + 1) as f64 * step, p), CLASS_TOOL);
         }
     }
     for i in 0..4 {
         let angle = i as f64 * m::PI / 2.0;
-        push_vertex(&mut out, at(angle, 0.0), CLASS_TOOL);
-        push_vertex(&mut out, at(angle, top), CLASS_TOOL);
+        for pair in outline.windows(2) {
+            if let [p, q] = *pair {
+                push_vertex(&mut out, at(angle, p), CLASS_TOOL);
+                push_vertex(&mut out, at(angle, q), CLASS_TOOL);
+            }
+        }
     }
     out
 }
@@ -1550,6 +1689,10 @@ pub struct Playback {
     pub failed: Option<usize>,
     /// Steps per `sim.advance` call while playing, tuned to the time calls take.
     pub chunk: usize,
+    /// A `sim.advance` call on the engine's thread beside the frames (M2l.11): it brings the
+    /// stock from step `from` to step `to` at most. The clock moves on into its steps meanwhile,
+    /// the tool and the path with it, and waits at `to`.
+    pub advancing: Option<Advancing>,
     /// The speed the stock allows, for the bar.
     pub pace: Pace,
     /// The clock before this frame moved it, s; `None` when not playing.
@@ -1938,6 +2081,7 @@ impl View3d {
             error: None,
             failed: None,
             chunk: FIRST_CHUNK,
+            advancing: None,
             pace: Pace::default(),
             tick: None,
             show_field: true,
@@ -1985,7 +2129,9 @@ impl View3d {
         let Some((before, dt)) = p.tick.take() else {
             return;
         };
-        let held = p.failed.is_none() && p.player.hold(p.stock.at);
+        // With a call under way the clock may run into the steps it brings (M2l.11).
+        let ready = p.advancing.map_or(p.stock.at, |a| a.to.max(p.stock.at));
+        let held = p.failed.is_none() && p.player.hold(ready);
         if held && !p.player.playing() {
             // The clock ran to the end this frame, the stock not yet: it plays on.
             p.player.play();

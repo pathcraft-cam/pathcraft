@@ -93,7 +93,8 @@ impl Passes {
             Cutter::Ball { .. }
             | Cutter::Bull { .. }
             | Cutter::Chamfer { .. }
-            | Cutter::ThreadMill { .. } => {
+            | Cutter::ThreadMill { .. }
+            | Cutter::Drill { .. } => {
                 return Err(StrategyError::new(
                     code::UNSUPPORTED,
                     format!("{}/tool", ctx.op_pointer),
@@ -164,6 +165,7 @@ impl Passes {
                 crate::engrave::mm(self.step),
                 crate::engrave::mm(band)
             ),
+            at: None,
         }
     }
 }

@@ -396,6 +396,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         cancel: _,
         fixtures: _,
         feed_cap: _,
+        thread_faces: _,
         part_edges: _,
     } = &c;
     let resolved: [(&str, &Edit); 15] = [
@@ -436,7 +437,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         ],
         vec![[0, 1, 2]],
     );
-    let derived: [(&str, &Edit<'_>); 6] = [
+    let derived: [(&str, &Edit<'_>); 7] = [
         ("planar", &|c| c.planar = Some(Vec::new())),
         ("solid", &|c| {
             c.solid = mesh.as_ref().ok().map(|m| std::sync::Arc::new(m.clone()));
@@ -450,6 +451,20 @@ fn the_key_covers_every_input_of_a_strategy() {
         // From the part's file and the selection, both in the key (M2h.12).
         ("faces", &|c| {
             c.faces = Some(std::sync::Arc::from(vec![Some(0u32)]))
+        }),
+        // From the part's file, the selection and the heights, all in the key (D139).
+        ("thread_faces", &|c| {
+            c.thread_faces = Some(pathcraft_strategy::thread::ThreadOnFaces {
+                cylinder: pathcraft_mesh::cylinder::Cylinder {
+                    side: pathcraft_mesh::cylinder::CylinderSide::Hole,
+                    base: Vec3::ZERO,
+                    axis: pathcraft_geom::UnitVec3::new(Vec3::new(0.0, 0.0, 1.0)).unwrap(),
+                    diameter: 5.0,
+                    length: 10.0,
+                },
+                bottom: -10.0,
+                top: 0.0,
+            });
         }),
         // From the part's file and the selection, both in the key (M2j.16).
         ("part_edges", &|c| {
@@ -868,4 +883,33 @@ fn a_feed_edit_plans_adaptive_z_level_again_and_nothing_else() {
     assert_eq!(to_plan(&mut ctx), ["rough"]);
     run(&mut ctx).unwrap();
     assert_eq!(planned(), ["rough"]);
+}
+
+/// M2l.3: a `job.run` reports its stages to the context's progress handle, ending in the
+/// verification after every operation; the operations whose plans the cache held are named.
+#[test]
+fn a_run_reports_its_stages_and_the_cached_plans() {
+    use crate::progress::Progress;
+    use crate::progress::Stage;
+    let mut ctx = plate(&[]);
+    ctx.progress = Progress::new();
+    run(&mut ctx).unwrap();
+    tests_hook::take();
+    let s = ctx.progress.get().unwrap();
+    assert_eq!(s.stage, Stage::Verify);
+    assert_eq!((s.step, s.steps), (5, 6));
+    assert!(s.cached.is_empty(), "{s:?}");
+
+    // A feed: no strategy reads it, so every plan comes from the cache.
+    ok(
+        &mut ctx,
+        "op.update",
+        json!({ "id": "outline", "changes": { "feeds": { "cut": 900 } } }),
+    );
+    ctx.progress = Progress::new();
+    run(&mut ctx).unwrap();
+    assert_eq!(planned(), Vec::<String>::new());
+    let s = ctx.progress.get().unwrap();
+    assert_eq!(s.cached, ["face", "holes", "pocket", "outline"]);
+    assert_eq!(s.stage, Stage::Verify);
 }

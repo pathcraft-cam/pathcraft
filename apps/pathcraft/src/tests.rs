@@ -419,9 +419,10 @@ impl worker::Engine for Slow200 {
         id: &str,
         params: Value,
         cancel: pathcraft_engine::Cancel,
+        progress: pathcraft_engine::Progress,
     ) -> Result<Value, CommandError> {
         std::thread::sleep(std::time::Duration::from_millis(200));
-        self.0.run(id, params, cancel)
+        self.0.run(id, params, cancel, progress)
     }
 }
 
@@ -637,6 +638,41 @@ fn the_overlay_cancels_on_the_engine_thread() {
 /// start screen's pocket example opens from the binary and runs to a verified program; *Save*
 /// of a built-in example is refused (the file is the binary's), never written.
 #[test]
+fn the_examples_come_grouped_by_kind_and_name_the_fonts_they_miss() {
+    let (examples, note) = settings::examples(None, None);
+    assert_eq!(note, None);
+    // Each group once, in a block.
+    let mut groups: Vec<&str> = examples.iter().map(|e| e.group.as_str()).collect();
+    groups.dedup();
+    assert_eq!(
+        groups,
+        [
+            "Faces, profiles, pockets and holes",
+            "3D surfaces",
+            "Engraving and V-carving",
+            "Laser",
+            "Rotary axis",
+        ]
+    );
+    let group_of = |name: &str| {
+        examples
+            .iter()
+            .find(|e| e.name == name)
+            .map(|e| e.group.clone())
+            .unwrap()
+    };
+    assert_eq!(group_of("07-pocket-rect"), groups[0]);
+    assert_eq!(group_of("17-hemisphere-r25"), groups[1]);
+    assert_eq!(group_of("33-engrave-barrel"), groups[2]);
+    assert_eq!(group_of("37-laser-dome"), groups[3]);
+    assert_eq!(group_of("49-hex-bar"), groups[4]);
+    assert_eq!(group_of("52-mounted-plate"), groups[0]);
+    // No example misses a font: 36 engraves with the built-in HersheySans1 (D153), with no
+    // font directory at all.
+    assert!(examples.iter().all(|e| e.missing_fonts.is_empty()));
+}
+
+#[test]
 fn the_built_in_examples_open_from_any_directory() {
     let config = std::env::temp_dir().join(format!("pathcraft-anywhere-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&config);
@@ -646,7 +682,7 @@ fn the_built_in_examples_open_from_any_directory() {
     let (machines, sources, notices) = library(None, &env);
     assert!(notices.is_empty(), "{notices:?}");
     assert!(machines.contains_key("generic-grbl-300x300"));
-    let (examples, note) = settings::examples(None);
+    let (examples, note) = settings::examples(None, None);
     assert_eq!(note, None);
     let pocket = examples
         .iter()
@@ -686,4 +722,50 @@ fn the_built_in_examples_open_from_any_directory() {
     let err = engine.invoke("job.save", json!({})).unwrap_err();
     assert!(err.message.contains("read-only"), "{err:?}");
     std::fs::remove_dir_all(&config).unwrap();
+}
+
+/// M2l.11: playback's `sim.advance` runs beside the frames: started with no time to wait on a
+/// slow engine it runs on, a command invoked meanwhile waits for it and gets its own answer,
+/// and the advance's answer is kept for `poll_background`, the synchronous path's result.
+#[test]
+fn a_background_advance_runs_beside_the_frames() {
+    let job = corpus("01-block");
+    let (mut w, thread) =
+        worker::spawn(|| Slow200(library_engine()), std::time::Duration::ZERO).unwrap();
+    let mut sync = library_engine();
+    for (id, params) in [
+        ("job.open", json!({ "path": job })),
+        ("job.run", json!({ "session": true })),
+        (
+            "sim.stock",
+            json!({ "session": true, "at": 0, "max_cells": 20000 }),
+        ),
+    ] {
+        sync.invoke(id, params.clone()).unwrap();
+        run_long(&mut w, id, params).unwrap();
+    }
+    let advance = json!({ "session": true, "from": 0, "to": 5, "max_cells": 20000 });
+    let expected = sync.invoke("sim.advance", advance.clone());
+    assert!(w.poll_background(false).is_none(), "nothing runs");
+    assert!(matches!(
+        w.start_background("sim.advance", advance.clone(), 0.0),
+        pathcraft_ui_egui::Started::Running
+    ));
+    // A second one is refused while the first runs.
+    assert!(matches!(
+        w.start_background("sim.advance", advance, 0.0),
+        pathcraft_ui_egui::Started::Done(Err(_))
+    ));
+    // A command invoked meanwhile gets its own answer.
+    let scene = w.invoke("view.scene", json!({ "session": true }));
+    assert_eq!(
+        serde_json::to_string(&scene).unwrap(),
+        serde_json::to_string(&sync.invoke("view.scene", json!({ "session": true }))).unwrap()
+    );
+    let got = w.poll_background(false).expect("kept for the poll");
+    let text = |r: &Result<Value, CommandError>| serde_json::to_string(r).unwrap();
+    assert_eq!(text(&got), text(&expected));
+    assert!(w.poll_background(true).is_none());
+    drop(w);
+    thread.finish(std::time::Duration::from_secs(5)).unwrap();
 }

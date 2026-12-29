@@ -36,7 +36,10 @@
 //! * Job: New (New job; the machine it is for in its tooltip), File (Open… with the file dialog, Save,
 //!   Save as…, Open recent), History (Undo, Redo), Setups (Add setup; a setup is removed by the
 //!   bin on its row in the job tree, D62), Tools
-//!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Preferences (Preferences…, the dialog of [`crate::prefs`]);
+//!   (Add tool, Tool library…: the window of [`crate::tool_library`], M2d.8), Send (Send to
+//!   machine: the verified program opened in the user's G-code sender, enabled exactly when
+//!   the program bar's Export is, [`crate::send`], D148), Preferences (Preferences…, the dialog
+//!   of [`crate::prefs`]);
 //! * Geometry: Import (Import part… with the file dialog; the formats it reads in its
 //!   tooltip), Arrange (Align, which opens the selected part's inspector at *Align with
 //!   stock*, [`crate::align`]; Lay flat, Move / turn, then Turn 90° about X, Y and Z, Mirror in
@@ -59,6 +62,7 @@ use crate::theme::ActionButton;
 use crate::theme::Tone;
 use crate::workspace::Selection;
 use egui::Ui;
+use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
 
@@ -79,6 +83,30 @@ pub const OP_KINDS: [(&str, &str); 14] = [
     ("laser_line", "Add laser line"),
     ("laser_fill", "Add laser fill"),
 ];
+
+/// The text an Add button shows under its icon, by its label: the kind alone, as its group's
+/// name says what the button does ("Add 2D", "Add 3D", "Add laser"). Its label stays its
+/// accessibility name and its tooltip's title (M2l.2: at 1280 points the full names did not fit
+/// and the row showed icons alone).
+pub fn short_label(label: &str) -> Option<&'static str> {
+    Some(match label {
+        "Add facing" => "Facing",
+        "Add profile" => "Profile",
+        "Add pocket" => "Pocket",
+        "Add adaptive clearing" => "Adaptive",
+        "Add chamfer" => "Chamfer",
+        "Add drill" => "Drill",
+        "Add thread milling" => "Thread",
+        "Add engraving" => "Engrave",
+        "Add V-carving" => "V-carve",
+        "Add Z-level roughing" => "Z-level",
+        "Add raster finishing" => "Raster",
+        "Add waterline" => "Waterline",
+        "Add laser line" => "Line",
+        "Add laser fill" => "Fill",
+        _ => return None,
+    })
+}
 
 /// The operation kinds of the Add 3D group (M3.10); the others are in Add 2D.
 pub const KINDS_3D: [&str; 3] = ["zlevel", "dropcutter", "waterline"];
@@ -119,7 +147,15 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
 /// kinds.
 pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
     match tab {
-        RibbonTab::Job => vec!["New", "File", "History", "Setups", "Tools", "Preferences"],
+        RibbonTab::Job => vec![
+            "New",
+            "File",
+            "History",
+            "Setups",
+            "Tools",
+            "Send",
+            "Preferences",
+        ],
         RibbonTab::Geometry => vec!["Import", "Arrange", "Nest"],
         RibbonTab::Toolpaths => {
             let mut g = vec!["Add 2D"];
@@ -148,6 +184,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add tool" => Icon::Tool,
         crate::tool_library::OPEN => Icon::Library,
         crate::prefs::PREFERENCES => Icon::Preferences,
+        crate::send::SEND => Icon::Machine,
         "Import part…" => Icon::Import,
         crate::align::ALIGN => Icon::Stock,
         crate::arrange::TURN_X => Icon::TurnX,
@@ -213,6 +250,11 @@ pub fn what(label: &str) -> Option<&'static str> {
         crate::tool_library::OPEN => {
             "Opens your tool library: its tools, Add to job, their T numbers, and the library's \
              import and export"
+        }
+        crate::send::SEND => {
+            "Writes the verified program, as Export writes it, to a file in PathCraft's cache \
+             folder and starts your G-code sender with it (its command line is in the \
+             preferences, under Machines); PathCraft itself sends nothing to the machine"
         }
         crate::prefs::PREFERENCES => {
             "Opens the preferences: when tooltips show, the machine and material of a new job, \
@@ -430,7 +472,10 @@ pub(crate) fn ribbon_button_note(
         {
             ActionButton::icon_only(icon, label)
         }
-        _ => action_button(label),
+        _ => match (short_label(label), action_icon(label)) {
+            (Some(short), Some(icon)) => ActionButton::new(short).icon(icon).named(label),
+            _ => action_button(label),
+        },
     }
     .tone(tone);
     let b = match size {
@@ -612,6 +657,19 @@ impl Shell {
             });
         });
         // The Preferences dialog (M2c.4), with or without a job.
+        // D148 (M2k.1): the verified program opened in the user's own G-code sender, enabled
+        // exactly when Export is ([`crate::send`]).
+        theme::ribbon_group(ui, "Send", |ui| {
+            let ready = self.send_ready();
+            if ribbon_button(
+                ui,
+                crate::send::SEND,
+                Size::Large,
+                ready.as_ref().map(|_| ()).map_err(String::as_str),
+            ) {
+                self.send_to_machine();
+            }
+        });
         theme::ribbon_group(ui, "Preferences", |ui| {
             if ribbon_button(ui, crate::prefs::PREFERENCES, Size::Large, Ok(())) {
                 self.open_prefs();
@@ -779,16 +837,40 @@ impl Shell {
             "units_in_file": units,
         });
         let summary = format!("import part {id}");
+        // A job of one part (M2m.1): its operations that name no part work on that part, which
+        // stops being "the only part" now; they name it in the same edit, one undo step.
+        let (mut patch, named) = match taken.as_slice() {
+            [only] => self
+                .ws
+                .job
+                .as_ref()
+                .map_or_else(Default::default, |j| name_the_only_part(&j.job, only)),
+            _ => Default::default(),
+        };
+        patch.insert(0, json!({ "op": "add", "path": "/parts/-", "value": part }));
         let added = self
-            .edit(
-                "job.edit",
-                json!({
-                    "patch": [{ "op": "add", "path": "/parts/-", "value": part }],
-                    "summary": summary,
-                }),
-            )
+            .edit("job.edit", json!({ "patch": patch, "summary": summary }))
             .is_some();
         if added {
+            if let ([only], false) = (taken.as_slice(), named.is_empty()) {
+                self.msgs.push(
+                    Severity::Info,
+                    crate::messages::code::OPS_NAME_PART,
+                    match named.as_slice() {
+                        [one] => format!(
+                            "Operation {one} now names part {only}, which it worked on as the \
+                             job's only part"
+                        ),
+                        many => format!(
+                            "Operations {} now name part {only}, which they worked on as the \
+                             job's only part",
+                            many.join(", ")
+                        ),
+                    },
+                    None,
+                    None,
+                );
+            }
             self.ws.selection = Selection::Part(id);
         }
         added
@@ -818,4 +900,35 @@ impl Shell {
             }
         }
     }
+}
+
+/// The patch that names part `only` in every operation of `job` that names no part (M2m.1),
+/// and those operations' ids: what worked on the job's only part keeps working on it once a
+/// second part joins. Operations that read no part are left alone: engraved text
+/// (`geometry.text`) and a pocket that clears a V-carving (`pocket.clears`), which takes the
+/// carving's part.
+pub(crate) fn name_the_only_part(job: &Value, only: &str) -> (Vec<Value>, Vec<String>) {
+    let mut patch = Vec::new();
+    let mut named = Vec::new();
+    let setups = job["setups"].as_array().map_or(&[][..], Vec::as_slice);
+    for (s, setup) in setups.iter().enumerate() {
+        let ops = setup["operations"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        for (o, op) in ops.iter().enumerate() {
+            let geometry = &op["geometry"];
+            let clears = op["kind"]["pocket"].get("clears").is_some();
+            if geometry.get("part").is_some() || geometry.get("text").is_some() || clears {
+                continue;
+            }
+            let at = format!("/setups/{s}/operations/{o}/geometry");
+            patch.push(if geometry.is_object() {
+                json!({ "op": "add", "path": format!("{at}/part"), "value": only })
+            } else {
+                json!({ "op": "add", "path": at, "value": { "part": only } })
+            });
+            named.push(op["id"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    (patch, named)
 }

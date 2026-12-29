@@ -94,7 +94,7 @@ impl Job {
         // What the plug derives from its pocket, set on the plug as well.
         let derived = |what: &str| {
             format!(
-                "an inlay's plug takes {what} from its pocket `{pid}` (D79): set it on the \
+                "an inlay's plug takes {what} from its pocket `{pid}`: set it on the \
                  pocket, or remove it here"
             )
         };
@@ -140,7 +140,7 @@ impl Job {
             e.invalid(
                 ptr(at, "tool"),
                 format!(
-                    "an inlay's plug carves with its pocket's V-bit `{}` (D79), not `{}`: the \
+                    "an inlay's plug carves with its pocket's V-bit `{}`, not `{}`: the \
                      walls meet only when both have the same angle",
                     pocket.op.tool, op.tool
                 ),

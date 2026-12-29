@@ -52,6 +52,7 @@ pub(super) fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        thread_faces: None,
         part_edges: None,
     }
 }
@@ -571,6 +572,23 @@ fn open_degenerate_and_bad_input_are_errors() {
         code_at(super::plan(&w, &sel, &good)),
         (code::UNSUPPORTED, format!("{op}/geometry/select/curves"))
     );
+    // A stepover along the surface (M2m.9) that is no length, or so fine that it asks for too
+    // many levels.
+    for (s, code) in [
+        (0.0, code::INVALID_VALUE),
+        (f64::NAN, code::INVALID_VALUE),
+        (1e-9, code::TOO_LARGE),
+    ] {
+        let along = Waterline {
+            stepover: Some(s),
+            ..w.clone()
+        };
+        assert_eq!(
+            code_at(super::plan(&along, &c, &good)),
+            (code, format!("{op}/kind/waterline/stepover")),
+            "{s}"
+        );
+    }
     // Bad heights.
     for (heights, field) in [
         (step(0.0), "/heights/step_down"),
