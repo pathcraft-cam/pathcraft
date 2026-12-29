@@ -1315,21 +1315,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   short arcs of about the tool's radius, shrunk by 4), the one invalid offset the test
   `offsets_of_the_comparison_cases_are_valid_regions` keeps listed. Golden rule 2 wants an
   error or a valid region; checking the curves an offset builds for crossings is the fix to try.
-- Offset Z-level rings grown from the part and clipped to the stock (M2l.21's offset part) do not
-  pay on 18, 19 and 20, measured on the within-level joins (M2l.20). Cycle s / retracts:
-
-  | part | rings from the outline | grown, climb | grown, alternating | grown, climb, edge pass first | grown, alternating, edge pass first |
-  |---|---|---|---|---|---|
-  | 18 | 821 / 51 | 1356 / 427 | 1303 / 427 | 1436 / 199 | 1191 / 65 |
-  | 19 | 624 / 57 | 1050 / 417 | 988 / 417 | 967 / 75 | 732 / 39 |
-  | 20 | 296 / 43 | 461 / 179 | 453 / 177 | 416 / 41 | 380 / 23 |
-
-  The grown rings cut about as far as the outline's (18: 15.3 against 14.6 m a job), but the
-  pieces end on the stock's edge at a slant (on 18 their ends lie 5.3 mm apart along it at a
-  2.4 mm stepover), so a join along the edge lies within the stepover of what is cut only once
-  the pass along the edge is cut, and that closed pass waits for every open pass of the level
-  (M2l.20). Cut first, it and the joins add about 6 m a job at the cut feed. Alternating the
-  rings' direction runs against an explicit `direction` (the owner's question).
+- M2l.21's second half (offset rings grown from the part, clipped to the stock) stays open,
+  pending the owner: on 18–20 they don't pay, the pass along the stock edge and the joins along
+  it at the cut feed cost more than the retracts they save (measured in #265).
 
 **Rest machining and feed modulation**
 

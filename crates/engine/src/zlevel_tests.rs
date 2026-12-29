@@ -404,14 +404,12 @@ fn zlevel_with_adaptive_passes_runs_within_its_engagement_target() {
     // retract: the adaptive levels' cycle is 376 s against the offset levels' 138 s. The bound
     // is taken from the offset levels' 144 s before M2l.20 joined their passes within a level
     // (161 s before they left out their pass along the stock edge, `zlevel::edge`), so it
-    // guards the adaptive levels' cycle only. The adaptive levels took 350 s before D152 kept
-    // each level's morphed passes up to `MORPH_MARGIN` dearer than its cheapest other plan, so
-    // the bound of 2.5 times the 144 s grows by that margin, the cost D152 accepts; it adds no
-    // value of its own. The joins never make the offset levels slower.
+    // guards the adaptive levels' cycle only: 2.7 times that, 389 s, just above the 376 s the
+    // morphed passes D152 keeps take here (350 s before; the review set it near the
+    // measurement). The joins never make the offset levels slower.
     let offset_before_joins = 144.0;
     assert!(
-        adaptive_cycle
-            < (1.0 + pathcraft_strategy::zlevel::MORPH_MARGIN) * 2.5 * offset_before_joins,
+        adaptive_cycle < 2.7 * offset_before_joins,
         "{adaptive_cycle:.0} s against {offset_cycle:.0} s"
     );
     assert!(
