@@ -664,6 +664,13 @@ pub struct Operation {
     /// Default: every height derived.
     #[serde(default)]
     pub heights: Heights,
+    /// The core kept around the setup's rotary axis (mm, above 0; architecture §12.1): a
+    /// wrapped profile, pocket or engraving keeps its floor, and rotary roughing and finishing
+    /// the tool's tip, at least this far from the axis, and a cut nearer is an error. Those
+    /// operations only read it; on any other it is an error (a wrapped drill may pass the
+    /// axis). Default: `MIN_CORE_DEFAULT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_core: Option<f64>,
     /// Default: plunge entry, no leads, full retract.
     #[serde(default)]
     pub linking: Linking,
@@ -671,6 +678,39 @@ pub struct Operation {
 
 fn yes() -> bool {
     true
+}
+
+/// The default of an operation's `min_core` (mm, a radius about the rotary axis).
+///
+/// **Awaiting the owner's decision (D176):** 1.0 mm is the proposed value, not a decided one.
+/// Reasons for the proposal: it is far above every tolerance that meets at the axis
+/// (`ARC_RADIUS_TOL` 1e-6 mm, the footprint's 0.005 mm), it leaves a core 2 mm thick, which
+/// still holds a small part between its ends, and the wrapped footprint rule (D175) already
+/// refuses the common tools well above it, so the default seldom decides anything; a job that
+/// means to cut nearer says so with a smaller `min_core`.
+pub const MIN_CORE_DEFAULT: f64 = 1.0;
+
+impl Operation {
+    /// Whether the operation reads `min_core` (architecture §12.1): a wrapped profile, pocket
+    /// or engraving, whose floor it holds, and rotary roughing and finishing, whose tip it
+    /// holds. A wrapped drill moves along its tool axis only and may pass the axis; a laser
+    /// cuts no depth; fixed and indexed work states depth as a height, not a radius.
+    pub fn reads_min_core(&self) -> bool {
+        match (&self.tool_axis, &self.kind) {
+            (_, OpKind::RotaryRough(_) | OpKind::RotaryFinish(_)) => true,
+            (
+                ToolAxis::Wrapped { .. },
+                OpKind::Profile(_) | OpKind::Pocket(_) | OpKind::Engrave(_),
+            ) => true,
+            _ => false,
+        }
+    }
+
+    /// The core this operation keeps around the rotary axis (mm): `min_core`, else
+    /// [`MIN_CORE_DEFAULT`].
+    pub fn core(&self) -> f64 {
+        self.min_core.unwrap_or(MIN_CORE_DEFAULT)
+    }
 }
 
 /// How the tool axis is chosen (architecture §12). v1 machines `fixed` +Z only.

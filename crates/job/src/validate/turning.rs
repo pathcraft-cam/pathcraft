@@ -21,6 +21,32 @@ use crate::rotary::ON_AXIS_TOL;
 use crate::rotary::cylinder_off_axis;
 
 impl Job {
+    /// `min_core`: a finite radius above 0 on an operation that reads it, an ignored field
+    /// on any other (D165: never a value that reads as if it took effect).
+    fn check_min_core(&self, e: &mut Errors, at: &str, op: &Operation) {
+        let Some(core) = op.min_core else {
+            return;
+        };
+        let pointer = ptr(at, "min_core");
+        if !op.reads_min_core() {
+            e.push(
+                code::IGNORED_FIELD,
+                pointer,
+                format!(
+                    "`min_core` is the core a wrapped profile, pocket or engraving and \
+                     rotary_rough and rotary_finish keep around the rotary axis; this `{}` \
+                     does not read it: remove it",
+                    op.kind.name()
+                ),
+            );
+        } else if !(core.is_finite() && core > 0.0) {
+            e.invalid(
+                pointer,
+                format!("must be a finite distance above 0 (mm), is {core}"),
+            );
+        }
+    }
+
     pub(super) fn check_turning(
         &self,
         e: &mut Errors,
@@ -40,6 +66,7 @@ impl Job {
                  `stock.shape.cylinder`",
             );
         }
+        self.check_min_core(e, at, op);
         let rotary_joint = match &s.workholding {
             Workholding::Rotary { joint, .. } => Some(joint.as_str()),
             Workholding::Table => None,
