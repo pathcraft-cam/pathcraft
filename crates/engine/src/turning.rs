@@ -20,7 +20,7 @@
 //!   0.65 %), so a line can turn the joint that much faster than the limit. The post takes up
 //!   what its rounding of F allows (0.5 %, `post::inverse`) and refuses the rest
 //!   (`feed_limit`; it never lowers a feed), so without headroom rotary finishing at a joint's
-//!   limit is not posted. The value awaits the owner (docs/roadmap.md, "Open"); a line it does
+//!   limit is not posted. The value awaits the owner (D177; docs/roadmap.md, "Open"); a line it does
 //!   not cover is still the post's error, never a rate above the limit.
 //! * No rapid enters a machine-frame keep-out (D44): each rapid is checked in the operation
 //!   frame of the joint values it starts from, where the tool axis is +Z and the coordinates
@@ -69,7 +69,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The share of a joint's `max_feed` and of the machine's `max_cut` the feeds of a
-/// `Simultaneous` block are kept below them (module docs); awaiting the owner's value.
+/// `Simultaneous` block are kept below them (module docs); its value awaits the owner (D177).
 pub(crate) const FEED_HEADROOM: f64 = 0.01;
 
 /// `kin` with every joint's `max_feed` lowered by [`FEED_HEADROOM`], for lowering the feeds.
