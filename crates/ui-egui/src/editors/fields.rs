@@ -584,8 +584,20 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                             Field::req("Tab height (mm)", "/height")
                                 .hint("How high a tab stands above the bottom")
                                 .tooltip(
-                                    "Above 0. The levels below the tab top skip the tabs; \
-                                     above it the profile cuts all round.",
+                                    "Above 0. The levels below the tab top leave the tabs \
+                                     standing; above it the profile cuts all round.",
+                                ),
+                            choices("Tab shape", "/shape", &labels::TAB_SHAPE, "rect")
+                                .hint("The tab's section along the curve")
+                                .tooltip(
+                                    "Rectangle: the tab height over its whole width; the \
+                                     levels below the tab top stop at the tab. Triangle: \
+                                     rising from the bottom at both ends to the tab height \
+                                     at the middle, easier to break off; the tool climbs and \
+                                     descends its flanks at feed, so they may be no steeper \
+                                     than the tool may ramp (its max ramp angle; without \
+                                     one, any angle if it cuts at its centre, none if not). \
+                                     Flat end mills only.",
                                 ),
                         ],
                     },

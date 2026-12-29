@@ -998,6 +998,30 @@ pub struct Tabs {
     pub width: f64,
     /// Height above `heights.bottom` (mm).
     pub height: f64,
+    /// The tab's section along the curve. Default: `rect`.
+    #[serde(default, skip_serializing_if = "TabShape::is_rect")]
+    pub shape: TabShape,
+}
+
+impl TabShape {
+    /// Whether this is the default, `rect`, which a job leaves unwritten (D27: jobs from before
+    /// D149 read and write back unchanged).
+    pub fn is_rect(&self) -> bool {
+        *self == TabShape::Rect
+    }
+}
+
+/// The section of a profile's tab along the curve (D149).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TabShape {
+    /// `height` over the whole `width`: the cut stops at the tab and resumes beyond it.
+    #[default]
+    Rect,
+    /// A triangle on the tab's span: from `heights.bottom` at both ends of `width` to `height`
+    /// at the middle. The tool climbs and descends its flanks at feed, so a flank must be no
+    /// steeper than the tool's `max_ramp_angle`.
+    Triangle,
 }
 
 /// Engraves the selected curves of a 2D part: the tool's tip follows each curve on centre at
