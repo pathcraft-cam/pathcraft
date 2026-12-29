@@ -297,3 +297,72 @@ fn a_tool_size_hole_just_past_the_leftover_limit_is_reported() {
         within.to_json()
     );
 }
+
+/// A closed wedge on the block's top: from `x0` (height 0) to `x1` (height `h`) along x, over
+/// y in `[y0, y1]` (a slope: no floor, every cell its own target).
+fn wedge(x0: f64, x1: f64, y0: f64, y1: f64, h: f64) -> Mesh {
+    let verts = vec![
+        v(x0, y0, 0.0),
+        v(x1, y0, 0.0),
+        v(x1, y0, h),
+        v(x0, y1, 0.0),
+        v(x1, y1, 0.0),
+        v(x1, y1, h),
+    ];
+    let tris = vec![
+        [0, 2, 1],
+        [3, 4, 5],
+        [0, 1, 4],
+        [0, 4, 3],
+        [1, 2, 5],
+        [1, 5, 4],
+        [0, 3, 5],
+        [0, 5, 2],
+    ];
+    Mesh::new(verts, tris).unwrap()
+}
+
+/// The search keeps its bite beside a part that is not all floors: with a sloped wedge on the
+/// block beside it (its cells, each with its own target, start no search; the stock 3 mm above
+/// the block so the wedge stands in it), the tool-size slot cut 1 mm short leaves its floor as
+/// leftover: the leftover's area exceeds that of the slot cut to depth by about the slot's
+/// floor (6 × 12 mm less the ends the tool cannot reach).
+#[test]
+fn a_tool_size_slot_cut_short_beside_a_slope_is_leftover() {
+    let mut verts: Vec<Vec3> = Vec::new();
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    for p in [
+        pocket_block(4.0, 7.0, 16.0, 13.0),
+        wedge(4.0, 16.0, 15.0, 19.0, 3.0),
+    ] {
+        let base = verts.len() as u32;
+        verts.extend_from_slice(p.vertices());
+        tris.extend(p.triangles().iter().map(|t| t.map(|i| i + base)));
+    }
+    let part = Mesh::new(verts, tris).unwrap();
+    let mut inp = block_input(part, 6.0);
+    if let pathcraft_oracle::StockShape::Box { max, .. } = &mut inp.stock {
+        max.z = 3.0;
+    }
+    let area = |depth: f64| -> f64 {
+        let body = vec![
+            "G0 X7 Y10".to_owned(),
+            "G0 Z4".to_owned(),
+            format!("G1 Z{} F100", f(-depth)),
+            "G1 X13 F600".to_owned(),
+            "G0 Z5".to_owned(),
+        ];
+        let r = verify(&text(&program(&body)), &inp);
+        r.with_code(code::UNEXPECTED_LEFTOVER)
+            .filter_map(|f| {
+                f.detail
+                    .as_deref()?
+                    .strip_prefix("area_mm2=")?
+                    .parse::<f64>()
+                    .ok()
+            })
+            .sum()
+    };
+    let (short, full) = (area(2.0), area(3.0));
+    assert!(short - full > 40.0, "{short} against {full}");
+}
