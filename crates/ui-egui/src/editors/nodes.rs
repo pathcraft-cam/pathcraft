@@ -166,6 +166,9 @@ impl Shell {
                             m["dialect"].as_str().unwrap_or_default()
                         ),
                     );
+                    // The heads it carries (M2m.15), from the library.
+                    let heads = crate::prefs::groups::heads_text(m);
+                    theme::label(ui, format!("Heads: {heads}"));
                 }
                 None => {
                     theme::status(
@@ -295,7 +298,9 @@ impl Shell {
     /// A new setup: the stock's size, its material and the coordinate origin must be given;
     /// nothing is assumed but where the part sits in the stock (centred on its top,
     /// [`crate::stock_size`]); the material starts as the preferences' default material, when one
-    /// is set (M2c.4). G54 is the controllers' power-on work offset.
+    /// is set (M2c.4). G54 is the controllers' power-on work offset. A setup added beside
+    /// another starts from the current setup's stock, offset, origin, workholding and
+    /// clearance instead (M2m.15), the preferences' origin still first when one is set.
     ///
     /// A job's first setup is quiet (M2c.10): the job's properties, named `top` (machined from
     /// the top, as a job of one setup is) without asking, since the name matters only once
@@ -320,12 +325,28 @@ impl Shell {
             "wcs": { "register": "G54" },
             "operations": [],
         });
-        // The default material of the preferences (M2c.4), a value the user chose; without
-        // one the material is asked for.
-        if let Some(m) = self.default_material() {
+        // A further setup starts from the current one (M2m.15): its stock (shape and material),
+        // work offset and origin, workholding and clearance, which the next clamping of the
+        // same stock mostly shares; its operations, fixtures and the rest are its own.
+        let current = self
+            .setup
+            .as_ref()
+            .and_then(|s| j.setup_index(s))
+            .and_then(|i| j.setups().get(i))
+            .cloned();
+        if let Some(c) = &current {
+            for key in ["stock", "wcs", "workholding", "clearance"] {
+                if let Some(v) = c.get(key) {
+                    template[key] = v.clone();
+                }
+            }
+        } else if let Some(m) = self.default_material() {
+            // The default material of the preferences (M2c.4), a value the user chose;
+            // without one the material is asked for.
             template["stock"]["material"] = m;
         }
-        // The origin of the preferences (M2i.12), said under the field while it is kept.
+        // The origin of the preferences (M2i.12), said under the field while it is kept: a
+        // choice the user made for every new setup, before the current setup's.
         let origin = self.default_origin();
         if let Some(o) = &origin {
             template["wcs"]["origin"] = o.clone();
