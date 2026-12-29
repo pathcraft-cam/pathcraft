@@ -2171,3 +2171,43 @@ fn a_roughing_only_setup_keeps_its_allowance() {
     assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_xy), 0.4);
     assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_z), 0.25);
 }
+
+/// M2l.12: a strategy's diagnostic with a place keeps it: the star pocket's (14) unreachable
+/// tips are each located at a point of the workpiece frame on the pocket's floor, beside the
+/// pointer to the operation, so a front end can go there.
+#[test]
+fn unreachable_material_is_located_at_its_point() {
+    let files = [
+        (
+            "s/job.json",
+            include_bytes!("../../../corpus/14-star-pocket/job.json").to_vec(),
+        ),
+        (
+            "s/part.dxf",
+            include_bytes!("../../../corpus/14-star-pocket/part.dxf").to_vec(),
+        ),
+    ];
+    let r = Registry::new();
+    let mut ctx = ctx_with(&files);
+    r.invoke(&mut ctx, "job.open", json!({ "path": "s/job.json" }))
+        .unwrap();
+    let v = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+    let unreachable: Vec<&Value> = v["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "unreachable")
+        .collect();
+    assert_eq!(unreachable.len(), 5, "{v}");
+    for d in unreachable {
+        let loc = &d["location"];
+        assert_eq!(loc["kind"], "job", "{d}");
+        assert_eq!(loc["pointer"], "/setups/0/operations/0/geometry");
+        let at = loc["at"].as_array().unwrap();
+        assert_eq!(at.len(), 3);
+        // On the floor, 2 mm below the stock top the origin is on.
+        assert_eq!(at[2], json!(-2.0), "{d}");
+    }
+}

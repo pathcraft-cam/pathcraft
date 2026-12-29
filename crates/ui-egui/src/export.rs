@@ -118,6 +118,8 @@ pub enum Via {
     Path(String),
     /// The save dialog picks it (*Export G-code…*).
     Dialog,
+    /// A file in the cache folder for the G-code sender (*Send to machine*, M2k.1).
+    Send,
 }
 
 /// The open prompt: the setup, why its program is out of date, and where it would go.
@@ -206,6 +208,7 @@ impl Shell {
             None => match ask.via {
                 Via::Path(path) => self.write_export(&ask.setup, &path),
                 Via::Dialog => self.export_dialog_now(),
+                Via::Send => self.write_send(&ask.setup),
             },
             Some(b) => {
                 let text = format!(
@@ -384,6 +387,10 @@ impl Shell {
                     let then = match ask.via {
                         Via::Path(_) => "then job.run with the output file",
                         Via::Dialog => "then the save dialog and job.run with the file",
+                        Via::Send => {
+                            "then job.run with a file in the cache folder and the G-code \
+                             sender started with it"
+                        }
                     };
                     if ui
                         .add(

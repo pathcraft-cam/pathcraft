@@ -537,17 +537,7 @@ impl Shell {
     /// (M2b.23).
     /// It runs off the UI thread where the front end has a worker ([`crate::busy`]).
     pub(crate) fn write_export(&mut self, setup: &str, path: &str) {
-        let shown: Vec<String> = match self.calculation(setup) {
-            Some(Ok(v)) => v["files"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .map(|f| f["sha256"].as_str().unwrap_or_default().to_owned())
-                        .collect()
-                })
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        };
+        let shown = self.shown_files(setup);
         let params = json!({ "session": true, "setup": setup, "output": path });
         let doing = format!("Exporting {}", self.setup_words(setup));
         self.drive(Next::Run(Run {
@@ -559,6 +549,22 @@ impl Shell {
                 shown,
             },
         }));
+    }
+
+    /// The sha256 of the files of `setup`'s program as the G-code tab shows them: what an
+    /// export (or a send, M2k.1) must write.
+    pub(crate) fn shown_files(&self, setup: &str) -> Vec<String> {
+        match self.calculation(setup) {
+            Some(Ok(v)) => v["files"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|f| f["sha256"].as_str().unwrap_or_default().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
     }
 
     /// Applies the export's `job.run` result: the files written, checked against the program

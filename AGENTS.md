@@ -58,6 +58,8 @@ binaries, files, schema ids).
      copyleft covers only its own files, is allowed for a dependency used **unmodified** from
      crates.io; `ATTRIBUTION.md` marks it, and a binary release names where its source is. A
      change to an MPL file is never made here (it would have to be published under MPL).
+     Font data (rule 8) has two more: the **Hershey Fonts notice** and **OFL-1.1**, for the
+     font files D153 names, committed **unmodified** with their notice or `OFL.txt` (D153).
 6. **Docs hold what the code cannot say; git keeps the history.** Docs record decisions (Dn) and
    their reasons, constraints and invariants, formats and protocols, layers, safety rules and the
    plan. A pull request edits a doc only when it changes one of these; UI and behaviour details
@@ -87,9 +89,13 @@ binaries, files, schema ids).
    - Every asset (icon, image, machine or tool data, corpus part) is original, public domain /
      CC0, or under a licence that allows redistribution (no NC/ND), with a row in
      `ATTRIBUTION.md` in the same change. Prefer art and sample parts generated in code.
-   - **Fonts are never committed.** They are a build input outside the repository
-     (`PATHCRAFT_FONTS_DIR`), as is Hershey engraving data; egui's bundled fonts are the only
-     exception (D45). An engraving operation that needs a missing font returns an error.
+   - **Fonts are never committed**, with two exceptions: egui's bundled fonts (D45) and the
+     single-line SVG fonts of D153, the nine Hershey fonts (under the Hershey Fonts notice: the
+     acknowledgements of Dr. A. V. Hershey and James Hurt ship with them, and they are never
+     converted to the U.S. NTIS format) and the nine EMS fonts (OFL-1.1, with `OFL.txt`), each
+     file unmodified with its `ATTRIBUTION.md` row. Every other font is a build input outside the
+     repository (`PATHCRAFT_FONTS_DIR`). An engraving operation that needs a missing font
+     returns an error.
 
 ## Where things are
 

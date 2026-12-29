@@ -294,6 +294,10 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
         "The laser would burn the work away from the drawing.",
     ),
     (
+        "focus_off_surface",
+        "The laser would burn out of focus on the part's surface: a wide, faint line, or none.",
+    ),
+    (
         "unburnt",
         "Parts of the drawing would not be burnt into the work.",
     ),
@@ -369,6 +373,11 @@ pub const PART_EFFECTS: &[(&str, &str)] = &[
         "ignored_leftover",
         "Material stays where the job means to leave it (a holding tab): remove it after \
          machining.",
+    ),
+    (
+        "scrap",
+        "The material is cut away from the part and stays in the frame or falls out, so nothing \
+         of it is left on the part.",
     ),
     // The pipeline's warnings met most often.
     (
@@ -952,8 +961,13 @@ fn diagnostic_finding(d: &Value, job: &Value) -> Finding {
     };
     match d.location {
         Some(Location::Op { op_id }) => f.op = Some(op_id),
-        Some(Location::Job { pointer })
-        | Some(Location::File {
+        // An operation's diagnostic with a place (M2l.12): its operation, and the point
+        // *Locate* goes to.
+        Some(Location::Job { pointer, at }) => {
+            f.op = op_at(job, &pointer);
+            f.point = at.filter(|p| p.iter().all(|c| c.is_finite()));
+        }
+        Some(Location::File {
             pointer: Some(pointer),
             ..
         }) => f.op = op_at(job, &pointer),
