@@ -247,6 +247,9 @@ pub(super) struct Levels<'a> {
     /// Where the levels are open beside the stock ([`edge`]): the material chain's outline is
     /// then the stock's grown by `base` and the edge's reach.
     pub edge: Option<Open>,
+    /// How much dearer than the cheapest other plan a level's morphed passes may be and still
+    /// be kept ([`MORPH_MARGIN`]); `None` leaves them out (tests of the other plans).
+    pub morph: Option<f64>,
 }
 
 /// One face of a level's region: what the tool cannot reach of it, where the tool centre may
@@ -489,14 +492,17 @@ pub(super) fn clear(
             bridges: false,
             ..edge
         };
-        let morphed = match planner.ground(face, &s.zone, Some(&morph), &ctx.cancel) {
-            Ok(Some(g)) => match planner.clear(&g, &s.material, &ctx.cancel) {
-                Ok(lp) => Some((g.corners, lp)),
-                Err(Fail::Geom(_) | Fail::TooLarge(_)) => None,
+        let morphed = match l.morph {
+            None => None,
+            Some(_) => match planner.ground(face, &s.zone, Some(&morph), &ctx.cancel) {
+                Ok(Some(g)) => match planner.clear(&g, &s.material, &ctx.cancel) {
+                    Ok(lp) => Some((g.corners, lp)),
+                    Err(Fail::Geom(_) | Fail::TooLarge(_)) => None,
+                    Err(e) => return Err(e),
+                },
+                Ok(None) | Err(Fail::Geom(_) | Fail::TooLarge(_)) => None,
                 Err(e) => return Err(e),
             },
-            Ok(None) | Err(Fail::Geom(_) | Fail::TooLarge(_)) => None,
-            Err(e) => return Err(e),
         };
         let cost = |plans: &[(Vec<(Vec2, f64)>, LevelPlan)]| -> f64 {
             plans
@@ -515,7 +521,9 @@ pub(super) fn clear(
         .flatten()
         .reduce(f64::min);
         if let Some(m) = morphed
-            && others.is_none_or(|c| cost(std::slice::from_ref(&m)) <= (1.0 + MORPH_MARGIN) * c)
+            && others.is_none_or(|c| {
+                cost(std::slice::from_ref(&m)) <= (1.0 + l.morph.unwrap_or(0.0)) * c
+            })
         {
             return Ok(Some((false, vec![m])));
         }
