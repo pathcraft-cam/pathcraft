@@ -888,7 +888,9 @@ const ENTRIES_LASER_PROJECTED: &[Entry] = &[Entry {
 /// The ruler corpus (M2m.14): a bar with two sloped faces ([`ruler`]) and the drawing of its
 /// tick marks ([`ruler_ticks`]), one job of two setups on a machine with a spindle and a laser
 /// head. `55-ruler` mills the bar (the `mill` setup); `56-ruler-marks` burns the ticks onto its
-/// slope and top (the `marks` setup of the same job, so it has no file of its own).
+/// slope and top (the `marks` setup of the same job, so it has no file of its own);
+/// `57-ruler-slopes` mills it in a stock wider than the bar and finishes the two slopes alone
+/// with a slope-limited raster (the `slopes` setup, D160: `corpus_ruler_tests`).
 const ENTRIES_RULER: &[Entry] = &[
     Entry {
         name: "55-ruler",
@@ -899,6 +901,11 @@ const ENTRIES_RULER: &[Entry] = &[
     },
     Entry {
         name: "56-ruler-marks",
+        part: Source::Sheet(&[]),
+    },
+    Entry {
+        // The `slopes` setup of the same job: no file of its own either.
+        name: "57-ruler-slopes",
         part: Source::Sheet(&[]),
     },
 ];
