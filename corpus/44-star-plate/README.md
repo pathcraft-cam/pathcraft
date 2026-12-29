@@ -28,8 +28,13 @@ the slot, which the tabs hold the star to, is left on purpose and declared in th
 the corner fillets of `part.step`. The oracle excuses the frame and reports it as
 `ignored_leftover`; leftover on the part itself is judged as anywhere else.
 
-The leftover that stays round the outline (about 1541 mm², up to 14.2 mm) is the outline
-chamfer's known shortfall: the face chamfer places the tool for the whole band by its narrowest
-facet (the chords of the corner cones), so on the planar strips it runs about 0.2 mm short of
-the bevel. The floors hold it as measured until the chamfer places the tool by the facet it runs
-along.
+The outline chamfer places the tool by the facet each stretch of its band runs along, so the
+strips and the corner cones are both cut to their bevel; the few µm the cones' facets still
+leave are `unreachable` warnings of the plan.
+
+Its `max_warnings` floor is 194 (D180): with the outline chamfer cut per facet, the warnings
+are 193 single 0.0025 mm² cells at the pocket's rim, each reported 14.01 mm above the pocket
+floor, plus the grid notice. They are cells the oracle's achievable-surface check skips at its
+work cap (`achievable_skipped_cells`, D72's `PROFILE_WORK_CAP`) and judges against the target
+(D173), so their number moves with the programs, not with the part. The floors follow-up
+brings the number down again.
