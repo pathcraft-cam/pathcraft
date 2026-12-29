@@ -2363,9 +2363,10 @@ fn verify_input_part(
                 .filter(|o| o.enabled)
                 .filter_map(|o| {
                     job.tool(&o.tool).map(|t| {
-                        declared_scallop(o, &t.tool).max(rotary_reach.map_or(0.0, |r| {
-                            crate::turning::declared_scallop(o, &t.tool, r)
-                        }))
+                        declared_scallop(o, &t.tool).max(
+                            rotary_reach
+                                .map_or(0.0, |r| crate::turning::declared_scallop(o, &t.tool, r)),
+                        )
                     })
                 })
                 .fold(tolerances.scallop_max_default_mm, f64::max),

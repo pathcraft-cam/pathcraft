@@ -421,9 +421,11 @@ impl Rates {
                 *f = self.feed.get(i).copied();
                 *a = self.accel.get(i).copied();
             }
-            if let (Some(f), Some(a), Some(Some((rf, ra)))) =
-                (feeds.get_mut(i + 3), accels.get_mut(i + 3), self.rotary.get(i))
-            {
+            if let (Some(f), Some(a), Some(Some((rf, ra)))) = (
+                feeds.get_mut(i + 3),
+                accels.get_mut(i + 3),
+                self.rotary.get(i),
+            ) {
                 *f = Some(*rf);
                 *a = Some(*ra);
             }
@@ -861,7 +863,10 @@ impl Estimator {
         let travel = [d.x, d.y, d.z, turns[0], turns[1], turns[2]];
         let len = travel.iter().map(|t| t * t).sum::<f64>().sqrt();
         if !len.is_finite() {
-            return Err((gcode::code::E_VALUE, "a move of no finite length".to_owned()));
+            return Err((
+                gcode::code::E_VALUE,
+                "a move of no finite length".to_owned(),
+            ));
         }
         if len < MIN_LENGTH {
             return Ok(());
@@ -878,7 +883,10 @@ impl Estimator {
                 feeds.get(i).copied().flatten(),
                 accels.get(i).copied().flatten(),
             ) else {
-                let letter = ["X", "Y", "Z", "A", "B", "C"].get(i).copied().unwrap_or("?");
+                let letter = ["X", "Y", "Z", "A", "B", "C"]
+                    .get(i)
+                    .copied()
+                    .unwrap_or("?");
                 return Err((
                     code::INVALID_JOB,
                     format!(

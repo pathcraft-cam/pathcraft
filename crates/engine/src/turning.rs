@@ -14,12 +14,14 @@
 //! * Rotary finishing reads the operation's 3D part in the workpiece frame and the stock's
 //!   reach from the rotary axis.
 //! * The feeds are held to the joints' rates (`linking::limit_pose_feeds`), with `feed_limited`,
-//!   and to [`FEED_HEADROOM`] below them: the post writes an inverse-time F within 0.5 % of the
-//!   exact one (`post::inverse::ROUNDING_LIMIT`) and the joints' words on its grid, so a line
-//!   of a feed lowered exactly to a joint's `max_feed` can be written a fraction of a percent
-//!   above it, which the post refuses (`feed_limit`; it never lowers a feed). A line the
-//!   headroom does not cover (a part so short that its angle's rounding is a larger share of
-//!   its turn) is still that error, never a rate above the limit.
+//!   and to [`FEED_HEADROOM`] below them. Linking lowers a feed to a limit exactly, on the IR's
+//!   move; the post writes that move as lines whose joint words are rounded to its grid, and a
+//!   short line's rounded turn is a larger share of it (0.001° on a line that turns 0.15° is
+//!   0.65 %), so a line can turn the joint that much faster than the limit. The post takes up
+//!   what its rounding of F allows (0.5 %, `post::inverse`) and refuses the rest
+//!   (`feed_limit`; it never lowers a feed), so without headroom rotary finishing at a joint's
+//!   limit is not posted. The value awaits the owner (docs/roadmap.md, "Open"); a line it does
+//!   not cover is still the post's error, never a rate above the limit.
 //! * No rapid enters a machine-frame keep-out (D44): each rapid is checked in the operation
 //!   frame of the joint values it starts from, where the tool axis is +Z and the coordinates
 //!   are the linear joints' (`kin::part_motion`). A rapid of pose linking moves along the tool
@@ -67,7 +69,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The share of a joint's `max_feed` and of the machine's `max_cut` the feeds of a
-/// `Simultaneous` block are kept below them (module docs).
+/// `Simultaneous` block are kept below them (module docs); awaiting the owner's value.
 pub(crate) const FEED_HEADROOM: f64 = 0.01;
 
 /// `kin` with every joint's `max_feed` lowered by [`FEED_HEADROOM`], for lowering the feeds.

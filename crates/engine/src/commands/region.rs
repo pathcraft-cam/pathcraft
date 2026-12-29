@@ -407,7 +407,10 @@ impl Command for Region {
             pathcraft_job::ToolAxis::Wrapped { .. } => {
                 let axis_at =
                     candidate.locate(&format!("/setups/{si}/operations/{oi}/tool_axis/wrapped"));
-                if !matches!(kind, OpKind::Pocket(_) | OpKind::Profile(_) | OpKind::Drill(_)) {
+                if !matches!(
+                    kind,
+                    OpKind::Pocket(_) | OpKind::Profile(_) | OpKind::Drill(_)
+                ) {
                     return Err(CommandError::new(
                         code::UNSUPPORTED_AXIS_MODE,
                         format!(
@@ -426,8 +429,9 @@ impl Command for Region {
                     )
                     .at(axis_at));
                 };
-                let (c, w) = pathcraft_strategy::wrap::unrolled_context(job, machine, si, oi, &bbox)
-                    .map_err(fail)?;
+                let (c, w) =
+                    pathcraft_strategy::wrap::unrolled_context(job, machine, si, oi, &bbox)
+                        .map_err(fail)?;
                 (c, Some(w))
             }
             _ => (
@@ -513,7 +517,9 @@ impl Command for Region {
                 side,
                 axis: [a.x, a.y, a.z],
                 z,
-                wrapped: wrap.as_ref().map(|w| crate::commands::view::WrapView::of(&id, w)),
+                wrapped: wrap
+                    .as_ref()
+                    .map(|w| crate::commands::view::WrapView::of(&id, w)),
                 tool_diameter: area.tool_diameter,
                 areas,
                 holes,

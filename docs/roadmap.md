@@ -1619,10 +1619,10 @@ Items that belong to no work package yet. Remove an item when a package takes it
   indexed operation after it turns all the way back to its own angle, whole turns included.
 - Engraved text (`geometry.text`) is not wrapped onto a cylinder; a drawing of it is.
 - The feeds of a `Simultaneous` block are lowered to 1 % below the joints' `max_feed` and the
-  machine's `max_cut` (`engine::turning::FEED_HEADROOM`), because the post rounds an
-  inverse-time F and the joints' words and refuses a line that passes a limit; a post that
-  holds what it writes to the limit would give that percent back, and a part too short for the
-  headroom is still its `feed_limit` error.
+  machine's `max_cut` (`engine::turning::FEED_HEADROOM`, a value awaiting the owner): the
+  post's lines round their joint words, a short line's turn by a larger share than the 0.5 %
+  its F may take up, and a line past a limit is refused. A line the headroom does not cover is
+  still `feed_limit`; lowering by what each written line needs is open.
 - The cycle time of feed moves that turn a rotary joint plans their corners in joint space with
   a degree counted as a millimetre (`engine::cycle_time`, "Rotary feeds"); it is compared with
   no machine yet.

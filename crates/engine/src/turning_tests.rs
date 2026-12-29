@@ -66,7 +66,6 @@ fn validate(f: &[(&'static str, Vec<u8>)]) -> Result<Value, CommandError> {
     Registry::new().invoke(&mut c, "job.validate", json!({ "path": "w/job.json" }))
 }
 
-
 fn run(f: &Files) -> (Result<Value, CommandError>, crate::tests::MemHost) {
     let (mut c, host) = ctx(f);
     let r = Registry::new().invoke(
@@ -381,7 +380,13 @@ fn distance(p: Vec3, path: &[Vec3]) -> f64 {
 /// Each IR move of `j` that wrote lines with motion records (a feed move that turns the joint
 /// or runs in inverse time): where it starts, the move and the oracle's records of its lines.
 /// Every record of the report belongs to one such move.
-fn turning_moves(j: &Judged) -> Vec<(Pose, &pathcraft_ir::Move, Vec<&pathcraft_oracle::MoveRecord>)> {
+fn turning_moves(
+    j: &Judged,
+) -> Vec<(
+    Pose,
+    &pathcraft_ir::Move,
+    Vec<&pathcraft_oracle::MoveRecord>,
+)> {
     let mut out = Vec::new();
     let mut matched = 0;
     let mut at = j.start;
@@ -447,7 +452,10 @@ fn every_turning_program_passes_the_oracle() {
         );
     }
     // The programs with feed moves that turn the joint have motion records to compare.
-    let with_records = judged().iter().filter(|j| !j.report.motion.is_empty()).count();
+    let with_records = judged()
+        .iter()
+        .filter(|j| !j.report.motion.is_empty())
+        .count();
     assert!(with_records >= 4, "{with_records} programs with records");
 }
 
@@ -704,8 +712,8 @@ fn a_machine_frame_fixture_stops_a_wrapped_operations_rapid() {
 fn op_region_gives_a_wrapped_operations_area_on_its_cylinder() {
     let region = |f: &Files| {
         let (mut c, _) = ctx(f);
-        let job: Value = serde_json::from_slice(&f.iter().find(|x| x.0 == "w/job.json").unwrap().1)
-            .unwrap();
+        let job: Value =
+            serde_json::from_slice(&f.iter().find(|x| x.0 == "w/job.json").unwrap().1).unwrap();
         Registry::new()
             .invoke(
                 &mut c,
@@ -727,7 +735,10 @@ fn op_region_gives_a_wrapped_operations_area_on_its_cylinder() {
     assert_eq!(areas.len(), 1, "{v:#}");
     for p in areas[0]["outer"].as_array().unwrap() {
         let (x, s) = (p[0].as_f64().unwrap(), p[1].as_f64().unwrap());
-        assert!((-15.0..=-5.0).contains(&x) && (3.0..=9.0).contains(&s), "({x}, {s})");
+        assert!(
+            (-15.0..=-5.0).contains(&x) && (3.0..=9.0).contains(&s),
+            "({x}, {s})"
+        );
     }
     let v = region(&holes());
     assert_eq!(v["value"]["wrapped"]["radius"], json!(15.0), "{v:#}");
@@ -795,4 +806,3 @@ fn the_scene_leaves_turning_operations_unplaced() {
         );
     }
 }
-
