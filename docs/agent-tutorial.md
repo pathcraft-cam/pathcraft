@@ -508,8 +508,8 @@ front-left top corner (`G54`, as the setup's `wcs` says), and run it.
 ## Where to go from here
 
 - `job_save` keeps the edited job. A built-in example cannot be saved over; save it under the
-  root with a `path`, and copy its part file next to it, since part paths are relative to the
-  job file (`part_paths_relative` warns about this).
+  root with a `path`. `job_save` names each part file relative to the job file it writes; a
+  built-in example's part keeps its `builtin:` path, which `part_paths_relative` points out.
 - `op_add` and `op_update` add and change operations; `op_region` shows the area an operation
   on a drawing would cut before it is planned; `view_scene` and `sim_stock` give what the
   desktop app's 3D view and playback draw.

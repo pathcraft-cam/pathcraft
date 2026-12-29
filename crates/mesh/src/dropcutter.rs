@@ -222,8 +222,14 @@ impl<'a> DropCutter<'a> {
                 });
             }
         };
-        let cone = match (cutter.included_angle(), cutter.tip_diameter()) {
-            (Some(angle), Some(tip)) => {
+        // A drill's point is a cone of its `point_angle` from a sharp tip; the cone kinds give
+        // theirs by their angle and tip.
+        let cone_data = match *cutter {
+            Cutter::Drill { point_angle, .. } => Some((point_angle, 0.0)),
+            _ => cutter.included_angle().zip(cutter.tip_diameter()),
+        };
+        let cone = match cone_data {
+            Some((angle, tip)) => {
                 let half = pathcraft_geom::m::deg_to_rad(angle / 2.0);
                 let rise = 1.0 / pathcraft_geom::m::tan(half);
                 let a = tip / 2.0;

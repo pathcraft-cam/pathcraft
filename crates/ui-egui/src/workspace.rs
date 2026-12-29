@@ -219,6 +219,10 @@ pub enum Selection {
     Tool(String),
     /// A new tool of the job, not yet added.
     NewTool,
+    /// A laser head of the job's `lasers`, by id (M2m.3).
+    Laser(String),
+    /// A new laser of the job, not yet added (M2m.3).
+    NewLaser,
     /// A group of the job's tools in the job tree (M2i.8): those from the library of this
     /// name, or (`None`) those not in a library.
     ToolGroup(Option<String>),
@@ -408,6 +412,8 @@ pub(crate) struct Workspace {
     /// pockets): its starting value and the operation it goes before. Any other selection drops
     /// it.
     pub new_op_preset: Option<crate::editors::floor_clearing::NewOpPreset>,
+    /// The chip-load helper's prompt while it is open (M2l.19, `editors::chip_load`).
+    pub chip_load: Option<crate::editors::chip_load::Prompt>,
 }
 
 pub(crate) fn location_text(l: &Location) -> String {
@@ -427,7 +433,7 @@ pub(crate) fn location_text(l: &Location) -> String {
         Location::Op { op_id } => format!("operation {op_id}"),
         Location::Point { at } => format!("({}, {}, {})", at[0], at[1], at[2]),
         Location::GcodeLine { line } => format!("G-code line {line}"),
-        Location::Job { pointer } => format!("job {pointer}"),
+        Location::Job { pointer, .. } => format!("job {pointer}"),
         Location::Curves { part, curves, at } => {
             let list: Vec<String> = curves.iter().map(ToString::to_string).collect();
             let mut text = format!("curves {}", list.join(", "));
@@ -577,6 +583,7 @@ impl Shell {
             (Selection::Op(id) | Selection::NewInlay(id), Some(j)) => j.find_op(id).is_none(),
             (Selection::Part(id), Some(j)) => j.position("parts", id).is_none(),
             (Selection::Tool(id), Some(j)) => j.position("tools", id).is_none(),
+            (Selection::Laser(id), Some(j)) => j.position("lasers", id).is_none(),
             (
                 Selection::Setup(id)
                 | Selection::SetupItem(id, _)
@@ -589,6 +596,7 @@ impl Shell {
                 Selection::NewOp(_)
                 | Selection::NewSetup
                 | Selection::NewTool
+                | Selection::NewLaser
                 | Selection::Machine
                 | Selection::Tools
                 | Selection::Parts,
@@ -738,7 +746,11 @@ impl Shell {
         // shown in (M2b.9).
         if matches!(
             sel,
-            Selection::NewSetup | Selection::NewOp(_) | Selection::NewTool | Selection::Todo(_)
+            Selection::NewSetup
+                | Selection::NewOp(_)
+                | Selection::NewTool
+                | Selection::NewLaser
+                | Selection::Todo(_)
         ) {
             self.expand(crate::panels::Pane::Inspector);
         }
@@ -755,7 +767,11 @@ impl Shell {
     pub(crate) fn select_nothing(&mut self) {
         if matches!(
             self.ws.selection,
-            Selection::None | Selection::NewSetup | Selection::NewOp(_) | Selection::NewTool
+            Selection::None
+                | Selection::NewSetup
+                | Selection::NewOp(_)
+                | Selection::NewTool
+                | Selection::NewLaser
         ) {
             return;
         }

@@ -205,6 +205,7 @@ fn ctx(s: &Solid, picked: &[u32]) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        thread_faces: None,
         part_edges: Some(Arc::new(s.edges.clone())),
     }
 }

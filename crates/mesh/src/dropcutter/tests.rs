@@ -28,8 +28,13 @@ const ENGRAVER: Cutter = Cutter::Engraver {
     tip_flat: 0.2,
 };
 const CONES: [Cutter; 3] = [VBIT, CHAMFER, ENGRAVER];
+/// A twist drill (D151): a 118° point from a sharp tip.
+const DRILL: Cutter = Cutter::Drill {
+    d: 6.0,
+    point_angle: 118.0,
+};
 /// Every cutter the drop-cutter models.
-const ALL: [Cutter; 6] = [FLAT, BALL, BULL, VBIT, CHAMFER, ENGRAVER];
+const ALL: [Cutter; 7] = [FLAT, BALL, BULL, VBIT, CHAMFER, ENGRAVER, DRILL];
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
@@ -820,7 +825,7 @@ fn random_points_on(mi: usize) {
             )
         })
         .collect();
-    let mut worst = [0.0f64; 6];
+    let mut worst = [0.0f64; ALL.len()];
     for (ci, c) in ALL.iter().enumerate() {
         let dc = DropCutter::new(&bvh, c, UnitVec3::Z).unwrap();
         let got = dc.drop_many(&pts).unwrap();
@@ -836,7 +841,7 @@ fn random_points_on(mi: usize) {
                     // flank (up to 3.7 per mm for the 30° engraver) needs the looser bound. The
                     // certificate below shows the answer is a real contact, so it is never
                     // above the exact one.
-                    let tol = if c.included_angle().is_some() {
+                    let tol = if c.included_angle().is_some() || matches!(c, Cutter::Drill { .. }) {
                         0.02
                     } else {
                         0.005
@@ -850,7 +855,8 @@ fn random_points_on(mi: usize) {
         }
     }
     eprintln!(
-        "{name}: largest CL - reference (flat, ball, bull, V-bit, chamfer, engraver): {worst:?}"
+        "{name}: largest CL - reference (flat, ball, bull, V-bit, chamfer, engraver, drill): \
+         {worst:?}"
     );
 }
 
@@ -1082,7 +1088,7 @@ fn degenerate_and_vertical_triangles_are_handled() {
                     assert!(k.kind != ContactKind::Facet, "{c:?} {p}");
                     // The reference's edge samples undersample a cone's steep flank more
                     // (`random_points_on`); the certificate bounds the answer from above.
-                    let tol = if c.included_angle().is_some() {
+                    let tol = if c.included_angle().is_some() || matches!(c, Cutter::Drill { .. }) {
                         0.02
                     } else {
                         0.005
@@ -1381,3 +1387,28 @@ fn cones_on_random_triangles_match_a_brute_force_search() {
 }
 
 mod axis;
+
+/// A drill drops by its point, as the V-bit of its angle does, never as a flat end mill: on a
+/// flat floor the tip touches it, and over a narrow slot the point goes in as far as the cone
+/// fits.
+#[test]
+fn a_drill_drops_by_its_point() {
+    let same_vbit = Cutter::Vbit {
+        d: 6.0,
+        angle: 118.0,
+        tip_d: 0.0,
+    };
+    let mut rng = Rng(11);
+    let mesh = field(12, 0.0, 20.0, 0.0, 20.0, |x, y| {
+        0.05 * (x - 10.0) * (x - 10.0) + 0.1 * y
+    });
+    let bvh = Bvh::new(&mesh).unwrap();
+    let drill = DropCutter::new(&bvh, &DRILL, UnitVec3::Z).unwrap();
+    let vbit = DropCutter::new(&bvh, &same_vbit, UnitVec3::Z).unwrap();
+    for _ in 0..200 {
+        let at = v(rng.range(-5.0, 25.0), rng.range(-5.0, 25.0), 0.0);
+        let a = drill.drop_at(at).unwrap().map(|c| c.tip.z);
+        let b = vbit.drop_at(at).unwrap().map(|c| c.tip.z);
+        assert_eq!(a, b, "{at:?}");
+    }
+}

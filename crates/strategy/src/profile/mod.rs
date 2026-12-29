@@ -56,6 +56,7 @@ use pathcraft_geom::Vec2;
 use pathcraft_job::CutDirection;
 use pathcraft_job::Profile;
 use pathcraft_job::ProfileSide;
+use pathcraft_job::TabShape;
 use pathcraft_job::Tabs;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -482,6 +483,19 @@ impl Strategy for Profile {
                 ),
             );
         }
+        // Triangular tabs (D149) are cut from M2k.3 on; until then they are refused, never cut
+        // as rectangles (rule 2).
+        if let Some(Tabs {
+            shape: TabShape::Triangle,
+            ..
+        }) = self.tabs
+        {
+            return err(
+                code::UNSUPPORTED,
+                "/kind/profile/tabs/shape",
+                "triangular tabs are not supported yet; use `rect`".to_owned(),
+            );
+        }
         // Tabs thinner than asked for, because the stock ends above the profile's bottom.
         let mut thin_tabs: Option<String> = None;
         let tab_top = match self.tabs {
@@ -545,6 +559,7 @@ impl Strategy for Profile {
                 code: code::TAB_NOT_BRIDGED,
                 pointer: format!("{op}/kind/profile/tabs/height"),
                 message,
+                at: None,
             });
         }
         let mut budget = MAX_POINTS;
@@ -598,6 +613,7 @@ impl Strategy for Profile {
                 match leftover() {
                     Ok(left) => diagnostics.extend(rest::report(
                         &left,
+                        bottom,
                         &format!("{op}/geometry"),
                         "of material the tool cannot reach, left on the part",
                     )),
@@ -612,6 +628,7 @@ impl Strategy for Profile {
                              corners, holes and gaps narrower than the tool) could not be \
                              located ({e}); the verification reports what stays"
                         ),
+                        at: None,
                     }),
                 }
                 // Boundaries have the area on their left. Climb keeps the remaining material
@@ -682,6 +699,7 @@ impl Strategy for Profile {
                                 "region {ri} ({} to {}) is narrower than the tool ({d} mm) plus allowance; it is not cut",
                                 b.min, b.max
                             ),
+                            at: None,
                         });
                     }
                     // Corners the round tool cannot follow: the region's convex corners keep
@@ -709,6 +727,7 @@ impl Strategy for Profile {
                     };
                     diagnostics.extend(rest::report(
                         &left,
+                        bottom,
                         &format!("{op}/geometry"),
                         &format!(
                             "of material at region {ri} the tool cannot reach, left on the part"
@@ -934,6 +953,7 @@ impl Strategy for Profile {
                              it; only the uncut material between the regions holds it",
                             b.min, b.max
                         ),
+                        at: None,
                     });
                 }
             }
@@ -1094,6 +1114,7 @@ impl Strategy for Profile {
                         "the cut is too large to check on a raster of {bridge} mm that its \
                          tabs join every part to the stock; tabs narrower than the tool do not"
                     ),
+                    at: None,
                 }),
                 Ok(land) => {
                     let free: Vec<String> = pieces
@@ -1121,7 +1142,7 @@ impl Strategy for Profile {
                                  least {bridge} mm of material, and may come free: {}{more}. \
                                  `width` ({} mm) is the span of the path left uncut, and the \
                                  {d} mm tool cuts its radius into the tab from either end: a \
-                                 width of at least {} mm bridges on a straight wall (D76). A \
+                                 width of at least {} mm bridges on a straight wall. A \
                                  tab also joins nothing where it faces another part's tab, \
                                  where another path cuts the stock behind it, or where what it \
                                  reaches is loose scrap (a web between parts, a strip at the \
@@ -1148,6 +1169,7 @@ impl Strategy for Profile {
                             code: code::TAB_NOT_BRIDGED,
                             pointer: format!("{op}/kind/profile/tabs/width"),
                             message,
+                            at: None,
                         });
                     }
                 }

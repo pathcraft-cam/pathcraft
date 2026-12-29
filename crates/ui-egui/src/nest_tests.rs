@@ -422,3 +422,121 @@ fn zero_copies_of_a_machined_part_leave_it_where_it_lies() {
         "{placed:?}"
     );
 }
+
+/// Keep-outs and flaws in the editor (M2n.6): a rectangle typed into the empty row is sent with
+/// *Nest* and stored with the placements, the copies keep clear of it, and the editor then
+/// shows it with a new empty row; a row emptied removes its region; untouched regions are not
+/// sent again.
+#[test]
+fn a_nest_avoids_a_keep_out_and_a_flaw_typed_in_the_editor() {
+    let files = files();
+    let mut h = nest_editor(&files);
+    let x = |one: &str, i: usize, end: &str| format!("{} {end}", region_label("X", one, i));
+    let y = |one: &str, i: usize, end: &str| format!("{} {end}", region_label("Y", one, i));
+    let mut s = Script::new(&mut h);
+    s.type_into("Copies of plate", "4");
+    s.type_into("Seed", "7");
+    // A keep-out across the sheet's middle, a flaw in its front left corner.
+    s.type_into(&region_name_label("keep-out", 0), "rail");
+    for (label, text) in [
+        (x("keep-out", 0, "min"), "60"),
+        (x("keep-out", 0, "max"), "80"),
+        (y("keep-out", 0, "min"), "0"),
+        (y("keep-out", 0, "max"), "90"),
+        (x("flaw", 0, "min"), "0"),
+        (x("flaw", 0, "max"), "10"),
+        (y("flaw", 0, "min"), "0"),
+        (y("flaw", 0, "max"), "10"),
+    ] {
+        s.type_into(&label, text);
+    }
+    s.click(APPLY);
+    let rail = json!({ "name": "rail", "shape": { "box": { "min": [60.0, 0.0, 0.0], "max": [80.0, 90.0, 6.0] } } });
+    let knot = json!({ "shape": { "box": { "min": [0.0, 0.0, 0.0], "max": [10.0, 10.0, 6.0] } } });
+    let p = nest_params(&h);
+    assert_eq!(p["keep_outs"], json!([rail]));
+    assert_eq!(p["flaws"], json!([knot]));
+    let nesting = job(&h)["setups"][0]["nesting"].clone();
+    assert_eq!(nesting["keep_outs"], json!([rail]));
+    assert_eq!(nesting["flaws"], json!([knot]));
+    // Every copy of the 36 × 24 mm plate lies clear of both by the 6 mm tool.
+    let placed = nesting["instances"].as_array().unwrap();
+    assert_eq!(placed.len(), 4);
+    for i in placed {
+        let off = |k: usize| i["placement"]["offset"][k].as_f64().unwrap_or(0.0);
+        let quarter = i["placement"]["rotation_deg"].as_f64().unwrap_or(0.0) / 90.0;
+        let (w, d) = if quarter.rem_euclid(2.0) == 0.0 {
+            (36.0, 24.0)
+        } else {
+            (24.0, 36.0)
+        };
+        // The plate is drawn from its corner; a turn about the origin moves that corner.
+        let (x0, y0) = match quarter.rem_euclid(4.0) as u8 {
+            0 => (off(0), off(1)),
+            1 => (off(0) - w, off(1)),
+            2 => (off(0) - w, off(1) - d),
+            _ => (off(0), off(1) - d),
+        };
+        let clear = |r: [f64; 4]| {
+            x0 >= r[2] + 6.0 - 1e-6
+                || x0 + w <= r[0] - 6.0 + 1e-6
+                || y0 >= r[3] + 6.0 - 1e-6
+                || y0 + d <= r[1] - 6.0 + 1e-6
+        };
+        assert!(clear([60.0, 0.0, 80.0, 90.0]), "{i} lies on the keep-out");
+        assert!(
+            clear([0.0, 0.0, 10.0, 10.0]) || {
+                // Diagonally past the flaw's corner counts as clear too.
+                let dx = (x0 - 10.0).max(0.0);
+                let dy = (y0 - 10.0).max(0.0);
+                (dx * dx + dy * dy).sqrt() >= 6.0 - 1e-6
+            },
+            "{i} lies on the flaw"
+        );
+    }
+    // The editor shows them, each with a new empty row after it.
+    assert_eq!(field(&h, "/keep_outs/r0/name"), Some("rail".into()));
+    assert_eq!(field(&h, "/keep_outs/r0/x/1"), Some("80".into()));
+    h.get_by_label(&x("keep-out", 1, "min"));
+    // Nested again untouched: neither list is sent. The flaw's row emptied: the flaws are
+    // sent without it, the keep-outs not at all.
+    let mut s = Script::new(&mut h);
+    s.click(APPLY);
+    let p = nest_params(&h);
+    assert_eq!(p.get("keep_outs"), None);
+    assert_eq!(p.get("flaws"), None);
+    let mut s = Script::new(&mut h);
+    for label in [
+        x("flaw", 0, "min"),
+        x("flaw", 0, "max"),
+        y("flaw", 0, "min"),
+        y("flaw", 0, "max"),
+    ] {
+        // Twice: the row moves when its first part changes (its "Changed" note), and the
+        // harness's first click on the second part then lands where it was.
+        s.type_into(&label, "");
+        s.type_into(&label, "");
+    }
+    s.click(APPLY);
+    let p = nest_params(&h);
+    assert_eq!(p.get("keep_outs"), None);
+    assert_eq!(p["flaws"], json!([]));
+    let nesting = job(&h)["setups"][0]["nesting"].clone();
+    assert_eq!(nesting.get("flaws"), None);
+    assert_eq!(nesting["keep_outs"], json!([rail]));
+}
+
+/// A region with half an extent sends nothing and says which field is missing.
+#[test]
+fn a_region_half_typed_sends_nothing() {
+    let files = files();
+    let mut h = nest_editor(&files);
+    let mut s = Script::new(&mut h);
+    s.type_into(&format!("{} min", region_label("X", "flaw", 0)), "5");
+    s.type_into(&format!("{} max", region_label("X", "flaw", 0)), "9");
+    s.click(APPLY);
+    assert!(h.state().log().iter().all(|r| r.id != "job.nest"));
+    let said = messages(&h, code::INVALID_FIELD);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("flaw 1"), "{said:?}");
+}

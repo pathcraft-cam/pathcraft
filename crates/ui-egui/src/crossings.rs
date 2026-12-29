@@ -107,7 +107,7 @@ pub struct Crossings {
 /// The pointer into the job of a location in the open job (`job.get`) or in its file.
 fn job_pointer<'a>(l: &'a Location, job_path: Option<&str>) -> Option<&'a str> {
     match l {
-        Location::Job { pointer } => Some(pointer),
+        Location::Job { pointer, .. } => Some(pointer),
         Location::File {
             path,
             pointer: Some(p),
@@ -331,6 +331,7 @@ impl Shell {
                 ),
                 Some(Location::Job {
                     pointer: change.select_pointer(),
+                    at: None,
                 }),
                 None,
             );

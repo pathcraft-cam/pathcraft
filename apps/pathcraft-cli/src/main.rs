@@ -47,16 +47,25 @@ commands (each is one registry command):
          [--size <px>]                  sim.render_png: hillshade of the oracle's final stock
                                         (of the setup's program, or of the --gcode files)
   nest <job.json> -o <nested.json> [--setup <id>] [--copies <part>=<n>]... [--gap <mm>]
-       [--separation <mm>] [--seed <n>] [--budget <n>]
+       [--rotations <part>=<deg>,<deg>...]... [--separation <mm>] [--seed <n>] [--budget <n>]
                                         job.nest: pack the setup's part instances onto its
                                         stock and write the job with their placements (-o may
                                         be the job file itself). --copies: instances of a
-                                        part (0: it stays where it lies); --gap: the room kept on top of the tool
+                                        part (0: it stays where it lies); --rotations: the
+                                        turns (degrees) a part given --copies may take, stored
+                                        as its nest_rotations; --gap: the room kept on top of the tool
                                         diameter; --separation: the distance between parts
                                         instead of tool diameter plus gap; --seed and
                                         --budget (attempts, default 16): the search, the
                                         same seed giving the same layout
   call <id> [<params-json> | @<file>]   any registry command by id
+  call <id> [<params>] --job <job.json> -o <out.json>
+                                        the same on a job file: job.open, the command (such
+                                        as part.transform, op.update or job.edit), job.save
+                                        to <out.json> (which may be the job file itself);
+                                        nothing is written when a step fails
+  call job.new <params> -o <job.json>   a new job (job.new; its params name the machine),
+                                        saved to <job.json>: there is no job to open
   mcp [--root <dir>]...                 MCP server on stdin/stdout (every command is a tool)
 
 A machine id is looked up in --machines <dir>, else $PATHCRAFT_MACHINES; then in machines/ of the
@@ -68,7 +77,8 @@ refreshes a job's linked tools from them. The built-in examples
 are read-only jobs at builtin:examples/<name>/job.json (listed below).
 mcp reads and writes files only inside the --root directories; without one, file commands are
 refused. Engraved text reads its single-line font (<stem>.svg or <stem>.jhf) from
-$PATHCRAFT_FONTS_DIR; under mcp that directory must lie inside a --root. An internal error is reported as internal_panic and writes a crash report (no part
+$PATHCRAFT_FONTS_DIR, else uses the built-in Hershey font of that stem (HersheySans1 and eight
+more); under mcp that directory must lie inside a --root. An internal error is reported as internal_panic and writes a crash report (no part
 data, paths reduced to file names) to $PATHCRAFT_CRASH_DIR, else pathcraft-crash in the
 temporary directory. Output is JSON on stdout. Exit codes: 0 success, 1 the command failed or a verification did not
 pass, 2 bad usage.";
@@ -91,6 +101,18 @@ struct Call {
     machines: Option<String>,
     id: String,
     params: Value,
+    /// `call --job <job> -o <out>`: the job the command edits, opened before it and saved
+    /// after it (M2m.12). `call job.new -o <out>`: the job the command makes, saved
+    /// after it (M2n.9).
+    session: Option<SessionFiles>,
+}
+
+/// The job file a `call` opens and the file it saves the job to.
+#[derive(Debug, PartialEq)]
+struct SessionFiles {
+    /// The job file opened first; `None` when the command makes the job (`job.new`).
+    job: Option<String>,
+    output: String,
 }
 
 fn take_value(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, String> {
@@ -156,6 +178,30 @@ fn parse(
             .ok_or_else(|| format!("--copies {c}: give <part>=<n>, n a count"))?;
         copies.push(entry);
     }
+    // The turns of a part given `--copies` (`job.nest`'s `parts[].rotations`, M2n.9).
+    let mut rotations = false;
+    while let Some(r) = take_value(&mut args, "--rotations")? {
+        rotations = true;
+        let bad = || format!("--rotations {r}: give <part>=<deg>,<deg>..., finite degrees");
+        let (part, list) = r
+            .rsplit_once('=')
+            .filter(|(part, list)| !part.is_empty() && !list.is_empty())
+            .ok_or_else(bad)?;
+        let turns = list
+            .split(',')
+            .map(|t| t.parse::<f64>().ok().filter(|x| x.is_finite()))
+            .collect::<Option<Vec<f64>>>()
+            .ok_or_else(bad)?;
+        let entry = copies
+            .iter_mut()
+            .find(|e| e["part"] == part)
+            .ok_or_else(|| format!("--rotations {part}: give its --copies {part}=<n> too"))?;
+        if !entry["rotations"].is_null() {
+            return Err(format!("--rotations {part}: given twice"));
+        }
+        entry["rotations"] = json!(turns);
+    }
+
     let mm = |args: &mut Vec<String>, flag: &str| -> Result<Option<f64>, String> {
         take_value(args, flag)?
             .map(|v| match v.parse::<f64>() {
@@ -311,25 +357,75 @@ fn parse(
         "generate" | "run" | "verify" | "render" | "nest"
     );
     let nest_options = !copies.is_empty()
+        || rotations
         || gap.is_some()
         || separation.is_some()
         || seed.is_some()
         || budget.is_some();
     if (setup.is_some() && !setup_ok)
         || (inch && sub != "import")
-        || (output.is_some() && !matches!(sub.as_str(), "run" | "render" | "nest"))
+        || (output.is_some() && !matches!(sub.as_str(), "run" | "render" | "nest" | "call"))
         || (nest_options && sub != "nest")
-        || (job.is_some() && sub != "verify")
+        || (job.is_some() && !matches!(sub.as_str(), "verify" | "call"))
         || (!tools.is_empty() && !matches!(sub.as_str(), "verify" | "render"))
         || ((!gcode.is_empty() || size.is_some()) && sub != "render")
     {
         return Err(format!("an option does not apply to {sub}"));
     }
+    let session = match (sub.as_str(), job, output) {
+        // A new job has no file to open: the command makes it, and it is saved (M2n.9).
+        ("call", Some(_), _) if id == "job.new" => {
+            return Err("call job.new makes the job; it takes no --job".to_owned());
+        }
+        ("call", None, Some(output)) if id == "job.new" => Some(SessionFiles { job: None, output }),
+        ("call", Some(job), Some(output)) => Some(SessionFiles {
+            job: Some(job),
+            output,
+        }),
+        ("call", Some(_), None) => {
+            return Err("call --job needs -o <file> to save the job to".to_owned());
+        }
+        ("call", None, Some(_)) => return Err("call -o needs --job <job.json>".to_owned()),
+        _ => None,
+    };
     Ok(Call {
         machines,
         id,
         params,
+        session,
     })
+}
+
+/// Runs `call`: its command, or with `session` the job opened (or made by the command, M2n.9),
+/// the command run on it and the job saved (M2m.12). The JSON printed, and whether it failed (exit code 1): an error, or a
+/// verification that does not pass. A failed step writes nothing.
+fn run_call(registry: &Registry, ctx: &mut Ctx, call: Call) -> (Value, bool) {
+    let failure = |e| (json!({ "ok": false, "error": e }), true);
+    if let Some(job) = call.session.as_ref().and_then(|s| s.job.as_ref())
+        && let Err(e) = invoke_guarded(registry, ctx, "job.open", json!({ "path": job }))
+    {
+        return failure(e);
+    }
+    let v = match invoke_guarded(registry, ctx, &call.id, call.params) {
+        Ok(v) => v,
+        Err(e) => return failure(e),
+    };
+    // A verification that does not pass is a result, but scripts need to see it.
+    let failed = v["value"]["pass"] == json!(false);
+    let mut out = json!({ "ok": true, "value": v["value"], "diagnostics": v["diagnostics"] });
+    if let Some(s) = &call.session {
+        match invoke_guarded(registry, ctx, "job.save", json!({ "path": s.output })) {
+            Ok(saved) => {
+                out["saved"] = saved["value"].clone();
+                // The command's diagnostics, then the save's (`part_paths_relative`).
+                let mut all = out["diagnostics"].as_array().cloned().unwrap_or_default();
+                all.extend(saved["diagnostics"].as_array().cloned().unwrap_or_default());
+                out["diagnostics"] = Value::Array(all);
+            }
+            Err(e) => return failure(e),
+        }
+    }
+    (out, failed)
 }
 
 /// `pathcraft-cli [--machines <dir>] mcp [--root <dir>]...`; `None` when the command is not `mcp`.
@@ -483,20 +579,11 @@ fn main() -> ExitCode {
     };
     let registry = Registry::new();
     let mut ctx = context(call.machines.clone(), host::FsHost);
-    let (out, code) = match invoke_guarded(&registry, &mut ctx, &call.id, call.params) {
-        Ok(v) => {
-            // A verification that does not pass is a result, but scripts need to see it.
-            let failed = v["value"]["pass"] == json!(false);
-            (
-                json!({ "ok": true, "value": v["value"], "diagnostics": v["diagnostics"] }),
-                if failed {
-                    ExitCode::from(1)
-                } else {
-                    ExitCode::SUCCESS
-                },
-            )
-        }
-        Err(e) => (json!({ "ok": false, "error": e }), ExitCode::from(1)),
+    let (out, failed) = run_call(&registry, &mut ctx, call);
+    let code = if failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
     };
     println!(
         "{}",
@@ -724,6 +811,9 @@ mod tests {
             &["validate", "j.json", "--gap", "1"],
             &["render", "j.json", "-o", "s.png", "--budget", "4"],
             &["generate", "j.json", "--separation", "4"],
+            // A call on a job file names both files (M2m.12).
+            &["call", "job.get", "--job", "j.json"],
+            &["call", "job.get", "-o", "o.json"],
         ] {
             assert!(p(args).is_err(), "{args:?}");
         }
@@ -847,6 +937,105 @@ mod tests {
             "{report}"
         );
         assert!(!report.contains(dir.to_str().unwrap()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_call_on_a_job_file_names_the_job_and_the_output() {
+        let c = p(&[
+            "call",
+            "part.transform",
+            "{\"steps\": []}",
+            "--job",
+            "j.json",
+            "-o",
+            "out.json",
+        ])
+        .unwrap();
+        assert_eq!(c.id, "part.transform");
+        assert_eq!(
+            c.session,
+            Some(SessionFiles {
+                job: Some("j.json".to_owned()),
+                output: "out.json".to_owned(),
+            })
+        );
+        assert_eq!(p(&["call", "job.get"]).unwrap().session, None);
+    }
+
+    /// `call --job -o` (M2m.12): the session commands on a job file, saved after them; a
+    /// failed step writes nothing.
+    #[test]
+    fn a_call_on_a_job_file_edits_it_and_saves_it() {
+        let dir = std::env::temp_dir().join(format!("pathcraft-cli-call-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let job = pathcraft_engine::commands::job::example_job_with(|_| {});
+        let at = |f: &str| dir.join(f).to_string_lossy().into_owned();
+        std::fs::write(at("job.json"), serde_json::to_vec(&job).unwrap()).unwrap();
+        let session = |output: &str| {
+            Some(SessionFiles {
+                job: Some(at("job.json")),
+                output: at(output),
+            })
+        };
+        let m = Machine::from_json(include_str!("../../../machines/generic-grbl-300x300.json"))
+            .unwrap();
+        let machines = || BTreeMap::from([(m.id.clone(), m.clone())]);
+        let run = |id: &str, params: Value, output: &str| {
+            let mut ctx = Ctx::new(Box::new(host::FsHost), machines());
+            run_call(
+                &Registry::new(),
+                &mut ctx,
+                Call {
+                    machines: None,
+                    id: id.to_owned(),
+                    params,
+                    session: session(output),
+                },
+            )
+        };
+        let read = |f: &str| -> Value {
+            serde_json::from_slice(&std::fs::read(dir.join(f)).unwrap()).unwrap()
+        };
+        // An edit: the job saved to the output with it, the input as it was.
+        let patch = json!({ "patch": [
+            { "op": "replace", "path": "/meta/name", "value": "renamed" }
+        ] });
+        let (out, failed) = run("job.edit", patch, "edited.json");
+        assert!(!failed, "{out}");
+        assert_eq!(out["saved"]["path"], json!(at("edited.json")), "{out}");
+        assert_eq!(read("edited.json")["meta"]["name"], json!("renamed"));
+        assert_eq!(read("job.json")["meta"]["name"], json!("block"));
+        // A part moved by part.transform, saved over the job file itself.
+        let steps = json!({ "steps": [{ "move": { "by": [10, 0, 0] } }] });
+        let (out, failed) = run("part.transform", steps, "job.json");
+        assert!(!failed, "{out}");
+        let t = &read("job.json")["parts"][0]["transform"];
+        assert_eq!(t[0][3].as_f64(), Some(10.0), "{t}");
+        // A failing command writes nothing.
+        let bad = json!({ "patch": [{ "op": "remove", "path": "/nothing/here" }] });
+        let (out, failed) = run("job.edit", bad, "never.json");
+        assert!(failed && out["ok"] == json!(false), "{out}");
+        assert!(!dir.join("never.json").exists());
+        // So does a job that does not open.
+        std::fs::write(at("broken.json"), b"{").unwrap();
+        let mut ctx = Ctx::new(Box::new(host::FsHost), machines());
+        let (out, failed) = run_call(
+            &Registry::new(),
+            &mut ctx,
+            Call {
+                machines: None,
+                id: "job.get".to_owned(),
+                params: json!({}),
+                session: Some(SessionFiles {
+                    job: Some(at("broken.json")),
+                    output: at("never.json"),
+                }),
+            },
+        );
+        assert!(failed, "{out}");
+        assert!(!dir.join("never.json").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

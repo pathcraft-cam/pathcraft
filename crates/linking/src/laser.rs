@@ -3,12 +3,19 @@
 //! A laser chain gives a power for each of its moves (`pathcraft_strategy::Chain::power`). Each
 //! becomes a beam move (`MoveKind::Beam`) at that power: at the operation's cut feed, or at its
 //! plunge feed where it moves the focus along the axis alone (a focus step between passes).
-//! Between the chains the focus goes up to `safe_z` along the axis, across at `safe_z` and down
-//! along the axis to the next chain's start, all by rapids, so the rapid policy of architecture
-//! §3 holds as for a cutter. A rapid never burns: the IR has no power on it, and the post darkens
-//! the beam before every rapid (`pathcraft_post`, laser output). A laser cuts nothing the
-//! strategies model, so a descent needs no standoff above material and no entry: the head stays
-//! its focus distance above the focus (the oracle checks it against the part, oracle.md §2b).
+//!
+//! **Travel (D161, architecture §3 "Rapid policy").** Between the chains the focus goes along
+//! the axis to the highest focus height on its way, across at that height and along the axis
+//! to the next chain's start, all by rapids: each moves along Z or across at one height, never
+//! both. That height is the highest of the two ends and of the tops of everything the head
+//! must clear (`LaserLinkParams::clear`: the stock, the parts and the fixtures) whose box meets
+//! the rapid's dog-leg box grown by the spot's radius. The head, `focus_distance` above the
+//! focus, so stays at least that far above all of them under the rapid, which the oracle
+//! checks on every rapid (oracle.md §2b step 4). The first move of an operation leaves from
+//! where the one before it ended (the clearance height at the setup's start), and the last
+//! chain's end goes up to `safe_z`. A rapid never burns: the IR has no power on it, and the
+//! post darkens the beam before every rapid (`pathcraft_post`, laser output). A laser cuts
+//! nothing the strategies model, so a descent needs no standoff above material and no entry.
 //!
 //! Beam feeds are never lowered to the machine's limits as a cutter's are ([`crate::limit_feeds`]):
 //! with dynamic power (M4) the controller scales the power to the actual speed against the
@@ -20,6 +27,7 @@ use crate::Linked;
 use crate::feed;
 use crate::mv;
 use crate::ordered;
+use pathcraft_geom::Aabb3;
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
 use pathcraft_geom::Vec3;
@@ -42,6 +50,24 @@ pub struct LaserLinkParams {
     pub cut: f64,
     /// The feed of focus steps along the axis (mm/min): the operation's plunge feed.
     pub plunge: f64,
+    /// What the head must clear on a rapid (D161), as boxes in the workpiece frame: the
+    /// stock, the parts and the fixtures. A rapid across runs no lower than the top of each
+    /// one its dog-leg box (grown by `spot_r`) meets.
+    pub clear: Vec<Aabb3>,
+    /// The spot's radius (mm): the head's column is as wide (oracle.md §2b step 4).
+    pub spot_r: f64,
+}
+
+/// The focus height a rapid from `a` to `b` crosses at (D161): the higher end, raised to the
+/// top of every box of `clear` that meets the XY box of `a` and `b` grown by `r`.
+fn travel_z(a: Vec3, b: Vec3, r: f64, clear: &[Aabb3]) -> f64 {
+    let (x0, x1) = (a.x.min(b.x) - r, a.x.max(b.x) + r);
+    let (y0, y1) = (a.y.min(b.y) - r, a.y.max(b.y) + r);
+    clear
+        .iter()
+        .filter(|c| c.min.x <= x1 && c.max.x >= x0 && c.min.y <= y1 && c.max.y >= y0)
+        .map(|c| c.max.z)
+        .fold(a.z.max(b.z), f64::max)
 }
 
 /// Links a laser's `toolpath` starting from `from` (on the tool axis +Z, at or below `safe_z`).
@@ -75,6 +101,18 @@ pub fn link_laser(
                 format!("must be above 0 mm/min, is {f}"),
             ));
         }
+    }
+    let finite = |b: &Aabb3| [b.min, b.max].iter().all(|v| v.is_finite());
+    if !(p.spot_r.is_finite() && p.spot_r >= 0.0) || !p.clear.iter().all(finite) {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            op,
+            format!(
+                "the head's travel needs a finite spot radius and finite boxes to clear (spot \
+                 radius {})",
+                p.spot_r
+            ),
+        ));
     }
     let safe = p.safe_z;
     let rapid = |q: Vec3| mv(MoveKind::Rapid, q);
@@ -115,17 +153,21 @@ pub fn link_laser(
                 ),
             ));
         }
-        // Up, across at the clearance height, down to the focus: rapids, the beam off.
-        if at.z < safe {
-            at = Vec3::new(at.x, at.y, safe);
+        // Along the axis to the highest focus height on the way, across at it, along the axis
+        // to the focus: rapids, the beam off (D161).
+        let across = travel_z(at, start, p.spot_r, &p.clear);
+        if at.z < across {
+            at = Vec3::new(at.x, at.y, across);
             items.push(rapid(at));
         }
         if at.x != start.x || at.y != start.y {
-            at = Vec3::new(start.x, start.y, safe);
+            at = Vec3::new(start.x, start.y, at.z);
             items.push(rapid(at));
         }
-        at = start;
-        items.push(rapid(at));
+        if at != start {
+            at = start;
+            items.push(rapid(at));
+        }
         for (k, (&power, pair)) in chain.power.iter().zip(chain.points.windows(2)).enumerate() {
             let [a, b] = pair else { continue };
             let focus_step = a.x == b.x && a.y == b.y;
@@ -225,6 +267,8 @@ mod tests {
             safe_z: 5.0,
             cut: 1500.0,
             plunge: 300.0,
+            clear: Vec::new(),
+            spot_r: 0.1,
         }
     }
 
@@ -258,17 +302,15 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn chains_are_burnt_between_rapids_at_the_clearance_height() {
-        let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
-        let tp = toolpath(vec![
-            // A burn, overscan at power 0.
+    /// Two chains with the focus at 0 (a burn with overscan, then a burn, a focus step and a
+    /// burn lower).
+    fn two_chains() -> Toolpath {
+        toolpath(vec![
             chain(
                 &[(1.0, 1.0, 0.0), (5.0, 1.0, 0.0), (6.0, 1.0, 0.0)],
                 &[0.5, 0.0],
                 vec![],
             ),
-            // A burn, a focus step with the beam off, the burn again lower.
             chain(
                 &[
                     (10.0, 0.0, 0.0),
@@ -279,8 +321,23 @@ mod tests {
                 &[0.9, 0.0, 0.9],
                 vec![],
             ),
-        ]);
-        let l = link_laser(&tp, &params(), start).unwrap();
+        ])
+    }
+
+    /// The chains are burnt between rapids across at the highest focus height on the way
+    /// (D161): from the setup's start at the clearance height across and down to the first;
+    /// from the first chain's end across at the focus height to the second (nothing to clear
+    /// rises above it); up to the clearance height after the last.
+    #[test]
+    fn chains_are_burnt_between_rapids_at_the_highest_focus_height_on_the_way() {
+        let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+        let mut p = params();
+        // The stock, its top at the focus height.
+        p.clear = vec![Aabb3 {
+            min: Vec3::new(-1.0, -1.0, -5.0),
+            max: Vec3::new(20.0, 20.0, 0.0),
+        }];
+        let l = link_laser(&two_chains(), &p, start).unwrap();
         assert_eq!(
             moves(&l.items),
             vec![
@@ -288,8 +345,6 @@ mod tests {
                 (true, (1.0, 1.0, 0.0), None),
                 (false, (5.0, 1.0, 0.0), Some((1500.0, 0.5))),
                 (false, (6.0, 1.0, 0.0), Some((1500.0, 0.0))),
-                (true, (6.0, 1.0, 5.0), None),
-                (true, (10.0, 0.0, 5.0), None),
                 (true, (10.0, 0.0, 0.0), None),
                 (false, (12.0, 0.0, 0.0), Some((1500.0, 0.9))),
                 (false, (12.0, 0.0, -1.0), Some((300.0, 0.0))),
@@ -314,6 +369,76 @@ mod tests {
             .filter(|i| matches!(i, Item::Move(m) if matches!(m.shape, Shape::Arc { .. })))
             .count();
         assert_eq!(arcs, 1);
+    }
+
+    /// What rises above the focus height under a rapid's dog-leg box, grown by the spot's
+    /// radius, lifts the rapid to its top: a clamp between the chains, one just beside the way
+    /// (within the spot's radius), one farther; each rapid along Z or across, never both.
+    #[test]
+    fn a_rapid_crosses_at_the_top_of_what_stands_under_it() {
+        let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+        let clamp = |x0: f64, x1: f64, y0: f64, top: f64| Aabb3 {
+            min: Vec3::new(x0, y0, -5.0),
+            max: Vec3::new(x1, y0 + 2.0, top),
+        };
+        let between = |p: &LaserLinkParams| {
+            let l = link_laser(&two_chains(), p, start).unwrap();
+            let m = moves(&l.items);
+            // The moves from the first chain's end (6, 1, 0) to the second's start.
+            m[4..m.len() - 4].to_vec()
+        };
+        let mut p = params();
+        p.clear = vec![clamp(7.0, 8.0, -1.0, 3.0)];
+        assert_eq!(
+            between(&p),
+            vec![
+                (true, (6.0, 1.0, 3.0), None),
+                (true, (10.0, 0.0, 3.0), None),
+                (true, (10.0, 0.0, 0.0), None),
+            ]
+        );
+        // Within the spot's radius of the box (y from -2.05 to -0.05; the way's box from y 0).
+        p.clear = vec![clamp(7.0, 8.0, -2.05, 2.0)];
+        assert_eq!(between(&p)[1], (true, (10.0, 0.0, 2.0), None));
+        // Farther: across at the focus height.
+        p.clear = vec![clamp(7.0, 8.0, -2.5, 2.0)];
+        assert_eq!(between(&p), vec![(true, (10.0, 0.0, 0.0), None)]);
+        // A box with a non-finite corner is an error, never left out.
+        p.clear = vec![clamp(7.0, 8.0, -1.0, f64::NAN)];
+        assert_eq!(
+            link_laser(&two_chains(), &p, start).unwrap_err().code,
+            code::INVALID_VALUE
+        );
+    }
+
+    /// A focus on a surface: the rapid from a low chain end to a higher start crosses at the
+    /// higher end, and from a high end to a lower start too (the highest focus height on the
+    /// way), then goes down along the axis.
+    #[test]
+    fn a_rapid_crosses_at_the_higher_focus_of_its_ends() {
+        let start = Pose::new(Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+        let tp = toolpath(vec![
+            chain(&[(0.0, 0.0, 1.0), (1.0, 0.0, 1.0)], &[0.5], vec![]),
+            chain(&[(3.0, 0.0, 2.5), (4.0, 0.0, 2.5)], &[0.5], vec![]),
+            chain(&[(6.0, 0.0, 1.5), (7.0, 0.0, 1.5)], &[0.5], vec![]),
+        ]);
+        let l = link_laser(&tp, &params(), start).unwrap();
+        let rapids: Vec<(f64, f64, f64)> = moves(&l.items)
+            .into_iter()
+            .filter(|m| m.0)
+            .map(|m| m.1)
+            .collect();
+        assert_eq!(
+            rapids,
+            vec![
+                (0.0, 0.0, 1.0),
+                (1.0, 0.0, 2.5),
+                (3.0, 0.0, 2.5),
+                (6.0, 0.0, 2.5),
+                (6.0, 0.0, 1.5),
+                (7.0, 0.0, 5.0),
+            ]
+        );
     }
 
     #[test]

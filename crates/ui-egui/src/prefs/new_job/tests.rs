@@ -251,14 +251,23 @@ fn a_new_setup_starts_from_the_preferences_origin() {
     // The first setup kept its own.
     assert_ne!(job["setups"][0]["wcs"]["origin"], CORNER.to_value());
 
+    // Without the preference a further setup starts from the current one's origin (M2m.15).
     let mut h = opened(None);
     Script::new(&mut h).click("Add setup");
+    let current = h.state().job().unwrap()["setups"][0]["wcs"]["origin"].clone();
+    let kind = match &current {
+        Value::String(s) => s.clone(),
+        v => v
+            .as_object()
+            .and_then(|o| o.keys().next().cloned())
+            .unwrap_or_default(),
+    };
     assert_eq!(
         setup_form(&h)
             .values
             .get("/wcs/origin#")
             .map(String::as_str),
-        Some("")
+        Some(kind.as_str())
     );
 }
 
@@ -290,8 +299,13 @@ fn the_fit_margin_starts_from_the_preferences() {
         );
         // Fit to part takes it: the part's box (60 × 40 at least) plus twice the margin.
         Script::new(&mut h).click(crate::form::FIT_TO_PART);
+        // The margin reads (the stock's own checks are the stock editor's tests).
         let form = setup_form(&h);
-        assert!(form.errors.is_empty(), "{:?}", form.errors);
+        assert!(
+            !form.errors.keys().any(|k| k.ends_with("/margin")),
+            "{:?}",
+            form.errors
+        );
     }
 }
 

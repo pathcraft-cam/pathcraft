@@ -181,6 +181,10 @@ pub enum Anchor {
     /// A point of the part's bounding box in its own frame (file coordinates after unit
     /// conversion): along each of the file's axes its low side, its middle or its high side.
     Box(BoxPoint),
+    /// A point of a drawing's page in its own frame (M2m.13), as for `box`: an SVG's page (its
+    /// `width` and `height` from the `viewBox`'s corner), a DXF's drawing extents (`$EXTMIN`,
+    /// `$EXTMAX`). A drawing is flat: its page has no height. Only a DXF or SVG part has one.
+    Page(BoxPoint),
 }
 
 impl Anchor {
@@ -188,12 +192,18 @@ impl Anchor {
         *self == Anchor::FileZero
     }
 
+    /// Whether the anchor is a point of the drawing's page (M2m.13).
+    pub fn is_page(&self) -> bool {
+        matches!(self, Anchor::Page(_))
+    }
+
     /// The anchor's point in the part's own frame, for a part whose box there runs from `min`
-    /// to `max` (a flat part's box has `min == max` along its normal, so its levels coincide).
+    /// to `max` (a flat part's box has `min == max` along its normal, so its levels coincide);
+    /// for `page`, `min` and `max` are the page's corners.
     pub fn point(&self, min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
         match self {
             Anchor::FileZero => [0.0; 3],
-            Anchor::Box(b) => {
+            Anchor::Box(b) | Anchor::Page(b) => {
                 let at = |a: Along, i: usize| match a {
                     Along::Min => min[i],
                     Along::Mid => min[i] + (max[i] - min[i]) / 2.0,
@@ -299,6 +309,12 @@ pub struct Setup {
     /// derived from the drawing and the operations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify_part: Option<String>,
+    /// Material this setup leaves on purpose (D141), such as the frame around a 3D part cut
+    /// out with tabs: the oracle excuses leftover inside each region up to its `top` and
+    /// reports it as `ignored_leftover`; a gouge inside one is judged as anywhere else.
+    /// Default: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verify_ignore: Vec<DeclaredRegion>,
     /// Parts placed on the stock, each as often as it has instances, and the parameters they
     /// were packed with. Default: none (every part is machined once, where it lies).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -553,6 +569,17 @@ pub enum Workholding {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pivot: Option<[f64; 3]>,
     },
+}
+
+/// A region of a setup's `verify_ignore` (D141): a polygon in the workpiece XY plane (mm),
+/// closed implicitly, with at least three points and not crossing itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredRegion {
+    pub polygon: Vec<[f64; 2]>,
+    /// The highest material the region excuses (workpiece z, mm). Default: any height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<f64>,
 }
 
 /// A region links and rapids must avoid.
@@ -971,6 +998,30 @@ pub struct Tabs {
     pub width: f64,
     /// Height above `heights.bottom` (mm).
     pub height: f64,
+    /// The tab's section along the curve. Default: `rect`.
+    #[serde(default, skip_serializing_if = "TabShape::is_rect")]
+    pub shape: TabShape,
+}
+
+impl TabShape {
+    /// Whether this is the default, `rect`, which a job leaves unwritten (D27: jobs from before
+    /// D149 read and write back unchanged).
+    pub fn is_rect(&self) -> bool {
+        *self == TabShape::Rect
+    }
+}
+
+/// The section of a profile's tab along the curve (D149).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TabShape {
+    /// `height` over the whole `width`: the cut stops at the tab and resumes beyond it.
+    #[default]
+    Rect,
+    /// A triangle on the tab's span: from `heights.bottom` at both ends of `width` to `height`
+    /// at the middle. The tool climbs and descends its flanks at feed, so a flank must be no
+    /// steeper than the tool's `max_ramp_angle`.
+    Triangle,
 }
 
 /// Engraves the selected curves of a 2D part: the tool's tip follows each curve on centre at
@@ -1593,6 +1644,13 @@ pub struct Waterline {
     /// the next stack. Default: `level` (left out of the file).
     #[serde(default, skip_serializing_if = "WaterlineOrder::is_level")]
     pub order: WaterlineOrder,
+    /// Distance between levels along the surface in **mm** (M2m.9), above 0 and at most the
+    /// effective tool diameter: the levels lie closer where the finished faces are shallow, so
+    /// that the surface between two levels is at most this long, and at most
+    /// `heights.step_down` apart. Default: none, the levels evenly spread at most
+    /// `heights.step_down` apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stepover: Option<f64>,
 }
 
 /// The order of a waterline's loops (M2h.14).
@@ -1621,6 +1679,7 @@ impl Default for Waterline {
             flat_levels: true,
             slope: None,
             order: WaterlineOrder::default(),
+            stepover: None,
         }
     }
 }
@@ -1741,8 +1800,9 @@ pub struct Text {
     /// spaces.
     pub content: String,
     /// A single-line font by its file stem: `<stem>.svg` (an SVG 1.1 font) or `<stem>.jhf` (a
-    /// Hershey font) in the directory `PATHCRAFT_FONTS_DIR` names. Fonts are never part of a
-    /// job or of PathCraft (golden rule 8). ASCII letters, digits, `-` and `_`, at most 64.
+    /// Hershey font) in the directory `PATHCRAFT_FONTS_DIR` names, else one of the Hershey fonts
+    /// built into PathCraft (`HersheySans1` and the others, D153). Fonts are never part of a
+    /// job. ASCII letters, digits, `-` and `_`, at most 64.
     pub font: String,
     /// The height of the font's capital letters (mm); above 0 and at most 1000.
     pub size: f64,
@@ -1879,8 +1939,15 @@ pub enum Entry {
     Plunge,
     /// Ramp at `angle` degrees.
     Ramp { angle: f64 },
-    /// Helix of radius `r` (mm) at `angle` degrees.
-    Helix { r: f64, angle: f64 },
+    /// Helix of radius `r` (mm) at `angle` degrees. With `or_plunge` (D164 (b); default
+    /// false), an area whose first cut has no room for the helix is entered with a plunge
+    /// instead, and an info names it; a tool that cannot plunge still gets the error there.
+    Helix {
+        r: f64,
+        angle: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        or_plunge: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

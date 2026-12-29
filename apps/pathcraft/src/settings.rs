@@ -117,21 +117,46 @@ impl Settings for ConfigStore {
             None => Path::new(path).is_file(),
         }
     }
+
+    fn is_dir(&self, path: &str) -> bool {
+        !path.starts_with(pathcraft_mcp::library::BUILTIN) && Path::new(path).is_dir()
+    }
 }
 
 /// The start screen's examples (`pathcraft_mcp::library::examples`): the jobs of
-/// `$PATHCRAFT_EXAMPLES` when it is set, else the built-in ones. With none, why.
-pub fn examples(given: Option<String>) -> (Vec<Example>, Option<String>) {
-    let (list, note) = pathcraft_mcp::library::examples(given);
+/// `$PATHCRAFT_EXAMPLES` when it is set, else the built-in ones, grouped by kind (M2l.1), each
+/// with the fonts it names that `fonts_dir` (`$PATHCRAFT_FONTS_DIR`) does not hold. With none,
+/// why.
+pub fn examples(given: Option<String>, fonts_dir: Option<&Path>) -> (Vec<Example>, Option<String>) {
+    let (mut list, note) = pathcraft_mcp::library::examples(given);
+    // Stable: in name order within a group.
+    list.sort_by_key(|e| e.kind);
     let list = list
         .into_iter()
         .map(|e| Example {
+            missing_fonts: e
+                .fonts
+                .iter()
+                .filter(|f| !font_present(fonts_dir, f))
+                .cloned()
+                .collect(),
+            group: e.kind.label().to_owned(),
             name: e.name,
             job: e.job,
             notes: e.notes,
         })
         .collect();
     (list, note)
+}
+
+/// Whether `dir` holds the single-line font `stem` as the engine reads it (`<stem>.svg` or
+/// `<stem>.jhf`).
+fn font_present(dir: Option<&Path>, stem: &str) -> bool {
+    dir.is_some_and(|d| {
+        ["svg", "jhf"]
+            .iter()
+            .any(|ext| d.join(format!("{stem}.{ext}")).is_file())
+    })
 }
 
 #[cfg(test)]
@@ -145,6 +170,23 @@ mod tests {
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         move |k| m.get(k).cloned()
+    }
+
+    /// A font the start screen would mark is present when the directory holds it as the
+    /// engine reads it, `<stem>.svg` or `<stem>.jhf` (D153).
+    #[test]
+    fn a_font_is_present_by_either_file() {
+        let dir = std::env::temp_dir().join(format!("pathcraft-fonts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!font_present(None, "lines"));
+        assert!(!font_present(Some(&dir), "lines"));
+        for ext in ["svg", "jhf"] {
+            let file = dir.join(format!("lines.{ext}"));
+            std::fs::write(&file, "font").unwrap();
+            assert!(font_present(Some(&dir), "lines"), "{ext}");
+            std::fs::remove_file(&file).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -300,17 +342,21 @@ mod tests {
     #[test]
     fn the_examples_are_the_corpus_jobs() {
         let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus");
-        let (list, note) = examples(Some(corpus.to_owned()));
+        let (list, note) = examples(Some(corpus.to_owned()), None);
         assert_eq!(note, None);
         let names: Vec<&str> = list.iter().map(|e| e.name.as_str()).collect();
         assert!(names.contains(&"07-pocket-rect"), "{names:?}");
-        assert!(names.windows(2).all(|w| w[0] < w[1]));
+        // In name order within each group (M2l.1).
+        assert!(
+            list.windows(2)
+                .all(|w| w[0].group != w[1].group || w[0].name < w[1].name)
+        );
         for e in &list {
             assert!(Path::new(&e.job).is_absolute() && Path::new(&e.job).is_file());
         }
         let pocket = list.iter().find(|e| e.name == "07-pocket-rect").unwrap();
         assert!(pocket.notes.contains("pocket"), "{}", pocket.notes);
-        let (list, note) = examples(Some("/no/such/corpus".into()));
+        let (list, note) = examples(Some("/no/such/corpus".into()), None);
         assert!(list.is_empty());
         assert!(note.unwrap().contains("PATHCRAFT_EXAMPLES"));
     }
