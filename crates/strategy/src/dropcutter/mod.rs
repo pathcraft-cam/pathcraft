@@ -106,9 +106,15 @@
 //! start within the ramp's reach.
 //!
 //! **Keep-down links** (`retract: keep_down`): between two chains whose ends lie within the
-//! keep-down budget the strategy offers a link along this surface, without the slope mask
-//! ([`links`]): a pass that crosses a band of the other slope range stays down across it. A
-//! link keeps to the picked faces as the passes do.
+//! keep-down budget the strategy offers a link along this surface, without the slope range
+//! ([`links`]): a pass that crosses a band of the other slope range stays down across it. With
+//! a slope range, the runs are cut nearest first (`near_first`): each run is followed by the
+//! run that starts nearest its end within the keep-down budget, so that the links join runs of
+//! neighbouring passes on one side of a band instead of crossing it. A link keeps to the picked
+//! faces as the passes do.
+//!
+//! **Slope range** (`slope`, D53, D160): only the cutter locations whose contact with the part
+//! lies on a facet in the range are kept ([`crate::slope`]).
 //!
 //! **Picked faces** (`select: faces`, M2m.5): only the cutter locations whose contact with the
 //! part lies on a picked face are kept, and a picked face no pass reaches is a warning
@@ -138,9 +144,10 @@ use crate::Severity;
 use crate::StrategyError;
 use crate::Toolpath;
 use crate::code;
+use crate::contact::ContactMask;
 use crate::fixed_axis;
 use crate::rest3d::Rest;
-use crate::slope::SlopeRegion;
+use crate::slope::SlopeRange;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vec3;
@@ -207,8 +214,8 @@ pub struct Raster {
     pub angle: f64,
     pub pattern: FacingPattern,
     pub boundary: Boundary,
-    /// Cut only where the cutter's footprint covers a facet with its slope in this range
-    /// (D53, [`crate::slope`]); `None`: everywhere in the boundary.
+    /// Cut only where the cutter's contact lies on a facet with its slope in this range (D53,
+    /// D160, [`crate::slope`]); `None`: everywhere in the boundary.
     pub slope: Option<Slope>,
     /// Keep only where the earlier operations of the setup left material (`leftover`).
     pub rest: bool,
@@ -378,18 +385,18 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             ),
         ),
     };
-    let grown = surface::grow(cutter, a_xy).ok_or_else(|| {
+    // A cutter the allowance cannot grow is refused before anything else is prepared.
+    surface::grow(cutter, a_xy).ok_or_else(|| {
         drop_err(SurfaceError::Drop(DropError::UnsupportedCutter {
             kind: cutter.kind_name(),
         }))
     })?;
+    // A slope range keeps the locations whose contact lies on a facet in it (D160).
     let region = match &r.slope {
-        Some(s) => Some(SlopeRegion::new(
-            part,
-            s,
-            grown.diameter() / 2.0,
-            &format!("{op}/kind/dropcutter/slope"),
-        )?),
+        Some(s) => {
+            let range = SlopeRange::new(part, s, &format!("{op}/kind/dropcutter/slope"))?;
+            Some(ContactMask::new(part, range.labels()))
+        }
         None => None,
     };
     ctx.checkpoint()?;
@@ -413,8 +420,16 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
     let mut surf = Surface::new(&bvh, cutter, a_xy, a_z, bottom, MAX_DROPS)
         .and_then(|s| s.with_body(&pieces, a_xy, &grid, material.as_ref()))
         .map_err(drop_err)?;
-    surf.mask = region.as_ref();
-    surf.contact = picked.as_ref().map(|p| &p.mask);
+    surf.contact = region.as_ref();
+    surf.faces = picked.as_ref().map(|p| &p.mask);
+    // A contact on the range's border is kept over air alone (D166): the material before the
+    // operation, which the pieces' clearance may already have built.
+    let border = match (&region, &material) {
+        (None, _) => None,
+        (Some(_), Some(m)) => Some(m.clone()),
+        (Some(_), None) => Some(body::material(ctx, axis, surf.grown().diameter() / 2.0)?),
+    };
+    surf.border = border.as_ref();
     let spacing = sample_spacing(surf.grown(), surf.smallest_radius());
     let rings = boundary_rings(&r.boundary, ctx, surf.grown().diameter() / 2.0).map_err(|msg| {
         StrategyError::new(
@@ -680,6 +695,15 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         });
     }
     let top = stock.max.z;
+    // A slope range cuts the passes into runs on either side of the other range's bands: with
+    // keep-down links, each run is followed by the nearest run that starts within the keep-down
+    // budget of its end, where there is one (`near_first`), so that the links join neighbouring
+    // runs of the next passes instead of crossing the band.
+    let chains = if ctx.keep_down && r.slope.is_some() {
+        near_first(chains, crate::keep_down_budget(d))
+    } else {
+        chains
+    };
     let chains: Vec<Chain> = chains
         .into_iter()
         .map(|mut points| {
@@ -963,4 +987,75 @@ fn rings_box(rings: &[Vec<Vec<Vec2>>]) -> (Vec2, Vec2) {
         hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
     }
     (lo, hi)
+}
+
+/// `chains` in cutting order for keep-down links: from the first, each next the one not yet
+/// taken whose start lies nearest the end of the one before, within `reach` in the plan (the
+/// lowest index on a tie), else the lowest index not yet taken. The starts are held in square
+/// buckets of side `reach`, so a step looks only at the buckets around the end.
+fn near_first(chains: Vec<Vec<Vec3>>, reach: f64) -> Vec<Vec<Vec3>> {
+    if !(reach.is_finite() && reach > 0.0) || chains.len() < 3 {
+        return chains;
+    }
+    let bucket = |p: Vec2| ((p.x / reach).floor() as i64, (p.y / reach).floor() as i64);
+    let mut buckets: std::collections::BTreeMap<(i64, i64), std::collections::BTreeSet<usize>> =
+        std::collections::BTreeMap::new();
+    for (k, c) in chains.iter().enumerate() {
+        if let Some(p) = c.first() {
+            buckets.entry(bucket(p.xy())).or_default().insert(k);
+        }
+    }
+    let mut left: std::collections::BTreeSet<usize> = (0..chains.len()).collect();
+    let mut order: Vec<usize> = Vec::with_capacity(chains.len());
+    let take = |k: usize,
+                buckets: &mut std::collections::BTreeMap<
+        (i64, i64),
+        std::collections::BTreeSet<usize>,
+    >,
+                left: &mut std::collections::BTreeSet<usize>,
+                order: &mut Vec<usize>| {
+        left.remove(&k);
+        if let Some(p) = chains.get(k).and_then(|c| c.first())
+            && let Some(b) = buckets.get_mut(&bucket(p.xy()))
+        {
+            b.remove(&k);
+        }
+        order.push(k);
+    };
+    let mut next = 0usize;
+    while let Some(k) = Some(next)
+        .filter(|k| left.contains(k))
+        .or_else(|| left.first().copied())
+    {
+        take(k, &mut buckets, &mut left, &mut order);
+        let Some(end) = chains.get(k).and_then(|c| c.last()).map(|p| p.xy()) else {
+            continue;
+        };
+        let (bx, by) = bucket(end);
+        let mut best: Option<(f64, usize)> = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                let Some(set) = buckets.get(&(bx + dx, by + dy)) else {
+                    continue;
+                };
+                for &j in set {
+                    let Some(p) = chains.get(j).and_then(|c| c.first()) else {
+                        continue;
+                    };
+                    let dist = (p.xy() - end).length();
+                    if dist <= reach
+                        && best.is_none_or(|(bd, bj)| dist < bd || (dist == bd && j < bj))
+                    {
+                        best = Some((dist, j));
+                    }
+                }
+            }
+        }
+        next = best.map_or(usize::MAX, |(_, j)| j);
+    }
+    let mut slots: Vec<Option<Vec<Vec3>>> = chains.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|k| slots.get_mut(k).and_then(Option::take))
+        .collect()
 }

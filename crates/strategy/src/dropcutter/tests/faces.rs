@@ -179,6 +179,44 @@ fn a_picked_face_no_pass_touches_is_said_with_why() {
     assert!(unreachable(&p).is_empty(), "{:?}", p.diagnostics);
 }
 
+/// Picked faces and a slope range together: a location is kept only where its contact lies on
+/// a picked face and on a facet in the range. The top, picked but flat, is said as outside the
+/// range; the right slope is cut alone, and its border contacts stay strict for the picked
+/// faces (the wall beside its foot is left out, over air or not).
+#[test]
+fn a_picked_raster_with_a_slope_range_cuts_where_both_keep() {
+    let (c, part) = picked(&[TOP, RIGHT_SLOPE]);
+    let mut r = raster(0.5);
+    r.slope = Some(Slope {
+        min_deg: Some(10.0),
+        max_deg: Some(30.0),
+    });
+    let p = plan(&r, &c, &part).unwrap();
+    let u = unreachable(&p);
+    assert_eq!(u.len(), 1, "{u:?}");
+    assert_eq!(
+        u[0].pointer,
+        "/setups/0/operations/0/geometry/select/faces/0"
+    );
+    assert!(
+        u[0].message.contains("outside the operation's range"),
+        "{}",
+        u[0].message
+    );
+    let theta = m::atan2(2.0, 7.0);
+    let side = 3.0 * m::sin(theta);
+    let low = 1.0 - 3.0 * (1.0 - m::cos(theta));
+    let pts = tips(&p);
+    assert!(pts.len() > 10, "{}", pts.len());
+    for q in &pts {
+        assert!(
+            q.x >= 7.0 + side - 0.01 && q.x <= 14.0 + side + 0.01,
+            "{q} touches no part of the right slope"
+        );
+        assert!(q.z >= low - 1e-6, "{q} below the foot of the slope ({low})");
+    }
+}
+
 /// Picked faces none of which any pass touches leave nothing to cut: an error at the selection,
 /// after the warnings would have said why.
 #[test]

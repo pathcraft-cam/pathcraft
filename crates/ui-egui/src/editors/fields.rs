@@ -67,6 +67,10 @@ pub(crate) struct OpContext {
     /// An inlay's plug (M5.40): its row of what it shares with its pocket
     /// (`crate::inlay::plug_row`), shown in place of the values the plug takes from it.
     pub plug: Option<Field>,
+    /// A pocket linked to the carving whose floor it clears (M2n.5, `pocket.clears`): its row
+    /// of what it takes from the carving (`floor_clearing::follows_row`), shown in place of the
+    /// geometry, the Bottom and the Allowance XY.
+    pub follows: Option<Field>,
     /// The operation reads no part (M2m.15): engraved text, or a pocket that clears a
     /// V-carving; its part choice is never required.
     pub reads_no_part: bool,
@@ -1031,6 +1035,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             if let Some(row) = &c.plug {
                 own = vec![row.clone()];
                 own.extend(crate::inlay::plug_fields(&k));
+                // Its floor is cleared as a carving's is (M2n.5).
+                own.extend(c.floor_clearing.clone());
             }
             (own, Vec::new())
         }
@@ -1271,6 +1277,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             out.push(Field::section("Geometry selection", vec![part]));
             geometry_advanced.push(selection);
         }
+        // A linked pocket takes its part and regions from its carving (M2n.5).
+        "pocket" if c.follows.is_some() => out.push(Field::section(
+            "Geometry selection",
+            c.follows.iter().cloned().collect(),
+        )),
         _ => out.push(Field::section(
             "Geometry selection",
             vec![part, selection, select_geometry],
@@ -1279,7 +1290,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     if !own.is_empty() {
         out.push(Field::section(&super::kind_title(kind), own));
     }
-    let mut depth = if c.plug.is_some() {
+    // A linked pocket's floor and wall allowance are its carving's.
+    let follows = kind == "pocket" && c.follows.is_some();
+    let mut depth = if c.plug.is_some() || follows {
         Vec::new()
     } else {
         vec![bottom]
@@ -1356,7 +1369,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 }),
         ),
     }
-    if walls || own_entries {
+    if follows {
+        // The wall allowance is its carving's.
+    } else if walls || own_entries {
         heights.push(
             Field::num("Allowance XY (mm)", "/heights/allowance_xy")
                 .default_text("0")

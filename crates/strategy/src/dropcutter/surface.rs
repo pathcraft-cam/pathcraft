@@ -16,7 +16,6 @@ use super::body::Kind;
 use super::body::Material;
 use super::body::Piece;
 use crate::contact::ContactMask;
-use crate::slope::SlopeRegion;
 use std::collections::BTreeSet;
 
 /// How far (mm) a straight move may dip below the cutter-location surface between two samples:
@@ -77,15 +76,20 @@ pub struct Surface<'a> {
     limit: usize,
     /// Points raised to the floor: the first one and how many.
     pub floored: Option<(Vec2, usize)>,
-    /// Where the passes may cut (a slope region, D53); `None`: everywhere. The refinement of a
-    /// move between two samples never consults it: its upper bounds and mid-points are the
-    /// surface's own, so a stretch outside the mask between two samples inside it stays on the
-    /// surface.
-    pub mask: Option<&'a SlopeRegion>,
-    /// Where the passes may cut by their contact (picked faces, M2m.5, `crate::contact`): a
-    /// sample whose cutter touches the part elsewhere is left out, as one outside `mask` is,
-    /// with the same refinement between samples. `None`: everywhere.
+    /// Where the passes may cut, by their cutter's contact with the part (a slope range, D160;
+    /// `crate::contact`): a sample whose cutter touches the part elsewhere is left out. The
+    /// refinement of a move between two kept samples never consults it: its upper bounds and
+    /// mid-points are the surface's own, so a stretch outside it between two samples inside it
+    /// stays on the surface. `None`: everywhere.
     pub contact: Option<&'a ContactMask>,
+    /// What stands before the operation, for a contact on `contact`'s border: kept where the
+    /// cutter beyond the border overlaps none of it (D166, [`ContactMask::over_air`]).
+    pub border: Option<&'a Material>,
+    /// Where the passes may cut by their contact with picked faces (M2m.5, `crate::contact`):
+    /// a sample whose cutter touches the part elsewhere, or on the border of the picked faces,
+    /// is left out, as one outside `contact` is, with the same refinement between samples.
+    /// `None`: everywhere.
+    pub faces: Option<&'a ContactMask>,
     /// The labels (picked faces) the kept samples' contacts lie on.
     pub reached: BTreeSet<u32>,
     /// The tool above its flutes (shank, holder), each piece grown by the radial allowance.
@@ -279,8 +283,9 @@ impl<'a> Surface<'a> {
             budget,
             limit: budget,
             floored: None,
-            mask: None,
             contact: None,
+            border: None,
+            faces: None,
             reached: BTreeSet::new(),
             body: Vec::new(),
             grid: None,
@@ -503,8 +508,9 @@ impl<'a> Surface<'a> {
             budget: self.limit,
             limit: self.limit,
             floored: None,
-            mask: self.mask,
             contact: self.contact,
+            border: self.border,
+            faces: self.faces,
             reached: BTreeSet::new(),
             body: self.body.clone(),
             grid: self.grid,
@@ -674,20 +680,26 @@ impl<'a> Surface<'a> {
         Ok((a, za, b, off_part))
     }
 
-    /// The tip height at `p` where a pass may cut: `None` outside the mask (without a query),
-    /// where the cutter's contact lies outside `contact`, and where the cutter has no part
-    /// beneath it, which the flag tells apart (true: no part). A kept sample's contact counts
-    /// its faces as reached.
+    /// The tip height at `p` where a pass may cut: `None` where the cutter's contact lies
+    /// outside `contact` (on its border: unless over air, `border`) or outside `faces`, and
+    /// where the cutter has no part beneath it, which the flag tells apart (true: no part). A
+    /// kept sample's contact counts the picked faces it lies on as reached.
     fn sample(&mut self, p: Vec2) -> Result<(Option<f64>, bool), SurfaceError> {
-        if let Some(mask) = self.mask
-            && !mask.contains(p)
-        {
-            return Ok((None, false));
-        }
         let Some((z, c)) = self.at_contact(p)? else {
             return Ok((None, true));
         };
         if let Some(mask) = self.contact {
+            let mut on = mask.labels(&c);
+            if on.is_empty()
+                && let Some(m) = self.border
+            {
+                on = mask.over_air(&c, p, self.grown.diameter() / 2.0, z, m);
+            }
+            if on.is_empty() {
+                return Ok((None, false));
+            }
+        }
+        if let Some(mask) = self.faces {
             let on = mask.labels(&c);
             if on.is_empty() {
                 return Ok((None, false));
