@@ -424,3 +424,36 @@ fn the_tools_length_is_judged_over_the_depth_past_the_axis() {
     assert_eq!(out.unwrap()["value"]["report"]["pass"], true);
     assert!(text.is_some());
 }
+
+/// A workpiece-frame fixture beyond the joint's axis is resolved in the operation frame like
+/// one above it (§12.1: the fixtures over their whole extent, on both sides of the axis). A
+/// clamp beside the bar whose top lies 2 mm below the axis: the slot cut to 1 mm below the
+/// axis passes over it, and the slot cut to 4 mm below runs into it, which the oracle reports
+/// by name; no program is written.
+#[test]
+fn a_fixture_beyond_the_axis_is_seen_by_a_cut_past_it() {
+    let clamped = |bottom: f64| {
+        edited(slot_job(bottom, 5.0), |job| {
+            job["setups"][0]["fixtures"] = json!([{ "name": "far clamp", "shape": { "box": {
+                "min": [6, HALF, -9], "max": [18, HALF + 6.0, -2] } } }]);
+        })
+    };
+    let over = clamped(-1.0);
+    let (out, text) = run(&over);
+    let out = out.unwrap();
+    assert_eq!(out["value"]["report"]["pass"], true, "{out:#}");
+    assert_eq!(findings(&out), Vec::<String>::new());
+    assert!((lowest(&over) + 1.0).abs() < 1e-9, "{}", lowest(&over));
+    assert!(text.is_some());
+
+    let (out, text) = run(&clamped(-4.0));
+    let e = out.unwrap_err();
+    assert_eq!(e.code, "verification_failed", "{e:?}");
+    assert!(
+        e.diagnostics
+            .iter()
+            .any(|d| d.code == "fixture_contact" && d.message.contains("far clamp")),
+        "{e:?}"
+    );
+    assert!(text.is_none(), "a program was written");
+}
