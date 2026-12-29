@@ -74,6 +74,11 @@ fn every_coordinate_origin_has_words() {
 }
 
 #[test]
+fn every_fixture_frame_has_words() {
+    covers(&FIXTURE_FRAME);
+}
+
+#[test]
 fn every_work_offset_has_words() {
     covers(&REGISTER);
 }
