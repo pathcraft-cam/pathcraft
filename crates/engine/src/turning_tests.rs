@@ -939,8 +939,122 @@ fn a_wrapped_setup_without_a_derived_part_is_refused_alike_by_both() {
         )
         .map(|_| ())
         .unwrap_err();
-        assert_eq!(e.code, code::UNSUPPORTED, "{pointer}: {e:?}");
+        let expected = if pointer.ends_with("/tool_axis") {
+            code::UNSUPPORTED_AXIS_MODE
+        } else {
+            code::UNSUPPORTED
+        };
+        assert_eq!(e.code, expected, "{pointer}: {e:?}");
         assert_eq!(e.message, message, "{pointer}");
         assert_eq!(e.location, Some(loaded.locate(pointer)), "{pointer}: {e:?}");
     }
+}
+
+/// The engine's rule for a wrapped setup (`pipeline::wrapped_part_refusal`) and the reference's
+/// own (`pathcraft_reference::wrap`) do not drift apart: for every operation kind and profile
+/// side as a wrapped operation, an operation that is not wrapped beside a wrapped one, and a
+/// second radius, the reference refuses exactly where the engine's rule does, with the same
+/// code at the same pointer. (The jobs are edited after loading: the job's validation refuses
+/// some of them before either is asked.)
+#[test]
+fn the_wrapped_setups_rule_is_the_references() {
+    use pathcraft_job::OpKind;
+    use pathcraft_job::ToolAxis;
+    let kinds = [
+        json!({ "facing": {} }),
+        json!({ "profile": { "side": "inside" } }),
+        json!({ "profile": { "side": "on" } }),
+        json!({ "profile": { "side": "outside" } }),
+        json!({ "pocket": {} }),
+        json!({ "drill": {} }),
+        json!({ "dropcutter": { "stepover": 1 } }),
+        json!({ "waterline": {} }),
+        json!({ "zlevel": {} }),
+        json!({ "adaptive": {} }),
+        json!({ "engrave": {} }),
+        json!({ "vcarve": {} }),
+        json!({ "chamfer": { "width": 0.5 } }),
+        json!({ "thread": { "pitch": 1, "major_d": 6 } }),
+        json!({ "laser_line": { "power": 50 } }),
+        json!({ "laser_fill": { "power": 50 } }),
+        json!({ "rotary_rough": {} }),
+        json!({ "rotary_finish": { "stepover": 1 } }),
+    ];
+    // Every variant of `OpKind` is among them: a new kind fails here until it is added.
+    let mut names = std::collections::BTreeSet::new();
+    let mut cases: Vec<(String, bool, Vec<pathcraft_job::Operation>)> = Vec::new();
+    let base = |f: &Files| {
+        let (c, _) = ctx(f);
+        let loaded = loaded(&c);
+        let g = pipeline::generate(&c, &loaded, None).unwrap();
+        let machine = pipeline::machine(&c, &loaded).unwrap().clone();
+        (loaded, g, machine)
+    };
+    let (rect, rect_g, machine) = base(&pocket(3.0));
+    let (round, round_g, _) = base(&holes());
+    let op = rect.job.setups[0].operations[0].clone();
+    for k in &kinds {
+        let kind: OpKind = serde_json::from_value(k.clone()).unwrap_or_else(|e| panic!("{k}: {e}"));
+        names.insert(kind.name());
+        let drill = matches!(kind, OpKind::Drill(_));
+        let mut o = if drill {
+            round.job.setups[0].operations[0].clone()
+        } else {
+            op.clone()
+        };
+        o.kind = kind;
+        cases.push((k.to_string(), drill, vec![o]));
+    }
+    assert_eq!(names.len(), 16, "{names:?}");
+    let mut fixed = op.clone();
+    fixed.tool_axis = ToolAxis::default();
+    cases.push(("not wrapped".to_owned(), false, vec![op.clone(), fixed]));
+    let mut other = op.clone();
+    other.tool_axis = ToolAxis::Wrapped {
+        joint: "A".to_owned(),
+        radius: Some(12.0),
+    };
+    cases.push(("a second radius".to_owned(), false, vec![op.clone(), other]));
+    let mut off = op.clone();
+    off.enabled = false;
+    off.kind = serde_json::from_value(json!({ "engrave": {} })).unwrap();
+    cases.push((
+        "a disabled engraving".to_owned(),
+        false,
+        vec![op.clone(), off],
+    ));
+
+    let (mut refused, mut derived) = (0, 0);
+    for (name, drill, ops) in cases {
+        let (loaded, g) = if drill {
+            (&round, &round_g)
+        } else {
+            (&rect, &rect_g)
+        };
+        let mut job = loaded.job.clone();
+        job.setups[0].operations = ops;
+        let drawings = pipeline::drawings(&g.parts, g.context.wcs_origin).unwrap();
+        let view = |id: &str| -> Option<pathcraft_reference::PartView> {
+            Some(pathcraft_reference::PartView {
+                curves: Some(drawings.get(id)?.as_slice()),
+                top: 0.0,
+                solid: None,
+            })
+        };
+        let reference = pathcraft_reference::wrap::setup_cylinder(&job, 0, &machine)
+            .and_then(|cyl| pathcraft_reference::wrap::wrapped_removals(&job, 0, &cyl, &view))
+            .map(|_| ())
+            .map_err(|e| (e.code, e.pointer));
+        let engine = match pipeline::wrapped_part_refusal(&job.setups[0]) {
+            Some((code, field, _)) => Err((code, format!("/setups/0{field}"))),
+            None => Ok(()),
+        };
+        assert_eq!(engine, reference, "{name}");
+        match engine {
+            Ok(()) => derived += 1,
+            Err(_) => refused += 1,
+        }
+    }
+    // Pocket, drill, the inside profile, the profile on the curves and the disabled engraving.
+    assert_eq!((derived, refused), (5, 16));
 }

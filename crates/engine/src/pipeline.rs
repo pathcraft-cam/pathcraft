@@ -1633,8 +1633,8 @@ fn verification_part(
             // (D33). What it does not model (an operation that is not wrapped among them, an
             // engraving, overlapping removals) is its `unsupported`, at its pointer.
             if wraps(s) {
-                if let Some((field, message)) = derived_part_refusal(s) {
-                    return Err(CommandError::new(code::UNSUPPORTED, message).at(at(&field)));
+                if let Some((code, field, message)) = wrapped_part_refusal(s) {
+                    return Err(CommandError::new(code, message).at(at(&field)));
                 }
                 let drawings = drawings(parts, context.wcs_origin)?;
                 let view = |id: &str| -> Option<pathcraft_reference::PartView> {
@@ -1709,9 +1709,13 @@ fn wraps(s: &pathcraft_job::Setup) -> bool {
 /// Why the reference's wrapped part (`pathcraft_reference::wrap`, "Where it stops") cannot be
 /// derived for setup `s`, as far as the setup alone says: every enabled operation is wrapped,
 /// about one joint with one radius, and is a pocket, an inside profile, a profile on the
-/// curves or a drill. The pointer within the setup is the one the reference refuses at. What
-/// it refuses from the drawing, the stock or the machine it says itself, at Calculate.
-fn wrapped_part_refusal(s: &pathcraft_job::Setup) -> Option<(String, String)> {
+/// curves or a drill. The error code and the pointer within the setup are the ones the
+/// reference refuses with (an operation that is not wrapped is `unsupported_axis_mode`, rule
+/// 7); a test holds the two together. What it refuses from the drawing, the stock or the
+/// machine it says itself, at Calculate.
+pub(crate) fn wrapped_part_refusal(
+    s: &pathcraft_job::Setup,
+) -> Option<(&'static str, String, String)> {
     use pathcraft_job::OpKind;
     use pathcraft_job::ProfileSide;
     use pathcraft_job::ToolAxis;
@@ -1722,6 +1726,7 @@ fn wrapped_part_refusal(s: &pathcraft_job::Setup) -> Option<(String, String)> {
     for (j, o) in enabled() {
         let ToolAxis::Wrapped { joint, radius } = &o.tool_axis else {
             return Some((
+                code::UNSUPPORTED_AXIS_MODE,
                 format!("/operations/{j}/tool_axis"),
                 format!(
                     "operation `{}` is not wrapped, and the part of a setup with wrapped \
@@ -1733,6 +1738,7 @@ fn wrapped_part_refusal(s: &pathcraft_job::Setup) -> Option<(String, String)> {
         let this = (joint.as_str(), radius.map(f64::to_bits));
         if wrap.is_some_and(|w| w != this) {
             return Some((
+                code::UNSUPPORTED,
                 format!("/operations/{j}/tool_axis"),
                 format!(
                     "operation `{}` is wrapped about another joint or with another radius \
@@ -1758,6 +1764,7 @@ fn wrapped_part_refusal(s: &pathcraft_job::Setup) -> Option<(String, String)> {
             other => ("kind", format!("is a wrapped {}", other.name())),
         };
         return Some((
+            code::UNSUPPORTED,
             format!("/operations/{j}/{field}"),
             format!(
                 "operation `{}` {what}, and the part of a wrapped setup is derived from \
@@ -1778,7 +1785,7 @@ fn wrapped_part_refusal(s: &pathcraft_job::Setup) -> Option<(String, String)> {
 /// (M7.7): [`wrapped_part_refusal`] is the rule for it.
 pub fn derived_part_refusal(s: &pathcraft_job::Setup) -> Option<(String, String)> {
     if wraps(s) {
-        return wrapped_part_refusal(s);
+        return wrapped_part_refusal(s).map(|(_, field, message)| (field, message));
     }
     // The derived part (D36) covers table setups only: a rotary setup's drawings are read in
     // the operation frames of their angles (D65), which the reference does not turn.
@@ -1905,7 +1912,7 @@ pub fn drawing_judgement_refusal(job: &serde_json::Value, setup: usize) -> Optio
 }
 
 /// The setup's drawings in the workpiece frame, by part id, as the reference reads them.
-fn drawings(
+pub(crate) fn drawings(
     parts: &BTreeMap<String, PartGeom>,
     origin: Vec3,
 ) -> Result<BTreeMap<&str, Vec<pathcraft_geom::Polyline>>, CommandError> {
