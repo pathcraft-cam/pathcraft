@@ -486,6 +486,12 @@ impl Meter {
     }
 
     /// The operation of a line, if a span holds it.
+    /// The name of the operation whose span holds line `line` of file `file`, if any.
+    pub(crate) fn op_name(&self, file: usize, line: usize) -> Option<&str> {
+        let o = self.op_of(file, line)?;
+        self.ops.get(o).map(|(name, _)| name.as_str())
+    }
+
     fn op_of(&self, file: usize, line: usize) -> Option<usize> {
         let k = self
             .spans

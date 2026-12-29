@@ -70,6 +70,9 @@ pub(crate) struct OpContext {
     /// The operation reads no part (M2m.15): engraved text, or a pocket that clears a
     /// V-carving; its part choice is never required.
     pub reads_no_part: bool,
+    /// The operation's part is a 3D part (STL, STEP or 3MF; M2m.2): a profile's or a pocket's
+    /// bottom then defaults to the part's, as the job format has it.
+    pub solid: bool,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
@@ -929,10 +932,23 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             ],
         ),
         "waterline" => (
-            vec![slope_field(
-                &k,
-                "waterline from 45°, beside a raster up to 45°",
-            )],
+            vec![
+                slope_field(&k, "waterline from 45°, beside a raster up to 45°"),
+                // M2m.9: the levels spaced by the surface's slope.
+                Field::num("Stepover along surface (mm)", &format!("{k}/stepover"))
+                    .default_text("from the step down")
+                    .hint(&format!(
+                        "Distance between levels along the surface, in {}",
+                        c.units.length()
+                    ))
+                    .tooltip(
+                        "Empty (the default): the levels lie evenly, at most the step down \
+                         apart. Set: they lie closer over shallow faces, so that at most this \
+                         much of the surface lies between two levels (this times the sine of \
+                         the slope apart), and still at most the step down apart. Above 0 and \
+                         at most the tool diameter.",
+                    ),
+            ],
             vec![
                 dir(),
                 Field::new("Flat-area levels", &format!("{k}/flat_levels"), Kind::Bool)
@@ -1027,6 +1043,15 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                  the tool axis: a bevel whose tip (its depth plus the tip offset below the \
                  edge) would run below this height is an error, as for the edge of a pocket's \
                  or a step's floor.",
+            ),
+        // On a 3D part the picked faces, or the part's outline, give the depth (M2m.2).
+        "profile" | "pocket" if c.solid => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("part bottom")
+            .hint("The lowest the tool tip goes")
+            .tooltip(
+                "Default: the lowest point of the picked faces, or of the part for its \
+                 outline. Set, the cut stops at this height, in the workpiece frame along the \
+                 tool axis.",
             ),
         _ if planar => Field::req("Bottom (mm)", "/heights/bottom")
             .hint("Depth of the cut, in the workpiece coordinates")
@@ -2177,6 +2202,20 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                     Variant::with("chamfer", vec![body_d(), angle(), tip("/tip_d")]),
                     Variant::with("engraver", vec![body_d(), angle(), tip("/tip_flat")]),
                     Variant::with("thread_mill", thread_mill_fields()),
+                    // A twist drill (D151): its diameter and the point's included angle, which
+                    // has no default.
+                    Variant::with(
+                        "drill",
+                        vec![
+                            d(),
+                            Field::req("Point angle (deg)", "/point_angle")
+                                .hint("The point's included angle: 118, 135")
+                                .tooltip(
+                                    "Above 0 and below 180 degrees, as the drill maker states \
+                                     it. No operation drills with a drill yet.",
+                                ),
+                        ],
+                    ),
                 ],
             },
         )
