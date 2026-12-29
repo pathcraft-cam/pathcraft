@@ -20,7 +20,7 @@
 //! (`turning`, M7.6: in pieces within a bound, timed in G93 and G94); fixtures, shank and holder;
 //! leftover judged against the achievable surface; the radial engagement ([`engagement`]);
 //! laser programs ([`laser`]). What it does not simulate (the checks a rotary setup does not
-//! judge yet, the head and the burnt track of a laser program with the part turned, M7.8) is an
+//! judge yet, the burnt track of a turned laser move without a wrapped drawing, M7.22) is an
 //! explicit `block` finding
 //! (`invalid_input`, `unsupported_axis_mode`), never a silent pass.
 #![forbid(unsafe_code)]
@@ -48,6 +48,7 @@ mod hold;
 mod holder;
 mod input;
 pub mod laser;
+pub mod laser_rotary;
 pub mod par;
 mod play;
 pub mod profile;
@@ -56,6 +57,7 @@ pub mod ray_sweep;
 mod reach;
 mod report;
 mod rotary;
+mod scrap;
 pub mod solid;
 mod targets;
 pub mod thread;
@@ -91,6 +93,7 @@ pub use input::StockShape;
 pub use input::VerifyInput;
 pub use laser::LaserInput;
 pub use laser::LaserLine;
+pub use laser_rotary::Wrap;
 pub use play::StockPlayer;
 pub use report::FileReport;
 pub use report::Finding;
@@ -121,6 +124,8 @@ pub use verify::verify_laser;
 pub use verify::verify_laser_cancellable;
 pub use verify::verify_laser_focus;
 pub use verify::verify_laser_focus_cancellable;
+pub use verify::verify_laser_wrapped;
+pub use verify::verify_laser_wrapped_cancellable;
 pub use verify::verify_operations;
 pub use verify::verify_sequence;
 pub use verify::verify_sequence_cancellable;

@@ -24,3 +24,4 @@ serde_json.workspace = true
 pathcraft-gcode = { path = "../gcode" }
 pathcraft-mesh = { path = "../mesh" }
 pathcraft-oracle = { path = "../../oracle" }
+pathcraft-reference = { path = "../reference" }

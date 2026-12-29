@@ -22,6 +22,7 @@ mod changed;
 mod close;
 mod ergonomics;
 mod footer;
+mod format_parity;
 mod names;
 mod slopes;
 mod stock;
@@ -1600,7 +1601,8 @@ fn locating_a_message_opens_the_advanced_section_of_its_field() {
     assert_eq!(
         problem.location,
         Some(pathcraft_engine::Location::Job {
-            pointer: format!("{OP}/heights/allowance_xy")
+            pointer: format!("{OP}/heights/allowance_xy"),
+            at: None,
         })
     );
 
@@ -2020,4 +2022,75 @@ fn a_preset_without_a_material_is_edited_as_the_default() {
         fields[0].placeholder.as_deref(),
         Some(fields::DEFAULT_PRESET)
     );
+}
+
+/// M2m.2: a profile's or a pocket's bottom on a 3D part is optional, the part's bottom by
+/// default as the job format has it; on a drawing it is required.
+#[test]
+fn the_bottom_on_a_3d_part_defaults_to_the_parts() {
+    for kind in ["profile", "pocket"] {
+        for solid in [false, true] {
+            let ctx = OpContext {
+                solid,
+                ..OpContext::default()
+            };
+            let mut bottom = None;
+            walk(&op_fields(kind, &ctx), false, &mut |f, _| {
+                if f.ptr == "/heights/bottom" {
+                    bottom = Some((required(f), f.placeholder.clone()));
+                }
+            });
+            let want = if solid {
+                (false, Some("part bottom".to_owned()))
+            } else {
+                (true, None)
+            };
+            assert_eq!(bottom, Some(want), "{kind} solid {solid}");
+        }
+    }
+    // The editors know the part: the block job's only part is an STL, the pocket job's a DXF;
+    // a part named by the operation is that one.
+    let new = json!({});
+    assert!(solid_job().state().op_part_is_solid("new-op", &new));
+    assert!(!pocket_job().state().op_part_is_solid("new-op", &new));
+    let named = json!({ "geometry": { "part": "block" } });
+    assert!(solid_job().state().op_part_is_solid("new-op", &named));
+    let other = json!({ "geometry": { "part": "elsewhere" } });
+    assert!(!solid_job().state().op_part_is_solid("new-op", &other));
+}
+
+/// D165: no operation editor offers a shared field its kind ignores
+/// (`pathcraft_job::OpKind::ignored_fields`), so the app never writes one the validator
+/// refuses; with or without a tool and a stock top known.
+#[test]
+fn no_editor_offers_a_field_its_kind_ignores() {
+    let with = OpContext {
+        tools: vec!["flat6".into()],
+        tool_d: Some(6.0),
+        stock_top: Some(0.0),
+        ..OpContext::default()
+    };
+    for kind in KINDS {
+        let body = match kind {
+            "dropcutter" => json!({ "stepover": 1 }),
+            "chamfer" => json!({ "width": 1 }),
+            "thread" => json!({ "major_d": 6, "pitch": 1 }),
+            "laser_line" | "laser_fill" => continue,
+            _ => json!({}),
+        };
+        let k: pathcraft_job::OpKind = serde_json::from_value(json!({ kind: body })).unwrap();
+        for ctx in [&with, &OpContext::default()] {
+            let mut offered = Vec::new();
+            walk(&op_fields(kind, ctx), false, &mut |f, _| {
+                offered.push(f.ptr.clone())
+            });
+            for field in k.ignored_fields() {
+                assert!(
+                    !offered.iter().any(|p| p == field.pointer()),
+                    "the {kind} editor offers {}, which its kind ignores",
+                    field.name()
+                );
+            }
+        }
+    }
 }
