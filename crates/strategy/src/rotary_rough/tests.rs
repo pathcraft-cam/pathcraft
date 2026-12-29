@@ -576,3 +576,33 @@ fn an_undercut_is_found_whatever_the_winding() {
     let (a, b) = (warn(&part), warn(&reversed));
     assert_eq!((&a.message, a.at), (&b.message, b.at));
 }
+
+#[test]
+fn a_shoulder_just_past_a_pass_is_no_undercut() {
+    // A shoulder from 12 down to 10 mm at x = 10.002: `MIN_STEP` past the pass at x = 10, so a
+    // line moved that far towards it lies in its wall's plane. The line moved the other way
+    // does not, and no place is counted.
+    let shaft = revolved_rows(
+        &[
+            (0.0, 0.0),
+            (10.0 + surface::MIN_STEP, 0.0),
+            (10.0 + surface::MIN_STEP, 2.0),
+            (30.0, 2.0),
+        ],
+        72,
+        |_| 12.0,
+    );
+    let plan = super::plan(
+        &rough(5.0 / 6.0, RotaryPasses::Around),
+        &rough_ctx(FLAT, 1.5),
+        &machine(),
+        &shaft,
+        14.0,
+    )
+    .unwrap();
+    assert!(
+        plan.diagnostics.iter().all(|d| d.code != UNREACHABLE),
+        "{:?}",
+        plan.diagnostics
+    );
+}

@@ -39,9 +39,11 @@
 //! **What the levels cannot reach** (warnings, with the first place):
 //! * `unreachable`: a radial line that, from the outside in, crosses the part's surface a
 //!   second time leaves the part there below where it entered it, whatever the triangles'
-//!   winding (`Radial::crossings`: crossings alternate, a grazed face is no crossing, and the
-//!   line is moved off planes through the sample), and has stock under part material (an
-//!   undercut seen from outside, or a bore): the radial tool cannot reach it. Counted on the surface trace's samples, away
+//!   winding (`Radial::crossings`: crossings alternate, a grazed face is no crossing), and has
+//!   stock under part material (an undercut seen from outside, or a bore): the radial tool
+//!   cannot reach it. A place counts when the lines `MIN_STEP` before and after it along the
+//!   axis both cross twice, so a wall in the plane of one of them (whose edges it meets without
+//!   passing through the part) does not make one. Counted on the surface trace's samples, away
 //!   from the part's ends along the axis by `MIN_STEP` (where the end faces lie along the line);
 //!   the message gives the count, the first place and the depth of its gap;
 //! * `off_part`: where the cutter has no part within its radius (a gap between two parts, a
@@ -292,11 +294,19 @@ fn undercuts(radial: &mut Radial<'_>, runs: &[Vec<Sample>]) -> Result<(), Strate
             continue;
         }
         radial.checkpoint()?;
-        let crossings = radial.crossings(s.at);
-        // From the outside in the line enters at the first crossing and leaves at the second:
-        // any second crossing has stock under part material.
-        let left = match (crossings.first(), crossings.get(1)) {
-            (Some(&outer), Some(&inner)) => Some((outer, inner)),
+        // Two lines, `MIN_STEP` before and after the sample along the axis: a wall in the plane
+        // of one (whose edges it meets without passing through the part) is in no plane of the
+        // other. From the outside in a line enters at its first crossing and leaves at its
+        // second: a second crossing on both has stock under part material.
+        let second = |dx: f64| {
+            let c = radial.crossings(s.at, dx);
+            match (c.first(), c.get(1)) {
+                (Some(&outer), Some(&inner)) => Some((outer, inner)),
+                _ => None,
+            }
+        };
+        let left = match (second(surface::MIN_STEP), second(-surface::MIN_STEP)) {
+            (Some(a), Some(_)) => Some(a),
             _ => None,
         };
         if let Some((outer, inner)) = left {

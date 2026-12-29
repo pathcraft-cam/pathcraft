@@ -1237,22 +1237,18 @@ impl<'a> Radial<'a> {
         (self.lo, self.hi)
     }
 
-    /// The radii, from the outside in, at which the radial line at `at`, moved `MIN_STEP` along
-    /// the axis (towards the part's middle), crosses the part's surface between the stock's
+    /// The radii, from the outside in, at which the radial line at `at`, moved `dx` along the
+    /// axis (and kept within the part's extent), crosses the part's surface between the stock's
     /// reach and the axis. A ray cast inwards from twice the stock's reach, each next search
     /// starting `MIN_STEP` past the last crossing (a crossing on a shared edge counts once), at
     /// most one per triangle. The crossings alternate, entering the part and leaving it, whatever
-    /// the triangles' winding: `Bvh::ray_hit` never meets a triangle the line grazes in its plane,
-    /// and the move off the sample's own place keeps the line out of the planes of faces through
-    /// it (a shoulder's wall in the plane of a pass), whose edges it would otherwise meet twice
-    /// without passing through the part.
-    pub(crate) fn crossings(&self, at: Param) -> Vec<f64> {
+    /// the triangles' winding, where the line is in no face's plane: `Bvh::ray_hit` never meets
+    /// a triangle the line grazes in its plane, but it meets the edges of a face whose plane holds
+    /// the line (a shoulder's wall) without the line passing through the part. A caller casts
+    /// lines at two places along the axis, which no one plane holds both of.
+    pub(crate) fn crossings(&self, at: Param, dx: f64) -> Vec<f64> {
         let w = self.turn.axis(at.q);
-        let x = if at.x + surface::MIN_STEP <= self.hi {
-            at.x + surface::MIN_STEP
-        } else {
-            at.x - surface::MIN_STEP
-        };
+        let x = (at.x + dx).max(self.lo).min(self.hi);
         let start = self.r_s + self.r_s;
         let mut out = Vec::new();
         let mut from = start;
