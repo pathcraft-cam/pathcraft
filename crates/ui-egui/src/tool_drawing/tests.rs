@@ -250,6 +250,8 @@ fn every_kind_has_the_dimensions_of_its_fields() {
             Cutter::Vbit { .. } | Cutter::Chamfer { .. } | Cutter::Engraver { .. } => {
                 want.extend([Dim::Angle, Dim::TipDiameter]);
             }
+            // Not drawn with its own dimensions yet (roadmap M2l.23).
+            Cutter::Drill { .. } => {}
             Cutter::ThreadMill { teeth, .. } => {
                 want.extend([Dim::Angle, Dim::NeckDiameter, Dim::NeckLength]);
                 if teeth > 1 {
@@ -733,6 +735,7 @@ pub(crate) fn poisoned(t: &Tool, x: f64) -> Vec<Tool> {
                     vec![d, angle, tip_d]
                 }
                 Cutter::Engraver { d, angle, tip_flat } => vec![d, angle, tip_flat],
+                Cutter::Drill { d, point_angle } => vec![d, point_angle],
                 Cutter::ThreadMill {
                     d,
                     form_angle,
