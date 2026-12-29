@@ -482,10 +482,13 @@ pub fn scallop(cutter: Cutter, passes: RotaryPasses, spacing: f64, rho: f64) -> 
         Cutter::Flat { .. } => 0.0,
         Cutter::Ball { .. } => big_r,
         Cutter::Bull { r, .. } => r,
+        // A drill is taken by no operation but `drill` (D151), and refused before any plan
+        // (`OpKind::takes_cutter`).
         Cutter::Vbit { .. }
         | Cutter::Chamfer { .. }
         | Cutter::Engraver { .. }
-        | Cutter::ThreadMill { .. } => return None,
+        | Cutter::ThreadMill { .. }
+        | Cutter::Drill { .. } => return None,
     };
     let flat = big_r - r;
     match passes {

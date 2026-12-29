@@ -45,6 +45,7 @@ pub mod thread;
 mod track;
 pub mod vcarve;
 pub mod waterline;
+pub mod wrap;
 pub mod zlevel;
 
 pub use context::Context;
@@ -124,6 +125,9 @@ pub mod code {
     /// A Z-level left out its pass along the stock edge, or cut only the stock's corners with
     /// it, where the passes inside it had cut the rest (an info, with the first level and place).
     pub const EDGE_PASS_REDUCED: &str = "edge_pass_reduced";
+    /// A Z-level left out small closed passes whose material the level's other passes cut
+    /// (an info, with the count, the first level and place).
+    pub const SLIVER_PASSES: &str = "sliver_passes";
     /// Feed modulation's scale reached a bound: moves that would need less than the smallest
     /// scale (a warning: their chip is above the nominal one), or more than the largest (an
     /// info), with the count and the first move.
@@ -699,6 +703,15 @@ pub fn flat_end_mill(ctx: &Context, operation: &str) -> Result<f64, StrategyErro
                 "{operation} cuts with a flat end mill only: tool T{} ({}) is a thread mill \
                  (cutter kind `thread_mill`), whose teeth cut a thread's form, not a flat floor \
                  and a vertical wall",
+                tool.number, tool.name
+            ),
+        )),
+        pathcraft_tool::Cutter::Drill { .. } => Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/tool", ctx.op_pointer),
+            format!(
+                "{operation} cuts with a flat end mill only: tool T{} ({}) is a drill (cutter \
+                 kind `drill`), which no operation takes yet",
                 tool.number, tool.name
             ),
         )),

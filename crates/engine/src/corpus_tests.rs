@@ -886,6 +886,58 @@ const ENTRIES_LASER_PROJECTED: &[Entry] = &[Entry {
     ]),
 }];
 
+/// The ruler corpus (M2m.14): a bar with two sloped faces ([`ruler`]) and the drawing of its
+/// tick marks ([`ruler_ticks`]), one job of two setups on a machine with a spindle and a laser
+/// head. `55-ruler` mills the bar (the `mill` setup); `56-ruler-marks` burns the ticks onto its
+/// slope and top (the `marks` setup of the same job, so it has no file of its own).
+const ENTRIES_RULER: &[Entry] = &[
+    Entry {
+        name: "55-ruler",
+        part: Source::Sheet(&[
+            Source::Dxf(|| dxf_curves(4, &ruler_ticks())),
+            Source::Stl(ruler),
+        ]),
+    },
+    Entry {
+        name: "56-ruler-marks",
+        part: Source::Sheet(&[]),
+    },
+];
+
+/// The ruler's size (mm): its length along X, its width along Y, its thickness, the width of
+/// each sloped face along Y and the height of its edges.
+pub(crate) const RULER: [f64; 5] = [120.0, 30.0, 6.0, 8.0, 2.0];
+
+/// The ruler's top at `y` (mm): flat in the middle, falling over the last [`RULER`]`[3]` mm on
+/// either side to the edge's height, a slope of 26.57° (1 in 2).
+pub(crate) fn ruler_z(y: f64) -> f64 {
+    let [_, w, t, s, e] = RULER;
+    let from_edge = y.min(w - y).clamp(0.0, s);
+    e + (t - e) * from_edge / s
+}
+
+/// The ruler of `55-ruler`: a prism along X, its two sloped faces and its flat top each one
+/// plane, on a grid of 10 mm along X.
+fn ruler() -> Mesh {
+    let [l, w, _, s, _] = RULER;
+    let xs: Vec<f64> = (0..=12).map(|i| l * f64::from(i) / 12.0).collect();
+    barrel_mesh_with(&xs, &[0.0, s, w - s, w], &|_, y| ruler_z(y))
+}
+
+/// The ruler's tick marks (mm, on the ruler's XY): a straight line across the front slope every
+/// 10 mm from x = 10 to 110, from 1 mm inside the edge to 2 mm short of the slope's top; every
+/// fifth one (x = 10, 60, 110) runs on over the slope's top edge, 3 mm onto the flat top.
+fn ruler_ticks() -> Vec<Curve> {
+    let s = RULER[3];
+    (1..=11)
+        .map(|i| {
+            let x = 10.0 * f64::from(i);
+            let end = if i % 5 == 1 { s + 3.0 } else { s - 2.0 };
+            (false, vec![(x, 1.0, 0.0), (x, end, 0.0)])
+        })
+        .collect()
+}
+
 /// The dome of `37-laser-dome` (mm): a 60 × 40 block 4 mm high whose top rises within 25 mm of
 /// (30, 20) as a paraboloid to 10 mm at its centre (25.6° steep at its rim), on a 1 mm grid.
 pub(crate) fn dome_z(x: f64, y: f64) -> f64 {
@@ -1903,6 +1955,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_LASER)
         .chain(ENTRIES_PROJECTED)
         .chain(ENTRIES_LASER_PROJECTED)
+        .chain(ENTRIES_RULER)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
         .chain(ENTRIES_FACES)
