@@ -40,6 +40,7 @@ pub mod profile;
 pub mod rest;
 pub mod rest3d;
 pub mod rotary_finish;
+pub mod rotary_rough;
 pub mod slope;
 pub mod thread;
 mod track;
@@ -545,8 +546,8 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
             format!("{} is planned by `laser::plan`", kind.name()),
         )),
         // They cut with a simultaneous tool axis only (`Job::validate`), whose chains carry a
-        // pose per point: rotary finishing plans them (`rotary_finish::plan`, on the machine's
-        // chain), and nothing links or posts them yet (roadmap M7.12, M7.15, M7.16).
+        // pose per point: `rotary_finish::plan` and `rotary_rough::plan` plan them on the
+        // machine's chain, and `job.run` does not run them yet (roadmap M7.16).
         OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{}/tool_axis", ctx.op_pointer),

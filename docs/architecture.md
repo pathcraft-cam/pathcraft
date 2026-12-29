@@ -2854,13 +2854,14 @@ are listed after this paragraph). Rotary roughing and finishing drop the cutter 
 drop-cutter takes any axis (§3). They are the operation kinds `rotary_rough` (radial levels
 from cylinder stock, `stepover` a fraction of the diameter) and `rotary_finish` (`stepover`
 in mm), each with `passes: around | along`; they take the `simultaneous` axis and it takes
-nothing else. Rotary finishing's pose chains start on the surface, their `material_above`
-the stock's largest distance from the axis above the first point, so linking enters them along
-the tool axis (a rapid to its standoff, a plunge at the plunge feed, refused for a tool that
-cannot plunge), and end with a radial move out to that distance. A part reaching beyond the
-stock is an error. With no in-process material read for a turning tool axis, rotary finishing
-takes the material before it as that whole cylinder, which its shank and holder stay outside
-(`crates/strategy/src/rotary_finish/`).
+nothing else. Their pose chains start on the surface, finishing's under the stock's largest
+distance from the axis and roughing's on their level, each with `material_above` (how far the
+material before it stands above the first point along the tool axis), so linking enters them
+along the tool axis (a rapid to its standoff, a plunge at the plunge feed, refused for a tool
+that cannot plunge); they end with a radial move out to that distance. A part reaching beyond
+the stock is an error. With no in-process material read for a turning tool axis, both take
+the material before them as that whole cylinder, which the shank and holder stay outside
+(`crates/strategy/src/rotary_finish/`, `crates/strategy/src/rotary_rough/`).
 
 * **Policies (D174; `offset` and `lean` planned in M7.31 and M7.33, `accessible` in M7.41–M7.45).** A machine with one rotary joint across its spindle has one free
   orientation: the tool axis may be any direction perpendicular to the joint, wherever the
