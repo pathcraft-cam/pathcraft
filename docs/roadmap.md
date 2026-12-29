@@ -1061,7 +1061,7 @@ Exit criteria:
 - [ ] Round trip: IR pose → post (`ik`) → parser → `oracle::fk` reproduces every pose within 1e-6 mm (M6.14's engine test over every rotary corpus program, against the pose of the joint values as written; M6.4's `fk`∘`ik` tests).
 - [ ] Owner hardware sign-off on the owner's Smoothieware machine with its rotary A axis. Before its rotary post is written, Smoothieware's rotary behaviour is verified on that machine (axis word, wrap and rollover, feed units for rotary moves) and recorded in gcode.md. LinuxCNC's simulator serves as the second reference (M6.2 before M6.15; M6.19).
 
-## M7 — Wrapped and simultaneous 4th axis (≈ 222 h, ±100 %)
+## M7 — Wrapped and simultaneous 4th axis (≈ 430 h, ±100 %)
 
 Blocked by: —
 
@@ -1070,9 +1070,19 @@ roughing and finishing around the A axis, `Simultaneous` blocks, joint-space sub
 inverse-time feed output; laser engraving wrapped onto a cylinder (≈ 8 h, after M5's laser and
 the wrapped engraving; owner, 2026-11-02).
 
+The 4th axis's full reach is part of M7 (D174; M7.24–M7.47): tool axes that do not cross the
+rotary axis (`offset`, `lean` and an axis chosen from the directions that reach each point),
+wrapped walls that are parallel or radial, drawings across the seam and regions all the way
+round, and cuts past the rotary axis (through features, work from two sides, the material
+carried between index positions). Its order is safety first: the tests and limits around the
+axis (M7.24–M7.26), the wrapped plane's seam (M7.27–M7.30), the policies with a constant
+offset or lean and the walls (M7.31–M7.35), the carried material and what stands on it
+(M7.36–M7.40), the accessible policy and the roughing beside it (M7.41–M7.45). Rejected: a
+small part in M7 with the rest in a later milestone, and research only.
+
 The design is [architecture §12.1](architecture.md#121-the-4th-axis-m6-m7); as in M6, a package
-that builds on text marked proposed there waits for the owner's answer. M7.6–M7.8 are the
-oracle's (D33) and land before the generator packages they judge. M7 builds on M6's rotary
+that builds on text marked proposed there waits for the owner's answer. M7.6–M7.8, M7.34 and
+M7.38 are the oracle's (D33) and land before the generator packages they judge. M7 builds on M6's rotary
 setups, tri-dexel stock and rotary post.
 
 | ID | Work package | h | Done |
@@ -1100,11 +1110,38 @@ setups, tri-dexel stock and rotary post.
 | M7.21 | Oracle (oracle-only session, D33; assigned by the owner): the tri-dexel sweep's time (D157), findings unchanged on every corpus program, `job.run` of examples 49 and 51 measured before and after (before M7.19) | 10 | |
 | M7.22 | Oracle (oracle-only session, D33; assigned by the owner): M5's geometric laser checks (the head against the stock, the beam's track) on rotary moves, which M7.8 refuses by name (D158; before M7.18) | 6 | |
 | M7.23 | Oracle (oracle-only session, D33; assigned by the owner): each move's per-point tool-tip spread (the highest and lowest tip speed along it over its average) reported as an info in the result, beside M7.6's tip speeds (D156) | 2 | |
+| M7.24 | Below the axis, tests first (D174): indexed cuts past the joint's axis hold as architecture §12.1 says (a slot deeper than the stock's radius, a flat below the centre, a pocket through the middle; depth a height in the operation frame), and `ir` and the post accept a move through the joint's axis with the joint standing still; whatever refuses or clamps is fixed here (after M6's indexed strategies) | 4 | |
+| M7.25 | `min_core` (shared change, `job`, then `strategy`): the optional field on wrapped and rotary operations, its default, the named error below it in `wrap`, `rotary_finish` and `rotary_rough`; schemas regenerated (additive, D27); values (the default): owner decides in this package (after M7.13–M7.15) | 4 | |
+| M7.26 | Wrapped drill through the diameter: depth along the tool axis, past the joint's axis and out of the far side, the exit declared to linking (after M7.13, M7.24) | 4 | |
+| M7.27 | The seam (`strategy::wrap`): curves whose ends coincide modulo the circumference stitched into one, so a region drawn split at the seam is one region; closed and periodic curves told apart (after M7.13) | 6 | |
+| M7.28 | Periodic curves: a profile along a curve that runs once round the axis with its side named along the axis, an engraving of a full ring with a blended join, the joint's turn count through the hints (after M7.27) | 6 | |
+| M7.29 | Regions all the way round between two periodic curves (a cam track, a wavy band): the planar offset on three periods with the middle one kept, islands, the pocket strategies on it (after M7.28) | 10 | |
+| M7.30 | One helix per depth level for a region all the way round on a `Continuous` joint; alternating passes on a limited one (after M7.29) | 4 | |
+| M7.31 | Shared change (`job`): the `simultaneous` policies `offset`, `lean` and `accessible` with their fields and ranges, `wrapped.walls`, validation (the least distance from the axis, twice the offset, is the strategies'); schemas regenerated (additive, D27); generation still `unsupported_axis_mode` (after M7.5) | 6 | |
+| M7.32 | Off-axis tests (`kin`, post, linking), no new behaviour expected: the deviation bound, the post's parts, inverse time and joint rates on poses whose tool axis misses the joint's axis, against densely sampled paths; the envelope across the joint; links and entries with the tip beside the axis (after M7.10–M7.12) | 4 | |
+| M7.33 | `rotary_finish` with `offset` and `lean`: the drop along a line that misses the axis, the reach and the depth relation, the shank and holder rule stated in the height along the tool, the scallop declared (after M7.14, M7.25, M7.31, M7.32) | 10 | |
+| M7.34 | Reference (oracle path, D36; oracle-only session, D33; assigned by the owner): the walls of a wrapped removal for `walls: parallel` and `walls: radial` beside M7.7's; values: owner decides in this package (before M7.35) | 8 | |
+| M7.35 | Wrapped walls (`strategy::wrap`): `parallel` (the joint at the feature's centre, the linear axis across it reaching the walls) and `radial` (the tool shifted by its radius along the edge's normal), the declared error of a radial wall on an oblique edge (after M7.13, M7.31, M7.34) | 12 | |
+| M7.36 | The generator's material carried across the index positions of a setup: a model in slices normal to the joint's axis, what each position removed taken off before the next plans, `material_above` from it; never the oracle's model (D33) (after M6's indexed strategies) | 16 | |
+| M7.37 | Through cuts from two sides: the first side stops short by an allowance, the second breaks through with an overlap; several index angles on one operation, or the operations written for the user (shared change, `job`, additive) (after M7.24, M7.36) | 8 | |
+| M7.38 | Oracle (oracle-only session, D33; assigned by the owner): whether a program that cuts the part free of its held end, or leaves less than a limit of material connecting it, is a finding, and of which severity; cuts past the joint's axis at an index position judged on the face they belong to; values: owner decides in this package (before M7.39) | 6 | |
+| M7.39 | Engine: the generator's `weak_section` warning and its error for a plan that cuts the part free, from M7.36's model (after M7.36, M7.38) | 6 | |
+| M7.40 | Wrapped engraving on a part that is not a cylinder: the wrap gives the place along the axis and the angle, the radial drop-cutter the radius, the depth radial below it (after M7.9, M7.13, M7.14) | 8 | |
+| M7.41 | Accessible directions (`strategy`): per surface point the band of tool axes across the joint that reach it, from the contact limit in closed form, the lean limit, and drops of cutter, shank and holder at a fixed set of angles against part and fixtures; the places `radial` fails; tests on sections with known bands (after M7.9, M7.31) | 16 | |
+| M7.42 | The `accessible` policy in `rotary_finish`: the axis held in the band and smoothed, the joint's rate and reversals, poses from the drop along the chosen axis, chains ending where the band is empty, `unreachable` and `lean_limited` (after M7.33, M7.41) | 16 | |
+| M7.43 | Shank and holder against the carried material instead of the whole stock cylinder, for the poses that reach into an undercut; entries from it (after M7.36, M7.42) | 16 | |
+| M7.44 | Index angles from the bands: the fewest angles that between them reach every point, as a cover of M7.41's bands, offered for an indexed roughing operation (after M7.41) | 12 | |
+| M7.45 | Roughing a part `radial` cannot reach everywhere: radial levels, then Z-level roughing at M7.44's angles on the carried material, in an order that leaves no thin web (after M7.15, M7.36, M7.44) | 12 | |
+| M7.46 | Corpus, parts generated in code: a shaft with a dovetail groove and one with a T-slot along the axis, a crank pin between two webs, a thin blade on the axis and the same blade twisted, a blade off the axis, a wheel with backswept vanes (straight, then twisted), a cam with a roller groove wider than its tool, a coarse worm, a keyway with `walls: parallel`, a bar slotted through from two sides; goldens, floors, the area each part reports `unreachable`, injected faults (a tip below `min_core`, a plan that cuts the part free) and the exit-criterion tests (after M7.26, M7.30, M7.35, M7.37, M7.39, M7.42, M7.43, M7.45) | 12 | |
+| M7.47 | Owner hardware check, with M7.20: a slot cut from 0° and from 180° (the step measures twice the Y zero's error), a keyway with `walls: parallel`, one pass with an `offset`; results in gcode.md (waits on the owner; after M7.46) | 2 | |
 
 Exit criteria:
 - [ ] Wrapped slot on cylinders of 3 diameters: depth error ≤ `tol.gouge`, width error ≤ 0.02 mm (M7.19's three corpus parts, measured by the oracle against M7.7's reference).
 - [ ] Every emitted rotary move: the oracle-reconstructed path stays within `linearize_tol` of the IR path (M7.16's engine test over every rotary corpus program, on M7.6's reconstructed path; M7.10's tests of the bound).
 - [ ] Inverse-time feed: each move's average tool-tip speed, reconstructed by the oracle, within 1 % of the IR feed (D156; M7.16's engine test on M7.6's tip speeds; M7.11's rounding tests), and each move's per-point spread reported (M7.23).
+- [ ] A slot wider than its tool with `walls: parallel`: width error ≤ 0.02 mm at every depth (M7.46's keyway, measured by the oracle against M7.34's reference).
+- [ ] Every corpus part with places no tool axis reaches reports them as `unreachable` with their area, at or below the part's recorded value, and nothing is skipped without it (M7.46; M7.42's tests).
+- [ ] A bar slotted through from two sides: no gouge on either face, and the plan leaves no web thinner than its allowance before the break-through (M7.46, on M7.36's model; M7.38's finding where the owner defines one).
 
 ## Open
 
