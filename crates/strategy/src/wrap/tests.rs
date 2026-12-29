@@ -695,11 +695,14 @@ fn a_region_split_at_the_seam_is_pocketed_as_one() {
                 (l.min(a), h.max(a))
             });
         assert!(lo < 180.0 && hi > 180.0 && hi - lo < 40.0, "{lo} {hi}");
+        // The joined pieces are named, for a caller that judges against the reference (D181).
+        assert_eq!(p.joined_at_seam, vec![0, 1]);
         let whole = {
             let h = m::PI * R;
             plan(&j, vec![rect(40.0, h - 4.0, 52.0, h + 4.0)]).0
         };
         assert_eq!(p.toolpath.chains.len(), whole.toolpath.chains.len());
+        assert!(whole.joined_at_seam.is_empty());
     }
 }
 

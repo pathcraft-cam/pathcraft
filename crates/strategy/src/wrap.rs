@@ -347,6 +347,11 @@ fn takes(select: &pathcraft_job::Selection, i: usize) -> bool {
 pub struct WrappedPlan {
     pub toolpath: PoseToolpath,
     pub diagnostics: Vec<Diagnostic>,
+    /// The drawing's curves that were joined across the seam into another (M7.27), by their
+    /// index in the drawing: empty for a drawing that crosses no seam. The reference (M7.7)
+    /// does not join them (D181), so a caller that judges the plan against it refuses a plan
+    /// that names any, `unsupported`, until the reference does.
+    pub joined_at_seam: Vec<usize>,
 }
 
 /// Plans `kind` on the unrolled plane `ctx` ([`unrolled_context`], its drawing set) and maps
@@ -380,6 +385,7 @@ pub fn plan_wrapped(
         ));
     }
     let mut ctx = ctx.clone();
+    let mut joined = Vec::new();
     // The drawing as the cylinder holds it: pieces joined across the seam (M7.27).
     if let Some(curves) = &ctx.planar {
         let s = seam::stitch(curves, TURN * wrap.radius)
@@ -401,6 +407,12 @@ pub fn plan_wrapped(
                 ),
             ));
         }
+        joined = s
+            .pieces
+            .iter()
+            .filter(|p| p.len() > 1)
+            .flat_map(|p| p.iter().copied())
+            .collect();
         ctx.planar = Some(s.curves);
     }
     // The stock covers the drawing in σ, and a turn more on either side.
@@ -458,6 +470,7 @@ pub fn plan_wrapped(
         chains.push(mapped);
     }
     Ok(WrappedPlan {
+        joined_at_seam: joined,
         toolpath: PoseToolpath {
             chains,
             reorder: plan.toolpath.reorder,
