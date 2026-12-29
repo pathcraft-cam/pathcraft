@@ -172,6 +172,23 @@ mod tests {
         move |k| m.get(k).cloned()
     }
 
+    /// A font the start screen would mark is present when the directory holds it as the
+    /// engine reads it, `<stem>.svg` or `<stem>.jhf` (D153).
+    #[test]
+    fn a_font_is_present_by_either_file() {
+        let dir = std::env::temp_dir().join(format!("pathcraft-fonts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!font_present(None, "lines"));
+        assert!(!font_present(Some(&dir), "lines"));
+        for ext in ["svg", "jhf"] {
+            let file = dir.join(format!("lines.{ext}"));
+            std::fs::write(&file, "font").unwrap();
+            assert!(font_present(Some(&dir), "lines"), "{ext}");
+            std::fs::remove_file(&file).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn the_config_directory_comes_from_the_environment() {
         // Absolute on the platform the test runs on: Windows wants a drive or a share.

@@ -23,7 +23,11 @@ use pathcraft_kin::JointKind;
 
 /// How far from perpendicular to the cylinder's axis a tool axis may be (the cosine): the
 /// forward kinematics' rounding of a quarter turn, not a tolerance on motion.
-const PERPENDICULAR: f64 = 1e-9;
+pub(crate) const PERPENDICULAR: f64 = 1e-9;
+/// How far two copies of one line (a cylinder's axis and the rotary joint's, from the same job)
+/// may differ: in direction (the cross product of their unit vectors) and in place (relative to
+/// `1 + |pivot|`). An identity check, so rounding alone, not a tolerance on motion.
+pub(crate) const SAME_LINE: f64 = 1e-9;
 
 /// The clearance cylinder of a rotary setup, with the stock's extent along its axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -112,14 +116,14 @@ pub(crate) fn clearance_cylinder(
     };
     // The cylinder and the joint come from the same job: this is an identity check of two
     // copies of one line, not a tolerance on motion, so it allows only rounding.
-    let same_dir = axis.get().cross(joint.dir.get()).length() <= 1e-9;
+    let same_dir = axis.get().cross(joint.dir.get()).length() <= SAME_LINE;
     let c = Cylinder {
         point,
         axis,
         radius,
         along: (0.0, 0.0),
     };
-    if !same_dir || c.distance(pivot) > 1e-9 * (1.0 + pivot.length()) {
+    if !same_dir || c.distance(pivot) > SAME_LINE * (1.0 + pivot.length()) {
         return Err((
             code::INVALID_INPUT,
             format!(
@@ -154,7 +158,7 @@ pub(crate) fn clearance_cylinder(
             radius: sr,
             length,
         } => {
-            if sa.get().cross(axis.get()).length() > 1e-9 || c.distance(base) + sr > inner {
+            if sa.get().cross(axis.get()).length() > SAME_LINE || c.distance(base) + sr > inner {
                 return Err((
                     code::INVALID_INPUT,
                     format!(

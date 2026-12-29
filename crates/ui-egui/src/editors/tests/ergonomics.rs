@@ -274,7 +274,14 @@ fn a_new_items_editor_has_add_reset_all_and_close() {
         click(&mut h, close);
         assert!(is_open(&h));
         click(&mut h, crate::editors::DISCARD);
-        assert_eq!(h.state().log().len(), n, "{close} runs no command");
+        // Nothing sent: at most the field's check on leaving it (`job.validate`, which reads),
+        // now that a new setup starts complete from the current one (M2m.15).
+        let sent: Vec<&str> = h.state().log()[n..]
+            .iter()
+            .map(|r| r.id.as_str())
+            .filter(|id| *id != "job.validate" && !crate::actions::READS.contains(id))
+            .collect();
+        assert!(sent.is_empty(), "{close} runs no command: {sent:?}");
         assert!(!is_open(&h), "{close} left the editor open");
 
         // Opened again, the edit is gone.

@@ -60,6 +60,8 @@ pub struct MachineSummary {
     pub dialect: String,
     /// Every axis, in the order of the machine file.
     pub axes: Vec<AxisSummary>,
+    /// The kinds of head it carries (M2m.15): `spindle`, then `laser` when it has one.
+    pub heads: Vec<String>,
     /// The spindle's slowest and fastest speed, rpm (M2l.19: what a feed estimate's speed is
     /// held within).
     pub min_rpm: f64,
@@ -120,6 +122,7 @@ impl Command for List {
                         { "name": "Y", "kind": "linear", "dir": [0.0, 1.0, 0.0], "min": 0.0, "max": 300.0 },
                         { "name": "Z", "kind": "linear", "dir": [0.0, 0.0, 1.0], "min": -80.0, "max": 0.0 }
                     ],
+                    "heads": ["spindle"],
                     "min_rpm": 8000.0,
                     "max_rpm": 24000.0,
                     "max_cut": 4000.0,
@@ -181,6 +184,10 @@ impl Command for List {
                                     removable: *removable,
                                 },
                             })
+                            .collect(),
+                        heads: std::iter::once("spindle")
+                            .chain(m.laser.as_ref().map(|_| "laser"))
+                            .map(str::to_owned)
                             .collect(),
                         min_rpm: m.spindle.min_rpm,
                         max_rpm: m.spindle.max_rpm,

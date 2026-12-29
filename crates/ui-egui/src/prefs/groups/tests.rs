@@ -176,7 +176,10 @@ fn the_search_finds_rows_by_label_words_and_group() {
     assert!(f.drawn().is_empty());
     let mut s = f.script();
     s.type_into(SEARCH, "");
-    assert_eq!(f.h.query_all_by_label_contains(GROUP_ENTRY).count(), 7);
+    assert_eq!(
+        f.h.query_all_by_label_contains(GROUP_ENTRY).count(),
+        Group::ALL.len()
+    );
 }
 
 /// The order: *move up* and *move down* change the list, applied and stored as
@@ -576,4 +579,15 @@ fn a_row_not_in_the_table_is_never_drawn() {
     let mut f = Filter::new("zebra", &mut drawn);
     assert!(!f.show(crate::prefs::UNITS));
     assert_eq!(drawn, ["A row nobody listed", crate::prefs::UNITS]);
+}
+
+/// M2m.15: the machine list names each machine's heads, from `machine.list`.
+#[test]
+fn the_machine_list_names_the_heads() {
+    assert_eq!(heads_text(&json!({ "heads": ["spindle"] })), "spindle");
+    assert_eq!(
+        heads_text(&json!({ "heads": ["spindle", "laser"] })),
+        "spindle + laser"
+    );
+    assert_eq!(heads_text(&json!({})), "heads not known");
 }

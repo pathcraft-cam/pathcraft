@@ -17,6 +17,7 @@
 pub mod adaptive;
 pub mod area;
 pub mod chamfer;
+pub mod contact;
 mod context;
 pub mod drill;
 pub mod dropcutter;
@@ -40,6 +41,7 @@ pub mod profile;
 pub mod rest;
 pub mod rest3d;
 pub mod rotary_finish;
+pub mod rotary_rough;
 pub mod slope;
 pub mod thread;
 mod track;
@@ -56,6 +58,7 @@ pub use context::SetupFrame;
 pub use context::cancelled;
 pub use context::checkpoint;
 pub use context::operation_motion;
+pub use context::rotary_axis;
 pub use context::round_stock;
 pub use context::setup_context;
 pub use context::setup_context_on;
@@ -460,12 +463,17 @@ pub trait Strategy {
 
 /// Whether the strategy of `kind` cuts by a `faces` selection (architecture §3 "Face
 /// selections"): the waterline, the pocket (M2j.4, `pocket::faces`), the profile (its picked
-/// walls, M2j.5, `profile::walls`) and the chamfer (its picked slopes, M2j.6, `chamfer::faces`),
-/// every kind that takes faces (`pathcraft_job::OpKind::reads_faces`).
+/// walls, M2j.5, `profile::walls`), the chamfer (its picked slopes, M2j.6, `chamfer::faces`)
+/// and the thread on the cylinder its faces lie on (D139, M5.54, `Context::thread_faces`): every
+/// kind that takes faces (`pathcraft_job::OpKind::reads_faces`).
 pub fn cuts_faces(kind: &OpKind) -> bool {
     matches!(
         kind,
-        OpKind::Waterline(_) | OpKind::Pocket(_) | OpKind::Profile(_) | OpKind::Chamfer(_)
+        OpKind::Waterline(_)
+            | OpKind::Pocket(_)
+            | OpKind::Profile(_)
+            | OpKind::Chamfer(_)
+            | OpKind::Thread(_)
     )
 }
 
@@ -545,8 +553,8 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
             format!("{} is planned by `laser::plan`", kind.name()),
         )),
         // They cut with a simultaneous tool axis only (`Job::validate`), whose chains carry a
-        // pose per point: rotary finishing plans them (`rotary_finish::plan`, on the machine's
-        // chain), and nothing links or posts them yet (roadmap M7.12, M7.15, M7.16).
+        // pose per point: `rotary_finish::plan` and `rotary_rough::plan` plan them on the
+        // machine's chain, and `job.run` does not run them yet (roadmap M7.16).
         OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{}/tool_axis", ctx.op_pointer),

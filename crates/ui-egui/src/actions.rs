@@ -522,6 +522,8 @@ pub const LOCAL: &[&str] = &[
     crate::geometry_mode::SELECT_GEOMETRY,
     crate::geometry_mode::DONE,
     crate::geometry_mode::CANCEL,
+    // *All faces like this* (M2m.15) adds faces to the mode's choice; *Done* puts it in the form.
+    crate::geometry_mode::LIKE_THIS,
     // *Lay flat*'s banner (M2e.6): Cancel (or Escape) ends the mode; a click on anything but a
     // face of the part runs nothing.
     crate::lay_flat::CANCEL,
@@ -692,6 +694,10 @@ pub enum When {
     /// removes the selected node, which is the focused row, M2b.24; *H* hides or shows the
     /// selected operation or part, *P* switches the selected operation off or on, M2g.2).
     UnfocusedOrTree,
+    /// While no widget has keyboard focus and the pointer is over the 3D view's canvas, or the
+    /// canvas has the focus (M2m.15): the view's camera keys (*F*, *1*–*4*). A key typed with
+    /// the pointer elsewhere, after a field lost the focus, leaves the view as it was.
+    InView,
     /// Only in a text field of an editor: *Enter* applies that editor.
     InEditorField,
 }
@@ -811,16 +817,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
         ],
         When::InEditorField,
     ),
-    key(
-        PLAIN,
-        egui::Key::F,
-        &[crate::view3d::FIT_ALL],
-        When::Unfocused,
-    ),
-    key(PLAIN, egui::Key::Num1, &["Top"], When::Unfocused),
-    key(PLAIN, egui::Key::Num2, &["Front"], When::Unfocused),
-    key(PLAIN, egui::Key::Num3, &["Right"], When::Unfocused),
-    key(PLAIN, egui::Key::Num4, &["Iso"], When::Unfocused),
+    key(PLAIN, egui::Key::F, &[crate::view3d::FIT_ALL], When::InView),
+    key(PLAIN, egui::Key::Num1, &["Top"], When::InView),
+    key(PLAIN, egui::Key::Num2, &["Front"], When::InView),
+    key(PLAIN, egui::Key::Num3, &["Right"], When::InView),
+    key(PLAIN, egui::Key::Num4, &["Iso"], When::InView),
     // Plays and pauses an open playback; without one, opens it as Simulate does.
     key(
         PLAIN,

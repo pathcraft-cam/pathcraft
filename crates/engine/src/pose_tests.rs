@@ -385,3 +385,39 @@ fn an_anchor_change_keeps_the_judged_run() {
     let _ = r.invoke(&mut ctx, "job.run", json!({ "session": true }));
     assert_eq!(ctx.session.runs.pipeline_runs(), runs + 1);
 }
+
+/// A page anchor (M2m.13, the shared change): the job takes it for a drawing and refuses it for
+/// a solid; until the pages are read, `part.pose` and a `place` are `unsupported` at it, never
+/// the drawing's box.
+#[test]
+fn a_page_anchor_is_a_drawings_and_refused_until_pages_are_read() {
+    let page = Anchor::Page(BoxPoint {
+        x: Along::Min,
+        y: Along::Min,
+        z: Along::Min,
+    });
+    let mut ctx = session(|_| {});
+    set_anchor(&mut ctx, 1, &page);
+    let r = Registry::new();
+    let e = r
+        .invoke(&mut ctx, "part.pose", json!({ "part": "plate" }))
+        .unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    let e = r
+        .invoke(
+            &mut ctx,
+            "part.transform",
+            json!({ "part": "plate", "steps": [{ "place": { "at": [0, 0, 0] } }] }),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "unsupported", "{e}");
+    // A solid has no page: the edit is refused, the job unchanged.
+    let e = r
+        .invoke(
+            &mut ctx,
+            "job.edit",
+            json!({ "patch": [{ "op": "add", "path": "/parts/0/anchor", "value": page }] }),
+        )
+        .unwrap_err();
+    assert!(format!("{e:?}").contains("/parts/0/anchor"), "{e:?}");
+}

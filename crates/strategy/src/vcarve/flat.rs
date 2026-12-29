@@ -761,7 +761,7 @@ pub(super) fn floor_left(
         rest::ExactError::Geom(e) => geo(e),
     })?;
     // Without an operation before this one nothing cleared the floor: say what is missing.
-    let hint = if ctx.material.as_deref().is_some_and(|m| m.cuts().is_empty()) {
+    let hint = if ctx.material.as_deref().is_some_and(|m| !m.is_cut()) {
         ": no enabled operation comes before this one in the setup; add the pocket that clears \
          the floor (`vcarve.flat_bottom`)"
     } else {
