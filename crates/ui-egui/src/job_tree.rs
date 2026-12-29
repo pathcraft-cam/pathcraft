@@ -221,6 +221,8 @@ pub const TOOLS: &str = "Tools of the job";
 pub const PARTS: &str = "Parts of the job";
 /// The rows of items being added (selected while their editor is open).
 pub const NEW_TOOL: &str = "New tool";
+/// The row of a new laser (M2m.3).
+pub const NEW_LASER: &str = "New laser";
 /// The start of the label of the row of the job's tools from one library (M2i.8): "Tool
 /// library Shop"; a click opens the library's window at it.
 pub const TOOL_LIBRARY_ROW: &str = "Tool library ";
@@ -247,6 +249,8 @@ pub const REMOVE_OP: &str = "Remove operation ";
 /// The starts of the labels of the bins on a tool's, a part's and a setup's row (M2f.2):
 /// "Remove tool flat6", "Remove part plate", "Remove setup second".
 pub const REMOVE_TOOL: &str = "Remove tool ";
+/// The bin on a laser's row (M2m.3): "Remove laser diode".
+pub const REMOVE_LASER: &str = "Remove laser ";
 pub const REMOVE_PART: &str = "Remove part ";
 pub const REMOVE_SETUP: &str = "Remove setup ";
 
@@ -266,6 +270,12 @@ pub fn bin_of(node: &Selection) -> Option<(&'static str, &str, &'static str)> {
             REMOVE_TOOL,
             id,
             "Removes the tool from the job (your tool library keeps its own), with no \
+             question: Undo brings it back",
+        ),
+        Selection::Laser(id) => (
+            REMOVE_LASER,
+            id,
+            "Removes the laser from the job (your tool library keeps its own), with no \
              question: Undo brings it back",
         ),
         Selection::Part(id) => (
@@ -529,6 +539,8 @@ pub const ROW_LABELS: &[&str] = &[
     TOOLS,
     "Tool ",
     NEW_TOOL,
+    "Laser ",
+    NEW_LASER,
     NOT_IN_A_LIBRARY,
     PARTS,
     "Part ",
@@ -570,6 +582,8 @@ pub fn label(node: &Selection) -> Option<String> {
         Selection::Tools => TOOLS.to_owned(),
         Selection::Tool(id) => format!("Tool {id}"),
         Selection::NewTool => NEW_TOOL.to_owned(),
+        Selection::Laser(id) => format!("Laser {id}"),
+        Selection::NewLaser => NEW_LASER.to_owned(),
         Selection::ToolGroup(Some(name)) => format!("{TOOL_LIBRARY_ROW}{name}"),
         Selection::ToolGroup(None) => NOT_IN_A_LIBRARY.to_owned(),
         Selection::Parts => PARTS.to_owned(),
@@ -1125,7 +1139,9 @@ impl Shell {
             out
         };
         match node {
-            Selection::Tool(_) | Selection::NewTool => vec![TOOLS.to_owned()],
+            Selection::Tool(_) | Selection::NewTool | Selection::Laser(_) | Selection::NewLaser => {
+                vec![TOOLS.to_owned()]
+            }
             Selection::Part(_) => vec![PARTS.to_owned()],
             Selection::SetupItem(s, _) => setup(s, Some(SetupGroup::Properties)),
             Selection::Group(s, _) | Selection::Program(s) => setup(s, None),
@@ -1255,11 +1271,20 @@ impl Shell {
 
         // The tools, each with its link to the user's library (M2d.8).
         let tools = job["tools"].as_array().cloned().unwrap_or_default();
+        let lasers = job["lasers"].as_array().cloned().unwrap_or_default();
         let new_tool = self.ws.selection == Selection::NewTool;
+        let new_laser = self.ws.selection == Selection::NewLaser;
+        let value = match lasers.len() {
+            0 => count(tools.len(), "tool"),
+            n => format!("{}, {}", count(tools.len(), "tool"), count(n, "laser")),
+        };
         let mut t = Row::new(0, Selection::Tools, Icon::Tool, "Tools")
-            .value(count(tools.len(), "tool"))
+            .value(value)
             .heading();
-        let open = fold(&mut t, !tools.is_empty() || new_tool);
+        let open = fold(
+            &mut t,
+            !tools.is_empty() || !lasers.is_empty() || new_tool || new_laser,
+        );
         rows.push(t);
         if open {
             // Under the library each comes from, then those not in a library (M2i.8): the
@@ -1346,6 +1371,21 @@ impl Shell {
             }
             if new_tool {
                 rows.push(Row::new(1, Selection::NewTool, Icon::Add, "New tool…"));
+            }
+            // The job's lasers (M2m.3), after its cutting tools.
+            for laser in &lasers {
+                let id = laser["id"].as_str().unwrap_or_default();
+                let value = laser["laser"]["name"].as_str().unwrap_or_default();
+                let mut r =
+                    Row::new(1, Selection::Laser(id.to_owned()), Icon::LaserLine, id).value(value);
+                r.tooltip = Some(format!(
+                    "Laser {id} of the job: the laser operations burn with it. Its editor \
+                     changes its beam and power range."
+                ));
+                rows.push(r);
+            }
+            if new_laser {
+                rows.push(Row::new(1, Selection::NewLaser, Icon::Add, "New laser…"));
             }
         }
 
@@ -1899,6 +1939,7 @@ fn has_menu(node: &Selection) -> bool {
         Selection::None
             | Selection::Op(_)
             | Selection::Tool(_)
+            | Selection::Laser(_)
             | Selection::Part(_)
             | Selection::Setup(_)
             | Selection::Tools

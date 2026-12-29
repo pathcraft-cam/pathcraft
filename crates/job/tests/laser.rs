@@ -155,6 +155,40 @@ fn tools_and_lasers_share_their_ids() {
     assert_eq!(j, before);
 }
 
+/// A laser is an item of the job by id (M2m.3): its id's pointer, the operations' `tool`
+/// naming it, and a rename that changes both and refuses a tool's id.
+#[test]
+fn a_laser_is_renamed_with_the_operations_naming_it() {
+    let mut j = Job::from_json(&job().to_string(), &machines()).unwrap();
+    // The references and the rename do not validate: an operation naming the laser is enough.
+    j.setups[0].operations[0].tool = "diode".to_owned();
+    assert_eq!(
+        j.id_pointer(ItemKind::Laser, "diode").as_deref(),
+        Some("/lasers/0/id")
+    );
+    assert_eq!(j.id_pointer(ItemKind::Laser, "flat6"), None);
+    assert_eq!(
+        j.references(ItemKind::Laser, "diode"),
+        ["/setups/0/operations/0/tool"]
+    );
+    assert_eq!(ItemKind::Laser.name(), "laser");
+    // A tool's id is taken, and nothing changes.
+    let before = j.clone();
+    let e = j.rename(ItemKind::Laser, "diode", "flat6").unwrap_err();
+    assert_eq!(e.code, code::DUPLICATE_ID);
+    assert!(e.message.contains("tool `flat6`"), "{e:?}");
+    assert_eq!(e.location.to_string(), "/lasers/0/id");
+    assert_eq!(j, before);
+    // The rename changes the id and the operation's tool.
+    let changed = j.rename(ItemKind::Laser, "diode", "co2").unwrap();
+    assert_eq!(changed, ["/lasers/0/id", "/setups/0/operations/0/tool"]);
+    assert_eq!(j.lasers[0].id, "co2");
+    assert_eq!(j.setups[0].operations[0].tool, "co2");
+    // Serde reads the kind by its name.
+    let kind: ItemKind = serde_json::from_value(json!("laser")).unwrap();
+    assert_eq!(kind, ItemKind::Laser);
+}
+
 #[test]
 fn a_spindle_operation_given_a_laser_is_unsupported_at_its_tool() {
     let kinds = [

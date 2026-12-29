@@ -144,6 +144,8 @@ pub const SELECT_GEOMETRY: &str = "Select geometry";
 /// The banner's buttons, as the accessibility tree names them; they show "Done" and "Cancel".
 pub const DONE: &str = "Done choosing geometry";
 pub const CANCEL: &str = "Cancel choosing geometry";
+/// The banner's *All faces like this* (M2m.15): the faces like the current one.
+pub const LIKE_THIS: &str = "All faces like this";
 
 /// The banner's button that adds every circle of the current circle's diameter (M2l.15).
 pub const SAME_DIAMETER: &str = "Pick every circle of this diameter";
@@ -269,6 +271,27 @@ impl GeometryMode {
             }
             Err(why) => self.refused = Some(why),
         }
+    }
+
+    /// *All faces like this* (M2m.15): adds every face like the current one
+    /// ([`crate::view3d::groups::like`]) that the chips let a click pick, and returns how many
+    /// it added. Nothing without a current face, or for contours.
+    pub fn choose_like(&mut self, scene: &PickScene) -> usize {
+        let Some(face) = self.current.filter(|_| self.faces.is_some()) else {
+            return 0;
+        };
+        let choosing = self.choosing();
+        let mut added = 0;
+        for f in crate::view3d::groups::like(scene, &self.part, face) {
+            if self.chosen.binary_search(&f).is_err()
+                && choosing.pickable(scene, &choosing.picked(f))
+            {
+                self.toggle(f);
+                added += 1;
+            }
+        }
+        self.refused = None;
+        added
     }
 
     /// The diameter of the current contour (the last one clicked or reached by the keyboard)
@@ -1201,6 +1224,18 @@ impl Shell {
                 .or_else(|| tool.and_then(|t| m.angle_note(s, t)))
         });
         let (chips, kinds, hint) = (m.chips(), m.kinds, m.click_hint());
+        // The current face, for *All faces like this* (M2m.15), with its kind in words.
+        let like = m.faces.as_ref().and(m.current).and_then(|f| {
+            let scene = self.view.pick_scene()?;
+            let k = scene.face_kind(&m.part, f)?;
+            Some(format!(
+                "Adds every face like face {} ({}): of its kind, a floor at its height, a slope \
+                 at its angle",
+                crate::labels::contour_number(f),
+                crate::view3d::groups::kind_words(k)
+            ))
+        });
+        let mut like_clicked = false;
         // The current circle's diameter, and how many circles a click can pick have it.
         let diameter = self.view.pick_scene().and_then(|s| {
             let d = m.current_diameter(s)?;
@@ -1303,11 +1338,26 @@ impl Shell {
                         .add(ActionButton::new("Cancel").named(CANCEL))
                         .on_hover_text("Keeps what the operation chose before (Escape)");
                     cancel = c.clicked();
+                    if let Some(tip) = &like {
+                        like_clicked = ui
+                            .add(ActionButton::new(LIKE_THIS))
+                            .on_hover_text(tip.as_str())
+                            .clicked();
+                    }
                 });
             });
         });
+        let scene = if like_clicked {
+            self.view.pick_scene()
+        } else {
+            None
+        };
         if let Some(m) = &mut self.geometry_mode {
             m.banner = Some(shown.response.rect);
+            if let Some(s) = scene {
+                m.choose_like(s);
+                self.repaint = true;
+            }
             if let Some((kind, on)) = switched {
                 m.set_kind(kind, on);
                 self.repaint = true;

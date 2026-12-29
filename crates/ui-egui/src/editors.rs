@@ -163,6 +163,7 @@ fn item_kind(ptr: &str) -> Option<&'static str> {
     let tokens: Vec<&str> = ptr.split('/').skip(1).collect();
     match tokens.as_slice() {
         ["tools", _] => Some("tool"),
+        ["lasers", _] => Some("laser"),
         ["parts", _] => Some("part"),
         ["setups", _] => Some("setup"),
         ["setups", _, "operations", _] => Some("operation"),
@@ -448,9 +449,14 @@ pub(crate) fn follow_tool(
     for key in keys {
         let current = form.values.get(&key).map(|s| s.trim().to_owned());
         let previous = form.sources.get(&key).map(|(v, _)| v.clone());
-        let untouched = current
-            .as_deref()
-            .is_none_or(|c| c.is_empty() || Some(c) == previous.as_deref());
+        // The entry loads as the format's first variant (plunge), never empty: as loaded, it is
+        // as untouched as an empty field, so the helix a new operation starts with replaces it.
+        let as_loaded = key.starts_with("/linking/entry")
+            && current.as_deref() == form.loaded.get(&key).map(|s| s.trim());
+        let untouched = as_loaded
+            || current
+                .as_deref()
+                .is_none_or(|c| c.is_empty() || Some(c) == previous.as_deref());
         if untouched {
             // A preset's value is the form's starting value, no unsaved change (M2b.20), shown
             // in the form's units and written exactly as the preset's text reads (M2c.5).
@@ -464,7 +470,11 @@ pub(crate) fn follow_tool(
         .iter()
         .map(|(k, v)| {
             let shown = form.shown_of(k, v).unwrap_or_else(|| v.clone());
-            let source = if new.from_prefs.contains(k) {
+            // The entry the closure gives is the helix a new pocket or roughing starts with
+            // (the preferences' entry goes into the template, never through it).
+            let source = if new.from_prefs.contains(k) && k.starts_with("/linking/entry") {
+                crate::prefs::new_op::HELIX_SOURCE.to_owned()
+            } else if new.from_prefs.contains(k) {
                 crate::prefs::new_op::SOURCE.to_owned()
             } else {
                 new.source.clone()
@@ -474,6 +484,23 @@ pub(crate) fn follow_tool(
         .collect();
     form.sources_for = Some(tool);
     new
+}
+
+/// Whether `form`'s entry is the helix a new operation starts with, untouched: every entry field
+/// the default filled ([`crate::prefs::new_op::HELIX_SOURCE`]) still holds its value.
+fn holds_default_helix(form: &Form) -> bool {
+    let filled: Vec<(&String, &String)> = form
+        .sources
+        .iter()
+        .filter(|(k, (_, s))| {
+            k.starts_with("/linking/entry") && s == crate::prefs::new_op::HELIX_SOURCE
+        })
+        .map(|(k, (v, _))| (k, v))
+        .collect();
+    !filled.is_empty()
+        && filled
+            .iter()
+            .all(|(k, v)| form.values.get(*k).map(|x| x.trim()) == Some(v.trim()))
 }
 
 /// [`Shell::form_mut`] over the forms alone, so the rest of the shell stays free to borrow.
@@ -782,13 +809,22 @@ impl Shell {
                 }
                 ptr.clone()
             }
-            Place::Append(ptr) => match job.pointer_mut(ptr).and_then(Value::as_array_mut) {
-                Some(a) => {
-                    a.push(value.clone());
-                    format!("{ptr}/{}", a.len() - 1)
+            Place::Append(ptr) => {
+                // A list of the job that its file leaves out while it is empty (`lasers`).
+                if job.pointer(ptr).is_none()
+                    && let Some(key) = ptr.strip_prefix('/').filter(|k| !k.contains('/'))
+                    && let Some(m) = job.as_object_mut()
+                {
+                    m.insert(key.to_owned(), Value::Array(Vec::new()));
                 }
-                None => ptr.clone(),
-            },
+                match job.pointer_mut(ptr).and_then(Value::as_array_mut) {
+                    Some(a) => {
+                        a.push(value.clone());
+                        format!("{ptr}/{}", a.len() - 1)
+                    }
+                    None => ptr.clone(),
+                }
+            }
             Place::NewOp(s) => {
                 let mut op = value.clone();
                 if op.get("id").is_none()
@@ -1001,6 +1037,8 @@ impl Shell {
                 Selection::Tools | Selection::ToolGroup(_) => self.tools_overview(ui),
                 Selection::Tool(id) => self.tool_editor(ui, &id),
                 Selection::NewTool => self.new_tool_editor(ui),
+                Selection::Laser(id) => self.laser_editor(ui, &id),
+                Selection::NewLaser => self.new_laser_editor(ui),
                 Selection::Parts => self.parts_overview(ui),
                 Selection::Part(id) => self.part_editor(ui, &id),
                 Selection::Setup(id)
@@ -1124,7 +1162,34 @@ impl Shell {
             ctx.index = None;
         }
         ctx.regions = op["geometry"]["select"].get("regions").is_some();
+        ctx.reads_no_part =
+            op["geometry"].get("text").is_some() || op["kind"]["pocket"].get("clears").is_some();
         ctx.choose = self.choose_why_not(key, op);
+        ctx.solid = self.op_part_is_solid(key, op);
+    }
+
+    /// Whether the part operation `op` (form `key`) works on is a 3D part (M2m.2): the part
+    /// chosen in its form, else the one it names, else the job's only part.
+    fn op_part_is_solid(&self, key: &str, op: &Value) -> bool {
+        let Some(j) = &self.ws.job else { return false };
+        let chosen = self
+            .ws
+            .forms
+            .get(key)
+            .and_then(|f| f.values.get("/geometry/part"))
+            .map(|p| p.trim().to_owned())
+            .filter(|p| !p.is_empty())
+            .or_else(|| op["geometry"]["part"].as_str().map(str::to_owned));
+        let parts = j.job["parts"].as_array().map_or(&[][..], Vec::as_slice);
+        let part = match chosen {
+            Some(id) => parts.iter().find(|p| p["id"] == id.as_str()),
+            None => match parts {
+                [only] => Some(only),
+                _ => None,
+            },
+        };
+        part.and_then(|p| p["source"]["format"].as_str())
+            .is_some_and(|f| matches!(f, "stl" | "step" | "3mf"))
     }
 
     fn op_editor(&mut self, ui: &mut Ui, id: &str) {
@@ -1601,13 +1666,28 @@ impl Shell {
                 ),
             );
         }
-        if no_tools && laser {
+        if no_tools && laser && self.machine_has_laser() {
             theme::status(
                 ui,
                 theme::Severity::Warning,
-                "No laser to choose: the job has none. Add the laser to the job file's `lasers` \
-                 (its spot diameter and focus distance), on a machine whose definition has a \
-                 `laser`.",
+                "No laser to choose: the job has none. Add laser head makes one (its spot diameter \
+                 and focus distance) or copies one from your tool library.",
+            );
+            if ui
+                .add(ActionButton::new(lasers::ADD_LASER).icon(Icon::LaserLine))
+                .on_hover_text("Opens the editor of a new laser of the job (runs nothing itself)")
+                .clicked()
+            {
+                self.open_new_laser();
+                return;
+            }
+        } else if no_tools && laser {
+            theme::status(
+                ui,
+                theme::Severity::Warning,
+                "No laser to choose: the job has none, and its machine has no laser head. \
+                 Choose a machine whose definition has a `laser` (Machine in the job tree), \
+                 then Add laser head under Tools.",
             );
         } else if no_tools {
             theme::status(
@@ -1637,10 +1717,18 @@ impl Shell {
             None => self.prefs().new_op,
         };
         let prefs = |tool: &str| {
-            let d = tool_choice::chosen_tool(&job, &library, tool)
-                .as_ref()
-                .and_then(effective_d);
-            op_defaults.stepover_for(kind, d)
+            let entry = tool_choice::chosen_tool(&job, &library, tool);
+            let d = entry.as_ref().and_then(effective_d);
+            let mut out = op_defaults.stepover_for(kind, d);
+            // The helix a new pocket or roughing starts with (D155, D164), unless the
+            // preferences name an entry or a preset set one.
+            if op_defaults.entry.is_none() && preset.is_none() {
+                out.extend(crate::prefs::new_op::default_helix_texts(
+                    kind,
+                    entry.as_ref(),
+                ));
+            }
+            out
         };
         let form = self.form_mut("new-op", &template, &fields);
         let defaults = follow_tool(form, &job, &library, s, kind, &prefs);
@@ -1680,7 +1768,15 @@ impl Shell {
             let flutes = self.chip_load_flutes("new-op");
             self.chip_load_pressed("new-op", flutes);
         }
-        let Some(op) = built else { return };
+        let Some(mut op) = built else { return };
+        // The helix the new operation started with (D155, D164) goes only where its kind takes
+        // it: a roughing switched to adaptive passes enters as adaptive clearing does (D71).
+        if self.ws.forms.get("new-op").is_some_and(holds_default_helix)
+            && !pathcraft_engine::new_op::takes_helix(&op["kind"])
+            && let Some(l) = op["linking"].as_object_mut()
+        {
+            l.remove("entry");
+        }
         if !self.validated("new-op", &fields, &Place::NewOp(s), &op) {
             return;
         }
@@ -1977,6 +2073,7 @@ impl Shell {
         let sel = std::mem::take(&mut self.ws.selection);
         self.ws.selection = match (r.kind, sel) {
             ("tool", Selection::Tool(id)) if renamed(&id) => Selection::Tool(to.clone()),
+            ("laser", Selection::Laser(id)) if renamed(&id) => Selection::Laser(to.clone()),
             ("part", Selection::Part(id)) if renamed(&id) => Selection::Part(to.clone()),
             ("operation", Selection::Op(id)) if renamed(&id) => Selection::Op(to.clone()),
             ("setup", Selection::Setup(id)) if renamed(&id) => Selection::Setup(to.clone()),
@@ -2072,6 +2169,8 @@ impl Shell {
             }
         });
         editor_heading(ui, Icon::Tool, "New tool");
+        // On a machine with a laser head, a laser instead (M2m.3).
+        self.offer_laser_ui(ui);
         // Or a copy of one of the user's library (M2d.8): its window, where Add to job copies
         // it. The button says so in its tooltip, without a note beside it (M2d.3).
         if ui
@@ -2594,6 +2693,7 @@ pub(crate) fn selection_header(ui: &mut Ui, icon: Icon, text: &str, about: Optio
 mod tests;
 
 pub(crate) mod inlay_form;
+pub(crate) mod lasers;
 mod library_feeds;
 mod library_ui;
 mod nodes;
