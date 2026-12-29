@@ -196,8 +196,11 @@ fn a_lean_changed_in_place_runs_the_joints_past_the_tips_feed() {
             .map(|k| (next[k] - at[k]) * (next[k] - at[k]))
             .sum::<f64>()
             .sqrt();
-        assert!((next[3] - at[3]).abs() / minutes <= 3600.0 * 1.01, "{line}");
-        assert!(linear / minutes <= 5000.0 * 1.01, "{line}");
+        assert!(
+            (next[3] - at[3]).abs() / minutes <= 3600.0 * 1.000001,
+            "{line}"
+        );
+        assert!(linear / minutes <= 5000.0 * 1.000001, "{line}");
         at = next;
     }
     // The linear axes travel further than the tip: Y and Z carry the lean.
