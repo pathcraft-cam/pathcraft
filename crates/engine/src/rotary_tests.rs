@@ -353,7 +353,12 @@ fn a_rotary_setup_of_drawings_alone_has_no_part_to_verify_against() {
     let (r, host) = run(&f);
     let e = r.unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
-    assert!(e.message.contains("D65"), "{}", e.message);
+    assert!(
+        e.message
+            .contains("no part to verify against can be derived for a rotary setup;"),
+        "{}",
+        e.message
+    );
     assert!(
         matches!(&e.location, Some(Location::File { pointer: Some(p), .. }) if p == "/setups/0/verify_part"),
         "{:?}",

@@ -482,7 +482,7 @@ fn leads(
                     code::UNSUPPORTED,
                     format!("{op}/linking/{name}/arc"),
                     "a lead arc on the unrolled plane is no move of the machine's (it would be \
-                     chorded within linearize_tol (D147), which is not built yet); use a line lead",
+                     chorded within linearize_tol, which is not built yet); use a line lead",
                 ));
             }
             Some(Lead::Line { length }) => *length,

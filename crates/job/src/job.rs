@@ -1634,6 +1634,13 @@ pub struct Waterline {
     /// the next stack. Default: `level` (left out of the file).
     #[serde(default, skip_serializing_if = "WaterlineOrder::is_level")]
     pub order: WaterlineOrder,
+    /// Distance between levels along the surface in **mm** (M2m.9), above 0 and at most the
+    /// effective tool diameter: the levels lie closer where the finished faces are shallow, so
+    /// that the surface between two levels is at most this long, and at most
+    /// `heights.step_down` apart. Default: none, the levels evenly spread at most
+    /// `heights.step_down` apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stepover: Option<f64>,
 }
 
 /// The order of a waterline's loops (M2h.14).
@@ -1662,6 +1669,7 @@ impl Default for Waterline {
             flat_levels: true,
             slope: None,
             order: WaterlineOrder::default(),
+            stepover: None,
         }
     }
 }

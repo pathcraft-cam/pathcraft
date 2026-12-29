@@ -613,6 +613,7 @@ impl Strategy for Profile {
                 match leftover() {
                     Ok(left) => diagnostics.extend(rest::report(
                         &left,
+                        bottom,
                         &format!("{op}/geometry"),
                         "of material the tool cannot reach, left on the part",
                     )),
@@ -726,6 +727,7 @@ impl Strategy for Profile {
                     };
                     diagnostics.extend(rest::report(
                         &left,
+                        bottom,
                         &format!("{op}/geometry"),
                         &format!(
                             "of material at region {ri} the tool cannot reach, left on the part"
@@ -1140,7 +1142,7 @@ impl Strategy for Profile {
                                  least {bridge} mm of material, and may come free: {}{more}. \
                                  `width` ({} mm) is the span of the path left uncut, and the \
                                  {d} mm tool cuts its radius into the tab from either end: a \
-                                 width of at least {} mm bridges on a straight wall (D76). A \
+                                 width of at least {} mm bridges on a straight wall. A \
                                  tab also joins nothing where it faces another part's tab, \
                                  where another path cuts the stock behind it, or where what it \
                                  reaches is loose scrap (a web between parts, a strip at the \
