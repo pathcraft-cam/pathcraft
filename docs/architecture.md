@@ -363,7 +363,11 @@ waterline link joins two loops of one level or of consecutive levels only. Desce
 run at the entry's feed (plunge or ramp) and no steeper than the entry may (the tool's ramp
 limit for a plunge entry, the ramp's or helix's angle otherwise); level and rising moves run
 at the cut feed. A link that does not meet all of these is not taken: the tool retracts fully,
-and infos count those retracts by reason. Rapids are the one move a machine makes at full speed
+and infos count those retracts by reason. Within a level, a pocket and a Z-level roughing join
+their passes into one chain themselves, under every `retract`: the move between two passes stays
+in the zone and within the stepover of the moves the same chain has cut at that level, so it cuts
+no more than a pass at the stepover; passes no such move reaches keep their own entry and
+retract. Rapids are the one move a machine makes at full speed
 without thought, so their rule must be the simplest to verify.
 
 **Keep-down rapids: `retract: minimum`** (the owner, 2026-12-11; D121). The strict policy stays
@@ -2362,7 +2366,8 @@ failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`,
 configuration directory; `recent.json` (`pathcraft.recent/1`), the tool libraries of `tool-libraries/`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
 job (its tool libraries among them) and of new operations, the order the tool libraries are listed
-in, the folders the dialogs start in; in groups with a search, `prefs.rs`, `prefs/groups.rs`) are the app's own files, and a malformed one is a
+in, the folders the dialogs start in, the G-code sender's command line of *Send to machine* (D148;
+its file goes to `pathcraft` in the platform's cache folder); in groups with a search, `prefs.rs`, `prefs/groups.rs`) are the app's own files, and a malformed one is a
 start-up notice, never a panic. **A preference never changes a program** (D120, the owner, 2026-12-13): it
 changes how the app behaves and what it shows, and it may set a default that a new job or operation
 starts with, which is then the job's own value; how a job becomes G-code is the job's and the

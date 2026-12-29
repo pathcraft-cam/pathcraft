@@ -25,6 +25,9 @@
 //!
 //! * **Autosave** (M2i.10, [`crate::autosave`]): how often a job with unsaved edits is written
 //!   aside for recovery after a crash, in minutes, or never.
+//! * **G-code sender** (M2k.1, D148, [`crate::send`]): the command line *Send to machine*
+//!   starts, with `{file}` where the program's file goes, under *Machines*. A line the sender
+//!   cannot use is an error under the field, and the preferences are not applied with it.
 //!
 //! Nothing applies while the dialog is open: *Apply preferences* applies and stores what it
 //! shows, *Cancel preferences* (or Escape, or a click beside the dialog) drops it.
@@ -70,7 +73,8 @@ pub const PREFS_NAME: &str = "prefs.json";
 
 /// The schema id of the preferences (`{"schema", "tooltips", "hints", "units", "new_job":
 /// {"machine", "material", "origin", "fit_margin", "open_last"}, "new_operation": {…},
-/// "folders": {"jobs", "parts"}, "autosave_minutes"}`, every key but the schema optional;
+/// "folders": {"jobs", "parts"}, "autosave_minutes", "sender"}`, every key but the schema
+/// optional; `sender`, M2k.1, is additive too (a file without it sets no G-code sender);
 /// `units`, M2c.5, `new_operation`, M2i.11 ([`new_op`]), `autosave_minutes`, M2i.10, and
 /// `new_job`'s `origin`, `fit_margin` and `open_last`, M2i.12 ([`new_job`]), are additive keys:
 /// a file without them is in mm, sets none of those defaults and autosaves every
@@ -349,6 +353,8 @@ pub struct Prefs {
     pub fit_margin: Option<f64>,
     /// Whether the last job opens at start (M2i.12).
     pub open_last: bool,
+    /// The G-code sender's command line, with `{file}` (M2k.1, [`crate::send`]); `None`: none.
+    pub sender: Option<String>,
 }
 
 impl Default for Prefs {
@@ -368,6 +374,7 @@ impl Default for Prefs {
             origin: None,
             fit_margin: None,
             open_last: false,
+            sender: None,
         }
     }
 }
@@ -423,6 +430,9 @@ impl Prefs {
         }
         if !self.library_order.is_empty() {
             v["tool_libraries"] = json!({ "order": self.library_order });
+        }
+        if let Some(s) = &self.sender {
+            v["sender"] = json!(s);
         }
         let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
         s.push('\n');
@@ -619,6 +629,24 @@ impl Prefs {
                 )),
             },
         }
+        if let Some(x) = v.get("sender") {
+            match x
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| (s, crate::send::check(s)))
+            {
+                Some((s, Ok(()))) => prefs.sender = Some(s.to_owned()),
+                Some((_, Err(e))) => problems.push(format!(
+                    "the preferences' G-code sender (`sender`) cannot be used ({e}); Send to \
+                     machine starts no sender until one is set"
+                )),
+                None => problems.push(format!(
+                    "the preferences' G-code sender (`sender`) is {}, not a command line; Send \
+                     to machine starts no sender until one is set",
+                    shown(x)
+                )),
+            }
+        }
         (prefs, problems)
     }
 }
@@ -696,6 +724,8 @@ struct Draft {
     new_library: String,
     /// The library whose removal waits for its confirmation.
     confirm_remove: Option<String>,
+    /// The G-code sender's command line as typed; blank: none.
+    sender: String,
 }
 
 impl Draft {
@@ -733,7 +763,19 @@ impl Draft {
             new_job_libraries: p.libraries.clone(),
             new_library: String::new(),
             confirm_remove: None,
+            sender: p.sender.clone().unwrap_or_default(),
         }
+    }
+
+    /// The G-code sender typed: none when blank, else a line the sender can use; the error is
+    /// the preference's (M2k.1).
+    fn sender(&self) -> Result<Option<String>, String> {
+        if self.sender.trim().is_empty() {
+            return Ok(None);
+        }
+        crate::send::check(&self.sender)
+            .map(|()| Some(self.sender.clone()))
+            .map_err(|e| format!("{}: {e}", crate::send::SENDER))
     }
 
     /// The preferences it shows, or why they cannot be applied.
@@ -774,6 +816,7 @@ impl Draft {
             origin: OriginPref::of_key(&self.origin),
             fit_margin: new_job::read_margin(&self.fit_margin, self.units)?,
             open_last: self.open_last,
+            sender: self.sender()?,
         })
     }
 }
@@ -846,6 +889,15 @@ impl Shell {
             self.prefs.draft = Some(d);
         }
         self.repaint = true;
+    }
+
+    /// The dialog, opened at `group` (*Send to machine* without a sender, M2k.1).
+    pub(crate) fn open_prefs_at(&mut self, group: Group) {
+        self.open_prefs();
+        if let Some(d) = self.prefs.draft.as_mut() {
+            d.group = group;
+            d.search.clear();
+        }
     }
 
     /// The machine a new job is for under the preferences: the default machine while the
@@ -1469,6 +1521,36 @@ fn machine_rows(ui: &mut Ui, f: &mut Filter<'_>, draft: &mut Draft, machines: &[
     if f.show(groups::MACHINE_LIST) {
         groups::machine_list(ui, machines);
     }
+    if f.show(crate::send::SENDER) {
+        sender_row(ui, draft);
+    }
+}
+
+/// The G-code sender's command line (M2k.1), with its error under it.
+fn sender_row(ui: &mut Ui, draft: &mut Draft) {
+    let problem = draft.sender().err();
+    theme::field_row(
+        ui,
+        theme::FieldRow::new(crate::send::SENDER).about(
+            "The program Send to machine starts with the verified program's file, and its \
+             arguments: {file} goes where the file does. Quote a path with spaces; it is \
+             started directly, without a shell. Empty: none",
+        ),
+        |ui, w| {
+            ui.vertical(|ui| {
+                theme::text_edit(
+                    ui,
+                    &mut draft.sender,
+                    crate::send::SENDER,
+                    "sender {file}",
+                    w,
+                );
+                if let Some(e) = &problem {
+                    theme::status(ui, theme::Severity::Error, e);
+                }
+            });
+        },
+    );
 }
 
 fn new_job_rows(ui: &mut Ui, f: &mut Filter<'_>, draft: &mut Draft) {
