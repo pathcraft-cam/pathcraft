@@ -432,6 +432,33 @@ fn profile_pocket_and_drill_parse_with_defaults() {
         parse(&serde_json::from_str(&job.to_json()).unwrap()).unwrap(),
         job
     );
+    // Tabs are rectangular unless they say otherwise (D149); `triangle` reads back.
+    let OpKind::Profile(p) = op(&full) else {
+        panic!()
+    };
+    assert_eq!(p.tabs.map(|t| t.shape), Some(TabShape::Rect));
+    // The default is not written: a job from before D149 writes back as it was (D27).
+    let tabs_of = |job: &Job| {
+        let v: serde_json::Value = serde_json::from_str(&job.to_json()).unwrap();
+        v["setups"][0]["operations"][0]["kind"]["profile"]["tabs"].clone()
+    };
+    assert_eq!(
+        tabs_of(&parse(&full).unwrap()),
+        json!({ "count": 4, "width": 5.0, "height": 1.5 })
+    );
+    let tri = planar(json!({ "profile": {
+        "tabs": { "count": 2, "width": 8, "height": 2, "shape": "triangle" }
+    }}));
+    let OpKind::Profile(p) = op(&tri) else {
+        panic!()
+    };
+    assert_eq!(p.tabs.map(|t| t.shape), Some(TabShape::Triangle));
+    let job = parse(&tri).unwrap();
+    assert_eq!(tabs_of(&job)["shape"], json!("triangle"));
+    assert_eq!(
+        parse(&serde_json::from_str(&job.to_json()).unwrap()).unwrap(),
+        job
+    );
     let drill = planar(json!({ "drill": {
         "cycle": { "peck": { "depth": 2 } }, "diameters": [3, 6.5], "clearance": 1
     }}));
@@ -992,8 +1019,24 @@ fn the_3d_operations_parse_with_their_defaults_and_round_trip() {
             flat_levels: true,
             slope: None,
             order: WaterlineOrder::Level,
+            stepover: None,
         })
     );
+    // The stepover along the surface (M2m.9): read, written back, and left out when unset.
+    let along = solid(json!({ "waterline": { "stepover": 0.5 } }));
+    assert!(matches!(
+        op(&along),
+        OpKind::Waterline(Waterline {
+            stepover: Some(s),
+            ..
+        }) if s == 0.5
+    ));
+    let written = serde_json::to_value(Waterline {
+        stepover: Some(0.5),
+        ..Waterline::default()
+    })
+    .unwrap();
+    assert_eq!(written["stepover"], json!(0.5));
     // The order by region (M2h.14): read, and written back; the default is left out.
     let region = solid(json!({ "waterline": { "order": "region" } }));
     assert!(matches!(
@@ -1005,6 +1048,7 @@ fn the_3d_operations_parse_with_their_defaults_and_round_trip() {
     ));
     let default = serde_json::to_value(Waterline::default()).unwrap();
     assert!(default.get("order").is_none(), "{default}");
+    assert!(default.get("stepover").is_none(), "{default}");
     let written = serde_json::to_value(Waterline {
         order: WaterlineOrder::Region,
         ..Waterline::default()
@@ -1076,6 +1120,16 @@ fn the_3d_operations_are_validated_at_their_fields() {
         );
     }
     assert!(solid_errors(json!({ "dropcutter": { "stepover": 6 } }), |_| {}).is_empty());
+    // So is a waterline's stepover along the surface (M2m.9), when it is given.
+    for bad in [0.0, -1.0, 6.5] {
+        assert_eq!(
+            solid_errors(json!({ "waterline": { "stepover": bad } }), |_| {}),
+            one("invalid_value", &format!("{}/stepover", kind("waterline"))),
+            "{bad}"
+        );
+    }
+    assert!(solid_errors(json!({ "waterline": { "stepover": 6 } }), |_| {}).is_empty());
+    assert!(solid_errors(json!({ "waterline": {} }), |_| {}).is_empty());
     // A stepover is required: a raster has no default spacing.
     assert_eq!(
         solid_errors(json!({ "dropcutter": {} }), |_| {})[0].0,
@@ -1387,5 +1441,37 @@ fn chamfer_parses_with_its_defaults_and_is_validated() {
     assert_eq!(
         located(&faces),
         one("unsupported", &format!("{op}/geometry/select"))
+    );
+}
+
+/// A page anchor (M2m.13): a drawing's, read and written back; a solid has no page.
+#[test]
+fn a_page_anchor_is_a_drawings() {
+    let page = json!({ "page": { "x": "min", "y": "mid", "z": "min" } });
+    let drawing = |v: &mut Value| {
+        v["parts"][0]["source"]["format"] = json!("svg");
+        v["parts"][0]["source"]["path"] = json!("marks.svg");
+        v["parts"][0]["anchor"] = page.clone();
+    };
+    let mut v = base();
+    drawing(&mut v);
+    let job = parse(&v).unwrap();
+    let want = Anchor::Page(BoxPoint {
+        x: Along::Min,
+        y: Along::Mid,
+        z: Along::Min,
+    });
+    assert_eq!(job.parts[0].anchor, want);
+    assert!(want.is_page() && !want.is_file_zero());
+    assert_eq!(serde_json::to_value(want).unwrap(), page);
+    // The point of a page is taken as of a box, from the page's corners.
+    assert_eq!(
+        want.point([0.0, 0.0, 0.0], [200.0, 28.0, 0.0]),
+        [0.0, 14.0, 0.0]
+    );
+    // A solid: no page.
+    assert_eq!(
+        errors(|v| v["parts"][0]["anchor"] = page.clone()),
+        one("invalid_value", "/parts/0/anchor")
     );
 }

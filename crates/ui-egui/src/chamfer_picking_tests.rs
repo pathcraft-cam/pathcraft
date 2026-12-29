@@ -190,4 +190,10 @@ fn a_tool_that_does_not_fit_the_slopes_is_said() {
         "{note}"
     );
     s.h.get_by_label(&note);
+    // While edges are chosen (M2j.17) the chosen indices are edges, no slopes: the same
+    // indices say nothing of the tool.
+    let mut on_edges = m.clone();
+    on_edges.edges = true;
+    assert_eq!(on_edges.angle_note(&scene, Some(30.0)), None);
+    assert_eq!(on_edges.angle_note(&scene, None), None);
 }
