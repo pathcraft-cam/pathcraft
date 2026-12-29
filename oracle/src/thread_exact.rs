@@ -1905,7 +1905,7 @@ fn chord_fit(a: [f64; 3], b: [f64; 3], t: &ThreadSpec, tol: f64) -> Option<(Heli
     let (qx, qy) = (b[0] - ax, b[1] - ay);
     let (dx, dy) = (qx - px, qy - py);
     let dd = dx * dx + dy * dy;
-    if !(dd > 0.0) {
+    if dd.is_nan() || dd <= 0.0 {
         return None;
     }
     let foot = (-(px * dx + py * dy) / dd).clamp(0.0, 1.0);
@@ -2233,7 +2233,7 @@ pub fn exact_gouges(
             for _ in batch {
                 cancel.check()?;
             }
-            firsts = crate::par::map(batch.len(), 1, |k| batch.get(k).and_then(&first));
+            firsts = crate::par::map(batch.len(), 1, |k| batch.get(k).and_then(first));
             base = i;
         }
         let Some((found, evals)) = firsts.get(i.saturating_sub(base)).copied().flatten() else {
