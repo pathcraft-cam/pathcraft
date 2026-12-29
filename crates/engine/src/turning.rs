@@ -251,6 +251,16 @@ pub(crate) fn link(
                 )
                 .at(loaded.locate(&format!("{op_pointer}/geometry/text"))));
             }
+            // `onto` projects along +Z of the unrolled plane, which is no direction on the
+            // cylinder (rule 7).
+            if matches!(&op.kind, OpKind::Engrave(g) if g.onto.is_some()) {
+                return Err(CommandError::new(
+                    code::UNSUPPORTED,
+                    "a wrapped engraving cannot follow a 3D part's surface yet (`onto`); \
+                     that is M7.40 (D183)",
+                )
+                .at(loaded.locate(&format!("{op_pointer}/kind/engrave/onto"))));
+            }
             let (mut c, wrap) =
                 pathcraft_strategy::wrap::unrolled_context(job, machine, setup, i.op, &bbox)
                     .map_err(fail)?;

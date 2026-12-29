@@ -110,6 +110,29 @@ fn turning_axes_validate_and_rotary_roughing_is_unsupported_axis_mode() {
 }
 
 /// A drawing of closed loops and circles `(x, y, r)`, in mm.
+/// A wrapped engraving with `onto` would be projected along +Z of the unrolled plane: refused
+/// (rule 7; M7.40, D183).
+#[test]
+fn a_wrapped_engraving_onto_a_3d_part_is_unsupported() {
+    let mut op = wrapped();
+    op["kind"] = json!({ "engrave": { "onto": { "part": "p", "depth": 0.2 } } });
+    let f = files(op);
+    validate(&f).expect("the job is valid");
+    let (r, host) = run(&f);
+    let e = r.expect_err("refused");
+    assert_eq!(e.code, code::UNSUPPORTED, "{e:?}");
+    assert_eq!(
+        pointer(&e),
+        Some("/setups/0/operations/0/kind/engrave/onto"),
+        "{e:?}"
+    );
+    assert!(
+        e.message.contains("M7.40") && e.message.contains("D183"),
+        "{e:?}"
+    );
+    assert!(!host.0.borrow().contains_key("w/out.ngc"));
+}
+
 fn dxf(loops: &[&[(f64, f64)]], circles: &[(f64, f64, f64)]) -> Vec<u8> {
     let mut t = String::from(
         "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
