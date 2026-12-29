@@ -155,6 +155,17 @@ pub enum RegionShape {
     /// slot over the tab) that lie farther than `radius` from both its ends (the tool cuts the
     /// discs there, at the ends of the stretches beside the tab).
     Tab { span: Vec<[f64; 2]>, radius: f64 },
+    /// A triangular profile tab (D149, D150; docs/oracle.md §2 step 4d): the footprint of a
+    /// [`RegionShape::Tab`], and inside it the material a flat end mill of `radius` leaves with
+    /// its tip on a triangle over `span`, from `base` (WCS z, mm) at both ends to the region's
+    /// `top` at the middle of the span's length ([`IgnoreRegion::tab_surface`]). The region
+    /// needs a `top` above `base`. Leftover is excused up to `top`, as at a `Tab`; stock the
+    /// program cuts more than `tol.gouge` below the triangle's material is a `gouge`.
+    TriangleTab {
+        span: Vec<[f64; 2]>,
+        radius: f64,
+        base: f64,
+    },
 }
 
 impl IgnoreRegion {
@@ -190,7 +201,7 @@ impl IgnoreRegion {
                 }
                 inside
             }
-            RegionShape::Tab { span, radius } => {
+            RegionShape::Tab { span, radius } | RegionShape::TriangleTab { span, radius, .. } => {
                 let r2 = radius * radius;
                 let d2 = |q: &[f64; 2]| (x - q[0]) * (x - q[0]) + (y - q[1]) * (y - q[1]);
                 let (Some(first), Some(last)) = (span.first(), span.last()) else {
@@ -207,6 +218,83 @@ impl IgnoreRegion {
         }
     }
 
+    /// A profile tab's tool-centre span and tool radius (either tab shape).
+    pub(crate) fn tab(&self) -> Option<(&[[f64; 2]], f64)> {
+        match &self.shape {
+            RegionShape::Tab { span, radius } | RegionShape::TriangleTab { span, radius, .. } => {
+                Some((span, *radius))
+            }
+            RegionShape::Polygon(_) => None,
+        }
+    }
+
+    /// A triangular tab's bottom (`base`) and top; `None` for every other region.
+    pub(crate) fn triangle(&self) -> Option<(f64, f64)> {
+        match (&self.shape, self.top) {
+            (RegionShape::TriangleTab { base, .. }, Some(top)) => Some((*base, top)),
+            _ => None,
+        }
+    }
+
+    /// The top of a triangular tab's material at `(x, y)` (WCS z, mm): what a flat end mill
+    /// leaves with its tip on the triangle over the span. The tool at a point of the span cuts
+    /// every point within its radius down to the triangle's height there, so the material at
+    /// `(x, y)` stands at the lowest height of the triangle over the stretches of the span
+    /// within the radius; the triangle's height is piecewise linear along the span with one
+    /// peak, so the lowest is at an end of such a stretch. `None` for a region that is not a
+    /// well-formed triangular tab, and outside its footprint ([`IgnoreRegion::contains`]: the
+    /// stretches beside the tab cut the discs at its ends down to `base`).
+    pub fn tab_surface(&self, x: f64, y: f64) -> Option<f64> {
+        let (RegionShape::TriangleTab { span, radius, base }, Some(top)) = (&self.shape, self.top)
+        else {
+            return None;
+        };
+        if !(self.is_valid() && self.contains(x, y)) {
+            return None;
+        }
+        let total: f64 = span
+            .windows(2)
+            .map(|w| match w {
+                [a, b] => {
+                    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                    (dx * dx + dy * dy).sqrt()
+                }
+                _ => 0.0,
+            })
+            .sum();
+        if !(total.is_finite() && total > 0.0) {
+            return None;
+        }
+        // The triangle's height above `base` at length `s` along the span, as a share of its
+        // height: 0 at both ends, 1 at the middle.
+        let share = |s: f64| (1.0 - (2.0 * s / total - 1.0).abs()).clamp(0.0, 1.0);
+        let r2 = radius * radius;
+        let mut low = f64::INFINITY;
+        let mut s0 = 0.0;
+        for w in span.windows(2) {
+            let [a, b] = w else { continue };
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = dx * dx + dy * dy;
+            let len = len2.sqrt();
+            if len > 0.0 {
+                // |a + u (b − a) − p|² ≤ r²: the stretch u0..=u1 of the piece within the radius.
+                let (px, py) = (a[0] - x, a[1] - y);
+                let half_b = px * dx + py * dy;
+                let disc = half_b * half_b - len2 * (px * px + py * py - r2);
+                if disc >= 0.0 {
+                    let root = disc.sqrt();
+                    let u0 = ((-half_b - root) / len2).max(0.0);
+                    let u1 = ((-half_b + root) / len2).min(1.0);
+                    if u0 <= u1 {
+                        low = low.min(share(s0 + u0 * len)).min(share(s0 + u1 * len));
+                    }
+                }
+            }
+            s0 += len;
+        }
+        low.is_finite().then(|| base + (top - base) * low)
+    }
+
     /// Whether the region excuses final stock at height `h` at `(x, y)`, with `slack` the
     /// leftover allowance (`scallop_max + tol.leftover`).
     pub fn excuses(&self, x: f64, y: f64, h: f64, slack: f64) -> bool {
@@ -217,18 +305,26 @@ impl IgnoreRegion {
     pub(crate) fn points(&self) -> &[[f64; 2]] {
         match &self.shape {
             RegionShape::Polygon(p) => p,
-            RegionShape::Tab { span, .. } => span,
+            RegionShape::Tab { span, .. } | RegionShape::TriangleTab { span, .. } => span,
         }
     }
 
     /// Whether the footprint is well formed: finite points (at least 3 for a polygon, 2 for a
-    /// tab), a finite positive tab radius, a finite top.
+    /// tab), a finite positive tab radius, a finite top; a triangular tab also a finite base
+    /// below its top.
     pub(crate) fn is_valid(&self) -> bool {
         let fin = |v: &f64| v.is_finite();
         let pts = self.points().iter().flatten().all(fin);
         let shape = match &self.shape {
             RegionShape::Polygon(p) => p.len() >= 3,
             RegionShape::Tab { span, radius } => span.len() >= 2 && fin(radius) && *radius > 0.0,
+            RegionShape::TriangleTab { span, radius, base } => {
+                span.len() >= 2
+                    && fin(radius)
+                    && *radius > 0.0
+                    && fin(base)
+                    && self.top.is_some_and(|t| *base < t)
+            }
         };
         pts && shape && self.top.is_none_or(|t| t.is_finite())
     }

@@ -389,19 +389,15 @@ fn a_tab_on_a_corner_moves_to_the_nearest_place_in_a_seat() {
     assert!(close(centre(mid), v(15.0, opposite), 1e-6), "{mid:?}");
 }
 
-/// Issue #333 end to end: the job of two close parts with two 10 mm tabs each, the tabs the
-/// reference rebuilds handed to the oracle as the engine hands them, and a program that cuts
-/// the shared loop 6 mm deep and leaves its tabs where the placement rule puts them (each
-/// part's top and bottom sides, as in the test above), `tab_z` high.
-fn verify_two_close_parts(tab_z: &dyn Fn(usize) -> f64) -> pathcraft_oracle::Report {
-    use pathcraft_oracle as o;
-    let parts = two_close_parts();
+/// The job of issue #333's two close parts: an outside profile 6 mm deep with a 6 mm flat end
+/// mill, its `tabs` object holding `tabs`.
+fn two_close_parts_job(tabs: &str) -> pathcraft_job::Job {
     let m = pathcraft_job::Machine::from_json(include_str!(
         "../../../../machines/generic-grbl-300x300.json"
     ))
     .unwrap();
     let machines = std::collections::BTreeMap::from([(m.id.clone(), m)]);
-    let job = pathcraft_job::Job::from_json(
+    pathcraft_job::Job::from_json(
         &format!(
             r#"{{
         "schema": "pathcraft.job/1", "meta": {{ "name": "two close parts" }},
@@ -420,17 +416,28 @@ fn verify_two_close_parts(tab_z: &dyn Fn(usize) -> f64) -> pathcraft_oracle::Rep
             "operations": [{{
                 "id": "cut", "tool": "flat6",
                 "kind": {{ "profile": {{ "side": "outside",
-                    "tabs": {{ "count": 2, "width": 10, "height": 1.5 }} }} }},
+                    "tabs": {{ {} }} }} }},
                 "feeds": {{ "rpm": 18000, "cut": 1200, "plunge": 300 }},
                 "heights": {{ "bottom": -6 }}
             }}]
         }}]
     }}"#,
-            "0".repeat(64)
+            "0".repeat(64),
+            tabs
         ),
         &machines,
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// Issue #333 end to end: the job of two close parts with two 10 mm tabs each, the tabs the
+/// reference rebuilds handed to the oracle as the engine hands them, and a program that cuts
+/// the shared loop 6 mm deep and leaves its tabs where the placement rule puts them (each
+/// part's top and bottom sides, as in the test above), `tab_z` high.
+fn verify_two_close_parts(tab_z: &dyn Fn(usize) -> f64) -> pathcraft_oracle::Report {
+    use pathcraft_oracle as o;
+    let parts = two_close_parts();
+    let job = two_close_parts_job(r#""count": 2, "width": 10, "height": 1.5"#);
     // The drawing in the workpiece frame; the stock runs 10 mm around the parts.
     let view = |_: &str| {
         Some(crate::PartView {
@@ -881,5 +888,52 @@ fn a_profile_on_a_3d_parts_silhouette_gets_the_tabs_of_its_outline() {
     assert_eq!(a.len(), b.len());
     for (p, q) in a.iter().zip(&b) {
         assert!(close(v(p.0, p.1), v(q.0, q.1), 1e-9), "{a:?} {b:?}");
+    }
+}
+
+/// D149: every tab carries the job's `tabs.shape` and the operation's bottom, which a
+/// triangular tab rises from; a job that names no shape has rectangular tabs. Handed to the
+/// oracle as a triangular tab, the 10 mm wide, 1.5 mm high triangle under the 6 mm tool stands
+/// 3 mm down its flank on the tool-centre line at its middle.
+#[test]
+fn a_tab_carries_its_shape_and_its_bottom_from_the_job() {
+    use pathcraft_job::TabShape;
+    use pathcraft_oracle as o;
+    let parts = two_close_parts();
+    let view = |_: &str| {
+        Some(crate::PartView {
+            curves: Some(&parts[..]),
+            top: 0.0,
+            solid: None,
+        })
+    };
+    let tabs_of = |tabs: &str| setup_tabs(&two_close_parts_job(tabs), 0, &view).unwrap();
+    let plain = tabs_of(r#""count": 2, "width": 10, "height": 1.5"#);
+    let rect = tabs_of(r#""count": 2, "width": 10, "height": 1.5, "shape": "rect""#);
+    let tri = tabs_of(r#""count": 2, "width": 10, "height": 1.5, "shape": "triangle""#);
+    assert_eq!(plain.len(), 4);
+    assert_eq!(plain, rect);
+    assert!(plain.iter().all(|t| t.shape == TabShape::Rect));
+    assert!(tri.iter().all(|t| t.shape == TabShape::Triangle));
+    for (t, r) in tri.iter().zip(&rect) {
+        // The shape changes nothing else: the same span, radius, top and bottom.
+        assert_eq!(
+            (&t.span, t.radius, t.top, t.bottom),
+            (&r.span, r.radius, r.top, r.bottom)
+        );
+        assert_eq!((t.bottom, t.top), (-6.0, -4.5));
+        let region = o::IgnoreRegion {
+            shape: o::RegionShape::TriangleTab {
+                span: t.span.iter().map(|p| [p.x, p.y]).collect(),
+                radius: t.radius,
+                base: t.bottom,
+            },
+            top: Some(t.top),
+        };
+        // The middle of the span's length (the tabs lie on straight edges).
+        let (a, b) = (t.span[0], t.span[t.span.len() - 1]);
+        let mid = (a + b) * 0.5;
+        let h = region.tab_surface(mid.x, mid.y).unwrap();
+        assert!((h - (t.top - 1.5 * 3.0 / 5.0)).abs() < 1e-9, "{h}");
     }
 }

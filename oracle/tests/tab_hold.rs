@@ -655,3 +655,246 @@ fn a_declared_region_over_the_frame_keeps_it_ignored() {
     let a = s[0].value.unwrap();
     assert!(a > FRAME - 160.0 && a < FRAME - 120.0, "{a}");
 }
+
+// Triangular tabs (oracle.md §2, step 4d; D149, D150): the same square, its tab a triangle over
+// the span, from the bottom at both ends to the tab's top at the middle. The programs are
+// written by hand: through the stock around the loop from the span's end to its start, up the
+// rising flank to the apex and down the falling flank to the span's end.
+
+/// The triangular tab the job declares over `[s0, s1]` of the loop.
+fn triangle_region(lp: &[Piece], s0: f64, s1: f64) -> IgnoreRegion {
+    let span = match tab_region(lp, s0, s1, TOP).shape {
+        RegionShape::Tab { span, .. } => span,
+        _ => unreachable!(),
+    };
+    IgnoreRegion {
+        shape: RegionShape::TriangleTab {
+            span,
+            radius: R,
+            base: BOTTOM,
+        },
+        top: Some(TOP),
+    }
+}
+
+/// The profile with a triangular tab `width` wide about `mid` on a straight piece of the loop:
+/// its apex at `apex`, and its falling flank `low` below the line from the tab's top to the
+/// bottom at the span's end (0: the triangle itself).
+fn triangle_program(lp: &[Piece], mid: f64, width: f64, apex: f64, low: f64) -> Vec<String> {
+    let l = total(lp);
+    let (s0, s1) = (mid - width / 2.0, mid + width / 2.0);
+    let (m, b) = (point(lp, mid), point(lp, s1));
+    // Where the lowered flank reaches the bottom.
+    let foot = point(lp, mid + width / 2.0 * (1.0 - low / (TOP - BOTTOM)));
+    let mut out = vec![
+        format!("G0 X{} Y{}", f(b[0]), f(b[1])),
+        "G0 Z1".to_owned(),
+        format!("G1 Z{} F300", f(BOTTOM)),
+    ];
+    out.extend(moves(lp, s1, s0 + l));
+    out.push(format!("G1 X{} Y{} Z{} F1000", f(m[0]), f(m[1]), f(apex)));
+    if low > 0.0 {
+        out.push(format!("G1 Z{} F300", f(apex - low)));
+    }
+    out.push(format!(
+        "G1 X{} Y{} Z{} F1000",
+        f(foot[0]),
+        f(foot[1]),
+        f(BOTTOM)
+    ));
+    out.push(format!("G1 X{} Y{} F1000", f(b[0]), f(b[1])));
+    out.push("G1 Z1 F300".to_owned());
+    out.push("G0 Z5".to_owned());
+    out
+}
+
+/// The single square with a declared triangular tab `declared` wide on the middle of its right
+/// edge, handed to `go` with the loop and the arc length of the tab's middle.
+fn triangle_input<T>(declared: f64, go: impl FnOnce(&VerifyInput, &[Piece], f64) -> T) -> T {
+    square_input(0.0, None, |inp, lp, mid| {
+        let mut inp = inp.clone();
+        inp.expect.ignore_regions = vec![triangle_region(
+            lp,
+            mid - declared / 2.0,
+            mid + declared / 2.0,
+        )];
+        go(&inp, lp, mid)
+    })
+}
+
+fn tab_gouges(r: &Report) -> Vec<&pathcraft_oracle::Finding> {
+    r.with_code(code::GOUGE)
+        .filter(|f| f.detail.as_deref() == Some("triangular tab"))
+        .collect()
+}
+
+/// The material of a triangular tab is what the flat end mill leaves with its tip on the
+/// triangle: at a point it stands at the triangle's lowest height over the span within the
+/// tool's radius. On the tool-centre line that is 3 mm along the span towards the nearer end
+/// (8 mm wide and 2 mm high: 0.5 mm per mm); at the slot's edge, where the tool reaches no
+/// farther along the span, it is the triangle itself.
+#[test]
+fn a_triangular_tabs_material_is_what_the_flat_end_mill_leaves() {
+    let lp = square_loop(0.0, 0.0, 10.0, 10.0);
+    let mid = mid_of(&lp, 2);
+    let tab = triangle_region(&lp, mid - 4.0, mid + 4.0);
+    let x = 10.0 + OFF;
+    let near = |a: Option<f64>, b: f64| (a.unwrap() - b).abs() < 1e-9;
+    // The apex on the centre line: 3 mm down either flank.
+    assert!(near(tab.tab_surface(x, 5.0), TOP - 1.5));
+    // 0.5 mm before the apex: 3.5 mm down the rising flank.
+    assert!(near(tab.tab_surface(x, 4.5), TOP - 1.75));
+    // Within the radius of the span's end the stretch beside the tab cuts to the bottom.
+    assert_eq!(tab.tab_surface(x, 3.9), None);
+    assert!(near(tab.tab_surface(x, 4.0 + 1e-9), BOTTOM));
+    // Just inside the slot's edge (1 nm; the tool still reaches 0.08 µm along the span): the
+    // triangle's own height there.
+    let edge = |a: Option<f64>, b: f64| (a.unwrap() - b).abs() < 1e-4;
+    assert!(edge(tab.tab_surface(x + R - 1e-9, 5.0), TOP));
+    assert!(edge(tab.tab_surface(x - R + 1e-9, 6.0), TOP - 0.5));
+    // Outside the slot, and at a rectangular tab: no triangle.
+    assert_eq!(tab.tab_surface(x + R + 0.01, 5.0), None);
+    assert_eq!(
+        tab_region(&lp, mid - 4.0, mid + 4.0, TOP).tab_surface(x, 5.0),
+        None
+    );
+}
+
+/// A correct triangular tab: nothing blocks, its material is ignored leftover, and it holds
+/// the part although it nowhere stands at its top across the slot.
+#[test]
+fn a_correct_triangular_tab_passes_and_holds_its_part() {
+    let r = triangle_input(HELD, |inp, lp, mid| {
+        run(inp, &triangle_program(lp, mid, HELD, TOP, 0.0)).0
+    });
+    assert!(blocks(&r).is_empty(), "{:?}", blocks(&r));
+    assert!(held_findings(&r).is_empty(), "{}", r.to_json());
+    assert!(r.metrics.ignored_leftover_area_mm2 > 0.0, "{}", r.to_json());
+    // The frame beyond the slot is scrap; nothing else is left over.
+    assert!(leftover_of(&r).is_empty(), "{}", r.to_json());
+}
+
+/// The boundary of D150: a flank cut `tol.gouge` less 5 µm below the triangle passes, one cut
+/// 5 µm past it is a blocking gouge at the move that cut it, with its depth.
+#[test]
+fn a_flank_cut_just_past_the_tolerance_too_low_is_a_gouge() {
+    let g = tolerances().gouge_mm;
+    let cut = |low: f64| {
+        triangle_input(HELD, |inp, lp, mid| {
+            run(inp, &triangle_program(lp, mid, HELD, TOP, low))
+        })
+    };
+    let (inside, _) = cut(g - 0.005);
+    assert!(tab_gouges(&inside).is_empty(), "{}", inside.to_json());
+    assert!(blocks(&inside).is_empty(), "{:?}", blocks(&inside));
+
+    let (past, lines) = cut(g + 0.005);
+    let found = tab_gouges(&past);
+    assert_eq!(found.len(), 1, "{}", past.to_json());
+    let gouge = found[0];
+    assert_eq!(gouge.severity, pathcraft_oracle::Severity::Block);
+    assert!(
+        (gouge.value.unwrap() - (g + 0.005)).abs() < 1e-5,
+        "{:?}",
+        gouge.value
+    );
+    assert_eq!(gouge.limit, Some(g));
+    // The falling flank's move, on the falling side of the apex.
+    let flank = lines
+        .iter()
+        .rposition(|l| l.contains(" Z-6.000 F1000"))
+        .unwrap()
+        + 1;
+    assert_eq!(gouge.line, flank, "{}", past.to_json());
+    assert!(gouge.at.unwrap()[1] > 5.0, "{:?}", gouge.at);
+    assert!(!past.pass, "{}", past.to_json());
+}
+
+/// A tab the program leaves rectangular under a declared triangle is material above the
+/// triangle: judged as at a rectangular tab, excused up to the tab's top and holding the part.
+#[test]
+fn a_tab_left_rectangular_is_judged_as_a_rectangular_tab() {
+    let rect = |tab_z: f64| {
+        triangle_input(HELD, |inp, lp, mid| {
+            let gap = Some((mid - HELD / 2.0, mid + HELD / 2.0));
+            run(inp, &square_program(lp, tab_z, gap, BOTTOM)).0
+        })
+    };
+    let r = rect(TOP);
+    assert!(blocks(&r).is_empty(), "{:?}", blocks(&r));
+    assert!(held_findings(&r).is_empty(), "{}", r.to_json());
+    assert!(leftover_of(&r).is_empty(), "{}", r.to_json());
+    // The same area a declared rectangular tab excuses.
+    let as_rect = one_square(TOP, Some(HELD), BOTTOM, Some(HELD));
+    assert_eq!(
+        r.metrics.ignored_leftover_area_mm2,
+        as_rect.metrics.ignored_leftover_area_mm2
+    );
+    // Above the tab's top it is unexpected leftover, as at a rectangular tab.
+    let high = rect(TOP + slack() + 0.005);
+    assert_eq!(leftover_of(&high).len(), 1, "{}", high.to_json());
+}
+
+/// A dropped triangular tab is both: every cut through it gouges it, and the part is free.
+#[test]
+fn a_dropped_triangular_tab_is_a_gouge_and_frees_the_part() {
+    let r = triangle_input(HELD, |inp, lp, _| {
+        run(inp, &square_program(lp, TOP, None, BOTTOM)).0
+    });
+    let found = tab_gouges(&r);
+    assert!(!found.is_empty(), "{}", r.to_json());
+    // The deepest cut is the triangle's highest material: its top, at the slot's edge.
+    let deepest = found.iter().filter_map(|f| f.value).fold(0.0, f64::max);
+    assert!(deepest > 1.5 && deepest <= TOP - BOTTOM, "{deepest}");
+    assert_eq!(held_findings(&r).len(), 1, "{}", r.to_json());
+}
+
+/// A triangular tab no wider than the tool leaves no material on the tool-centre line (the
+/// tool reaches the bottom at one of its ends from everywhere), so it bridges nothing: a
+/// correct program gouges nothing and the part is reported, as with a rectangular tab.
+#[test]
+fn a_triangular_tab_no_wider_than_the_tool_bridges_nothing() {
+    let r = triangle_input(WIDTH, |inp, lp, mid| {
+        run(inp, &triangle_program(lp, mid, WIDTH, TOP, 0.0)).0
+    });
+    assert!(tab_gouges(&r).is_empty(), "{}", r.to_json());
+    assert_eq!(held_findings(&r).len(), 1, "{}", r.to_json());
+}
+
+/// A triangular tab holds only where it stands as its triangle says: an apex cut 0.5 mm low
+/// lowers both flanks past the tolerance, so the tab is gouged and holds nothing.
+#[test]
+fn a_triangular_tab_cut_low_all_over_does_not_hold() {
+    let r = triangle_input(HELD, |inp, lp, mid| {
+        run(inp, &triangle_program(lp, mid, HELD, TOP - 0.5, 0.0)).0
+    });
+    assert!(!tab_gouges(&r).is_empty(), "{}", r.to_json());
+    assert_eq!(held_findings(&r).len(), 1, "{}", r.to_json());
+}
+
+/// A triangular tab needs a base below its top.
+#[test]
+fn a_triangular_tab_without_height_is_invalid_input() {
+    let lp = square_loop(0.0, 0.0, 10.0, 10.0);
+    let mid = mid_of(&lp, 2);
+    for (base, top) in [(TOP, Some(TOP)), (f64::NAN, Some(TOP)), (BOTTOM, None)] {
+        let mut tab = triangle_region(&lp, mid - 4.0, mid + 4.0);
+        tab.top = top;
+        if let RegionShape::TriangleTab { base: b, .. } = &mut tab.shape {
+            *b = base;
+        }
+        let inp = input_for(
+            box_mesh(v(0.0, 0.0, BOTTOM), v(10.0, 10.0, 0.0)),
+            -10.0,
+            20.0,
+            vec![tab],
+        );
+        let (r, _) = run(&inp, &square_program(&lp, TOP, None, BOTTOM));
+        assert_eq!(
+            r.with_code(code::INVALID_INPUT).count(),
+            1,
+            "{}",
+            r.to_json()
+        );
+    }
+}

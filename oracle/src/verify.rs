@@ -1718,7 +1718,8 @@ impl<'a> Run<'a> {
                 bad(
                     col,
                     "an ignore region needs finite points (at least 3 for a polygon, 2 for a tab), \
-                     a finite positive tab radius and a finite top"
+                     a finite positive tab radius and a finite top; a triangular tab also a \
+                     finite base below its top"
                         .to_owned(),
                 );
                 ok = false;
@@ -5966,6 +5967,38 @@ impl<'a> Run<'a> {
                 j0 = j1;
             }
         }
+        // Triangular tabs (step 4d, D150): stock the program cuts more than `tol.gouge` below
+        // the material a declared triangular tab leaves is a gouge, per move, as below the
+        // part. The tab's material lies between its base and its triangle, and no higher than
+        // the stock stood at the start.
+        let mut tab_gouges: BTreeMap<u32, (f64, [f64; 3])> = BTreeMap::new();
+        for r in &e.ignore_regions {
+            let Some((base, _)) = r.triangle() else {
+                continue;
+            };
+            for (k, surface) in crate::hold::triangle_cells(&g, r, cancel)? {
+                let (i, j) = (k % g.nx, k / g.nx);
+                if self
+                    .region
+                    .as_ref()
+                    .is_some_and(|t| t.contains(g.cx(i), g.cy(j)))
+                {
+                    continue;
+                }
+                let Some((h32, tag)) = hm.cell(i, j) else {
+                    continue;
+                };
+                let h = f64::from(h32);
+                let depth = surface.min(hm.initial(&self.input.stock, i, j)) - h.max(base);
+                if tag != 0 && depth > self.tol.gouge_mm {
+                    let entry = tab_gouges.entry(tag).or_insert((0.0, [0.0; 3]));
+                    if depth > entry.0 {
+                        *entry = (depth, [g.cx(i), g.cy(j), h]);
+                    }
+                    met.max_gouge_mm = met.max_gouge_mm.max(depth);
+                }
+            }
+        }
         // Scrap (step 4c, D162): stock a through-cut separates from the part is reported with
         // its area and leaves the coverage share; it is not judged against the achievable
         // surface. A gouged cell is never scrap (it lies over the part), and a cell a declared
@@ -6404,6 +6437,25 @@ impl<'a> Run<'a> {
                 .value(depth)
                 .limit(self.tol.gouge_mm)
                 .detail(detail),
+            );
+        }
+        for (tag, (depth, p)) in tab_gouges {
+            let (fi, line, column) = tag
+                .checked_sub(1)
+                .and_then(|t| self.moves.get(t as usize))
+                .copied()
+                .unwrap_or((0, 0, 0));
+            col.push(
+                Finding::new(
+                    code::GOUGE,
+                    Severity::Block,
+                    format!("the final stock lies {depth} mm below a triangular tab's material"),
+                )
+                .at_line(fi, line, column)
+                .point(p[0], p[1], p[2])
+                .value(depth)
+                .limit(self.tol.gouge_mm)
+                .detail("triangular tab".to_owned()),
             );
         }
         // Leftover regions: 4-connected components of the mask (iterative flood fill).

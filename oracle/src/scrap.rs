@@ -19,7 +19,6 @@
 
 use crate::heightmap::Heightmap;
 use crate::input::IgnoreRegion;
-use crate::input::RegionShape;
 use pathcraft_geom::Cancel;
 use pathcraft_geom::Cancelled;
 
@@ -67,7 +66,7 @@ pub(crate) fn scrap(
     }
     let tabs: Vec<&IgnoreRegion> = regions
         .iter()
-        .filter(|r| r.is_valid() && matches!(r.shape, RegionShape::Tab { .. }))
+        .filter(|r| r.is_valid() && r.tab().is_some())
         .collect();
     let h = hm.heights();
     let mut material = vec![false; n];
