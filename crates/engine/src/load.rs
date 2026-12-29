@@ -59,10 +59,20 @@ impl Loaded {
     }
 
     /// A location in the job: in the session's job, in its file, or in the `job` param.
+    /// [`Loaded::locate`] with the place in the workpiece frame a diagnostic is about: kept in
+    /// the session's `Location::Job` (M2l.12); a file's or a parameter's location has no place.
+    pub fn locate_at(&self, pointer: &str, at: Option<[f64; 3]>) -> Location {
+        match self.locate(pointer) {
+            Location::Job { pointer, .. } => Location::Job { pointer, at },
+            other => other,
+        }
+    }
+
     pub fn locate(&self, pointer: &str) -> Location {
         if self.session {
             return Location::Job {
                 pointer: pointer.to_owned(),
+                at: None,
             };
         }
         locate(self.path.as_deref(), pointer)

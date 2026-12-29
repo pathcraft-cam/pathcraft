@@ -42,6 +42,10 @@ pub(crate) struct Unheld {
     pub area_mm2: f64,
     /// The blame tag of the deepest cut within the tab's reach (0: none), for the line.
     pub cut_tag: u32,
+    /// The blame tags of the cuts that took the tab's own material (its body,
+    /// [`IgnoreRegion::contains`]) below its top, each once, in program order: the cuts to
+    /// name.
+    pub tab_tags: Vec<u32>,
 }
 
 /// Why the check could not run.
@@ -69,11 +73,13 @@ pub(crate) fn unheld_parts(
     slack: f64,
     cancel: &Cancel,
 ) -> Result<Vec<Unheld>, HoldError> {
-    let tabs: Vec<(&[[f64; 2]], f64, f64)> = regions
+    let tabs: Vec<(&[[f64; 2]], f64, f64, &IgnoreRegion)> = regions
         .iter()
         .filter(|r| r.is_valid())
         .filter_map(|r| match (&r.shape, r.top) {
-            (RegionShape::Tab { span, radius }, Some(top)) => Some((span.as_slice(), *radius, top)),
+            (RegionShape::Tab { span, radius }, Some(top)) => {
+                Some((span.as_slice(), *radius, top, r))
+            }
             _ => None,
         })
         .collect();
@@ -188,7 +194,7 @@ pub(crate) fn unheld_parts(
         }
 
         // Judge every tab of this level: the material beside it that is not joined to the edge.
-        for &(span, radius, _) in tabs.iter().filter(|tab| tab.2 == level) {
+        for &(span, radius, _, region) in tabs.iter().filter(|tab| tab.2 == level) {
             let reach = radius + g.cell;
             let r2 = reach * reach;
             let (mut x0, mut x1, mut y0, mut y1) = (
@@ -206,6 +212,7 @@ pub(crate) fn unheld_parts(
             let (i_lo, i_hi) = g.i_range(x0 - reach, x1 + reach);
             let (j_lo, j_hi) = g.j_range(y0 - reach, y1 + reach);
             let mut deepest = (f64::INFINITY, 0u32);
+            let mut tab_tags = std::collections::BTreeSet::new();
             let mut found: Vec<Unheld> = Vec::new();
             for j in j_lo..j_hi {
                 cancel.check()?;
@@ -223,10 +230,14 @@ pub(crate) fn unheld_parts(
                     let hk = height(k);
                     if !solid(k, t) {
                         if hk.is_finite()
-                            && hk < deepest.0
                             && let Some((_, tag)) = hm.cell(i, j)
                         {
-                            deepest = (hk, tag);
+                            if hk < deepest.0 {
+                                deepest = (hk, tag);
+                            }
+                            if tag != 0 && region.contains(x, y) {
+                                tab_tags.insert(tag);
+                            }
                         }
                         continue;
                     }
@@ -264,12 +275,14 @@ pub(crate) fn unheld_parts(
                             at: [x, y, hk],
                             area_mm2: cells as f64 * g.cell * g.cell,
                             cut_tag: 0,
+                            tab_tags: Vec::new(),
                         });
                     }
                 }
             }
             for mut u in found {
                 u.cut_tag = deepest.1;
+                u.tab_tags = tab_tags.iter().copied().collect();
                 out.push(u);
             }
         }

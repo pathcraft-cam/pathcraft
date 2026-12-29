@@ -56,6 +56,10 @@ pub mod code {
     pub const ENGAGEMENT_OVER_TARGET: &str = "engagement_over_target";
     /// Leftover inside a declared ignore region (reported, never hidden).
     pub const IGNORED_LEFTOVER: &str = "ignored_leftover";
+    /// Stock a through-cut separates from the part, which the part no longer holds (a plate's
+    /// frame, a hole's slug): reported with its area, left out of coverage (oracle.md §2
+    /// step 4c, D162).
+    pub const SCRAP: &str = "scrap";
     /// Laser (oracle.md §2b): a rapid while the beam is on (M3/M4 with S above 0).
     pub const BEAM_ON_RAPID: &str = "beam_on_rapid";
     /// Laser: the beam still on at the program's end (M2/M30, or the end of the file).
@@ -215,6 +219,10 @@ pub struct Metrics {
     /// Its highest stock above the target, normal to the part's surface (mm); omitted when 0.
     #[serde(skip_serializing_if = "is_zero_f64")]
     pub unselected_leftover_max_mm: f64,
+    /// Stock a through-cut separates from the part (D162, `scrap`): its area above the
+    /// leftover allowance (mm²), left out of the coverage share; omitted when 0.
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub scrap_area_mm2: f64,
     /// Whether leftover was judged against the achievable surface of the program's tools
     /// (false when the program loads no tool: then against part + allowance alone).
     pub achievable_surface: bool,
@@ -309,6 +317,16 @@ pub struct Report {
     pub blind_spot: &'static str,
 }
 
+/// The least and the largest of `lo` and `hi` over `mean` (D156); `[0, 0]` for a mean that is
+/// not a positive number.
+pub(crate) fn spread(lo: f64, hi: f64, mean: f64) -> [f64; 2] {
+    if mean.is_finite() && mean > 0.0 {
+        [lo / mean, hi / mean]
+    } else {
+        [0.0, 0.0]
+    }
+}
+
 /// One feed move's timing and path as the oracle reads them (M7.6). Speeds are the tool tip's
 /// in the workpiece frame; the controller interpolates the joints linearly, so each joint's
 /// rate is constant over the move.
@@ -331,6 +349,10 @@ pub struct MoveRecord {
     pub tip_speed_mm_min: f64,
     pub tip_speed_min_mm_min: f64,
     pub tip_speed_max_mm_min: f64,
+    /// The per-point spread, reported as information (D156: M7's criterion judges the
+    /// average): the least and the largest tip speed along the move over its average, `[low,
+    /// high]`, `[1, 1]` where the speed is constant. 0 where the move takes no time.
+    pub tip_speed_spread: [f64; 2],
     /// Each joint's rate by axis letter (mm/min, or degrees per minute for a rotary joint).
     pub joint_rates: BTreeMap<String, f64>,
     /// The poses along the move at equal steps of joint-space interpolation, ends included:

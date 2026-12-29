@@ -826,8 +826,8 @@ impl Shell {
             directory: self.save_dir(),
             file_name: None,
         };
-        if let Some(path) = self.pick(false, request) {
-            self.import_library_from(&path);
+        if let Some(path) = self.pick(crate::path_prompt::PathFor::LibraryImport, request) {
+            self.picked(crate::path_prompt::PathFor::LibraryImport, path);
         }
     }
 
@@ -1012,13 +1012,9 @@ impl Shell {
             directory: self.save_dir(),
             file_name: Some("tools.json".to_owned()),
         };
-        let Some(mut path) = self.pick(true, request) else {
-            return;
-        };
-        if crate::files::extension(&path).is_empty() {
-            path.push_str(".json");
+        if let Some(path) = self.pick(crate::path_prompt::PathFor::LibraryExport, request) {
+            self.picked(crate::path_prompt::PathFor::LibraryExport, path);
         }
-        self.export_library_to(&path);
     }
 
     /// `tools.save` of the library shown to `path`.

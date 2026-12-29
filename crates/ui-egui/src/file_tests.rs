@@ -195,6 +195,10 @@ fn cancel_does_nothing_and_a_failed_dialog_is_an_error() {
         f.message()
     );
     f.h.get_by_label_contains("file dialog failed: no portal");
+    // The path prompt opened (M2l.14); cancelled, it runs nothing.
+    f.click(crate::path_prompt::PATH_CANCEL);
+    assert!(f.ran(from).is_empty());
+    assert!(f.h.state().files.path_prompt.is_none());
     // A relative path from a dialog is refused before any command.
     f.dialog.pick("job.json");
     f.click("Open…");
@@ -827,6 +831,183 @@ fn files_given_at_start_open_as_a_drop() {
     let from = f.log_len();
     f.h.run();
     assert!(!f.ran(from).contains(&"job.open".to_owned()));
+}
+
+/// Where the native dialog fails, the path prompt opens with the dialog's title and starting
+/// place, and the typed path goes on as the dialog's would have (M2l.14): open, import, save
+/// as and export; a path that is not absolute is refused in the prompt.
+#[test]
+fn a_failed_dialog_opens_the_path_prompt() {
+    use crate::path_prompt::PATH_CANCEL;
+    use crate::path_prompt::PATH_FIELD;
+    use crate::path_prompt::PATH_OK;
+    let mut f = Fixture::new(None);
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Open…");
+    f.h.get_by_label("Open a job");
+    assert!(
+        f.message().contains("type the path instead"),
+        "{}",
+        f.message()
+    );
+    // Not absolute: refused in the prompt, which stays open.
+    Script::new(&mut f.h).type_into(PATH_FIELD, "07/job.json");
+    f.click(PATH_OK);
+    assert!(f.ran(from).is_empty());
+    f.h.get_by_label_contains("is not a full path");
+    Script::new(&mut f.h).type_into(PATH_FIELD, JOB);
+    f.click(PATH_OK);
+    assert_eq!(f.ran(from), ["job.open"]);
+    assert!(f.h.state().files.path_prompt.is_none());
+    assert_eq!(paths(&f.stored()), [JOB]);
+
+    // Import part…: filled with the folder it would have started in.
+    f.click("Geometry");
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Import part…");
+    let prompt = f.h.state().files.path_prompt.clone().unwrap();
+    assert_eq!(prompt.title, "Import a part");
+    assert!(
+        prompt.text.starts_with(crate::abs!("/w/07")),
+        "{}",
+        prompt.text
+    );
+    Script::new(&mut f.h).type_into(PATH_FIELD, crate::abs!("/w/block.stl"));
+    f.click(PATH_OK);
+    assert_eq!(f.ran(from), ["part.import", "job.edit"]);
+    f.click("Job");
+
+    // Save as…: filled with the folder and the suggested name; `.pcjob.json` added.
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Save as…");
+    let prompt = f.h.state().files.path_prompt.clone().unwrap();
+    assert!(prompt.text.ends_with("job.json"), "{}", prompt.text);
+    Script::new(&mut f.h).type_into(PATH_FIELD, crate::abs!("/w/out/copy"));
+    f.click(PATH_OK);
+    assert_eq!(f.ran(from), ["job.save"]);
+    assert!(
+        f.files
+            .files()
+            .contains_key(crate::abs!("/w/out/copy.pcjob.json"))
+    );
+
+    // Export G-code…: `.nc` added, exported through job.run.
+    let mut f = Fixture::new(None);
+    f.click("Example: 07-pocket-rect");
+    f.click("Calculate all");
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Export G-code…");
+    Script::new(&mut f.h).type_into(PATH_FIELD, crate::abs!("/w/out/pocket"));
+    f.click(PATH_OK);
+    assert_eq!(f.ran(from), ["job.run"]);
+    assert!(
+        f.files
+            .files()
+            .contains_key(crate::abs!("/w/out/pocket.nc")),
+        "{}",
+        f.message()
+    );
+
+    // Cancel runs nothing.
+    f.click("Geometry");
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Import part…");
+    f.click(PATH_CANCEL);
+    assert!(f.ran(from).is_empty());
+    assert!(f.h.state().files.path_prompt.is_none());
+}
+
+/// A save path typed into the path prompt to a file that is there writes nothing until *Replace
+/// it*, as the native save dialog asks first; a new path writes at once (M2l.14).
+#[test]
+fn a_typed_save_path_asks_before_replacing_a_file() {
+    use crate::path_prompt::PATH_FIELD;
+    use crate::path_prompt::PATH_OK;
+    use crate::path_prompt::PATH_REPLACE;
+    const OLD: &[u8] = b"old program";
+    let mut f = Fixture::with(None, &[(crate::abs!("/w/out/pocket.nc"), OLD)]);
+    f.click("Example: 07-pocket-rect");
+    f.click("Calculate all");
+    // Export G-code…: `pocket` becomes `pocket.nc`, which is there.
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Export G-code…");
+    Script::new(&mut f.h).type_into(PATH_FIELD, crate::abs!("/w/out/pocket"));
+    f.click(PATH_OK);
+    assert!(f.ran(from).is_empty());
+    assert_eq!(f.files.files()[crate::abs!("/w/out/pocket.nc")], OLD);
+    f.h.get_by_label_contains("is there already. Replace it?");
+    f.click(PATH_REPLACE);
+    assert_eq!(f.ran(from), ["job.run"]);
+    assert_ne!(f.files.files()[crate::abs!("/w/out/pocket.nc")], OLD);
+    assert!(f.h.state().files.path_prompt.is_none());
+
+    // Save as… over the open job's own file: asked; another path typed asks again, or not.
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Save as…");
+    Script::new(&mut f.h).type_into(PATH_FIELD, crate::abs!("/w/plate.dxf.json"));
+    f.click(PATH_OK);
+    assert_eq!(f.ran(from), ["job.save"], "a new path writes at once");
+    let from = f.log_len();
+    f.dialog.answer(Picked::Failed("no portal".into()));
+    f.click("Save as…");
+    Script::new(&mut f.h).type_into(PATH_FIELD, JOB);
+    f.click(PATH_OK);
+    assert!(f.ran(from).is_empty());
+    assert_eq!(f.files.files()[JOB], POCKET_JOB);
+    // Editing the path drops the question: the new one is asked about afresh.
+    Script::new(&mut f.h).type_into(PATH_FIELD, crate::abs!("/w/plate.dxf.json"));
+    assert!(f.h.query_by_label(PATH_REPLACE).is_none());
+    f.click(PATH_OK);
+    assert!(f.ran(from).is_empty());
+    f.click(PATH_REPLACE);
+    assert_eq!(f.ran(from), ["job.save"]);
+    assert_eq!(
+        f.h.state().log()[from].params,
+        json!({ "path": crate::abs!("/w/plate.dxf.json") })
+    );
+}
+
+/// A typed path that names a folder is refused in the prompt, never given an extension: a
+/// trailing separator would make a hidden `.pcjob.json` inside it, a folder that is there a
+/// sibling file (review of #205).
+#[test]
+fn a_typed_folder_is_refused_in_the_path_prompt() {
+    use crate::path_prompt::PATH_FIELD;
+    use crate::path_prompt::PATH_OK;
+    let mut f = Fixture::new(None);
+    f.click("Example: 07-pocket-rect");
+    for (typed, kind) in [
+        (crate::abs!("/w/out/"), "save"),
+        (crate::abs!("/w/07"), "save"),
+        (crate::abs!("/w/07"), "open"),
+    ] {
+        let from = f.log_len();
+        f.dialog.answer(Picked::Failed("no portal".into()));
+        f.click(if kind == "save" {
+            "Save as…"
+        } else {
+            "Open…"
+        });
+        Script::new(&mut f.h).type_into(PATH_FIELD, typed);
+        f.click(PATH_OK);
+        assert!(f.ran(from).is_empty(), "{typed}");
+        f.h.get_by_label_contains("is a folder");
+        assert!(f.h.state().files.path_prompt.is_some());
+        f.click(crate::path_prompt::PATH_CANCEL);
+    }
+    let files = f.files.files();
+    assert!(
+        !files.keys().any(|k| k.ends_with(".pcjob.json")),
+        "{:?}",
+        files.keys()
+    );
 }
 
 /// The start screen groups the examples under their kind's heading, gives each the first
