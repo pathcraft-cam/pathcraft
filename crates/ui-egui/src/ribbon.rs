@@ -62,6 +62,7 @@ use crate::theme::ActionButton;
 use crate::theme::Tone;
 use crate::workspace::Selection;
 use egui::Ui;
+use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
 
@@ -836,16 +837,40 @@ impl Shell {
             "units_in_file": units,
         });
         let summary = format!("import part {id}");
+        // A job of one part (M2m.1): its operations that name no part work on that part, which
+        // stops being "the only part" now; they name it in the same edit, one undo step.
+        let (mut patch, named) = match taken.as_slice() {
+            [only] => self
+                .ws
+                .job
+                .as_ref()
+                .map_or_else(Default::default, |j| name_the_only_part(&j.job, only)),
+            _ => Default::default(),
+        };
+        patch.insert(0, json!({ "op": "add", "path": "/parts/-", "value": part }));
         let added = self
-            .edit(
-                "job.edit",
-                json!({
-                    "patch": [{ "op": "add", "path": "/parts/-", "value": part }],
-                    "summary": summary,
-                }),
-            )
+            .edit("job.edit", json!({ "patch": patch, "summary": summary }))
             .is_some();
         if added {
+            if let ([only], false) = (taken.as_slice(), named.is_empty()) {
+                self.msgs.push(
+                    Severity::Info,
+                    crate::messages::code::OPS_NAME_PART,
+                    match named.as_slice() {
+                        [one] => format!(
+                            "Operation {one} now names part {only}, which it worked on as the \
+                             job's only part"
+                        ),
+                        many => format!(
+                            "Operations {} now name part {only}, which they worked on as the \
+                             job's only part",
+                            many.join(", ")
+                        ),
+                    },
+                    None,
+                    None,
+                );
+            }
             self.ws.selection = Selection::Part(id);
         }
         added
@@ -875,4 +900,35 @@ impl Shell {
             }
         }
     }
+}
+
+/// The patch that names part `only` in every operation of `job` that names no part (M2m.1),
+/// and those operations' ids: what worked on the job's only part keeps working on it once a
+/// second part joins. Operations that read no part are left alone: engraved text
+/// (`geometry.text`) and a pocket that clears a V-carving (`pocket.clears`), which takes the
+/// carving's part.
+pub(crate) fn name_the_only_part(job: &Value, only: &str) -> (Vec<Value>, Vec<String>) {
+    let mut patch = Vec::new();
+    let mut named = Vec::new();
+    let setups = job["setups"].as_array().map_or(&[][..], Vec::as_slice);
+    for (s, setup) in setups.iter().enumerate() {
+        let ops = setup["operations"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        for (o, op) in ops.iter().enumerate() {
+            let geometry = &op["geometry"];
+            let clears = op["kind"]["pocket"].get("clears").is_some();
+            if geometry.get("part").is_some() || geometry.get("text").is_some() || clears {
+                continue;
+            }
+            let at = format!("/setups/{s}/operations/{o}/geometry");
+            patch.push(if geometry.is_object() {
+                json!({ "op": "add", "path": format!("{at}/part"), "value": only })
+            } else {
+                json!({ "op": "add", "path": at, "value": { "part": only } })
+            });
+            named.push(op["id"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    (patch, named)
 }
