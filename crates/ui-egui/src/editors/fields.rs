@@ -2345,6 +2345,67 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
     ]
 }
 
+/// The fields of a laser of the job's `lasers` (M2m.3): its name, what it is, its beam (spot
+/// and focus distance) and, under Advanced, its power range. A new laser starts with every number of its beam
+/// to be typed in: none is a default.
+pub(crate) fn laser_entry_fields() -> Vec<Field> {
+    let identity = vec![
+        Field::new("Laser name", "/id", Kind::Text { required: true })
+            .hint("A short name, unique among the job's tools and lasers: diode")
+            .tooltip(&name_tooltip("tools and lasers (they share their names)")),
+        Field::new(
+            "Laser description",
+            "/laser/name",
+            Kind::Text { required: false },
+        )
+        .or_text_of("/id")
+        .default_text("the name")
+        .hint("What the laser is: 5 W diode module")
+        .tooltip(
+            "Free text, shown in lists and written as a comment in the program. Left empty, \
+             it is the laser's name.",
+        ),
+    ];
+    let beam = vec![
+        Field::req("Spot diameter (mm)", "/laser/spot_d")
+            .hint("Width of the track the beam burns at its focus")
+            .tooltip(
+                "Above 0, from the module's data or a test burn. A laser line's track and a fill's \
+                 default line spacing (half the spot) follow from it.",
+            ),
+        Field::req("Focus distance (mm)", "/laser/focus_distance")
+            .hint("From the head's lowest point down to the focus")
+            .tooltip(
+                "Above 0, along the beam, from the module's data. While the beam burns, the head \
+                 is this far above the focus; verification checks that it clears the part.",
+            ),
+    ];
+    let power = vec![
+        Field::num("Lowest power (× full)", "/laser/power_min")
+            .default_text("0")
+            .hint("The least power a burning move may have")
+            .tooltip(
+                "A fraction of full power from 0 to 1, at most the highest power. Below it the \
+                 module marks unreliably; an operation's power below it is an error.",
+            ),
+        Field::num("Highest power (× full)", "/laser/power_max")
+            .default_text("1")
+            .hint("The most power a burning move may have")
+            .tooltip(
+                "A fraction of full power above 0 and at most 1. An operation's power above \
+                 it is an error, never lowered.",
+            ),
+    ];
+    vec![
+        Field::section("Identification", identity),
+        Field::section("Beam", beam),
+        Field::advanced_for(
+            "Advanced laser fields",
+            vec![Field::section("Power range", power)],
+        ),
+    ]
+}
+
 /// The fields of a tool of the user's library in its window (M2i.5): a job tool's
 /// ([`tool_fields_in`]) with the library's own. Its T number is optional (only a job's tools
 /// need one), it may lie in a folder under its kind and carry notes, and its feed presets are

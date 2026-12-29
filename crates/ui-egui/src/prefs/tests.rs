@@ -750,3 +750,28 @@ fn preferences_at_every_cap_round_trip() {
     assert!(bytes.len() <= MAX_PREFS_BYTES, "{} bytes", bytes.len());
     assert_eq!(Prefs::parse(&bytes), (p, Vec::new()));
 }
+
+/// The *About PathCraft* group (M2l.25) shows the version and licence and, for the fonts
+/// PathCraft carries (D153), the Hershey Fonts notice in full, as read-only text.
+#[test]
+fn the_about_group_shows_the_version_and_the_hershey_notice() {
+    let mut f = Fixture::new(None);
+    let mut s = f.script();
+    s.click(PREFERENCES);
+    s.click(&groups::group_label(Group::About));
+    s.h.get_by_label(&groups::about_version());
+    s.h.get_by_label_contains("MIT OR Apache-2.0");
+    s.h.get_by_label(&groups::about_fonts());
+    let notice =
+        s.h.get_by_label(pathcraft_engine::bundled_fonts::HERSHEY_NOTICE);
+    // Read-only: a label, not a text field.
+    assert_eq!(notice.accesskit_node().role(), egui::accesskit::Role::Label);
+    for part in ["A. V. Hershey", "James Hurt", "Cognition, Inc.", "NTIS"] {
+        assert!(
+            pathcraft_engine::bundled_fonts::HERSHEY_NOTICE.contains(part),
+            "{part}"
+        );
+    }
+    // The search finds the group by its words.
+    assert_eq!(groups::groups_matching("hershey"), [Group::About]);
+}

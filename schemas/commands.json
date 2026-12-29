@@ -6237,7 +6237,7 @@
   },
   {
     "docs": {
-      "body": "Tools are named by the operations' `tool`; parts by a setup's `verify_part`, its `from_part` stock and `part_point` origin, and the operations' `geometry.part`; an operation by the `pocket.clears` of a pocket that clears its floor and the `vcarve.inlay.of` of its plug; nothing names a setup. A `job.edit` that changes an id replaces the value at each of these pointers too (what `job.rename` does in one step), so that one undo step renames the item together with other changes. Changes nothing. Call it before removing or replacing an item, to see what names it.\n\nErrors: `unknown_reference` when the job has no item of the kind with the id (`job.get` shows the ids); `no_open_job`: call `job.open` or `job.new` first.",
+      "body": "Tools and lasers are named by the operations' `tool`; parts by a setup's `verify_part`, its `from_part` stock and `part_point` origin, and the operations' `geometry.part`; an operation by the `pocket.clears` of a pocket that clears its floor and the `vcarve.inlay.of` of its plug; nothing names a setup. A `job.edit` that changes an id replaces the value at each of these pointers too (what `job.rename` does in one step), so that one undo step renames the item together with other changes. Changes nothing. Call it before removing or replacing an item, to see what names it.\n\nErrors: `unknown_reference` when the job has no item of the kind with the id (`job.get` shows the ids); `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -6732,6 +6732,7 @@
           "description": "The kinds of item a job names by id.",
           "enum": [
             "tool",
+            "laser",
             "part",
             "setup",
             "operation"
@@ -6748,7 +6749,7 @@
         },
         "kind": {
           "$ref": "#/$defs/ItemKind",
-          "description": "The kind of item: `tool`, `part`, `setup` or `operation`."
+          "description": "The kind of item: `tool`, `laser`, `part`, `setup` or `operation`."
         }
       },
       "required": [
@@ -6761,7 +6762,7 @@
   },
   {
     "docs": {
-      "body": "An item's id is its name. The rename changes it and every field that names the item (`job.references` lists them), so the job stays valid. An unknown item is `unknown_reference` (at `/from`); a new id that is not an id (`invalid_value`) or is taken by another item of the kind (`duplicate_id`) is located at `/to`, and nothing changes. `changed` lists the pointers changed.",
+      "body": "An item's id is its name. The rename changes it and every field that names the item (`job.references` lists them), so the job stays valid. An unknown item is `unknown_reference` (at `/from`); a new id that is not an id (`invalid_value`) or is taken by another item of the kind, or by a tool for a laser and a laser for a tool (`duplicate_id`), is located at `/to`, and nothing changes. `changed` lists the pointers changed.",
       "examples": [
         {
           "before": [
@@ -7206,7 +7207,7 @@
         }
       ],
       "read_only": true,
-      "summary": "Rename a tool, part, setup or operation of the open job, and every field naming it; one undo step."
+      "summary": "Rename a tool, laser, part, setup or operation of the open job, and every field naming it; one undo step."
     },
     "id": "job.rename",
     "output_schema": {
@@ -7506,6 +7507,7 @@
           "description": "The kinds of item a job names by id.",
           "enum": [
             "tool",
+            "laser",
             "part",
             "setup",
             "operation"
@@ -7522,7 +7524,7 @@
         },
         "kind": {
           "$ref": "#/$defs/ItemKind",
-          "description": "The kind of item: `tool`, `part`, `setup` or `operation`."
+          "description": "The kind of item: `tool`, `laser`, `part`, `setup` or `operation`."
         },
         "to": {
           "description": "Its new id: 1 to 64 of A-Z a-z 0-9 - _ ., unique among the job's items of the kind.",
@@ -11372,7 +11374,7 @@
   },
   {
     "docs": {
-      "body": "The library is what the front end loaded at start, sorted by id. An id is looked up in `--machines` or `$PATHCRAFT_MACHINES`, then in `machines/` of the user's configuration directory, then in the built-in library; `source` names the file a machine came from and `shadows` the files of the same id it hides. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`). Call it to choose a machine for a new job, or to see the travel a job's stock and fixtures must fit in: X, Y and Z travel are in mm, in machine coordinates. A rotary axis gives its range in degrees (none when continuous), `part_side` when it turns the part, which a setup's rotary workholding names, and `removable` when it is a unit a setup mounts or not (`rotary_mounted`, D44). The dialect is the controller's G-code dialect the post writes for and the oracle reads with.",
+      "body": "The library is what the front end loaded at start, sorted by id. An id is looked up in `--machines` or `$PATHCRAFT_MACHINES`, then in `machines/` of the user's configuration directory, then in the built-in library; `source` names the file a machine came from and `shadows` the files of the same id it hides. A job names its machine by one of these ids (`job.new`, or `/machine` with `job.edit`). Call it to choose a machine for a new job, or to see the travel a job's stock and fixtures must fit in: X, Y and Z travel are in mm, in machine coordinates. A rotary axis gives its range in degrees (none when continuous), `part_side` when it turns the part, which a setup's rotary workholding names, and `removable` when it is a unit a setup mounts or not (`rotary_mounted`, D44). `laser` says that the machine has a laser head, which laser operations need. The dialect is the controller's G-code dialect the post writes for and the oracle reads with.",
       "examples": [
         {
           "expect": {
@@ -11747,6 +11749,10 @@
             },
             "id": {
               "type": "string"
+            },
+            "laser": {
+              "description": "The machine has a laser head (its definition has a `laser`), which laser operations\nneed; absent when it has none.",
+              "type": "boolean"
             },
             "max_cut": {
               "description": "The highest feed of cutting moves, mm/min (`feeds.max_cut`).",
@@ -20842,12 +20848,26 @@
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
+            },
+            "profile": {
+              "description": "The cutter's half outline (M2l.9): `[ρ, h]` points, mm, ρ from the axis and h above\nthe tip, from the axis at the tip up to the flute length (a thread mill's up to its neck\ntop), as the tool's own shape functions give it (`pathcraft_tool::outline`, the tool\ndrawing's outline); empty (`[]`) when the tool's values give no shape.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "type": "array"
             }
           },
           "required": [
             "number",
             "diameter",
-            "flute_length"
+            "flute_length",
+            "profile"
           ],
           "type": "object"
         },

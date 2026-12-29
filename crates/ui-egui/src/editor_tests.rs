@@ -1602,8 +1602,9 @@ fn the_zlevel_editor_switches_adaptive_passes_on() {
 
 /// M2l.16: *Add 3D* and *Add laser* are greyed where the job or its machine cannot use them,
 /// with the reason in their tooltip and in the setup's Operations menu: a job of drawings has no
-/// 3D part; a machine without a laser (the library's GRBL router) cannot burn; a laser machine
-/// whose job has no laser cannot either. With a laser in the job the laser buttons are on.
+/// 3D part; a machine without a laser head (the library's GRBL router) cannot burn. On a laser
+/// machine the laser buttons are on, also while the job has no laser: the new operation's editor
+/// offers *Add laser head* then (M2m.3).
 #[test]
 fn add_3d_and_add_laser_are_greyed_with_the_reason() {
     let mut h = ui(shell_with(files()));
@@ -1619,7 +1620,7 @@ fn add_3d_and_add_laser_are_greyed_with_the_reason() {
         |h: &Harness<'_, Shell>, label: &str| h.get_by_label(label).accesskit_node().is_disabled();
     let no_3d = "The job has no 3D part: import an STL, 3MF or STEP part first";
     let no_machine_laser =
-        "The machine has no laser: choose a machine with one on the job tree's Machine node";
+        "The machine has no laser head: choose a machine with one on the job tree's Machine node";
     for (kind, label) in crate::ribbon::OP_KINDS {
         let why = h.state().kind_unusable(kind);
         let expected = if crate::ribbon::KINDS_3D.contains(&kind) {
@@ -1654,25 +1655,10 @@ fn add_3d_and_add_laser_are_greyed_with_the_reason() {
     .unwrap() });
     let opened = h
         .state_mut()
-        .edit("job.open", json!({ "job": job.clone(), "discard": true }));
-    assert!(opened.is_some(), "{:?}", h.state().problem_lines());
-    h.run();
-    assert_eq!(
-        h.state().kind_unusable("laser_line").as_deref(),
-        Some(
-            "The job has no laser: add it to the job file's `lasers` (its spot diameter and \
-             focus distance)"
-        )
-    );
-    assert!(disabled(&h, "Add laser line"));
-    // With one: on.
-    job["lasers"] = json!([{ "id": "diode",
-        "laser": { "name": "5 W diode", "spot_d": 0.2, "focus_distance": 20 } }]);
-    let opened = h
-        .state_mut()
         .edit("job.open", json!({ "job": job, "discard": true }));
     assert!(opened.is_some(), "{:?}", h.state().problem_lines());
     h.run();
+    assert_eq!(h.state().kind_unusable("laser_line"), None);
     for label in ["Add laser line", "Add laser fill"] {
         assert!(!disabled(&h, label), "{label}");
     }

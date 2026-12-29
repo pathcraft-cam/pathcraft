@@ -163,6 +163,7 @@ fn item_kind(ptr: &str) -> Option<&'static str> {
     let tokens: Vec<&str> = ptr.split('/').skip(1).collect();
     match tokens.as_slice() {
         ["tools", _] => Some("tool"),
+        ["lasers", _] => Some("laser"),
         ["parts", _] => Some("part"),
         ["setups", _] => Some("setup"),
         ["setups", _, "operations", _] => Some("operation"),
@@ -808,13 +809,22 @@ impl Shell {
                 }
                 ptr.clone()
             }
-            Place::Append(ptr) => match job.pointer_mut(ptr).and_then(Value::as_array_mut) {
-                Some(a) => {
-                    a.push(value.clone());
-                    format!("{ptr}/{}", a.len() - 1)
+            Place::Append(ptr) => {
+                // A list of the job that its file leaves out while it is empty (`lasers`).
+                if job.pointer(ptr).is_none()
+                    && let Some(key) = ptr.strip_prefix('/').filter(|k| !k.contains('/'))
+                    && let Some(m) = job.as_object_mut()
+                {
+                    m.insert(key.to_owned(), Value::Array(Vec::new()));
                 }
-                None => ptr.clone(),
-            },
+                match job.pointer_mut(ptr).and_then(Value::as_array_mut) {
+                    Some(a) => {
+                        a.push(value.clone());
+                        format!("{ptr}/{}", a.len() - 1)
+                    }
+                    None => ptr.clone(),
+                }
+            }
             Place::NewOp(s) => {
                 let mut op = value.clone();
                 if op.get("id").is_none()
@@ -1027,6 +1037,8 @@ impl Shell {
                 Selection::Tools | Selection::ToolGroup(_) => self.tools_overview(ui),
                 Selection::Tool(id) => self.tool_editor(ui, &id),
                 Selection::NewTool => self.new_tool_editor(ui),
+                Selection::Laser(id) => self.laser_editor(ui, &id),
+                Selection::NewLaser => self.new_laser_editor(ui),
                 Selection::Parts => self.parts_overview(ui),
                 Selection::Part(id) => self.part_editor(ui, &id),
                 Selection::Setup(id)
@@ -1650,13 +1662,28 @@ impl Shell {
                 ),
             );
         }
-        if no_tools && laser {
+        if no_tools && laser && self.machine_has_laser() {
             theme::status(
                 ui,
                 theme::Severity::Warning,
-                "No laser to choose: the job has none. Add the laser to the job file's `lasers` \
-                 (its spot diameter and focus distance), on a machine whose definition has a \
-                 `laser`.",
+                "No laser to choose: the job has none. Add laser head makes one (its spot diameter \
+                 and focus distance) or copies one from your tool library.",
+            );
+            if ui
+                .add(ActionButton::new(lasers::ADD_LASER).icon(Icon::LaserLine))
+                .on_hover_text("Opens the editor of a new laser of the job (runs nothing itself)")
+                .clicked()
+            {
+                self.open_new_laser();
+                return;
+            }
+        } else if no_tools && laser {
+            theme::status(
+                ui,
+                theme::Severity::Warning,
+                "No laser to choose: the job has none, and its machine has no laser head. \
+                 Choose a machine whose definition has a `laser` (Machine in the job tree), \
+                 then Add laser head under Tools.",
             );
         } else if no_tools {
             theme::status(
@@ -2039,6 +2066,7 @@ impl Shell {
         let sel = std::mem::take(&mut self.ws.selection);
         self.ws.selection = match (r.kind, sel) {
             ("tool", Selection::Tool(id)) if renamed(&id) => Selection::Tool(to.clone()),
+            ("laser", Selection::Laser(id)) if renamed(&id) => Selection::Laser(to.clone()),
             ("part", Selection::Part(id)) if renamed(&id) => Selection::Part(to.clone()),
             ("operation", Selection::Op(id)) if renamed(&id) => Selection::Op(to.clone()),
             ("setup", Selection::Setup(id)) if renamed(&id) => Selection::Setup(to.clone()),
@@ -2134,6 +2162,8 @@ impl Shell {
             }
         });
         editor_heading(ui, Icon::Tool, "New tool");
+        // On a machine with a laser head, a laser instead (M2m.3).
+        self.offer_laser_ui(ui);
         // Or a copy of one of the user's library (M2d.8): its window, where Add to job copies
         // it. The button says so in its tooltip, without a note beside it (M2d.3).
         if ui
@@ -2656,6 +2686,7 @@ pub(crate) fn selection_header(ui: &mut Ui, icon: Icon, text: &str, about: Optio
 mod tests;
 
 pub(crate) mod inlay_form;
+pub(crate) mod lasers;
 mod library_feeds;
 mod library_ui;
 mod nodes;

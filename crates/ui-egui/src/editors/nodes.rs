@@ -31,6 +31,9 @@ pub const SHOW_REPORT: &str = "Open the Verify tab";
 /// The apply button of the job's own editor, the Job node's inspector (M2c.9, M2f.3).
 pub const APPLY_JOB: &str = "Apply job";
 
+/// The job's notes in its own editor (M2n.7, `meta.notes`).
+pub const NOTES: &str = "Job notes";
+
 /// The buttons of a quiet setup's editors (M2c.10: the job's only setup, shown as the job's
 /// properties): the first setup's *Add* and *Close*, the setup's *Apply* (its *Close* is
 /// "Close properties"). A setup among several keeps "Add the setup", "Close new setup" and
@@ -66,8 +69,8 @@ fn axes_text(axes: &Value) -> Vec<String> {
 
 impl Shell {
     /// The job itself, while nothing is selected (M2c.9): its name, which the G-code's first
-    /// comment and the file dialogs' suggested names carry; one `job.edit` of `/meta` once the
-    /// validator passes it. A new job starts without one (the ribbon has no field for it).
+    /// comment and the file dialogs' suggested names carry, and its notes (M2n.7), which only
+    /// the job file carries; one `job.edit` of `/meta` once the validator passes it. A new job starts without one (the ribbon has no field for it).
     pub(super) fn job_editor(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
         let meta = j.job["meta"].clone();
@@ -85,10 +88,18 @@ impl Shell {
                     "The program's first comment names the job by it, and the save and export \
                      dialogs suggest file names from it.",
                 ),
+            Field::new(NOTES, "/notes", Kind::Text { required: false })
+                .omit_empty()
+                .default_text("none")
+                .hint("Free text kept with the job: the material's batch, what to watch for")
+                .tooltip(
+                    "Saved in the job file (`meta.notes`) and read back with it. The program \
+                     does not carry them, and nothing is calculated from them.",
+                ),
         ];
         let place = Place::At("/meta".to_owned());
         if let Some(new) = self.form_ui(ui, &key, &meta, &fields, &place, APPLY_JOB) {
-            self.patch_checked(&key, &fields, &place, &meta, &new, "job name");
+            self.patch_checked(&key, &fields, &place, &meta, &new, "job properties");
         }
         ui.add_space(theme::space::M);
     }
@@ -456,10 +467,15 @@ impl Shell {
                  tab) makes a new one. The tools stand under the library each is from, or \
                  under Not in a library; a tool from a library is refreshed from it when \
                  the job is opened, and a library's row opens it in the tool library's \
-                 window.",
+                 window. The job's lasers follow its tools; Add laser head in the New tool editor \
+                 makes one on a machine with a laser head.",
             ),
         );
         theme::label(ui, count_text(count, "tool", "tools"));
+        let lasers = self.ws.job.as_ref().map_or(0, |j| j.ids("lasers").len());
+        if lasers > 0 {
+            theme::label(ui, count_text(lasers, "laser", "lasers"));
+        }
     }
 
     /// The job's parts as a group: its name and how many (D62, M2f.4); where one is imported

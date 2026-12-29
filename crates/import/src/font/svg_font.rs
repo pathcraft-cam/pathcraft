@@ -40,6 +40,35 @@ pub const MAX_PATH_BYTES: usize = 1 << 20;
 /// The largest `units-per-em`, advance or cap height (font units).
 const MAX_UNITS: f64 = 1e6;
 
+/// Whether `text` has a document type declaration with an external identifier alone
+/// (`<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "…">`, as the bundled Hershey fonts
+/// start, D153). Such a declaration declares no entities, and the parser never fetches the
+/// external DTD, so it is read; one with an internal subset (`[…]`, where entities are
+/// declared) stays refused. The parser's DTD switch holds for the whole document, so the text
+/// must hold exactly one `<!DOCTYPE` and no `<!ENTITY` anywhere: a decoy declaration in a
+/// comment before a real one with a subset would otherwise open the door to entity expansion
+/// (review of #234). A font with either in a comment is refused, the safe side.
+pub(crate) fn external_doctype_only(text: &str) -> bool {
+    if text.matches("<!DOCTYPE").count() != 1 || text.contains("<!ENTITY") {
+        return false;
+    }
+    let Some(start) = text.find("<!DOCTYPE") else {
+        return false;
+    };
+    let mut quote = None;
+    for c in text.get(start..).unwrap_or_default().chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '[') => return false,
+            (None, '>') => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Reads an SVG font.
 pub fn read(bytes: &[u8]) -> Result<Font, FontError> {
     check_size(bytes)?;
@@ -56,7 +85,7 @@ pub fn read(bytes: &[u8]) -> Result<Font, FontError> {
         });
     }
     let opts = roxmltree::ParsingOptions {
-        allow_dtd: false,
+        allow_dtd: external_doctype_only(text),
         nodes_limit: MAX_NODES,
         ..roxmltree::ParsingOptions::default()
     };

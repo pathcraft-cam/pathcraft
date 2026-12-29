@@ -37,6 +37,7 @@ enum Class {
 const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     ("/machine/ref/id", "Machine"),
     ("/meta/name", crate::editors::APPLY_JOB),
+    ("/meta/notes", crate::editors::APPLY_JOB),
     // A library tool copied into the job names its library (D119, `library_link`).
     ("/libraries", "Add to job"),
     ("/tools/*/library", "Add to job"),
@@ -71,14 +72,12 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         Class::D,
         "architecture §3: the format's identifier",
     ),
-    ("/lasers", Class::C, "M2m.3: lasers in the app"),
     (
         "/machine/inline",
         Class::C,
         "M2n.1: a machine editor; the app chooses a library machine and shows an inline \
          one's id, dialect and axes",
     ),
-    ("/meta/notes", Class::C, "M2n.7: the job's notes"),
     (
         "/parts/*/source",
         Class::C,
@@ -532,6 +531,12 @@ fn job_pointers(kinds: &BTreeSet<String>) -> BTreeSet<String> {
     pointers(
         &crate::editors::fields::tool_fields_in(Units::Mm),
         "/tools/*",
+        &mut out,
+    );
+    // The job's lasers (M2m.3).
+    pointers(
+        &crate::editors::fields::laser_entry_fields(),
+        "/lasers/*",
         &mut out,
     );
     out

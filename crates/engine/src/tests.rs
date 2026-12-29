@@ -2175,7 +2175,7 @@ fn a_roughing_only_setup_keeps_its_allowance() {
 /// M2l.16: `machine.list`'s `heads` says which machines have a laser, for the front ends to grey
 /// laser operations on the others.
 #[test]
-fn machine_list_says_which_machines_have_a_laser() {
+fn machine_list_heads_name_the_laser() {
     let r = Registry::new();
     let laser = Machine::from_json(include_str!(
         "../../../machines/generic-grbl-dc-laser-400x400.json"

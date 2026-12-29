@@ -17,6 +17,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod base64;
+pub mod bundled_fonts;
 pub mod commands;
 pub mod cycle_time;
 pub mod edit;

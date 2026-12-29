@@ -1613,7 +1613,7 @@ pub struct References;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReferencesParams {
-    /// The kind of item: `tool`, `part`, `setup` or `operation`.
+    /// The kind of item: `tool`, `laser`, `part`, `setup` or `operation`.
     pub kind: ItemKind,
     /// Its id.
     pub id: String,
@@ -1637,7 +1637,7 @@ impl Command for References {
         CommandDocs {
             summary: "Where an item of the open job is named: its id and every field naming it."
                 .into(),
-            body: "Tools are named by the operations' `tool`; parts by a setup's \
+            body: "Tools and lasers are named by the operations' `tool`; parts by a setup's \
                    `verify_part`, its `from_part` stock and `part_point` origin, and the \
                    operations' `geometry.part`; an operation by the `pocket.clears` of a pocket \
                    that clears its floor and the `vcarve.inlay.of` of its plug; nothing names a \
@@ -1692,7 +1692,7 @@ pub struct Rename;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenameParams {
-    /// The kind of item: `tool`, `part`, `setup` or `operation`.
+    /// The kind of item: `tool`, `laser`, `part`, `setup` or `operation`.
     pub kind: ItemKind,
     /// Its id.
     pub from: String,
@@ -1707,13 +1707,14 @@ impl Command for Rename {
 
     fn docs() -> CommandDocs {
         CommandDocs {
-            summary: "Rename a tool, part, setup or operation of the open job, and every field \
-                      naming it; one undo step."
+            summary: "Rename a tool, laser, part, setup or operation of the open job, and every \
+                      field naming it; one undo step."
                 .into(),
             body: "An item's id is its name. The rename changes it and every field that names \
                    the item (`job.references` lists them), so the job stays valid. An unknown \
                    item is `unknown_reference` (at `/from`); a new id that is not an id \
-                   (`invalid_value`) or is taken by another item of the kind (`duplicate_id`) \
+                   (`invalid_value`) or is taken by another item of the kind, or by a tool for a \
+                   laser and a laser for a tool (`duplicate_id`), \
                    is located at `/to`, and nothing changes. `changed` lists the pointers \
                    changed."
                 .into(),
