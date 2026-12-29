@@ -37,11 +37,11 @@
 //! first point: linking enters it from there.
 //!
 //! **What the levels cannot reach** (warnings, with the first place):
-//! * `unreachable`: a radial line that, from the outside in, leaves the part below where it
-//!   entered it (each crossing's way told by the crossed triangle's outward winding, as the
-//!   importers give it) has stock under part material (an undercut seen from outside, or a
-//!   bore): the radial tool cannot reach it. A line that only grazes faces, as along a
-//!   shoulder's wall, enters twice and leaves nothing. Counted on the surface trace's samples, away
+//! * `unreachable`: a radial line that, from the outside in, crosses the part's surface a
+//!   second time leaves the part there below where it entered it, whatever the triangles'
+//!   winding (`Radial::crossings`: crossings alternate, a grazed face is no crossing, and the
+//!   line is moved off planes through the sample), and has stock under part material (an
+//!   undercut seen from outside, or a bore): the radial tool cannot reach it. Counted on the surface trace's samples, away
 //!   from the part's ends along the axis by `MIN_STEP` (where the end faces lie along the line);
 //!   the message gives the count, the first place and the depth of its gap;
 //! * `off_part`: where the cutter has no part within its radius (a gap between two parts, a
@@ -293,17 +293,12 @@ fn undercuts(radial: &mut Radial<'_>, runs: &[Vec<Sample>]) -> Result<(), Strate
         }
         radial.checkpoint()?;
         let crossings = radial.crossings(s.at);
-        // From the outside in: the first crossing that enters, then one that leaves below it.
-        let entered = crossings
-            .iter()
-            .find(|(_, enters)| *enters)
-            .map(|(r, _)| *r);
-        let left = entered.and_then(|outer| {
-            crossings
-                .iter()
-                .find(|(r, enters)| !enters && *r < outer)
-                .map(|(r, _)| (outer, *r))
-        });
+        // From the outside in the line enters at the first crossing and leaves at the second:
+        // any second crossing has stock under part material.
+        let left = match (crossings.first(), crossings.get(1)) {
+            (Some(&outer), Some(&inner)) => Some((outer, inner)),
+            _ => None,
+        };
         if let Some((outer, inner)) = left {
             count = count.saturating_add(1);
             if first.is_none() {

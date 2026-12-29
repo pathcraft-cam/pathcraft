@@ -545,3 +545,34 @@ fn replayed_in_order_no_chain_starts_or_cuts_deeper_than_declared() {
         assert!(caught.is_err(), "{passes:?}");
     }
 }
+
+#[test]
+fn an_undercut_is_found_whatever_the_winding() {
+    // The sleeve over its core as in `an_undercut_is_warned_with_its_place`, once as built and
+    // once with every triangle reversed (inside out): the same places and numbers.
+    let part = both(&bar(0.0, 30.0, 5.0), &tube(10.0, 20.0, 9.0, 11.0));
+    let reversed = Mesh::new(
+        part.vertices().to_vec(),
+        part.triangles()
+            .iter()
+            .map(|&[a, b, c]| [a, c, b])
+            .collect(),
+    )
+    .unwrap();
+    let warn = |m: &Mesh| {
+        let plan = super::plan(
+            &rough(0.5, RotaryPasses::Around),
+            &rough_ctx(FLAT, 2.0),
+            &machine(),
+            m,
+            12.0,
+        )
+        .unwrap();
+        plan.diagnostics
+            .into_iter()
+            .find(|d| d.code == UNREACHABLE)
+            .expect("the undercut is reported")
+    };
+    let (a, b) = (warn(&part), warn(&reversed));
+    assert_eq!((&a.message, a.at), (&b.message, b.at));
+}
