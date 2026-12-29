@@ -26,6 +26,11 @@
 //! assumed: at points around the chain's start, the lowest a cutter of an earlier level reached
 //! (its tip height plus its profile at the point's distance from that level's path).
 //!
+//! A level's passes are cleared as a pocket's: sliver rings the other passes make redundant are
+//! left out (`sliver`), then the edge ring is checked (`edge`), and the passes left are joined
+//! into chains as the pocket joins them (`pocket::settle`), so a level needs an entry only where
+//! no join reaches.
+//!
 //! **Rest roughing** (`rest`): each level clears only the material the earlier operations of
 //! the setup left there, grown by the tool's reach (`leftover`, [`crate::rest3d`]); the
 //! material under an entry is also bounded by the in-process heightfield.
@@ -40,6 +45,7 @@ mod adaptive;
 mod edge;
 mod leftover;
 pub(crate) mod material;
+mod sliver;
 #[cfg(test)]
 mod tests;
 
@@ -85,7 +91,7 @@ const SAME_LEVEL: f64 = 1e-6;
 const SAMPLE: f64 = 0.1;
 /// Arcs of the paths become chords within this (mm) where the material under an entry is
 /// measured; the cutter's reach there is shortened by it.
-const CHORD_TOL: f64 = 0.002;
+pub(crate) const CHORD_TOL: f64 = 0.002;
 /// Unreachable pieces closer than this many tool radii are one place.
 const SAME_PLACE: f64 = 1.0;
 /// At most this many unreachable places are reported one by one; the rest are counted.
@@ -160,6 +166,8 @@ struct FaceWork {
     paths: Vec<(Track, f64)>,
     /// The edge ring left out or reduced to corners (`edge`), with its level and first point.
     edges: Vec<(f64, edge::Outcome, Vec2)>,
+    /// The sliver rings left out (`sliver`): the level, how many and the first one's start.
+    slivers: Vec<(f64, usize, Vec2)>,
 }
 
 /// Where earlier levels' tool centres went, for measuring the material they left.
@@ -219,7 +227,7 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
 }
 
 /// The moves of a track as straight segments, its arcs as chords within [`CHORD_TOL`].
-fn segments(t: &Track, out: &mut Vec<(Vec2, Vec2)>) {
+pub(crate) fn segments(t: &Track, out: &mut Vec<(Vec2, Vec2)>) {
     for (k, w) in t.pts.windows(2).enumerate() {
         let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
             continue;
@@ -305,7 +313,8 @@ pub fn plan_with_report(
         c @ (Cutter::Vbit { .. }
         | Cutter::Chamfer { .. }
         | Cutter::Engraver { .. }
-        | Cutter::ThreadMill { .. }) => {
+        | Cutter::ThreadMill { .. }
+        | Cutter::Drill { .. }) => {
             return err(
                 code::UNSUPPORTED,
                 "/tool",
@@ -492,6 +501,13 @@ pub fn plan_with_report(
         angle: z.angle,
         reverse: z.direction == CutDirection::Conventional,
         helix_r: ctx.helix_r,
+        join: true,
+    };
+    // The passes as they come, changed below before they are joined and entered (`settle`).
+    let raw = Clearing {
+        helix_r: None,
+        join: false,
+        ..clearing
     };
     let (smin, smax) = (stock.min.xy(), stock.max.xy());
     let in_stock = |p: Vec2| p.x > smin.x && p.x < smax.x && p.y > smin.y && p.y < smax.y;
@@ -694,22 +710,28 @@ pub fn plan_with_report(
                 continue;
             }
             ctx.checkpoint()?;
-            let found = pocket::clear(region, &zone, &clearing, budget, &ctx.cancel).map_err(
-                |e| match e {
-                    ClearError::Geom(e) => {
-                        geo(format!("the material at z = {}: {e}", num(level.z)))
-                    }
-                    ClearError::TooLarge(e) => big(e),
-                    ClearError::Cancelled => crate::cancelled(op),
-                },
-            )?;
+            let clear_err = |e| match e {
+                ClearError::Geom(e) => geo(format!("the material at z = {}: {e}", num(level.z))),
+                ClearError::TooLarge(e) => big(e),
+                ClearError::Cancelled => crate::cancelled(op),
+            };
+            let found =
+                pocket::clear(region, &zone, &raw, budget, &ctx.cancel).map_err(clear_err)?;
+            // Rings the other passes make redundant (`sliver`); the edge ring is checked next.
+            let kept = |t: &Track| edge::kept_part(t, smin, smax);
+            let (found, slivers, first) = sliver::drop(found, region, radius, &kept);
+            if let Some(p) = first {
+                out.slivers.push((level.z, slivers, p));
+            }
             // A ring on the stock edge that cuts nothing more (`edge`).
             let (found, outcome) = edge::reduce(found, region, smin, smax, radius, base)
                 .map_err(|e| geo(format!("the material at z = {}: {e}", num(level.z))))?;
             if let Some((o, p)) = outcome {
                 out.edges.push((level.z, o, p));
             }
-            out.paths.extend(found);
+            let settled =
+                pocket::settle(found, &zone, &clearing, budget, &ctx.cancel).map_err(clear_err)?;
+            out.paths.extend(settled);
         }
         Ok(Some(out))
     };
@@ -734,6 +756,7 @@ pub fn plan_with_report(
     let mut budget = pocket::MAX_POINTS;
     let mut pieces: Vec<Piece> = Vec::new();
     let mut edges: Vec<(f64, edge::Outcome, Vec2)> = Vec::new();
+    let mut slivers: Vec<(f64, usize, Vec2)> = Vec::new();
     let mut swept: Vec<Swept> = Vec::new();
     let mut chains: Vec<Chain> = Vec::new();
     let start_top = stock_top.max(top);
@@ -753,6 +776,7 @@ pub fn plan_with_report(
             if let Some(w) = work {
                 pieces.extend(w.pieces);
                 edges.extend(w.edges);
+                slivers.extend(w.slivers);
                 paths.extend(w.paths);
             }
         }
@@ -819,6 +843,7 @@ pub fn plan_with_report(
 
     diagnostics.extend(report(&pieces, radius, &format!("{op}/geometry")));
     diagnostics.extend(edge_note(&edges, &format!("{op}/geometry")));
+    diagnostics.extend(sliver_note(&slivers, &format!("{op}/geometry")));
     if chains.is_empty() {
         if rest.is_some() {
             return err(
@@ -1018,6 +1043,27 @@ fn edge_note(edges: &[(f64, edge::Outcome, Vec2)], pointer: &str) -> Option<Diag
             num(at.y)
         ),
         at: None,
+    })
+}
+
+/// The info for the sliver rings left out (`sliver`), if any: how many on how many levels, and
+/// the first with its place.
+fn sliver_note(slivers: &[(f64, usize, Vec2)], pointer: &str) -> Option<Diagnostic> {
+    let &(z, _, at) = slivers.first()?;
+    let rings: usize = slivers.iter().map(|s| s.1).sum();
+    Some(Diagnostic {
+        severity: Severity::Info,
+        code: code::SLIVER_PASSES,
+        pointer: pointer.to_owned(),
+        message: format!(
+            "{rings} small closed passes cut nothing the level's other passes did not and were \
+             left out, on {} levels (the first at z = {}, at ({}, {}))",
+            slivers.len(),
+            num(z),
+            num(at.x),
+            num(at.y)
+        ),
+        at: Some(pathcraft_geom::Vec3::new(at.x, at.y, z)),
     })
 }
 

@@ -77,7 +77,10 @@ impl Group {
                  A job keeps its own copies of its tools: removing a library never changes a \
                  job or its program."
             }
-            Group::Machines => "The machine library, and the machine a new job is for.",
+            Group::Machines => {
+                "The machine library, the machine a new job is for, and the G-code sender Send \
+                 to machine starts."
+            }
             Group::Files => "Where the file dialogs start, and where PathCraft keeps its settings.",
         }
     }
@@ -185,6 +188,11 @@ pub const ROWS: &[Row] = &[
     },
     Row {
         group: Group::NewJobs,
+        label: super::new_op::ENTRY,
+        words: "new operation entry plunge ramp helix angle radius",
+    },
+    Row {
+        group: Group::NewJobs,
         label: super::new_op::LEAD_IN,
         words: "new operation lead-in lead in arc line radius length",
     },
@@ -232,6 +240,11 @@ pub const ROWS: &[Row] = &[
         group: Group::Machines,
         label: MACHINE_LIST,
         words: "machines library dialect controller",
+    },
+    Row {
+        group: Group::Machines,
+        label: crate::send::SENDER,
+        words: "send to machine sender gcode program command line start file",
     },
     Row {
         group: Group::Files,
