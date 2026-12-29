@@ -28,6 +28,8 @@ fn every_editor_has_one_name_field() {
         let mut free = Vec::new();
         walk(&fields, false, &mut |f, _| match f.ptr.as_str() {
             "/id" => names.push(f.label.clone()),
+            // A fixture's name (M2l.6) is the fixture's own, in the setup's list.
+            "/name" if f.label == "Fixture name" => {}
             "/name" => free.push(f.label.clone()),
             _ => {}
         });
@@ -170,7 +172,7 @@ fn renaming_the_active_setup_keeps_it_active() {
     assert_eq!(h.state().selection(), &Selection::Setup("first".into()));
 }
 
-/// A renamed operation is one `op.update` (nothing names an operation); it stays selected.
+/// A renamed operation nothing names is one `op.update`; it stays selected.
 #[test]
 fn renaming_an_operation_keeps_it_selected() {
     let mut h = pocket_job();
@@ -244,4 +246,33 @@ fn an_empty_description_is_the_tool_name() {
         h.state().problem_lines()
     );
     assert_eq!(job["tools"][1]["tool"]["name"], "flat3");
+}
+
+/// M2n.7: the job's notes (`meta.notes`) are a field of the job's own editor: applied in one
+/// edit beside the name, shown again from the job, and left out of the job when emptied, as the
+/// format writes them.
+#[test]
+fn the_jobs_notes_are_edited_with_its_name() {
+    let mut h = pocket_job();
+    crate::harness::click_tree_space(&mut Script::new(&mut h));
+    let name = h.state().job().unwrap()["meta"]["name"].clone();
+    assert!(h.state().job().unwrap()["meta"].get("notes").is_none());
+    let undo = undo_len(&h);
+    let notes = "Oak, batch 12: check the clamps after the first pass";
+    type_into(&mut h, crate::editors::nodes::NOTES, notes);
+    click(&mut h, crate::editors::APPLY_JOB);
+    let meta = h.state().job().unwrap()["meta"].clone();
+    assert_eq!(meta["notes"], notes, "{:?}", h.state().problem_lines());
+    assert_eq!(meta["name"], name);
+    assert_eq!(undo_len(&h), undo + 1);
+    // Read back from the job into the field.
+    h.state_mut().ws.forms.clear();
+    h.run();
+    assert_eq!(h.state().ws.forms["job"].values["/notes"], notes);
+    // Emptied: the job holds no notes, not an empty text.
+    type_into(&mut h, crate::editors::nodes::NOTES, "");
+    click(&mut h, crate::editors::APPLY_JOB);
+    let meta = h.state().job().unwrap()["meta"].clone();
+    assert!(meta.get("notes").is_none(), "{meta}");
+    assert_eq!(meta["name"], name);
 }

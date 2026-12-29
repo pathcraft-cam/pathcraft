@@ -31,6 +31,7 @@ use pathcraft_geom::OffsetLimits;
 use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Vec2;
+use pathcraft_geom::Vec3;
 
 /// Pieces smaller than this (mm²) are not reported (roadmap M1 exit criterion).
 pub const MIN_AREA: f64 = 0.1;
@@ -338,8 +339,9 @@ fn odd_right_of(xs: &[f64], x: f64) -> bool {
     xs.len().saturating_sub(not_right) % 2 == 1
 }
 
-/// Warnings for the pieces larger than [`MIN_AREA`]: what the tool leaves in corners and necks.
-pub fn report(pieces: &[(Vec2, f64)], pointer: &str, what: &str) -> Vec<Diagnostic> {
+/// Warnings for the pieces larger than [`MIN_AREA`]: what the tool leaves in corners and necks,
+/// each at its point at height `z` of the workpiece frame (the level it is left on).
+pub fn report(pieces: &[(Vec2, f64)], z: f64, pointer: &str, what: &str) -> Vec<Diagnostic> {
     let big: Vec<&(Vec2, f64)> = pieces.iter().filter(|p| p.1 > MIN_AREA).collect();
     let mut out: Vec<Diagnostic> = big
         .iter()
@@ -348,7 +350,8 @@ pub fn report(pieces: &[(Vec2, f64)], pointer: &str, what: &str) -> Vec<Diagnost
             severity: Severity::Warning,
             code: code::UNREACHABLE,
             pointer: pointer.to_owned(),
-            message: format!("about {a:.2} mm² {what} near {p}"),
+            message: format!("about {a:.2} mm² {what} near {}", crate::place(*p)),
+            at: Some(Vec3::new(p.x, p.y, z)),
         })
         .collect();
     if big.len() > MAX_REPORTED {
@@ -357,6 +360,7 @@ pub fn report(pieces: &[(Vec2, f64)], pointer: &str, what: &str) -> Vec<Diagnost
             code: code::UNREACHABLE,
             pointer: pointer.to_owned(),
             message: format!("{} more such places", big.len() - MAX_REPORTED),
+            at: None,
         });
     }
     out
@@ -646,12 +650,16 @@ mod tests {
                 .fold(f64::INFINITY, f64::min);
             assert!(to_corner < r, "{c}");
         }
-        let d = report(&p, "/x", "left uncut");
+        let d = report(&p, -2.0, "/x", "left uncut");
         assert_eq!(d.len(), 4);
         assert!(d[0].message.contains("left uncut near"));
+        // Each warning carries its piece's point at the level it is left on.
+        for (d, (c, _)) in d.iter().zip(&p) {
+            assert_eq!(d.at, Some(Vec3::new(c.x, c.y, -2.0)));
+        }
         // A small tool's corners are below the reporting threshold: r = 0.5 leaves 0.054 mm².
         let p = pieces(&sq, &opening(&sq, 0.5).unwrap(), 0.5, &Cancel::never()).unwrap();
-        assert!(report(&p, "/x", "left uncut").is_empty());
+        assert!(report(&p, 0.0, "/x", "left uncut").is_empty());
     }
 
     #[test]

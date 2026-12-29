@@ -96,6 +96,9 @@ pub mod code {
     pub const LIBRARY_SAVED: &str = "library_saved";
     /// The open job's linked tools were refreshed from their tool libraries (M2i.7).
     pub const TOOLS_REFRESHED: &str = "tools_refreshed";
+    /// A part joined a job of one part, and the operations that named no part took the
+    /// existing part's id in the same edit (M2m.1).
+    pub const OPS_NAME_PART: &str = "ops_name_part";
     /// An imported tool library holds laser heads, which an import leaves out (M5.10).
     pub const LASERS_NOT_IMPORTED: &str = "lasers_not_imported";
     /// A required editor field is empty; nothing was sent (headline "Required: <field>").
@@ -128,8 +131,16 @@ pub mod code {
     pub const AUTOSAVE_FAILED: &str = "autosave_failed";
     /// An autosave file offered for recovery did not open (M2i.10).
     pub const RECOVERY_FAILED: &str = "recovery_failed";
+    /// *Send to machine* (M2k.1, D148) has no G-code sender to start: the preference is not
+    /// set, or the app has no cache folder or cannot start programs.
+    pub const NO_SENDER: &str = "no_sender";
+    /// *Send to machine* wrote the file, but the G-code sender did not start, or the file is
+    /// not the one program it can be given (M2k.1).
+    pub const SEND_FAILED: &str = "send_failed";
+    /// *Send to machine* started the G-code sender with the program's file (M2k.1).
+    pub const SENT: &str = "sent";
 
-    pub const ALL: [&str; 34] = [
+    pub const ALL: [&str; 38] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -151,6 +162,7 @@ pub mod code {
         LIBRARY_NOT_SAVED,
         LIBRARY_SAVED,
         TOOLS_REFRESHED,
+        OPS_NAME_PART,
         LASERS_NOT_IMPORTED,
         REQUIRED_FIELD,
         FIELDS_TO_FIX,
@@ -164,6 +176,9 @@ pub mod code {
         NO_FLOOR_TOOL,
         AUTOSAVE_FAILED,
         RECOVERY_FAILED,
+        NO_SENDER,
+        SEND_FAILED,
+        SENT,
     ];
 }
 
@@ -257,8 +272,8 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "File dialog failed",
         "The system's file dialog could not be shown, or it answered with a path that cannot \
          be used (not absolute); nothing was opened or saved.",
-        "Drop the file onto the window instead; on Linux, check that a desktop portal is \
-         running.",
+        "Type the file's path into the prompt that opens, or drop the file onto the window; on \
+         Linux, check that a desktop portal or zenity is installed.",
     ),
     ui(
         code::UNKNOWN_FILE_TYPE,
@@ -336,6 +351,15 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          is not written until you save.",
         "Check the changes and calculate the job again. Undo takes the whole refresh back; \
          Detach from library in a tool's inspector keeps a tool as the job's alone.",
+    ),
+    ui(
+        code::OPS_NAME_PART,
+        "Operations name their part",
+        "An operation that names no part works on the job's only part. A second part was \
+         imported, so those operations now name the part they worked on, in the same edit as \
+         the import; what they cut does not change.",
+        "Nothing to do. To cut the new part, choose it in an operation's Part field. Undo \
+         takes the import and the names back together.",
     ),
     ui(
         code::LASERS_NOT_IMPORTED,
@@ -440,6 +464,32 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          open (the message before it says why). The file is kept aside under the name the \
          message gives and is not offered again.",
         "Open the kept file in a text editor to copy what you need, or delete it.",
+    ),
+    ui(
+        code::NO_SENDER,
+        "No G-code sender",
+        "Send to machine starts your own G-code sender with the program, but there is none to \
+         start: its command line is not set in the preferences, or this app cannot write the \
+         file or start a program (the message says which). Nothing was written or started.",
+        "Set the sender's command line under Preferences, Machines, G-code sender, with {file} \
+         where the program's file goes; or use Export G-code… and open the file in the sender.",
+    ),
+    ui(
+        code::SEND_FAILED,
+        "Sender not started",
+        "Send to machine wrote the verified program to its file in the cache folder, but the \
+         G-code sender could not be started (the message gives the system's reason), or the \
+         program is several files, one per tool change, and the sender takes one.",
+        "Check the program in the sender's command line under Preferences, Machines, G-code \
+         sender; or open the file the message names in the sender yourself.",
+    ),
+    ui(
+        code::SENT,
+        "Sent to the sender",
+        "Send to machine wrote the verified program, byte for byte as Export writes it, to the \
+         file the message names and started your G-code sender with it. PathCraft does not \
+         talk to the machine: the sender does.",
+        "Run the program from the sender.",
     ),
 ];
 
@@ -1164,7 +1214,7 @@ impl Shell {
         }
         let job = self.ws.job.as_ref();
         match m.location.as_ref()? {
-            Location::Job { pointer } => job_target(&job?.job, pointer, &m.scope),
+            Location::Job { pointer, .. } => job_target(&job?.job, pointer, &m.scope),
             Location::File {
                 path, pointer: p, ..
             } => {

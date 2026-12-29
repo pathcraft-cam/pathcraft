@@ -48,6 +48,9 @@ pub(crate) struct OpContext {
     /// The row under the Feeds and speeds fields that compares them with the tool's library
     /// preset for the stock material (M2d.9, `library_feeds`); `None`: no row.
     pub library_feeds: Option<Field>,
+    /// The chip-load helper's row under the Feeds and speeds fields (M2l.19,
+    /// `chip_load::row`); `None`: no row (a laser).
+    pub chip_load: Option<Field>,
     /// The flat-bottom V-carving's preset (M5.8, `floor_clearing`): the row whose buttons open
     /// the editors of the pockets that clear its floor; `None`: no row.
     pub floor_clearing: Option<Field>,
@@ -64,6 +67,12 @@ pub(crate) struct OpContext {
     /// An inlay's plug (M5.40): its row of what it shares with its pocket
     /// (`crate::inlay::plug_row`), shown in place of the values the plug takes from it.
     pub plug: Option<Field>,
+    /// The operation reads no part (M2m.15): engraved text, or a pocket that clears a
+    /// V-carving; its part choice is never required.
+    pub reads_no_part: bool,
+    /// The operation's part is a 3D part (STL, STEP or 3MF; M2m.2): a profile's or a pocket's
+    /// bottom then defaults to the part's, as the job format has it.
+    pub solid: bool,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
@@ -196,7 +205,15 @@ pub(crate) const FACES_NOTE: &str = "The waterline cuts only near the chosen fac
 /// The fields of an operation of `kind`.
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let k = format!("/kind/{kind}");
-    let mut part_options = vec![String::new()];
+    // With several parts the validator needs the part named (M2m.15): every kind but facing,
+    // and but engraved text and a pocket clearing a V-carving, which read none.
+    let several = c.parts.len() > 1;
+    let part_required = several && kind != "facing" && !c.reads_no_part;
+    let mut part_options = if part_required {
+        Vec::new()
+    } else {
+        vec![String::new()]
+    };
     part_options.extend(c.parts.iter().cloned());
 
     let mut tool = Field::new("Tool", "/tool", Kind::Choice(c.tools.to_vec()))
@@ -286,6 +303,46 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     {
         variants.push(faces_variant());
     }
+    // A chamfer on a STEP part picks its B-rep edges in the 3D view instead (M2j.17, D137),
+    // with the part file they count in, kept and never shown. The job refuses edges of a
+    // drawing; the geometry mode picks the kind the part has.
+    if crate::view3d::filter::usable_by(kind).contains(crate::view3d::filter::PickKind::Edge) {
+        variants.push(Variant::with(
+            "edges",
+            vec![
+                Field::new(
+                    "Edges",
+                    "",
+                    Kind::IntList {
+                        first: 1,
+                        one: "edge",
+                        many: "edges",
+                    },
+                )
+                .hint("Chosen in the 3D view with Select geometry")
+                .tooltip(
+                    "The edges of the STEP part this chamfer bevels: its B-rep edges, numbered \
+                     from 1 in the file's order, as the 3D view names them (Edge 1). Select \
+                     geometry picks them in the 3D view, a click taking the edge's whole chain \
+                     round the flat face above it. The job file counts from 0 and records the \
+                     file they were chosen in: after the part's file changes, they are chosen \
+                     again.",
+                ),
+                Field::new(
+                    "",
+                    "#file",
+                    Kind::Kept {
+                        at: "/geometry/faces_sha256",
+                    },
+                )
+                .hint("The part file the edges were chosen in; kept, not shown")
+                .tooltip(
+                    "The SHA-256 of the part file the edges count in, recorded with them (the \
+                     job file's faces_sha256).",
+                ),
+            ],
+        ));
+    }
     let selection = Field::new(
         "Selection",
         "/geometry/select",
@@ -299,8 +356,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     .tooltip(
         "All of the part: every contour or region. Contours: the ones chosen in the 3D view \
          with Select geometry (open ones too). Faces: the faces of a 3D part chosen in the 3D \
-         view (waterline; a pocket's floor and walls). Facing, Z-level roughing and raster \
-         finishing work on the whole part only.",
+         view (waterline; a pocket's floor and walls). Edges: the edges of a STEP part picked in \
+         the 3D view (chamfer). Facing, Z-level roughing and raster finishing work on the whole \
+         part only.",
     );
     // Profile, pocket and drill choose their contours in the 3D view (M2d.1).
     let select_geometry = Field::new(
@@ -339,7 +397,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         "/geometry/part",
         Kind::Choice(part_options),
     )
-    .default_text("default (the only part)")
+    .default_text(if several {
+        "none: choose a part"
+    } else {
+        "default (the only part)"
+    })
     .hint("The part whose geometry is cut")
     .tooltip(
         "Needed when the job has more than one part. Profile, pocket, chamfer and drill read \
@@ -537,8 +599,20 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                             Field::req("Tab height (mm)", "/height")
                                 .hint("How high a tab stands above the bottom")
                                 .tooltip(
-                                    "Above 0. The levels below the tab top skip the tabs; \
-                                     above it the profile cuts all round.",
+                                    "Above 0. The levels below the tab top leave the tabs \
+                                     standing; above it the profile cuts all round.",
+                                ),
+                            choices("Tab shape", "/shape", &labels::TAB_SHAPE, "rect")
+                                .hint("The tab's section along the curve")
+                                .tooltip(
+                                    "Rectangle: the tab height over its whole width; the \
+                                     levels below the tab top stop at the tab. Triangle: \
+                                     rising from the bottom at both ends to the tab height \
+                                     at the middle, easier to break off; the tool climbs and \
+                                     descends its flanks at feed, so they may be no steeper \
+                                     than the tool may ramp (its max ramp angle; without \
+                                     one, any angle if it cuts at its centre, none if not). \
+                                     Flat end mills only.",
                                 ),
                         ],
                     },
@@ -870,10 +944,23 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             ],
         ),
         "waterline" => (
-            vec![slope_field(
-                &k,
-                "waterline from 45°, beside a raster up to 45°",
-            )],
+            vec![
+                slope_field(&k, "waterline from 45°, beside a raster up to 45°"),
+                // M2m.9: the levels spaced by the surface's slope.
+                Field::num("Stepover along surface (mm)", &format!("{k}/stepover"))
+                    .default_text("from the step down")
+                    .hint(&format!(
+                        "Distance between levels along the surface, in {}",
+                        c.units.length()
+                    ))
+                    .tooltip(
+                        "Empty (the default): the levels lie evenly, at most the step down \
+                         apart. Set: they lie closer over shallow faces, so that at most this \
+                         much of the surface lies between two levels (this times the sine of \
+                         the slope apart), and still at most the step down apart. Above 0 and \
+                         at most the tool diameter.",
+                    ),
+            ],
             vec![
                 dir(),
                 Field::new("Flat-area levels", &format!("{k}/flat_levels"), Kind::Bool)
@@ -968,6 +1055,15 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                  the tool axis: a bevel whose tip (its depth plus the tip offset below the \
                  edge) would run below this height is an error, as for the edge of a pocket's \
                  or a step's floor.",
+            ),
+        // On a 3D part the picked faces, or the part's outline, give the depth (M2m.2).
+        "profile" | "pocket" if c.solid => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("part bottom")
+            .hint("The lowest the tool tip goes")
+            .tooltip(
+                "Default: the lowest point of the picked faces, or of the part for its \
+                 outline. Set, the cut stops at this height, in the workpiece frame along the \
+                 tool axis.",
             ),
         _ if planar => Field::req("Bottom (mm)", "/heights/bottom")
             .hint("Depth of the cut, in the workpiece coordinates")
@@ -1068,6 +1164,18 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 Field::req("Helix angle (deg)", "/angle")
                     .hint("Slope of the spiral")
                     .tooltip("Above 0, at most 90 and at most the tool's max ramp angle."),
+                Field::new(
+                    "Plunge where the helix does not fit",
+                    "/or_plunge",
+                    Kind::Bool,
+                )
+                .omit_false()
+                .hint("Else such an area is an error")
+                .tooltip(
+                    "On: an area whose first cut has less room than the helix's width is \
+                         entered with a plunge, and a message names it (a tool that does not \
+                         cut at its centre still cannot plunge). Off: such an area is an error.",
+                ),
             ],
         ),
     ];
@@ -1174,6 +1282,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     }
     out.push(Field::section("Depth", depth));
     feeds.extend(c.library_feeds.clone());
+    feeds.extend(c.chip_load.clone());
     out.push(Field::section("Feeds and speeds", feeds));
 
     // Advanced: everything with a good default.
@@ -1838,6 +1947,50 @@ pub(crate) fn setup_fields_in(
          fixtures). Cylinder: radii about the rotary axis, for a setup held on it (chosen with \
          that workholding, derived from the stock).",
     );
+    // The setup's fixtures (M2l.6): boxes the tool must not touch, in the job format's
+    // `fixtures`, judged by the verifier's fixture check.
+    let fixtures = Field::new(
+        FIXTURES,
+        "/fixtures",
+        Kind::List {
+            item: "fixture".to_owned(),
+            fields: vec![
+                Field::new("Fixture name", "/name", Kind::Text { required: true })
+                    .hint("What holds the stock here: clamp left, vise jaw")
+                    .tooltip("Messages about the fixture name it."),
+                Field::new(
+                    "Fixture size (mm)",
+                    "/shape/box",
+                    Kind::CornerBox {
+                        position: "Fixture position".to_owned(),
+                    },
+                )
+                .hint("Position: its front left bottom corner. Size: X, Y and Z, each above 0")
+                .tooltip(
+                    "A box around the clamp, vise jaw or bolt: its position is its front left \
+                     bottom corner in the job frame, the coordinates the stock box is given in, \
+                     not from the coordinate origin (in machine coordinates for a machine-frame \
+                     fixture). Verification reports every move that touches it, and the default \
+                     safe height clears its top.",
+                ),
+                Field::choice_or_default("Fixture frame", "/frame", &["workpiece", "machine"])
+                    .labels(&labels::FIXTURE_FRAME)
+                    .default_text("workpiece")
+                    .hint("Whether it moves with the part")
+                    .tooltip(
+                        "Workpiece (the default): the position is in the job frame, the stock \
+                         box's coordinates, and the fixture turns with the part on a rotary \
+                         axis. Machine: the position is in machine coordinates and the fixture \
+                         stays on the table.",
+                    ),
+            ],
+        },
+    )
+    .hint("Clamps, vise jaws and bolts the tool must stay clear of")
+    .tooltip(
+        "Each fixture is a box. Verification reports any move that touches one, and the safe \
+         height and the links clear them. The 3D view outlines those that move with the part.",
+    );
     let mut verify_options = vec![String::new()];
     verify_options.extend(parts.iter().cloned());
     let verify = Field::new(
@@ -1863,6 +2016,7 @@ pub(crate) fn setup_fields_in(
                 Field::advanced_for("Advanced origin fields", vec![register]),
             ],
         ),
+        Field::section(FIXTURES, vec![fixtures]),
         Field::advanced_for(
             "Advanced setup fields",
             vec![
@@ -1879,6 +2033,9 @@ pub(crate) fn setup_fields_in(
         ),
     ]
 }
+
+/// The setup's fixtures (M2l.6): its section and its list.
+pub(crate) const FIXTURES: &str = "Fixtures";
 
 /// The section of a setup's fields that holds its name.
 const SETUP_GENERAL: &str = "General";
@@ -2069,6 +2226,20 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                     Variant::with("chamfer", vec![body_d(), angle(), tip("/tip_d")]),
                     Variant::with("engraver", vec![body_d(), angle(), tip("/tip_flat")]),
                     Variant::with("thread_mill", thread_mill_fields()),
+                    // A twist drill (D151): its diameter and the point's included angle, which
+                    // has no default.
+                    Variant::with(
+                        "drill",
+                        vec![
+                            d(),
+                            Field::req("Point angle (deg)", "/point_angle")
+                                .hint("The point's included angle: 118, 135")
+                                .tooltip(
+                                    "Above 0 and below 180 degrees, as the drill maker states \
+                                     it. No operation drills with a drill yet.",
+                                ),
+                        ],
+                    ),
                 ],
             },
         )
