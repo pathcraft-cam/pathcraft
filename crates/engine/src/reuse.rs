@@ -73,11 +73,11 @@ impl Run {
             limits,
             play: None,
             line_moves: line_moves.into(),
-            blank: if self.judged.is_laser() {
-                crate::sim::blank_stock(&self.input).map(Arc::new)
-            } else {
-                None
-            },
+            blank: self
+                .judged
+                .laser_onto()
+                .and_then(|onto| crate::sim::blank_stock(&self.input, onto))
+                .map(Arc::new),
         }
     }
 }

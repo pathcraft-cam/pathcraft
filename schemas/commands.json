@@ -1919,7 +1919,7 @@
   },
   {
     "docs": {
-      "body": "Paths are JSON pointers into the job as `job.get` shows it (`/setups/0/stock`, `/parts/0/transform`, `/tools/-`). The operations `add`, `remove`, `replace`, `move`, `copy` and `test` apply in order; then the whole job is validated. If an operation does not apply (`invalid_params`, located at `/patch/<i>/path`) or the result is not a valid job (`invalid_job`, every problem located in the job as the edit would have left it), nothing changes. `changed` lists the pointers of the values that changed. Removing an optional field sets it back to its default. Call it for any change no other command makes (stock, WCS, fixtures, tools, parts, a setup's `nesting` with its instances and their placements); `op.add` and `op.update` are shorter for operations.\n\nErrors: `invalid_params` when a patch operation does not apply: read the pointers again with `job.get`; `invalid_job`: fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
+      "body": "Paths are JSON pointers into the job as `job.get` shows it (`/setups/0/stock`, `/parts/0/transform`, `/tools/-`). The operations `add`, `remove`, `replace`, `move`, `copy` and `test` apply in order; then the whole job is validated. If an operation does not apply (`invalid_params`, located at `/patch/<i>/path`) or the result is not a valid job (`invalid_job`, every problem located in the job as the edit would have left it), nothing changes. `changed` lists the pointers of the values that changed. Removing an optional field sets it back to its default. Call it for any change no other command makes (stock, WCS, fixtures, tools, parts, a setup's `nesting` with its instances and their placements); `op.add` and `op.update` are shorter for operations. A patch that changes an operation's kind keeps the fields it leaves, so a shared field the new kind ignores is refused here (`ignored_field`); `op.update` drops such fields with the old kind.\n\nErrors: `invalid_params` when a patch operation does not apply: read the pointers again with `job.get`; `invalid_job`: fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -3403,7 +3403,7 @@
   },
   {
     "docs": {
-      "body": "Nesting places copies of the setup's parts on its box stock. The parts are those its operations machine, those with instances and those `parts` names (with their `copies`); existing instances keep their ids, new ones are `<part>-<n>`. Each part is its outline seen along +Z (a drawing's regions, a solid's silhouette; holes filled, several pieces as one rigid part). Parts keep `separation` mm apart, by default the largest cutting diameter among the operations machining them plus the setup's nesting `gap`, and keep that far from every fixture, keep-out and flaw; their material stays on the stock. A part turns only by its `nest_rotations`, or by quarter turns when it has none; `parts[].rotations` sets them and `gap` the setup's gap, both stored with the placements in the same undo step. The search (sparrow on jagua-rs) is random but repeatable: `seed` (default: derived from the job) and `budget` (attempts, default 16) decide it, never the clock. The placements are checked with the true outlines before they are stored; on the session's job (`session: true`) they are one undo step, a job given by `path` or inline comes back in `job`, or is written to `output` in the job file's canonical form (`written` names the file; relative part paths are then read from its directory, with a `part_paths_relative` warning when that is another one). `copies: 0` places none of a part; one the setup machines then stays where it lies (`fixed`), the copies packed around it. G-code is made from the stored placements; `job.run` checks them again, refuses (`nest_layout`) parts that overlap or come closer than the tool's diameter and warns where they are only short of the separation. Call it after adding the parts and their operations, then `job.run`.\n\nErrors: `does_not_fit` names the instances that found no place: use a larger stock, fewer copies, more turns, a smaller separation, or a larger budget or another seed; `invalid_params` for a value out of range (a `separation` below the largest tool's diameter among them), without exactly one of `path`, `session: true` and `job`, with `output` on the session's job (save it with `job.save`), or when no operation gives a tool diameter (give `separation`); `unknown_reference` for a setup or part that is not in the job; `unsupported` for a stock that is no box, a fixture in the machine frame, or a part inside another's hole; `invalid_value` or `too_large` for an outline the packer cannot take (it names the part); `nest_layout` when the packed layout fails its check (nothing is stored; another seed); `io` or `part_changed` when a part file cannot be read or has changed, `io` also when `output` cannot be written (nothing else is changed); `no_open_job` with `session: true` and no open job; `cancelled`; `invalid_job` when the job is not valid.",
+      "body": "Nesting places copies of the setup's parts on its box stock. The parts are those its operations machine, those with instances and those `parts` names (with their `copies`); existing instances keep their ids, new ones are `<part>-<n>`. Each part is its outline seen along +Z (a drawing's regions, a solid's silhouette; holes filled, several pieces as one rigid part). Parts keep `separation` mm apart, by default the largest cutting diameter among the operations machining them plus the setup's nesting `gap`, and keep that far from every fixture, keep-out and flaw; their material stays on the stock. A part turns only by its `nest_rotations`, or by quarter turns when it has none; `parts[].rotations` sets them, `gap` the setup's gap and `keep_outs` and `flaws` the places on the stock closed to parts (boxes in the job frame; a keep-out is a place to leave free, a flaw a defect of the stock), all stored with the placements in the same undo step. The search (sparrow on jagua-rs) is random but repeatable: `seed` (default: derived from the job) and `budget` (attempts, default 16) decide it, never the clock. The placements are checked with the true outlines before they are stored; on the session's job (`session: true`) they are one undo step, a job given by `path` or inline comes back in `job`, or is written to `output` in the job file's canonical form (`written` names the file; relative part paths are then read from its directory, with a `part_paths_relative` warning when that is another one). `copies: 0` places none of a part; one the setup machines then stays where it lies (`fixed`), the copies packed around it. G-code is made from the stored placements; `job.run` checks them again, refuses (`nest_layout`) parts that overlap or come closer than the tool's diameter and warns where they are only short of the separation. Call it after adding the parts and their operations, then `job.run`.\n\nErrors: `does_not_fit` names the instances that found no place: use a larger stock, fewer copies, more turns, a smaller separation, or a larger budget or another seed; `invalid_params` for a value out of range (a `separation` below the largest tool's diameter among them), without exactly one of `path`, `session: true` and `job`, with `output` on the session's job (save it with `job.save`), or when no operation gives a tool diameter (give `separation`); `unknown_reference` for a setup or part that is not in the job; `unsupported` for a stock that is no box, a fixture in the machine frame, or a part inside another's hole; `invalid_value` or `too_large` for an outline the packer cannot take (it names the part); `nest_layout` when the packed layout fails its check (nothing is stored; another seed); `io` or `part_changed` when a part file cannot be read or has changed, `io` also when `output` cannot be written (nothing else is changed); `no_open_job` with `session: true` and no open job; `cancelled`; `invalid_job` when the job is not valid.",
       "examples": [
         {
           "expect": {
@@ -3613,6 +3613,107 @@
             }
           },
           "title": "A gap that is no number of millimetres"
+        },
+        {
+          "expect": {
+            "error": "invalid_params"
+          },
+          "params": {
+            "job": {
+              "machine": {
+                "ref": {
+                  "id": "generic-grbl-300x300"
+                }
+              },
+              "meta": {
+                "name": "block"
+              },
+              "parts": [
+                {
+                  "id": "block",
+                  "source": {
+                    "format": "stl",
+                    "path": "part.stl",
+                    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                  }
+                }
+              ],
+              "schema": "pathcraft.job/1",
+              "setups": [
+                {
+                  "id": "top",
+                  "operations": [
+                    {
+                      "feeds": {
+                        "cut": 1200,
+                        "plunge": 300,
+                        "rpm": 18000
+                      },
+                      "id": "op-1",
+                      "kind": {
+                        "facing": {}
+                      },
+                      "tool": "flat6"
+                    }
+                  ],
+                  "stock": {
+                    "material": "aluminium",
+                    "shape": {
+                      "box": {
+                        "max": [
+                          100,
+                          60,
+                          21
+                        ],
+                        "min": [
+                          0,
+                          0,
+                          0
+                        ]
+                      }
+                    }
+                  },
+                  "wcs": {
+                    "origin": {
+                      "stock_corner": {
+                        "x": "min",
+                        "y": "min",
+                        "z": "top"
+                      }
+                    },
+                    "register": "G54"
+                  }
+                }
+              ],
+              "tools": [
+                {
+                  "id": "flat6",
+                  "tool": {
+                    "center_cutting": true,
+                    "cutter": {
+                      "d": 6,
+                      "kind": "flat"
+                    },
+                    "flute_length": 20,
+                    "flutes": 2,
+                    "gauge_length": 70,
+                    "name": "6 mm flat",
+                    "number": 1,
+                    "shank_d": 6,
+                    "stickout": 30
+                  }
+                }
+              ]
+            },
+            "keep_outs": [
+              {
+                "shape": {
+                  "disc": {}
+                }
+              }
+            ]
+          },
+          "title": "A keep-out that is no box"
         },
         {
           "expect": {
@@ -4417,6 +4518,70 @@
             "copies"
           ],
           "type": "object"
+        },
+        "Region": {
+          "additionalProperties": false,
+          "description": "A place on the stock closed to parts, as the job's `nesting.keep_outs` and `nesting.flaws`\nhold it.",
+          "properties": {
+            "name": {
+              "default": "",
+              "description": "What it is, for the messages that name it. Default: none.",
+              "type": "string"
+            },
+            "shape": {
+              "$ref": "#/$defs/RegionShape",
+              "description": "What it covers, in the job frame (mm)."
+            }
+          },
+          "required": [
+            "shape"
+          ],
+          "type": "object"
+        },
+        "RegionShape": {
+          "description": "The shape of a [`Region`].",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A box; its footprint seen along the placements' axis is what is closed, whatever its\nheight.",
+              "properties": {
+                "box": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max": {
+                      "description": "The corner with the larger coordinates, `[x, y, z]` (mm).",
+                      "items": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "min": {
+                      "description": "The corner with the smaller coordinates, `[x, y, z]` (mm).",
+                      "items": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "min",
+                    "max"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "box"
+              ],
+              "type": "object"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4432,6 +4597,16 @@
             "null"
           ]
         },
+        "flaws": {
+          "description": "The setup's nesting flaws: places of the stock (a knot, a scratch, a hole from an\nearlier job) no part is put on, given and stored as `keep_outs` are. Default: the flaws\nthe setup has.",
+          "items": {
+            "$ref": "#/$defs/Region"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "gap": {
           "default": null,
           "description": "The setup's nesting gap (mm, 0 to 1000), stored in its `nesting` with the placements\n(the same undo step). Default: the gap the setup has.",
@@ -4444,6 +4619,16 @@
         "job": {
           "default": null,
           "description": "The job itself; the nested job comes back in `job`, or is written to `output`."
+        },
+        "keep_outs": {
+          "description": "The setup's nesting keep-outs: places on the stock no part is put in, each a `shape`\n(a box in the job frame, its footprint counts) and an optional `name`, as in the job\nfile. Stored in the setup's `nesting` with the placements (the same undo step); an\nempty list removes them. Default: the keep-outs the setup has.",
+          "items": {
+            "$ref": "#/$defs/Region"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "output": {
           "default": null,
@@ -8194,7 +8379,7 @@
   },
   {
     "docs": {
-      "body": "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a final newline), so saving the same job always gives the same bytes. The history stays; `modified` becomes false. Part paths are kept as they are, so saving into another directory warns (`part_paths_relative`) when a part path is relative. Returns the path written, its size and its SHA-256.\n\nErrors: `invalid_params` when the job has no file yet (a new or inline job, or a built-in example) and no `path` is given; `io` when the file cannot be written (a built-in path, or outside the MCP server's workspace roots); `no_open_job`.",
+      "body": "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a final newline), so saving the same job always gives the same bytes. The history stays; `modified` becomes false. A relative part path is written relative to the new job file, and an absolute one inside its folder too, so the job saved anywhere reads the same part files (their `sha256` unchanged); the open job and its undo steps take those paths. An absolute path elsewhere stays absolute; where no relative path leads to a part (another drive or share, a built-in example's `builtin:` file) it is written absolute, with a `part_paths_relative` warning, as is a relative path whose old file has no absolute path or a job that had no file yet. Returns the path written, its size and its SHA-256.\n\nErrors: `invalid_params` when the job has no file yet (a new or inline job, or a built-in example) and no `path` is given; `io` when the file cannot be written (a built-in path, or outside the MCP server's workspace roots); `no_open_job`.",
       "examples": [
         {
           "before": [
@@ -11229,6 +11414,9 @@
                   }
                 ],
                 "dialect": "grbl-1.1",
+                "heads": [
+                  "spindle"
+                ],
                 "id": "generic-grbl-300x300",
                 "max_cut": 4000.0,
                 "max_rpm": 24000.0,
@@ -11550,6 +11738,13 @@
               "description": "The controller dialect its programs are posted for.",
               "type": "string"
             },
+            "heads": {
+              "description": "The kinds of head it carries (M2m.15): `spindle`, then `laser` when it has one.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "id": {
               "type": "string"
             },
@@ -11593,6 +11788,7 @@
             "name",
             "dialect",
             "axes",
+            "heads",
             "min_rpm",
             "max_rpm",
             "max_cut",
@@ -11642,7 +11838,7 @@
   },
   {
     "docs": {
-      "body": "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and validated with the whole job; an invalid one changes nothing and every problem is located in the job as the edit would have left it. Without `setup` it goes to the job's only setup; without an `id` it gets the first free `op-<n>`, returned as `op_id`; without `index` it runs last.\n\nErrors: `invalid_job` when the operation or the job with it is invalid (an unknown tool, a field out of range): fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
+      "body": "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and validated with the whole job; an invalid one changes nothing and every problem is located in the job as the edit would have left it. Without `setup` it goes to the job's only setup; without an `id` it gets the first free `op-<n>`, returned as `op_id`; without `index` it runs last. A pocket, or a Z-level roughing without adaptive passes, that names no `linking.entry` starts with a helix at 3° (or the tool's ramp limit where lower) of 0.5 × the tool's radius, entered with a plunge where an area has no room for it (`or_plunge`).\n\nErrors: `invalid_job` when the operation or the job with it is invalid (an unknown tool, a field out of range): fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -14381,7 +14577,7 @@
   },
   {
     "docs": {
-      "body": "`changes` is merged into the operation as in RFC 7396: `{\"feeds\": {\"cut\": 900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a facing into a pocket. The job is validated as a whole; an invalid result changes nothing. Call it to change feeds, heights, the kind's parameters or the tool of an operation; `job.get` shows its fields. `changed` lists the pointers changed.\n\nErrors: `unknown_reference` when no operation has the id (`job.get` lists them); `invalid_job` when the result is invalid: fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
+      "body": "`changes` is merged into the operation as in RFC 7396: `{\"feeds\": {\"cut\": 900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a facing into a pocket; a new kind drops the shared fields it does not read (a drill's entry, leads, step down, …) unless `changes` sets them, with a `kind_change_dropped` info for each. The job is validated as a whole; an invalid result changes nothing. Call it to change feeds, heights, the kind's parameters or the tool of an operation; `job.get` shows its fields. `changed` lists the pointers changed.\n\nErrors: `unknown_reference` when no operation has the id (`job.get` lists them); `invalid_job` when the result is invalid: fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -16505,6 +16701,19 @@
               },
               "required": [
                 "box"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A point of a drawing's page in its own frame (M2m.13), as for `box`: an SVG's page (its\n`width` and `height` from the `viewBox`'s corner), a DXF's drawing extents (`$EXTMIN`,\n`$EXTMAX`). A drawing is flat: its page has no height. Only a DXF or SVG part has one.",
+              "properties": {
+                "page": {
+                  "$ref": "#/$defs/BoxPoint"
+                }
+              },
+              "required": [
+                "page"
               ],
               "type": "object"
             }
