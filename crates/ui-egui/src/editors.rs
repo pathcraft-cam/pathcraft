@@ -1155,6 +1155,31 @@ impl Shell {
             _ => op["kind"][kind.as_str()]["onto"].is_object(),
         };
         ctx.saved_top = op["heights"]["top"].as_f64();
+        ctx.solid = self.op_part_is_solid(key, op);
+    }
+
+    /// Whether the part operation `op` (form `key`) works on is a 3D part (M2m.2): the part
+    /// chosen in its form, else the one it names, else the job's only part.
+    fn op_part_is_solid(&self, key: &str, op: &Value) -> bool {
+        let Some(j) = &self.ws.job else { return false };
+        let chosen = self
+            .ws
+            .forms
+            .get(key)
+            .and_then(|f| f.values.get("/geometry/part"))
+            .map(|p| p.trim().to_owned())
+            .filter(|p| !p.is_empty())
+            .or_else(|| op["geometry"]["part"].as_str().map(str::to_owned));
+        let parts = j.job["parts"].as_array().map_or(&[][..], Vec::as_slice);
+        let part = match chosen {
+            Some(id) => parts.iter().find(|p| p["id"] == id.as_str()),
+            None => match parts {
+                [only] => Some(only),
+                _ => None,
+            },
+        };
+        part.and_then(|p| p["source"]["format"].as_str())
+            .is_some_and(|f| matches!(f, "stl" | "step" | "3mf"))
     }
 
     fn op_editor(&mut self, ui: &mut Ui, id: &str) {
