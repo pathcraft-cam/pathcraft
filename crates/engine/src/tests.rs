@@ -2172,8 +2172,8 @@ fn a_roughing_only_setup_keeps_its_allowance() {
     assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_z), 0.25);
 }
 
-/// M2l.16: `machine.list` says which machines have a laser, for the front ends to grey laser
-/// operations on the others; a machine without one leaves `laser` out.
+/// M2l.16: `machine.list`'s `heads` says which machines have a laser, for the front ends to grey
+/// laser operations on the others.
 #[test]
 fn machine_list_says_which_machines_have_a_laser() {
     let r = Registry::new();
@@ -2189,8 +2189,11 @@ fn machine_list_says_which_machines_have_a_laser() {
     let v = r.invoke(&mut ctx, "machine.list", json!({})).unwrap();
     let list = v["value"].as_array().unwrap();
     let of = |id: &str| list.iter().find(|m| m["id"] == id).unwrap().clone();
-    assert_eq!(of("generic-grbl-dc-laser-400x400")["laser"], json!(true));
-    assert!(of("generic-grbl-300x300").get("laser").is_none());
+    assert_eq!(
+        of("generic-grbl-dc-laser-400x400")["heads"],
+        json!(["spindle", "laser"])
+    );
+    assert_eq!(of("generic-grbl-300x300")["heads"], json!(["spindle"]));
 }
 
 /// The fields of `value` that `schema` requires are there, through `$ref`s into `defs`, object

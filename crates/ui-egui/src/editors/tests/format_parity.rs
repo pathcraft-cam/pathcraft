@@ -46,6 +46,9 @@ const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     ("/parts/*/nest_rotations", crate::nest::APPLY),
     ("/setups/*/nesting/gap", crate::nest::APPLY),
     ("/setups/*/nesting/instances", crate::nest::APPLY),
+    // The nest editor's Keep-outs and Flaws sections, sent with *Nest* (M2n.6).
+    ("/setups/*/nesting/keep_outs", crate::nest::APPLY),
+    ("/setups/*/nesting/flaws", crate::nest::APPLY),
     (
         "/setups/*/operations/*/enabled",
         crate::job_tree::SWITCH_OFF_OP,
@@ -85,16 +88,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "/setups/*/name",
         Class::D,
         "M2c.1: an item's id is its one name",
-    ),
-    (
-        "/setups/*/nesting/keep_outs",
-        Class::C,
-        "M2n.6: keep-outs in the nesting editor",
-    ),
-    (
-        "/setups/*/nesting/flaws",
-        Class::C,
-        "M2n.6: flaws in the nesting editor",
     ),
     (
         "/setups/*/operations/*/name",

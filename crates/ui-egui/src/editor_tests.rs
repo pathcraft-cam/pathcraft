@@ -549,6 +549,8 @@ fn the_machine_node_shows_and_changes_the_machine() {
     click(&mut h, crate::job_tree::MACHINE);
     h.get_by_label("Axes: X (linear), Y (linear), Z (linear)");
     h.get_by_label("Controller dialect: grbl-1.1");
+    // The heads it carries (M2m.15).
+    h.get_by_label("Heads: spindle");
     choose(&mut h, "Machine", "generic-linuxcnc-400x300");
     let job = h.state().job().unwrap();
     assert_eq!(
