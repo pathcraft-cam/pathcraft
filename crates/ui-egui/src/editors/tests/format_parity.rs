@@ -72,7 +72,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         Class::D,
         "architecture §3: the format's identifier",
     ),
-    ("/lasers", Class::C, "M2m.3: lasers in the app"),
     (
         "/machine/inline",
         Class::C,
@@ -532,6 +531,12 @@ fn job_pointers(kinds: &BTreeSet<String>) -> BTreeSet<String> {
     pointers(
         &crate::editors::fields::tool_fields_in(Units::Mm),
         "/tools/*",
+        &mut out,
+    );
+    // The job's lasers (M2m.3).
+    pointers(
+        &crate::editors::fields::laser_entry_fields(),
+        "/lasers/*",
         &mut out,
     );
     out
