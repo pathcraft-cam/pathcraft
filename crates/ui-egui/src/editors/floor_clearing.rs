@@ -5,28 +5,37 @@
 //! stock top, `S` the carving's start depth, `angle` the V-bit's), which keeps the end mill off the sloped walls, and a `rest` pocket
 //! with a smaller end mill for the corners the first cannot enter.
 //!
-//! The carving's editor works that allowance out from its bit and its floor, as saved, and
-//! shows it in the *Floor clearing* row, whose two buttons open the editor of the new pocket
-//! filled in: *Add clearing pocket* with the carving's part, curves, Bottom and that Allowance
-//! XY; *Add corner pocket* the same with Rest machining on. The clearing pocket's tool is the
-//! job's largest flat end mill for which `op.region` reports no region of the drawing narrower
-//! than the tool plus the allowance (it does not see a narrow neck inside a region: what such a
-//! neck leaves on the floor is the carving's `unreachable` warning when it is calculated). The
-//! corner pocket's is the job's smallest, smaller than the clearing pocket's tool. Their feeds
-//! come from that tool's preset as for any new operation ([`super::follow_tool`]); no feed or
-//! depth is made up. Nothing is added until its *Add the operation*, which puts the clearing
-//! pocket before the carving and the rest pockets right before it, the corner pocket right
-//! before the carving (the carving reads what the pockets before it leave), in one `job.edit`,
-//! one undo step.
+//! The pockets do not copy those values: each is linked to its carving (`pocket.clears`, D79) and
+//! takes its part, regions, floor and wall allowance from it when it is planned, so an edit of
+//! the carving reaches its pockets (M2n.5). A pocket's own values are its tool, feeds, step
+//! down, pattern and Rest machining.
+//!
+//! The carving's editor shows the floor and that allowance, from its bit and its floor as
+//! saved, in the *Floor clearing* row, whose two buttons open the editor of the new pocket:
+//! *Add clearing pocket*, and *Add corner pocket* the same with Rest machining on. An inlay's
+//! plug (`vcarve.inlay`) has the row too: its floor and regions are derived from its pocket, so
+//! the row names no number. The clearing pocket's tool is the job's largest flat end mill for
+//! which `op.region` reports no region left uncut (narrower than the tool plus the allowance;
+//! it does not see a narrow neck inside a region: what such a neck leaves on the floor is the
+//! carving's `unreachable` warning when it is calculated). The corner pocket's is the job's
+//! smallest, smaller than the clearing pocket's tool. Their feeds come from that tool's preset
+//! as for any new operation ([`super::follow_tool`]); no feed or depth is made up. Nothing is
+//! added until its *Add the operation*, which puts the clearing pocket before the carving and
+//! the rest pockets right before it, the corner pocket right before the carving (the carving
+//! reads what the pockets before it leave, and the format wants a clearing pocket before its
+//! carving), in one `job.edit`, one undo step.
+//!
+//! A linked pocket's editor shows the [`FOLLOWS`] row in place of the geometry, the Bottom and
+//! the Allowance XY, which the format refuses on it: what it takes from the carving, and the
+//! button that shows the carving ([`follows_row`]).
 //!
 //! A button opens nothing when the job has no flat end mill (none smaller than the clearing
 //! pocket's, for the corners), none leaves every region cut, or the carving moved: it is
 //! disabled with that reason where it can be told beforehand, and the Messages tab says why
 //! otherwise (`no_floor_tool`); an error of `op.region` is shown as itself.
 //!
-//! The allowance is rounded up to 0.001 mm, as the form shows a length: rounded down, the end
-//! mill would cut into the wall by the difference (rule 1). The ring of at most 0.001 mm it
-//! leaves at the wall's foot is under the bit's offset pass.
+//! The allowance the row shows is rounded up to 0.001 mm, as the form shows a length; the
+//! pocket's is the engine's own.
 //!
 //! The row says why its buttons cannot be used while the carving is not saved with Flat bottom
 //! and a Bottom, its tool is no V-bit, the floor is not below the stock top, or the stock top is
@@ -46,14 +55,22 @@ pub(crate) const ROW: &str = "Floor clearing";
 pub(crate) const CLEARING: &str = "Add clearing pocket";
 /// The button that opens the corner (rest) pocket's editor.
 pub(crate) const CORNERS: &str = "Add corner pocket";
+/// A linked pocket's row of what it takes from its carving, and its button.
+pub(crate) const FOLLOWS: &str = "Follows the carving";
+pub(crate) const SHOW_CARVING: &str = "Show the carving";
 
-/// The floor of a flat-bottom carving: its height, its depth below the stock top and the wall
-/// allowance its clearing pockets keep, mm.
+/// The floor a carving's pockets clear.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Floor {
-    pub bottom: f64,
-    pub depth: f64,
-    pub allowance: f64,
+pub(crate) enum Floor {
+    /// A flat-bottom carving's own: its height, its depth below the stock top and the wall
+    /// allowance its clearing pockets keep, mm.
+    Own {
+        bottom: f64,
+        depth: f64,
+        allowance: f64,
+    },
+    /// An inlay's plug's: derived from its pocket when it is planned (D79), with its regions.
+    Plug,
 }
 
 /// A new operation whose editor a preset opened (M5.8): the value it starts from and the
@@ -82,6 +99,9 @@ pub(crate) fn wall_allowance(depth: f64, angle_deg: f64) -> Option<f64> {
 /// The floor of the carving `op` of `job` as saved, with the stock top `stock_top` in the
 /// workpiece frame; `Err` says why the pockets cannot be worked out.
 pub(crate) fn floor_of(job: &Value, op: &Value, stock_top: Option<f64>) -> Result<Floor, String> {
+    if op["kind"]["vcarve"]["inlay"].is_object() {
+        return Ok(Floor::Plug);
+    }
     if op["kind"]["vcarve"]["flat_bottom"] != json!(true) {
         return Err("Turn on Flat bottom and apply it first".to_owned());
     }
@@ -122,7 +142,7 @@ pub(crate) fn floor_of(job: &Value, op: &Value, stock_top: Option<f64>) -> Resul
             "The V-bit's angle {angle}° gives no wall allowance"
         ));
     };
-    Ok(Floor {
+    Ok(Floor::Own {
         bottom,
         depth,
         allowance,
@@ -232,40 +252,63 @@ pub(crate) fn place_before(ops: &[Value], carve: usize, rest: bool) -> Option<St
     ops.get(at)?["id"].as_str().map(str::to_owned)
 }
 
-/// The new pocket that clears the floor of carving `op` (`rest`: its corners) with tool `tool`,
-/// before the operation `before`.
-pub(crate) fn pocket_preset(
-    op: &Value,
-    floor: &Floor,
-    tool: &str,
-    rest: bool,
-    before: String,
-) -> NewOpPreset {
-    let tool = json!(tool);
-    let body = if rest {
-        json!({ "rest": true })
-    } else {
-        json!({})
-    };
-    let mut heights = json!({ "bottom": floor.bottom, "allowance_xy": floor.allowance });
-    if let Some(top) = op["heights"].get("top") {
-        heights["top"] = top.clone();
-    }
-    let mut template = json!({
-        "enabled": true,
-        "tool": tool,
-        "kind": { "pocket": body },
-        "feeds": {},
-        "heights": heights,
-    });
-    if let Some(g) = op.get("geometry") {
-        template["geometry"] = g.clone();
+/// The new pocket that clears the floor of the carving `carving` (`rest`: its corners) with
+/// tool `tool`, before the operation `before`: linked to the carving, with none of the values
+/// it takes from it.
+pub(crate) fn pocket_preset(carving: &str, tool: &str, rest: bool, before: String) -> NewOpPreset {
+    let mut body = json!({ "clears": carving });
+    if rest {
+        body["rest"] = json!(true);
     }
     NewOpPreset {
         kind: "pocket".to_owned(),
-        template,
+        template: json!({
+            "enabled": true,
+            "tool": tool,
+            "kind": { "pocket": body },
+            "feeds": {},
+        }),
         before,
     }
+}
+
+/// The carving a pocket is linked to (`pocket.clears`); `None` for any other operation.
+pub(crate) fn clears(op: &Value) -> Option<&str> {
+    op["kind"]["pocket"]["clears"].as_str()
+}
+
+/// The row of a linked pocket's editor ([`FOLLOWS`]): what the pocket takes from the carving
+/// `carving`, and, with `show`, the button that selects it (a new pocket's form has none).
+pub(crate) fn follows_row(job: &Value, carving: &str, show: bool) -> Field {
+    let there = job["setups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|s| s["operations"].as_array().into_iter().flatten())
+        .any(|o| o["id"] == carving);
+    let buttons = if show {
+        vec![FormButton {
+            text: SHOW_CARVING.to_owned(),
+            name: SHOW_CARVING.to_owned(),
+            icon: Icon::Vcarve,
+            tooltip: format!("Selects the carving {carving}, whose editor sets these values"),
+            why_not: (!there).then(|| format!("No operation {carving} in the job")),
+        }]
+    } else {
+        Vec::new()
+    };
+    Field::new(FOLLOWS, "", Kind::Buttons(buttons))
+        .hint(&format!("Clears the floor of {carving}"))
+        .note(&format!(
+            "The part, the regions, the Bottom and the Allowance XY (off the sloped walls) come \
+             from the carving {carving} and follow its edits: set them there"
+        ))
+        .tooltip(
+            "This pocket is linked to its carving (D79): it clears the carving's regions down \
+             to its floor, keeping (floor depth − start depth) × tan(angle / 2) off the walls, \
+             worked out when it is calculated. Its tool, feeds, step down, pattern and Rest \
+             machining are its own.",
+        )
 }
 
 /// The row of the carving's editor: what the floor's pockets are, and the two buttons, disabled
@@ -283,13 +326,21 @@ pub(crate) fn row(
         .unwrap_or_default();
     let why = |tool: Result<(), String>| floor.as_ref().err().cloned().or(tool.err());
     let note = match floor {
-        Ok(f) => format!(
-            "Before this carving: a pocket on the same curves down to {} with Allowance XY \
-             {} ({} × tan(angle / 2)), and a rest pocket with a smaller end mill",
-            units.num(f.bottom),
-            units.len(f.allowance),
-            units.len(f.depth),
+        Ok(Floor::Own {
+            bottom,
+            depth,
+            allowance,
+        }) => format!(
+            "Before this carving: a pocket that follows it, on its curves down to {} with \
+             Allowance XY {} ({} × tan(angle / 2)), and a rest pocket with a smaller end mill",
+            units.num(*bottom),
+            units.len(*allowance),
+            units.len(*depth),
         ),
+        Ok(Floor::Plug) => "Before this plug: a pocket that follows it, on its regions down to \
+                            its floor and off its walls, and a rest pocket with a smaller end \
+                            mill"
+            .to_owned(),
         Err(why) => format!("The floor's pockets: {why}"),
     };
     let button = |text: &str, tooltip: &str, why_not: Option<String>| FormButton {
@@ -302,9 +353,9 @@ pub(crate) fn row(
     let buttons = vec![
         button(
             CLEARING,
-            "Opens the editor of a new pocket filled in to clear this carving's floor: its \
-             curves, its Bottom and the wall allowance above, with the job's largest flat end \
-             mill that leaves no region of the drawing uncut (a narrow neck inside a region is \
+            "Opens the editor of a new pocket linked to this carving to clear its floor: it \
+             takes the carving's curves, Bottom and wall allowance and follows their edits, \
+             with the job's largest flat end mill that leaves no region of the drawing uncut (a narrow neck inside a region is \
              the carving's warning when it is calculated). Its Add puts it before this carving \
              and its corner pockets.",
             why(clearing_tools(job).map(|_| ())),

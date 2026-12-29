@@ -660,6 +660,34 @@ pub fn operation_motion(
     })
 }
 
+/// The axis of setup `setup`'s rotary joint in its workpiece frame, for the material carried
+/// across its index positions (`material::Carried`, architecture §12.1): the joint's direction
+/// and its pivot on the setup's chain (`Machine::setup_chain`: the WCS origin lies on the axis,
+/// D63). `None` for table workholding, without the machine, or on a chain without exactly that
+/// one part-side rotary joint (an indexed operation is refused there, `operation_motion`).
+pub fn rotary_axis(
+    job: &Job,
+    machine: Option<&Machine>,
+    setup: usize,
+) -> Option<crate::material::JointAxis> {
+    let s = job.setups.get(setup)?;
+    let Workholding::Rotary { joint, .. } = &s.workholding else {
+        return None;
+    };
+    let chain = machine?.setup_chain(&s.workholding, None).ok()?;
+    let j = chain
+        .single_part_rotary()
+        .and_then(|i| chain.joints().get(i))
+        .filter(|j| &j.name == joint)?;
+    match j.kind {
+        pathcraft_kin::JointKind::Rotary { pivot, .. } => Some(crate::material::JointAxis {
+            point: pivot,
+            dir: j.dir,
+        }),
+        pathcraft_kin::JointKind::Linear { .. } => None,
+    }
+}
+
 /// The round stock of setup `setup` (D117) in the frame `motion` turns its workpiece frame
 /// into (`origin` the WCS origin in the job frame), for the in-process material's round section
 /// (`InProcess::with_round`); `None` for any other stock.

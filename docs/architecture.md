@@ -446,8 +446,8 @@ touches nothing else; the variant extends `pathcraft.job/1` (D27).
 vcarve, thread, laser_line, laser_fill) read the curves of a drawing (DXF or SVG), so their part
 must be one; the 3D operations (zlevel, waterline, dropcutter)
 machine a 3D part (STL, STEP or 3MF), the whole of it (`select` `all`; a drawing is
-`unsupported` at `geometry/part`) or, for the waterline, faces of it ("Face selections"
-below); the thread also takes a 3D part's cylindrical faces ("A thread's faces", D139). With several parts in the job, `geometry.part` names the
+`unsupported` at `geometry/part`) or, for the waterline and the raster, faces of it ("Face
+selections" below); the thread also takes a 3D part's cylindrical faces ("A thread's faces", D139). With several parts in the job, `geometry.part` names the
 part. `select` is `all`, `curves` (indices over every curve of the file, closed and open, in the
 order they start in the file) or `regions` (indices over the regions the closed curves nest
 into, even-odd, in the order of their outer curves). The strategies (`strategy::planar`) and the
@@ -503,7 +503,7 @@ picked, keeping faces by index, which a CAD re-export renumbers, and removing an
 has no `all` in the replace's undo step.
 
 Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline,
-on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j, and the thread, D139; a strategy
+the raster (`dropcutter`, M2m.5), on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j, and the thread, D139; a strategy
 that does not cut faces, `strategy::cuts_faces`, refuses them with `unsupported` at
 `geometry/select`, naming itself); every other operation returns `unsupported` at
 `geometry/select`, naming itself. Before
@@ -1233,7 +1233,8 @@ approximation removes less than the tool did, and only the strategies' chains co
 leads and links cut more), so it never holds less material than the stock has; each view states
 its tolerance above the true material (`crates/strategy/src/material/`). It is generator code and
 shares nothing with the oracle's simulation (D33). Views and cuts along an axis other than +Z are
-`unsupported_axis_mode`. An operation's `rest` option (default false) machines only the material
+`unsupported_axis_mode`. On a rotary setup the material also lacks what the operations at the
+setup's other index positions cut (§12.1, `strategy::material::carried`). An operation's `rest` option (default false) machines only the material
 the earlier enabled operations of its setup left (`strategy::rest3d` for the 3D kinds); with none
 before it, it is an error, since the option could change nothing.
 
@@ -1329,7 +1330,9 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    chain's checks (invariant 2) compare directions by the same angle: on an arc with its
    radius, on a line (an axis along the joint's direction, two axes opposite) with the tip's
    distance from the joint's axis, the nearer end's for the pair, where a tip within
-   `ARC_RADIUS_TOL` of that axis is an error (D143). Reason: an axis that far off moves a point
+   `ARC_RADIUS_TOL` of that axis is an error on a line whose tool axis changes (D143); a line
+   that keeps its tool axis turns no joint and may pass through that axis or end on it (D174,
+   §12.1). Reason: an axis that far off moves a point
    at radius r by no more than the radius check accepts, while a fixed angle refused valid arcs,
    whose end points' rounding grows as their coordinates' ulp over r.
 4. All numbers are finite. Feeds are > 0. A `Beam` move's power is within 0 to 1.
@@ -2652,7 +2655,8 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   part mesh, the fixtures and the stock (its bounding box there, which holds at least the real
   material, so a plan may cut air and never meets material it does not expect). Every strategy
   then plans as for +Z and returns its `Toolpath` (§3); the strategies' in-process material
-  starts again from that box (round stock's cylinder, D117) at each index position.
+  starts from that box (round stock's cylinder, D117) less what the other index positions
+  cut (below).
 * Linking links in the operation frame, under the clearance cylinder's tangent height there,
   and writes the IR in the workpiece frame (§4): one `Indexed` block per operation in the job's
   order (never regrouped by angle), and a `Reorient` (the angle as its hint, the tip's position
@@ -2676,18 +2680,39 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   point, and the holder is checked against stock and part at that depth as at any other.
   Reason: with the joint standing still the cut is a 3-axis cut, and treating the depth as a
   radius would hide that beyond the axis the cutter meets the part's opposite face.
-* **Material across index positions (D174; planned, M7.36, M7.37, M7.39).** The generator carries its own model of the
-  material from one index position of a setup to the next: what an earlier position removed
-  is gone when a later one plans, so the later one neither feeds through air nor reports
-  material over its entries that is no longer there. It is the generator's model, never the
-  oracle's (D33), and it only ever holds at least the real material, so a plan may cut air
-  and never meets material it does not expect. A through cut from two sides uses it: the
-  first side stops short of breaking through by an allowance, and the second breaks through
-  into the open side with an overlap, so that the last material removed is not a thin sheet
-  spanning the cut. Reason: a web left between two opposing cuts deflects and can wind round
-  the tool. Two findings come with it: `weak_section` (a warning naming the place along the
-  axis where the least material connects the part to its held end) and an error for a plan
-  that cuts the part free of its held end.
+* **Material across index positions (D174).** The generator carries its own model of the
+  material from one index position of a setup to the next (`strategy::material::carried`):
+  what an earlier position removed is gone when a later one plans, so the later one neither
+  feeds through air nor reports material over its entries that is no longer there. It is the
+  generator's model, never the oracle's (D33), and it only ever holds at least the real
+  material, so a plan may cut air and never meets material it does not expect.
+  * The model is in slices normal to the joint's axis. Each index position keeps, per cell
+    of its own frame, a height no material passes after its cuts; a reader at another angle
+    turns those into height intervals per column of each slice and intersects the positions.
+    It needs a joint whose axis lies across the tool axis (any other is
+    `unsupported_axis_mode`), and its cell grows with the stock and the number of positions
+    so that the work stays bounded.
+  * The in-process material (§3) starts from it: a heightfield's tops and bounds are at most
+    the carried material's top over each cell, and a section counts a column up to its top,
+    so material under a gap another position cut still counts and sections only shrink
+    upwards. Reason: the readers of a section take what is free at a height to be free
+    above it (a plunge, a skipped level).
+  * Z-level `rest` reads it per level instead (the material between a level and the one
+    above it), so a slab on this side over what the other side cleared is taken by the
+    upper levels and the gap under it is not cut again; `rest` at an index position rests
+    on every earlier operation of the setup. Reason it is safe there: Z-level never cuts
+    under an overhang, so what an upper level could not reach is out of reach below it,
+    and every chain enters as into material from above the heightfield's bound.
+  * Walls another position cut stand up to two cells proud in the model, and a cut that ends
+    flush with the stock's edge leaves a rim of one cell (the heightfield bound's cover
+    slack, `material::heightfield`); a rest pass's radial margin is at least that skin.
+  * **Planned (M7.37, M7.39).** A through cut from two sides uses it: the first side stops
+    short of breaking through by an allowance, and the second breaks through into the open
+    side with an overlap, so that the last material removed is not a thin sheet spanning
+    the cut. Reason: a web left between two opposing cuts deflects and can wind round the
+    tool. Two findings come with it: `weak_section` (a warning naming the place along the
+    axis where the least material connects the part to its held end) and an error for a
+    plan that cuts the part free of its held end.
 * **Two sides meet with twice the setting error (measured in M7.47).** A Y zero that misses the joint's axis by
   `e` (D63) displaces what is cut at 0° and at 180° by `+e` and `−e`: a step of `2e` where
   they meet, and an error in the height of the axis doubles likewise in a thickness cut from

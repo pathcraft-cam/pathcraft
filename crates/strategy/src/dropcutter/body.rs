@@ -246,6 +246,46 @@ impl HeightGrid {
         self.query(p, r, DISC_CELLS, true)
     }
 
+    /// [`Material::max_beyond`] over this grid: the highest cell that shares area with the
+    /// half disc, on a level whose cells are at most `r /` [`DISC_CELLS`] where the grid has
+    /// one; `None` when none does.
+    pub fn max_beyond(&self, p: Vec2, r: f64, at: Vec2, d: Vec2) -> Option<f64> {
+        if !(self.cell.x.is_finite() && self.cell.y.is_finite()) {
+            return Some(self.max);
+        }
+        if self.misses(p, r) {
+            return None;
+        }
+        let (lo, hi) = (p - Vec2::new(r, r), p + Vec2::new(r, r));
+        let mut cell = self.cell;
+        for (nx, ny, top) in &self.levels {
+            if 2.0 * r > DISC_CELLS * cell.x.max(cell.y) && (*nx > 1 || *ny > 1) {
+                cell = cell * 2.0;
+                continue;
+            }
+            let (i0, i1, j0, j1) = range(self.min, cell, *nx, *ny, lo, hi);
+            // Cells coarser than a quarter of the radius: the crossed ones count, or every cell
+            // the half disc meets could be one, and stock all round would read as none.
+            let crossed = cell.x.max(cell.y) > r * CROSSED_CELL;
+            let mut best: Option<f64> = None;
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let a = self.min + Vec2::new(i as f64 * cell.x, j as f64 * cell.y);
+                    if !(crossed || beyond(at, d, a, a + cell))
+                        || !half_disc_meets(p, r, at, d, a, a + cell)
+                    {
+                        continue;
+                    }
+                    if let Some(&c) = top.get(j * nx + i) {
+                        best = Some(best.map_or(c, |b: f64| b.max(c)));
+                    }
+                }
+            }
+            return best;
+        }
+        Some(self.max)
+    }
+
     fn query(&self, p: Vec2, r: f64, cells: f64, disc: bool) -> Option<f64> {
         if !(p.is_finite() && r.is_finite() && r >= 0.0) {
             return Some(self.max);
@@ -350,6 +390,82 @@ impl Material {
             Material::Grid(g) => g.max_in_disc(p, r),
         }
     }
+
+    /// An upper bound of the material over the part of the disc of radius `r` about `p` that
+    /// lies strictly on the side `d` points to of the line through `at` across `d` (D166, a
+    /// cutter beyond a part's edge, `crate::contact`); `None` where there is none. A cell (or the
+    /// box) that only touches that line or the disc counts as none: it shares no area with them.
+    pub fn max_beyond(&self, p: Vec2, r: f64, at: Vec2, d: Vec2) -> Option<f64> {
+        if !(p.is_finite() && r.is_finite() && r >= 0.0 && at.is_finite() && d.is_finite()) {
+            return Some(self.max());
+        }
+        match self {
+            Material::Box { min, max, top } => {
+                half_disc_meets(p, r, at, d, *min, *max).then_some(*top)
+            }
+            Material::Grid(g) => g.max_beyond(p, r, at, d),
+        }
+    }
+}
+
+/// The finest cell, as a share of the cutter's radius, at which [`HeightGrid::max_beyond`]
+/// leaves out the cells the edge line crosses ([`beyond`]); on coarser cells it counts them.
+const CROSSED_CELL: f64 = 0.25;
+
+/// Whether the rectangle from `a` to `b` lies wholly on the side `d` points to of the line
+/// through `at` across `d` (a corner on the line counts). A grid cell the line crosses is left
+/// out of the material beyond it while it is fine ([`CROSSED_CELL`]): its height bounds the
+/// material on both sides, and on the near side lies the material the cutter cuts at the
+/// contact.
+fn beyond(at: Vec2, d: Vec2, a: Vec2, b: Vec2) -> bool {
+    [a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)]
+        .into_iter()
+        .all(|q| (q - at).dot(d) >= 0.0)
+}
+
+/// Whether the rectangle from `a` to `b` shares area with the disc of radius `r` about `p` on
+/// the side `d` points to of the line through `at` across `d`: the rectangle clipped to that
+/// side (Sutherland–Hodgman against one line) has area and comes nearer `p` than `r`.
+fn half_disc_meets(p: Vec2, r: f64, at: Vec2, d: Vec2, a: Vec2, b: Vec2) -> bool {
+    let corners = [a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)];
+    let side = |q: Vec2| (q - at).dot(d);
+    let mut poly: Vec<Vec2> = Vec::with_capacity(8);
+    for i in 0..4 {
+        let (u, v) = (corners[i], corners[(i + 1) % 4]);
+        let (su, sv) = (side(u), side(v));
+        if su >= 0.0 {
+            poly.push(u);
+        }
+        if (su >= 0.0) != (sv >= 0.0) {
+            poly.push(u + (v - u) * (su / (su - sv)));
+        }
+    }
+    let n = poly.len();
+    let area: f64 = (0..n)
+        .filter_map(|i| Some(poly.get(i)?.cross(*poly.get((i + 1) % n)?)))
+        .sum();
+    if area.is_nan() || area == 0.0 {
+        return false;
+    }
+    // Inside the (convex) polygon, or nearer than `r` to one of its edges.
+    let inside = (0..n).all(|i| match (poly.get(i), poly.get((i + 1) % n)) {
+        (Some(&u), Some(&v)) => (v - u).cross(p - u) * area >= 0.0,
+        _ => true,
+    });
+    inside
+        || (0..n).any(|i| match (poly.get(i), poly.get((i + 1) % n)) {
+            (Some(&u), Some(&v)) => {
+                let e = v - u;
+                let ee = e.dot(e);
+                let t = if ee > 0.0 {
+                    ((p - u).dot(e) / ee).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (p - (u + e * t)).length() < r
+            }
+            _ => false,
+        })
 }
 
 /// Builds of the material's heightfield `material` tries, each on cells twice as large as the
@@ -376,7 +492,7 @@ pub fn material(
     let Some(m) = ctx.material.as_deref() else {
         return Ok(bare);
     };
-    if m.cuts().is_empty() {
+    if !m.is_cut() {
         return Ok(bare);
     }
     let size = stock.max.xy() - stock.min.xy();

@@ -33,8 +33,10 @@ use pathcraft_mesh::Mesh;
 use pathcraft_strategy::Context;
 use pathcraft_strategy::SetupContext;
 use pathcraft_strategy::StrategyError;
+use pathcraft_strategy::material::Carried;
 use pathcraft_strategy::material::Cut;
 use pathcraft_strategy::material::InProcess;
+use pathcraft_strategy::material::Position;
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -386,9 +388,14 @@ pub(crate) fn generate(
     // material each strategy that reads it gets (architecture §3), shared by them; kept only
     // when an operation of the setup reads it (a cut copies its plan's chains, which the plan
     // cache holds too).
-    // Each cut with the frame it was planned in: the material starts again from the stock's box
-    // at each index position (architecture §12.1), so an operation reads only its frame's.
+    // Each cut with the frame it was planned in: an operation's material takes its own frame's
+    // cuts off as they were made, and the other index positions' through the carried material
+    // (architecture §12.1, D174).
     let mut cuts: Vec<(String, Arc<Cut>)> = Vec::new();
+    // The index positions so far: each frame's motion, stock box and round stock, and what it
+    // cut as the carried material reads it, kept while the frame's cuts stay the same.
+    let mut frames: BTreeMap<String, Frame> = BTreeMap::new();
+    let joint_axis = pathcraft_strategy::rotary_axis(job, machine, setup_index);
     let any_reads = setup
         .operations
         .iter()
@@ -680,17 +687,42 @@ pub(crate) fn generate(
                             .collect(),
                     );
                     // Round stock (D117): its round section where the material is read.
-                    c.material = Some(Arc::new(
-                        match pathcraft_strategy::round_stock(
-                            job,
-                            setup_index,
-                            c.wcs_origin,
-                            &motion,
-                        ) {
-                            Some(r) => material.with_round(r),
-                            None => material,
-                        },
-                    ));
+                    let material = match pathcraft_strategy::round_stock(
+                        job,
+                        setup_index,
+                        c.wcs_origin,
+                        &motion,
+                    ) {
+                        Some(r) => material.with_round(r),
+                        None => material,
+                    };
+                    // What the other index positions cut (D174), in the frames' own order.
+                    let mut others = Vec::new();
+                    for (key, f) in frames.iter_mut().filter(|(key, _)| **key != frame) {
+                        let theirs: Vec<Arc<Cut>> = cuts
+                            .iter()
+                            .filter(|(k, _)| k == key)
+                            .map(|(_, cut)| Arc::clone(cut))
+                            .collect();
+                        if theirs.is_empty() {
+                            continue;
+                        }
+                        let position = match &f.position {
+                            Some((n, p)) if *n == theirs.len() => Arc::clone(p),
+                            _ => {
+                                let p = Arc::new(Position::new(f.motion, f.stock, f.round, theirs));
+                                f.position = Some((p.cuts().len(), Arc::clone(&p)));
+                                p
+                            }
+                        };
+                        others.push(position);
+                    }
+                    c.material = Some(Arc::new(match joint_axis {
+                        Some(axis) if !others.is_empty() => material.with_carried(Arc::new(
+                            Carried::new(axis, motion, others).with_cancel(ctx.cancel.clone()),
+                        )),
+                        _ => material,
+                    }));
                 }
                 #[cfg(test)]
                 tests_hook::record(&op.id, &c);
@@ -850,6 +882,22 @@ pub(crate) fn generate(
             at = Pose::new(back.point(linked.end.p), index_axis(&back, &op.id)?);
         }
         if any_reads {
+            if rotary && !frames.contains_key(&frame) {
+                frames.insert(
+                    frame.clone(),
+                    Frame {
+                        motion,
+                        stock: c.stock,
+                        round: pathcraft_strategy::round_stock(
+                            job,
+                            setup_index,
+                            c.wcs_origin,
+                            &motion,
+                        ),
+                        position: None,
+                    },
+                );
+            }
             cuts.push((
                 frame,
                 Arc::new(Cut {
@@ -1138,6 +1186,16 @@ pub(crate) fn feed_limited_note(
 /// `x` rounded to 0.001 (for messages).
 fn r3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
+}
+
+/// One index position of a rotary setup, for the material carried from it (D174): the motion
+/// into its operation frame, the stock's box and round stock there, and its cuts as a
+/// [`Position`] with their count, shared by the operations that read it until it cuts again.
+struct Frame {
+    motion: Iso3,
+    stock: Aabb3,
+    round: Option<pathcraft_strategy::material::Round>,
+    position: Option<(usize, Arc<Position>)>,
 }
 
 /// Which frame an operation is planned in, for the solids it shares and the material it reads:
