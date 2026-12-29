@@ -953,7 +953,15 @@ fn a_typed_save_path_asks_before_replacing_a_file() {
     f.click("Save as…");
     Script::new(&mut f.h).type_into(PATH_FIELD, crate::abs!("/w/plate.dxf.json"));
     f.click(PATH_OK);
-    assert_eq!(f.ran(from), ["job.save"], "a new path writes at once");
+    // The save names the example's part by its file (M2m.15), which changes the open job, so
+    // the shell reads which operations are out of date (`toolpath.plans`, a read).
+    let sent = |f: &Fixture, from: usize| -> Vec<String> {
+        f.ran(from)
+            .into_iter()
+            .filter(|id| id != crate::actions::PLANS)
+            .collect()
+    };
+    assert_eq!(sent(&f, from), ["job.save"], "a new path writes at once");
     let from = f.log_len();
     f.dialog.answer(Picked::Failed("no portal".into()));
     f.click("Save as…");
@@ -967,7 +975,7 @@ fn a_typed_save_path_asks_before_replacing_a_file() {
     f.click(PATH_OK);
     assert!(f.ran(from).is_empty());
     f.click(PATH_REPLACE);
-    assert_eq!(f.ran(from), ["job.save"]);
+    assert_eq!(sent(&f, from), ["job.save"]);
     assert_eq!(
         f.h.state().log()[from].params,
         json!({ "path": crate::abs!("/w/plate.dxf.json") })
