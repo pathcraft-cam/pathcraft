@@ -104,6 +104,8 @@ pub(crate) fn key(
         solid: _,
         // From the part's file (in `part`) and the selection (`select`).
         faces: _,
+        // From the part's file (in `part`), the selection (`select`) and `heights`.
+        thread_faces: _,
         // From the part's file (in `part`) and the selection (`select`).
         part_edges: _,
         // From the earlier operations: in `earlier`.

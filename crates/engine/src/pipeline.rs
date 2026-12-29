@@ -514,8 +514,10 @@ pub(crate) fn generate(
         // with its face runs (M2j.16).
         c.part_edges = crate::faces::check_edges(ctx, loaded, setup_index, j, op)?;
         // A thread on a 3D part's faces (D139): its target is checked before anything else,
-        // so an error of the faces comes ahead of a strategy's refusal.
-        crate::faces::check_thread_faces(ctx, loaded, setup_index, j, op, c.wcs_origin)?;
+        // so an error of the faces comes ahead of a strategy's refusal, and the strategy cuts it
+        // as a drawing's circle (M5.54).
+        c.thread_faces =
+            crate::faces::check_thread_faces(ctx, loaded, setup_index, j, op, c.wcs_origin)?;
         // A face selection the strategy does not cut is refused before the solid is prepared,
         // so no error of the part's frame comes ahead of it.
         if let Some(e) =
