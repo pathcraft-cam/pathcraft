@@ -728,6 +728,9 @@ fn a_line_is_fitted_to_the_screw_within_its_stray() {
 /// - on the thread's radius and a little outside it the offset wall is clear of the tool,
 ///   and both ways say so; the fitted one in a small fraction of the plain one's
 ///   evaluations;
+/// - 0.005 mm out the offset wall is still clear of the tool, by less than the search can
+///   show: on the fit, whose depths carry the chord's stray, no certificate is found, while
+///   the same search with the stray left out of the depth would find one;
 /// - 0.008 mm and 0.03 mm too far out the tooth holds points of the offset wall: the fit
 ///   proves nothing, the plain search finds such a point, and the move has spent exactly the
 ///   plain search's evaluations (the failed attempt costs it none of its budget).
@@ -740,7 +743,29 @@ fn a_chords_certificate_is_found_on_its_fitted_screw_or_by_the_plain_search() {
     let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
     let t = spec();
     let rise = screw_rise(&t);
-    for (widen, holds) in [(0.0, true), (0.001, true), (0.008, false), (0.03, false)] {
+    // (how far out, whether the certificate holds, whether the fit finds it)
+    // Just short of the limit, on the fit alone (the plain search runs out of its budget there).
+    {
+        let e = 1.405;
+        let at = |ang: f64| [e * m::cos(ang), e * m::sin(ang), -1.5 - c0 + rise * ang];
+        let (fit, stray) = some(chord_fit(at(0.3), at(0.4), &t, 0.01));
+        let limit = -2.0 * DIST_EPS;
+        let found = |off: f64| {
+            let pr = on_screw(&t, fit, off, &section, 0.01);
+            let (mut budget, mut best) = (MOVE_EVALS, None);
+            let done = search(&pr, 0.0, limit, &mut best, &mut budget);
+            done && best.is_none_or(|b| b.0 <= limit)
+        };
+        assert!(stray > 5e-4, "{stray}");
+        assert!(!found(stray));
+        assert!(found(0.0));
+    }
+    for (widen, holds, on_fit) in [
+        (0.0, true, true),
+        (0.001, true, true),
+        (0.008, false, false),
+        (0.03, false, false),
+    ] {
         let e = 1.4 + widen;
         let at = |ang: f64| [e * m::cos(ang), e * m::sin(ang), -1.5 - c0 + rise * ang];
         let mv = MillMove {
@@ -757,7 +782,7 @@ fn a_chords_certificate_is_found_on_its_fitted_screw_or_by_the_plain_search() {
         let (plain, plain_evals) = run(true);
         let (fitted, evals) = run(false);
         assert_eq!((plain, fitted), (holds, holds), "{widen}");
-        if holds {
+        if on_fit {
             assert!(
                 evals * 10 < plain_evals,
                 "{widen}: {evals} of {plain_evals}"
