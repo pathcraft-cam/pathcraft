@@ -887,10 +887,17 @@ pub trait HeightField: StockModel {
      exact fit (nothing of the part inside the cutter) always credits; a fit within the margin
      only when no exact fit lies within the cutter's radius of it. Where one does, the cutter fits the feature, and what only a
      placement pushed into its walls reaches is a corner's fringe beyond a cutter tangent to
-     them, which is never demanded (an acute corner's fringe grows as the corner narrows). Only cells pass to the search that a cutter shrunk by `h + tol.gouge` on
-     the lattice, eroded over `R + h`, reaches (every placement that fits implies such a
-     lattice placement), only without allowances (the part is then the target), and under
-     the work cap of the achievable surface (D72), counted in triangles read. A search
+     them, which is never demanded (an acute corner's fringe grows as the corner narrows).
+     The search runs for flat end mills and cone cutters (drills among them), the tools of a
+     hole or slot of their own size; a ball's or a bull-nose's reach keeps the lattice's
+     surface, since their exact depth against every facet at a 3D part's foot cost a run
+     minutes. A search starts only from a floor (a cell whose eight neighbours share its
+     target exactly), and only where the lattice reaches it with the cutter shrunk: a flat
+     one by `h + tol.gouge`, eroded over `R + h` (every placement that fits implies such a
+     lattice placement); a cone by `2h + tol.gouge` in its own closing, a filter of the
+     search's cost. Every excused cell then takes the credit of every placement found. Only
+     without allowances (the part is then the target), and under the work cap of the
+     achievable surface (D72), counted in triangles read. A search
      that finds no placement leaves the cell excused, so the rule can only lower `ach` where a
      placement is shown to fit: it never demands material no placement of the tool reaches.
      The owner's decisions:
