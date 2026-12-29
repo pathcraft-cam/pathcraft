@@ -545,8 +545,11 @@ fn along_passes(r_s: f64, stepover: f64) -> Option<(usize, f64)> {
 /// plan gives its passes and at the tip's radius `r_s + a_z`. `along` passes are spaced by the
 /// stock alone ([`along_passes`]), so this is the plan's own value; `around` passes divide the
 /// part's length evenly into steps of at most `stepover`, so this is the cusp at the stepover,
-/// the plan's where the length is a whole number of stepovers and never below it. `None` where
-/// [`scallop`] is, and for values no plan takes.
+/// the plan's where the length is a whole number of stepovers and never below it. How far
+/// above: `n` steps cover a length of more than `n − 1` stepovers, so the plan's spacing is
+/// more than `(n − 1)/n` of the stepover, and a cusp that grows with the square of the spacing
+/// (a ball's or a corner's, small against its radius) is declared at most about `2/n` of
+/// itself too large. `None` where [`scallop`] is, and for values no plan takes.
 pub fn declared_scallop(cutter: Cutter, p: &RotaryFinish, r_s: f64, a_z: f64) -> Option<f64> {
     if !(p.stepover.is_finite() && p.stepover > 0.0 && r_s.is_finite() && r_s > 0.0) {
         return None;
