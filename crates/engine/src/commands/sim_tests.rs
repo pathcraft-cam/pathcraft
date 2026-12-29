@@ -689,6 +689,39 @@ fn without_an_estimate_playback_runs_by_length_over_feed() {
     assert!((seconds_of(&v["value"]["path"]) - timing["total_s"].as_f64().unwrap()).abs() < 2e-3);
 }
 
+/// M2l.9: `sim.stock`'s tools carry the cutter's half outline, as the tool's shape functions
+/// give it: the block job's flat end mill is its flat end and its side up to the flute length.
+#[test]
+fn the_tools_carry_their_profile() {
+    let (mut ctx, _) = block_ctx(&[]);
+    let v = call(&mut ctx, json!({ "path": JOB, "include_path": false })).unwrap();
+    let tool = &v["value"]["tools"][0];
+    let flute = tool["flute_length"].as_f64().unwrap();
+    assert_eq!(
+        tool["profile"],
+        json!([[0.0, 0.0], [3.0, 0.0], [3.0, flute]]),
+        "{tool}"
+    );
+    // Every cutter kind has an outline from the axis at the tip to the top.
+    for cutter in [
+        pathcraft_tool::Cutter::Ball { d: 6.0 },
+        pathcraft_tool::Cutter::Bull { d: 6.0, r: 1.0 },
+        pathcraft_tool::Cutter::Vbit {
+            d: 6.0,
+            angle: 60.0,
+            tip_d: 0.2,
+        },
+    ] {
+        let o = pathcraft_tool::outline::outline(&cutter, 3.0, 15.0).unwrap();
+        assert_eq!(o.points.first(), Some(&[0.0, 0.0]));
+        assert_eq!(o.points.last(), Some(&[3.0, 15.0]));
+        for p in &o.points {
+            let r = cutter.radius_at(p[1]).unwrap();
+            assert!(p[0] <= r + 1e-9, "{cutter:?}: {p:?} outside radius_at {r}");
+        }
+    }
+}
+
 /// M2l.8: the path carries each segment's move class from the post's line map: rapids are
 /// rapids, feeds take the class of the operation's move that wrote their line, and the classes
 /// are the preview's own (the same program draws the same kinds of move).
