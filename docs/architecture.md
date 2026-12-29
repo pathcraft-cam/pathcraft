@@ -2804,7 +2804,9 @@ laser's operations wrap, the other kinds are `unsupported_axis_mode`.
   spline's and roller groove's.
 * **The seam and curves that run all the way round (D174; planned, M7.27–M7.30).** The cylinder is the unrolled
   plane taken modulo the circumference `P = 2π·r_w`. Curves whose ends coincide modulo `P`
-  are one curve, so a region drawn split at the seam is one region. A closed curve on the
+  are one curve, so a region drawn split at the seam is one region. A wrapped operation's
+  `geometry.select` counts curves and regions on that stitched drawing, each joined curve at
+  the place of its first piece (`strategy::wrap::seam`). A closed curve on the
   cylinder either bounds a patch (it unrolls to a closed curve, wherever the seam falls) or
   runs once round the axis (it unrolls to an open curve whose ends differ by `P`: a periodic
   curve). A region that runs all the way round lies between two periodic curves: a ring

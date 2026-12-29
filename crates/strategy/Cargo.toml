@@ -20,6 +20,8 @@ parallel = ["dep:rayon"]
 pathcraft-geom = { path = "../geom" }
 pathcraft-job = { path = "../job" }
 pathcraft-ir = { path = "../ir" }
+# The import's chaining tolerance, which the seam joins with (`wrap::seam`).
+pathcraft-import = { path = "../import" }
 pathcraft-kin = { path = "../kin" }
 pathcraft-mesh = { path = "../mesh" }
 pathcraft-tool = { path = "../tool" }

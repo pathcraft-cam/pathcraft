@@ -330,6 +330,18 @@ fn stock_radius(job: &Job, setup: usize) -> Option<f64> {
     }
 }
 
+/// Whether the selection `select` takes curve `i` of the stitched drawing: every curve, or the
+/// curves it names. Regions are closed curves, never a periodic one.
+fn takes(select: &pathcraft_job::Selection, i: usize) -> bool {
+    match select {
+        pathcraft_job::Selection::All => true,
+        pathcraft_job::Selection::Curves(v) => v.iter().any(|&c| c as usize == i),
+        pathcraft_job::Selection::Regions(_)
+        | pathcraft_job::Selection::Faces(_)
+        | pathcraft_job::Selection::Edges(_) => false,
+    }
+}
+
 /// A wrapped operation's plan: its pose chains and the strategy's diagnostics.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WrappedPlan {
@@ -368,6 +380,29 @@ pub fn plan_wrapped(
         ));
     }
     let mut ctx = ctx.clone();
+    // The drawing as the cylinder holds it: pieces joined across the seam (M7.27).
+    if let Some(curves) = &ctx.planar {
+        let s = seam::stitch(curves, TURN * wrap.radius)
+            .map_err(|e| StrategyError::new(code::INVALID_VALUE, format!("{op}/geometry"), e))?;
+        if !matches!(kind, OpKind::Engrave(_) | OpKind::Drill(_))
+            && let Some(i) =
+                s.wound.iter().enumerate().position(|(i, w)| {
+                    matches!(w, seam::Wound::Periodic(_)) && takes(&ctx.select, i)
+                })
+        {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{op}/geometry"),
+                format!(
+                    "curve {} runs once round the axis (its ends meet across the seam): a {} \
+                     along or between such curves is not wrapped yet (roadmap M7.28, M7.29)",
+                    i + 1,
+                    kind.name()
+                ),
+            ));
+        }
+        ctx.planar = Some(s.curves);
+    }
     // The stock covers the drawing in σ, and a turn more on either side.
     if let Some(curves) = &ctx.planar {
         for c in curves {
@@ -764,6 +799,8 @@ fn map_chain(c: &Chain, wrap: &Wrap, tol: f64, used: &mut usize) -> Result<PoseC
         line_room: c.line_room,
     })
 }
+
+pub mod seam;
 
 #[cfg(test)]
 mod tests;
