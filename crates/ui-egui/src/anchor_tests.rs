@@ -191,3 +191,27 @@ fn a_drawings_anchor_turns_between_its_box_and_its_page() {
     );
     assert_eq!(transform(s.h), before);
 }
+
+/// *On the page* on a DXF that names no extents (M2m.13, the lead's review): the anchor is set,
+/// the inspector says why its place cannot be read, and the toggle turns it back to the box.
+#[test]
+fn a_drawing_without_a_page_says_so_and_turns_back() {
+    let mut h = job_with(crate::abs!("/w/plate.dxf"));
+    let before = transform(&h);
+    let mut s = Script::new(&mut h);
+    s.click(GRID[0][0]);
+    s.click(PAGE);
+    assert_eq!(
+        part(s.h)["anchor"],
+        json!({ "page": { "x": "min", "y": "min", "z": "min" } })
+    );
+    s.h.get_by_label_contains("Where the anchor is cannot be read");
+    s.h.get_by_label_contains("names no page");
+    s.click(PAGE);
+    assert_eq!(
+        part(s.h)["anchor"],
+        json!({ "box": { "x": "min", "y": "min", "z": "min" } })
+    );
+    assert!(s.h.query_by_label_contains("names no page").is_none());
+    assert_eq!(transform(s.h), before);
+}

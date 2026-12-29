@@ -520,7 +520,24 @@ pub(crate) fn own_box(
     index: usize,
     part: &pathcraft_job::Part,
 ) -> Result<(crate::pose::Box3, Vec<crate::Diagnostic>), CommandError> {
+    let mut own = part.clone();
+    own.transform = pathcraft_job::IDENTITY;
+    // The strict load first, for a page too: a changed file is `part_changed` at its hash, as
+    // for a box anchor, never a page moved silently (the lead's review of M2m.13).
+    let (g, d) = crate::load::load_part(ctx, loaded, index, &own, true)?;
     if part.anchor.is_page() {
+        let at = || loaded.locate(&format!("/parts/{index}/anchor"));
+        if crate::load::is_derived(loaded, part) {
+            return Err(CommandError::new(
+                code::INVALID_PARAMS,
+                format!(
+                    "part `{}` is an inlay plug's drawing, derived from its pocket's design \
+                     and read from no file, so it has no page; anchor it at a point of its box",
+                    part.id
+                ),
+            )
+            .at(at()));
+        }
         let page = crate::load::drawing_page(ctx, loaded, part)?.ok_or_else(|| {
             CommandError::new(
                 code::INVALID_PARAMS,
@@ -538,14 +555,11 @@ pub(crate) fn own_box(
                     }
                 ),
             )
-            .at(loaded.locate(&format!("/parts/{index}/anchor")))
+            .at(at())
         })?;
         let (lo, hi) = (page.min, page.max);
-        return Ok((([lo.x, lo.y, 0.0], [hi.x, hi.y, 0.0]), Vec::new()));
+        return Ok((([lo.x, lo.y, 0.0], [hi.x, hi.y, 0.0]), d));
     }
-    let mut own = part.clone();
-    own.transform = pathcraft_job::IDENTITY;
-    let (g, d) = crate::load::load_part(ctx, loaded, index, &own, true)?;
     if let PartGeom::Solid(m) = &g
         && m.vertices().is_empty()
     {

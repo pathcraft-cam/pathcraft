@@ -457,6 +457,41 @@ fn a_page_anchor_is_a_point_of_the_drawings_page() {
     );
 }
 
+/// A drawing whose file changed is `part_changed` at its hash for a page anchor, as for a box
+/// anchor: a page never moves silently (the lead's review of M2m.13).
+#[test]
+fn a_changed_drawing_moves_no_page_silently() {
+    let svg = |w: u32| {
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}mm\" height=\"28mm\" \
+             viewBox=\"0 0 {w} 28\"><rect x=\"4.65\" y=\"2\" width=\"190.7\" \
+             height=\"26\"/></svg>"
+        )
+        .into_bytes()
+    };
+    let job = example_job_with(|v| {
+        v["parts"] = json!([
+            { "id": "marks", "source": { "path": "marks.svg", "sha256": sha256::hex(&svg(200)), "format": "svg" },
+              "anchor": { "page": { "x": "max", "y": "min", "z": "min" } } }
+        ]);
+    });
+    let pose = |file: Vec<u8>| {
+        let mut ctx = ctx_with(&[
+            ("j/marks.svg", file),
+            ("j/job.json", serde_json::to_vec(&job).unwrap()),
+        ]);
+        let r = Registry::new();
+        r.invoke(&mut ctx, "job.open", json!({ "path": "j/job.json" }))
+            .unwrap_or_else(|e| panic!("{e}"));
+        r.invoke(&mut ctx, "part.pose", json!({}))
+    };
+    let v = pose(svg(200)).unwrap_or_else(|e| panic!("{e}"));
+    assert!(close(v3(&v["value"]["point"]), [200.0, 0.0, 0.0]), "{v}");
+    let e = pose(svg(210)).unwrap_err();
+    assert_eq!(e.code, "part_changed", "{e}");
+    assert!(format!("{e:?}").contains("/parts/0/source/sha256"), "{e:?}");
+}
+
 /// A solid has no page: the edit that gives one a page anchor is refused.
 #[test]
 fn a_solid_has_no_page_anchor() {

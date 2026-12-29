@@ -191,18 +191,24 @@ pub(crate) fn sibling(base: Option<&str>, rel: &str) -> String {
 /// The prefix of a Windows verbatim path.
 const VERBATIM: &str = r"\\?\";
 
-/// The page of drawing part `index` in its own frame (M2m.13), from its file as the job reads
-/// it: `None` for a drawing whose file names none, or a plug's drawing (derived, never read).
+/// Whether `part` is an inlay plug's drawing, derived from its pocket's design and read from no
+/// file (`crate::inlay`).
+pub(crate) fn is_derived(loaded: &Loaded, part: &Part) -> bool {
+    loaded
+        .inlays
+        .as_ref()
+        .is_some_and(|i| i.drawings.contains_key(&part.id))
+}
+
+/// The page of drawing part `part` in its own frame (M2m.13), from its file as the job reads
+/// it (the caller has made the strict load, which checks the file's hash): `None` for a
+/// drawing whose file names none, or a plug's drawing (derived, never read).
 pub(crate) fn drawing_page(
     ctx: &Ctx,
     loaded: &Loaded,
     part: &Part,
 ) -> Result<Option<pathcraft_geom::Aabb2>, CommandError> {
-    if !matches!(part.source.format, PartFormat::Dxf | PartFormat::Svg)
-        || loaded
-            .inlays
-            .as_ref()
-            .is_some_and(|i| i.drawings.contains_key(&part.id))
+    if !matches!(part.source.format, PartFormat::Dxf | PartFormat::Svg) || is_derived(loaded, part)
     {
         return Ok(None);
     }
