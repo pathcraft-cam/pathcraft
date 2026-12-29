@@ -80,6 +80,7 @@ fn pocket(d: f64, w: f64, h: f64, r: f64, cx: f64, cy: f64) -> Result<Context, F
             bottom: Some(-1.5),
             ..Heights::default()
         },
+        min_core: pathcraft_job::MIN_CORE_DEFAULT,
         safe_z: 5.0,
         planar: Some(vec![outer, island]),
         solid: None,

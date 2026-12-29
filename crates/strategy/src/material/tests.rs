@@ -858,6 +858,7 @@ fn a_planned_pocket_leaves_its_island_and_its_surroundings() {
             bottom: Some(-3.0),
             ..Heights::default()
         },
+        min_core: pathcraft_job::MIN_CORE_DEFAULT,
         safe_z: 5.0,
         planar: Some(vec![outer, island]),
         solid: None,

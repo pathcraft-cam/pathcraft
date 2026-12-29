@@ -563,6 +563,7 @@ fn facing_end_to_end() {
         wcs_origin: Vec3::ZERO,
         part_top: Some(-1.0),
         heights: Heights::default(),
+        min_core: pathcraft_job::MIN_CORE_DEFAULT,
         safe_z: 5.0,
         planar: None,
         solid: None,

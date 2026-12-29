@@ -50,6 +50,7 @@ fn ctx(d: f64) -> Context {
             bottom: Some(-2.0),
             ..Heights::default()
         },
+        min_core: pathcraft_job::MIN_CORE_DEFAULT,
         safe_z: 5.0,
         planar: Some(vec![rect]),
         solid: None,

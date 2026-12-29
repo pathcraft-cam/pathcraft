@@ -283,6 +283,7 @@ fn ctx(s: &Solid, entries: &[u32]) -> Context {
         wcs_origin: Vec3::ZERO,
         part_top: Some(10.0),
         heights: Heights::default(),
+        min_core: pathcraft_job::MIN_CORE_DEFAULT,
         safe_z: 15.0,
         planar: None,
         solid: Some(Arc::new(s.mesh.clone())),

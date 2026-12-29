@@ -65,6 +65,7 @@ fn ctx(l: &Lathe, entries: &[u32], bottom: Option<f64>) -> Context {
             step_down: Some(3.0),
             ..Heights::default()
         },
+        min_core: pathcraft_job::MIN_CORE_DEFAULT,
         safe_z: 15.0,
         planar: None,
         solid: Some(Arc::new(l.mesh.clone())),

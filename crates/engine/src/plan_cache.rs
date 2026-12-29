@@ -98,6 +98,7 @@ pub(crate) fn key(
         wcs_origin,
         part_top,
         heights,
+        min_core,
         safe_z,
         // From the part: in `part`, with `wcs_origin`.
         planar: _,
@@ -136,6 +137,7 @@ pub(crate) fn key(
     field(&mut s, format!("{keep_down:?}").as_bytes());
     field(&mut s, format!("{fixtures:?}").as_bytes());
     field(&mut s, format!("{feed_cap:?}").as_bytes());
+    field(&mut s, format!("{min_core:?}").as_bytes());
     if let Some((t, font)) = text {
         field(&mut s, b"text");
         field(&mut s, format!("{t:?}").as_bytes());

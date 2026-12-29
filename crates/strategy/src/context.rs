@@ -54,6 +54,9 @@ pub struct Context {
     /// The highest point of the operation's part along the tool axis, if there is a part.
     pub part_top: Option<f64>,
     pub heights: Heights,
+    /// The core the operation keeps around the setup's rotary axis (mm, `Operation::core`;
+    /// architecture §12.1). Read by the wrapped and the rotary strategies only.
+    pub min_core: f64,
     /// XY rapids happen at or above this height (architecture §3, rapid policy).
     pub safe_z: f64,
     /// The curves of the operation's 2D drawing, every curve of the file in the order it starts
@@ -280,6 +283,7 @@ impl Context {
             wcs_origin: origin,
             part_top,
             heights: o.heights,
+            min_core: o.core(),
             safe_z,
             planar: None,
             solid: None,

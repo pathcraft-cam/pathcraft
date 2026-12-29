@@ -2244,6 +2244,14 @@
             "retract": "full"
           }
         },
+        "min_core": {
+          "description": "The core kept around the setup's rotary axis (mm, above 0; architecture §12.1): a\nwrapped profile, pocket or engraving keeps its floor, and rotary roughing and finishing\nthe tool's tip, at least this far from the axis, and a cut nearer is an error. Those\noperations only read it; on any other it is an error (a wrapped drill may pass the\naxis). Default: `MIN_CORE_DEFAULT`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "name": {
           "description": "Default: empty.",
           "type": "string",

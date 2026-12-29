@@ -533,3 +533,76 @@ fn without_the_machine_the_off_axis_check_waits_for_it() {
     let e = located(Job::from_json(&v.to_string(), &machines).unwrap_err());
     assert_eq!(e, one(code::INVALID_VALUE, "/tool_axis/wrapped"));
 }
+
+/// `min_core` (architecture §12.1; additive, D27): read and written back by the operations
+/// that keep a core around the rotary axis, absent when not given, a finite distance above 0,
+/// and an ignored field on every other operation.
+#[test]
+fn min_core_is_read_by_the_operations_that_keep_a_core() {
+    fn with<'a>(edit: &'a dyn Fn(&mut Value)) -> impl Fn(&mut Value) + 'a {
+        move |v: &mut Value| {
+            edit(v);
+            v["setups"][0]["operations"][0]["min_core"] = json!(2.5);
+        }
+    }
+    let wrapped =
+        |kind: Value| move |v: &mut Value| v["setups"][0]["operations"][0]["kind"] = kind.clone();
+    for edit in [
+        Box::new(wrapped(json!({ "profile": {} }))) as Box<dyn Fn(&mut Value)>,
+        Box::new(wrapped(json!({ "pocket": {} }))),
+        Box::new(wrapped(json!({ "engrave": {} }))),
+        Box::new(rotary(json!({ "rotary_finish": { "stepover": 0.5 } }))),
+        Box::new(rotary(json!({ "rotary_rough": {} }))),
+    ] {
+        // Not given: the default, and nothing written.
+        let plain = job(&*edit);
+        let j = parse(&plain).unwrap();
+        let op = &j.setups[0].operations[0];
+        assert!(op.reads_min_core());
+        assert_eq!((op.min_core, op.core()), (None, MIN_CORE_DEFAULT));
+        assert!(
+            round_trips(&plain)["setups"][0]["operations"][0]
+                .get("min_core")
+                .is_none()
+        );
+        // Given: kept and written back.
+        let v = job(with(&*edit));
+        let op = parse(&v).unwrap().setups[0].operations[0].clone();
+        assert_eq!((op.min_core, op.core()), (Some(2.5), 2.5));
+        assert_eq!(
+            round_trips(&v)["setups"][0]["operations"][0]["min_core"],
+            json!(2.5)
+        );
+        // No distance: refused at the field.
+        for bad in [json!(0), json!(-1)] {
+            let v = job(|v: &mut Value| {
+                edit(v);
+                v["setups"][0]["operations"][0]["min_core"] = bad.clone();
+            });
+            assert_eq!(errors(&v), one(code::INVALID_VALUE, "/min_core"), "{bad}");
+        }
+    }
+    for bad in [f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            errors_of(|j| j.setups[0].operations[0].min_core = Some(bad)),
+            one(code::INVALID_VALUE, "/min_core")
+        );
+    }
+    // A wrapped drill may pass the axis, and a fixed-axis operation states no radius: the
+    // field would read as if it took effect (D165).
+    let drill = job(with(&wrapped(json!({ "drill": {} }))));
+    assert_eq!(errors(&drill), one(code::IGNORED_FIELD, "/min_core"));
+    let es = parse(&drill).unwrap_err();
+    assert!(es[0].message.contains("`drill`"), "{}", es[0].message);
+    let fixed = job(with(&|v: &mut Value| {
+        v["setups"][0]["operations"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("tool_axis");
+    }));
+    assert!(
+        errors(&fixed).contains(&(code::IGNORED_FIELD, format!("{OP}/min_core"))),
+        "{:?}",
+        errors(&fixed)
+    );
+}

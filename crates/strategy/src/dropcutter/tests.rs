@@ -46,6 +46,7 @@ fn ctx(stock: Aabb3, cutter: Cutter) -> Context {
         wcs_origin: Vec3::ZERO,
         part_top: Some(stock.max.z),
         heights: Heights::default(),
+        min_core: pathcraft_job::MIN_CORE_DEFAULT,
         safe_z: stock.max.z + 5.0,
         planar: None,
         solid: None,

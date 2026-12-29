@@ -568,3 +568,64 @@ fn a_workpiece_fixture_is_refused_by_name() {
     assert_eq!(e.pointer, "/setups/0/fixtures/0");
     assert!(e.message.contains("`dog`"), "{}", e.message);
 }
+
+/// The core around the axis (architecture §12.1, "Depth"): a wrapped engraving, profile or
+/// pocket whose floor lies nearer to the axis than `min_core` is an error at its bottom that
+/// names the field, the joint and the deepest cut; at `min_core` it plans; a smaller
+/// `min_core` lets it nearer. The tool is thin, so that the footprint does not decide.
+#[test]
+fn a_floor_nearer_the_axis_than_min_core_is_an_error_naming_it() {
+    let core = pathcraft_job::MIN_CORE_DEFAULT;
+    let at = |kind: Value, depth: f64, min_core: Option<f64>| {
+        let mut j = job(kind, 0.1);
+        let op = &mut j.setups[0].operations[0];
+        op.heights.bottom = Some(-depth);
+        op.heights.step_down = Some(depth);
+        op.min_core = min_core;
+        let curves = match op.kind {
+            OpKind::Engrave(_) => vec![line((50.0, 0.0), (50.0, 5.0))],
+            _ => vec![rect(40.0, -2.0, 60.0, 2.0)],
+        };
+        let (c, w, _) = context(&j, curves);
+        let kind = j.setups[0].operations[0].kind.clone();
+        plan_wrapped(&kind, &c, &w, TOL)
+    };
+    for kind in [
+        json!({ "engrave": {} }),
+        json!({ "profile": {} }),
+        json!({ "pocket": {} }),
+    ] {
+        let e = at(kind.clone(), R - 0.5 * core, None).unwrap_err();
+        assert_eq!(e.code, code::INVALID_VALUE, "{kind}: {}", e.message);
+        assert!(
+            e.pointer.ends_with("/operations/0/heights/bottom"),
+            "{}",
+            e.pointer
+        );
+        for part in [
+            "`min_core`".to_owned(),
+            "joint A".to_owned(),
+            format!("at most {:.3} mm deep", R - core),
+        ] {
+            assert!(e.message.contains(&part), "{kind}: {} ({part})", e.message);
+        }
+        // On the axis and beyond it: the same error, not the footprint's.
+        for depth in [R, R + 2.0] {
+            let e = at(kind.clone(), depth, None).unwrap_err();
+            assert!(
+                e.message.contains("`min_core`"),
+                "{kind} {depth}: {}",
+                e.message
+            );
+        }
+    }
+    // At the core it plans, and a smaller `min_core` lets the floor nearer.
+    at(json!({ "engrave": {} }), R - core, None).unwrap();
+    at(json!({ "engrave": {} }), R - 0.5 * core, Some(0.5 * core)).unwrap();
+    let e = at(json!({ "engrave": {} }), R - 0.5 * core, Some(0.75 * core)).unwrap_err();
+    assert!(e.message.contains("`min_core`"), "{}", e.message);
+    // A drill is not held to it: it moves along its tool axis only (a cross hole).
+    let mut j = job(json!({ "drill": {} }), 6.0);
+    j.setups[0].operations[0].heights.bottom = Some(-R);
+    plan(&j, vec![circle(50.0, 0.0, 3.0)]);
+}

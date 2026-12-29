@@ -384,6 +384,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         wcs_origin: _,
         part_top: _,
         heights: _,
+        min_core: _,
         safe_z: _,
         planar: _,
         solid: _,
@@ -398,7 +399,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         feed_cap: _,
         part_edges: _,
     } = &c;
-    let resolved: [(&str, &Edit); 15] = [
+    let resolved: [(&str, &Edit); 16] = [
         ("op_pointer", &|c| c.op_pointer.push('1')),
         ("setup_pointer", &|c| c.setup_pointer.push('1')),
         ("tool", &|c| c.tool.flutes += 1),
@@ -409,6 +410,7 @@ fn the_key_covers_every_input_of_a_strategy() {
         ("wcs_origin", &|c| c.wcs_origin.x = -0.0),
         ("part_top", &|c| c.part_top = None),
         ("heights", &|c| c.heights.step_down = Some(1.0)),
+        ("min_core", &|c| c.min_core += 0.5),
         ("safe_z", &|c| c.safe_z += 1.0),
         ("select", &|c| {
             c.select = pathcraft_job::Selection::Curves(vec![0]);
