@@ -2637,7 +2637,8 @@ dialect is `unsupported`.
   `decimals.feed_inverse` places (3); a move whose rounded F differs from the exact one by more
   than 0.5 % is split in two, which doubles F. A dialect without verified `G93` returns an
   error for such a move. Linking lowers a feed whose joint rates (from `kin`) pass a joint's
-  `max_feed`, with `feed_limited` (§3), and the post checks the rates of what it writes.
+  `max_feed`, with `feed_limited` (§3), and the post checks the rates of what it writes,
+  rounding F to the grid value at or below a limit where the nearest one would pass it.
 
 **What the oracle has to judge (M6, M7).** [oracle.md](oracle.md) is the owner's and decides
 how; these are the generator's needs, each an oracle-only package that lands before the
