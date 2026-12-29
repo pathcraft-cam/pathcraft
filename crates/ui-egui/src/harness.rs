@@ -1293,6 +1293,14 @@ pub fn build_pocket_job_to(
     s.choose("Entry", "Helix");
     s.type_into("Helix radius (mm)", "2");
     s.type_into("Helix angle (deg)", "3");
+    // The corpus job's helix errs where it has no room (it predates D164's fallback): the
+    // switch a new pocket's helix starts with on goes off.
+    if s.h
+        .query_by_label("Plunge where the helix does not fit")
+        .is_some_and(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+    {
+        s.click("Plunge where the helix does not fit");
+    }
     s.click("Add the operation");
     if s.shell().selection() != &Selection::Op("pocket".into()) {
         return Err(format!(

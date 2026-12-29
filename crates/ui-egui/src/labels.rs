@@ -145,6 +145,12 @@ pub(crate) const PROFILE_SIDE: Table = Table {
     ],
 };
 
+/// The section of a profile's tabs (D149).
+pub(crate) const TAB_SHAPE: Table = Table {
+    def: "TabShape",
+    rows: &[("rect", "Rectangle"), ("triangle", "Triangle")],
+};
+
 /// The side a chamfer's tool runs on.
 pub(crate) const CHAMFER_SIDE: Table = Table {
     def: "ChamferSide",
@@ -259,6 +265,7 @@ pub(crate) const CUTTER: Table = Table {
         ("chamfer", "Chamfer mill"),
         ("engraver", "Engraver"),
         ("thread_mill", "Thread mill"),
+        ("drill", "Drill"),
     ],
 };
 
@@ -338,6 +345,7 @@ pub(crate) const ALL: &[&Table] = &[
     &DIRECTION,
     &WATERLINE_ORDER,
     &PROFILE_SIDE,
+    &TAB_SHAPE,
     &CHAMFER_SIDE,
     &THREAD_SIDE,
     &THREAD_HAND,

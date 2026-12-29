@@ -449,9 +449,14 @@ pub(crate) fn follow_tool(
     for key in keys {
         let current = form.values.get(&key).map(|s| s.trim().to_owned());
         let previous = form.sources.get(&key).map(|(v, _)| v.clone());
-        let untouched = current
-            .as_deref()
-            .is_none_or(|c| c.is_empty() || Some(c) == previous.as_deref());
+        // The entry loads as the format's first variant (plunge), never empty: as loaded, it is
+        // as untouched as an empty field, so the helix a new operation starts with replaces it.
+        let as_loaded = key.starts_with("/linking/entry")
+            && current.as_deref() == form.loaded.get(&key).map(|s| s.trim());
+        let untouched = as_loaded
+            || current
+                .as_deref()
+                .is_none_or(|c| c.is_empty() || Some(c) == previous.as_deref());
         if untouched {
             // A preset's value is the form's starting value, no unsaved change (M2b.20), shown
             // in the form's units and written exactly as the preset's text reads (M2c.5).
@@ -465,7 +470,11 @@ pub(crate) fn follow_tool(
         .iter()
         .map(|(k, v)| {
             let shown = form.shown_of(k, v).unwrap_or_else(|| v.clone());
-            let source = if new.from_prefs.contains(k) {
+            // The entry the closure gives is the helix a new pocket or roughing starts with
+            // (the preferences' entry goes into the template, never through it).
+            let source = if new.from_prefs.contains(k) && k.starts_with("/linking/entry") {
+                crate::prefs::new_op::HELIX_SOURCE.to_owned()
+            } else if new.from_prefs.contains(k) {
                 crate::prefs::new_op::SOURCE.to_owned()
             } else {
                 new.source.clone()
@@ -475,6 +484,23 @@ pub(crate) fn follow_tool(
         .collect();
     form.sources_for = Some(tool);
     new
+}
+
+/// Whether `form`'s entry is the helix a new operation starts with, untouched: every entry field
+/// the default filled ([`crate::prefs::new_op::HELIX_SOURCE`]) still holds its value.
+fn holds_default_helix(form: &Form) -> bool {
+    let filled: Vec<(&String, &String)> = form
+        .sources
+        .iter()
+        .filter(|(k, (_, s))| {
+            k.starts_with("/linking/entry") && s == crate::prefs::new_op::HELIX_SOURCE
+        })
+        .map(|(k, (v, _))| (k, v))
+        .collect();
+    !filled.is_empty()
+        && filled
+            .iter()
+            .all(|(k, v)| form.values.get(*k).map(|x| x.trim()) == Some(v.trim()))
 }
 
 /// [`Shell::form_mut`] over the forms alone, so the rest of the shell stays free to borrow.
@@ -1126,6 +1152,31 @@ impl Shell {
         }
         ctx.regions = op["geometry"]["select"].get("regions").is_some();
         ctx.choose = self.choose_why_not(key, op);
+        ctx.solid = self.op_part_is_solid(key, op);
+    }
+
+    /// Whether the part operation `op` (form `key`) works on is a 3D part (M2m.2): the part
+    /// chosen in its form, else the one it names, else the job's only part.
+    fn op_part_is_solid(&self, key: &str, op: &Value) -> bool {
+        let Some(j) = &self.ws.job else { return false };
+        let chosen = self
+            .ws
+            .forms
+            .get(key)
+            .and_then(|f| f.values.get("/geometry/part"))
+            .map(|p| p.trim().to_owned())
+            .filter(|p| !p.is_empty())
+            .or_else(|| op["geometry"]["part"].as_str().map(str::to_owned));
+        let parts = j.job["parts"].as_array().map_or(&[][..], Vec::as_slice);
+        let part = match chosen {
+            Some(id) => parts.iter().find(|p| p["id"] == id.as_str()),
+            None => match parts {
+                [only] => Some(only),
+                _ => None,
+            },
+        };
+        part.and_then(|p| p["source"]["format"].as_str())
+            .is_some_and(|f| matches!(f, "stl" | "step" | "3mf"))
     }
 
     fn op_editor(&mut self, ui: &mut Ui, id: &str) {
@@ -1634,10 +1685,18 @@ impl Shell {
             None => self.prefs().new_op,
         };
         let prefs = |tool: &str| {
-            let d = tool_choice::chosen_tool(&job, &library, tool)
-                .as_ref()
-                .and_then(effective_d);
-            op_defaults.stepover_for(kind, d)
+            let entry = tool_choice::chosen_tool(&job, &library, tool);
+            let d = entry.as_ref().and_then(effective_d);
+            let mut out = op_defaults.stepover_for(kind, d);
+            // The helix a new pocket or roughing starts with (D155, D164), unless the
+            // preferences name an entry or a preset set one.
+            if op_defaults.entry.is_none() && preset.is_none() {
+                out.extend(crate::prefs::new_op::default_helix_texts(
+                    kind,
+                    entry.as_ref(),
+                ));
+            }
+            out
         };
         let form = self.form_mut("new-op", &template, &fields);
         let defaults = follow_tool(form, &job, &library, s, kind, &prefs);
@@ -1677,7 +1736,15 @@ impl Shell {
             let flutes = self.chip_load_flutes("new-op");
             self.chip_load_pressed("new-op", flutes);
         }
-        let Some(op) = built else { return };
+        let Some(mut op) = built else { return };
+        // The helix the new operation started with (D155, D164) goes only where its kind takes
+        // it: a roughing switched to adaptive passes enters as adaptive clearing does (D71).
+        if self.ws.forms.get("new-op").is_some_and(holds_default_helix)
+            && !pathcraft_engine::new_op::takes_helix(&op["kind"])
+            && let Some(l) = op["linking"].as_object_mut()
+        {
+            l.remove("entry");
+        }
         if !self.validated("new-op", &fields, &Place::NewOp(s), &op) {
             return;
         }
