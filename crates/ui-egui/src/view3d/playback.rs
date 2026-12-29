@@ -1161,6 +1161,16 @@ impl Player {
     }
 }
 
+/// A `sim.advance` call under way beside the frames ([`Playback::advancing`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Advancing {
+    /// The stock's step it starts from, and the step it reaches at most.
+    pub from: usize,
+    pub to: usize,
+    /// When it started, by the front end's work clock (s).
+    pub since: f64,
+}
+
 /// What the bar says of the stock shown ([`Playback::stock_state`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StockState {
@@ -1602,6 +1612,10 @@ pub struct Playback {
     pub failed: Option<usize>,
     /// Steps per `sim.advance` call while playing, tuned to the time calls take.
     pub chunk: usize,
+    /// A `sim.advance` call on the engine's thread beside the frames (M2l.11): it brings the
+    /// stock from step `from` to step `to` at most. The clock moves on into its steps meanwhile,
+    /// the tool and the path with it, and waits at `to`.
+    pub advancing: Option<Advancing>,
     /// The speed the stock allows, for the bar.
     pub pace: Pace,
     /// The clock before this frame moved it, s; `None` when not playing.
@@ -1990,6 +2004,7 @@ impl View3d {
             error: None,
             failed: None,
             chunk: FIRST_CHUNK,
+            advancing: None,
             pace: Pace::default(),
             tick: None,
             show_field: true,
@@ -2037,7 +2052,9 @@ impl View3d {
         let Some((before, dt)) = p.tick.take() else {
             return;
         };
-        let held = p.failed.is_none() && p.player.hold(p.stock.at);
+        // With a call under way the clock may run into the steps it brings (M2l.11).
+        let ready = p.advancing.map_or(p.stock.at, |a| a.to.max(p.stock.at));
+        let held = p.failed.is_none() && p.player.hold(ready);
         if held && !p.player.playing() {
             // The clock ran to the end this frame, the stock not yet: it plays on.
             p.player.play();

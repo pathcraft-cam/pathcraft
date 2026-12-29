@@ -309,6 +309,27 @@ fn chamfer(width: f64, side: ChamferSide) -> OpKind {
     })
 }
 
+/// The diagnostics but the small `unreachable` warnings round a band's cone: where its strips
+/// meet the cone's facets (the facet next to the junction tilts) and in the shallow valleys
+/// between a concave cone's facets, which a round flank cannot fully enter. Each must be below
+/// `limit` mm and name its place.
+fn beyond_junctions(p: &Plan, limit: f64) -> Vec<&Diagnostic> {
+    p.diagnostics
+        .iter()
+        .filter(|d| {
+            let small = d.code == code::UNREACHABLE
+                && d.at.is_some()
+                && d.message
+                    .split("keeps ")
+                    .nth(1)
+                    .and_then(|r| r.split(' ').next())
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .is_some_and(|v| v < limit);
+            !small
+        })
+        .collect()
+}
+
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
@@ -718,8 +739,8 @@ fn a_lower_edge_that_is_not_level_is_refused_with_the_place() {
     assert!(e.message.contains("near (20, -20)"), "{e}");
 }
 
-/// Coarse cones are measured along their generators: a fillet of 6 facets per quarter and
-/// countersinks of 12 and 16 facets plan without a warning.
+/// Coarse cones are measured along their generators: a fillet of 6 facets per quarter plans
+/// with only the junctions' small warnings, and countersinks of 12 and 16 facets without one.
 #[test]
 fn coarse_cones_are_measured_on_their_surface() {
     let s = l_plate_of(6);
@@ -727,7 +748,7 @@ fn coarse_cones_are_measured_on_their_surface() {
     c.stock.min = Vec3::new(0.0, 0.0, 0.0);
     c.stock.max = Vec3::new(40.0, 40.0, 10.0);
     let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
-    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert!(beyond_junctions(&p, 0.04).is_empty(), "{:?}", p.diagnostics);
     for n in [12, 16] {
         let p = plan(
             &chamfer(1.0, ChamferSide::Inside),
@@ -1048,7 +1069,7 @@ fn a_band_of_strips_and_a_cone_round_a_fillet_is_one_edge() {
     c.stock.min = Vec3::new(0.0, 0.0, 0.0);
     c.stock.max = Vec3::new(40.0, 40.0, 10.0);
     let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
-    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert!(beyond_junctions(&p, 0.01).is_empty(), "{:?}", p.diagnostics);
     assert_eq!(p.toolpath.chains.len(), 1);
     let chain = &p.toolpath.chains[0];
     let (_, cut) = chain.points.split_last().unwrap();
@@ -1361,5 +1382,328 @@ fn a_reflex_corner_is_unreachable_whatever_the_width() {
             .collect();
         let d = (Vec2::new(xy[0], xy[1]) - near_at).length();
         assert!(d < 1.0, "{width}: {:?}", unreached[0].message);
+    }
+}
+
+/// A band of planar strips and a coarse cone (an L plate filleted with 4 facets, each chord
+/// 2·cos 11.25° wide): the strips are cut by their own width, the centre 1.5 mm off their walls
+/// as on a plate of strips alone, not by the cone's narrower chords, which would leave a strip
+/// of each bevel standing along its lower edge.
+#[test]
+fn each_stretch_of_a_band_places_the_tool_by_its_own_facets() {
+    let s = l_plate_of(4);
+    let mut c = ctx(&s, &[14, 15, 16, 17, 18, 19, 20]);
+    c.stock.min = Vec3::new(0.0, 0.0, 0.0);
+    c.stock.max = Vec3::new(40.0, 40.0, 10.0);
+    let p = plan(&chamfer(2.0, ChamferSide::Outside), &c).unwrap();
+    let deepest = p
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|ch| ch.points.iter())
+        .map(|q| q.z)
+        .fold(f64::INFINITY, f64::min);
+    // Along the side y = 0, away from its corners.
+    let along: Vec<_> = p
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|ch| ch.points.iter())
+        .filter(|q| near(q.z, deepest) && q.y < 0.0 && q.x > 5.0 && q.x < 35.0)
+        .collect();
+    assert!(!along.is_empty());
+    for q in along {
+        assert!((q.y + 1.5 + WALL_MARGIN).abs() < 1e-6, "{q:?}");
+    }
+    // The cone's chords keep their own, wider distance: 3.5 less the chord's width.
+    let fillet: Vec<Vec3> = l_loop_of(5.0, 0.0, 8.0, 4)[3..=7].to_vec();
+    let chord = 2.0 * m::cos(m::PI / 16.0);
+    let need = 3.5 - chord + WALL_MARGIN;
+    let seg = |p: Vec3, a: Vec3, b: Vec3| {
+        let (d, w) = (b - a, p - a);
+        let t = ((w.x * d.x + w.y * d.y) / (d.x * d.x + d.y * d.y)).clamp(0.0, 1.0);
+        {
+            let (ex, ey) = (w.x - t * d.x, w.y - t * d.y);
+            (ex * ex + ey * ey).sqrt()
+        }
+    };
+    for ch in &p.toolpath.chains {
+        for q in dense(ch).into_iter().filter(|q| near(q.z, deepest)) {
+            for w in fillet.windows(2) {
+                let d = seg(q, w[0], w[1]);
+                assert!(d >= need - 1e-6, "{q:?}: {d} from the chord {w:?}");
+            }
+        }
+    }
+}
+
+/// A stretch next to one that needs more room is cut short where the other's capsule reaches
+/// past it, and that is a warning with the largest amount and its place: on a 10 × 4 rectangle
+/// whose top side needs 3 mm and the others 1 mm, each short side is measured every 0.1 mm, its
+/// top corner (shared with the top) against 3 mm. Its worst place is 0.1 mm below that corner,
+/// where the path's nearest point is on the top's end disc, the point of it at x = 1 beside the
+/// side: √(9 + 0.01 − 0.6·√8/3) − 1 mm too far.
+#[test]
+fn a_stretch_pushed_out_by_its_neighbour_is_reported_with_the_amount() {
+    use super::Stretch;
+    let c = ctx(&plate(), &[8]);
+    let v = |x: f64, y: f64| pathcraft_geom::Vertex::line(Vec2::new(x, y));
+    let region = Region::new(
+        Polyline::new(
+            vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, 4.0), v(0.0, 4.0)],
+            true,
+        )
+        .unwrap(),
+        Vec::new(),
+    )
+    .unwrap();
+    let st = |a: (f64, f64), b: (f64, f64), centre: f64| Stretch {
+        a: Vec2::new(a.0, a.1),
+        b: Vec2::new(b.0, b.1),
+        centre,
+    };
+    let stretches = [
+        st((0.0, 0.0), (10.0, 0.0), 1.0),
+        st((10.0, 0.0), (10.0, 4.0), 1.0),
+        st((10.0, 4.0), (0.0, 4.0), 3.0),
+        st((0.0, 4.0), (0.0, 0.0), 1.0),
+    ];
+    let sets = super::stretched_sets(&[region], &stretches, &[], 1.0, 0.0, true, &c).unwrap();
+    assert_eq!(
+        sets.len(),
+        1,
+        "{:?}",
+        sets.iter()
+            .map(|r| (r.bbox(), r.area()))
+            .collect::<Vec<_>>()
+    );
+    let pts = sets[0].outer().linearize(0.001, 1_000_000).unwrap();
+    let mut edges: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+    edges.push((*pts.last().unwrap(), pts[0]));
+    // The bottom side keeps its own distance below it.
+    let bottom = edges
+        .iter()
+        .map(|&(a, b)| super::point_segment(Vec2::new(5.0, 0.0), a, b))
+        .fold(f64::INFINITY, f64::min);
+    assert!((bottom - 1.0).abs() < 1e-3, "{bottom}");
+    let short = super::short_stretches(&stretches, &edges, 3.0, 0.0, &c).unwrap();
+    // Both short sides, each under one end of the top's capsule.
+    assert_eq!(short.len(), 2, "{short:?}");
+    for (at, _) in &short {
+        assert!(
+            (at.x == 10.0 || at.x == 0.0) && (at.y - 3.9).abs() < 1e-9,
+            "{at:?}"
+        );
+    }
+    let expect = (9.01 - 0.6 * 8.0_f64.sqrt() / 3.0).sqrt() - 1.0;
+    for (_, left) in short {
+        assert!((left - expect).abs() < 1e-3, "{left} {expect}");
+    }
+}
+
+/// A long stretch is measured along its whole length, not only at its middle: a 10 × 20
+/// rectangle whose top side needs 3 mm and the others 1 mm is cut short on both long sides near
+/// their top corners, where the top's end discs reach past their own 1 mm offset, while their
+/// middles are cut at their own distance.
+#[test]
+fn a_long_stretch_short_near_its_end_is_reported_there() {
+    use super::Stretch;
+    let c = ctx(&plate(), &[8]);
+    let v = |x: f64, y: f64| pathcraft_geom::Vertex::line(Vec2::new(x, y));
+    let region = Region::new(
+        Polyline::new(
+            vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, 20.0), v(0.0, 20.0)],
+            true,
+        )
+        .unwrap(),
+        Vec::new(),
+    )
+    .unwrap();
+    let st = |a: (f64, f64), b: (f64, f64), centre: f64| Stretch {
+        a: Vec2::new(a.0, a.1),
+        b: Vec2::new(b.0, b.1),
+        centre,
+    };
+    let stretches = [
+        st((0.0, 0.0), (10.0, 0.0), 1.0),
+        st((10.0, 0.0), (10.0, 20.0), 1.0),
+        st((10.0, 20.0), (0.0, 20.0), 3.0),
+        st((0.0, 20.0), (0.0, 0.0), 1.0),
+    ];
+    let sets = super::stretched_sets(&[region], &stretches, &[], 1.0, 0.0, true, &c).unwrap();
+    let pts = sets[0].outer().linearize(0.001, 1_000_000).unwrap();
+    let mut edges: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+    edges.push((*pts.last().unwrap(), pts[0]));
+    let short = super::short_stretches(&stretches, &edges, 3.0, 0.0, &c).unwrap();
+    assert_eq!(short.len(), 2, "{short:?}");
+    for (at, left) in &short {
+        // Near the top corner of a long side (x 0 or 10, y close to 20), and short by up to
+        // the top disc's reach beyond the side's own 1 mm (2 mm at the corner itself).
+        assert!(at.x == 0.0 || at.x == 10.0, "{at:?}");
+        assert!(at.y > 17.0, "{at:?}");
+        assert!(*left > 1.0 && *left <= 2.0 + 1e-6, "{left}");
+    }
+}
+
+/// The end zones of a long stretch are measured every EDGE_STEP however long it is: on a
+/// rectangle 10 mm wide with sides 200 mm long, whose top needs `c` and the rest 1 mm, each
+/// long side is short near its top corner by its true amount at the first place 0.1 mm below
+/// it, √(1 + (h − 0.1)²) − 1 with h = √(c² − 1), where the top's end disc meets the side's offset.
+#[test]
+fn the_ends_of_a_long_stretch_are_measured_finely() {
+    use super::Stretch;
+    let c = ctx(&plate(), &[8]);
+    let v = |x: f64, y: f64| pathcraft_geom::Vertex::line(Vec2::new(x, y));
+    for top in [1.2, 3.0] {
+        let len = 200.0;
+        let region = Region::new(
+            Polyline::new(
+                vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, len), v(0.0, len)],
+                true,
+            )
+            .unwrap(),
+            Vec::new(),
+        )
+        .unwrap();
+        let st = |a: (f64, f64), b: (f64, f64), centre: f64| Stretch {
+            a: Vec2::new(a.0, a.1),
+            b: Vec2::new(b.0, b.1),
+            centre,
+        };
+        let stretches = [
+            st((0.0, 0.0), (10.0, 0.0), 1.0),
+            st((10.0, 0.0), (10.0, len), 1.0),
+            st((10.0, len), (0.0, len), top),
+            st((0.0, len), (0.0, 0.0), 1.0),
+        ];
+        let sets = super::stretched_sets(&[region], &stretches, &[], 1.0, 0.0, true, &c).unwrap();
+        let pts = sets[0].outer().linearize(0.001, 1_000_000).unwrap();
+        let mut edges: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+        edges.push((*pts.last().unwrap(), pts[0]));
+        let short = super::short_stretches(&stretches, &edges, top, 0.0, &c).unwrap();
+        assert_eq!(short.len(), 2, "{top}: {short:?}");
+        let h = (top * top - 1.0).sqrt();
+        let expect = (1.0 + (h - 0.1) * (h - 0.1)).sqrt() - 1.0;
+        for (at, left) in &short {
+            assert!((at.y - (len - 0.1)).abs() < 1e-9, "{top}: {at:?}");
+            assert!((left - expect).abs() < 2e-3, "{top}: {left} {expect}");
+        }
+    }
+}
+
+/// Anything beside a stretch may push the path out, not only a neighbour at a corner: a short
+/// stretch of another band 1.2 mm beside the middle of a 200 mm side, needing 1.5 mm, pushes
+/// the path out there, and the side is measured every EDGE_STEP along its whole length, so the
+/// place is found wherever it lies (here at y = 101.54, between where a coarser step measured).
+#[test]
+fn a_stretch_pushed_out_in_its_middle_is_reported() {
+    use super::Stretch;
+    let c = ctx(&plate(), &[8]);
+    let v = |x: f64, y: f64| pathcraft_geom::Vertex::line(Vec2::new(x, y));
+    let len = 200.0;
+    let region = Region::new(
+        Polyline::new(
+            vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, len), v(0.0, len)],
+            true,
+        )
+        .unwrap(),
+        Vec::new(),
+    )
+    .unwrap();
+    let st = |a: (f64, f64), b: (f64, f64), centre: f64| Stretch {
+        a: Vec2::new(a.0, a.1),
+        b: Vec2::new(b.0, b.1),
+        centre,
+    };
+    let y0 = 101.54;
+    let stretches = [
+        st((0.0, 0.0), (10.0, 0.0), 1.0),
+        st((10.0, 0.0), (10.0, len), 1.0),
+        st((10.0, len), (0.0, len), 1.0),
+        st((0.0, len), (0.0, 0.0), 1.0),
+        // Another band's stretch beside the long side, 0.1 mm long.
+        st((11.2, y0 - 0.05), (11.2, y0 + 0.05), 1.5),
+    ];
+    let sets = super::stretched_sets(&[region], &stretches, &[], 1.0, 0.0, true, &c).unwrap();
+    let pts = sets[0].outer().linearize(0.001, 1_000_000).unwrap();
+    let mut edges: Vec<(Vec2, Vec2)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+    edges.push((*pts.last().unwrap(), pts[0]));
+    let short = super::short_stretches(&stretches, &edges, 1.5, 0.0, &c).unwrap();
+    let side: Vec<_> = short.iter().filter(|(p, _)| p.x == 10.0).collect();
+    assert_eq!(side.len(), 1, "{short:?}");
+    let (at, left) = side[0];
+    // The capsule round the other stretch meets the side's own 1 mm offset 1.537 mm either
+    // side of it, so the side's place beside it is √(1 + 1.537²) from the path where it needs
+    // 1: 0.834 mm short, measured within EDGE_STEP of it.
+    let h = 0.05 + (1.5_f64 * 1.5 - 0.2 * 0.2).sqrt();
+    let exact = (1.0 + h * h).sqrt() - 1.0;
+    assert!((at.y - y0).abs() <= 0.1, "{at:?}");
+    assert!(
+        *left <= exact + 1e-9 && *left > exact - 0.05,
+        "{left} {exact}"
+    );
+}
+
+/// A tiny reach on a wide part does not allocate a cell per 0.1 mm: the grid grows its cells
+/// until they are no more than the edges, and still finds each place's nearest edge exactly,
+/// inside the edges' box or far outside it.
+#[test]
+fn the_path_grid_stays_small_on_a_wide_part_and_is_exact() {
+    let v = |x: f64, y: f64| Vec2::new(x, y);
+    let edges = [
+        (v(0.0, 0.0), v(2000.0, 0.0)),
+        (v(2000.0, 0.0), v(2000.0, 2000.0)),
+        (v(2000.0, 2000.0), v(0.0, 2000.0)),
+        (v(0.0, 2000.0), v(0.0, 0.0)),
+    ];
+    let grid = super::EdgeGrid::new(&edges, 0.1).unwrap();
+    assert!(
+        grid.nx * grid.ny <= edges.len(),
+        "{} x {}",
+        grid.nx,
+        grid.ny
+    );
+    for p in [
+        v(1000.0, 3.0),
+        v(1.5, 1999.0),
+        v(-500.0, 1000.0),
+        v(5000.0, -7000.0),
+    ] {
+        let exact = edges
+            .iter()
+            .map(|&(a, b)| super::point_segment(p, a, b))
+            .fold(f64::INFINITY, f64::min);
+        assert_eq!(grid.nearest(p).0, exact, "{p:?}");
+    }
+}
+
+/// A place far outside the path's grid is found exactly with a few cell visits: the rings start
+/// from its cell clamped into the grid, not from its own far cell.
+#[test]
+fn a_place_far_from_the_path_grid_costs_few_visits() {
+    let v = |x: f64, y: f64| Vec2::new(x, y);
+    // A dense ring of short edges round a 20 mm square, so the grid has many cells.
+    let mut edges = Vec::new();
+    for k in 0..400 {
+        let t = |k: usize| {
+            let s = (k % 100) as f64 * 0.2;
+            match k / 100 {
+                0 => v(s, 0.0),
+                1 => v(20.0, s),
+                2 => v(20.0 - s, 20.0),
+                _ => v(0.0, 20.0 - s),
+            }
+        };
+        edges.push((t(k), t((k + 1) % 400)));
+    }
+    let grid = super::EdgeGrid::new(&edges, 0.1).unwrap();
+    for p in [v(200.0, 10.0), v(-150.0, -150.0), v(10.0, 10.0)] {
+        let exact = edges
+            .iter()
+            .map(|&(a, b)| super::point_segment(p, a, b))
+            .fold(f64::INFINITY, f64::min);
+        let (d, used) = grid.nearest(p);
+        assert_eq!(d, exact, "{p:?}");
+        assert!(used < 4 * edges.len(), "{p:?}: {used} visits");
     }
 }
