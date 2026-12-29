@@ -477,3 +477,33 @@ fn the_room_defaults_to_none_and_must_be_a_length() {
         assert!(c.check(&machine()).unwrap_err().contains("room"));
     }
 }
+
+/// A laser's chain gives one beam power per move, each from 0 to 1; a cutter's gives none.
+#[test]
+fn beam_powers_fit_the_moves_and_are_fractions() {
+    let c = wound();
+    assert!(!c.is_laser());
+    let moves = c.points.len() - 1;
+    let mut laser = wound();
+    laser.power = vec![0.5; moves];
+    laser.power[0] = 0.0;
+    laser.power[moves - 1] = 1.0;
+    assert!(laser.is_laser());
+    laser.check(&machine()).unwrap();
+    let mut short = wound();
+    short.power = vec![0.5; moves - 1];
+    assert_eq!(
+        short.check(&machine()).unwrap_err(),
+        format!("{} beam powers for {moves} moves", moves - 1)
+    );
+    for bad in [-0.1, 1.5, f64::NAN, f64::INFINITY] {
+        let mut c = wound();
+        c.power = vec![0.5; moves];
+        c.power[2] = bad;
+        let e = c.check(&machine()).unwrap_err();
+        assert!(
+            e.starts_with("move 2: beam power") && e.ends_with("must be a fraction from 0 to 1"),
+            "{e}"
+        );
+    }
+}
