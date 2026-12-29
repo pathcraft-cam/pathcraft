@@ -27,6 +27,7 @@ mod folder;
 mod fonts;
 mod host;
 mod icon;
+mod sender;
 mod settings;
 mod worker;
 
@@ -77,7 +78,8 @@ pathcraft-crash in the temporary directory.
 The configuration directory, with your own machines (machines/*.json), the tool library and the
 settings, is $PATHCRAFT_CONFIG_DIR, else pathcraft under $XDG_CONFIG_HOME or ~/.config,
 ~/Library/Application Support or %APPDATA%. The start screen's examples are the built-in ones,
-else the jobs of $PATHCRAFT_EXAMPLES when it is set.
+else the jobs of $PATHCRAFT_EXAMPLES when it is set. Send to machine writes the program to pathcraft
+under $XDG_CACHE_HOME or ~/.cache, ~/Library/Caches or %LOCALAPPDATA%.
 
 --control <port> opens the control channel for agents on 127.0.0.1:<port> only (0: any free
 port; docs/control-protocol.md) and prints {\"control\": {\"address\", \"token\"}} as one line on
@@ -345,6 +347,10 @@ fn main() -> ExitCode {
     let mut ui = Shell::new(engine)
         .with_dialog(Box::new(dialog::NativeDialog))
         .with_file_manager(Box::new(folder::NativeFolders))
+        // Send to machine (M2k.1, D148): the cache folder and the user's G-code sender.
+        .with_send_host(Box::new(sender::NativeSend::new(sender::cache_dir_from(
+            &|k| std::env::var(k).ok(),
+        ))))
         .with_work_clock(Box::new(FrameClock::start()));
     match settings::config_dir_from(&|k| std::env::var(k).ok()) {
         Ok(dir) => {

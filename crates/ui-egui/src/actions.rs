@@ -107,6 +107,11 @@ pub const ACTIONS: &[Action] = &[
     calculate(crate::program_bar::CALCULATE_SETUP),
     calculate(crate::program_bar::CALCULATE_ALL),
     act(crate::program_bar::EXPORT, &["job.run"]),
+    // *Send to machine* (M2k.1, D148), in the ribbon and the Program's inspector: the program
+    // written as Export writes it, `job.run` with a file in the cache folder, then the user's
+    // G-code sender started with it, which is no command and is reachable from no command,
+    // MCP tool or control-channel method. Out of date, it asks first as Export does (D61).
+    act(crate::send::SEND, &["job.run"]),
     // The "Program out of date – recalculate?" prompt (D61): `job.run` calculates the setup,
     // then `job.run` with the output file exports what the oracle passed; a calculation that
     // fails verification exports nothing and reads its findings as Calculate does.
@@ -170,6 +175,16 @@ pub const ACTIONS: &[Action] = &[
     // A tool of the job.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),
+    // A laser of the job (M2m.3), as a tool: checked, then one `job.edit` (a rename reads
+    // `job.references` first).
+    act(
+        crate::editors::lasers::ADD_THE_LASER,
+        &["job.validate", "job.edit"],
+    ),
+    act(
+        crate::editors::lasers::APPLY_LASER,
+        &["job.validate", "job.edit"],
+    ),
     // The user's tool library (M2b.25), managed in its window (M2d.8): a library tool copied
     // into the job; a job tool not in the library saved to it, which the engine checks before
     // the shell stores it in its settings and links the job tool to it (M2i.7). A tool from a
@@ -250,6 +265,10 @@ pub const ACTIONS: &[Action] = &[
 pub const ROWS: &[Action] = &[
     act(crate::job_tree::REMOVE_OP, &["op.remove"]),
     act(crate::job_tree::REMOVE_TOOL, &["job.edit"]),
+    act(crate::job_tree::REMOVE_LASER, &["job.edit"]),
+    // A laser of the user's tool library copied into the job (M2m.3): "Copy laser diode from
+    // My tools".
+    act(crate::editors::lasers::COPY_LIBRARY_LASER, &["job.edit"]),
     act(crate::job_tree::REMOVE_PART, &["job.edit"]),
     act(crate::job_tree::REMOVE_SETUP, &["job.edit"]),
     act(crate::job_tree::SWITCH_OFF_OP, &["op.update"]),
@@ -382,6 +401,10 @@ pub const LOCAL: &[&str] = &[
     crate::inlay::SHOW_POCKET,
     crate::editors::CLOSE_NEW_PROPERTIES,
     crate::editors::CLOSE_NEW_TOOL,
+    // A laser (M2m.3): *Add laser head* opens a new laser's editor, which its *Close* drops.
+    crate::editors::lasers::ADD_LASER,
+    crate::editors::lasers::CLOSE_NEW_LASER,
+    "Close laser",
     "Close operation",
     "Close setup",
     "Close properties",
@@ -483,6 +506,7 @@ pub const LOCAL: &[&str] = &[
     "Advanced setup fields",
     "Advanced part fields",
     "Advanced tool fields",
+    "Advanced laser fields",
     // A tool's list of feed presets (M2b.4): an item added to the form; *Apply tool* sends it.
     "Add preset",
     // A setup's list of fixtures (M2l.6): an item added to the form; *Apply setup* sends it.
@@ -498,6 +522,8 @@ pub const LOCAL: &[&str] = &[
     crate::geometry_mode::SELECT_GEOMETRY,
     crate::geometry_mode::DONE,
     crate::geometry_mode::CANCEL,
+    // *All faces like this* (M2m.15) adds faces to the mode's choice; *Done* puts it in the form.
+    crate::geometry_mode::LIKE_THIS,
     // *Lay flat*'s banner (M2e.6): Cancel (or Escape) ends the mode; a click on anything but a
     // face of the part runs nothing.
     crate::lay_flat::CANCEL,
@@ -668,6 +694,10 @@ pub enum When {
     /// removes the selected node, which is the focused row, M2b.24; *H* hides or shows the
     /// selected operation or part, *P* switches the selected operation off or on, M2g.2).
     UnfocusedOrTree,
+    /// While no widget has keyboard focus and the pointer is over the 3D view's canvas, or the
+    /// canvas has the focus (M2m.15): the view's camera keys (*F*, *1*–*4*). A key typed with
+    /// the pointer elsewhere, after a field lost the focus, leaves the view as it was.
+    InView,
     /// Only in a text field of an editor: *Enter* applies that editor.
     InEditorField,
 }
@@ -732,6 +762,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &[
             crate::job_tree::REMOVE_OP,
             crate::job_tree::REMOVE_TOOL,
+            crate::job_tree::REMOVE_LASER,
             crate::job_tree::REMOVE_PART,
             crate::job_tree::REMOVE_SETUP,
         ],
@@ -786,16 +817,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
         ],
         When::InEditorField,
     ),
-    key(
-        PLAIN,
-        egui::Key::F,
-        &[crate::view3d::FIT_ALL],
-        When::Unfocused,
-    ),
-    key(PLAIN, egui::Key::Num1, &["Top"], When::Unfocused),
-    key(PLAIN, egui::Key::Num2, &["Front"], When::Unfocused),
-    key(PLAIN, egui::Key::Num3, &["Right"], When::Unfocused),
-    key(PLAIN, egui::Key::Num4, &["Iso"], When::Unfocused),
+    key(PLAIN, egui::Key::F, &[crate::view3d::FIT_ALL], When::InView),
+    key(PLAIN, egui::Key::Num1, &["Top"], When::InView),
+    key(PLAIN, egui::Key::Num2, &["Front"], When::InView),
+    key(PLAIN, egui::Key::Num3, &["Right"], When::InView),
+    key(PLAIN, egui::Key::Num4, &["Iso"], When::InView),
     // Plays and pauses an open playback; without one, opens it as Simulate does.
     key(
         PLAIN,
@@ -910,6 +936,7 @@ pub fn home(label: &str) -> Option<Area> {
     let tree = [
         crate::job_tree::REMOVE_OP,
         crate::job_tree::REMOVE_TOOL,
+        crate::job_tree::REMOVE_LASER,
         crate::job_tree::REMOVE_PART,
         crate::job_tree::REMOVE_SETUP,
         crate::job_tree::SWITCH_OFF_OP,

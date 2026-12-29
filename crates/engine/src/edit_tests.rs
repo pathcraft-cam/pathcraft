@@ -463,7 +463,8 @@ fn rejected_edits_point_at_the_problem() {
     assert_eq!(
         e.location,
         Some(Location::Job {
-            pointer: "/setups/0/operations/2/kind/pocket/stepover".into()
+            pointer: "/setups/0/operations/2/kind/pocket/stepover".into(),
+            at: None,
         })
     );
     let e = r
@@ -810,6 +811,280 @@ fn close_leaves_no_job_open_and_guards_unsaved_edits() {
         .unwrap();
 }
 
+/// M2m.15: `job.save` names each part file relative to the job's new file, so a job saved
+/// into a sibling directory reads the same part (same hash) when opened again; an absolute part
+/// path becomes relative too, and where none leads there (another drive) it stays absolute
+/// with a `part_paths_relative` warning. The open job takes the paths written.
+#[test]
+fn save_names_the_parts_relative_to_the_new_file() {
+    let r = Registry::new();
+    let dxf = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+    let (mut ctx, host, _) = open_ctx();
+    host.0
+        .borrow_mut()
+        .insert("jobs/part.dxf".into(), dxf.to_vec());
+    // The facing alone: it reads the part, and cuts whatever the drawing is.
+    let base = || {
+        let mut job = base_job();
+        job["setups"][0]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        job
+    };
+    let mut job = base();
+    job["parts"][0]["source"]["sha256"] = json!(sha256::hex(dxf));
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "job": job, "path": JOB_PATH, "discard": true }),
+    )
+    .unwrap();
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+    let to = "other/plate.pcjob.json";
+    let v = r
+        .invoke(&mut ctx, "job.save", json!({ "path": to }))
+        .unwrap();
+    assert!(!v["diagnostics"].to_string().contains("part_paths_relative"));
+    let saved: Value = serde_json::from_slice(&host.0.borrow()[to]).unwrap();
+    assert_eq!(saved["parts"][0]["source"]["path"], "../jobs/part.dxf");
+    assert_eq!(saved["parts"][0]["source"]["sha256"], sha256::hex(dxf));
+    let open = &ctx.session.job.as_ref().unwrap().job().parts[0].source.path;
+    assert_eq!(open, "../jobs/part.dxf");
+    // Opened again from there, the part loads with the same hash. (The test host is a map: it
+    // does not resolve `..` as a file system does, so the file is put where it looks.)
+    host.0
+        .borrow_mut()
+        .insert("other/../jobs/part.dxf".into(), dxf.to_vec());
+    r.invoke(&mut ctx, "job.open", json!({ "path": to, "discard": true }))
+        .unwrap();
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+
+    // An absolute part path in the job's folder: relative to the job's file once saved; one
+    // outside it stays absolute (a `..` path would resolve elsewhere under a linked folder).
+    for (part, want) in [
+        ("/w/jobs/parts/part.dxf", "parts/part.dxf"),
+        ("/w/parts/part.dxf", "/w/parts/part.dxf"),
+    ] {
+        let mut job = base();
+        job["parts"][0]["source"]["path"] = json!(part);
+        job["parts"][0]["source"]["sha256"] = json!(sha256::hex(dxf));
+        host.0.borrow_mut().insert(part.into(), dxf.to_vec());
+        r.invoke(&mut ctx, "job.open", json!({ "job": job, "discard": true }))
+            .unwrap();
+        let v = r
+            .invoke(&mut ctx, "job.save", json!({ "path": "/w/jobs/a.json" }))
+            .unwrap();
+        assert!(!v["diagnostics"].to_string().contains("part_paths_relative"));
+        let saved: Value = serde_json::from_slice(&host.0.borrow()["/w/jobs/a.json"]).unwrap();
+        assert_eq!(saved["parts"][0]["source"]["path"], want);
+        r.invoke(
+            &mut ctx,
+            "job.open",
+            json!({ "path": "/w/jobs/a.json", "discard": true }),
+        )
+        .unwrap();
+        r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+            .unwrap();
+    }
+
+    // A job opened from a relative path saved to an absolute one: no path between them is
+    // known, so the part path stays and the warning says it is now read beside the new file.
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "path": JOB_PATH, "discard": true }),
+    )
+    .unwrap();
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.save",
+            json!({ "path": "/abs/out/plate.json" }),
+        )
+        .unwrap();
+    let saved: Value = serde_json::from_slice(&host.0.borrow()["/abs/out/plate.json"]).unwrap();
+    assert_eq!(saved["parts"][0]["source"]["path"], "part.dxf");
+    let d = v["diagnostics"].to_string();
+    assert!(
+        d.contains("part_paths_relative") && d.contains("now read from the folder of /abs/out"),
+        "{d}"
+    );
+
+    // Another drive: written as it is, said.
+    let mut job = base();
+    job["parts"][0]["source"]["path"] = json!("C:/parts/part.dxf");
+    r.invoke(&mut ctx, "job.open", json!({ "job": job, "discard": true }))
+        .unwrap();
+    let v = r
+        .invoke(&mut ctx, "job.save", json!({ "path": "D:/jobs/a.json" }))
+        .unwrap();
+    let saved: Value = serde_json::from_slice(&host.0.borrow()["D:/jobs/a.json"]).unwrap();
+    assert_eq!(saved["parts"][0]["source"]["path"], "C:/parts/part.dxf");
+    let d = v["diagnostics"].to_string();
+    assert!(
+        d.contains("part_paths_relative") && d.contains("C:/parts/part.dxf"),
+        "{d}"
+    );
+}
+
+/// The relative path from a job file to a part file (M2m.15).
+#[test]
+fn relative_paths_lead_from_the_job_to_its_parts() {
+    use crate::load::relative_path as rel;
+    let some = |s: &str| Some(s.to_owned());
+    assert_eq!(rel("/w/a/job.json", "/w/a/part.stl"), some("part.stl"));
+    assert_eq!(rel("/w/b/job.json", "/w/a/part.stl"), some("../a/part.stl"));
+    assert_eq!(rel("/w/job.json", "/w/a/b/part.stl"), some("a/b/part.stl"));
+    assert_eq!(
+        rel("/w/b/c/job.json", "/w/a/../a/./part.stl"),
+        some("../../a/part.stl")
+    );
+    assert_eq!(
+        rel(r"C:\w\b\job.json", r"c:\w\a\part.stl"),
+        some("../a/part.stl")
+    );
+    assert_eq!(
+        rel(r"\\?\C:\w\job.json", r"C:\w\part.stl"),
+        some("part.stl")
+    );
+    assert_eq!(
+        rel(r"\\srv\share\job.json", r"\\SRV\share\p\part.stl"),
+        some("p/part.stl")
+    );
+    assert_eq!(rel("jobs/job.json", "jobs/part.dxf"), some("part.dxf"));
+    assert_eq!(
+        rel("jobs/job.json", "other/part.dxf"),
+        some("../other/part.dxf")
+    );
+    // No relative path: another drive or share, absolute against relative, climbing above
+    // the root, a base that climbs.
+    assert_eq!(rel("D:/jobs/a.json", "C:/parts/part.dxf"), None);
+    assert_eq!(rel(r"\\a\s\job.json", r"\\b\s\part.stl"), None);
+    assert_eq!(rel("/w/job.json", "part.stl"), None);
+    assert_eq!(rel("/w/job.json", "/../part.stl"), None);
+    assert_eq!(rel("../job.json", "part.stl"), None);
+    // A built-in example's part has no path from a file on disk: it keeps its own.
+    assert_eq!(rel("/w/job.json", "builtin:examples/07/part.dxf"), None);
+    assert_eq!(rel("sub/job.json", "builtin:examples/07/part.dxf"), None);
+    assert_eq!(
+        rel(
+            "builtin:examples/07/job.json",
+            "builtin:examples/07/part.dxf"
+        ),
+        some("part.dxf")
+    );
+}
+
+/// M2m.15: the undo and redo steps follow a save into another folder: an edit of the part's
+/// path, saved elsewhere and undone, names the part relative to the new file, and it loads.
+#[test]
+fn an_undo_after_save_as_still_finds_the_part() {
+    let r = Registry::new();
+    let dxf = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+    let (mut ctx, host, _) = open_ctx();
+    for f in ["jobs/part.dxf", "jobs/copy.dxf", "other/../jobs/part.dxf"] {
+        host.0.borrow_mut().insert(f.into(), dxf.to_vec());
+    }
+    let mut job = base_job();
+    job["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    job["parts"][0]["source"]["sha256"] = json!(sha256::hex(dxf));
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "job": job, "path": JOB_PATH, "discard": true }),
+    )
+    .unwrap();
+    r.invoke(
+        &mut ctx,
+        "job.edit",
+        json!({ "patch": [{ "op": "replace", "path": "/parts/0/source/path", "value": "copy.dxf" }] }),
+    )
+    .unwrap();
+    r.invoke(
+        &mut ctx,
+        "job.save",
+        json!({ "path": "other/plate.pcjob.json" }),
+    )
+    .unwrap();
+    let path = |ctx: &Ctx| {
+        ctx.session.job.as_ref().unwrap().job().parts[0]
+            .source
+            .path
+            .clone()
+    };
+    assert_eq!(path(&ctx), "../jobs/copy.dxf");
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+    assert_eq!(path(&ctx), "../jobs/part.dxf");
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+    r.invoke(&mut ctx, "job.redo", json!({})).unwrap();
+    assert_eq!(path(&ctx), "../jobs/copy.dxf");
+}
+
+/// M2m.15: a built-in example saved elsewhere names its part by its `builtin:` path, which is
+/// absolute (never read beside the new file), and the saved job opens again and generates.
+#[test]
+fn a_saved_example_reads_its_built_in_part() {
+    let r = Registry::new();
+    let dxf = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+    let (mut ctx, host, _) = open_ctx();
+    let mut job = base_job();
+    job["setups"][0]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    job["parts"][0]["source"]["sha256"] = json!(sha256::hex(dxf));
+    let example = "builtin:examples/x/job.json";
+    host.0
+        .borrow_mut()
+        .insert(example.into(), serde_json::to_vec(&job).unwrap());
+    host.0
+        .borrow_mut()
+        .insert("builtin:examples/x/part.dxf".into(), dxf.to_vec());
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "path": example, "discard": true }),
+    )
+    .unwrap();
+    let v = r
+        .invoke(&mut ctx, "job.save", json!({ "path": "/w/x.json" }))
+        .unwrap();
+    assert!(v["diagnostics"].to_string().contains("part_paths_relative"));
+    let saved: Value = serde_json::from_slice(&host.0.borrow()["/w/x.json"]).unwrap();
+    assert_eq!(
+        saved["parts"][0]["source"]["path"],
+        "builtin:examples/x/part.dxf"
+    );
+    r.invoke(
+        &mut ctx,
+        "job.open",
+        json!({ "path": "/w/x.json", "discard": true }),
+    )
+    .unwrap();
+    r.invoke(&mut ctx, "toolpath.generate", json!({ "session": true }))
+        .unwrap();
+    assert!(crate::load::is_absolute("builtin:examples/x/part.dxf"));
+    assert!(!crate::load::is_absolute("part.dxf"));
+    // Only the schemes PathCraft serves: any other `name:` is a relative path, read beside the
+    // job file.
+    assert!(!crate::load::is_absolute("ab:c/part.stl"));
+    assert_eq!(
+        crate::load::sibling(Some("/w/jobs/a.json"), "ab:c/part.stl"),
+        "/w/jobs/ab:c/part.stl"
+    );
+    assert_eq!(
+        crate::load::relative_path("/w/jobs/a.json", "/w/jobs/ab:c/part.stl").as_deref(),
+        Some("ab:c/part.stl")
+    );
+}
+
 /// M2n.5: `job.rename` of a carving takes the pocket linked to it along. Corpus 32's `carve`
 /// with a pocket that clears its floor (`pocket.clears`): `job.references` lists the link, the
 /// rename to `carve2` changes it with the id in one step, the job stays valid, and undo gives
@@ -869,4 +1144,98 @@ fn renaming_a_carving_renames_the_pocket_linked_to_it() {
         .unwrap();
     r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
     assert_eq!(bytes(&ctx), text);
+}
+
+/// M2l.18 (D165 with D155): a pocket added with the default helix entry turns into a drill with
+/// `op.update`: the entry, which a drill does not read, goes with the pocket, and an info names
+/// it; undo brings the pocket back with its helix. A change that sets such a field itself is
+/// still refused (the seed-3 random edit of the merge queue).
+#[test]
+fn a_kind_change_drops_the_fields_the_new_kind_ignores() {
+    let (mut ctx, _, _) = open_ctx();
+    let r = Registry::new();
+    let pocket = json!({
+        "id": "p", "tool": "flat6", "kind": { "pocket": {} },
+        "heights": { "bottom": -2.0, "step_down": 1.0 },
+        "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 }
+    });
+    r.invoke(&mut ctx, "op.add", json!({ "op": pocket }))
+        .unwrap();
+    let get = |ctx: &mut Ctx| {
+        let v = r.invoke(ctx, "job.get", json!({})).unwrap();
+        let ops = v["value"]["job"]["setups"][0]["operations"].clone();
+        ops.as_array()
+            .and_then(|o| o.iter().find(|x| x["id"] == "p").cloned())
+            .unwrap()
+    };
+    let helix = get(&mut ctx)["linking"]["entry"].clone();
+    assert!(helix.get("helix").is_some(), "{helix}");
+
+    let v = r
+        .invoke(
+            &mut ctx,
+            "op.update",
+            json!({ "id": "p", "changes": {
+                "kind": { "pocket": null, "drill": { "clearance": 3, "cycle": { "peck": { "depth": 0.875 } } } },
+                "heights": { "step_down": null }
+            } }),
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let op = get(&mut ctx);
+    assert_eq!(op["linking"]["entry"], json!("plunge"), "{op}");
+    let notes: Vec<&Value> = v["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| d["code"] == code::KIND_CHANGE_DROPPED)
+        .collect();
+    assert_eq!(notes.len(), 1, "{}", v["diagnostics"]);
+    assert_eq!(notes[0]["severity"], "info");
+    assert!(
+        notes[0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("`linking.entry`") && m.contains("`drill`")),
+        "{}",
+        notes[0]
+    );
+    // At the field's pointer in the job: the pocket was added last, after the base job's.
+    let n = r.invoke(&mut ctx, "job.get", json!({})).unwrap()["value"]["job"]["setups"][0]
+        ["operations"]
+        .as_array()
+        .map_or(0, Vec::len);
+    assert_eq!(
+        notes[0]["location"],
+        json!({
+            "kind": "job",
+            "pointer": format!("/setups/0/operations/{}/linking/entry", n - 1)
+        }),
+        "{}",
+        notes[0]
+    );
+    let drilled = get(&mut ctx);
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+    assert_eq!(get(&mut ctx)["linking"]["entry"], helix);
+    // Redo: the drill again, without the entry.
+    r.invoke(&mut ctx, "job.redo", json!({})).unwrap();
+    assert_eq!(get(&mut ctx), drilled);
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+
+    // Setting an ignored field in the same change is refused, naming it.
+    let e = r
+        .invoke(
+            &mut ctx,
+            "op.update",
+            json!({ "id": "p", "changes": {
+                "kind": { "pocket": null, "drill": { "clearance": 3, "cycle": { "peck": { "depth": 0.875 } } } },
+                "heights": { "step_down": null },
+                "linking": { "entry": { "helix": null, "ramp": { "angle": 3 } } }
+            } }),
+        )
+        .unwrap_err();
+    assert!(
+        e.diagnostics
+            .iter()
+            .any(|d| d.code == pathcraft_job::code::IGNORED_FIELD),
+        "{e:?}"
+    );
 }

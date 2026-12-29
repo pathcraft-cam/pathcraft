@@ -885,6 +885,58 @@ const ENTRIES_LASER_PROJECTED: &[Entry] = &[Entry {
     ]),
 }];
 
+/// The ruler corpus (M2m.14): a bar with two sloped faces ([`ruler`]) and the drawing of its
+/// tick marks ([`ruler_ticks`]), one job of two setups on a machine with a spindle and a laser
+/// head. `55-ruler` mills the bar (the `mill` setup); `56-ruler-marks` burns the ticks onto its
+/// slope and top (the `marks` setup of the same job, so it has no file of its own).
+const ENTRIES_RULER: &[Entry] = &[
+    Entry {
+        name: "55-ruler",
+        part: Source::Sheet(&[
+            Source::Dxf(|| dxf_curves(4, &ruler_ticks())),
+            Source::Stl(ruler),
+        ]),
+    },
+    Entry {
+        name: "56-ruler-marks",
+        part: Source::Sheet(&[]),
+    },
+];
+
+/// The ruler's size (mm): its length along X, its width along Y, its thickness, the width of
+/// each sloped face along Y and the height of its edges.
+pub(crate) const RULER: [f64; 5] = [120.0, 30.0, 6.0, 8.0, 2.0];
+
+/// The ruler's top at `y` (mm): flat in the middle, falling over the last [`RULER`]`[3]` mm on
+/// either side to the edge's height, a slope of 26.57° (1 in 2).
+pub(crate) fn ruler_z(y: f64) -> f64 {
+    let [_, w, t, s, e] = RULER;
+    let from_edge = y.min(w - y).clamp(0.0, s);
+    e + (t - e) * from_edge / s
+}
+
+/// The ruler of `55-ruler`: a prism along X, its two sloped faces and its flat top each one
+/// plane, on a grid of 10 mm along X.
+fn ruler() -> Mesh {
+    let [l, w, _, s, _] = RULER;
+    let xs: Vec<f64> = (0..=12).map(|i| l * f64::from(i) / 12.0).collect();
+    barrel_mesh_with(&xs, &[0.0, s, w - s, w], &|_, y| ruler_z(y))
+}
+
+/// The ruler's tick marks (mm, on the ruler's XY): a straight line across the front slope every
+/// 10 mm from x = 10 to 110, from 1 mm inside the edge to 2 mm short of the slope's top; every
+/// fifth one (x = 10, 60, 110) runs on over the slope's top edge, 3 mm onto the flat top.
+fn ruler_ticks() -> Vec<Curve> {
+    let s = RULER[3];
+    (1..=11)
+        .map(|i| {
+            let x = 10.0 * f64::from(i);
+            let end = if i % 5 == 1 { s + 3.0 } else { s - 2.0 };
+            (false, vec![(x, 1.0, 0.0), (x, end, 0.0)])
+        })
+        .collect()
+}
+
 /// The dome of `37-laser-dome` (mm): a 60 × 40 block 4 mm high whose top rises within 25 mm of
 /// (30, 20) as a paraboloid to 10 mm at its centre (25.6° steep at its rim), on a 1 mm grid.
 pub(crate) fn dome_z(x: f64, y: f64) -> f64 {
@@ -1889,6 +1941,161 @@ pub(crate) fn profile_walls_plate() -> Mesh {
 
 /// Every corpus entry, 3D then 2D, then the nested sheet, the carved drawing, M4's pockets, the
 /// cone-cutter parts, the engraved plate and the engraved barrel.
+/// Thread milling on a 3D part's faces (M5.54, D139): `threaded_block`, its two circles drawn
+/// for the drill and the profile that make the blank, and threads picked on the STL's faces.
+const ENTRIES_THREAD: &[Entry] = &[Entry {
+    name: "43-thread-faces",
+    part: Source::Sheet(&[
+        Source::Dxf(|| dxf(4, &[], &[(15.0, 15.0, 2.46), (45.0, 15.0, 2.95)])),
+        Source::Stl(threaded_block),
+    ]),
+}];
+
+/// Steps round each circle of `threaded_block`.
+const THREAD_BLOCK_STEPS: usize = 256;
+
+/// The block of `43-thread-faces` (mm, job frame): 60 × 30 × 15, two 30 × 30 cells. The left one
+/// holds a blind bore of Ø 4.92 (the M6 × 1 hole's drill) 12 deep at (15, 15), a circumscribed
+/// 256-gon so the mesh's wall holds the true circle; the right one a Ø 5.9 stud (an M6 6g blank)
+/// at (45, 15), an inscribed 256-gon, in an annular groove 10 deep out to r = 12.95 (the Ø 10 end
+/// mill's path round it), circumscribed. Corners are welded, so the two cells share their side
+/// and the mesh is closed. [`THREAD_BORE_TRIANGLE`] and [`THREAD_STUD_TRIANGLE`] are a triangle
+/// of the bore's wall and of the stud's side, which the job's face selections name.
+fn threaded_block() -> pathcraft_mesh::Mesh {
+    use pathcraft_geom::m;
+    use std::f64::consts::PI;
+    let n = THREAD_BLOCK_STEPS;
+    let mut verts: Vec<pathcraft_geom::Vec3> = Vec::new();
+    let mut ids: std::collections::BTreeMap<[i64; 3], u32> = std::collections::BTreeMap::new();
+    let mut id = |p: [f64; 3]| -> u32 {
+        let key = p.map(|c| (c * 1e7).round() as i64);
+        *ids.entry(key).or_insert_with(|| {
+            verts.push(pathcraft_geom::Vec3::new(p[0], p[1], p[2]));
+            (verts.len() - 1) as u32
+        })
+    };
+    let angle = |k: usize| 2.0 * PI * (k % n) as f64 / n as f64;
+    // A ring about (cx, cy) at height z: radius r, or the cell's square side (half 15).
+    let mut ring = |cx: f64, cy: f64, r: Option<f64>, z: f64| -> Vec<u32> {
+        (0..n)
+            .map(|k| {
+                let (c, s) = (m::cos(angle(k)), m::sin(angle(k)));
+                let t = r.unwrap_or_else(|| 15.0 / c.abs().max(s.abs()));
+                id([cx + t * c, cy + t * s, z])
+            })
+            .collect()
+    };
+    let circ = 1.0 / m::cos(PI / n as f64);
+    let (top, bore_floor, groove_floor) = (15.0, 3.0, 5.0);
+    // Left cell: the bore.
+    let (ax, ay) = (15.0, 15.0);
+    let bt = ring(ax, ay, Some(2.46 * circ), top);
+    let bb = ring(ax, ay, Some(2.46 * circ), bore_floor);
+    let at = ring(ax, ay, None, top);
+    let ab = ring(ax, ay, None, 0.0);
+    // Right cell: the stud in its groove.
+    let (bx, by) = (45.0, 15.0);
+    let st = ring(bx, by, Some(2.95), top);
+    let sb = ring(bx, by, Some(2.95), groove_floor);
+    let gb = ring(bx, by, Some(12.95 * circ), groove_floor);
+    let gt = ring(bx, by, Some(12.95 * circ), top);
+    let ot = ring(bx, by, None, top);
+    let ob = ring(bx, by, None, 0.0);
+    let (af, ac, sc, oc) = (
+        id([ax, ay, bore_floor]),
+        id([ax, ay, 0.0]),
+        id([bx, by, top]),
+        id([bx, by, 0.0]),
+    );
+    let on_shared = |verts: &[pathcraft_geom::Vec3], a: u32, b: u32| {
+        [a, b]
+            .iter()
+            .all(|&v| (verts[v as usize].x - 30.0).abs() < 1e-6)
+    };
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        // The bore's cell: its top round the bore, the bore's wall facing the axis, its floor.
+        tris.push([bt[k], at[k], at[k1]]);
+        tris.push([bt[k], at[k1], bt[k1]]);
+        tris.push([bb[k], bt[k1], bb[k1]]);
+        tris.push([bb[k], bt[k], bt[k1]]);
+        tris.push([af, bb[k], bb[k1]]);
+        // The stud's cell: its top, its side, the groove's floor and outer wall, the top round it.
+        tris.push([sc, st[k], st[k1]]);
+        tris.push([sb[k], sb[k1], st[k1]]);
+        tris.push([sb[k], st[k1], st[k]]);
+        tris.push([sb[k], gb[k], gb[k1]]);
+        tris.push([sb[k], gb[k1], sb[k1]]);
+        tris.push([gb[k], gt[k1], gb[k1]]);
+        tris.push([gb[k], gt[k], gt[k1]]);
+        tris.push([gt[k], ot[k], ot[k1]]);
+        tris.push([gt[k], ot[k1], gt[k1]]);
+        // Both cells' outer sides (not the side they share) and their bottoms.
+        for (t, b, c) in [(&at, &ab, ac), (&ot, &ob, oc)] {
+            if !on_shared(&verts, b[k], b[k1]) {
+                tris.push([b[k], b[k1], t[k1]]);
+                tris.push([b[k], t[k1], t[k]]);
+            }
+            tris.push([c, b[k1], b[k]]);
+        }
+    }
+    pathcraft_mesh::Mesh::new(verts, tris).unwrap()
+}
+
+/// A triangle of the bore's wall in [`threaded_block`] (the third of the first step).
+pub(crate) const THREAD_BORE_TRIANGLE: u32 = 2;
+/// A triangle of the stud's side in [`threaded_block`] (the seventh of the first step).
+pub(crate) const THREAD_STUD_TRIANGLE: u32 = 6;
+
+/// `43-thread-faces` picks a triangle of the bore's wall for the nut and one of the stud's side
+/// for the bolt: each a vertical facet whose corners lie on its cylinder's polygon about its
+/// axis (the bore's at (15, 15), the stud's at (45, 15)), not on the groove's or the block's.
+#[test]
+fn the_thread_corpus_picks_the_bore_and_the_stud() {
+    let m = threaded_block();
+    let on = |t: u32, cx: f64| -> Vec<f64> {
+        let tri = m.triangles()[t as usize];
+        let p: Vec<_> = tri.iter().map(|&v| m.vertices()[v as usize]).collect();
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        assert!(
+            n.z.abs() < 1e-9 * n.length(),
+            "triangle {t} is not vertical"
+        );
+        p.iter()
+            .map(|q| pathcraft_geom::Vec2::new(q.x - cx, q.y - 15.0).length())
+            .collect()
+    };
+    // The circumscribed polygons: the bore's of 4.92 mm, the stud's of 5.9 mm, their corners
+    // a little outside the circles.
+    for (t, cx, r) in [
+        (THREAD_BORE_TRIANGLE, 15.0, 2.46),
+        (THREAD_STUD_TRIANGLE, 45.0, 2.95),
+    ] {
+        for d in on(t, cx) {
+            assert!(
+                d >= r - 1e-9 && d < r + 0.01,
+                "triangle {t}: {d} from the axis"
+            );
+        }
+    }
+    let job: Value = serde_json::from_slice(
+        &std::fs::read(root().join("corpus/43-thread-faces/job.json")).unwrap(),
+    )
+    .unwrap();
+    let ops = &job["setups"][0]["operations"];
+    assert_eq!(ops[2]["id"], "nut");
+    assert_eq!(
+        ops[2]["geometry"]["select"]["faces"],
+        json!([THREAD_BORE_TRIANGLE])
+    );
+    assert_eq!(ops[3]["id"], "bolt");
+    assert_eq!(
+        ops[3]["geometry"]["select"]["faces"],
+        json!([THREAD_STUD_TRIANGLE])
+    );
+}
+
 fn all_entries() -> impl Iterator<Item = &'static Entry> {
     ENTRIES
         .iter()
@@ -1902,9 +2109,11 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_LASER)
         .chain(ENTRIES_PROJECTED)
         .chain(ENTRIES_LASER_PROJECTED)
+        .chain(ENTRIES_RULER)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
         .chain(ENTRIES_FACES)
+        .chain(ENTRIES_THREAD)
         .chain(ENTRIES_EDGES)
         .chain(ENTRIES_INLAY)
         .chain(ENTRIES_ROTARY)

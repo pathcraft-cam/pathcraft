@@ -80,7 +80,10 @@ impl Group {
                  A job keeps its own copies of its tools: removing a library never changes a \
                  job or its program."
             }
-            Group::Machines => "The machine library, and the machine a new job is for.",
+            Group::Machines => {
+                "The machine library, the machine a new job is for, and the G-code sender Send \
+                 to machine starts."
+            }
             Group::Files => "Where the file dialogs start, and where PathCraft keeps its settings.",
             Group::About => "PathCraft's version and licence, and the fonts built into it.",
         }
@@ -191,6 +194,11 @@ pub const ROWS: &[Row] = &[
     },
     Row {
         group: Group::NewJobs,
+        label: super::new_op::ENTRY,
+        words: "new operation entry plunge ramp helix angle radius",
+    },
+    Row {
+        group: Group::NewJobs,
         label: super::new_op::LEAD_IN,
         words: "new operation lead-in lead in arc line radius length",
     },
@@ -238,6 +246,11 @@ pub const ROWS: &[Row] = &[
         group: Group::Machines,
         label: MACHINE_LIST,
         words: "machines library dialect controller",
+    },
+    Row {
+        group: Group::Machines,
+        label: crate::send::SENDER,
+        words: "send to machine sender gcode program command line start file",
     },
     Row {
         group: Group::Files,
@@ -498,7 +511,7 @@ pub(super) fn libraries_ui(
                 theme::Severity::Warning,
                 format!(
                     "Remove the tool library `{name}`? Its file is set aside (renamed, not \
-                     deleted). Jobs that use it keep their own copies of its tools (D119); \
+                     deleted). Jobs that use it keep their own copies of its tools; \
                      opening them gives a notice that the library is missing."
                 ),
             );
@@ -581,6 +594,20 @@ pub(crate) fn folder_row(
 }
 
 /// The machine library, read-only: each machine's id, name and controller.
+/// A machine's heads from `machine.list` (M2m.15) in words: "spindle", "spindle + laser";
+/// "heads not known" for a summary without them.
+pub(crate) fn heads_text(m: &serde_json::Value) -> String {
+    let heads: Vec<&str> = m["heads"]
+        .as_array()
+        .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    if heads.is_empty() {
+        "heads not known".to_owned()
+    } else {
+        heads.join(" + ")
+    }
+}
+
 pub(crate) fn machine_list(ui: &mut Ui, machines: &[serde_json::Value]) {
     theme::field_row(
         ui,
@@ -594,7 +621,8 @@ pub(crate) fn machine_list(ui: &mut Ui, machines: &[serde_json::Value]) {
                     let id = m["id"].as_str().unwrap_or("?");
                     let name = m["name"].as_str().unwrap_or("");
                     let dialect = m["dialect"].as_str().unwrap_or("");
-                    ui.label(format!("{id} · {name} · {dialect}"));
+                    // The heads it carries (M2m.15): what its jobs can cut with.
+                    ui.label(format!("{id} · {name} · {dialect} · {}", heads_text(m)));
                 }
             });
         },

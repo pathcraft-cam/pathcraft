@@ -114,3 +114,26 @@ fn no_strategy_plans_a_spindle_operation_with_a_laser() {
         "{e}"
     );
 }
+
+/// `machine.list` says which machines have a laser head (M2m.3): the app offers a laser of
+/// the job on those only. A machine without one leaves the key out.
+#[test]
+fn machine_list_says_which_machines_have_a_laser() {
+    let laser = Machine::from_json(include_str!(
+        "../../../machines/generic-grbl-dc-laser-400x400.json"
+    ))
+    .unwrap();
+    let plain =
+        Machine::from_json(include_str!("../../../machines/generic-grbl-300x300.json")).unwrap();
+    let mut ctx = Ctx::new(
+        Box::new(crate::tests::MemHost::default()),
+        BTreeMap::from([(laser.id.clone(), laser), (plain.id.clone(), plain)]),
+    );
+    let v = Registry::new()
+        .invoke(&mut ctx, "machine.list", json!({}))
+        .unwrap();
+    let list = v["value"].as_array().unwrap();
+    let of = |id: &str| list.iter().find(|m| m["id"] == id).unwrap()["laser"].clone();
+    assert_eq!(of("generic-grbl-dc-laser-400x400"), json!(true));
+    assert_eq!(of("generic-grbl-300x300"), Value::Null);
+}

@@ -44,9 +44,10 @@
 //! **What is not burnt is said.** The beam burns only where the part lies under the curve:
 //! where the curve leaves the part the run ends at the part's edge and the next starts where
 //! the curve meets the part again, linked by rapids with the beam off (`link_laser`, at the
-//! highest focus height on the way, D161) (`off_part`, with the first place and the count). A gap in the part narrower than the
-//! sample spacing, found only half-way between two samples, is burnt across, and said
-//! (`off_part` too). A closed curve whose loop leaves the part is burnt as open runs; one that
+//! highest focus height on the way, D161) (`off_part`, with the first place and the length of
+//! curve off the part). A gap in the part narrower than the sample spacing, found only half-way
+//! between two samples, is burnt across, and said (`off_part` too). A closed curve whose loop
+//! leaves the part is burnt as open runs; one that
 //! stays on the part is one chain with the focus steps at its start, as on a flat line.
 //!
 //! **Bounds.** At most [`MAX_SAMPLES`] samples of all the curves (`too_large` before any is
@@ -105,12 +106,14 @@ const MAX_MERGE: usize = 256;
 const MIN_SPACING: f64 = 0.005;
 const MAX_SPACING: f64 = 0.5;
 
-/// Places of a kind along the curves: the first, how many samples, the most (mm).
+/// Places of a kind along the curves: the first, how many samples, the most (mm), and the
+/// length of curve they stand for (mm, M2m.15: each sample its step along the chord).
 #[derive(Debug, Clone, Copy, Default)]
 struct Found {
     first: Option<Vec2>,
     count: usize,
     most: f64,
+    along: f64,
 }
 
 impl Found {
@@ -118,6 +121,12 @@ impl Found {
         self.first.get_or_insert(p);
         self.count = self.count.saturating_add(1);
         self.most = self.most.max(by);
+    }
+
+    /// A sample at `p` standing for `step` mm of the curve.
+    fn add_along(&mut self, p: Vec2, step: f64) {
+        self.add(p, 0.0);
+        self.along += step;
     }
 }
 
@@ -357,6 +366,8 @@ pub fn plan(
             if !(n.is_finite() && n < samples_left as f64) {
                 return Err(too_many());
             }
+            // The length of curve each sample stands for (M2m.15: `off_part` as a length).
+            let step = (b - a).length() / n;
             let n = n as usize;
             samples_left = samples_left.checked_sub(n).ok_or_else(too_many)?;
             tick(n)?;
@@ -405,7 +416,7 @@ pub fn plan(
                     Some(z) => open.push(Sample { p, z, corner }),
                     None => {
                         left = true;
-                        off_curve.add(p, 0.0);
+                        off_curve.add_along(p, step);
                     }
                 }
                 prev = Some((p, z));
@@ -684,11 +695,11 @@ pub fn plan(
             code: dropcutter::OFF_PART,
             pointer: format!("{op}/geometry"),
             message: format!(
-                "the curves leave part `{}` at {} samples, the first at ({}, {}): the beam goes \
+                "the curves leave part `{}` along {} mm, the first at ({}, {}): the beam goes \
                  off at the part's edge and comes back where the curve meets the part again; \
                  beyond the edge nothing is burnt",
                 onto.part,
-                off_curve.count,
+                num(off_curve.along),
                 num(p.x),
                 num(p.y)
             ),

@@ -574,6 +574,7 @@ fn block_sim_with(text: &str) -> sim::Simulation {
         tool: Some(1),
     }]
     .into();
+    s.line_moves = Default::default();
     s
 }
 
@@ -688,6 +689,154 @@ fn without_an_estimate_playback_runs_by_length_over_feed() {
     assert!((seconds_of(&v["value"]["path"]) - timing["total_s"].as_f64().unwrap()).abs() < 2e-3);
 }
 
+/// M2l.9: `sim.stock`'s tools carry the cutter's half outline, as the tool's shape functions
+/// give it: the block job's flat end mill is its flat end and its side up to the flute length.
+#[test]
+fn the_tools_carry_their_profile() {
+    let (mut ctx, _) = block_ctx(&[]);
+    let v = call(&mut ctx, json!({ "path": JOB, "include_path": false })).unwrap();
+    let tool = &v["value"]["tools"][0];
+    let flute = tool["flute_length"].as_f64().unwrap();
+    assert_eq!(
+        tool["profile"],
+        json!([[0.0, 0.0], [3.0, 0.0], [3.0, flute]]),
+        "{tool}"
+    );
+    // Every cutter kind has an outline from the axis at the tip to the top.
+    for cutter in [
+        pathcraft_tool::Cutter::Ball { d: 6.0 },
+        pathcraft_tool::Cutter::Bull { d: 6.0, r: 1.0 },
+        pathcraft_tool::Cutter::Vbit {
+            d: 6.0,
+            angle: 60.0,
+            tip_d: 0.2,
+        },
+    ] {
+        let o = pathcraft_tool::outline::outline(&cutter, 3.0, 15.0).unwrap();
+        assert_eq!(o.points.first(), Some(&[0.0, 0.0]));
+        assert_eq!(o.points.last(), Some(&[3.0, 15.0]));
+        for p in &o.points {
+            let r = cutter.radius_at(p[1]).unwrap();
+            assert!(p[0] <= r + 1e-9, "{cutter:?}: {p:?} outside radius_at {r}");
+        }
+    }
+}
+
+/// M2l.8: the path carries each segment's move class from the post's line map: rapids are
+/// rapids, feeds take the class of the operation's move that wrote their line, and the classes
+/// are the preview's own (the same program draws the same kinds of move).
+#[test]
+fn the_path_carries_the_move_class_of_each_line() {
+    use crate::preview::MoveClass;
+    let (mut ctx, _) = block_ctx(&[]);
+    Registry::new()
+        .invoke(&mut ctx, "job.run", json!({ "path": JOB }))
+        .unwrap();
+    let v = call(&mut ctx, json!({ "path": JOB })).unwrap();
+    let path = &v["value"]["path"];
+    let segments = path["segments"].as_u64().unwrap() as usize;
+    let classes = base64::decode(path["classes_u8"].as_str().unwrap()).unwrap();
+    let moves = base64::decode(path["moves_u8"].as_str().unwrap()).unwrap();
+    assert_eq!(moves.len(), segments);
+    for (c, m) in classes.iter().zip(&moves) {
+        let rapid = c & !sim::ARC_FLAG == sim::seg::RAPID;
+        assert_eq!(rapid, *m == MoveClass::Rapid.id(), "{c} {m}");
+    }
+    let program = ctx.session.programs.values().next().unwrap();
+    let preview = crate::preview::segments(
+        program,
+        pathcraft_geom::Pose::new(
+            pathcraft_geom::Vec3::new(0.0, 0.0, 5.0),
+            pathcraft_geom::UnitVec3::Z,
+        ),
+        0.01,
+        1 << 24,
+    )
+    .map(|s| s.classes)
+    .unwrap_or_default();
+    let kinds = |bytes: &[u8]| -> std::collections::BTreeSet<u8> {
+        bytes.iter().map(|b| b & !sim::ARC_FLAG).collect()
+    };
+    let path_kinds = kinds(&moves);
+    assert!(
+        path_kinds.is_subset(&kinds(&preview)),
+        "{path_kinds:?} {:?}",
+        kinds(&preview)
+    );
+    // More than rapids and cuts: the block's entries or plunges are told apart.
+    assert!(path_kinds.len() > 2, "{path_kinds:?}");
+    assert!(path_kinds.contains(&MoveClass::Cut.id()));
+}
+
+/// M2l.8: a line takes the class of the item that wrote it; lines no moving item wrote, and
+/// entries past the file's end, are left out, never a panic.
+#[test]
+fn line_moves_follow_the_post_s_line_map() {
+    use crate::preview::MoveClass;
+    use pathcraft_ir::Block;
+    use pathcraft_ir::FeedClass;
+    use pathcraft_ir::Item;
+    use pathcraft_ir::Move;
+    use pathcraft_ir::MoveKind;
+    use pathcraft_ir::Shape;
+    use pathcraft_post::ItemLines;
+    let items = vec![
+        Item::Comment("x".into()),
+        Item::Move(Move {
+            kind: MoveKind::Feed {
+                class: FeedClass::Plunge,
+                f: 100.0,
+            },
+            shape: Shape::Line,
+            to: pathcraft_geom::Pose::new(
+                pathcraft_geom::Vec3::new(0.0, 0.0, 5.0),
+                pathcraft_geom::UnitVec3::Z,
+            ),
+            hint: vec![],
+        }),
+    ];
+    let program = pathcraft_ir::Program {
+        setup: "s".into(),
+        blocks: vec![Block {
+            source: pathcraft_ir::OpRef {
+                op_id: "op".into(),
+                region: None,
+            },
+            axis_mode: pathcraft_ir::AxisMode::Fixed,
+            items,
+        }],
+    };
+    let file = pathcraft_oracle::ProgramFile {
+        name: "T1".into(),
+        text: b"G21\n(x)\nG1 Z-1 F100\nM30\n".to_vec(),
+        tool: Some(1),
+    };
+    let at = |item, first, count| ItemLines {
+        block: 0,
+        item,
+        file: 0,
+        first,
+        count,
+    };
+    let lines = [
+        at(0, 2, 1),
+        at(1, 3, 1),
+        at(1, 4, 99),
+        at(1, 0, 1),
+        at(7, 1, 1),
+    ];
+    let bad_file = ItemLines {
+        file: 5,
+        ..at(1, 1, 1)
+    };
+    let mut all = lines.to_vec();
+    all.push(bad_file);
+    let m = sim::line_moves(&program, &all, &[file]);
+    let plunge = MoveClass::Plunge.id();
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0][..4], [sim::NO_MOVE, sim::NO_MOVE, plunge, plunge]);
+}
+
 /// M2l.10: a laser setup plays back on its uncut stock: the oracle's laser checks keep no stock
 /// model, so every step's stock is the stock box at its top, with the program's path; and
 /// `sim.advance` serves the same stock, whole or with nothing changed.
@@ -735,4 +884,146 @@ fn a_laser_setup_plays_on_its_uncut_stock() {
         )
         .unwrap_err();
     assert_eq!(e.code, "invalid_params");
+}
+
+/// M2l.10 with M2l.8: a laser setup's path carries the preview's move classes, so playback
+/// draws its burns as the preview does. Each segment is checked against the posted G-code read
+/// independently: a feed on a line where the beam is armed (`M3`/`M4`, not `M5`) at a power
+/// above 0 (the modal `S`) is a cut (the burn colour), any other feed a link, a rapid a rapid;
+/// one misclassed segment fails.
+#[test]
+fn a_laser_setup_s_burns_are_drawn_as_cuts() {
+    use crate::preview::MoveClass;
+    let mut ctx = crate::corpus_tests::ctx();
+    let job = "corpus/35-laser-tag/job.json";
+    let v = call(&mut ctx, json!({ "path": job, "include_path": true })).unwrap();
+    let path = &v["value"]["path"];
+    let classes = base64::decode(path["classes_u8"].as_str().unwrap()).unwrap();
+    let moves = base64::decode(path["moves_u8"].as_str().unwrap()).unwrap();
+    let ends = u32s(&path["step_ends_u32"]);
+    let files = u32s(&path["step_files_u32"]);
+    let lines = u32s(&path["step_lines_u32"]);
+    assert_eq!(moves.len(), classes.len());
+    // The beam at each line of each posted file: armed and above 0, from the modal words.
+    let sim = ctx.session.simulations.values().next().unwrap();
+    let burning: Vec<Vec<bool>> = sim
+        .files
+        .iter()
+        .map(|f| {
+            let (mut armed, mut power) = (false, 0.0f64);
+            String::from_utf8_lossy(&f.text)
+                .lines()
+                .map(|line| {
+                    let code = line
+                        .split('(')
+                        .next()
+                        .unwrap_or("")
+                        .split(';')
+                        .next()
+                        .unwrap();
+                    let words: Vec<&str> = code.split_whitespace().collect();
+                    for w in &words {
+                        match *w {
+                            "M3" | "M03" | "M4" | "M04" => armed = true,
+                            "M5" | "M05" => armed = false,
+                            _ => {}
+                        }
+                        if let Some(v) = w.strip_prefix('S') {
+                            power = v.parse().unwrap();
+                        }
+                    }
+                    armed && power > 0.0
+                })
+                .collect()
+        })
+        .collect();
+    let (mut cuts, mut links) = (0, 0);
+    let mut step = 0;
+    for (i, (c, m)) in classes.iter().zip(&moves).enumerate() {
+        while ends[step] as usize <= i {
+            step += 1;
+        }
+        let (file, line) = (files[step] as usize, lines[step] as usize);
+        let want = match c & !sim::ARC_FLAG {
+            sim::seg::RAPID => MoveClass::Rapid.id(),
+            sim::seg::FEED if burning[file][line - 1] => {
+                cuts += 1;
+                MoveClass::Cut.id()
+            }
+            sim::seg::FEED => {
+                links += 1;
+                MoveClass::Link.id()
+            }
+            _ => sim::NO_MOVE,
+        };
+        assert_eq!(*m, want, "segment {i}, file {file} line {line}");
+    }
+    // Both kinds occur, so the check above tells them apart.
+    assert!(
+        cuts > 10 && links > 0,
+        "{cuts} burns, {links} beam-off feeds"
+    );
+}
+
+/// M2l.10: a laser setup that burns onto a 3D part plays on that part's surface, not on the
+/// stock box's top: example 37's burns lie on the dome, and the stock under each one is no
+/// higher than the burn.
+#[test]
+fn a_laser_setup_onto_a_part_plays_on_its_surface() {
+    let mut ctx = crate::corpus_tests::ctx();
+    let job = "corpus/37-laser-dome/job.json";
+    let v = call(
+        &mut ctx,
+        json!({ "path": job, "stride": 1, "max_cells": 4_000_000 }),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let value = &v["value"];
+    let stock = &value["stock"];
+    let (nx, ny) = (
+        stock["nx"].as_u64().unwrap() as usize,
+        stock["ny"].as_u64().unwrap() as usize,
+    );
+    let cell = stock["cell_mm"].as_f64().unwrap();
+    let origin = [
+        stock["origin"][0].as_f64().unwrap(),
+        stock["origin"][1].as_f64().unwrap(),
+    ];
+    let top = stock["top"].as_f64().unwrap() as f32;
+    let heights = f32s(&stock["heights_f32"]);
+    // The dome: not the box's flat top.
+    let low = heights.iter().copied().fold(f32::INFINITY, f32::min);
+    let high = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    assert!(high <= top);
+    assert!(high - low > 5.0, "{low} {high} (top {top})");
+    let points = f32s(&value["path"]["points_f32"]);
+    let classes = base64::decode(value["path"]["classes_u8"].as_str().unwrap()).unwrap();
+    let mut worst = f64::NEG_INFINITY;
+    for (i, c) in classes.iter().enumerate() {
+        if c & !sim::ARC_FLAG != sim::seg::FEED {
+            continue;
+        }
+        let p = &points[(i + 1) * 6..(i + 1) * 6 + 3];
+        let at = |k: usize, o: f64| ((f64::from(p[k]) - o) / cell).round();
+        let (ci, cj) = (at(0, origin[0]), at(1, origin[1]));
+        if ci < 0.0 || cj < 0.0 || ci as usize >= nx || cj as usize >= ny {
+            continue;
+        }
+        let h = f64::from(heights[cj as usize * nx + ci as usize]);
+        worst = worst.max(h - f64::from(p[2]));
+    }
+    // A burn lies on the surface, or below it by the circle's lowered focus on its second pass
+    // (the job's `focus_step`), within a cell.
+    let job_text = std::fs::read_to_string(crate::corpus_tests::root().join(job)).unwrap();
+    let job_value: Value = serde_json::from_str(&job_text).unwrap();
+    let step = job_value["setups"][0]["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|op| op["kind"]["laser_line"]["focus_step"].as_f64())
+        .fold(0.0, f64::max);
+    assert!(worst.is_finite());
+    assert!(
+        worst <= step + cell,
+        "the stock stands {worst} mm above a burn (focus step {step}, cell {cell})"
+    );
 }

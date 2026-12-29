@@ -12,9 +12,16 @@
 //! connector does not hold (it runs along an edge, or would cut into an island) they are joined
 //! along the ring both ends lie on, the shorter way, if that is at most [`MAX_DETOUR`]
 //! stepovers longer than the straight connector; else the zigzag ends there (a long way round,
-//! such as across the gap between two prongs, is a new chain).
+//! such as across the gap between two prongs, is a new piece).
 //! A join runs along the uncut strip between two lines, so it engages up to about a half-slot
 //! (101–130° in an adversarial review of 100 shapes), never a full slot.
+//!
+//! **One chain per level where the cut allows** (`join`). A level's open pieces (zigzag pieces,
+//! offset spirals) continue one chain wherever the tool reaches the next through what the chain
+//! has cut: a move inside the zone every point of which lies within the stepover of the chain's
+//! own moves. The finishing rings follow every open piece, as before: they continue the last
+//! chain where it reaches them, or go into a chain as a detour where the chain has cut round
+//! them. What no join reaches starts a chain of its own, with its entry.
 //!
 //! The rings keep their arcs (`track`); they are measured (nearest points, crossings, rooms) on
 //! their straight edges that never leave the zone (`linearize_avoiding`), and a ring entered
@@ -57,8 +64,9 @@
 //! across at the level's depth to above its first point, then straight down to it. The way across
 //! stays inside the area (`Area::holds`, on its boundaries traced inside it), which that level
 //! has just cut entirely, every point of the area within the tool's reach from the tip up; so the
-//! tool crosses no island and no wall. Chains of one level get no link: between them a zigzag
-//! leaves strips uncut. The descent replaces the next chain's plunge and runs at its feed;
+//! tool crosses no island and no wall. Chains of one level get no link: the level's own joins
+//! (`join`) took every way between them through cut area. The descent replaces the next chain's
+//! plunge and runs at its feed;
 //! linking refuses it where the entry is a ramp or a helix (steeper than the entry allows) or the
 //! ends lie farther apart than its budget, and the tool retracts as before.
 //!
@@ -81,6 +89,9 @@
 //! be read (an info each).
 
 mod faces;
+mod join;
+#[cfg(test)]
+mod join_tests;
 mod leftover;
 mod order;
 #[cfg(test)]
@@ -383,6 +394,7 @@ impl Strategy for Pocket {
                 .map_err(|_| crate::cancelled(op))?;
             diagnostics.extend(rest::report(
                 &left,
+                bottom,
                 &format!("{op}/geometry"),
                 &format!("of region {ri} the tool cannot reach, left uncut"),
             ));
@@ -393,6 +405,7 @@ impl Strategy for Pocket {
                 angle: self.angle,
                 reverse,
                 helix_r: ctx.helix_r,
+                join: true,
             };
             let clear_err = |e| match e {
                 ClearError::Geom(e) => geo(format!("region {ri}: {e}")),
@@ -1205,6 +1218,7 @@ fn rest_chains(
     let clearing = Clearing {
         base: 0.0,
         helix_r: None,
+        join: false,
         ..rr.clearing
     };
     let zigzag = rr.clearing.pattern == PocketPattern::Zigzag;
@@ -1505,6 +1519,9 @@ pub(crate) struct Clearing {
     pub reverse: bool,
     /// The radius of a helix entry, if the operation asks for one.
     pub helix_r: Option<f64>,
+    /// Join the passes into chains where the tool reaches the next through what the level has
+    /// cut (`join`).
+    pub join: bool,
 }
 
 /// Why [`clear`] failed.
@@ -1578,9 +1595,50 @@ pub(crate) fn clear(
         }
     };
     cancel.check().map_err(stop)?;
-    let mut paths = paths;
+    let bounds: Vec<&[Vec2]> = rings
+        .iter()
+        .filter(|r| r.depth == 0)
+        .map(|r| r.path.lin.as_slice())
+        .collect();
+    finish(paths, &[], zone, &edges, bounds, c, cancel)
+}
+
+/// The passes of one level's zone joined into chains where `c.join` asks for it, each with a
+/// helix entry where `c` asks for one (but for a chain that starts with a pass `fixed` marks)
+/// and the room a helix entry may use at its start.
+fn finish(
+    paths: Vec<Track>,
+    fixed: &[bool],
+    zone: &[Region],
+    edges: &Edges,
+    bounds: Vec<&[Vec2]>,
+    c: &Clearing,
+    cancel: &pathcraft_geom::Cancel,
+) -> Result<Vec<(Track, f64)>, ClearError> {
+    let joined: Vec<(Track, usize)> = if c.join {
+        let z = join::Zone {
+            regions: zone,
+            edges,
+            rings: bounds,
+        };
+        join::join(
+            paths,
+            &z,
+            c.over,
+            c.pattern == PocketPattern::Zigzag,
+            cancel,
+        )
+        .map_err(|_| ClearError::Cancelled)?
+    } else {
+        paths.into_iter().enumerate().map(|(i, t)| (t, i)).collect()
+    };
+    let skip: Vec<bool> = joined
+        .iter()
+        .map(|(_, i)| fixed.get(*i).copied().unwrap_or(false))
+        .collect();
+    let mut paths: Vec<Track> = joined.into_iter().map(|(t, _)| t).collect();
     if let Some(r) = c.helix_r {
-        helix_entries(&mut paths, zone, &edges, r, &[]);
+        helix_entries(&mut paths, zone, edges, r, &skip);
     }
     // Room for a helix at each path's start: its distance to the zone's edges.
     let rooms: Vec<f64> = paths
@@ -1588,6 +1646,30 @@ pub(crate) fn clear(
         .map(|p| p.first().map_or(0.0, |s| edges.room(s)))
         .collect();
     Ok(paths.into_iter().zip(rooms).collect())
+}
+
+/// The passes `paths` of the zone `zone` (in the order they are cut) finished as [`clear`]
+/// finishes its own: joined into chains where `c.join` asks for it, with helix entries where
+/// `c` asks for them (not for a chain that starts with a pass marked `true`, which enters as it
+/// is), each with the room at its start. For callers that change [`clear`]'s passes (asked with
+/// neither) before they are cut.
+pub(crate) fn settle(
+    paths: Vec<(Track, bool)>,
+    zone: &[Region],
+    c: &Clearing,
+    budget: &mut usize,
+    cancel: &pathcraft_geom::Cancel,
+) -> Result<Vec<(Track, f64)>, ClearError> {
+    let mut rings = Vec::new();
+    for z in zone {
+        for b in std::iter::once(z.outer()).chain(z.holes()) {
+            rings.push(ring(b, c.reverse, budget).map_err(ClearError::TooLarge)?);
+        }
+    }
+    let edges = Edges(rings.iter().flat_map(|r| r.edges()).collect());
+    let bounds: Vec<&[Vec2]> = rings.iter().map(|r| r.lin.as_slice()).collect();
+    let (paths, fixed): (Vec<Track>, Vec<bool>) = paths.into_iter().unzip();
+    finish(paths, &fixed, zone, &edges, bounds, c, cancel)
 }
 
 /// A helix entry of radius `r` needs room at the start; zigzag passes start on the zone's

@@ -102,6 +102,7 @@ fn ctx(part: Mesh, curves: Vec<Polyline>, cutter: Cutter, top: f64) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        thread_faces: None,
         part_edges: None,
     }
 }
@@ -393,6 +394,15 @@ fn a_curve_that_leaves_the_part_is_a_warning_with_its_place() {
         .collect();
     assert_eq!(off.len(), 1, "{:?}", p.diagnostics);
     assert!(off[0].contains("leave part `model`"), "{off:?}");
+    // As a length (M2m.15): the 20 mm from the part's edge at x = 40 to the curve's end, to
+    // within one sample (the last sample stands for no step of its own).
+    let along: f64 = off[0]
+        .split("along ")
+        .nth(1)
+        .and_then(|r| r.split(" mm").next())
+        .and_then(|n| n.parse().ok())
+        .expect("a length");
+    assert!((along - 20.0).abs() < 0.1, "{along}: {}", off[0]);
     assert!(
         off[0].contains("beyond the edge nothing is engraved"),
         "{off:?}"

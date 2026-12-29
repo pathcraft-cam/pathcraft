@@ -237,7 +237,11 @@ fn the_start_depth_lowers_the_walls_and_the_cone_cuts_above_it() {
         // The outline lies `start` below the top, and the stock top stands well outside it.
         let z = top_at(&mesh, v(10.0, 3.0)).unwrap();
         assert!((z + start).abs() < 1e-9, "{z}");
-        assert_eq!(top_at(&mesh, v(1.0, 19.0)), Some(0.0));
+        // Snap rounded (D142), the flat top's fan reaches corners where the cone meets it,
+        // placed up to half a pixel into the cone: it may lie below the top there by the cone's
+        // slope over that, never above it.
+        let z = top_at(&mesh, v(1.0, 19.0)).unwrap();
+        assert!(z <= 0.0 && z > -crate::terrain::SNAP, "{z}");
     }
 }
 

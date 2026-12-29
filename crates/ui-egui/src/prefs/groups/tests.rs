@@ -580,3 +580,14 @@ fn a_row_not_in_the_table_is_never_drawn() {
     assert!(!f.show(crate::prefs::UNITS));
     assert_eq!(drawn, ["A row nobody listed", crate::prefs::UNITS]);
 }
+
+/// M2m.15: the machine list names each machine's heads, from `machine.list`.
+#[test]
+fn the_machine_list_names_the_heads() {
+    assert_eq!(heads_text(&json!({ "heads": ["spindle"] })), "spindle");
+    assert_eq!(
+        heads_text(&json!({ "heads": ["spindle", "laser"] })),
+        "spindle + laser"
+    );
+    assert_eq!(heads_text(&json!({})), "heads not known");
+}
