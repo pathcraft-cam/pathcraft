@@ -14,6 +14,7 @@
 
 use std::fmt;
 
+use pathcraft_geom::Aabb2;
 use pathcraft_geom::GeomError;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vertex;
@@ -581,12 +582,33 @@ pub fn read(
     }
 
     let mut units: Option<(Units, usize)> = None;
+    // The drawing extents (M2m.13), in the file's units: `$EXTMIN` and `$EXTMAX`, each a
+    // point of groups 10, 20 (and 30).
+    let (mut ext_min, mut ext_max): (Option<Vec2>, Option<Vec2>) = (None, None);
     for (name, body) in &sections {
         if *name != "HEADER" {
             continue;
         }
         let mut j = 0;
         while let Some(p) = body.get(j) {
+            if p.code == 9 && matches!(p.value.trim(), "$EXTMIN" | "$EXTMAX") {
+                let (mut x, mut y) = (None, None);
+                for q in body.iter().skip(j + 1).take_while(|q| q.code != 9) {
+                    match q.code {
+                        // A value that is no number names no page; the curves never
+                        // depend on it.
+                        10 => x = num(q).ok(),
+                        20 => y = num(q).ok(),
+                        _ => {}
+                    }
+                }
+                let at = x.zip(y).map(|(x, y)| Vec2::new(x, y));
+                if p.value.trim() == "$EXTMIN" {
+                    ext_min = at;
+                } else {
+                    ext_max = at;
+                }
+            }
             if p.code == 9 && p.value.trim() == "$INSUNITS" {
                 let v =
                     body.get(j + 1)
@@ -690,9 +712,18 @@ pub fn read(
     }
     let entities = r.c.curves;
     r.c.warnings.extend(extra);
-    let (drawing, warnings) =
+    let (mut drawing, warnings) =
         r.c.finish()
             .map_err(|ChainError { line, error }| DxfError::Geometry { line, error })?;
+    // Extents that are not a box with area (a program writes ±1e20 for an empty drawing) name
+    // no page.
+    drawing.page = ext_min.zip(ext_max).and_then(|(lo, hi)| {
+        let k = file_units.to_mm();
+        let (lo, hi) = (lo * k, hi * k);
+        let ok = |v: f64| v.is_finite() && v.abs() <= MAX_COORD;
+        (ok(lo.x) && ok(lo.y) && ok(hi.x) && ok(hi.y) && hi.x > lo.x && hi.y > lo.y)
+            .then_some(Aabb2 { min: lo, max: hi })
+    });
     Ok((
         drawing,
         DxfReport {

@@ -312,9 +312,11 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
   that a mirrored solid stays closed with outward normals. A drawing's transform may only turn
   it about Z, mirror it in its plane, scale it uniformly and move it (its arcs stay circular,
   its plane level); anything else is `unsupported`. A part's `anchor` (D87) is the point its
-  pose is expressed by: `file_zero` (the default) or a point of the part's box in its own frame
+  pose is expressed by: `file_zero` (the default), a point of the part's box in its own frame
   (file coordinates after unit conversion; `min`, `mid` or `max` along each of the file's axes),
-  so it moves and turns with the part. Its position is `M a + t`, where the transform `[M | t]`
+  or a drawing's point of its `page`, the page its file names (an SVG's `width` × `height` from
+  the `viewBox`'s corner, a DXF's `$EXTMIN` and `$EXTMAX`; a file that names none is an error at
+  the anchor, never its box instead; M2m.13), so it moves and turns with the part. Its position is `M a + t`, where the transform `[M | t]`
   puts that point; a pose turned about the anchor keeps it there (`part.transform`'s pivot
   `anchor`, its step `place`, `part.pose`). The anchor only says how the pose is read and typed:
   `transform` alone places the part, so changing the anchor never moves it, and no plan,

@@ -16,6 +16,7 @@
 
 use std::fmt;
 
+use pathcraft_geom::Aabb2;
 use pathcraft_geom::GeomError;
 use pathcraft_geom::Vec2;
 use pathcraft_geom::Vertex;
@@ -1204,6 +1205,11 @@ pub fn read(
         f: (vy + vh) * sx,
     };
 
+    // The page (M2m.13): the viewBox in mm, its bottom left corner the origin (`base`).
+    let page = Aabb2 {
+        min: Vec2::new(0.0, 0.0),
+        max: Vec2::new(w_mm, h_mm),
+    };
     let mut r = Reader::new(limits.max_vertices);
     // Depth-first in document order, with an explicit stack (no recursion on hostile nesting).
     let mut stack: Vec<(roxmltree::Node, Affine, usize)> = Vec::new();
@@ -1291,9 +1297,10 @@ pub fn read(
     }
     let shapes = r.c.curves;
     r.c.warnings.extend(extra);
-    let (drawing, warnings) =
+    let (mut drawing, warnings) =
         r.c.finish()
             .map_err(|ChainError { line, error }| SvgError::Geometry { line, error })?;
+    drawing.page = Some(page);
     Ok((
         drawing,
         SvgReport {
