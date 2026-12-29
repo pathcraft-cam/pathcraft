@@ -91,6 +91,7 @@ fn with_tabs(kind: OpKind) -> OpKind {
                 count: 4,
                 width: 8.0,
                 height: 2.0,
+                shape: pathcraft_job::TabShape::Rect,
             });
             OpKind::Profile(p)
         }

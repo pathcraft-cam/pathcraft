@@ -1151,6 +1151,8 @@ impl Shell {
             ctx.index = None;
         }
         ctx.regions = op["geometry"]["select"].get("regions").is_some();
+        ctx.reads_no_part =
+            op["geometry"].get("text").is_some() || op["kind"]["pocket"].get("clears").is_some();
         ctx.choose = self.choose_why_not(key, op);
         ctx.solid = self.op_part_is_solid(key, op);
     }

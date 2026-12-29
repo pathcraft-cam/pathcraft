@@ -325,9 +325,13 @@ fn the_tree_and_the_shortcuts_keep_to_their_keys() {
         "{:?}",
         focused_label(&h)
     );
-    // Escape leaves the tree: the plain keys fire again.
+    // Escape leaves the tree: the plain keys fire again, the view's with the pointer over it
+    // (M2m.15).
     key(&mut h, Key::Escape);
     assert!(h.ctx.memory(|m| m.focused()).is_none());
+    let canvas = h.state().view().canvas().unwrap();
+    h.hover_at(canvas.center());
+    h.run();
     key(&mut h, Key::Num1);
     assert_ne!(h.state().view().camera().yaw, 1.0);
 }

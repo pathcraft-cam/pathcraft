@@ -67,6 +67,9 @@ pub(crate) struct OpContext {
     /// An inlay's plug (M5.40): its row of what it shares with its pocket
     /// (`crate::inlay::plug_row`), shown in place of the values the plug takes from it.
     pub plug: Option<Field>,
+    /// The operation reads no part (M2m.15): engraved text, or a pocket that clears a
+    /// V-carving; its part choice is never required.
+    pub reads_no_part: bool,
     /// The operation's part is a 3D part (STL, STEP or 3MF; M2m.2): a profile's or a pocket's
     /// bottom then defaults to the part's, as the job format has it.
     pub solid: bool,
@@ -202,7 +205,15 @@ pub(crate) const FACES_NOTE: &str = "The waterline cuts only near the chosen fac
 /// The fields of an operation of `kind`.
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let k = format!("/kind/{kind}");
-    let mut part_options = vec![String::new()];
+    // With several parts the validator needs the part named (M2m.15): every kind but facing,
+    // and but engraved text and a pocket clearing a V-carving, which read none.
+    let several = c.parts.len() > 1;
+    let part_required = several && kind != "facing" && !c.reads_no_part;
+    let mut part_options = if part_required {
+        Vec::new()
+    } else {
+        vec![String::new()]
+    };
     part_options.extend(c.parts.iter().cloned());
 
     let mut tool = Field::new("Tool", "/tool", Kind::Choice(c.tools.to_vec()))
@@ -386,7 +397,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         "/geometry/part",
         Kind::Choice(part_options),
     )
-    .default_text("default (the only part)")
+    .default_text(if several {
+        "none: choose a part"
+    } else {
+        "default (the only part)"
+    })
     .hint("The part whose geometry is cut")
     .tooltip(
         "Needed when the job has more than one part. Profile, pocket, chamfer and drill read \
@@ -584,8 +599,20 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                             Field::req("Tab height (mm)", "/height")
                                 .hint("How high a tab stands above the bottom")
                                 .tooltip(
-                                    "Above 0. The levels below the tab top skip the tabs; \
-                                     above it the profile cuts all round.",
+                                    "Above 0. The levels below the tab top leave the tabs \
+                                     standing; above it the profile cuts all round.",
+                                ),
+                            choices("Tab shape", "/shape", &labels::TAB_SHAPE, "rect")
+                                .hint("The tab's section along the curve")
+                                .tooltip(
+                                    "Rectangle: the tab height over its whole width; the \
+                                     levels below the tab top stop at the tab. Triangle: \
+                                     rising from the bottom at both ends to the tab height \
+                                     at the middle, easier to break off; the tool climbs and \
+                                     descends its flanks at feed, so they may be no steeper \
+                                     than the tool may ramp (its max ramp angle; without \
+                                     one, any angle if it cuts at its centre, none if not). \
+                                     Flat end mills only.",
                                 ),
                         ],
                     },
