@@ -651,3 +651,164 @@ fn sections_at_an_odd_angle_hold_the_material_and_stay_regions() {
         assert!(holes > 100, "at {at}°: only {holes} samples fell in a hole");
     }
 }
+
+/// A small deterministic generator (xorshift64*): the same numbers on every run and platform.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// A number in [lo, hi).
+    fn range(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (hi - lo) * ((self.next() >> 11) as f64 / (1u64 << 53) as f64)
+    }
+
+    fn pick<T: Copy>(&mut self, of: &[T]) -> T {
+        of[(self.next() % of.len() as u64) as usize]
+    }
+}
+
+/// One random cut: its index angle, its cutter (a ball or a flat end mill of radius `r`) and
+/// its tool positions, sampled every `STEP` along its polyline.
+struct RandomCut {
+    deg: f64,
+    ball: bool,
+    r: f64,
+    points: Vec<Vec3>,
+    samples: Vec<Vec3>,
+}
+
+/// How far apart a random cut's tool positions are sampled, and how far a point must stay
+/// clear of every sampled position to count as standing (more than the sampling can miss).
+const STEP: f64 = 0.1;
+const CLEAR: f64 = 0.15;
+
+impl RandomCut {
+    fn new(rng: &mut Rng) -> Self {
+        let n = 2 + (rng.next() % 3) as usize;
+        let points: Vec<Vec3> = (0..n)
+            .map(|_| {
+                v(
+                    rng.range(-2.0, 42.0),
+                    rng.range(-12.0, 12.0),
+                    rng.range(-9.0, 11.0),
+                )
+            })
+            .collect();
+        let mut samples = Vec::new();
+        for w in points.windows(2) {
+            let k = ((w[1] - w[0]).length() / STEP).ceil().max(1.0) as usize;
+            samples.extend((0..=k).map(|i| w[0] + (w[1] - w[0]) * (i as f64 / k as f64)));
+        }
+        RandomCut {
+            deg: rng.pick(&[0.0, 50.0, 90.0, 200.0]),
+            ball: rng.next().is_multiple_of(2),
+            r: rng.pick(&[1.0, 1.5, 2.0, 3.0]),
+            points,
+            samples,
+        }
+    }
+
+    fn cut(&self) -> Arc<Cut> {
+        let mut t = flat(2.0 * self.r);
+        if self.ball {
+            t.cutter = Cutter::Ball { d: 2.0 * self.r };
+        }
+        cut(t, vec![chain(self.points.clone())])
+    }
+
+    /// Whether the workpiece point `q` is clear of the cutter, grown by [`CLEAR`], at every
+    /// sampled position.
+    fn clear_of(&self, q: Vec3) -> bool {
+        let p = frame(self.deg).point(q);
+        let grown = self.r + CLEAR;
+        self.samples.iter().all(|t| {
+            let d = (p.xy() - t.xy()).length();
+            if d >= grown {
+                return true;
+            }
+            // The grown cutter's lower envelope above its tip.
+            let under = if self.ball {
+                grown - (grown * grown - d * d).sqrt()
+            } else {
+                0.0
+            };
+            p.z <= t.z - CLEAR + under
+        })
+    }
+}
+
+/// The reviewer's invariant on random cuts: sloped moves, ball and flat cutters of several
+/// radii, at several index angles, read at angles that line up with some of them and at odd
+/// ones. Every random point that clearly stands is in the reader's slices and does not stand
+/// above the reader's heightfield.
+#[test]
+fn random_sloped_and_ball_cuts_never_lose_standing_material() {
+    let mut rng = Rng(0x00C0_FFEE_D174_0736);
+    let (mut standing, mut cut_away) = (0usize, 0usize);
+    for trial in 0..12 {
+        let n = 2 + (rng.next() % 4) as usize;
+        let cuts: Vec<RandomCut> = (0..n).map(|_| RandomCut::new(&mut rng)).collect();
+        let positions: Vec<Arc<Position>> = [0.0, 50.0, 90.0, 200.0]
+            .into_iter()
+            .filter(|deg| cuts.iter().any(|c| c.deg == *deg))
+            .map(|deg| {
+                position(
+                    deg,
+                    cuts.iter()
+                        .filter(|c| c.deg == deg)
+                        .map(RandomCut::cut)
+                        .collect(),
+                )
+            })
+            .collect();
+        for at in [17.0, 133.0, 180.0, 270.0] {
+            let stock = bar_at(at);
+            let ip = reader(at, positions.clone());
+            let slices = ip.carried().unwrap().slices(OP, stock).unwrap();
+            let hf = ip.heightfield_bounded(UnitVec3::Z, 0.5, 0.02).unwrap();
+            let back = frame(at).inverse();
+            let b = bar();
+            for _ in 0..600 {
+                let p = v(
+                    rng.range(stock.min.x, stock.max.x),
+                    rng.range(stock.min.y, stock.max.y),
+                    rng.range(stock.min.z, stock.max.z),
+                );
+                let q = back.point(p);
+                let inside = q.x >= b.min.x
+                    && q.x <= b.max.x
+                    && q.y.abs() <= b.max.y
+                    && q.z.abs() <= b.max.z;
+                if !inside {
+                    continue;
+                }
+                if !cuts.iter().all(|c| c.clear_of(q)) {
+                    cut_away += 1;
+                    continue;
+                }
+                standing += 1;
+                let spans = slices.spans_at(p.xy());
+                assert!(
+                    spans.iter().any(|s| s[0] <= p.z && p.z <= s[1]),
+                    "trial {trial}, at {at}°: {p:?} stands and is not in {spans:?}"
+                );
+                let bound = hf.bound_in_disc(p.xy(), 0.0).unwrap();
+                assert!(
+                    bound >= p.z,
+                    "trial {trial}, at {at}°: {p:?} stands above the heightfield's {bound}"
+                );
+            }
+        }
+    }
+    // The cuts took a real share of the samples, and most samples stand.
+    assert!(
+        standing > 10_000 && cut_away > 1_000,
+        "{standing} {cut_away}"
+    );
+}
