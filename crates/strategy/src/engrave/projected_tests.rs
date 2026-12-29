@@ -90,6 +90,7 @@ fn ctx(part: Mesh, curves: Vec<Polyline>, cutter: Cutter, top: f64) -> Context {
         wcs_origin: Vec3::ZERO,
         part_top: Some(top),
         heights: Heights::default(),
+        min_core: pathcraft_job::MIN_CORE_DEFAULT,
         safe_z: top + 5.0,
         planar: Some(curves),
         solid: Some(Arc::new(part)),

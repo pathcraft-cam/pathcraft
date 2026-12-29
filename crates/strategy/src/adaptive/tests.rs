@@ -58,6 +58,7 @@ fn ctx(curves: Vec<Polyline>) -> Context {
             bottom: Some(-1.5),
             ..Heights::default()
         },
+        min_core: pathcraft_job::MIN_CORE_DEFAULT,
         safe_z: 5.0,
         planar: Some(curves),
         solid: None,

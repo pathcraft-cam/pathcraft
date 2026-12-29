@@ -79,6 +79,7 @@ fn ctx(cutter: Cutter) -> Context {
         wcs_origin: Vec3::ZERO,
         part_top: None,
         heights: Heights::default(),
+        min_core: pathcraft_job::MIN_CORE_DEFAULT,
         safe_z: 17.0,
         planar: None,
         solid: None,
@@ -1200,4 +1201,45 @@ fn off_part_stretches_at_the_ends_of_the_passes_are_counted() {
     )
     .unwrap();
     assert_eq!(gaps(&end), 7);
+}
+
+/// The core around the axis (architecture §12.1): a tip nearer to the axis than `min_core` is
+/// an error at the field, naming it and the place; a smaller `min_core` plans the same part.
+#[test]
+fn a_tip_below_min_core_is_an_error_naming_it() {
+    let core = pathcraft_job::MIN_CORE_DEFAULT;
+    let p = finish(2.0, RotaryPasses::Around);
+    // A pin half the core thick: the ball's tip would ride on it, inside the core.
+    let pin = bar(0.0, 30.0, 0.5 * core);
+    let c = ctx(BALL);
+    assert_eq!(c.min_core, core);
+    let e = plan_err(&p, &c, &machine(), &pin, 12.0);
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (code::INVALID_VALUE, "/setups/0/operations/0/min_core")
+    );
+    assert!(e.message.contains("`min_core`"), "{}", e.message);
+    assert!(e.message.contains("joint A"), "{}", e.message);
+    // The same pin with a core a quarter of the default: planned, every tip outside it.
+    let mut small = ctx(BALL);
+    small.min_core = 0.25 * core;
+    let plan = super::plan(&p, &small, &machine(), &pin, 12.0).unwrap();
+    let mut low = f64::INFINITY;
+    for pt in plan.toolpath.chains.iter().flat_map(|ch| ch.points.iter()) {
+        low = low.min(v3(0.0, pt.pose.p.y, pt.pose.p.z).length());
+    }
+    assert!(low >= small.min_core && low <= 0.5 * core + 1e-9, "{low}");
+    // A bar twice the core thick plans with the default.
+    super::plan(&p, &c, &machine(), &bar(0.0, 30.0, 2.0 * core), 12.0).unwrap();
+    // A core that is no distance is refused at the field, whatever the part.
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let mut c = ctx(BALL);
+        c.min_core = bad;
+        let e = plan_err(&p, &c, &machine(), &cylinder(), 12.0);
+        assert_eq!(
+            (e.code, e.pointer.as_str()),
+            (code::INVALID_VALUE, "/setups/0/operations/0/min_core"),
+            "{bad}"
+        );
+    }
 }

@@ -119,6 +119,7 @@ fn ctx(curves: Vec<Polyline>, tool: Tool) -> Context {
         wcs_origin: Vec3::ZERO,
         part_top: Some(0.0),
         heights: Heights::default(),
+        min_core: pathcraft_job::MIN_CORE_DEFAULT,
         safe_z: 5.0,
         planar: Some(curves),
         solid: None,

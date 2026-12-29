@@ -17,7 +17,9 @@
 //! (`pathcraft_kin::fk`): the axis points from the rotary axis to the tip, perpendicular to it.
 //! Every point carries q in degrees, unwrapped, as its joint hint. A tip within
 //! `ir::ARC_RADIUS_TOL` of the rotary axis (or beyond it, the part not surrounding the axis
-//! there) is an error (D143). The policy must be `radial` on a chain with exactly one part-side
+//! there) is an error (D143), and so is a tip nearer to the axis than the operation's `min_core`
+//! (architecture §12.1, "A core around the axis"): a pass around the axis there would part the
+//! workpiece. The policy must be `radial` on a chain with exactly one part-side
 //! rotary joint whose direction is perpendicular to the tool axis +Z (exactly: the radial axes
 //! must be reachable), else `unsupported_axis_mode`.
 //!
@@ -232,6 +234,8 @@ enum Stop {
     Budget,
     /// A tip within `ARC_RADIUS_TOL` of the axis, or beyond it, at this place.
     OnAxis(Param, f64),
+    /// A tip nearer to the axis than the operation's `min_core`, at this place.
+    BelowCore(Param, f64),
     /// No unit tool axis at this joint angle (radians).
     NoAxis(f64),
     /// The command's cancellation token (or another error of `checkpoint`).
@@ -259,6 +263,8 @@ struct Tracer<'a> {
     turn: &'a Turn,
     grown: Cutter,
     a_z: f64,
+    /// The operation's `min_core`: the nearest the tip may come to the axis.
+    core: f64,
     /// The lowest tip radius the shank and holder allow.
     floor: f64,
     /// The cylinder the samples are spaced on (the stock's reach).
@@ -280,6 +286,12 @@ impl<'a> Tracer<'a> {
             && r <= ARC_RADIUS_TOL
         {
             return Err(Stop::OnAxis(at, r));
+        }
+        // `!(r >= core)`: a NaN radius stops here too.
+        if let Some(r) = rho
+            && !(r >= self.core)
+        {
+            return Err(Stop::BelowCore(at, r));
         }
         Ok(Sample { at, rho })
     }
@@ -662,6 +674,14 @@ pub fn plan(
     };
     let a_xy = allowance(h.allowance_xy, "allowance_xy")?;
     let a_z = allowance(h.allowance_z, "allowance_z")?;
+    let core = ctx.min_core;
+    if !(core.is_finite() && core > 0.0) {
+        return Err(fail(
+            code::INVALID_VALUE,
+            "/min_core",
+            format!("{core} is not a finite distance above 0 (mm)"),
+        ));
+    }
     if !matches!(ctx.select, Selection::All) {
         return Err(fail(
             code::UNSUPPORTED,
@@ -897,6 +917,7 @@ pub fn plan(
         turn: &turn,
         grown,
         a_z,
+        core,
         floor,
         r_space: r_s,
         drops: 0,
@@ -934,6 +955,21 @@ pub fn plan(
                 turn.name,
                 num(rho),
                 ARC_RADIUS_TOL
+            ),
+        ),
+        Stop::BelowCore(at, rho) => fail(
+            code::INVALID_VALUE,
+            "/min_core",
+            format!(
+                "at {} mm along the rotary axis and {}° of joint {} the tool's tip would stand \
+                 {} mm from the axis, nearer than `min_core` ({} mm): a pass around the axis \
+                 there would part the workpiece; leave more material around the axis \
+                 (`heights.allowance_z`), or set a smaller `min_core`",
+                num(at.x),
+                num(deg(at.q)),
+                turn.name,
+                num(rho),
+                num(core)
             ),
         ),
     };

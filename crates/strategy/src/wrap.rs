@@ -54,6 +54,12 @@
 //! holes move only along the tool axis, so no move carries the footprint across the axis and
 //! a drill is not held to it (a cross hole may reach the axis itself).
 //!
+//! **The core (§12.1, "Depth").** At the axis the unrolled plane ends, and a turn of the joint
+//! with the cutter there parts the workpiece: a profile, pocket or engraving whose lowest point
+//! lies nearer to the axis than the operation's `min_core` is an error at its bottom, checked
+//! before the footprint (whose excess is unbounded there). A drill is not held to it, for the
+//! footprint's reason.
+//!
 //! The room a chain reports maps with it: `material_above` is the plane's material top less the
 //! entry's height (both radial), the waste side is the same seen down the tool axis (the map
 //! does not mirror), and the lead room stays on the plane, where linking lays the leads out.
@@ -413,6 +419,7 @@ pub fn plan_wrapped(
     // A drilled hole moves only along its tool axis: no move carries the footprint across the
     // axis, so its excess does not apply.
     if !matches!(kind, OpKind::Drill(_)) {
+        core(&plan.toolpath.chains, wrap, ctx.min_core, op)?;
         footprint(&plan.toolpath.chains, wrap, d / 2.0, op)?;
     }
     let mut chains = Vec::with_capacity(plan.toolpath.chains.len());
@@ -460,6 +467,43 @@ fn diagnostic_on_cylinder(mut d: Diagnostic, wrap: &Wrap) -> Diagnostic {
          it at the wrap radius)",
     );
     d
+}
+
+/// The core check (module note): the smallest radius the chains reach is at least `min_core`.
+fn core(chains: &[Chain], wrap: &Wrap, min_core: f64, op: &str) -> Result<(), StrategyError> {
+    if !(min_core.is_finite() && min_core > 0.0) {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{op}/min_core"),
+            format!("{min_core} is not a finite distance above 0 (mm)"),
+        ));
+    }
+    let low = chains
+        .iter()
+        .flat_map(|c| c.points.iter())
+        .map(|p| p.z)
+        .fold(f64::INFINITY, f64::min);
+    if low == f64::INFINITY {
+        return Ok(());
+    }
+    let rho = wrap.radius + low;
+    if rho >= min_core {
+        return Ok(());
+    }
+    Err(StrategyError::new(
+        code::INVALID_VALUE,
+        format!("{op}/heights/bottom"),
+        format!(
+            "the cut's floor, {:.3} mm below the wrap radius {:.3} mm, would lie {rho:.3} mm from \
+             the axis of joint {}, nearer than `min_core` ({min_core:.3} mm): at the axis the \
+             unrolled plane ends, and a turn of the joint with the cutter there parts the \
+             workpiece; cut at most {:.3} mm deep, or set a smaller `min_core`",
+            -low,
+            wrap.radius,
+            wrap.joint,
+            wrap.radius - min_core
+        ),
+    ))
 }
 
 /// `ρ·asin(R/ρ) − R`: how much wider than the circle a radial tool of radius `R` cuts across the
