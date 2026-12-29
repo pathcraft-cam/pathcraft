@@ -164,6 +164,8 @@ pub(crate) enum Task {
     Calc(Box<crate::workspace::Calculation>),
     /// *Export G-code*: the setup and the sha256 of the files the G-code tab shows.
     Export { setup: String, shown: Vec<String> },
+    /// *Send to machine* (M2k.1): the file to write and the sender to start with it.
+    Send(Box<crate::send::Sending>),
     /// A playback opened; *Locate* then seeks it to its finding.
     Playback { locate: Option<Box<Finding>> },
     /// `command.run` of the control channel: the reply goes back on this channel.
@@ -312,6 +314,12 @@ impl Shell {
             Task::Export { setup, .. } => {
                 let words = self.setup_words(&setup);
                 self.cancel_note(format!("Export of {words} cancelled; nothing was written"));
+            }
+            Task::Send(s) => {
+                let words = self.setup_words(&s.setup);
+                self.cancel_note(format!(
+                    "Send to machine of {words} cancelled; nothing was started"
+                ));
             }
             Task::Playback { .. } => {
                 self.cancel_note("Opening the playback cancelled".to_owned());
@@ -496,6 +504,10 @@ impl Shell {
             Task::Calc(c) => self.calc_resume(*c, result),
             Task::Export { setup, shown } => {
                 self.export_written(&setup, &shown, result);
+                Next::Done
+            }
+            Task::Send(s) => {
+                self.send_written(*s, result);
                 Next::Done
             }
             Task::Playback { locate } => {

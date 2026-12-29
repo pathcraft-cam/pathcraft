@@ -110,6 +110,11 @@ pub const ACTIONS: &[Action] = &[
     calculate(crate::program_bar::CALCULATE_SETUP),
     calculate(crate::program_bar::CALCULATE_ALL),
     act(crate::program_bar::EXPORT, &["job.run"]),
+    // *Send to machine* (M2k.1, D148), in the ribbon and the Program's inspector: the program
+    // written as Export writes it, `job.run` with a file in the cache folder, then the user's
+    // G-code sender started with it, which is no command and is reachable from no command,
+    // MCP tool or control-channel method. Out of date, it asks first as Export does (D61).
+    act(crate::send::SEND, &["job.run"]),
     // The "Program out of date – recalculate?" prompt (D61): `job.run` calculates the setup,
     // then `job.run` with the output file exports what the oracle passed; a calculation that
     // fails verification exports nothing and reads its findings as Calculate does.

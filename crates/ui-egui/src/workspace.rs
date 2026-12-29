@@ -386,6 +386,9 @@ pub(crate) struct Workspace {
     /// picked faces (D169, `crate::replace_file`), each with the part's id: their editors say
     /// so while they stay switched off and select all of the part.
     pub lost_selection: std::collections::BTreeMap<String, String>,
+    /// The part whose *Replace file…* waits for its path (the dialog, or the path prompt
+    /// where the dialog failed, M2l.14).
+    pub replacing: Option<String>,
     /// The other rows hidden with their eye: a setup's stock and the groups (the parts, a
     /// setup, its properties, its operations), by row label ("Stock of top", "Parts of the
     /// job"). The same view state: a group hidden hides what is under it in the view, and

@@ -21,6 +21,7 @@ use crate::files::PART_FILTERS;
 use crate::files::directory;
 use crate::files::file_name;
 use crate::messages::Scope;
+use crate::path_prompt::PathFor;
 use egui::Ui;
 use pathcraft_engine::CommandError;
 use serde_json::Value;
@@ -88,8 +89,11 @@ impl Shell {
                 .or_else(|| self.start_dir(FileKind::Part)),
             file_name: None,
         };
-        if let Some(path) = self.pick(false, request) {
-            self.replace_file(id, &path);
+        // The part waits with the shell: the path may come from the path prompt later
+        // (M2l.14, where the dialog fails).
+        self.ws.replacing = Some(id.to_owned());
+        if let Some(path) = self.pick(PathFor::Replace, request) {
+            self.picked(PathFor::Replace, path);
         }
     }
 

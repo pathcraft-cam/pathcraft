@@ -68,7 +68,7 @@ fn f(p: &[f32; 3]) -> V3 {
 pub struct SegmentPick {
     /// The segment's index: in the preview, or in the playback path when `step` is set.
     pub index: usize,
-    /// Its move class (the preview's; `None` for the playback path).
+    /// Its move class (the preview's, or the playback path's from the post's line map).
     pub class: Option<MoveClass>,
     /// Rapid (G0) or not, for the playback path.
     pub rapid: bool,
@@ -674,7 +674,6 @@ impl PickScene {
         match filter.playback {
             _ if !segments => {}
             Some((sim, upto)) => {
-                let rapids = !filter.hidden.contains(&MoveClass::Rapid);
                 let n = sim.classes.len();
                 let boxes = match &self.playback_boxes {
                     Some((m, b)) if *m == n => b.as_slice(),
@@ -682,12 +681,7 @@ impl PickScene {
                 };
                 let lines = near_lines(boxes, &plane, p, tol, n)
                     .take_while(|&i| i < upto)
-                    .filter(|&i| {
-                        sim.classes.get(i).is_some_and(|&c| {
-                            let c = c & !ARC_FLAG;
-                            c == seg::FEED || (c == seg::RAPID && rapids)
-                        })
-                    })
+                    .filter(|&i| sim.move_of(i).is_some_and(|c| !filter.hidden.contains(&c)))
                     .filter_map(|i| {
                         let a = sim.points.get(i)?;
                         let b = sim.points.get(i + 1)?;
@@ -1309,7 +1303,7 @@ fn playback_segment(sim: &SimData, i: usize) -> Option<SegmentPick> {
     let step = k.checked_add(1).filter(|&s| s <= sim.steps())?;
     Some(SegmentPick {
         index: i,
-        class: None,
+        class: sim.move_of(i),
         rapid: c == seg::RAPID,
         op: None,
         line: sim.line_at(step),

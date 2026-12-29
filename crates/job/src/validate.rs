@@ -1243,13 +1243,11 @@ impl Job {
         }
     }
 
-    /// A finish that follows the part in one pass (`dropcutter`, `rotary_finish`), described
-    /// as `what`: its `stepover` at `field` is in mm, above 0 and at most the tool's diameter,
-    /// and it takes no `top` or `step_down`.
-    fn one_pass_finish(
+    /// A finishing stepover in mm at `field`, of `what`: above 0 and at most the tool's
+    /// effective diameter.
+    fn surface_stepover(
         &self,
         e: &mut Errors,
-        at: &str,
         op: &Operation,
         field: &str,
         stepover: f64,
@@ -1273,6 +1271,21 @@ impl Job {
                 ),
             );
         }
+    }
+
+    /// A finish that follows the part in one pass (`dropcutter`, `rotary_finish`), described
+    /// as `what`: its `stepover` at `field` is in mm, above 0 and at most the tool's diameter,
+    /// and it takes no `top` or `step_down`.
+    fn one_pass_finish(
+        &self,
+        e: &mut Errors,
+        at: &str,
+        op: &Operation,
+        field: &str,
+        stepover: f64,
+        what: &str,
+    ) {
+        self.surface_stepover(e, op, field, stepover, what);
         let ha = ptr(at, "heights");
         for (name, v) in [("top", op.heights.top), ("step_down", op.heights.step_down)] {
             if v.is_some() {
@@ -1395,7 +1408,11 @@ impl Job {
                 false
             }
             OpKind::Waterline(w) => {
-                slope(e, ptr(&ptr(&kind, "waterline"), "slope"), &w.slope);
+                let wa = ptr(&kind, "waterline");
+                slope(e, ptr(&wa, "slope"), &w.slope);
+                if let Some(s) = w.stepover {
+                    self.surface_stepover(e, op, &ptr(&wa, "stepover"), s, "a waterline");
+                }
                 false
             }
             OpKind::RotaryRough(r) => {

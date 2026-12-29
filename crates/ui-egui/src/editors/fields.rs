@@ -914,10 +914,23 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             ],
         ),
         "waterline" => (
-            vec![slope_field(
-                &k,
-                "waterline from 45°, beside a raster up to 45°",
-            )],
+            vec![
+                slope_field(&k, "waterline from 45°, beside a raster up to 45°"),
+                // M2m.9: the levels spaced by the surface's slope.
+                Field::num("Stepover along surface (mm)", &format!("{k}/stepover"))
+                    .default_text("from the step down")
+                    .hint(&format!(
+                        "Distance between levels along the surface, in {}",
+                        c.units.length()
+                    ))
+                    .tooltip(
+                        "Empty (the default): the levels lie evenly, at most the step down \
+                         apart. Set: they lie closer over shallow faces, so that at most this \
+                         much of the surface lies between two levels (this times the sine of \
+                         the slope apart), and still at most the step down apart. Above 0 and \
+                         at most the tool diameter.",
+                    ),
+            ],
             vec![
                 dir(),
                 Field::new("Flat-area levels", &format!("{k}/flat_levels"), Kind::Bool)

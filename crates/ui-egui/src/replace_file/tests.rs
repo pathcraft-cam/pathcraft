@@ -211,6 +211,31 @@ fn a_pocket_without_a_face_left_stays_off_and_cannot_be_switched_on() {
     );
 }
 
+/// Where the file dialog fails, the path prompt takes the new file's path (M2l.14) and the
+/// replacement goes on for the part it was asked for.
+#[test]
+fn a_failed_dialog_takes_the_path_typed() {
+    use crate::harness::FakeDialog;
+    use crate::path_prompt::PATH_FIELD;
+    use crate::path_prompt::PATH_OK;
+    let mut h = open(&[(MOVED, step_box([100.0, 60.0, 20.0]))]);
+    let fake = FakeDialog::default();
+    fake.answer(crate::files::Picked::Failed("no portal".into()));
+    h.state_mut().files.dialog = Some(Box::new(fake));
+    let mut s = Script::new(&mut h);
+    s.click(REPLACE_FILE);
+    assert!(replaces(s.h).is_empty());
+    let prompt = s.shell().files.path_prompt.clone().unwrap();
+    assert_eq!(prompt.title, "Replace the part's file");
+    s.type_into(PATH_FIELD, MOVED);
+    s.click(PATH_OK);
+    assert_eq!(
+        replaces(s.h),
+        vec![json!({ "part": "block", "path": MOVED })]
+    );
+    assert_eq!(job_now(s.h)["parts"][0]["source"]["path"], json!(MOVED));
+}
+
 /// A file that does not read changes nothing and says why.
 #[test]
 fn a_file_that_does_not_read_changes_nothing() {

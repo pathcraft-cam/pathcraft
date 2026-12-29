@@ -26,6 +26,8 @@ use crate::busy::Task;
 use crate::icons::Icon;
 use crate::messages::Scope;
 use crate::messages::code;
+use crate::path_prompt::PathFor;
+use crate::path_prompt::PathPrompt;
 use crate::theme;
 use crate::theme::ActionButton;
 use egui::Ui;
@@ -147,6 +149,12 @@ pub trait Settings {
     /// the folder is made with its first file.
     fn store(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
     fn exists(&self, path: &str) -> bool;
+    /// Whether `path` is a folder that is there (M2l.14: a typed path naming one is refused).
+    /// A store that cannot tell says no.
+    fn is_dir(&self, path: &str) -> bool {
+        let _ = path;
+        false
+    }
     /// The names of the files stored in the folder `dir` of the store (`a.json`, without the
     /// folder), in any order; `None` when there is no such folder. Every store answers for
     /// itself: there is no default, since "no folder" starts the tool libraries anew.
@@ -420,6 +428,8 @@ pub(crate) struct Files {
     pub examples: Vec<Example>,
     /// Where the examples were looked for and why there are none, for the start screen.
     pub examples_note: Option<String>,
+    /// The path typed where the dialog failed (M2l.14), while it is asked for.
+    pub path_prompt: Option<crate::path_prompt::PathPrompt>,
 }
 
 /// The label prefixes of the start screen's (and the Open recent menu's) rows; the rest of the
@@ -529,9 +539,14 @@ impl Shell {
         }
     }
 
-    /// Whether a recent file is still there.
-    fn exists(&self, path: &str) -> bool {
+    /// Whether a file is there (a recent one, a save path typed into the path prompt).
+    pub(crate) fn exists(&self, path: &str) -> bool {
         self.files.settings.as_ref().is_some_and(|s| s.exists(path))
+    }
+
+    /// Whether `path` is a folder that is there.
+    pub(crate) fn is_dir(&self, path: &str) -> bool {
+        self.files.settings.as_ref().is_some_and(|s| s.is_dir(path))
     }
 
     /// Why the dialog buttons are disabled, if they are.
@@ -548,9 +563,11 @@ impl Shell {
         self.msgs.push(Severity::Error, code, text, None, None);
     }
 
-    /// Asks the dialog for a path; a cancel is `None`, a failure is an error of the action
-    /// under way.
-    pub(crate) fn pick(&mut self, save: bool, request: DialogRequest) -> Option<String> {
+    /// Asks the dialog for a path for `for_`; a cancel is `None`, a failure is an error of the
+    /// action under way and opens the path prompt (M2l.14), whose answer goes to
+    /// [`Shell::picked`].
+    pub(crate) fn pick(&mut self, for_: PathFor, request: DialogRequest) -> Option<String> {
+        let save = for_.save();
         let Some(d) = self.files.dialog.as_mut() else {
             self.file_error(
                 code::NO_FILE_DIALOG,
@@ -578,8 +595,9 @@ impl Shell {
             Picked::Failed(e) => {
                 self.file_error(
                     code::FILE_DIALOG_FAILED,
-                    format!("the file dialog failed: {e}; drop the file onto the window instead"),
+                    format!("the file dialog failed: {e}; type the path instead"),
                 );
+                self.files.path_prompt = Some(PathPrompt::new(for_, &request));
                 None
             }
         }
@@ -621,8 +639,8 @@ impl Shell {
                 .or_else(|| self.start_dir(FileKind::Job)),
             file_name: None,
         };
-        if let Some(path) = self.pick(false, request) {
-            self.open_file(&path, FileKind::Job);
+        if let Some(path) = self.pick(PathFor::Open, request) {
+            self.picked(PathFor::Open, path);
         }
     }
 
@@ -639,8 +657,8 @@ impl Shell {
                 .or_else(|| self.start_dir(FileKind::Part)),
             file_name: None,
         };
-        if let Some(path) = self.pick(false, request) {
-            self.open_file(&path, FileKind::Part);
+        if let Some(path) = self.pick(PathFor::Import, request) {
+            self.picked(PathFor::Import, path);
         }
     }
 
@@ -665,21 +683,45 @@ impl Shell {
             directory: self.save_dir(),
             file_name: Some(file_name),
         };
-        let Some(mut path) = self.pick(true, request) else {
-            return;
-        };
-        match extension(&path).as_str() {
-            "" => path.push_str(".pcjob.json"),
-            "json" => {}
-            other => {
-                self.file_error(
-                    code::JOB_FILE_EXTENSION,
-                    format!("{path}: a job file ends in .json, not .{other}; nothing was saved"),
-                );
-                return;
+        if let Some(path) = self.pick(PathFor::SaveAs, request) {
+            self.picked(PathFor::SaveAs, path);
+        }
+    }
+
+    /// Goes on with the absolute `path` picked in a dialog, or typed into the path prompt, for
+    /// `for_`, within the action under way.
+    pub(crate) fn picked(&mut self, for_: PathFor, path: String) {
+        let mut path = save_path(for_, &path);
+        match for_ {
+            PathFor::Open => self.open_file(&path, FileKind::Job),
+            PathFor::Import => self.open_file(&path, FileKind::Part),
+            PathFor::SaveAs => {
+                match extension(&path).as_str() {
+                    "json" => {}
+                    other => {
+                        self.file_error(
+                            code::JOB_FILE_EXTENSION,
+                            format!(
+                                "{path}: a job file ends in .json, not .{other}; nothing was saved"
+                            ),
+                        );
+                        return;
+                    }
+                }
+                self.save_job_to(&path);
+            }
+            PathFor::Export => {
+                self.panel.export_path = std::mem::take(&mut path);
+                self.export();
+            }
+            PathFor::LibraryImport => self.import_library_from(&path),
+            PathFor::LibraryExport => self.export_library_to(&path),
+            PathFor::Replace => {
+                if let Some(id) = self.ws.replacing.take() {
+                    self.replace_file(&id, &path);
+                }
             }
         }
-        self.save_job_to(&path);
     }
 
     /// `job.save` to `path` (Save as, typed or picked); the file becomes a recent one.
@@ -739,14 +781,9 @@ impl Shell {
             directory: self.save_dir(),
             file_name: self.export_file_name(),
         };
-        let Some(mut path) = self.pick(true, request) else {
-            return;
-        };
-        if extension(&path).is_empty() {
-            path.push_str(".nc");
+        if let Some(path) = self.pick(PathFor::Export, request) {
+            self.picked(PathFor::Export, path);
         }
-        self.panel.export_path = path;
-        self.export();
     }
 
     /// Opens a job file or imports a part, as `expected`: from a dialog (what it was asked
@@ -1232,6 +1269,22 @@ impl Shell {
                     }
                 });
             });
+    }
+}
+
+/// The path a save for `for_` writes: `path` with the extension a bare name gets (`.pcjob.json`
+/// for a job, `.nc` for G-code, `.json` for a tool library); other paths as they are.
+pub(crate) fn save_path(for_: PathFor, path: &str) -> String {
+    let add = match for_ {
+        PathFor::SaveAs => ".pcjob.json",
+        PathFor::Export => ".nc",
+        PathFor::LibraryExport => ".json",
+        PathFor::Open | PathFor::Import | PathFor::LibraryImport | PathFor::Replace => "",
+    };
+    if extension(path).is_empty() {
+        format!("{path}{add}")
+    } else {
+        path.to_owned()
     }
 }
 
