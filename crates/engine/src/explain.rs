@@ -821,6 +821,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Nothing to do; the stock is cleared to its edge and corners as before.",
     ),
     e(
+        "sliver_passes",
+        "Small passes left out",
+        "Offsetting a Z-level's region can leave small closed passes, such as one in a corner \
+         between two larger ones; where the level's other passes cut all the material such a \
+         pass would, it is left out, with its entry and retract.",
+        "Nothing to do; the level is cleared as before.",
+    ),
+    e(
         "small_leftover",
         "Leftover crumbs left",
         "A rest operation clears what earlier operations left, but leaves pieces smaller than \

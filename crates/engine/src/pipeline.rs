@@ -1221,7 +1221,8 @@ pub(crate) fn declared_scallop(op: &pathcraft_job::Operation, tool: &pathcraft_t
             pathcraft_tool::Cutter::Vbit { .. }
             | pathcraft_tool::Cutter::Chamfer { .. }
             | pathcraft_tool::Cutter::Engraver { .. }
-            | pathcraft_tool::Cutter::ThreadMill { .. } => 0.0,
+            | pathcraft_tool::Cutter::ThreadMill { .. }
+            | pathcraft_tool::Cutter::Drill { .. } => 0.0,
         },
         pathcraft_job::OpKind::Waterline(_) => match cutter {
             pathcraft_tool::Cutter::Ball { .. } => {
@@ -1235,7 +1236,8 @@ pub(crate) fn declared_scallop(op: &pathcraft_job::Operation, tool: &pathcraft_t
             pathcraft_tool::Cutter::Vbit { .. }
             | pathcraft_tool::Cutter::Chamfer { .. }
             | pathcraft_tool::Cutter::Engraver { .. }
-            | pathcraft_tool::Cutter::ThreadMill { .. } => 0.0,
+            | pathcraft_tool::Cutter::ThreadMill { .. }
+            | pathcraft_tool::Cutter::Drill { .. } => 0.0,
         },
         _ => 0.0,
     }

@@ -733,6 +733,18 @@ fn commands_end_stays_still(ppp: f32, height: f32) {
     );
 }
 
+/// M2m.2: the Verify tab's engagement lines say where a ball's engagement is measured.
+#[test]
+fn the_engagement_lines_say_where_a_ball_is_measured() {
+    let files = block_files();
+    let mut h = ui(&files);
+    open(&mut h, block_job(100.0, false));
+    click(&mut h, "Calculate all");
+    click(&mut h, "Verify");
+    h.get_by_label_contains("Largest radial engagement per operation");
+    h.get_by_label(crate::bottom_panel::ENGAGEMENT_NOTE);
+}
+
 /// M2l.13: example 15 with a third tab fails against its fixed two-tab model with gouges; the
 /// Verify tab says it is judged against that model, which may not match the edited operations,
 /// and *Judge against the drawing* removes the setup's `verify_part`, after which the program
