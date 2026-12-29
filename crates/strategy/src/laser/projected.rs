@@ -297,6 +297,10 @@ pub fn plan(
     let mut lifted = Found::default();
     let mut steepest = 0.0_f64;
     let mut defocused = Found::default();
+    // Whether the focus is out of focus at `defocused.first` because the Z axis held it above
+    // the surface there (a slope it cannot follow at the beam feed), not because the surface
+    // steps between two samples.
+    let mut first_by_slope = false;
     let mut samples_left = MAX_SAMPLES;
     let mut since_check = 0usize;
     let mut tick = |n: usize| -> Result<(), StrategyError> {
@@ -564,6 +568,11 @@ pub fn plan(
                     };
                     let e = (path(s.p) - s.z).abs();
                     if e > tol {
+                        if defocused.first.is_none() {
+                            // At a sample the path is never below the surface: the Z axis held
+                            // it above (the slope envelope, or a short move's rise).
+                            first_by_slope = true;
+                        }
                         defocused.add(s.p, e);
                     }
                     let mid = (s.p + t.p) * 0.5;
@@ -760,8 +769,9 @@ pub fn plan(
     // Beyond the tolerance the oracle blocks the program (D159): refused here, with why and
     // the ways out.
     if let Some(p) = defocused.first {
-        let (pointer, cause) = match (lifted.first, ctx.z_feed) {
-            (Some(_), Some(fz)) => (
+        // The cause at the first place out of focus: the Z axis there, or a step of the surface.
+        let (pointer, cause) = match (first_by_slope, ctx.z_feed) {
+            (true, Some(fz)) => (
                 format!("{op}/feeds/cut"),
                 format!(
                     "the surface rises or falls there faster than the machine's Z axis (max_feed \

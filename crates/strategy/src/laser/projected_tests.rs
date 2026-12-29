@@ -310,6 +310,8 @@ fn a_step_in_the_surface_out_of_focus_is_refused() {
     let e = plan_op(&kind(1, 0.0, 0.1), &c).unwrap_err();
     assert_eq!(e.code, code::FOCUS_ERROR);
     assert!(e.message.contains("tolerance 0.1 mm"), "{}", e.message);
+    // The Z axis at 500 mm/min holds the focus above the 4 mm step: the feed's cause.
+    assert_eq!(e.pointer, format!("{OP}/feeds/cut"));
     let p = plan_op(&kind(1, 0.0, 10.0), &c).unwrap();
     // At the samples (every 0.1 mm from x = 5) the focus is never below the surface; between
     // them it may cut the wall only within one spacing of it.
@@ -325,6 +327,43 @@ fn a_step_in_the_surface_out_of_focus_is_refused() {
     // The wide tolerance: the lift, no focus error.
     assert!(has(&p, code::FOCUS_SLOPE).is_some());
     assert!(has(&p, code::FOCUS_ERROR).is_none());
+}
+
+/// The cause named is the one at the first place out of focus. A low step at x = 10 that the
+/// Z axis follows from one sample to the next, but whose wall lies between them, comes first;
+/// a 6 mm step at x = 30 that the axis cannot follow comes later. The error names the step,
+/// with the focus tolerance and its advice, not the feed.
+#[test]
+fn the_first_place_out_of_focus_names_the_cause() {
+    // Nearly the beam feed: the axis rises `rise` over a 0.1 mm move.
+    let z_feed = 1499.9;
+    let rise = max_rise(0.1, 1500.0, z_feed);
+    assert!(rise > 0.3 && rise < 6.0, "{rise}");
+    let low = 0.8 * rise;
+    // A grid of 0.08 mm: the first wall rises from x = 10 to 10.08, between the samples at
+    // 10 and 10.1, so half way between them the surface lies `low / 8` above the path.
+    let f = move |x: f64, _: f64| {
+        if x < 10.03 {
+            5.0
+        } else if x < 30.03 {
+            5.0 + low
+        } else {
+            11.0 + low
+        }
+    };
+    let mut c = ctx(field(500, &f), vec![line((5.0, 10.0), (35.0, 10.0))]);
+    c.z_feed = Some(z_feed);
+    let tol = low / 16.0;
+    let e = plan_op(&kind(1, 0.0, tol), &c).unwrap_err();
+    assert_eq!(e.code, code::FOCUS_ERROR);
+    assert_eq!(
+        e.pointer,
+        format!("{OP}/kind/laser_line/onto/focus_tolerance")
+    );
+    assert!(e.message.contains("step or ridge"), "{}", e.message);
+    // The first place is at the first wall.
+    let at = e.details.iter().find_map(|d| d.at).unwrap();
+    assert!((at.x - 10.05).abs() < 0.06, "{at:?}: {}", e.message);
 }
 
 #[test]
