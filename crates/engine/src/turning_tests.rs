@@ -885,3 +885,62 @@ fn a_feed_held_at_the_joints_limit_can_stop_at_the_post() {
     assert_eq!(e.code, "feed_limit", "{e:?}");
     assert!(matches!(e.location, Some(Location::Op { .. })), "{e:?}");
 }
+
+/// The app's question and Calculate refuse a wrapped setup the reference derives no part for
+/// alike, at the same place (M2l.13's one rule): an indexed operation beside the wrapped
+/// pocket, at its tool axis; a wrapped engraving, at its kind; a wrapped outside profile, at
+/// its geometry.
+#[test]
+fn a_wrapped_setup_without_a_derived_part_is_refused_alike_by_both() {
+    let indexed = json!({ "id": "a90", "tool": "t", "kind": { "pocket": {} },
+        "tool_axis": { "indexed": { "joints": { "A": 90 } } }, "geometry": { "part": "d" },
+        "feeds": { "rpm": 18000, "cut": 600, "plunge": 200 }, "heights": { "bottom": -1 } });
+    let wrapped = |id: &str, kind: Value| wrapped_op(id, kind, json!({ "bottom": -1 }));
+    for (extra, pointer) in [
+        (indexed, "/setups/0/operations/1/tool_axis"),
+        (
+            wrapped("e", json!({ "engrave": {} })),
+            "/setups/0/operations/1/kind",
+        ),
+        (
+            wrapped("o", json!({ "profile": { "side": "outside" } })),
+            "/setups/0/operations/1/geometry",
+        ),
+    ] {
+        let mut f = pocket(3.0);
+        edit(&mut f, |j| {
+            j["setups"][0]["operations"]
+                .as_array_mut()
+                .unwrap()
+                .push(extra.clone());
+        });
+        let (_, bytes) = f.iter().find(|(name, _)| *name == "w/job.json").unwrap();
+        let job: Value = serde_json::from_slice(bytes).unwrap();
+        let app = crate::pipeline::drawing_judgement_refusal(&job, 0)
+            .unwrap_or_else(|| panic!("{pointer}: the app offers the drawing"));
+        let (c, _) = ctx(&f);
+        let loaded = loaded(&c);
+        let s: pathcraft_job::Setup = serde_json::from_value(job["setups"][0].clone()).unwrap();
+        let (field, message) = crate::pipeline::derived_part_refusal(&s).unwrap();
+        assert_eq!(format!("/setups/0{field}"), pointer);
+        assert_eq!(app, message);
+        // Calculate: the same refusal, at the same place of the job.
+        let g =
+            pipeline::generate(&c, &loaded, None).unwrap_or_else(|e| panic!("{pointer}: {e:?}"));
+        let machine = pipeline::machine(&c, &loaded).unwrap().clone();
+        let e = pipeline::verify_input_for(
+            &c,
+            &loaded,
+            &machine,
+            g.setup_index,
+            &g.context,
+            &g.parts,
+            g.start,
+        )
+        .map(|_| ())
+        .unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{pointer}: {e:?}");
+        assert_eq!(e.message, message, "{pointer}");
+        assert_eq!(e.location, Some(loaded.locate(pointer)), "{pointer}: {e:?}");
+    }
+}

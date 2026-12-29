@@ -1633,6 +1633,9 @@ fn verification_part(
             // (D33). What it does not model (an operation that is not wrapped among them, an
             // engraving, overlapping removals) is its `unsupported`, at its pointer.
             if wraps(s) {
+                if let Some((field, message)) = derived_part_refusal(s) {
+                    return Err(CommandError::new(code::UNSUPPORTED, message).at(at(&field)));
+                }
                 let drawings = drawings(parts, context.wcs_origin)?;
                 let view = |id: &str| -> Option<pathcraft_reference::PartView> {
                     Some(pathcraft_reference::PartView {
@@ -1703,16 +1706,79 @@ fn wraps(s: &pathcraft_job::Setup) -> bool {
         .any(|o| o.enabled && matches!(o.tool_axis, pathcraft_job::ToolAxis::Wrapped { .. }))
 }
 
+/// Why the reference's wrapped part (`pathcraft_reference::wrap`, "Where it stops") cannot be
+/// derived for setup `s`, as far as the setup alone says: every enabled operation is wrapped,
+/// about one joint with one radius, and is a pocket, an inside profile, a profile on the
+/// curves or a drill. The pointer within the setup is the one the reference refuses at. What
+/// it refuses from the drawing, the stock or the machine it says itself, at Calculate.
+fn wrapped_part_refusal(s: &pathcraft_job::Setup) -> Option<(String, String)> {
+    use pathcraft_job::OpKind;
+    use pathcraft_job::ProfileSide;
+    use pathcraft_job::ToolAxis;
+    let set = "set the setup's `verify_part` to an STL, STEP or 3MF model of the finished shape. \
+               Without a part to verify against no G-code is written";
+    let enabled = || s.operations.iter().enumerate().filter(|(_, o)| o.enabled);
+    let mut wrap: Option<(&str, Option<u64>)> = None;
+    for (j, o) in enabled() {
+        let ToolAxis::Wrapped { joint, radius } = &o.tool_axis else {
+            return Some((
+                format!("/operations/{j}/tool_axis"),
+                format!(
+                    "operation `{}` is not wrapped, and the part of a setup with wrapped \
+                     operations is derived only where all of them are; {set}",
+                    o.id
+                ),
+            ));
+        };
+        let this = (joint.as_str(), radius.map(f64::to_bits));
+        if wrap.is_some_and(|w| w != this) {
+            return Some((
+                format!("/operations/{j}/tool_axis"),
+                format!(
+                    "operation `{}` is wrapped about another joint or with another radius \
+                     than those before it, and the part is derived for one joint and one \
+                     radius; {set}",
+                    o.id
+                ),
+            ));
+        }
+        wrap = Some(this);
+    }
+    for (j, o) in enabled() {
+        let (field, what) = match &o.kind {
+            OpKind::Pocket(_) | OpKind::Drill(_) => continue,
+            OpKind::Profile(p) => match p.side {
+                ProfileSide::Inside | ProfileSide::On => continue,
+                ProfileSide::Outside => (
+                    "geometry",
+                    "is a wrapped outside profile, which removes the cylinder up to its ends"
+                        .to_owned(),
+                ),
+            },
+            other => ("kind", format!("is a wrapped {}", other.name())),
+        };
+        return Some((
+            format!("/operations/{j}/{field}"),
+            format!(
+                "operation `{}` {what}, and the part of a wrapped setup is derived from \
+                 pockets, inside profiles, profiles on the curves and drilling; {set}",
+                o.id
+            ),
+        ));
+    }
+    None
+}
+
 /// Why no part to verify against can be derived for setup `s`, whose operations work on
 /// drawings only: its pointer within the setup and the message; `None` when one can be. The
 /// one rule for Calculate (`verification_part`) and the app, which offers to judge a setup
 /// against its drawing only where this is `None` (M2l.13).
 ///
 /// A setup with a wrapped operation is judged against the reference's wrapped part instead
-/// (M7.7), which says itself what it does not model: nothing is held against it here.
+/// (M7.7): [`wrapped_part_refusal`] is the rule for it.
 pub fn derived_part_refusal(s: &pathcraft_job::Setup) -> Option<(String, String)> {
     if wraps(s) {
-        return None;
+        return wrapped_part_refusal(s);
     }
     // The derived part (D36) covers table setups only: a rotary setup's drawings are read in
     // the operation frames of their angles (D65), which the reference does not turn.
