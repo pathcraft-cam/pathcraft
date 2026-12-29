@@ -1507,7 +1507,13 @@ the exact check of item 4 as a smaller gate and a cross-check (D91).
        bounded by its depth alone, and a budget it exhausts is `unsupported`
        (`the_certificate_holds_off_the_offset_wall`,
        `a_nick_at_the_witness_prunes_limit_is_reported`,
-       `the_witness_counts_the_chord_inside_the_tool_only`).
+       `the_witness_counts_the_chord_inside_the_tool_only`). A line that turns about the
+       thread's axis (a helix posted without arcs is a run of them) is searched first on the
+       coaxial helix fitted through it, as a posted helix off the axis is, with the line's
+       stray from that helix (at most `tol.gouge/4`) added to every depth: a certificate
+       found there holds for the line, and where none is found the plain search decides
+       (`a_line_is_fitted_to_the_screw_within_its_stray`,
+       `a_chords_certificate_is_found_on_its_fitted_screw_or_by_the_plain_search`).
      - **The thread's end faces** are the rays', as planes normal to the Z rays: the annulus
        at `z_lo` and `z_hi` over the ring and the skin band (`tol.gouge`) on its air side.
        Only horizontal triangles at exactly those heights count. Over a skin the groove opens

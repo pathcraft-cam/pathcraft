@@ -545,6 +545,254 @@ fn the_certificate_holds_off_the_offset_wall() {
     }
 }
 
+/// #285: the exact check gives the same result on one thread and on several, field for field
+/// (gouges, continued moves, the first move past its budget, the evaluations): each move's
+/// search is its own, and what depends on the moves before is decided in program order. The
+/// program cuts a thread as chords, then runs a helix 0.1 mm too far out in two joined
+/// halves (a gouge and its continuation), then more chords; one move is skipped (the rays
+/// blamed it) and one is no thread mill's.
+#[test]
+fn the_exact_check_is_the_same_on_one_thread_and_on_several() {
+    let shape = mill(Some(0.125), None, 1, None);
+    let mills = BTreeMap::from([(2, shape)]);
+    let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
+    let t = spec();
+    let rise = screw_rise(&t);
+    let at = |e: f64, ang: f64| [e * m::cos(ang), e * m::sin(ang), -1.5 - c0 + rise * ang];
+    let mut moves = Vec::new();
+    let mut tag = 0;
+    let mut push = |path: MillPath| {
+        tag += 1;
+        moves.push(MillMove { tool: 2, path, tag });
+    };
+    for i in 0..3 {
+        let a = 0.3 + 0.1 * f64::from(i);
+        push(MillPath::Line(at(1.4, a), at(1.4, a + 0.1)));
+    }
+    for i in 0..2 {
+        push(MillPath::Helix(
+            Helix {
+                cx: 0.0,
+                cy: 0.0,
+                e: 1.5,
+                alpha0: 0.6 + 0.4 * f64::from(i),
+                sweep: 0.4,
+                z0: -1.5 - c0 + rise * (0.6 + 0.4 * f64::from(i)),
+                k: rise,
+            },
+            0.0,
+        ));
+    }
+    for i in 0..2 {
+        let a = 1.4 + 0.1 * f64::from(i);
+        push(MillPath::Line(at(1.4, a), at(1.4, a + 0.1)));
+    }
+    // A move of a tool that is no thread mill is passed over.
+    moves.push(MillMove {
+        tool: 9,
+        path: MillPath::Line(at(1.4, 0.0), at(1.4, 0.1)),
+        tag: 99,
+    });
+    // The part's mesh lies out of the tool's reach: the thread's wall is the surface here.
+    let bvh = solid_box(Vec3::new(50.0, 50.0, -10.0), Vec3::new(60.0, 60.0, 0.0));
+    let never = pathcraft_geom::Cancel::never();
+    let run = |threads: usize| {
+        let r = crate::par::with_threads(threads, || {
+            exact_gouges(
+                &mills,
+                &moves,
+                &BTreeSet::from([2]),
+                &[t],
+                &bvh,
+                0.01,
+                &never,
+            )
+        });
+        match r {
+            Ok(Ok(r)) => r,
+            other => panic!("{other:?}"),
+        }
+    };
+    let one = run(1);
+    for threads in [3, 8] {
+        assert_eq!(
+            format!("{:?}", run(threads)),
+            format!("{one:?}"),
+            "{threads}"
+        );
+    }
+    assert!(
+        one.gouges.contains_key(&4) && one.gouges.contains_key(&5),
+        "{:?}",
+        one.gouges
+    );
+    assert!(one.evals > 0 && one.unsupported.is_none());
+    // One checkpoint per move, on any number of threads; a token set at one of them ends the
+    // check there.
+    for threads in [1, 3] {
+        let token = pathcraft_geom::Cancel::new();
+        let late = pathcraft_geom::Cancel::after(moves.len() as u64 - 1);
+        let r = crate::par::with_threads(threads, || {
+            let skip = BTreeSet::new();
+            (
+                exact_gouges(&mills, &moves, &skip, &[t], &bvh, 0.01, &token).is_ok(),
+                exact_gouges(&mills, &moves, &skip, &[t], &bvh, 0.01, &late).is_err(),
+            )
+        });
+        assert_eq!(r, Ok((true, true)), "{threads}");
+        assert_eq!(token.checks(), moves.len() as u64, "{threads}");
+    }
+}
+
+/// #285: a line fitted to the thread's screw ([`chord_fit`]). Every tool position on the line
+/// lies within the stray of the fitted helix's position at the same polar angle: chords of
+/// a helix about the axis and about a point off it, long and short, rising and falling, both
+/// ways round. A line that does not turn about the axis (vertical, radial, through the axis)
+/// or strays past `tol/4` has no fit.
+#[test]
+fn a_line_is_fitted_to_the_screw_within_its_stray() {
+    let t = ThreadSpec {
+        axis_point: [3.0, -2.0, 0.0],
+        ..spec()
+    };
+    let (ax, ay) = (t.axis_point[0], t.axis_point[1]);
+    let tol = 0.01;
+    let mut g = Lcg(285);
+    let mut fitted = 0;
+    for n in 0..4000 {
+        let e = g.range(0.3, 4.0);
+        let a0 = g.range(-4.0, 4.0);
+        // Up to a sagitta of about tol/4 and past it.
+        let span = g.range(-1.0, 1.0) * 2.4 * (2.0 * 0.0025 / e).sqrt();
+        let (ox, oy) = (g.range(-0.002, 0.002), g.range(-0.002, 0.002));
+        let at = |ang: f64, z: f64| [ax + ox + e * m::cos(ang), ay + oy + e * m::sin(ang), z];
+        let (a, b) = (at(a0, -2.0), at(a0 + span, -2.0 + g.range(-0.3, 0.3)));
+        let Some((fit, stray)) = chord_fit(a, b, &t, tol) else {
+            continue;
+        };
+        fitted += 1;
+        assert!(stray <= 0.25 * tol, "{n}: {stray}");
+        assert_eq!((fit.cx, fit.cy), (ax, ay));
+        let line = Tip {
+            path: MillPath::Line(a, b),
+        };
+        let helix = Tip {
+            path: MillPath::Helix(fit, 0.0),
+        };
+        // The ends: the helix starts and ends at the line's polar angles and heights.
+        for (u, end) in [(0.0, a), (1.0, b)] {
+            let f = helix.at(u);
+            let ang = m::atan2(end[1] - ay, end[0] - ax);
+            let fa = m::atan2(f[1] - ay, f[0] - ax);
+            assert!((m::sin(ang - fa)).abs() < 1e-9 && (f[2] - end[2]).abs() < 1e-9);
+        }
+        let mut worst: f64 = 0.0;
+        for i in 0..=200 {
+            let q = line.at(f64::from(i) / 200.0);
+            let ang = m::atan2(q[1] - ay, q[0] - ax);
+            // The polar angle from the start, the way the helix turns.
+            let mut d = ang - fit.alpha0;
+            while d > std::f64::consts::PI {
+                d -= TAU;
+            }
+            while d < -std::f64::consts::PI {
+                d += TAU;
+            }
+            let v = d / fit.sweep;
+            assert!((-1e-9..=1.0 + 1e-9).contains(&v), "{n}: {v}");
+            let f = helix.at(v.clamp(0.0, 1.0));
+            worst = worst.max(hypot(hypot(q[0] - f[0], q[1] - f[1]), q[2] - f[2]));
+        }
+        assert!(worst <= stray, "{n}: {worst} > {stray}");
+        // The bound has little to spare: its radial part is reached (at the line's foot or an
+        // end), and its axial part is a small share of the line's rise.
+        assert!(stray <= worst + 0.05 * (b[2] - a[2]).abs() + 1e-6, "{n}");
+    }
+    assert!(fitted > 1000, "{fitted}");
+    let none = |a: [f64; 3], b: [f64; 3]| chord_fit(a, b, &t, tol).is_none();
+    // Vertical, radial, through the axis, a point, and a chord with a sagitta past tol/4.
+    assert!(none([ax + 1.4, ay, -2.0], [ax + 1.4, ay, -1.0]));
+    assert!(none([ax + 1.4, ay, -2.0], [ax + 1.5, ay, -2.0]));
+    assert!(none([ax + 1.4, ay, -2.0], [ax - 1.4, ay, -2.0]));
+    assert!(none([ax + 1.4, ay, -2.0], [ax + 1.4, ay, -2.0]));
+    assert!(none([ax + 1.4, ay - 0.2, -2.0], [ax + 1.4, ay + 0.2, -2.0]));
+    assert!(none(
+        [ax + 1.4, f64::NAN, -2.0],
+        [ax + 1.4, ay + 0.01, -2.0]
+    ));
+}
+
+/// #285: the certificate of a line move is found on the helix fitted through it, or else by
+/// the plain search, never differently from the plain search where that one decides clearly.
+/// Chords of the thread's own helix, 0.1 rad long (a sagitta of 0.0018 mm):
+/// - on the thread's radius and a little outside it the offset wall is clear of the tool,
+///   and both ways say so; the fitted one in a small fraction of the plain one's
+///   evaluations;
+/// - 0.005 mm out the offset wall is still clear of the tool, by less than the search can
+///   show: on the fit, whose depths carry the chord's stray, no certificate is found, while
+///   the same search with the stray left out of the depth would find one;
+/// - 0.008 mm and 0.03 mm too far out the tooth holds points of the offset wall: the fit
+///   proves nothing, the plain search finds such a point, and the move has spent exactly the
+///   plain search's evaluations (the failed attempt costs it none of its budget).
+///
+/// `plain` (the search for a fresh gouge) never uses the fit.
+#[test]
+fn a_chords_certificate_is_found_on_its_fitted_screw_or_by_the_plain_search() {
+    let shape = mill(Some(0.125), None, 1, None);
+    let section = Section::new(&shape);
+    let c0 = 0.0625 + 0.6 * m::tan(std::f64::consts::PI / 6.0);
+    let t = spec();
+    let rise = screw_rise(&t);
+    // (how far out, whether the certificate holds, whether the fit finds it)
+    // Just short of the limit, on the fit alone (the plain search runs out of its budget there).
+    {
+        let e = 1.405;
+        let at = |ang: f64| [e * m::cos(ang), e * m::sin(ang), -1.5 - c0 + rise * ang];
+        let (fit, stray) = some(chord_fit(at(0.3), at(0.4), &t, 0.01));
+        let limit = -2.0 * DIST_EPS;
+        let found = |off: f64| {
+            let pr = on_screw(&t, fit, off, &section, 0.01);
+            let (mut budget, mut best) = (MOVE_EVALS, None);
+            let done = search(&pr, 0.0, limit, &mut best, &mut budget);
+            done && best.is_none_or(|b| b.0 <= limit)
+        };
+        assert!(stray > 5e-4, "{stray}");
+        assert!(!found(stray));
+        assert!(found(0.0));
+    }
+    for (widen, holds, on_fit) in [
+        (0.0, true, true),
+        (0.001, true, true),
+        (0.008, false, false),
+        (0.03, false, false),
+    ] {
+        let e = 1.4 + widen;
+        let at = |ang: f64| [e * m::cos(ang), e * m::sin(ang), -1.5 - c0 + rise * ang];
+        let mv = MillMove {
+            tool: 2,
+            path: MillPath::Line(at(0.3), at(0.4)),
+            tag: 1,
+        };
+        let run = |plain: bool| {
+            let mut budget = MOVE_EVALS;
+            let ok = certified(&mv, &t, &section, 2.0, 0.0, 0.01, plain, &mut budget);
+            assert!(budget > 0, "{widen}: passed the budget");
+            (ok, MOVE_EVALS - budget)
+        };
+        let (plain, plain_evals) = run(true);
+        let (fitted, evals) = run(false);
+        assert_eq!((plain, fitted), (holds, holds), "{widen}");
+        if on_fit {
+            assert!(
+                evals * 10 < plain_evals,
+                "{widen}: {evals} of {plain_evals}"
+            );
+        } else {
+            assert_eq!(evals, plain_evals, "{widen}");
+        }
+    }
+}
+
 /// The witness counts only the chord of its line inside the tool at that instant (review of
 /// #512, point 1): a flat crest at θ = 0, z = −1 reaching `reach` past the minor radius, in
 /// front of a bore 0.0087 mm inside it. The tool's section at one height is a disc, so the
