@@ -196,7 +196,7 @@ measured diameter on a cone kind is `invalid_input` too: its cut width comes fro
 tip, and the oracle cannot know which of them the measurement changed. A drill (D151) becomes
 the same cone with no tip flat: its `point_angle` the included angle, its `d` the body diameter,
 checked the same way; a measured diameter on it is `invalid_input` as on a cone kind, and it
-may cut only along its axis (§2 step 3, "A drill"). A thread mill is read as §2c item 1 says. A cutter whose shank is narrower than itself (a necked tool, a cone wider
+may cut only along its axis (§2 step 3, "A drill"). A thread mill is read as §2c item 1 says. A cutter kind the tool crate gains later is `invalid_input` until the oracle simulates it. A cutter whose shank is narrower than itself (a necked tool, a cone wider
 than its shank among them) is simulated with its neck (§2 step 3, "A necked cutter", #41).
 
 **The part** is exactly the mesh the job used (for a 2D job without `verify_part`, the mesh
@@ -740,9 +740,12 @@ pub trait HeightField: StockModel {
    * A **feed move that removes material with the spindle off** is an error.
    * **A drill** (D151) is swept as the sharp cone of its point angle under the cylinder of its
      diameter, so a hole's depth is its tip's and the floor it leaves is that cone. A feed move
-     of a drill that removes material is `drill_off_axis` when its part across the tool axis
-     exceeds `height_noise_mm` (along the axis within the noise, as #160 reads a retract), with
-     that length as its value and `height_noise_mm` as its limit, or when the axis turns. On a
+     of a drill that removes material is judged against the axis line of the piece on which it
+     entered the material (kept until a piece removes nothing, a rapid or another tool): it is
+     `drill_off_axis` when an end of it lies more than `height_noise_mm` from that line (along
+     the axis within the noise, as #160 reads a retract), with that distance as its value and
+     `height_noise_mm` as its limit, or when its axis turns or differs from the line's. So a
+     drift of many steps each within the noise is judged by how far it has drifted. On a
      rotary setup a drill is refused as every cone cutter is (step 2). Tests:
      `oracle/tests/drill.rs`.
    * **Ramp angle.** A feed move that descends along the tool axis and lowers a cell below the
@@ -1826,7 +1829,7 @@ move's cut depends on the stock the moves before it left.
   stock, the tip's depth on the axis and `R / tan(angle / 2)` above it at the full diameter; a
   hole drilled to its depth passes; the tip just past `gouge_mm` too deep is a gouge, just within
   it is not; a move in material across the axis by twice `height_noise_mm` is `drill_off_axis`,
-  by less is not; the floor's leftover follows the point angle; at a 30° index a plunge along the
+  by less is not; a drift of 2500 steps of 0.0004 mm each is reported once it passes the noise; the floor's leftover follows the point angle; at a 30° index a plunge along the
   tool axis is along it within the noise.
 * **Metamorphic tests** (transformations with a known effect on the report): translating part,
   stock and program together by a whole number of cells gives the same report, translated; a 90°

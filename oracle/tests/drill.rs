@@ -308,6 +308,62 @@ fn a_hole_drilled_too_deep_at_the_tip_is_a_gouge() {
     assert!(r.pass, "{:?}", blocks(&r));
 }
 
+/// A drift in material made of steps each within the noise (review of #242): a plunge 6 mm
+/// deep, then 2500 feed moves of 0.0004 mm along X, 1 mm in all. Each step alone is within
+/// `height_noise_mm` (0.0005 mm); the drill's distance from the axis line it entered the
+/// material on passes the noise at the second step, which is reported, and so is every step
+/// after it, the last 1 mm from the line. The same steps taken only to 0.0004 mm in all (4
+/// steps of 0.0001 mm) stay within the noise and pass.
+#[test]
+fn a_drift_of_steps_within_the_noise_is_judged_from_the_entry_line() {
+    let noise = tolerances().height_noise_mm;
+    let block = box_mesh(v(0.0, 0.0, -10.0), v(20.0, 20.0, -8.0));
+    let steps = |n: usize, step: f64| -> Vec<String> {
+        (1..=n)
+            .map(|k| format!("G1 X{:.4} F100", 10.0 + k as f64 * step))
+            .collect()
+    };
+    let moves = steps(2500, 0.0004);
+    assert!(0.0004 < noise);
+    let lines = plunge(6.0, &moves);
+    let r = verify(&text(&lines), &hole_input(block.clone(), 118.0));
+    assert!(!r.pass);
+    let n = r.count(code::DRILL_OFF_AXIS);
+    assert_eq!(n, 2499, "{:?}", blocks(&r));
+    let first = line_of(&lines, &moves[0]);
+    // Listed: the 20 largest, the last steps, 1 mm from the line at the end.
+    let worst = r
+        .with_code(code::DRILL_OFF_AXIS)
+        .filter_map(|f| f.value)
+        .fold(0.0f64, f64::max);
+    assert!((worst - 1.0).abs() < 1e-9, "{worst}");
+    assert!(
+        r.with_code(code::DRILL_OFF_AXIS).all(|f| f.line > first),
+        "the first step is within the noise"
+    );
+    // Inside the limit as a sequence: 0.0004 mm in all.
+    let r = verify(
+        &text(&plunge(6.0, &steps(4, 0.0001))),
+        &hole_input(block.clone(), 118.0),
+    );
+    assert_eq!(r.count(code::DRILL_OFF_AXIS), 0, "{:?}", blocks(&r));
+    // Leaving the material and entering again starts a new line: the same 1 mm, in two
+    // moves of 0.5 mm with a retract above the stock between them, is reported for each.
+    let lines = plunge(
+        6.0,
+        &[
+            "G1 X10.5 F100".to_owned(),
+            "G0 Z5".to_owned(),
+            "G0 X12".to_owned(),
+            "G1 Z-6 F100".to_owned(),
+        ],
+    );
+    let r = verify(&text(&lines), &hole_input(block, 118.0));
+    let found: Vec<_> = r.with_code(code::DRILL_OFF_AXIS).collect();
+    assert_eq!(found.len(), 1, "{:?}", blocks(&r));
+    assert_eq!(found[0].line, line_of(&lines, "G1 X10.5 F100"));
+}
+
 /// A drill in the hole moved sideways in material is refused at that line, its part across
 /// the axis as the value; the same move in the air above the stock is no cut and passes.
 #[test]
