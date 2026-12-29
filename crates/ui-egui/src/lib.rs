@@ -58,6 +58,7 @@ pub mod messages;
 pub mod move_turn;
 pub mod nest;
 pub mod panels;
+pub mod path_prompt;
 pub mod pcb;
 pub mod placement;
 pub mod prefs;
@@ -65,6 +66,7 @@ pub mod program_bar;
 mod ribbon;
 pub mod rotary;
 pub mod selection;
+pub mod send;
 mod shortcuts;
 mod simulation;
 pub mod status_bar;
@@ -111,6 +113,23 @@ pub trait Dispatch {
     /// it runs. A dispatcher that can no longer deliver it (its thread has gone) returns an
     /// error, never `None` for ever.
     fn poll(&mut self) -> Option<Result<Value, CommandError>> {
+        None
+    }
+
+    /// Starts `id` beside the frames (M2l.11: playback's `sim.advance`, which a step at a
+    /// tilted index makes take seconds): [`Started::Done`] when it finished within `wait`
+    /// seconds (the default runs it here), [`Started::Running`] when it runs on and
+    /// [`Dispatch::poll_background`] returns its result. Unlike [`Dispatch::start`] the shell is
+    /// not busy meanwhile: a command invoked or started after it waits for it on the engine's
+    /// thread, which keeps its result for [`Dispatch::poll_background`].
+    fn start_background(&mut self, id: &str, params: Value, _wait: f64) -> Started {
+        Started::Done(self.invoke(id, params))
+    }
+
+    /// The result of the command [`Dispatch::start_background`] left running, once it is in
+    /// (with `block`, once it is done); `None` while it runs, or when none does. A dispatcher
+    /// that can no longer deliver it returns an error, never `None` for ever.
+    fn poll_background(&mut self, _block: bool) -> Option<Result<Value, CommandError>> {
         None
     }
 
@@ -242,6 +261,9 @@ pub struct Shell {
     /// The front end's clock for a frame's work budget; without one, playback's stock gets to
     /// the clock's step in one call each frame.
     work_clock: Option<Box<dyn WorkClock>>,
+    /// The params of playback's `sim.advance` running beside the frames (M2l.11), for the
+    /// Commands tab once its result is in.
+    advance_params: Option<Value>,
     /// Frames shown so far, and the frame of the last call logged as a run of [`COLLAPSED`]
     /// calls: a call of the same id in that frame or the next joins its entry.
     frame: u64,
@@ -300,6 +322,8 @@ pub struct Shell {
     crossings: crossings::Crossings,
     /// The preferences and their dialog (M2c.4).
     prefs: prefs::PrefsState,
+    /// *Send to machine*'s host and last outcome (M2k.1).
+    send: send::SendState,
     autosave: autosave::Autosave,
     /// An operation's contours being chosen in the 3D view (M2d.1).
     geometry_mode: Option<geometry_mode::GeometryMode>,
@@ -361,6 +385,7 @@ impl Shell {
             setup: None,
             log: Vec::new(),
             work_clock: None,
+            advance_params: None,
             frame: 0,
             collapsed_at: None,
             notices: Vec::new(),
@@ -388,6 +413,7 @@ impl Shell {
             export_ui: export::ExportUi::default(),
             crossings: crossings::Crossings::default(),
             prefs: prefs::PrefsState::default(),
+            send: send::SendState::default(),
             autosave: autosave::Autosave::default(),
             geometry_mode: None,
             lay_flat: None,
@@ -890,6 +916,8 @@ impl Shell {
         self.chip_load_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
         self.recovery_ui(ui.ctx());
+        // Over whatever dialog's action it stands in for (M2l.14).
+        self.path_prompt_ui(ui.ctx());
         self.title_ui(ui.ctx());
         // The keyboard focus, visible on whatever widget has it (M2b.24).
         theme::focus_ring(ui.ctx());
@@ -1020,6 +1048,8 @@ mod selection_body_tests;
 mod selection_filter_tests;
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod send_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
