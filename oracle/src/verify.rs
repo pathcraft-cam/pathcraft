@@ -5545,6 +5545,13 @@ impl<'a> Run<'a> {
                 };
                 let hd = achievable::half_diagonal(g.cell);
                 for s in &shapes {
+                    // Flat end mills and cone cutters (drills among them), the tools that make
+                    // holes and slots of their own size; a ball's or a bull-nose's reach keeps
+                    // the lattice's surface, since searching their exact depth at every foot
+                    // of a 3D part costs a run its time.
+                    if matches!(s, CutterShape::Ball { .. } | CutterShape::Bull { .. }) {
+                        continue;
+                    }
                     let r = s.radius();
                     let gm = self.tol.gouge_mm;
                     if r <= hd + gm {
@@ -5600,25 +5607,32 @@ impl<'a> Run<'a> {
                         .collect()
                     };
                     let fit = crate::reach::Fit::new(ex.bvh(), s, top, self.tol.gouge_mm);
-                    // Placements found: (x, y, tip height, the radius credited about it).
-                    let mut found: Vec<[f64; 4]> = Vec::new();
+                    // Placements found: (x, y, tip height, the radius credited about it), by
+                    // squares of the cutter's radius, so a cell reads only those near it.
+                    let mut found: BTreeMap<(i64, i64), Vec<[f64; 4]>> = BTreeMap::new();
+                    let square =
+                        |x: [f64; 2]| ((x[0] / r).floor() as i64, (x[1] / r).floor() as i64);
                     // Where searches ended without a fit, per tip height (its bits).
                     let mut dead: BTreeMap<u64, Vec<[f64; 2]>> = BTreeMap::new();
-                    let reached = |found: &[[f64; 4]], x: [f64; 2]| -> f64 {
-                        found
-                            .iter()
-                            .filter_map(|p| {
-                                let rho = {
-                                    let (dx, dy) = (p[0] - x[0], p[1] - x[1]);
-                                    (dx * dx + dy * dy).sqrt()
-                                };
-                                (rho <= p[3])
-                                    .then(|| crate::profile::height(s, rho))
-                                    .flatten()
-                                    .map(|up| p[2] + up)
-                            })
-                            .fold(f64::INFINITY, f64::min)
-                    };
+                    let reached =
+                        |found: &BTreeMap<(i64, i64), Vec<[f64; 4]>>, x: [f64; 2]| -> f64 {
+                            let (si, sj) = square(x);
+                            (-1..=1)
+                                .flat_map(|dj| (-1..=1).map(move |di| (si + di, sj + dj)))
+                                .filter_map(|q| found.get(&q))
+                                .flatten()
+                                .filter_map(|p| {
+                                    let rho = {
+                                        let (dx, dy) = (p[0] - x[0], p[1] - x[1]);
+                                        (dx * dx + dy * dy).sqrt()
+                                    };
+                                    (rho <= p[3])
+                                        .then(|| crate::profile::height(s, rho))
+                                        .flatten()
+                                        .map(|up| p[2] + up)
+                                })
+                                .fold(f64::INFINITY, f64::min)
+                        };
                     for ((&k, &(i, j)), &start) in cands.iter().zip(&cells).zip(&starts) {
                         let Some(&a) = ach.get(&k) else { continue };
                         let x = [g.cx(i), g.cy(j)];
@@ -5628,7 +5642,10 @@ impl<'a> Run<'a> {
                         let t = target(i, j);
                         let dead_here = dead.entry(t.to_bits()).or_default();
                         if let Some((p, rho)) = fit.place(x, t, dead_here, &mut budget, cancel)? {
-                            found.push([p[0], p[1], t, rho]);
+                            found
+                                .entry(square(p))
+                                .or_default()
+                                .push([p[0], p[1], t, rho]);
                         }
                     }
                     for (&k, &(i, j)) in cands.iter().zip(&cells) {
