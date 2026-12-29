@@ -380,3 +380,71 @@ fn focus_data_that_do_not_fit_the_drawing_are_invalid_input() {
         );
     }
 }
+
+/// The ruler raised `dz` (a second surface for the same drawing).
+fn raised(dz: f64) -> Mesh {
+    let r = ruler();
+    Mesh::new(
+        r.vertices().iter().map(|p| v(p.x, p.y, p.z + dz)).collect(),
+        r.triangles().to_vec(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_metric_is_the_best_fitting_lines_distance() {
+    // Tick 0 drawn twice: onto the ruler (tried first) and onto the ruler raised 1 mm, and burnt
+    // on the raised one. It fits the second line, so it passes, and the metric is that line's
+    // distance (about 0), not the first line's 1 mm.
+    let mut l = laser();
+    let tick0 = l.lines[0].clone();
+    l.lines.push(tick0);
+    let mut fo = focus();
+    fo.surfaces.push(FocusSurface {
+        name: "raised".to_owned(),
+        mesh: raised(1.0),
+    });
+    fo.lines.push(FocusLine {
+        line: l.lines.len() - 1,
+        surface: 1,
+        tolerance: 0.5,
+        passes: 1,
+        focus_step: 0.0,
+    });
+    let r = run_with(&program(0.0, Some((0, 1.0))), &l, &fo);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let worst = r.metrics.laser_focus_off_mm.unwrap();
+    assert!(worst < 0.002, "{worst}");
+}
+
+/// `program(0, None)` with every burn repeated `step` lower: two passes.
+fn two_passes(step: f64) -> Vec<String> {
+    let first = program(0.0, None);
+    let second = program(-step, None);
+    let body = |p: &[String]| -> Vec<String> {
+        let a = p.iter().position(|l| l == "M4 S0").unwrap() + 1;
+        let b = p.iter().position(|l| l == "M5").unwrap();
+        p[a..b].to_vec()
+    };
+    let end = first.iter().position(|l| l == "M5").unwrap();
+    let mut out = first[..end].to_vec();
+    out.push("G0 Z5".to_owned());
+    out.extend(body(&second));
+    out.extend(first[end..].iter().cloned());
+    out
+}
+
+#[test]
+fn the_metric_is_the_nearest_passs_distance() {
+    // Two passes 0.2 mm apart, 0.5 mm tolerance: the second pass lies within the first's
+    // tolerance too, but it is measured from its own pass, so the metric is about 0, not 0.2.
+    let mut fo = focus();
+    for fl in &mut fo.lines {
+        fl.passes = 2;
+        fl.focus_step = 0.2;
+    }
+    let r = run_with(&two_passes(0.2), &laser(), &fo);
+    assert!(r.pass, "{:?}", blocks(&r));
+    let worst = r.metrics.laser_focus_off_mm.unwrap();
+    assert!(worst < 0.002, "{worst}");
+}
