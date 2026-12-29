@@ -531,6 +531,33 @@ pub fn scallop(cutter: Cutter, passes: RotaryPasses, spacing: f64, rho: f64) -> 
     }
 }
 
+/// The `along` passes round a stock that reaches `r_s` from the axis: how many, and the angle
+/// between neighbours (radians), a whole turn divided evenly so that they are at most
+/// `stepover` apart on the stock's surface. `None` beyond `MAX_DROPS`.
+fn along_passes(r_s: f64, stepover: f64) -> Option<(usize, f64)> {
+    let turn = 2.0 * m::PI;
+    let n = steps(turn * r_s, stepover)?;
+    Some((n, turn / n as f64))
+}
+
+/// The scallop rotary finishing `p` declares before any plan exists (mm), for a stock that
+/// reaches `r_s` from the axis and an `allowance_z` of `a_z`: [`scallop`] at the spacing the
+/// plan gives its passes and at the tip's radius `r_s + a_z`. `along` passes are spaced by the
+/// stock alone ([`along_passes`]), so this is the plan's own value; `around` passes divide the
+/// part's length evenly into steps of at most `stepover`, so this is the cusp at the stepover,
+/// the plan's where the length is a whole number of stepovers and never below it. `None` where
+/// [`scallop`] is, and for values no plan takes.
+pub fn declared_scallop(cutter: Cutter, p: &RotaryFinish, r_s: f64, a_z: f64) -> Option<f64> {
+    if !(p.stepover.is_finite() && p.stepover > 0.0 && r_s.is_finite() && r_s > 0.0) {
+        return None;
+    }
+    let spacing = match p.passes {
+        RotaryPasses::Around => p.stepover,
+        RotaryPasses::Along => along_passes(r_s, p.stepover)?.1,
+    };
+    scallop(cutter, p.passes, spacing, r_s + a_z)
+}
+
 /// Plans rotary finishing of `part` (a mesh in the workpiece frame) with the tool of `ctx`,
 /// on the machine's kinematic chain `kin` (the setup's, `Machine::setup_chain`), for stock
 /// that reaches `stock_r` from the rotary axis (`job::rotary::StockSolid::reach`). The module
@@ -830,14 +857,13 @@ pub fn plan(
             (path, turn_full, between)
         }
         RotaryPasses::Along => {
-            let n = steps(turn_full * r_s, p.stepover).ok_or_else(|| {
+            let (n, between) = along_passes(r_s, p.stepover).ok_or_else(|| {
                 fail(
                     code::TOO_LARGE,
                     &format!("{kind_at}/stepover"),
                     "the passes are too many".to_owned(),
                 )
             })?;
-            let between = turn_full / n as f64;
             let mut path = Vec::new();
             for j in 0..n {
                 let q = between * j as f64;

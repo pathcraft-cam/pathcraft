@@ -128,6 +128,47 @@ fn revolved_rows(rows: &[(f64, f64)], nt: usize, rho: impl Fn(f64) -> f64) -> Me
 }
 
 /// A round bar of radius `r` from `x0` to `x1` (64 facets).
+/// What is declared before a plan exists (the engine's oracle expectation) is what the plan
+/// declares: for `along` passes always; for `around` passes where the part's length is a whole
+/// number of stepovers, and otherwise the cusp at the stepover, never below the plan's.
+#[test]
+fn the_declaration_before_a_plan_is_the_plans() {
+    let kin = machine();
+    let declared = |p: &RotaryFinish, r_s: f64| declared_scallop(BALL, p, r_s, 0.0).unwrap();
+    for (stepover, r_s, part) in [(3.0, 13.5, cam()), (1.0, 12.0, cylinder())] {
+        let p = finish(stepover, RotaryPasses::Along);
+        let plan = super::plan(&p, &ctx(BALL), &kin, &part, r_s).unwrap();
+        assert_eq!(declared(&p, r_s), plan.scallop, "along at {stepover}");
+        assert!(plan.scallop > 0.0);
+    }
+    // 30 mm in steps of 2 mm.
+    let p = finish(2.0, RotaryPasses::Around);
+    let plan = super::plan(&p, &ctx(BALL), &kin, &cylinder(), 12.0).unwrap();
+    assert_eq!(declared(&p, 12.0), plan.scallop);
+    // 30 mm in steps of at most 4 mm are 8 steps of 3.75 mm.
+    let p = finish(4.0, RotaryPasses::Around);
+    let plan = super::plan(&p, &ctx(BALL), &kin, &cylinder(), 12.0).unwrap();
+    let at = |s: f64| scallop(BALL, RotaryPasses::Around, s, 12.0).unwrap();
+    assert_eq!(plan.scallop, at(3.75));
+    assert_eq!(declared(&p, 12.0), at(4.0));
+    assert!(declared(&p, 12.0) > plan.scallop);
+    // A stepover in millimetres is not the angle between `along` passes: taken for radians, 3
+    // would declare no scallop at all here.
+    assert_eq!(scallop(BALL, RotaryPasses::Along, 3.0, 13.5), None);
+    // Values no plan takes declare nothing.
+    for (s, r) in [
+        (0.0, 12.0),
+        (f64::NAN, 12.0),
+        (2.0, 0.0),
+        (2.0, f64::INFINITY),
+    ] {
+        assert_eq!(
+            declared_scallop(BALL, &finish(s, RotaryPasses::Along), r, 0.0),
+            None
+        );
+    }
+}
+
 fn bar(x0: f64, x1: f64, r: f64) -> Mesh {
     revolved_rows(&[(x0, 0.0), (x1, 0.0)], 64, |_| r)
 }

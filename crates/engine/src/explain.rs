@@ -707,7 +707,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
          axis the machine does not have. This version machines with a vertical tool on 3 axes, \
          and on a rotary axis: at fixed index angles (each operation at its own angle, the part \
          turned between operations), a drawing wrapped onto the cylinder, and finishing around \
-         the axis.",
+         the axis. Of the last two, a program is written only where the rotary axis turns in \
+         rapid moves alone (wrapped drilling): one that turns it while cutting needs \
+         inverse-time feed (G93), which no controller profile of this version writes, and \
+         stops as unsupported.",
         "On a table setup keep the tool vertical; on a rotary setup give each operation an index \
          angle, wrap its drawing or finish around the axis; or choose a machine with the axes \
          the program uses.",

@@ -206,6 +206,13 @@ fn holes() -> Files {
 /// A 6 × 6 mm square bar 6 mm long on the A axis in Ø10 round stock, finished around the axis
 /// by a Ø4 ball cutter, the passes `passes` (`around` or `along`) 3 mm apart.
 fn finish(passes: &str) -> Files {
+    finish_at(passes, 300)
+}
+
+/// [`finish`] at a cutting feed of `cut` mm/min. Near the axis (3 mm from it) 300 mm/min
+/// turns the joint at 5730 °/min, below the machine's 7200 °/min; 600 mm/min would be held
+/// at the limit.
+fn finish_at(passes: &str, cut: u32) -> Files {
     let stl = box_stl(Vec3::new(0.0, -3.0, -3.0), Vec3::new(6.0, 3.0, 3.0));
     let sha = sha256::hex(&stl);
     let mut f = square_bar(|j| {
@@ -220,7 +227,7 @@ fn finish(passes: &str) -> Files {
             "kind": { "rotary_finish": { "stepover": 3, "passes": passes } },
             "tool_axis": { "simultaneous": { "policy": "radial" } },
             "geometry": { "part": "p" },
-            "feeds": { "rpm": 18000, "cut": 600, "plunge": 200 },
+            "feeds": { "rpm": 18000, "cut": cut, "plunge": 200 },
             "heights": { "allowance_xy": ALLOW, "allowance_z": ALLOW } }]);
     });
     for (name, bytes) in &mut f {
@@ -272,6 +279,8 @@ struct Judged {
     linearize_tol: f64,
     /// The rotary joint's direction and a point of its line.
     axis: (Vec3, Vec3),
+    /// The scallop the oracle was told to expect.
+    scallop_max: f64,
     report: Report,
 }
 
@@ -316,6 +325,7 @@ fn judge(name: &'static str, f: &Files) -> Judged {
         text: file.text.clone(),
         linearize_tol: dialect.linearize_tol,
         axis: (joint.dir.get(), pivot),
+        scallop_max: input.expect.scallop_max,
         report,
     }
 }
@@ -430,10 +440,12 @@ fn turning_moves(
     out
 }
 
-/// Every program is planned, linked, posted and passes the oracle: nothing blocks, against the
-/// reference's wrapped part or the finished part.
+/// A smoke test, not the gate (M7.19's corpus at the owner's cell is): every program is
+/// planned, linked and posted, and the oracle at a 1 mm cell ([`CELL`]) finds nothing that
+/// blocks, against the reference's wrapped part or the finished part. A cell that coarse
+/// shows gross gouges and collisions only.
 #[test]
-fn every_turning_program_passes_the_oracle() {
+fn every_turning_program_runs_through_the_oracle_at_a_coarse_cell() {
     for j in judged() {
         let blocks: Vec<String> = j
             .report
@@ -819,4 +831,57 @@ fn a_wrapped_setups_drawing_can_be_judged() {
     job["setups"][0]["operations"][0]["tool_axis"] = json!({ "indexed": { "joints": { "A": 0 } } });
     let no = crate::pipeline::drawing_judgement_refusal(&job, 0).unwrap();
     assert!(no.contains("rotary"), "{no}");
+}
+
+/// The scallop the oracle is told to expect of rotary finishing is the strategy's declaration
+/// (`rotary_finish::declared_scallop`, which its own tests hold to the plan's), at the stock's
+/// reach of 5 mm and the allowance: for a Ø4 ball at a stepover of 3 mm, the cusp between
+/// passes 3 mm apart `around`, and between 11 passes a turn `along`, a stepover in millimetres
+/// never read as their angle.
+#[test]
+fn the_expected_scallop_of_rotary_finishing_is_the_strategys_declaration() {
+    use pathcraft_job::RotaryPasses;
+    use pathcraft_strategy::rotary_finish;
+    let ball = pathcraft_tool::Cutter::Ball { d: 4.0 };
+    for (name, passes) in [
+        ("rotary finishing around the axis", RotaryPasses::Around),
+        ("rotary finishing along the axis", RotaryPasses::Along),
+    ] {
+        let j = judged().iter().find(|j| j.name == name).unwrap();
+        let p = rotary_finish::RotaryFinish {
+            stepover: 3.0,
+            passes,
+        };
+        let declared = rotary_finish::declared_scallop(ball, &p, 5.0, ALLOW).unwrap();
+        assert_eq!(j.scallop_max, declared, "{name}");
+        let spacing = match passes {
+            RotaryPasses::Around => 3.0,
+            RotaryPasses::Along => 2.0 * std::f64::consts::PI / 11.0,
+        };
+        let cusp = rotary_finish::scallop(ball, passes, spacing, 5.0 + ALLOW).unwrap();
+        assert_eq!(declared, cusp, "{name}");
+    }
+}
+
+/// Open under D177: rotary finishing whose feed linking holds at the joint's `max_feed` is
+/// refused at the post where a written line's rounded joint word turns the joint faster than
+/// the limit by more than its F may take up. The error is explicit and at the operation;
+/// nothing above the limit is posted.
+#[test]
+fn a_feed_held_at_the_joints_limit_can_stop_at_the_post() {
+    let f = finish_at("around", 600);
+    let (c, _) = ctx(&f);
+    let loaded = loaded(&c);
+    let g = pipeline::generate(&c, &loaded, None).unwrap();
+    assert!(
+        g.diagnostics.iter().any(|d| d.code == "feed_limited"),
+        "{:?}",
+        g.diagnostics
+    );
+    let machine = pipeline::machine(&c, &loaded).unwrap().clone();
+    let e = pipeline::post_with(&loaded, &machine, &g, g93())
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(e.code, "feed_limit", "{e:?}");
+    assert!(matches!(e.location, Some(Location::Op { .. })), "{e:?}");
 }

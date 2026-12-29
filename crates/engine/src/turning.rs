@@ -13,15 +13,15 @@
 //!   (D147). Engraved text is not wrapped yet: `unsupported`.
 //! * Rotary finishing reads the operation's 3D part in the workpiece frame and the stock's
 //!   reach from the rotary axis.
-//! * The feeds are held to the joints' rates (`linking::limit_pose_feeds`), with `feed_limited`,
-//!   and to [`FEED_HEADROOM`] below them. Linking lowers a feed to a limit exactly, on the IR's
-//!   move; the post writes that move as lines whose joint words are rounded to its grid, and a
-//!   short line's rounded turn is a larger share of it (0.001° on a line that turns 0.15° is
-//!   0.65 %), so a line can turn the joint that much faster than the limit. The post takes up
-//!   what its rounding of F allows (0.5 %, `post::inverse`) and refuses the rest
-//!   (`feed_limit`; it never lowers a feed), so without headroom rotary finishing at a joint's
-//!   limit is not posted. The value awaits the owner (D177; docs/roadmap.md, "Open"); a line it does
-//!   not cover is still the post's error, never a rate above the limit.
+//! * The feeds are held to the joints' rates (`linking::limit_pose_feeds`), with `feed_limited`.
+//!   Linking lowers a feed to a limit exactly, on the IR's move; the post writes that move as
+//!   lines whose joint words are rounded to its grid, and a short line's rounded turn is a
+//!   larger share of it (0.001° on a line that turns 0.15° is 0.65 %), so a line can turn the
+//!   joint that much faster than the limit. The post takes up what its rounding of F allows
+//!   (0.5 %, `post::inverse`) and refuses the rest (`feed_limit`; it never lowers a feed): an
+//!   operation whose feed is held at a joint's limit can stop there, with nothing written.
+//!   What keeps such a program below the limit is the owner's to decide (D177; docs/roadmap.md,
+//!   "Open").
 //! * No rapid enters a machine-frame keep-out (D44): each rapid is checked in the operation
 //!   frame of the joint values it starts from, where the tool axis is +Z and the coordinates
 //!   are the linear joints' (`kin::part_motion`). A rapid of pose linking moves along the tool
@@ -68,25 +68,6 @@ use pathcraft_strategy::StrategyError;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// The share of a joint's `max_feed` and of the machine's `max_cut` the feeds of a
-/// `Simultaneous` block are kept below them (module docs); its value awaits the owner (D177).
-pub(crate) const FEED_HEADROOM: f64 = 0.01;
-
-/// `kin` with every joint's `max_feed` lowered by [`FEED_HEADROOM`], for lowering the feeds.
-fn with_headroom(kin: &Chain) -> Result<Chain, String> {
-    let mut joints = kin.joints().to_vec();
-    for j in &mut joints {
-        j.max_feed *= 1.0 - FEED_HEADROOM;
-    }
-    let names = |side: &[usize]| -> Vec<&str> {
-        side.iter()
-            .filter_map(|&i| kin.joints().get(i).map(|j| j.name.as_str()))
-            .collect()
-    };
-    Chain::new(joints, &names(kin.part_side()), &names(kin.tool_side()))
-        .map_err(|e| format!("{e:?}"))
-}
-
 /// Whether `axis` turns while the tool cuts: a wrapped or a simultaneous one.
 pub(crate) fn turns(axis: &ToolAxis) -> bool {
     match axis {
@@ -126,7 +107,9 @@ pub(crate) struct Linked {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// The scallop rotary finishing declares for `op` (mm), for the oracle's expectation; 0 for any
+/// The scallop rotary finishing declares for `op` (mm), for the oracle's expectation: the
+/// strategy's own declaration for a stock reaching `stock_r` from the axis
+/// (`rotary_finish::declared_scallop`, which says how it relates to the plan's). 0 for any
 /// other operation and where the strategy declares none.
 pub(crate) fn declared_scallop(
     op: &pathcraft_job::Operation,
@@ -136,11 +119,11 @@ pub(crate) fn declared_scallop(
     let OpKind::RotaryFinish(r) = &op.kind else {
         return 0.0;
     };
-    pathcraft_strategy::rotary_finish::scallop(
+    pathcraft_strategy::rotary_finish::declared_scallop(
         tool.effective_cutter(),
-        r.passes,
-        r.stepover,
-        stock_r + op.heights.allowance_z.unwrap_or(0.0),
+        &pathcraft_strategy::rotary_finish::RotaryFinish::of(r),
+        stock_r,
+        op.heights.allowance_z.unwrap_or(0.0),
     )
     .filter(|s| s.is_finite() && *s > 0.0)
     .unwrap_or(0.0)
@@ -411,14 +394,8 @@ pub(crate) fn link(
         })
     };
     if let Some(limits) = i.feed_limits {
-        let slower = with_headroom(&kin).map_err(bug)?;
-        let limits = FeedLimits {
-            max_cut: limits.max_cut * (1.0 - FEED_HEADROOM),
-            ..limits.clone()
-        };
-        let lowered =
-            pathcraft_linking::limit_pose_feeds(&mut linked.items, i.from, &slower, &limits)
-                .map_err(bug)?;
+        let lowered = pathcraft_linking::limit_pose_feeds(&mut linked.items, i.from, &kin, limits)
+            .map_err(bug)?;
         if let Some(d) = pipeline::feed_limited_note(loaded, &op_pointer, &op.id, &lowered) {
             diagnostics.push(d);
         }

@@ -215,6 +215,44 @@ fn a_move_along_the_axis_with_round_off_in_sigma_is_straight() {
     );
 }
 
+/// A ring and a helix of exactly one turn, and a ring of two (the whole move's chord across the
+/// axis is then 0): every piece that turns is an arc about the axis, under half a turn, and
+/// the floor's points keep their radius. Taken for straight moves they would pass through the
+/// axis.
+#[test]
+fn whole_turns_are_arcs_about_the_axis() {
+    let j = job(json!({ "engrave": {} }), 3.0);
+    let round = TURN * R;
+    for (to, turns) in [
+        ((50.0, round), 1.0),
+        ((55.0, round), 1.0),
+        ((50.0, 2.0 * round), 2.0),
+    ] {
+        let (p, _, chain) = plan(&j, vec![line((50.0, 0.0), to)]);
+        assert_radial(&p, &chain);
+        let c = &p.toolpath.chains[0];
+        let mut turned = 0.0;
+        for (k, pair) in c.points.windows(2).enumerate() {
+            let turn = (pair[1].hint[0].deg - pair[0].hint[0].deg).abs();
+            if turn == 0.0 {
+                continue;
+            }
+            turned += turn;
+            assert!(turn < 180.0, "{to:?}: move {k} turns {turn}°");
+            assert!(
+                matches!(c.bend(k), PoseBend::Arc { .. }),
+                "{to:?}: move {k} turns {turn}° as {:?}",
+                c.bend(k)
+            );
+            for pt in pair {
+                let rho = radial(pt.pose.p);
+                assert!((rho - (R - 1.0)).abs() < 1e-9, "{to:?}: move {k} at {rho}");
+            }
+        }
+        assert!((turned - 360.0 * turns).abs() < 1e-6, "{to:?}: {turned}°");
+    }
+}
+
 /// A slot all the way round and a turn more: helices, none of them half a turn or more, and
 /// the hints run on past 360°.
 #[test]

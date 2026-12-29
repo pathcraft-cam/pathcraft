@@ -1682,11 +1682,12 @@ Items that belong to no work package yet. Remove an item when a package takes it
 - After a `Simultaneous` block the joint stands at the unwrapped angle the block left it at; an
   indexed operation after it turns all the way back to its own angle, whole turns included.
 - Engraved text (`geometry.text`) is not wrapped onto a cylinder; a drawing of it is.
-- The feeds of a `Simultaneous` block are lowered to 1 % below the joints' `max_feed` and the
-  machine's `max_cut` (`engine::turning::FEED_HEADROOM`, a value awaiting the owner): the
-  post's lines round their joint words, a short line's turn by a larger share than the 0.5 %
-  its F may take up, and a line past a limit is refused. A line the headroom does not cover is
-  still `feed_limit`; lowering by what each written line needs is open.
+- D177: a `Simultaneous` block whose feed is held at a joint's `max_feed` (or the machine's
+  `max_cut`) can be refused at the post with `feed_limit`. Linking lowers the feed to the limit
+  on the IR's move; the post's lines round their joint words, a short line's turn by a larger
+  share (0.65 % measured) than the 0.5 % its F may take up. What keeps such a program below
+  the limit (a headroom and its value, or lowering by what each written line needs) is the
+  owner's to decide.
 - The cycle time of feed moves that turn a rotary joint plans their corners in joint space with
   a degree counted as a millimetre (`engine::cycle_time`, "Rotary feeds"); it is compared with
   no machine yet.

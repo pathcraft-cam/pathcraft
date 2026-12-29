@@ -414,8 +414,7 @@ impl Command for Region {
                     return Err(CommandError::new(
                         code::UNSUPPORTED_AXIS_MODE,
                         format!(
-                            "`{}` is not wrapped onto a cylinder; profile, pocket, drill and \
-                             engrave are",
+                            "`{}` is not wrapped onto a cylinder; profile, pocket and drill are",
                             kind.name()
                         ),
                     )
