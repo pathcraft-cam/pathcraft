@@ -1325,7 +1325,9 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    chain's checks (invariant 2) compare directions by the same angle: on an arc with its
    radius, on a line (an axis along the joint's direction, two axes opposite) with the tip's
    distance from the joint's axis, the nearer end's for the pair, where a tip within
-   `ARC_RADIUS_TOL` of that axis is an error (D143). Reason: an axis that far off moves a point
+   `ARC_RADIUS_TOL` of that axis is an error on a line whose tool axis changes (D143); a line
+   that keeps its tool axis turns no joint and may pass through that axis or end on it (D174,
+   §12.1). Reason: an axis that far off moves a point
    at radius r by no more than the radius check accepts, while a fixed angle refused valid arcs,
    whose end points' rounding grows as their coordinates' ulp over r.
 4. All numbers are finite. Feeds are > 0. A `Beam` move's power is within 0 to 1.
