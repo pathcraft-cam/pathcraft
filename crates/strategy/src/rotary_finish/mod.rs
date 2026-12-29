@@ -672,7 +672,17 @@ impl<'a> Radial<'a> {
         // The tool and the heights.
         let tool = &ctx.tool;
         let cutter = tool.effective_cutter();
-        if cutter.included_angle().is_some() {
+        // The end mills only: every other kind by name, so a new one is refused until it is
+        // planned for (a drill's point is no end mill's, #200).
+        let end_mill = match cutter {
+            Cutter::Flat { .. } | Cutter::Ball { .. } | Cutter::Bull { .. } => true,
+            Cutter::Vbit { .. }
+            | Cutter::Chamfer { .. }
+            | Cutter::Engraver { .. }
+            | Cutter::ThreadMill { .. }
+            | Cutter::Drill { .. } => false,
+        };
+        if !end_mill {
             return Err(fail(
                 code::UNSUPPORTED,
                 "/tool",

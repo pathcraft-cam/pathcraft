@@ -342,6 +342,23 @@ fn parameters_that_do_not_apply_are_errors() {
     c.tool_axis = ToolAxis::default();
     let e = super::plan(&rough(0.5, RotaryPasses::Around), &c, &kin, &part, 12.0).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE);
+    // A drill (#200) is no end mill: refused at the tool, as the cone kinds are.
+    let drill = Cutter::Drill {
+        d: 6.0,
+        point_angle: 118.0,
+    };
+    let e = super::plan(
+        &rough(0.5, RotaryPasses::Around),
+        &ctx(drill),
+        &kin,
+        &part,
+        12.0,
+    )
+    .unwrap_err();
+    assert_eq!(
+        (e.code, e.pointer.as_str()),
+        (code::UNSUPPORTED, "/setups/0/operations/0/tool")
+    );
     // So many levels that they would exceed the budget.
     let e = super::plan(
         &rough(0.5, RotaryPasses::Around),
