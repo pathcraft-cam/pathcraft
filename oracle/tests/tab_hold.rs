@@ -898,3 +898,74 @@ fn a_triangular_tab_without_height_is_invalid_input() {
         );
     }
 }
+
+/// A triangular tab on an arc: the tool centre runs on a circle of radius 13.001 mm about the
+/// square's middle, the flanks are helical arcs, and the declared span is a polygon on the
+/// circle (33 points, up to 0.6 µm inside it; the oracle sweeps the arc within 2.5 µm more).
+/// At the slot's edges the tab's material falls off steeply towards the span, where such a
+/// distance would read as tenths of a millimetre of depth: a cell within `tol.gouge` of the
+/// material's surface across the span is no gouge and holds. A flank cut past the tolerance
+/// is still one.
+#[test]
+fn a_triangular_tab_on_an_arc_passes_and_a_flank_cut_too_low_there_is_a_gouge() {
+    let g = tolerances().gouge_mm;
+    let (c, rp) = ([5.0, 5.0], 10.0 + OFF);
+    let at = |a: f64| [c[0] + rp * m::cos(a), c[1] + rp * m::sin(a)];
+    // The tab: 8 mm of arc about angle 0.
+    let half = HELD / 2.0 / rp;
+    let span: Vec<[f64; 2]> = (0..=32)
+        .map(|k| at(-half + 2.0 * half * f64::from(k) / 32.0))
+        .collect();
+    let tab = IgnoreRegion {
+        shape: RegionShape::TriangleTab {
+            span,
+            radius: R,
+            base: BOTTOM,
+        },
+        top: Some(TOP),
+    };
+    let inp = input_for(
+        box_mesh(v(0.0, 0.0, BOTTOM), v(10.0, 10.0, 0.0)),
+        -10.0,
+        20.0,
+        vec![tab],
+    );
+    let arc = |from: [f64; 2], to: [f64; 2], z: f64| {
+        format!(
+            "G3 X{} Y{} Z{} I{} J{} F1000",
+            f(to[0]),
+            f(to[1]),
+            f(z),
+            f(c[0] - from[0]),
+            f(c[1] - from[1])
+        )
+    };
+    let cut = |low: f64| {
+        let (s, e, top) = (at(-half), at(half), at(0.0));
+        let far = at(std::f64::consts::PI);
+        let body = vec![
+            format!("G0 X{} Y{}", f(e[0]), f(e[1])),
+            "G0 Z1".to_owned(),
+            format!("G1 Z{} F300", f(BOTTOM)),
+            arc(e, far, BOTTOM),
+            arc(far, s, BOTTOM),
+            arc(s, top, TOP),
+            format!("G1 Z{} F300", f(TOP - low)),
+            arc(top, e, BOTTOM - low),
+            "G1 Z1 F300".to_owned(),
+            "G0 Z5".to_owned(),
+        ];
+        run(&inp, &body).0
+    };
+    let r = cut(0.0);
+    assert!(blocks(&r).is_empty(), "{:?}", blocks(&r));
+    assert!(held_findings(&r).is_empty(), "{}", r.to_json());
+
+    let past = cut(g + 0.005);
+    let found = tab_gouges(&past);
+    assert_eq!(found.len(), 1, "{}", past.to_json());
+    // Its depth along Z at the deepest cell, which at the slot's edge includes the polygon's
+    // and the sweep's distance from the arc.
+    let depth = found[0].value.unwrap();
+    assert!(depth > g + 0.004 && depth < g + 0.02, "{depth}");
+}

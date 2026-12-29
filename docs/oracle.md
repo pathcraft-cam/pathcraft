@@ -1114,7 +1114,11 @@ pub trait HeightField: StockModel {
      that a move cut, with final stock more than `tol.gouge` below the tab's material (no
      higher than the stock stood at the start, and counted down to `base` only), is a `gouge`
      with detail `triangular tab`: one finding per move, at its deepest cell, the depth as the
-     value. Why a block: a flank cut too low weakens the tab with no further sign, where a
+     value. A cell within `tol.gouge` of the material's surface across the span is none, as a
+     cell that near the part's surface is none (step 3b): its stock stands no lower than the
+     material `tol.gouge` nearer the span (`IgnoreRegion::tab_floor`). At the slot's edges the
+     material falls off steeply towards the span, so the few µm between an arc and its chords
+     would otherwise read as a deep cut (0.02 mm on the 13 mm arc of the test). Why a block: a flank cut too low weakens the tab with no further sign, where a
      rectangular tab cut low shows in the hold check. It reuses `tol.gouge`; the tab is
      material the job asks to keep, as the part is.
    * **Left above it: as at a rectangular tab.** Leftover in the footprint is excused up to the
@@ -1122,9 +1126,9 @@ pub trait HeightField: StockModel {
      else (step 4). A tab the program leaves rectangular passes.
    * **Held** (step 4b). The material of a triangular tab nowhere stands at its top across the
      slot, so the hold check takes a cell of the footprint for material at the tab's top when
-     it stands as the triangle says: final stock at most `tol.gouge` below the tab's material,
-     where that material stands more than `tol.gouge` above `base`. Every other cell keeps its
-     height. A triangular tab cut low does not hold, and one no wider than the tool has no
+     it stands as the triangle says: final stock within `tol.gouge` of the tab's material, as
+     for the gouge, where the material and the stock both stand more than `tol.gouge` above
+     `base`. Every other cell keeps its height. A triangular tab cut low does not hold, and one no wider than the tool has no
      material on the tool-centre line, bridges nothing and has its part reported, as a
      rectangular one. For scrap (step 4c) its body counts as cut through, as a `Tab`'s.
 

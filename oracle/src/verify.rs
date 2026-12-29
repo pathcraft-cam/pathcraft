@@ -5970,13 +5970,16 @@ impl<'a> Run<'a> {
         // Triangular tabs (step 4d, D150): stock the program cuts more than `tol.gouge` below
         // the material a declared triangular tab leaves is a gouge, per move, as below the
         // part. The tab's material lies between its base and its triangle, and no higher than
-        // the stock stood at the start.
+        // the stock stood at the start; a cell within `tol.gouge` of its surface across the
+        // span is no gouge (`IgnoreRegion::tab_floor`), as a cell that near the part's is none.
         let mut tab_gouges: BTreeMap<u32, (f64, [f64; 3])> = BTreeMap::new();
         for r in &e.ignore_regions {
             let Some((base, _)) = r.triangle() else {
                 continue;
             };
-            for (k, surface) in crate::hold::triangle_cells(&g, r, cancel)? {
+            for (k, surface, floor) in
+                crate::hold::triangle_cells(&g, r, self.tol.gouge_mm, cancel)?
+            {
                 let (i, j) = (k % g.nx, k / g.nx);
                 if self
                     .region
@@ -5989,8 +5992,9 @@ impl<'a> Run<'a> {
                     continue;
                 };
                 let h = f64::from(h32);
-                let depth = surface.min(hm.initial(&self.input.stock, i, j)) - h.max(base);
-                if tag != 0 && depth > self.tol.gouge_mm {
+                let start = hm.initial(&self.input.stock, i, j);
+                let depth = surface.min(start) - h.max(base);
+                if tag != 0 && depth > self.tol.gouge_mm && h < floor {
                     let entry = tab_gouges.entry(tag).or_insert((0.0, [0.0; 3]));
                     if depth > entry.0 {
                         *entry = (depth, [g.cx(i), g.cy(j), h]);

@@ -13,9 +13,10 @@
 //! in which a part is least held.
 //!
 //! A triangular tab (D149; oracle.md §2 step 4d) nowhere stands at its top across the slot. A
-//! cell of its footprint that stands as its triangle says (at most `slack` below the tab's
-//! material, where that material stands more than `slack` above the tab's base) is material
-//! at the tab's top; every other cell keeps its height.
+//! cell of its footprint that stands as its triangle says (within `slack` of the tab's
+//! material, [`IgnoreRegion::tab_floor`], where the material and the cell both stand more than
+//! `slack` above the tab's base) is material at the tab's top; every other cell keeps its
+//! height.
 //!
 //! Source: connected-component labelling of a thresholded image by flood fill with
 //! 4-connectivity (Rosenfeld and Pfaltz, "Sequential operations in digital picture processing",
@@ -66,14 +67,15 @@ impl From<Cancelled> for HoldError {
     }
 }
 
-/// The cells of a triangular tab's footprint with the top of its material there
-/// ([`IgnoreRegion::tab_surface`]): `(cell index, height)`, row-major. Empty for every other
-/// region.
+/// The cells of a triangular tab's footprint with its material there and the lowest final stock
+/// still within `slack` of it ([`IgnoreRegion::tab_floor`]): `(cell index, surface, floor)`,
+/// row-major. Empty for every other region.
 pub(crate) fn triangle_cells(
     g: &crate::heightmap::Grid,
     region: &IgnoreRegion,
+    slack: f64,
     cancel: &Cancel,
-) -> Result<Vec<(usize, f64)>, Cancelled> {
+) -> Result<Vec<(usize, f64, f64)>, Cancelled> {
     let mut out = Vec::new();
     let (Some((span, radius)), Some(_)) = (region.tab(), region.triangle()) else {
         return Ok(out);
@@ -95,8 +97,8 @@ pub(crate) fn triangle_cells(
     for j in j_lo..j_hi {
         cancel.check()?;
         for i in i_lo..i_hi {
-            if let Some(s) = region.tab_surface(g.cx(i), g.cy(j)) {
-                out.push((j * g.nx + i, s));
+            if let Some((surface, floor)) = region.tab_floor(g.cx(i), g.cy(j), slack) {
+                out.push((j * g.nx + i, surface, floor));
             }
         }
     }
@@ -145,9 +147,13 @@ pub(crate) fn unheld_parts(
         let Some((base, _)) = region.triangle() else {
             continue;
         };
-        for (k, surface) in triangle_cells(&g, region, cancel)? {
-            let Some(&hk) = raw.get(k) else { continue };
-            if surface - base > slack && f64::from(hk) >= surface - slack && f64::from(hk) < top {
+        for (k, surface, floor) in triangle_cells(&g, region, slack, cancel)? {
+            let Some(hk) = raw.get(k).map(|&v| f64::from(v)) else {
+                continue;
+            };
+            // The model has material here, the cell stands within `slack` of it, and stands
+            // above the base itself: a cell cut through never holds.
+            if surface - base > slack && hk >= floor && hk - base > slack && hk < top {
                 let hs = lifted.get_or_insert_with(|| raw.to_vec());
                 if let Some(v) = hs.get_mut(k) {
                     // Rounded up, so that the cell is solid at the top itself.

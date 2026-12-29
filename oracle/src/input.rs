@@ -245,13 +245,58 @@ impl IgnoreRegion {
     /// well-formed triangular tab, and outside its footprint ([`IgnoreRegion::contains`]: the
     /// stretches beside the tab cut the discs at its ends down to `base`).
     pub fn tab_surface(&self, x: f64, y: f64) -> Option<f64> {
+        if !(self.is_valid() && self.contains(x, y)) {
+            return None;
+        }
+        self.under_triangle(x, y)
+    }
+
+    /// A triangular tab's material at `(x, y)` and the lowest final stock there that is still
+    /// within `slack` of it: `(surface, floor)`. Stock is within `slack` of the material when
+    /// it stands at most `slack` below it, or no lower than the material `slack` nearer the
+    /// tool-centre span, where the tool reaches farther along the triangle: the material's
+    /// surface then passes within `slack` of the stock's top, across the span. At the slot's
+    /// edge the material falls off steeply towards the span, so a tool path a few µm off the
+    /// span (an arc's chords) would otherwise read as a cut far below it. `None` as
+    /// [`IgnoreRegion::tab_surface`].
+    pub(crate) fn tab_floor(&self, x: f64, y: f64, slack: f64) -> Option<(f64, f64)> {
+        let surface = self.tab_surface(x, y)?;
+        let (span, _) = self.tab()?;
+        // The span's point nearest `(x, y)`.
+        let mut near = (f64::INFINITY, [x, y]);
+        for w in span.windows(2) {
+            let [a, b] = w else { continue };
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = dx * dx + dy * dy;
+            let u = if len2 > 0.0 {
+                (((x - a[0]) * dx + (y - a[1]) * dy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let q = [a[0] + u * dx, a[1] + u * dy];
+            let d2 = (q[0] - x) * (q[0] - x) + (q[1] - y) * (q[1] - y);
+            if d2 < near.0 {
+                near = (d2, q);
+            }
+        }
+        let d = near.0.sqrt();
+        let nearer = if d.is_finite() && d > 0.0 {
+            let t = (slack / d).clamp(0.0, 1.0);
+            self.under_triangle(x + (near.1[0] - x) * t, y + (near.1[1] - y) * t)
+        } else {
+            None
+        };
+        let floor = (surface - slack).min(nearer.unwrap_or(surface));
+        Some((surface, floor))
+    }
+
+    /// The triangle's lowest height over the stretches of the span within the tool's radius of
+    /// `(x, y)`; `None` when the span is nowhere that near, and for any other region.
+    fn under_triangle(&self, x: f64, y: f64) -> Option<f64> {
         let (RegionShape::TriangleTab { span, radius, base }, Some(top)) = (&self.shape, self.top)
         else {
             return None;
         };
-        if !(self.is_valid() && self.contains(x, y)) {
-            return None;
-        }
         let total: f64 = span
             .windows(2)
             .map(|w| match w {
