@@ -359,14 +359,12 @@ fn along(bvh: &Bvh, a: Vec3, b: Vec3, ta: f64, tb: f64, work: &mut u64) -> Resul
     Ok(Along::Heights { lo, hi })
 }
 
-/// The pass that fits heights `lo ..= hi` best: its height below the surface and how far
-/// past `tol` the range lies from it (0: within).
-fn best_pass(lo: f64, hi: f64, f: &FocusLine) -> (f64, f64) {
-    let excess = |off: f64| {
-        ((hi + off) - f.tolerance)
-            .max(-f.tolerance - (lo + off))
-            .max(0.0)
-    };
+/// The pass that fits heights `lo ..= hi` best: its height below the surface, how far past
+/// the tolerance the range lies from it (0: within) and the farthest the range lies from it.
+/// Among passes the range lies within, the nearest wins (the least farthest distance), so a
+/// second pass `focus_step` below the first measures from the second even where the first's
+/// tolerance would reach it.
+fn best_pass(lo: f64, hi: f64, f: &FocusLine) -> (f64, f64, f64) {
     let last = f.passes.saturating_sub(1);
     let mut cands = vec![0u32];
     if f.focus_step > 0.0 && last > 0 {
@@ -382,9 +380,13 @@ fn best_pass(lo: f64, hi: f64, f: &FocusLine) -> (f64, f64) {
         .into_iter()
         .map(|k| {
             let off = k as f64 * f.focus_step;
-            (off, excess(off))
+            let (l, h) = (lo + off, hi + off);
+            let excess = (h - f.tolerance).max(-f.tolerance - l).max(0.0);
+            (off, excess, l.abs().max(h.abs()))
         })
-        .fold((0.0, f64::INFINITY), |b, c| if c.1 < b.1 { c } else { b })
+        .fold((0.0, f64::INFINITY, f64::INFINITY), |b, c| {
+            if (c.1, c.2) < (b.1, b.2) { c } else { b }
+        })
 }
 
 /// The focus of every burning move near a projected line against its surface (module docs).
@@ -464,9 +466,9 @@ pub fn judge_focus(
             }
         }
         for (lines, ta, tb) in runs.into_iter().filter(|r| !r.0.is_empty()) {
-            // The best fit over the lines near the range.
-            let mut best: Option<FocusOff> = None;
-            let mut fits = false;
+            // The best fit over the lines near the range: the least excess, then the least
+            // distance (`None`: no surface, after every distance).
+            let mut best: Option<(f64, Option<f64>, FocusOff)> = None;
             for f in lines.iter().filter_map(|&i| focus.lines.get(i)) {
                 let (Some(bvh), Some(surface)) =
                     (bvhs.get(f.surface), focus.surfaces.get(f.surface))
@@ -474,53 +476,60 @@ pub fn judge_focus(
                     continue;
                 };
                 let found = match along(bvh, p.a, p.b, ta, tb, &mut work).map_err(Ok)? {
-                    Along::NoSurface(t) => FocusOff {
-                        height: None,
-                        at: p.a + (p.b - p.a) * t,
-                        column: p.column,
-                        tolerance: f.tolerance,
-                        surface: surface.name.clone(),
-                    },
+                    Along::NoSurface(t) => (
+                        f64::INFINITY,
+                        None,
+                        FocusOff {
+                            height: None,
+                            at: p.a + (p.b - p.a) * t,
+                            column: p.column,
+                            tolerance: f.tolerance,
+                            surface: surface.name.clone(),
+                        },
+                    ),
                     Along::Heights { lo, hi } => {
-                        let (off, excess) = best_pass(lo.0, hi.0, f);
+                        let (off, excess, worst) = best_pass(lo.0, hi.0, f);
                         let (lo_h, hi_h) = (lo.0 + off, hi.0 + off);
-                        let worst = lo_h.abs().max(hi_h.abs());
-                        out.worst_mm = Some(out.worst_mm.map_or(worst, |w| w.max(worst)));
-                        if excess <= 0.0 {
-                            fits = true;
-                            break;
-                        }
                         let (h, t) = if hi_h.abs() >= lo_h.abs() {
                             (hi_h, hi.1)
                         } else {
                             (lo_h, lo.1)
                         };
-                        FocusOff {
-                            height: Some(h),
-                            at: p.a + (p.b - p.a) * t,
-                            column: p.column,
-                            tolerance: f.tolerance,
-                            surface: surface.name.clone(),
-                        }
+                        (
+                            excess,
+                            Some(worst),
+                            FocusOff {
+                                height: Some(h),
+                                at: p.a + (p.b - p.a) * t,
+                                column: p.column,
+                                tolerance: f.tolerance,
+                                surface: surface.name.clone(),
+                            },
+                        )
                     }
                 };
-                if best.as_ref().is_none_or(|b| found.excess() < b.excess()) {
+                let key = |x: &(f64, Option<f64>, FocusOff)| (x.0, x.1.unwrap_or(f64::INFINITY));
+                if best.as_ref().is_none_or(|b| key(&found) < key(b)) {
                     best = Some(found);
                 }
             }
-            if fits {
+            let Some((excess, worst, found)) = best else {
+                continue;
+            };
+            // The metric: the best-fitting line's and pass's distance, never another's.
+            if let Some(w) = worst {
+                out.worst_mm = Some(out.worst_mm.map_or(w, |x| x.max(w)));
+            }
+            if excess <= 0.0 {
                 continue;
             }
-            if let Some(found) = best {
-                let e = out.off.entry((p.file, p.line));
-                match e {
-                    std::collections::btree_map::Entry::Vacant(v) => {
-                        v.insert(found);
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut o) => {
-                        if found.excess() > o.get().excess() {
-                            o.insert(found);
-                        }
+            match out.off.entry((p.file, p.line)) {
+                std::collections::btree_map::Entry::Vacant(v) => {
+                    v.insert(found);
+                }
+                std::collections::btree_map::Entry::Occupied(mut o) => {
+                    if found.excess() > o.get().excess() {
+                        o.insert(found);
                     }
                 }
             }

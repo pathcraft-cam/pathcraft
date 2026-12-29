@@ -2199,6 +2199,56 @@ fn a_roughing_only_setup_keeps_its_allowance() {
     assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_z), 0.25);
 }
 
+/// M2l.13: the one question whether a setup can be judged against a part derived from its
+/// drawings, which the app asks before it offers to (Calculate refuses the same setups): its
+/// operations' parts are drawings, it is not on a rotary axis, no enabled chamfer, thread,
+/// engraving or isolation operation; and a job it cannot read is never derivable.
+#[test]
+fn a_part_is_derived_only_where_the_reference_can() {
+    let job: Value = serde_json::from_slice(include_bytes!(
+        "../../../corpus/15-plate-two-tools/job.json"
+    ))
+    .unwrap();
+    assert_eq!(drawing_judgement_refusal(&job, 0), None);
+    let with = |edit: &dyn Fn(&mut Value)| {
+        let mut j = job.clone();
+        edit(&mut j);
+        drawing_judgement_refusal(&j, 0).unwrap_or_default()
+    };
+    for (kind, word) in [
+        (json!({ "chamfer": { "width": 1 } }), "chamfer"),
+        (json!({ "thread": { "major_d": 6, "pitch": 1 } }), "thread"),
+        (json!({ "engrave": {} }), "engraving"),
+        (
+            json!({ "profile": { "isolation": { "passes": 1 } } }),
+            "isolation",
+        ),
+    ] {
+        let why = with(&|j| j["setups"][0]["operations"][3]["kind"] = kind.clone());
+        assert!(why.contains(word), "{why}");
+    }
+    // A switched-off one does not count.
+    assert_eq!(
+        with(&|j| {
+            j["setups"][0]["operations"][3]["kind"] = json!({ "chamfer": { "width": 1 } });
+            j["setups"][0]["operations"][3]["enabled"] = json!(false);
+        }),
+        ""
+    );
+    // On a rotary axis.
+    let why = with(&|j| j["setups"][0]["workholding"] = json!({ "rotary": { "joint": "A" } }));
+    assert!(why.contains("rotary axis"), "{why}");
+    // An operation on the model, not the drawing.
+    let why = with(&|j| j["setups"][0]["operations"][1]["geometry"]["part"] = json!("finished"));
+    assert!(why.contains("`finished` is no drawing"), "{why}");
+    // What cannot be read is no: a setup, the parts, a setup not there.
+    let why = with(&|j| j["setups"][0]["operations"] = json!("garbage"));
+    assert!(why.contains("could not be read"), "{why}");
+    let why = with(&|j| j["parts"] = json!(7));
+    assert!(why.contains("could not be read"), "{why}");
+    assert!(drawing_judgement_refusal(&job, 3).is_some());
+}
+
 /// M2l.12: a strategy's diagnostic with a place keeps it: the star pocket's (14) unreachable
 /// tips are each located at a point of the workpiece frame on the pocket's floor, beside the
 /// pointer to the operation, so a front end can go there.

@@ -72,6 +72,35 @@ against the derived part exactly as against their `carved_plate` models, which t
 must match within 0.002 mm, the owner's bound (issue #397, 2026-12-06: twice the facet
 tolerance; measured at most 0.000975 mm); a wall cut past the outline and a floor too deep caught at their lines).
 
+**The derived surface's cell arrangement (D142).** `reference::sloped` clips each triangle of the
+stock's faces into convex cells on its own, in floating point, so the cells' corners and edges
+are computed once per cell, and where the drawing and a carving's distance field coincide in
+exact arithmetic (an inlay plug's margin arcs centred on the design's corners) they leave
+slivers from 1e-9 to 1.2e-8 mm wide. `reference::terrain` therefore welds copies of a corner
+within `terrain::WELD` and then snap rounds the arrangement of the cells' edges (J. D. Hobby,
+CGTA 13, 1999; Guibas and Marimont, IJCGA 8, 1998) on a grid of `terrain::SNAP` = **2⁻²³ mm** (about 1.19e-7),
+the owner's value (D170): every pixel of the grid that holds a corner or a crossing of two edges is hot,
+every edge runs through the centre of each hot pixel it meets, and each snapped cell, weakly
+simple, is split into simple loops. Neighbouring cells share their edges corner for corner, and
+a sliver whose corners fall in hot pixels the edges beside it pass closes up. The limit: snap
+rounding keeps the topology of its input, so it holds for cells whose copies of a corner, and
+corners on another cell's edge, agree within `WELD` (`sloped`'s differ by about 1e-14 mm);
+copies farther apart on either side of a pixel's border, or a corner exactly on a border one
+float step off its neighbour's edge (coordinates on odd multiples of 2⁻²⁴ mm, which designs
+drawn in decimal or binary fractions do not meet, as they met the borders of a 1e-7 mm grid at
+multiples of 1/256 mm), are refused, never repaired. Heights at one snapped corner within
+`terrain::SAME_HEIGHT` = **2e-7 mm** are one (D170): half a pixel off where two cells meet, a
+60° bit's slope splits them by up to that. The grid is about 10 times the largest rounding seen
+and 8e4 times below `gouge_mm`, so the derived part moves by less than a pixel. Rejected: one
+scale of 1e-7 mm for the earlier weld, on-edge and sliver distances (a cascade of distance
+tolerances, which moved the failure elsewhere with every ordering tried), and exact shared
+corners carrying the lines that make them (the most robust, but days of work for no difference
+the oracle can see). Tests: `crates/reference/src/terrain/tests.rs` (a sliver closing up,
+copies of a corner across a pixel's border, partitions whose copies agree within `WELD`, a
+weakly simple loop split, an edge too long to file refused, a T-junction a float step across
+a border), `crates/reference/tests/inlay_plug_margins.rs` (the plug of issue #143 at every margin
+from 3 to 7 mm in steps of 0.1 mm, and moved by multiples of 1/256 mm and in, and a groove 0.02 mm too deep at a snapped corner reported at its line).
+
 **Chamfers on picked edges (D137, M2j.15).** A chamfer that picks a STEP part's edges is judged
 against the part with the bevel it asks for taken off, which the reference derives from the job
 and the part alone (`reference::bevel`): the picked edges chained into closed loops where a
@@ -948,8 +977,8 @@ pub trait HeightField: StockModel {
      part's projected triangles as labelled faces of their arrangement, through-holes kept; its
      bottom is `heights.bottom` or else the part's lowest point.
    * **Target faces** (M2h.13, `Expectations::target_triangles`): when the job finishes only
-     some faces of the part (a face-limited waterline, architecture §3 "Face selections"; a
-     profile, pocket or chamfer on picked faces, D135), the
+     some faces of the part (a face-limited waterline or raster, architecture §3 "Face
+     selections"; a profile, pocket or chamfer on picked faces, D135), the
      mask over the part's triangles says which are the target. A cell that ignore regions do not
      excuse, with stock above its target by more than `scallop_max + tol.leftover`, is
      attributed to the part triangle nearest its stock top `(x, y, stock_h)`, the point the
@@ -1019,7 +1048,10 @@ pub trait HeightField: StockModel {
    that has a cell within `radius + cell` of a tab's tool-centre span, holds part material at
    `L` (part height at least `L − tol.gouge`) and does not reach the edge is the finding
    `part_not_held`: located at its cell nearest the tab, its free area as the value, `L` as the
-   limit, and the line of the deepest cut within the tab's reach. A component without part
+   limit, and the line of the deepest cut within the tab's reach. Its message names the
+   operations (by the operation spans of step 3c, else by up to five lines) whose cuts took the
+   tab's own material (the `Tab` body) below `L`, so a later operation that cuts through a tab
+   is named rather than the profile that left it (M2m.11). A component without part
    material (a slug, scrap between parts) is not judged. Material is only ever removed, so the
    final stock is the stock in which a part is least held. The tab tops are taken in
    descending order in one incremental flood, each cell reached once. What a tab leaves is the
@@ -1035,9 +1067,38 @@ pub trait HeightField: StockModel {
      are the generator's `tab_not_bridged` warning.
 
    Tests: `oracle/tests/tab_hold.rs`.
+4c. **Scrap** (D162). Stock that a through-cut separates from the part is scrap: a plate's frame
+   around a part cut out of it, a hole's slug. The part no longer holds it and nothing asks to
+   finish it, so it is the info finding `scrap` (a metric: its area as the value, located at its
+   highest cell) and leaves the coverage share (`metrics.scrap_area_mm2`); it is not judged
+   against the achievable surface. Leftover on the part's side of the cut is judged as before.
+   The check reads the final stock on the heightmap (`oracle::scrap`); the other columns are
+   material, joined through their four edge neighbours. Two rules decide what separates (D162):
+   * **Cut through** is a column whose stock stands at most the leftover slack
+     (`scallop_max + tol.leftover`) above the stock's bottom, or that never held stock. Why:
+     step 4 already counts the bottom as reached within that margin, so the check needs no new
+     number, and a skin thinner than it is not leftover anywhere else either.
+   * **A declared tab's body counts as cut through** (the `Tab` body, step 4b). Why: the tab is
+     broken when the part is taken out, so the frame it joins to the part is scrap. Material
+     that joins the stock to the part and is not a declared tab (a bridge the job does not ask
+     for, a floor) keeps the stock on the part's side, judged as leftover. Every component of material without a cell over the part's footprint is
+   scrap; a part with no cell on the grid separates nothing. A cell whose leftover a declared
+   region excuses stays `ignored_leftover`, as the job declares it, and a gouged cell is never
+   scrap. The
+   tab hold check (step 4b) is unchanged: a part held only by its tabs is still `part_not_held`
+   when a later cut frees it, and the frame it leaves is scrap. The rays of a rotary setup
+   (step 4a) do not judge scrap. The owner decided on 2026-12-27 (#215), from the owner's ruler
+   test, where a profile with tabs passed but the frame outside the cut was `unexpected_leftover`
+   (1497.5 mm², up to 3 mm) and pulled coverage down to 82 %:
+   * **Scrap, an info finding left out of coverage**, chosen over two alternatives.
+   * **Rejected: the user declares the frame** with `verify_ignore` (D141). Every user who cuts
+     a part from a plate would have to learn to do so.
+   * **Rejected: keep the warning.** It is false for these users and lowers their coverage.
+
+   Tests: `oracle/tests/tab_hold.rs` (scrap section).
 5. **Report** (JSON, deterministic): pass/fail, counts and the worst instances of every check,
    coverage `%` (ungouged cells within tolerance of the target or the achievable surface, whichever
-   is higher, normal to the part's surface, or excused by an ignore region; with target faces, of the target's cells), removed volume, max gouge, max leftover,
+   is higher, normal to the part's surface, or excused by an ignore region; with target faces, of the target's cells; scrap, step 4c, left out), removed volume, max gouge, max leftover,
    simulator resolution and sampling error bounds, runtime (informational, excluded from golden
    comparisons).
 
@@ -1048,7 +1109,7 @@ pub trait HeightField: StockModel {
    |---|---|---|
    | **block** | The program fails. `job.run` returns the error `verification_failed` with every finding as a diagnostic, and writes no file (architecture §13). | `parse_error` and `unsupported_construct` (step 1), `unsupported_axis_mode`, `unsupported` (a construct or input this build cannot judge yet: an arc of too many chords, a machine-frame fixture without `wcs_origin`, a stock that needs more cells than the cap even at the coarsest cell size), `invalid_input` (malformed oracle input: non-finite limits, bad tool data or another cutter kind (§1), stock coordinates too large for the grid), `preamble`, `feed_limit`, `rpm_limit`, `feed_missing` (feed move without F), `unknown_tool`, `envelope`, `start_unknown`, `rapid_contact`, `rapid_clearance`, `shank_contact`, `holder_contact`, `fixture_contact`, `spindle_off_cut`, `ramp_angle`, `gouge` (either finder), `part_not_closed`, `arc_tolerance` (the machine's stated controller arc tolerance is above `tol.gouge`, or an arc for a controller that cuts arcs as line segments and a machine that states none, D94); for a laser program (§2b) `beam_on_rapid`, `beam_on_at_end`, `power_limit`, `head_contact`, `burn_outside`, `focus_off_surface` (D159) |
    | **warn** | The file is written. The warning stays visible until the job changes and can be acknowledged, not hidden (architecture §9.1). | `unexpected_leftover` (each region with location, area and max height), `engagement_over_target` (step 3c, D71), `envelope_span_only` (no `wcs_origin`), `grid_coarsened` (by the cell cap, §3, or an engraving region past its bounds, step 4), `gcode_warning` (a parser warning not listed in step 1, with its code), `part_not_held` (step 4b), `unburnt` (laser, §2b) |
-   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_regions` entry, with its area), `unselected_leftover` (leftover on faces the job does not ask to finish, step 4 "Target faces": its area and height), `coverage_by_face` (a rotary setup's coverage per face, step 4a), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct`, `laser_off_track_mm` and, with projected lines, `laser_focus_off_mm` (§2b) |
+   | **metric** | A number in the report; the corpus compares it with its floors (§5). | coverage, removed volume, max leftover, the radial engagement per operation (step 3c), measured scallop (`scallop_mm`: the highest stock above its target among the cells counted as covered outside ignore regions, normal to the part's surface; reported for programs with a ball or bull-nose cutter), `ignored_leftover` (leftover in a declared `ignore_regions` entry, with its area), `unselected_leftover` (leftover on faces the job does not ask to finish, step 4 "Target faces": its area and height), `scrap` (stock a through-cut separates from the part, step 4c: its area), `coverage_by_face` (a rotary setup's coverage per face, step 4a), resolution and error bounds, the blind-spot statement, runtime; for a laser program `laser_coverage_pct`, `laser_off_track_mm` and, with projected lines, `laser_focus_off_mm` (§2b) |
 
    Leftover is not a safety finding on its own: material that one file leaves and the next one
    hits is a `rapid_contact`, `shank_contact` or `gouge`, because a split job is verified as one
@@ -1102,22 +1163,55 @@ material are not used; its part is what the head must not enter.
    plus `laser_track_mm`; the rest is the warning `unburnt` and lowers `laser_coverage_pct` (by
    length and area). More than 2²⁶ samples is `unsupported`, never a coarser judgement.
 
-6. **The part turned (M7.8).** On a rotary setup (the clearance cylinder; under a plane a rotary
-   move stays `unsupported_axis_mode`, as in §2 step 3) a laser program's moves are read as
-   any program's: a move that turns a rotary joint is timed as §2 step 2 says ("Rotary feeds"),
-   and the move that first commands a joint turns it from wherever it stood (D66). The beam is
-   judged on every move: a rapid with the beam on, a rotation among them, is `beam_on_rapid`,
-   and the power (item 3) and the beam at the end (item 2) are judged at their own events.
-   Items 4 and 5 read the joints' XYZ as workpiece points with the head along +Z, and the
-   drawing lies in the WCS XY plane, which holds only where the forward kinematics is the
-   identity (exactly, at a rotary angle of 0). So a move with the part turned at either end,
-   or turning, or made before the program has commanded every rotary joint (D66: the joint
-   stands anywhere until then, the move that commands it included), is
-   `unsupported_axis_mode` by name (the head, the fixtures, the burnt track and
-   coverage), and its burning pieces are not added to the track: every rotary laser program
-   stays blocked until an oracle package judges the head on a turning move and the track
-   against the wrapped drawing (M7.7's reference), before M7.18. Tests:
-   `oracle/tests/laser_rotary.rs`.
+6. **The part turned (M7.8, M7.22, D158).** On a rotary setup (the clearance cylinder; under a
+   plane a rotary move stays `unsupported_axis_mode`, as in §2 step 3) a laser program's moves
+   are read as any program's: a move that turns a rotary joint is timed as §2 step 2 says
+   ("Rotary feeds"). A move made before the program has commanded every rotary joint stands at
+   an unknown angle (D66: the joint stands anywhere until then, the move that commands it
+   included) and is `unsupported_axis_mode` by name. The beam is judged on every move: a rapid
+   with the beam on, a rotation among them, is `beam_on_rapid`, and the power (item 3) and the
+   beam at the end (item 2) are judged at their own events. Every other move is judged in the
+   **machine frame** at its angle (`oracle/src/laser_rotary.rs`), where the head is item 4's,
+   along +Z with its focus at the joints' XYZ: the part, the stock and the workpiece-frame
+   fixtures are turned into it by the inverse of the forward kinematics' part motion, and
+   machine-frame fixtures stand where they are.
+   * **The head** is judged as in item 4 against the part, against the stock (a box stock as a
+     solid; a cylinder stock in closed form, the column's least distance from its axis over its
+     length, a convex function of the move searched by golden section) and against the
+     fixtures (`head_contact` with `detail` `part` or `stock`; `fixture_contact`). Stricter
+     than on a table, where the head is held to the part alone: on a rotary setup the stock is
+     the larger body under it.
+   * **A feed move that turns the joint** moves the head on the straight line of the joints'
+     XYZ while only the material turns. It is split evenly into pieces judged at the angle of
+     their middle, with the head grown by `ε = safe_r·|Δθ|/2` (radians, `Δθ` a piece's turn):
+     every material point lies within `safe_r` of the axis, so it moves by at most that much
+     within a piece. The pieces are the fewest with `ε ≤ ε_arc`; the largest `ε` is the
+     report's `fk_subdivision_mm`.
+   * **A rapid that turns the joint** keeps the whole tool on or beyond the clearance cylinder
+     (D64). A laser's tool is its head, so its lowest point, `focus_distance` above the focus
+     along the tool axis, is held at or above `safe_r` at the move's lower end, else
+     `rapid_clearance` (the reading of D64 for a laser, the owner's decision with M7.22: the
+     beam is no material, and holding the focus itself there would refuse every rotation at
+     engraving height). Machine-frame fixtures are judged on the joints.
+   * **The burnt track** lies on the WCS XY plane only where the forward kinematics is the
+     identity (exactly: an angle of 0 or whole turns). Elsewhere it is judged against a drawing
+     wrapped onto the cylinder, given with `verify_laser_wrapped`: the drawing in the unrolled
+     plane, `x` along the axis and `y` the arc length `s` at the wrap radius, by M7.7's map (the
+     reference's convention, D145), the wrap's axis the joint's line (else `invalid_input`).
+     A burning feed move whose focus stays on the line straight above the axis in the machine
+     frame (no offset across it, exactly, and above it), where the beam meets the wrap cylinder
+     at the focus's own angle, is a straight piece there, `s` moving by `r_w·Δθ`; item 5 judges the pieces with `s` modulo the circumference (each
+     piece shifted by whole turns towards the drawing's middle, every distance the least over
+     the point and its copies a turn either way). A burning move without a wrap, an arc on a
+     wrapped drawing and a move whose focus leaves that line are `unsupported_axis_mode` by
+     name for the track: off it the beam meets the cylinder at another angle, which needs the
+     focus on the surface (open, below). Findings give their points in the WCS.
+   * **Open:** the focus's distance from the axis is not held to the wrap radius (focus on the
+     surface); 3-axis has D159's `focus_off_surface` with a job tolerance, which the wrapped
+     case can follow once M7.18 defines its field. The engine passes the wrap with M7.16 and
+     M7.18.
+
+   Tests: `oracle/tests/laser_rotary.rs`.
 7. **A projected line's focus on its surface (D159).** A `laser_line` with `onto` keeps the
    focus on the surface of a 3D part under its curves (architecture's laser operations), lowered
    `focus_step` after each pass. The caller gives those lines as data, apart from the drawing:

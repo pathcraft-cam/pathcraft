@@ -34,6 +34,12 @@ use crate::theme::ActionButton;
 use crate::workspace::Selection;
 use egui::Ui;
 
+/// Under the Verify tab's engagement lines (M2m.2): the oracle measures the engagement on the
+/// cutter's cylindrical flank, so a ball's (and a bull-nose's) counts above its equator (its
+/// corner) only.
+pub(crate) const ENGAGEMENT_NOTE: &str = "Measured on the cutter's straight side: a ball end \
+     mill's engagement counts above its equator only, a bull-nose's above its corner radius";
+
 /// The bottom panel's own state.
 #[derive(Debug, Default)]
 pub(crate) struct Panel {
@@ -100,10 +106,10 @@ pub const JUDGE_AGAINST_DRAWING: &str = "Judge against the drawing";
 /// gouges (M2l.13).
 fn fixed_model_words(part: &str) -> String {
     format!(
-        "This setup is judged against the fixed model `{part}` (its model to verify against), \
-         which may not match the edited operations: a tab or a hole changed since the model was \
-         made shows as a gouge. Judge against the drawing to verify the program against a part \
-         derived from the drawing and the operations."
+        "This setup is judged against the fixed model `{part}` (its model to verify against). \
+         If a gouge is real, change the operation that cuts it. If the model is out of date \
+         (a tab or a hole changed since it was made), judge against the drawing instead: the \
+         program is then verified against a part derived from the drawing and the operations."
     )
 }
 
@@ -380,6 +386,8 @@ impl Shell {
                 .id_salt("verify_engagement")
                 .default_open(true)
                 .show(ui, |ui| {
+                    // Where the oracle reads it (oracle.md §2 step 3c, M2m.2).
+                    theme::hint(ui, ENGAGEMENT_NOTE);
                     for e in &r.engagement {
                         theme::hint(ui, r.engagement_words(e));
                     }
@@ -437,42 +445,28 @@ impl Shell {
         }
     }
 
-    /// The index of setup `setup` and its `verify_part` where the setup has one and the parts
-    /// its operations name are all drawings, so a part could be derived from the drawing and the
-    /// operations instead (architecture §3, "What a 2D job is verified against").
+    /// The index of setup `setup` and its `verify_part` where the setup has one and the engine
+    /// can judge it against a part derived from its drawings instead
+    /// (`pathcraft_engine::drawing_judgement_refusal`; architecture §3, "What a 2D job is
+    /// verified against").
+    /// [`Shell::fixed_model`], for the tests.
+    #[cfg(test)]
+    pub(crate) fn fixed_model_of(&self, setup: &str) -> Option<(usize, String)> {
+        self.fixed_model(setup)
+    }
+
     fn fixed_model(&self, setup: &str) -> Option<(usize, String)> {
         let job = &self.ws.job.as_ref()?.job;
-        let setups = job["setups"].as_array()?;
-        let index = setups.iter().position(|s| s["id"] == setup)?;
-        let s = setups.get(index)?;
-        let part = s["verify_part"].as_str()?.to_owned();
-        let parts = job["parts"].as_array()?;
-        let is_drawing = |id: &str| {
-            parts.iter().any(|p| {
-                p["id"] == id
-                    && p["source"]["format"]
-                        .as_str()
-                        .is_some_and(|f| matches!(f, "dxf" | "svg"))
-            })
-        };
-        // An operation's part as the job reads it (`Job::operation_part`): its own, or the
-        // job's only part.
-        let op_part = |o: &serde_json::Value| -> Option<String> {
-            match (o["geometry"]["part"].as_str(), parts.as_slice()) {
-                (Some(id), _) => Some(id.to_owned()),
-                (None, [only]) => only["id"].as_str().map(str::to_owned),
-                _ => None,
-            }
-        };
-        // As the engine derives one: the parts the operations name (a facing names none) are
-        // all drawings.
-        let ids: Vec<String> = s["operations"]
+        let index = job["setups"]
             .as_array()?
             .iter()
-            .filter_map(op_part)
-            .collect();
-        let drawings = !ids.is_empty() && ids.iter().all(|id| is_drawing(id));
-        drawings.then_some((index, part))
+            .position(|s| s["id"] == setup)?;
+        let part = job["setups"][index]["verify_part"].as_str()?.to_owned();
+        // The engine's one question (`drawing_judgement_refusal`): the operations' parts are
+        // all drawings and a part can be derived from them; a setup it cannot read is no.
+        pathcraft_engine::drawing_judgement_refusal(job, index)
+            .is_none()
+            .then_some((index, part))
     }
 
     fn gcode_ui(&mut self, ui: &mut Ui) {

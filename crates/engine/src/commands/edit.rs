@@ -892,7 +892,10 @@ impl Command for Edit {
                    pointers of the values that changed. Removing an optional field sets it back \
                    to its default. Call it for any change no other command makes (stock, WCS, \
                    fixtures, tools, parts, a setup's `nesting` with its instances and their \
-                   placements); `op.add` and `op.update` are shorter for operations.\n\n\
+                   placements); `op.add` and `op.update` are shorter for operations. A patch \
+                   that changes an operation's kind keeps the fields it leaves, so a shared \
+                   field the new kind ignores is refused here (`ignored_field`); `op.update` \
+                   drops such fields with the old kind.\n\n\
                    Errors: `invalid_params` when a patch operation does not apply: read the \
                    pointers again with `job.get`; `invalid_job`: fix the fields the diagnostics \
                    point at; `no_open_job`: call `job.open` or `job.new` first."
@@ -1088,15 +1091,22 @@ impl Command for OpAdd {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "Add an operation to a setup of the open job; one undo step.".into(),
-            body: "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and \
+            body: format!(
+                "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and \
                    validated with the whole job; an invalid one changes nothing and every problem \
                    is located in the job as the edit would have left it. Without `setup` it goes \
                    to the job's only setup; without an `id` it is named by its kind \
-                   (`facing`, or `facing-2` where the job has a `facing`), returned as `op_id`; without `index` it runs last.\n\n\
+                   (`facing`, or `facing-2` where the job has a `facing`), returned as `op_id`; \
+                   without `index` it runs last. A pocket, or a Z-level roughing without adaptive \
+                   passes, that names no `linking.entry` starts with a helix at {}° (or the tool's \
+                   ramp limit where lower) of {} × the tool's radius, entered with a plunge where \
+                   an area has no room for it (`or_plunge`).\n\n\
                    Errors: `invalid_job` when the operation or the job with it is invalid (an \
                    unknown tool, a field out of range): fix the fields the diagnostics point at; \
-                   `no_open_job`: call `job.open` or `job.new` first."
-                .into(),
+                   `no_open_job`: call `job.open` or `job.new` first.",
+                crate::new_op::HELIX_ANGLE_DEG,
+                crate::new_op::HELIX_R_OF_TOOL_RADIUS,
+            ),
             read_only: true,
             examples: vec![
                 Example {
@@ -1174,6 +1184,8 @@ impl Command for OpAdd {
                 id
             }
         };
+        // A new pocket or roughing that names no entry starts with the helix (D155, D164).
+        crate::new_op::with_default_entry(&mut op, &job.tools);
         let path = push_token(&format!("/setups/{s}/operations"), &index.to_string());
         let new = apply_and_validate(ctx, &[PatchOp::Add { path, value: op }], "/op")?;
         commit(ctx, new, Self::ID, format!("add {id}"), Some(id))
@@ -1203,7 +1215,10 @@ impl Command for OpUpdate {
             body: "`changes` is merged into the operation as in RFC 7396: `{\"feeds\": {\"cut\": \
                    900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to \
                    its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a \
-                   facing into a pocket. The job is validated as a whole; an invalid result \
+                   facing into a pocket; a new kind drops the shared fields it does not read \
+                   (a drill's entry, leads, step down, …) unless `changes` sets them, with a \
+                   `kind_change_dropped` info for each. The job is validated as a whole; an \
+                   invalid result \
                    changes nothing. Call it to change feeds, heights, the kind's parameters or \
                    the tool of an operation; `job.get` shows its fields. `changed` lists the \
                    pointers changed.\n\n\
@@ -1297,10 +1312,73 @@ impl Command for OpUpdate {
         let mut op = crate::edit::lookup(&d.value(), &path)
             .cloned()
             .unwrap_or(Value::Null);
+        let before = kind_name(&op);
         merge_patch(&mut op, &p.changes);
+        // A new kind: the shared fields it ignores (D165) go with the old kind, unless the
+        // change itself sets them (then the validator says why they cannot stay), and an info
+        // names each, so nothing is dropped unsaid.
+        let dropped = if kind_name(&op) != before {
+            drop_ignored(&mut op, &p.changes, &path)
+        } else {
+            Vec::new()
+        };
         let new = apply_and_validate(ctx, &[PatchOp::Replace { path, value: op }], "/changes")?;
-        commit(ctx, new, Self::ID, format!("update {}", p.id), None)
+        let mut out = commit(ctx, new, Self::ID, format!("update {}", p.id), None)?;
+        out.diagnostics.extend(dropped);
+        Ok(out)
     }
+}
+
+/// The name of an operation's kind as the job file writes it (`pocket`); `None` for a `kind`
+/// that is not an object of one member.
+fn kind_name(op: &Value) -> Option<String> {
+    let o = op.get("kind")?.as_object().filter(|o| o.len() == 1)?;
+    o.keys().next().cloned()
+}
+
+/// Removes from `op` (the operation after a change of its kind) every shared field its new kind
+/// ignores (`pathcraft_job::SharedField`, D165) that `changes` does not set itself, an entry
+/// other than `plunge` among them; an info per field removed, at its pointer under the
+/// operation's `path` in the job.
+fn drop_ignored(op: &mut Value, changes: &Value, path: &str) -> Vec<Diagnostic> {
+    let Ok(kind) = serde_json::from_value::<pathcraft_job::OpKind>(op["kind"].clone()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for &field in kind.ignored_fields() {
+        let ptr = field.pointer();
+        if changes.pointer(ptr).is_some() {
+            continue;
+        }
+        let set = match op.pointer(ptr) {
+            None | Some(Value::Null) => false,
+            Some(Value::String(s)) if field == pathcraft_job::SharedField::Entry => s != "plunge",
+            Some(_) => true,
+        };
+        if !set {
+            continue;
+        }
+        let Some((parent, member)) = ptr.rsplit_once('/') else {
+            continue;
+        };
+        if let Some(o) = op.pointer_mut(parent).and_then(Value::as_object_mut) {
+            o.remove(member);
+        }
+        out.push(Diagnostic::new(
+            Severity::Info,
+            code::KIND_CHANGE_DROPPED,
+            format!(
+                "`{}` was removed with the change to `{}`, whose kind does not read it",
+                field.name(),
+                kind.name()
+            ),
+            Some(Location::Job {
+                pointer: format!("{path}{ptr}"),
+                at: None,
+            }),
+        ));
+    }
+    out
 }
 
 pub struct OpRemove;

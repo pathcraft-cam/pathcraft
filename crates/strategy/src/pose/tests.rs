@@ -170,11 +170,12 @@ fn a_wound_chain_is_valid_and_its_moves_are_valid_ir() {
 }
 
 #[test]
-fn empty_and_one_point_chains_are_errors() {
+fn empty_chains_are_errors_and_one_point_is_a_hole() {
     let mut c = wound();
     c.points.truncate(1);
     c.bends.clear();
-    assert!(c.check(&machine()).unwrap_err().contains("has 1"));
+    // A drilled hole: entered and left along its tool axis, no move of its own.
+    c.check(&machine()).unwrap();
     c.points.clear();
     assert!(c.check(&machine()).unwrap_err().contains("has 0"));
     let path = PoseToolpath {

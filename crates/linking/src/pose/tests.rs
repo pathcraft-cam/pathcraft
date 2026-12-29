@@ -486,7 +486,11 @@ fn what_pose_chains_cannot_take_is_an_error_naming_it() {
     // A ramp or a helix entry.
     for entry in [
         Entry::Ramp { angle: 5.0 },
-        Entry::Helix { r: 1.0, angle: 5.0 },
+        Entry::Helix {
+            r: 1.0,
+            angle: 5.0,
+            or_plunge: false,
+        },
     ] {
         let mut p = params();
         p.linking.entry = entry;

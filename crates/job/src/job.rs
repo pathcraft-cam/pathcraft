@@ -181,6 +181,10 @@ pub enum Anchor {
     /// A point of the part's bounding box in its own frame (file coordinates after unit
     /// conversion): along each of the file's axes its low side, its middle or its high side.
     Box(BoxPoint),
+    /// A point of a drawing's page in its own frame (M2m.13), as for `box`: an SVG's page (its
+    /// `width` and `height` from the `viewBox`'s corner), a DXF's drawing extents (`$EXTMIN`,
+    /// `$EXTMAX`). A drawing is flat: its page has no height. Only a DXF or SVG part has one.
+    Page(BoxPoint),
 }
 
 impl Anchor {
@@ -188,12 +192,18 @@ impl Anchor {
         *self == Anchor::FileZero
     }
 
+    /// Whether the anchor is a point of the drawing's page (M2m.13).
+    pub fn is_page(&self) -> bool {
+        matches!(self, Anchor::Page(_))
+    }
+
     /// The anchor's point in the part's own frame, for a part whose box there runs from `min`
-    /// to `max` (a flat part's box has `min == max` along its normal, so its levels coincide).
+    /// to `max` (a flat part's box has `min == max` along its normal, so its levels coincide);
+    /// for `page`, `min` and `max` are the page's corners.
     pub fn point(&self, min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
         match self {
             Anchor::FileZero => [0.0; 3],
-            Anchor::Box(b) => {
+            Anchor::Box(b) | Anchor::Page(b) => {
                 let at = |a: Along, i: usize| match a {
                     Along::Min => min[i],
                     Along::Mid => min[i] + (max[i] - min[i]) / 2.0,
@@ -1610,6 +1620,13 @@ pub struct Waterline {
     /// the next stack. Default: `level` (left out of the file).
     #[serde(default, skip_serializing_if = "WaterlineOrder::is_level")]
     pub order: WaterlineOrder,
+    /// Distance between levels along the surface in **mm** (M2m.9), above 0 and at most the
+    /// effective tool diameter: the levels lie closer where the finished faces are shallow, so
+    /// that the surface between two levels is at most this long, and at most
+    /// `heights.step_down` apart. Default: none, the levels evenly spread at most
+    /// `heights.step_down` apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stepover: Option<f64>,
 }
 
 /// The order of a waterline's loops (M2h.14).
@@ -1638,6 +1655,7 @@ impl Default for Waterline {
             flat_levels: true,
             slope: None,
             order: WaterlineOrder::default(),
+            stepover: None,
         }
     }
 }
@@ -1896,8 +1914,15 @@ pub enum Entry {
     Plunge,
     /// Ramp at `angle` degrees.
     Ramp { angle: f64 },
-    /// Helix of radius `r` (mm) at `angle` degrees.
-    Helix { r: f64, angle: f64 },
+    /// Helix of radius `r` (mm) at `angle` degrees. With `or_plunge` (D164 (b); default
+    /// false), an area whose first cut has no room for the helix is entered with a plunge
+    /// instead, and an info names it; a tool that cannot plunge still gets the error there.
+    Helix {
+        r: f64,
+        angle: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        or_plunge: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

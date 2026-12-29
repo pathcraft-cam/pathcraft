@@ -721,6 +721,97 @@ pub fn verify_laser_focus_cancellable(
     focus: &FocusInput,
     cancel: &Cancel,
 ) -> Result<Report, Cancelled> {
+    verify_laser_run(files, input, laser, focus, None, cancel)
+}
+
+/// [`verify_laser`] of a drawing wrapped onto a cylinder (M7.22; oracle.md §2b item 6):
+/// `laser`'s lines and fills lie in the unrolled plane of `wrap` (`x` along the axis, `y` the
+/// arc length at the wrap radius, M7.7's map), and the burnt track is judged there. The wrap's
+/// axis must be the line of the setup's one part-side rotary joint and the setup a rotary one
+/// (the clearance cylinder), else `invalid_input`. No line is projected onto a part (D159's
+/// focus check reads the WCS, not the unrolled plane).
+pub fn verify_laser_wrapped(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    wrap: &crate::laser_rotary::Wrap,
+) -> Report {
+    match verify_laser_wrapped_cancellable(files, input, laser, wrap, &Cancel::never()) {
+        Ok(r) => r,
+        Err(Cancelled) => {
+            let mut col = Collector::default();
+            col.push(Finding::new(
+                code::CANCELLED,
+                Severity::Block,
+                "the verification stopped before its end",
+            ));
+            finish(col, Vec::new(), empty_metrics(0.0))
+        }
+    }
+}
+
+/// [`verify_laser_wrapped`] that checks `cancel` as [`verify_laser_cancellable`] does.
+pub fn verify_laser_wrapped_cancellable(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    wrap: &crate::laser_rotary::Wrap,
+    cancel: &Cancel,
+) -> Result<Report, Cancelled> {
+    verify_laser_run(
+        files,
+        input,
+        laser,
+        &FocusInput::default(),
+        Some(wrap),
+        cancel,
+    )
+}
+
+/// Whether `wrap` lies on the line of `input`'s one part-side rotary joint, on a rotary setup:
+/// `Err` says why not. An identity check of two copies of one line, so rounding alone.
+fn wrap_fits(input: &VerifyInput, wrap: &crate::laser_rotary::Wrap) -> Result<(), String> {
+    let w = wrap;
+    if !(w.origin.is_finite() && w.axis.is_finite() && w.radius.is_finite() && w.radius > 0.0) {
+        return Err("the wrap needs a finite origin and axis and a radius above 0".to_owned());
+    }
+    use crate::rotary::PERPENDICULAR;
+    use crate::rotary::SAME_LINE;
+    if (w.axis.length() - 1.0).abs() > SAME_LINE || w.axis.z.abs() > PERPENDICULAR {
+        return Err("the wrap's axis must be a unit vector normal to Z".to_owned());
+    }
+    if !matches!(input.expect.clearance, Clearance::Cylinder { .. }) {
+        return Err("a wrapped drawing needs a rotary setup (the clearance cylinder)".to_owned());
+    }
+    let chain = &input.kinematics;
+    let Some(pathcraft_kin::Joint {
+        dir,
+        kind: pathcraft_kin::JointKind::Rotary { pivot, .. },
+        ..
+    }) = chain
+        .single_part_rotary()
+        .and_then(|i| chain.joints().get(i))
+    else {
+        return Err("a wrapped drawing needs one part-side rotary joint".to_owned());
+    };
+    let k = dir.get();
+    let off = w.origin - *pivot;
+    let across = off - k * off.dot(k);
+    if k.cross(w.axis).length() > SAME_LINE || across.length() > SAME_LINE * (1.0 + pivot.length())
+    {
+        return Err("the wrap's axis is not the line of the rotary joint".to_owned());
+    }
+    Ok(())
+}
+
+fn verify_laser_run(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    focus: &FocusInput,
+    wrap: Option<&crate::laser_rotary::Wrap>,
+    cancel: &Cancel,
+) -> Result<Report, Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
     let tol = match Tolerances::owner() {
@@ -738,6 +829,19 @@ pub fn verify_laser_focus_cancellable(
         cancel,
         Some(laser.clone()),
     );
+    if let Some(w) = wrap {
+        match wrap_fits(input, w) {
+            Ok(()) => {
+                if let Some(lz) = &mut run.laser {
+                    lz.wrap = Some(*w);
+                }
+            }
+            Err(m) => {
+                col.push(Finding::new(code::INVALID_INPUT, Severity::Block, m));
+                run.inputs_ok = false;
+            }
+        }
+    }
     run.go()?;
     let mut file_reports = Vec::new();
     for (fi, file) in files.iter().enumerate() {
@@ -748,10 +852,17 @@ pub fn verify_laser_focus_cancellable(
     run.envelope_spans(&mut col);
     let mut metrics = run.compare(&mut col, 0)?;
     let eps = tol.arc_chord_cell_fraction * input.resolution.cell;
+    // A wrapped drawing's points are in its unrolled plane: findings give them in the WCS.
+    let wrapped = run.laser.as_ref().and_then(|l| l.wrap);
+    let to_wcs = |p: Vec3| match wrapped {
+        Some(w) => w.roll(p),
+        None => p,
+    };
     if let Some(lz) = &run.laser
         && run.inputs_ok
     {
-        match crate::laser::judge_track(&lz.pieces, &lz.input, tol.laser_track_mm, cancel) {
+        let period = wrapped.map(|w| w.period());
+        match crate::laser::judge_track(&lz.pieces, &lz.input, tol.laser_track_mm, period, cancel) {
             Ok(t) => {
                 // Between samples a stray passes unseen by at most half the spacing, on an arc
                 // plus the chord error.
@@ -771,13 +882,17 @@ pub fn verify_laser_focus_cancellable(
                             format!("the beam burns {how} from the drawing"),
                         )
                         .at_line(fi, line, column)
-                        .point(p.x, p.y, p.z)
+                        .point(to_wcs(p).x, to_wcs(p).y, to_wcs(p).z)
                         .value(d)
                         .limit(tol.laser_track_mm),
                     );
                 }
                 if t.unburnt_length > 0.0 || t.unburnt_area > 0.0 {
-                    let q = t.unburnt_at.unwrap_or_default();
+                    let q2 = t.unburnt_at.unwrap_or_default();
+                    let q = match wrapped {
+                        Some(w) => w.roll(Vec3::new(q2.x, q2.y, w.radius)),
+                        None => Vec3::new(q2.x, q2.y, 0.0),
+                    };
                     col.push(
                         Finding::new(
                             code::UNBURNT,
@@ -787,7 +902,7 @@ pub fn verify_laser_focus_cancellable(
                                 t.unburnt_length, t.unburnt_area
                             ),
                         )
-                        .point(q.x, q.y, 0.0)
+                        .point(q.x, q.y, q.z)
                         .value(100.0 - t.coverage_pct),
                     );
                 }
@@ -1314,6 +1429,7 @@ fn empty_metrics(cell: f64) -> Metrics {
         ignored_leftover_area_mm2: 0.0,
         unselected_leftover_area_mm2: 0.0,
         unselected_leftover_max_mm: 0.0,
+        scrap_area_mm2: 0.0,
         achievable_surface: false,
         achievable_skipped_cells: 0,
         scallop_mm: None,
@@ -1426,6 +1542,11 @@ pub(crate) struct Run<'a> {
 pub(crate) struct LaserRun {
     input: LaserInput,
     pieces: Vec<BurnPiece>,
+    /// The drawing's wrap onto a cylinder (M7.22): its pieces are then in the unrolled plane.
+    wrap: Option<crate::laser_rotary::Wrap>,
+    /// The part, stock and workpiece-frame fixtures turned into the machine frame, by angle
+    /// (M7.22), built on a rotary setup's first move.
+    frames: Option<crate::laser_rotary::MachineFrames>,
 }
 
 impl<'a> Run<'a> {
@@ -1755,6 +1876,8 @@ impl<'a> Run<'a> {
                 Ok(()) => Some(LaserRun {
                     input: l,
                     pieces: Vec::new(),
+                    wrap: None,
+                    frames: None,
                 }),
                 Err(m) => {
                     bad(col, format!("laser: {m}"));
@@ -1763,6 +1886,8 @@ impl<'a> Run<'a> {
                     Some(LaserRun {
                         input: l,
                         pieces: Vec::new(),
+                        wrap: None,
+                        frames: None,
                     })
                 }
             },
@@ -2870,6 +2995,12 @@ impl<'a> Run<'a> {
             } else {
                 None
             };
+            // On a rotary setup every move whose angle is known is judged in the machine frame
+            // (M7.22), the moves at A0 among them.
+            if turned != Some(PartFrame::Unknown) && self.cylinder.is_some() {
+                self.laser_rotary_motion(st, ev, from, to, feed.is_some(), arc, rotating, col);
+                return;
+            }
             self.laser_motion(st, ev, from, to, feed.is_some(), arc, turned, col);
             return;
         }
@@ -3324,6 +3455,428 @@ impl<'a> Run<'a> {
                     column,
                 });
             }
+        }
+    }
+
+    /// A laser program's move on a rotary setup (M7.22; [`crate::laser_rotary`]): judged in the
+    /// machine frame at the move's angle, where the head is M5's, along +Z with its focus at
+    /// the joints' XYZ. A rapid that turns the joint holds the head's lowest point on or beyond
+    /// the clearance cylinder (D64); a feed move that turns it is split into pieces, each judged
+    /// at the angle of its middle with the head grown by the pieces' bound. The head is judged
+    /// against the part, the stock (a box as a solid, a cylinder in closed form) and the
+    /// fixtures. A burning feed move adds its track: on the WCS XY plane at an angle of 0
+    /// exactly, else in the unrolled plane of the wrapped drawing; without a wrap, or where the
+    /// focus leaves the line straight above the axis or follows an arc, the track is refused by
+    /// name.
+    #[allow(clippy::too_many_arguments)]
+    fn laser_rotary_motion(
+        &mut self,
+        st: &mut FileState,
+        ev: &gcode::Event,
+        from: &Joints,
+        to: &Joints,
+        feed: bool,
+        arc: Option<&ArcPath>,
+        rotating: bool,
+        col: &mut Collector,
+    ) {
+        let (fi, line, column) = (st.fi, ev.line, ev.column);
+        let at = |f: Finding| f.at_line(fi, line, column);
+        let input = self.input.clone();
+        let chain = &input.kinematics;
+        let Some(cyl) = self.cylinder else { return };
+        let Some(lz) = &self.laser else { return };
+        let (r, focus, spot_ok) = (
+            lz.input.head.spot_d / 2.0,
+            lz.input.head.focus_distance,
+            lz.input.check().is_ok(),
+        );
+        let burning = st.spindle_on && st.rpm > 0.0;
+        let noise = self.tol.height_noise_mm;
+        let refuse = |m: String| {
+            at(Finding::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                Severity::Block,
+                m,
+            ))
+        };
+        let (Some(rot), Ok(va), Ok(vb), Ok(p0), Ok(p1)) = (
+            chain.single_part_rotary(),
+            fk::values(chain, from),
+            fk::values(chain, to),
+            fk::pose_of(chain, from),
+            fk::pose_of(chain, to),
+        ) else {
+            col.push(refuse(
+                "a laser program's move the oracle cannot place: the machine needs one \
+                 part-side rotary joint (architecture §12.1)"
+                    .to_owned(),
+            ));
+            return;
+        };
+        let (Some(joint), Some(&t0), Some(&t1)) =
+            (chain.joints().get(rot), va.get(rot), vb.get(rot))
+        else {
+            return;
+        };
+        let pathcraft_kin::JointKind::Rotary { pivot, .. } = joint.kind else {
+            return;
+        };
+        let k = joint.dir.get();
+        if !feed && burning {
+            col.push(
+                at(Finding::new(
+                    code::BEAM_ON_RAPID,
+                    Severity::Block,
+                    format!(
+                        "a rapid with the beam on (S{}): turn it off with S0 or M5 before every rapid",
+                        st.rpm
+                    ),
+                ))
+                .point(p1.p.x, p1.p.y, p1.p.z),
+            );
+        }
+        if !self.inputs_ok || !spot_ok {
+            return;
+        }
+        let up = Vec3::new(0.0, 0.0, focus);
+        let head = ToolColumn {
+            radius: r,
+            flute_length: 0.0,
+            shank_radius: r,
+        };
+        let (a, b) = (from.xyz, to.xyz);
+        let mut found: Vec<Finding> = Vec::new();
+        // Machine-frame fixtures do not turn: judged on the joints, exactly (§2 step 3).
+        for o in &self.obstacles {
+            let machine = input
+                .fixtures
+                .get(o.index)
+                .is_some_and(|f| f.frame == FixtureFrame::Machine);
+            if !machine {
+                continue;
+            }
+            let hit = if feed {
+                o.feed_contact(&head, a + up, b + up)
+            } else {
+                o.rapid_contact(&head, a + up, b + up)
+            };
+            if let Some(h) = hit {
+                found.push(fixture_finding(o, &h, if feed { "feed" } else { "rapid" }));
+            }
+        }
+        if !feed && rotating {
+            // D64 for a laser: the head's lowest point, `focus_distance` above the focus along
+            // the tool axis, on or beyond the cylinder at the move's lower end.
+            match (cyl.height(&p0), cyl.height(&p1)) {
+                (Some(h0), Some(h1)) => {
+                    let low = h0.min(h1) + focus;
+                    if low < cyl.radius - noise {
+                        let p = if h0 <= h1 { p0.p } else { p1.p };
+                        found.push(
+                            Finding::new(
+                                code::RAPID_CLEARANCE,
+                                Severity::Block,
+                                format!(
+                                    "rapid turns a rotary joint with the laser head's lowest point {low} mm above the rotary axis along the tool axis, inside the clearance cylinder (safe_r {})",
+                                    cyl.radius
+                                ),
+                            )
+                            .point(p.x, p.y, p.z)
+                            .value(low)
+                            .limit(cyl.radius),
+                        );
+                    }
+                }
+                _ => found.push(Finding::new(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    Severity::Block,
+                    "a tool axis not perpendicular to the rotary axis: only such axes are \
+                     judged against the clearance cylinder (architecture §12.1)",
+                )),
+            }
+            dedup_worst(&mut found);
+            for f in found {
+                col.push(at(f));
+            }
+            return;
+        }
+        // The material at the move's angle, built once per angle.
+        let part = self.part_closed.then(|| input.part.clone());
+        let stock = match input.stock {
+            StockShape::Box { min, max } => crate::laser_rotary::StockBody::Box { min, max },
+            StockShape::Cylinder {
+                base,
+                axis,
+                radius,
+                length,
+            } => crate::laser_rotary::StockBody::Cylinder {
+                base,
+                axis: axis.get(),
+                radius,
+                length,
+            },
+        };
+        let wp_fixtures = self.workpiece_fixtures();
+        let eps = self.tol.arc_chord_cell_fraction * input.resolution.cell;
+        let Some(lz) = &mut self.laser else { return };
+        let frames = lz.frames.get_or_insert_with(|| {
+            crate::laser_rotary::MachineFrames::new(k, pivot, part, stock, wp_fixtures)
+        });
+        let names: Vec<String> = input.fixtures.iter().map(|f| f.name.clone()).collect();
+        let fname = |i: usize| names.get(i).cloned().unwrap_or_default();
+        let z = pathcraft_geom::UnitVec3::Z;
+        if !feed {
+            let frame = match frames.at(t0) {
+                Ok(f) => f,
+                Err(m) => {
+                    col.push(at(Finding::new(code::UNSUPPORTED, Severity::Block, m)));
+                    return;
+                }
+            };
+            let low = a.z.min(b.z) + focus;
+            let (x0, x1, y0, y1) = (a.x.min(b.x), a.x.max(b.x), a.y.min(b.y), a.y.max(b.y));
+            let over =
+                |ex: &ExactPart| crate::laser::part_top_in_box(ex, x0 - r, x1 + r, y0 - r, y1 + r);
+            let back = |q: Vec3| frame.turn.back(q);
+            let mut head_hit = |what: &str, depth: f64| {
+                let q = back(Vec3::new(b.x, b.y, b.z));
+                found.push(
+                    Finding::new(
+                        code::HEAD_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "the laser head, {focus} mm above the focus, passes {depth} mm below the top of the {what} under this rapid"
+                        ),
+                    )
+                    .point(q.x, q.y, q.z)
+                    .value(depth)
+                    .limit(0.0)
+                    .detail(what.to_owned()),
+                );
+            };
+            if let Some(ex) = &frame.part
+                && let Some(top) = over(ex)
+                && top > low + noise
+            {
+                head_hit("part", top - low);
+            }
+            if let Some(ex) = &frame.stock_box
+                && let Some(top) = over(ex)
+                && top > low + noise
+            {
+                head_hit("stock", top - low);
+            }
+            if let Some(sc) = frame.stock_cylinder
+                && let Some(d) =
+                    crate::laser_rotary::cylinder_box_depth(sc, (x0, x1, y0, y1), low, r, noise)
+            {
+                head_hit("stock", d);
+            }
+            for (i, ex) in &frame.fixtures {
+                if let Some(top) = over(ex)
+                    && top > low
+                {
+                    found.push(
+                        Finding::new(
+                            code::FIXTURE_CONTACT,
+                            Severity::Block,
+                            format!(
+                                "rapid: the laser head reaches {} mm below the top of fixture {i} ({})",
+                                top - low,
+                                fname(*i)
+                            ),
+                        )
+                        .value(top - low)
+                        .limit(0.0),
+                    );
+                }
+            }
+            dedup_worst(&mut found);
+            for f in found {
+                col.push(at(f));
+            }
+            return;
+        }
+        // Feed pieces in machine coordinates: (start, end, angle, growth).
+        let mut pieces: Vec<(Vec3, Vec3, f64, f64)> = Vec::new();
+        if rotating {
+            let phi = (t1 - t0).abs() * (m::PI / 180.0);
+            let n = (cyl.radius * phi / (2.0 * eps)).ceil();
+            if !(n.is_finite() && n <= fk::MAX_PIECES as f64) {
+                col.push(at(Finding::new(
+                    code::UNSUPPORTED,
+                    Severity::Block,
+                    format!(
+                        "the move turns the part too far to be judged in at most {} pieces within {eps} mm",
+                        fk::MAX_PIECES
+                    ),
+                )));
+                return;
+            }
+            let n = (n as usize).max(1);
+            let g = cyl.radius * phi / (2.0 * n as f64);
+            self.fk_bound = self.fk_bound.max(g);
+            for i in 0..n {
+                let (s0, s1) = (i as f64 / n as f64, (i + 1) as f64 / n as f64);
+                let sm = 0.5 * (s0 + s1);
+                pieces.push((a + (b - a) * s0, a + (b - a) * s1, t0 + (t1 - t0) * sm, g));
+            }
+        } else if let Some(arc) = arc {
+            match arc.chord_count(eps) {
+                Ok(kc) => {
+                    self.had_arcs = true;
+                    for w in arc.chord_angles(kc).windows(2) {
+                        if let (Some(&ta), Some(&tb)) = (w.first(), w.get(1)) {
+                            pieces.push((arc.point(ta), arc.point(tb), t0, eps));
+                        }
+                    }
+                }
+                Err(msg) => {
+                    col.push(at(Finding::new(code::UNSUPPORTED, Severity::Block, msg)));
+                    return;
+                }
+            }
+        } else {
+            pieces.push((a, b, t0, 0.0));
+        }
+        let Some(lz) = &mut self.laser else { return };
+        let Some(frames) = lz.frames.as_mut() else {
+            return;
+        };
+        for &(pa, pb, theta, g) in &pieces {
+            let frame = match frames.at(theta) {
+                Ok(f) => f,
+                Err(msg) => {
+                    found.push(Finding::new(code::UNSUPPORTED, Severity::Block, msg));
+                    break;
+                }
+            };
+            let lift = Vec3::new(0.0, 0.0, focus - g);
+            let column = CutterShape::Flat {
+                radius: r + g,
+                flute_length: 1e6,
+                shank_radius: r + g,
+            };
+            let seg = PoseSegment {
+                from: Pose::new(pa + lift, z),
+                to: Pose::new(pb + lift, z),
+            };
+            let mut head_hit = |what: &str, depth: f64, q: Vec3| {
+                let q = frame.turn.back(q - lift);
+                found.push(
+                    Finding::new(
+                        code::HEAD_CONTACT,
+                        Severity::Block,
+                        format!(
+                            "the laser head, {focus} mm above the focus, reaches {depth} mm into the {what}"
+                        ),
+                    )
+                    .point(q.x, q.y, q.z)
+                    .value(depth)
+                    .limit(0.0)
+                    .detail(what.to_owned()),
+                );
+            };
+            for (what, ex) in [("part", &frame.part), ("stock", &frame.stock_box)] {
+                if let Some(ex) = ex
+                    && let Ok(Some(gg)) = ex.gouge(&column, &seg, noise)
+                {
+                    head_hit(what, gg.depth, gg.at);
+                }
+            }
+            if let Some(sc) = frame.stock_cylinder
+                && let Some((d, q)) =
+                    crate::laser_rotary::cylinder_feed_depth(sc, pa + lift, pb + lift, r + g, noise)
+            {
+                head_hit("stock", d, q);
+            }
+            for (i, ex) in &frame.fixtures {
+                if let Ok(Some(gg)) = ex.gouge(&column, &seg, 0.0) {
+                    found.push(
+                        Finding::new(
+                            code::FIXTURE_CONTACT,
+                            Severity::Block,
+                            format!(
+                                "feed: the laser head reaches {} mm into fixture {i} ({})",
+                                gg.depth,
+                                fname(*i)
+                            ),
+                        )
+                        .value(gg.depth)
+                        .limit(0.0),
+                    );
+                }
+            }
+        }
+        // The track.
+        if burning {
+            let wrap = lz.wrap;
+            // The WCS XY drawing holds where the forward kinematics is the identity, exactly
+            // (an angle of 0, or of whole turns, M7.8).
+            let z = pathcraft_geom::UnitVec3::Z;
+            let plain = !rotating && p0.p == a && p1.p == b && p0.axis == z && p1.axis == z;
+            match wrap {
+                None if plain => {
+                    for &(pa, pb, _, _) in &pieces {
+                        lz.pieces.push(BurnPiece {
+                            a: pa,
+                            b: pb,
+                            file: fi,
+                            line,
+                            column,
+                        });
+                    }
+                }
+                None => found.push(Finding::new(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    Severity::Block,
+                    "the burnt track of a move with the part turned is judged only against a \
+                     drawing wrapped onto the cylinder (M7.22), which this verification was not \
+                     given",
+                )),
+                Some(_) if arc.is_some() => found.push(Finding::new(
+                    code::UNSUPPORTED_AXIS_MODE,
+                    Severity::Block,
+                    "the burnt track of an arc on a wrapped drawing is not judged",
+                )),
+                Some(w) => {
+                    // The focus stands on the line straight above the axis in the machine
+                    // frame (no offset across it, above it at both ends), exactly: there the
+                    // beam, along +Z, meets the wrap cylinder at the focus's own angle. Off
+                    // that line the beam meets the cylinder at another angle, which needs the
+                    // focus on the surface (open), so the track is refused.
+                    let across = k.cross(Vec3::new(0.0, 0.0, 1.0));
+                    let (e0, h0) = ((a - pivot).dot(across), (a - pivot).z);
+                    let (e1, h1) = ((b - pivot).dot(across), (b - pivot).z);
+                    let same_ray = e0 == 0.0 && e1 == 0.0 && h0 > 0.0 && h1 > 0.0;
+                    if same_ray {
+                        let (u0, u1) = (w.unroll(p0.p), w.unroll(p1.p));
+                        let turn = (t1 - t0) * (m::PI / 180.0) * k.dot(w.axis);
+                        let s1 = u0.y + w.radius * turn;
+                        lz.pieces.push(BurnPiece {
+                            a: u0,
+                            b: Vec3::new(u1.x, s1, u1.z),
+                            file: fi,
+                            line,
+                            column,
+                        });
+                    } else {
+                        found.push(Finding::new(
+                            code::UNSUPPORTED_AXIS_MODE,
+                            Severity::Block,
+                            "the burnt track on a wrapped drawing is judged only with the focus on \
+                             the line straight above the rotary axis, where the beam meets the \
+                             wrap at the focus's own angle; off it, the focus would have to lie on \
+                             the surface, which is not judged yet",
+                        ));
+                    }
+                }
+            }
+        }
+        dedup_worst(&mut found);
+        for f in found {
+            col.push(at(f));
         }
     }
 
@@ -5413,6 +5966,63 @@ impl<'a> Run<'a> {
                 j0 = j1;
             }
         }
+        // Scrap (step 4c, D162): stock a through-cut separates from the part is reported with
+        // its area and leaves the coverage share; it is not judged against the achievable
+        // surface. A gouged cell is never scrap (it lies over the part), and a cell a declared
+        // region excuses stays that region's.
+        if !high.is_empty() {
+            let sc = crate::scrap::scrap(hm, &part_h, &e.ignore_regions, bottom, slack, cancel)?;
+            if sc.components > 0 {
+                // Per component: cells, the highest stock above its target and where.
+                let mut parts: BTreeMap<u32, (u64, f64, usize)> = BTreeMap::new();
+                let mut kept = Vec::with_capacity(high.len());
+                for (n, &(k, gouged)) in high.iter().enumerate() {
+                    if n % CHECK_EVERY == CHECK_EVERY - 1 {
+                        cancel.check()?;
+                    }
+                    let (i, j) = (k % g.nx, k / g.nx);
+                    let h = hm.cell(i, j).map_or(bottom, |c| f64::from(c.0));
+                    // A region the job declares keeps its cells: ignored leftover, as declared.
+                    let declared = || {
+                        e.ignore_regions
+                            .iter()
+                            .any(|r| r.excuses(g.cx(i), g.cy(j), h, slack))
+                    };
+                    let Some(c) = sc.component(k).filter(|_| !gouged && !declared()) else {
+                        kept.push((k, gouged));
+                        continue;
+                    };
+                    let above = normal(k, h - target(i, j));
+                    let entry = parts.entry(c).or_insert((0, f64::NEG_INFINITY, k));
+                    entry.0 += 1;
+                    if above > entry.1 {
+                        entry.1 = above;
+                        entry.2 = k;
+                    }
+                    total = total.saturating_sub(1);
+                }
+                high = kept;
+                for (cells, above, k) in parts.into_values() {
+                    let region_area = cells as f64 * area;
+                    met.scrap_area_mm2 += region_area;
+                    let (i, j) = (k % g.nx, k / g.nx);
+                    let h = hm.cell(i, j).map_or(bottom, |c| f64::from(c.0));
+                    col.push(
+                        Finding::new(
+                            code::SCRAP,
+                            Severity::Metric,
+                            format!(
+                                "scrap: {region_area} mm² of stock a through-cut separates from \
+                                 the part, up to {above} mm above the target"
+                            ),
+                        )
+                        .point(g.cx(i), g.cy(j), h)
+                        .value(region_area)
+                        .detail(format!("area_mm2={region_area}")),
+                    );
+                }
+            }
+        }
         // The achievable surface (§2 step 4) of the program's tools over the cells that fail
         // against the target alone: flat cutters on their bounding window, others per cell
         // (branch and bound, under a work cap). A cell where some tool's surface is unknown gets
@@ -5876,20 +6486,68 @@ impl<'a> Run<'a> {
         // material at a tab's top joined to the stock's edge, at most `tol.gouge` below it.
         match crate::hold::unheld_parts(hm, &part_h, &e.ignore_regions, self.tol.gouge_mm, cancel) {
             Ok(free) => {
-                for u in free {
-                    let (fi, line, column) = u
-                        .cut_tag
-                        .checked_sub(1)
+                let at_tag = |tag: u32| {
+                    tag.checked_sub(1)
                         .and_then(|t| self.moves.get(t as usize))
                         .copied()
-                        .unwrap_or((0, 0, 0));
+                };
+                for u in free {
+                    let (fi, line, column) = at_tag(u.cut_tag).unwrap_or((0, 0, 0));
+                    // The operations that cut the tab's own material below its top (M2m.11),
+                    // in program order; without operation spans, their lines.
+                    let cuts: Vec<(usize, usize)> = u
+                        .tab_tags
+                        .iter()
+                        .filter_map(|&t| at_tag(t))
+                        .map(|(f, l, _)| (f, l))
+                        .collect();
+                    let mut ops: Vec<&str> = Vec::new();
+                    for &(f, l) in &cuts {
+                        if let Some(name) = self.meter.as_ref().and_then(|m| m.op_name(f, l))
+                            && !ops.contains(&name)
+                        {
+                            ops.push(name);
+                        }
+                    }
+                    let by = if !ops.is_empty() {
+                        let list: Vec<String> = ops.iter().map(|o| format!("`{o}`")).collect();
+                        format!(
+                            "; the tab's top is cut by operation{} {}",
+                            if ops.len() == 1 { "" } else { "s" },
+                            list.join(", ")
+                        )
+                    } else if !cuts.is_empty() {
+                        const LISTED: usize = 5;
+                        let list: Vec<String> = cuts
+                            .iter()
+                            .take(LISTED)
+                            .map(|(_, l)| l.to_string())
+                            .collect();
+                        let more = cuts.len().saturating_sub(LISTED);
+                        format!(
+                            "; the tab's top is cut by line{} {}{}",
+                            if cuts.len() == 1 { "" } else { "s" },
+                            list.join(", "),
+                            if more > 0 {
+                                format!(" and {more} more")
+                            } else {
+                                String::new()
+                            }
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let mut detail = format!("area_mm2={}", u.area_mm2);
+                    if !ops.is_empty() {
+                        detail.push_str(&format!("; operations={}", ops.join(",")));
+                    }
                     col.push(
                         Finding::new(
                             code::PART_NOT_HELD,
                             Severity::Warn,
                             format!(
                                 "a part beside a tab is cut free: its material at the tab's top \
-                                 (z = {} mm) does not reach the stock's edge ({} mm² free)",
+                                 (z = {} mm) does not reach the stock's edge ({} mm² free){by}",
                                 u.level, u.area_mm2
                             ),
                         )
@@ -5897,7 +6555,7 @@ impl<'a> Run<'a> {
                         .point(u.at[0], u.at[1], u.at[2])
                         .value(u.area_mm2)
                         .limit(u.level)
-                        .detail(format!("area_mm2={}", u.area_mm2)),
+                        .detail(detail),
                     );
                 }
             }

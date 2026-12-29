@@ -10,14 +10,15 @@
 //! motions in a `Simultaneous` block (architecture §4), so linking writes them as they are.
 //!
 //! [`PoseChain::check`] is the chain's validation on the machine's kinematic chain: at least one
-//! move, finite positions, bends and feed factors that fit, room that is a finite length (the
+//! point (one alone is a drilled hole, entered and left along its tool axis), finite positions, bends and feed factors that fit, room that is a finite length (the
 //! material above the entry, and lead room at least 0), moves the IR can hold (an arc below a
 //! whole turn, so its ends differ), every pose reachable, and hints that name a rotary joint
 //! once, are finite, reach their pose and turn the joint the way each move turns the tool
 //! (`pathcraft_ir::Turns`, the rule `ir::validate_on_chain` applies to the IR). A tool axis is a
-//! `UnitVec3`, so a zero, NaN or non-unit axis cannot be built into a chain at all. No strategy
-//! returns pose chains yet: wrapped and simultaneous operations are `unsupported_axis_mode`
-//! (`fixed_axis`) until M7.13 and M7.14 plan them, and linking takes them from M7.12 on.
+//! `UnitVec3`, so a zero, NaN or non-unit axis cannot be built into a chain at all. Rotary
+//! finishing returns pose chains (`crate::rotary_finish::plan`); wrapped operations stay
+//! `unsupported_axis_mode` (`fixed_axis`) until M7.13 plans them, and linking takes pose chains
+//! from M7.12 on.
 //!
 //! Source: the moves are the IR's (architecture §4, §12.1); a hint is checked by the inverse
 //! kinematics of one part-side rotary joint, R. M. Murray, Z. Li, S. S. Sastry, "A Mathematical
@@ -66,7 +67,8 @@ pub enum PoseBend {
 }
 
 /// One continuous cut whose tool axis may turn: the tool enters at `points[0]` and feeds
-/// through every point.
+/// through every point. A chain of one point is a drilled hole, as a [`crate::Chain`] of one
+/// point is: entered down its tool axis and left up it.
 ///
 /// The room fields say what the strategy knows around the chain, as [`crate::Chain`]'s do,
 /// and linking decides only within it (architecture §3, "The strategy measures, linking
@@ -120,10 +122,8 @@ impl PoseChain {
     /// the first point or move that breaks a rule.
     pub fn check(&self, kin: &KinChain) -> Result<(), String> {
         let n = self.points.len();
-        if n < 2 {
-            return Err(format!(
-                "a chain needs at least two points (one move); this one has {n}"
-            ));
+        if n == 0 {
+            return Err("a chain needs at least one point; this one has 0".to_owned());
         }
         if !(self.bends.is_empty() || self.bends.len() + 1 == n) {
             return Err(format!(

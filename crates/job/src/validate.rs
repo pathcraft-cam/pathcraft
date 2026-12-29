@@ -292,6 +292,13 @@ impl Job {
                     "the linear part must be invertible (its determinant is zero, so the part would collapse)",
                 );
             }
+            // A page is a drawing's (M2m.13); a solid has none.
+            if p.anchor.is_page() && !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg) {
+                e.invalid(
+                    ptr(&at, "anchor"),
+                    "only a drawing (DXF or SVG) has a page; anchor a solid at a point of its box",
+                );
+            }
             if let Some(turns) = &p.nest_rotations {
                 let ra = ptr(&at, "nest_rotations");
                 if turns.is_empty() {
@@ -1243,13 +1250,11 @@ impl Job {
         }
     }
 
-    /// A finish that follows the part in one pass (`dropcutter`, `rotary_finish`), described
-    /// as `what`: its `stepover` at `field` is in mm, above 0 and at most the tool's diameter,
-    /// and it takes no `top` or `step_down`.
-    fn one_pass_finish(
+    /// A finishing stepover in mm at `field`, of `what`: above 0 and at most the tool's
+    /// effective diameter.
+    fn surface_stepover(
         &self,
         e: &mut Errors,
-        at: &str,
         op: &Operation,
         field: &str,
         stepover: f64,
@@ -1273,6 +1278,21 @@ impl Job {
                 ),
             );
         }
+    }
+
+    /// A finish that follows the part in one pass (`dropcutter`, `rotary_finish`), described
+    /// as `what`: its `stepover` at `field` is in mm, above 0 and at most the tool's diameter,
+    /// and it takes no `top` or `step_down`.
+    fn one_pass_finish(
+        &self,
+        e: &mut Errors,
+        at: &str,
+        op: &Operation,
+        field: &str,
+        stepover: f64,
+        what: &str,
+    ) {
+        self.surface_stepover(e, op, field, stepover, what);
         let ha = ptr(at, "heights");
         for (name, v) in [("top", op.heights.top), ("step_down", op.heights.step_down)] {
             if v.is_some() {
@@ -1395,7 +1415,11 @@ impl Job {
                 false
             }
             OpKind::Waterline(w) => {
-                slope(e, ptr(&ptr(&kind, "waterline"), "slope"), &w.slope);
+                let wa = ptr(&kind, "waterline");
+                slope(e, ptr(&wa, "slope"), &w.slope);
+                if let Some(s) = w.stepover {
+                    self.surface_stepover(e, op, &ptr(&wa, "stepover"), s, "a waterline");
+                }
                 false
             }
             OpKind::RotaryRough(r) => {
@@ -2052,7 +2076,7 @@ impl Job {
         match op.linking.entry {
             Entry::Plunge => {}
             Entry::Ramp { angle } => e.angle(ptr(&ptr(&ptr(&la, "entry"), "ramp"), "angle"), angle),
-            Entry::Helix { r, angle } => {
+            Entry::Helix { r, angle, .. } => {
                 let ha = ptr(&ptr(&la, "entry"), "helix");
                 e.positive(ptr(&ha, "r"), r);
                 e.angle(ptr(&ha, "angle"), angle);
