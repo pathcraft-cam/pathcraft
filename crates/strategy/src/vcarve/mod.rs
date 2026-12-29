@@ -799,7 +799,7 @@ impl Strategy for Vcarve {
                 };
                 let (rings, carved) =
                     flat::cleanup(ctx, region, ri, &bit, at, &kept, &mut clean_budget)?;
-                diagnostics.extend(flat::floor_left(ctx, ri, &kept, &carved)?);
+                diagnostics.extend(flat::floor_left(ctx, ri, top - f, &kept, &carved)?);
                 corners.push(rings);
             }
         }

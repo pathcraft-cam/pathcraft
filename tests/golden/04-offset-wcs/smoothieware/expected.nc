@@ -1,7 +1,7 @@
 ; PathCraft job: 04-offset-wcs
 ; Tool T2: 8 mm flat
 ; Load this tool, then set Z zero for it before running
-; Not accepted on hardware: written from Smoothieware's docs, D100
+; Not accepted on hardware: written from Smoothieware's docs
 ; Controller config: grbl_mode true
 G21
 G17 G90 G94

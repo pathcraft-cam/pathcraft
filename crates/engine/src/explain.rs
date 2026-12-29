@@ -719,6 +719,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          for a version that handles it.",
     ),
     e(
+        "ignored_field",
+        "A field the operation does not use",
+        "The operation has a field its kind does not read (a step down on a drill, a lead feed \
+         on a facing). It would have no effect, so the job is refused rather than read as if \
+         it did.",
+        "Remove the field the message names from the operation.",
+    ),
+    e(
         "too_large",
         "Too large",
         "A number of triangles, curves, moves or cells, or a file's size, is above PathCraft's \
@@ -1198,6 +1206,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
          lines or stay inside the filled regions.",
     ),
     e(
+        "focus_off_surface",
+        "Laser out of focus on the part",
+        "A laser line projected onto a part burns with its focus farther from the part's surface \
+         than the operation's focus tolerance, or where no surface of the part lies under it.",
+        "Check the operation's focus tolerance against the laser's depth of focus, and the \
+         part it is projected onto; on steep slopes the Z axis may not follow at the burning \
+         feed, so lower the feed or use a larger tolerance.",
+    ),
+    e(
         "unburnt",
         "Parts of the drawing not burnt",
         "Some drawn lines or filled areas are never reached by the burning beam.",
@@ -1313,6 +1330,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Material stays inside a region the job marks as ignored; it is listed, not counted as a \
          problem.",
         "Nothing to do if the region is meant to be ignored.",
+    ),
+    e(
+        "scrap",
+        "Scrap cut off the part",
+        "A cut through the stock separates this material from the part, as the frame around a \
+         part cut out of a plate or the slug of a hole; it is listed with its area and not \
+         counted against the coverage.",
+        "Nothing to do if the part is meant to be cut out; if the material should stay on the \
+         part, check where the cut goes through the stock.",
     ),
     // --- The G-code reader (`gcode::code`, in an oracle finding's `detail`) --------------------
     e(

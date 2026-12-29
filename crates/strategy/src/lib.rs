@@ -39,6 +39,7 @@ pub mod pose;
 pub mod profile;
 pub mod rest;
 pub mod rest3d;
+pub mod rotary_finish;
 pub mod slope;
 pub mod thread;
 mod track;
@@ -539,8 +540,9 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
             format!("{}/kind", ctx.op_pointer),
             format!("{} is planned by `laser::plan`", kind.name()),
         )),
-        // They cut with a simultaneous tool axis only (`Job::validate`), which this build does
-        // not machine (roadmap M7.14, M7.15).
+        // They cut with a simultaneous tool axis only (`Job::validate`), whose chains carry a
+        // pose per point: rotary finishing plans them (`rotary_finish::plan`, on the machine's
+        // chain), and nothing links or posts them yet (roadmap M7.12, M7.15, M7.16).
         OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{}/tool_axis", ctx.op_pointer),
@@ -602,6 +604,12 @@ pub fn reads_material(kind: &OpKind) -> bool {
         OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),
         OpKind::Adaptive(_) => true,
     }
+}
+
+/// A point of the drawing's plane for a message: `(x, y)` in mm to 0.001 mm, as the app shows
+/// lengths (`engrave::mm`), never a float's last digits (M2l.12).
+pub(crate) fn place(p: Vec2) -> String {
+    format!("({}, {})", engrave::mm(p.x), engrave::mm(p.y))
 }
 
 /// Whether an operation of `kind` plans with `Context::feed_cap`: Z-level roughing with adaptive

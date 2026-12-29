@@ -125,6 +125,57 @@ fn picked_faces_of_profile_pocket_and_chamfer_are_the_target() {
     }
 }
 
+/// [`job_as`] with the operations at `raster` turned into rasters (`dropcutter`) that keep the
+/// waterline's face selection. Built on the parsed job, so this reads the reference alone,
+/// whether or not the job format accepts a raster's faces yet.
+fn rasters(format: &str, ops: &[&str], raster: &[usize]) -> Job {
+    let kind = job(&[ALL]).setups[0].operations[0].kind.clone();
+    let mut j = job_as(format, ops);
+    for &i in raster {
+        j.setups[0].operations[i].kind = kind.clone();
+    }
+    j
+}
+
+/// M2m.6: a raster's picked faces are its target, as a waterline's are (D135): they join the
+/// union, a raster on the whole part makes the whole part the target, and on a mesh part an
+/// entry names its planar face.
+#[test]
+fn a_rasters_picked_faces_are_the_target() {
+    let j = rasters("step", &[&faces("[2]")], &[0]);
+    let m = target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap();
+    assert_eq!(m, Some(mask(&[2, 3, 4])));
+    let j = rasters("step", &[&faces("[3]"), &faces("[0]")], &[0]);
+    let m = target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap();
+    assert_eq!(m, Some(mask(&[0, 1, 5])));
+    let j = rasters("step", &[&faces("[3]"), ALL], &[0]);
+    assert_eq!(
+        target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap(),
+        None
+    );
+    // The raster's selection alone, as a profile's tabs read theirs.
+    let j = rasters("step", &[&faces("[3]"), &faces("[0]")], &[0]);
+    let m = op_triangles(&j, 0, 0, "block", step(&RUNS, 6)).unwrap();
+    assert_eq!(m, Some(mask(&[5])));
+    // A selection that does not fit is an error at the raster's entry, never clamped.
+    let j = rasters("step", &[&faces("[4]")], &[0]);
+    let e = target_triangles(&j, 0, "block", step(&RUNS, 6)).unwrap_err();
+    assert_eq!(e.code, code::INVALID_JOB);
+    assert_eq!(e.pointer, "/setups/0/operations/0/geometry/select/faces/0");
+
+    let mesh = box_mesh();
+    let p = pathcraft_mesh::planar::planar_faces(&mesh);
+    let j = rasters("stl", &[&faces("[3]")], &[0]);
+    let m = target_triangles(&j, 0, "block", PartFaces::Mesh(&mesh))
+        .unwrap()
+        .unwrap();
+    let mut want = vec![false; 12];
+    for t in p.face_of(3).unwrap().triangles.clone() {
+        want[t] = true;
+    }
+    assert_eq!(m, want);
+}
+
 #[test]
 fn the_target_is_the_union_of_the_selected_faces() {
     let j = job(&[&faces("[2]"), &faces("[3, 0]")]);

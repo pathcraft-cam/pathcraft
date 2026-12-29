@@ -712,6 +712,14 @@ pub(crate) fn circles_of(curves: &[Polyline]) -> Vec<usize> {
         .collect()
 }
 
+/// Circles whose diameters (`PartView::curve_circle_diameters`) agree this closely (mm) are of
+/// one diameter to a front end that picks "every circle of this diameter" (M2l.15): the
+/// import's own measure of two values of a drawing being the same, the distance within which
+/// it joins endpoints ([`pathcraft_import::CHAIN_TOL`]). A file writes one hole size with a
+/// few digits, in inches or through a block's scale, so circles of one size differ by far
+/// more than an arc's own rounding and far less than this.
+pub const CIRCLE_DIAMETER_TOL: f64 = pathcraft_import::CHAIN_TOL;
+
 /// The diameters of the full circles among `curves`, in the order of [`circles_of`]
 /// (`PartView::curve_circle_diameters`).
 pub(crate) fn circle_diameters(curves: &[Polyline]) -> Vec<f64> {
