@@ -25,7 +25,9 @@
 //! the passes: what stays above the part plus its allowance between passes is their scallop,
 //! never a level's step. A pass of a level keeps only the stretches where the tip lies below the
 //! level before (where material stands above it), each with one sample more at either end, so a
-//! level cuts nothing twice; every kept move is one the trace has checked.
+//! level cuts nothing twice; every kept move is one the trace has checked. The surface and all
+//! the levels share one budget of `dropcutter::MAX_DROPS` cutter locations: a plan that needs
+//! more is `too_large` at `heights.step_down` (at `stepover` for the surface alone).
 //!
 //! **Chains.** One per kept stretch of a level, the levels from the outside in, in pass order
 //! (linking keeps it, `reorder` off). A chain starts on its level and ends with a radial move out
@@ -35,9 +37,11 @@
 //! first point: linking enters it from there.
 //!
 //! **What the levels cannot reach** (warnings, with the first place):
-//! * `unreachable`: a radial line that crosses the part's surface more than once between the
-//!   stock's reach and the axis has stock under part material (an undercut seen from outside,
-//!   or a bore): the radial tool cannot reach it. Counted on the surface trace's samples, away
+//! * `unreachable`: a radial line that, from the outside in, leaves the part below where it
+//!   entered it (each crossing's way told by the crossed triangle's outward winding, as the
+//!   importers give it) has stock under part material (an undercut seen from outside, or a
+//!   bore): the radial tool cannot reach it. A line that only grazes faces, as along a
+//!   shoulder's wall, enters twice and leaves nothing. Counted on the surface trace's samples, away
 //!   from the part's ends along the axis by `MIN_STEP` (where the end faces lie along the line);
 //!   the message gives the count, the first place and the depth of its gap;
 //! * `off_part`: where the cutter has no part within its radius (a gap between two parts, a
@@ -132,12 +136,30 @@ pub fn plan(
     part: &Mesh,
     stock_r: f64,
 ) -> Result<PosePlan, StrategyError> {
+    plan_within(p, ctx, kin, part, stock_r, None)
+}
+
+/// [`plan`], held to `budget` drop-cutter queries instead of `MAX_DROPS` (tests).
+fn plan_within(
+    p: &RotaryRough,
+    ctx: &Context,
+    kin: &KinChain,
+    part: &Mesh,
+    stock_r: f64,
+    budget: Option<usize>,
+) -> Result<PosePlan, StrategyError> {
     let kind = Kind {
         what: "rotary roughing",
         at: "/kind/rotary_rough",
         levels: true,
     };
     let mut radial = Radial::prepare(ctx, kind, kin, part, stock_r)?;
+    #[cfg(test)]
+    if let Some(n) = budget {
+        radial.set_budget(n);
+    }
+    #[cfg(not(test))]
+    let _ = budget;
     if !(p.stepover.is_finite() && p.stepover > 0.0 && p.stepover <= 1.0) {
         return Err(radial.fail(
             code::INVALID_VALUE,
@@ -175,7 +197,10 @@ pub fn plan(
     })?;
 
     // The surface alone: where the levels end, and what they cannot reach.
-    let surface = radial.trace(&path, None)?;
+    let surface = radial.trace(&path, None, &format!("{}/stepover", kind.at))?;
+    // The shank's floor holds the tool up on the surface itself, and so on every level that
+    // reaches it: reported once, from the surface.
+    radial.report_lift(&surface);
     let bottom = surface
         .runs
         .iter()
@@ -189,7 +214,7 @@ pub fn plan(
             "the cutter touches the part nowhere inside the stock".to_owned(),
         ));
     }
-    undercuts(&mut radial, &surface.runs);
+    undercuts(&mut radial, &surface.runs)?;
     if !surface.gaps.is_empty() {
         let (a, _) = surface.gaps.first().copied().unwrap_or_default();
         let name = radial.turn_name().to_owned();
@@ -233,14 +258,10 @@ pub fn plan(
     let mut chains = Vec::new();
     let mut top = r_s;
     let mut top_cusp = 0.0;
-    let mut lift_reported = false;
     for level in levels {
-        let traced = radial.trace(&path, Some(level))?;
-        // The shank's lift is reported once, at the first level it holds the tool up.
-        if !lift_reported && traced.lifted() {
-            radial.report_lift(&traced);
-            lift_reported = true;
-        }
+        // One budget for the surface and every level (`Radial::trace`): the step decides how
+        // many levels there are.
+        let traced = radial.trace(&path, Some(level), "/heights/step_down")?;
         for run in &traced.runs {
             for stretch in kept(run, top) {
                 let first = stretch.first().and_then(|s| s.rho).unwrap_or(level);
@@ -260,9 +281,9 @@ pub fn plan(
     })
 }
 
-/// Warns of the samples of the surface trace whose radial line crosses the part's surface more
-/// than once (module note).
-fn undercuts(radial: &mut Radial<'_>, runs: &[Vec<Sample>]) {
+/// Warns of the samples of the surface trace whose radial line leaves the part below where it
+/// entered it (module note); checks the cancel token at each.
+fn undercuts(radial: &mut Radial<'_>, runs: &[Vec<Sample>]) -> Result<(), StrategyError> {
     let (lo, hi) = radial.extent();
     let mut count = 0usize;
     let mut first = None;
@@ -270,14 +291,22 @@ fn undercuts(radial: &mut Radial<'_>, runs: &[Vec<Sample>]) {
         if s.rho.is_none() || s.at.x <= lo + surface::MIN_STEP || s.at.x >= hi - surface::MIN_STEP {
             continue;
         }
-        let radii = radial.crossings(s.at);
-        if radii.len() >= 2 {
+        radial.checkpoint()?;
+        let crossings = radial.crossings(s.at);
+        // From the outside in: the first crossing that enters, then one that leaves below it.
+        let entered = crossings
+            .iter()
+            .find(|(_, enters)| *enters)
+            .map(|(r, _)| *r);
+        let left = entered.and_then(|outer| {
+            crossings
+                .iter()
+                .find(|(r, enters)| !enters && *r < outer)
+                .map(|(r, _)| (outer, *r))
+        });
+        if let Some((outer, inner)) = left {
             count = count.saturating_add(1);
             if first.is_none() {
-                let (outer, inner) = (
-                    radii.first().copied().unwrap_or(0.0),
-                    radii.get(1).copied().unwrap_or(0.0),
-                );
                 first = Some((s.at, outer, inner));
             }
         }
@@ -304,4 +333,5 @@ fn undercuts(radial: &mut Radial<'_>, runs: &[Vec<Sample>]) {
             at: Some(place),
         });
     }
+    Ok(())
 }

@@ -379,3 +379,169 @@ fn the_parameters_of_a_job_operation() {
     });
     assert_eq!(r, rough(0.3, RotaryPasses::Along));
 }
+
+#[test]
+fn short_flutes_lift_the_roughing_tool_and_say_so() {
+    let kin = machine();
+    let mut c = rough_ctx(BALL, 1.0);
+    c.tool.flute_length = 2.0;
+    // The stock reaches 15 mm: the shank stays outside it, so the tip stays 13.01 mm out, and
+    // 3 mm of stock stays over the bar everywhere.
+    let plan = super::plan(
+        &rough(0.5, RotaryPasses::Around),
+        &c,
+        &kin,
+        &bar(0.0, 30.0, 10.0),
+        15.0,
+    )
+    .unwrap();
+    let d = plan
+        .diagnostics
+        .iter()
+        .find(|d| d.code == dropcutter::SHANK_LIFT)
+        .expect("the lift is reported");
+    assert_eq!(d.severity, Severity::Warning);
+    let at = d.at.expect("the lift has a place");
+    assert!((v3(0.0, at.y, at.z).length() - 13.01).abs() < 1e-9, "{at}");
+    for ch in &plan.toolpath.chains {
+        for p in &ch.points {
+            assert!(v3(0.0, p.pose.p.y, p.pose.p.z).length() >= 13.01 - 1e-9);
+        }
+    }
+}
+
+#[test]
+fn a_shoulder_in_the_plane_of_a_pass_is_no_undercut() {
+    // The cam's groove: walls at x = 10 and 20 from 13 (or 10) mm down to 11 (or 8) mm. Passes
+    // 5 mm apart lie in the walls' planes; there the radial line grazes each wall and enters at
+    // both of its edges, leaving nowhere.
+    let plan = super::plan(
+        &rough(5.0 / 6.0, RotaryPasses::Around),
+        &rough_ctx(FLAT, 1.5),
+        &machine(),
+        &cam(),
+        14.0,
+    )
+    .unwrap();
+    assert!(
+        plan.diagnostics.iter().all(|d| d.code != UNREACHABLE),
+        "{:?}",
+        plan.diagnostics
+    );
+}
+
+#[test]
+fn the_surface_and_every_level_share_one_budget() {
+    // A short bar, levels 1 mm apart from 14 mm down to it: as the budget doubles, it first
+    // runs out on the surface (at the stepover), then on the levels (at the step), then suffices.
+    let kin = machine();
+    let part = bar(0.0, 4.0, 10.0);
+    let mut pointers = Vec::new();
+    let mut budget = 100;
+    let done = loop {
+        match super::plan_within(
+            &rough(0.5, RotaryPasses::Around),
+            &rough_ctx(FLAT, 1.0),
+            &kin,
+            &part,
+            14.0,
+            Some(budget),
+        ) {
+            Ok(plan) => break plan,
+            Err(e) => {
+                assert_eq!(e.code, code::TOO_LARGE);
+                pointers.push(e.pointer);
+            }
+        }
+        budget *= 2;
+        assert!(budget < 10_000_000, "{pointers:?}");
+    };
+    let at = |f: &str| format!("/setups/0/operations/0/{f}");
+    assert_eq!(pointers.first(), Some(&at("kind/rotary_rough/stepover")));
+    assert_eq!(pointers.last(), Some(&at("heights/step_down")));
+    assert!(done.toolpath.chains.len() > 1);
+}
+
+/// Replays the chains in order on a radial height field of the stock: per column (0.5 mm along
+/// the axis by 2° about it, at its centre), the top of the material, lowered to the tip of a flat
+/// end mill of radius `big_r` wherever the tool's footprint covers the column. Checks for each
+/// chain that the material over its first point stands at most `material_above` above it, and
+/// for each point that the tool cuts no deeper than `step` (plus `slack`) below what stands over
+/// it.
+fn replay(plan: &PosePlan, r_s: f64, big_r: f64, step: f64, slack: f64) {
+    let (dx, dq) = (0.5, 2.0 * m::PI / 180.0);
+    let (nx, nq) = (64usize, 180usize);
+    let mut top = vec![r_s; nx * nq];
+    let column = |x: f64, q: f64| -> Option<usize> {
+        let i = (x / dx).floor();
+        let j = (q.rem_euclid(2.0 * m::PI) / dq).floor() as usize % nq;
+        (i >= 0.0 && (i as usize) < nx).then(|| i as usize * nq + j)
+    };
+    let place = |p: Vec3| {
+        let r = v3(0.0, p.y, p.z).length();
+        (p.x, m::atan2(p.y, p.z), r)
+    };
+    for (k, c) in plan.toolpath.chains.iter().enumerate() {
+        let (x0, q0, r0) = place(c.points[0].pose.p);
+        if let Some(col) = column(x0, q0) {
+            let over = top[col] - r0;
+            let above = c.material_above.unwrap();
+            assert!(
+                over <= above + slack,
+                "chain {k}: {over} mm stand over its first point, {above} declared"
+            );
+        }
+        for p in &c.points {
+            let (x, q, r) = place(p.pose.p);
+            if let Some(col) = column(x, q) {
+                let depth = top[col] - r;
+                assert!(
+                    depth <= step + slack,
+                    "chain {k}: a cut {depth} mm deep at {x}, {q}"
+                );
+            }
+            // Lower every column whose centre lies under the flat bottom.
+            let reach_i = (big_r / dx).ceil() as i64 + 1;
+            let reach_j = ((big_r / r) / dq).ceil() as i64 + 1;
+            let (ci, cj) = (
+                (x / dx).floor() as i64,
+                (q.rem_euclid(2.0 * m::PI) / dq).floor() as i64,
+            );
+            for i in ci - reach_i..=ci + reach_i {
+                if i < 0 || i >= nx as i64 {
+                    continue;
+                }
+                for j in cj - reach_j..=cj + reach_j {
+                    let (cx, cq) = ((i as f64 + 0.5) * dx, (j as f64 + 0.5) * dq);
+                    let (ax, aq) = (cx - x, (cq - q.rem_euclid(2.0 * m::PI)) * r);
+                    if ax * ax + aq * aq <= big_r * big_r {
+                        let col = i as usize * nq + j.rem_euclid(nq as i64) as usize;
+                        top[col] = top[col].min(r);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn replayed_in_order_no_chain_starts_or_cuts_deeper_than_declared() {
+    let kin = machine();
+    let step = 1.5;
+    for passes in [RotaryPasses::Around, RotaryPasses::Along] {
+        let plan = super::plan(
+            &rough(0.5, passes),
+            &rough_ctx(FLAT, step),
+            &kin,
+            &lobe(),
+            15.0,
+        )
+        .unwrap();
+        // Slack: the scallop between passes (none for a flat end mill around the axis) and
+        // rounding.
+        replay(&plan, 15.0, 3.0, step, plan.scallop + 0.01);
+        // The check bites: half a step is exceeded somewhere.
+        let caught = std::panic::catch_unwind(|| replay(&plan, 15.0, 3.0, step / 2.0, 0.01));
+        assert!(caught.is_err(), "{passes:?}");
+    }
+}

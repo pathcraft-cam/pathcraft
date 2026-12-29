@@ -270,6 +270,8 @@ struct Tracer<'a> {
     /// The cylinder the samples are spaced on (the stock's reach).
     r_space: f64,
     drops: usize,
+    /// The most drops the plan may make (`MAX_DROPS`; less in tests).
+    budget: usize,
     runs: Vec<Vec<Sample>>,
     open: Option<Vec<Sample>>,
     /// Where the open gap started, when the last run ended off the part.
@@ -296,7 +298,7 @@ impl<'a> Tracer<'a> {
     /// counted at a sample (`at`), not at a move's test points.
     fn required(&mut self, through: Vec3, q: f64, at: Option<Param>) -> Result<Option<f64>, Stop> {
         self.drops = self.drops.saturating_add(1);
-        if self.drops > dropcutter::MAX_DROPS {
+        if self.drops > self.budget {
             return Err(Stop::Budget);
         }
         // Every drop: one long segment may take many.
@@ -568,8 +570,12 @@ pub(crate) struct Radial<'a> {
     lo: f64,
     hi: f64,
     bvh: Bvh,
-    /// The part's triangle count, which bounds the crossings of a line.
-    bvh_triangles: usize,
+    /// Each triangle's normal by its winding (not normalised): which way a line crosses it.
+    normals: Vec<Vec3>,
+    /// The drop-cutter queries made so far by every trace of the plan, held to `MAX_DROPS`
+    /// together.
+    drops: std::cell::Cell<usize>,
+    budget: usize,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -585,13 +591,6 @@ pub(crate) struct Traced {
     pub runs: Vec<Vec<Sample>>,
     pub gaps: Vec<(Param, Param)>,
     lift: Option<Lift>,
-}
-
-impl Traced {
-    /// Whether the shank's floor held the tool above the surface anywhere.
-    pub(crate) fn lifted(&self) -> bool {
-        self.lift.is_some()
-    }
 }
 
 impl<'a> Radial<'a> {
@@ -645,13 +644,6 @@ impl<'a> Radial<'a> {
             ));
         };
         let d = joint.dir.get();
-        if d.dot(Vec3::new(0.0, 0.0, 1.0)) != 0.0 {
-            return Err(axis_mode(format!(
-                "joint {} turns about {d}, which is not perpendicular to the spindle: no tool \
-                 axis through and perpendicular to it is reachable",
-                joint.name
-            )));
-        }
         let axis_at = |q: f64| -> Result<Vec3, StrategyError> {
             let mut v = vec![0.0; kin.joints().len()];
             if let Some(slot) = v.get_mut(ri) {
@@ -661,10 +653,20 @@ impl<'a> Radial<'a> {
                 .map(|pose| pose.axis.get())
                 .map_err(|e| axis_mode(format!("the tool axis of joint {}: {e:?}", joint.name)))
         };
+        // The spindle's axis is the tool axis the chain gives at angle 0 (`kin::fk`), not a
+        // literal +Z.
+        let u0 = axis_at(0.0)?;
+        if d.dot(u0) != 0.0 {
+            return Err(axis_mode(format!(
+                "joint {} turns about {d}, which is not perpendicular to the spindle's axis {u0}: \
+                 no tool axis through and perpendicular to it is reachable",
+                joint.name
+            )));
+        }
         let turn = Turn {
             pivot,
             dir: d,
-            u0: axis_at(0.0)?,
+            u0,
             u90: axis_at(m::PI / 2.0)?,
             name: joint.name.clone(),
         };
@@ -882,7 +884,19 @@ impl<'a> Radial<'a> {
             lo,
             hi,
             bvh,
-            bvh_triangles: part.triangles().len(),
+            normals: part
+                .triangles()
+                .iter()
+                .map(|t| {
+                    let [a, b, c] = t.map(|i| part.vertices().get(i as usize).copied());
+                    match (a, b, c) {
+                        (Some(a), Some(b), Some(c)) => (b - a).cross(c - a),
+                        _ => Vec3::ZERO,
+                    }
+                })
+                .collect(),
+            drops: std::cell::Cell::new(0),
+            budget: dropcutter::MAX_DROPS,
             diagnostics,
         })
     }
@@ -968,9 +982,9 @@ impl<'a> Radial<'a> {
         })
     }
 
-    /// The error for a stop of the tracing.
-    fn stop(&self, s: Stop) -> StrategyError {
-        let kind_at = self.kind.at;
+    /// The error for a stop of the tracing; a budget overrun is `too_large` at `budget` (the
+    /// field below the operation that makes the plan this large).
+    fn stop(&self, s: Stop, budget: &str) -> StrategyError {
         match s {
             Stop::Drop(e) => StrategyError::new(
                 e.code(),
@@ -979,10 +993,11 @@ impl<'a> Radial<'a> {
             ),
             Stop::Budget => self.fail(
                 code::TOO_LARGE,
-                &format!("{kind_at}/stepover"),
+                budget,
                 format!(
-                    "the passes need more than {} cutter locations; use a larger stepover",
-                    dropcutter::MAX_DROPS
+                    "the plan needs more than {} cutter locations in all; use a larger {}",
+                    self.budget,
+                    budget.rsplit('/').next().unwrap_or("stepover")
                 ),
             ),
             Stop::Cancelled(e) => e,
@@ -1011,10 +1026,14 @@ impl<'a> Radial<'a> {
     /// Traces `path` on the radial cutter-location surface; with `level`, the tip stays at
     /// least that far from the axis and stands there where the cutter has no part within its
     /// radius (roughing's level), else such stretches are gaps.
+    /// Every trace of a plan shares one budget of `MAX_DROPS` drop-cutter queries; an overrun
+    /// is `too_large` at `budget` (a field below the operation, such as
+    /// `/kind/rotary_finish/stepover`).
     pub(crate) fn trace(
         &self,
         path: &PassPath,
         level: Option<f64>,
+        budget: &str,
     ) -> Result<Traced, StrategyError> {
         let spacing = dropcutter::sample_spacing(self.grown, self.grown.diameter() / 2.0);
         let mut tracer = Tracer {
@@ -1026,7 +1045,8 @@ impl<'a> Radial<'a> {
             floor: self.floor,
             level,
             r_space: self.r_s,
-            drops: 0,
+            drops: self.drops.get(),
+            budget: self.budget,
             runs: Vec::new(),
             open: None,
             gap_from: None,
@@ -1036,11 +1056,9 @@ impl<'a> Radial<'a> {
         let mut last = None;
         for pair in path.path.windows(2) {
             let [a, b] = pair else { continue };
-            last = Some(
-                tracer
-                    .segment(last, *a, *b, spacing)
-                    .map_err(|s| self.stop(s))?,
-            );
+            let step = tracer.segment(last, *a, *b, spacing);
+            self.drops.set(tracer.drops);
+            last = Some(step.map_err(|s| self.stop(s, budget))?);
         }
         tracer.close(false);
         // A path that ends off the part: its last gap runs to the path's end.
@@ -1130,7 +1148,7 @@ impl<'a> Radial<'a> {
         let w = self
             .turn
             .unit(at.q)
-            .ok_or_else(|| self.stop(Stop::NoAxis(at.q)))?;
+            .ok_or_else(|| self.stop(Stop::NoAxis(at.q), ""))?;
         Ok(PosePoint {
             pose: Pose::new(self.turn.tip(at, rho), w),
             hint: vec![JointHint {
@@ -1209,6 +1227,17 @@ impl<'a> Radial<'a> {
         self.turn.tip(at, rho)
     }
 
+    /// Holds the plan to `n` drop-cutter queries instead of `MAX_DROPS` (tests of the budget).
+    #[cfg(test)]
+    pub(crate) fn set_budget(&mut self, n: usize) {
+        self.budget = n;
+    }
+
+    /// The command's cancellation checkpoint.
+    pub(crate) fn checkpoint(&self) -> Result<(), StrategyError> {
+        self.ctx.checkpoint()
+    }
+
     pub(crate) fn op_pointer(&self) -> &str {
         &self.ctx.op_pointer
     }
@@ -1219,15 +1248,17 @@ impl<'a> Radial<'a> {
     }
 
     /// The radii, from the outside in, at which the radial line at `at` crosses the part's
-    /// surface between the stock's reach and the axis: a ray cast inwards from twice the stock's
-    /// reach, each next search starting `MIN_STEP` past the last crossing (a crossing on a shared
-    /// edge counts once), at most one per triangle.
-    pub(crate) fn crossings(&self, at: Param) -> Vec<f64> {
+    /// surface between the stock's reach and the axis, each with whether the line enters the
+    /// part there (the crossed triangle's winding normal against the inward line; a triangle
+    /// the line grazes edge-on enters): a ray cast inwards from twice the stock's reach, each
+    /// next search starting `MIN_STEP` past the last crossing (a crossing on a shared edge
+    /// counts once), at most one per triangle.
+    pub(crate) fn crossings(&self, at: Param) -> Vec<(f64, bool)> {
         let w = self.turn.axis(at.q);
         let start = self.r_s + self.r_s;
         let mut out = Vec::new();
         let mut from = start;
-        for _ in 0..=self.bvh_triangles {
+        for _ in 0..=self.normals.len() {
             let origin = self.turn.on_axis(at.x) + w * from;
             let Some(hit) = self.bvh.ray_hit(origin, w * -1.0) else {
                 break;
@@ -1237,7 +1268,12 @@ impl<'a> Radial<'a> {
                 break;
             }
             if r <= self.r_s {
-                out.push(r);
+                let n = self
+                    .normals
+                    .get(hit.triangle)
+                    .copied()
+                    .unwrap_or(Vec3::ZERO);
+                out.push((r, n.dot(w) >= 0.0));
             }
             from = r - surface::MIN_STEP;
             if from <= 0.0 {
@@ -1290,7 +1326,7 @@ pub fn plan(
             ),
         )
     })?;
-    let traced = radial.trace(&path, None)?;
+    let traced = radial.trace(&path, None, &format!("{}/stepover", kind.at))?;
     radial.report(&traced);
     let mut chains = Vec::new();
     for run in &traced.runs {
