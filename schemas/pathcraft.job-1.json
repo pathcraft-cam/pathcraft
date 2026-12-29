@@ -457,7 +457,7 @@
       ]
     },
     "Cutter": {
-      "description": "The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer\nmill, engraver) and the thread mill. A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.\n\nThe thread mill is no end mill and no cone: a form tooth (or a row of them) on a neck\nnarrower than the teeth ([`ThreadForm`]), whose section is wider at each crest than above\nit. No operation cuts with it yet (the `thread` operation, roadmap M5.44).",
+      "description": "The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer\nmill, engraver), the thread mill and the drill (D151).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.\n\nThe thread mill is no end mill and no cone: a form tooth (or a row of them) on a neck\nnarrower than the teeth ([`ThreadForm`]), whose section is wider at each crest than above\nit. No operation cuts with it yet (the `thread` operation, roadmap M5.44).",
       "oneOf": [
         {
           "description": "Flat end mill of diameter `d` (mm).",
@@ -685,6 +685,32 @@
             "teeth",
             "neck_d",
             "neck_len"
+          ]
+        },
+        {
+          "description": "Twist drill of diameter `d` (mm) with a pointed tip of included angle `point_angle`\n(D151): a cone from a sharp point up to the body diameter, then the cylinder. It cuts at\nits centre, and a hole's depth is its tip's, as a drill cycle reads Z. No operation takes\nit yet (roadmap M2l.23).",
+          "type": "object",
+          "properties": {
+            "d": {
+              "description": "Diameter (mm), above 0.",
+              "type": "number",
+              "format": "double"
+            },
+            "kind": {
+              "type": "string",
+              "const": "drill"
+            },
+            "point_angle": {
+              "description": "Included angle (degrees) of the point, above 0 and below 180: 118 or 135 for most\ntwist drills. Required: no default (D151).",
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "d",
+            "point_angle"
           ]
         }
       ]
@@ -3169,7 +3195,7 @@
           "type": "boolean"
         },
         "cutter": {
-          "description": "Cutting shape: the end mills `flat`, `ball` and `bull`, the cone kinds `vbit`, `chamfer`\nand `engraver` (angles are included angles).",
+          "description": "Cutting shape: the end mills `flat`, `ball` and `bull`, the cone kinds `vbit`, `chamfer`\nand `engraver`, `thread_mill` and `drill` (angles are included angles).",
           "$ref": "#/$defs/Cutter"
         },
         "flute_length": {
@@ -3478,6 +3504,14 @@
               "type": "null"
             }
           ]
+        },
+        "stepover": {
+          "description": "Distance between levels along the surface in **mm** (M2m.9), above 0 and at most the\neffective tool diameter: the levels lie closer where the finished faces are shallow, so\nthat the surface between two levels is at most this long, and at most\n`heights.step_down` apart. Default: none, the levels evenly spread at most\n`heights.step_down` apart.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "additionalProperties": false

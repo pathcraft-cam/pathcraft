@@ -290,8 +290,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -560,8 +572,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -1017,8 +1041,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -1767,8 +1803,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -2652,8 +2700,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -3234,8 +3294,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -4057,8 +4129,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -4686,8 +4770,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -5421,8 +5517,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -5835,8 +5943,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -5932,7 +6052,7 @@
   },
   {
     "docs": {
-      "body": "Tools are named by the operations' `tool`; parts by a setup's `verify_part`, its `from_part` stock and `part_point` origin, and the operations' `geometry.part`; nothing names a setup or an operation. A `job.edit` that changes an id replaces the value at each of these pointers too (what `job.rename` does in one step), so that one undo step renames the item together with other changes. Changes nothing. Call it before removing or replacing an item, to see what names it.\n\nErrors: `unknown_reference` when the job has no item of the kind with the id (`job.get` shows the ids); `no_open_job`: call `job.open` or `job.new` first.",
+      "body": "Tools are named by the operations' `tool`; parts by a setup's `verify_part`, its `from_part` stock and `part_point` origin, and the operations' `geometry.part`; an operation by the `pocket.clears` of a pocket that clears its floor and the `vcarve.inlay.of` of its plug; nothing names a setup. A `job.edit` that changes an id replaces the value at each of these pointers too (what `job.rename` does in one step), so that one undo step renames the item together with other changes. Changes nothing. Call it before removing or replacing an item, to see what names it.\n\nErrors: `unknown_reference` when the job has no item of the kind with the id (`job.get` shows the ids); `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -6300,8 +6420,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -7083,8 +7215,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -7768,8 +7912,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -8397,8 +8553,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -8942,8 +9110,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -10878,8 +11058,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -11038,6 +11230,9 @@
                 ],
                 "dialect": "grbl-1.1",
                 "id": "generic-grbl-300x300",
+                "max_cut": 4000.0,
+                "max_rpm": 24000.0,
+                "min_rpm": 8000.0,
                 "name": "Generic GRBL router 300x300",
                 "notes": "A generic 3-axis desktop router for tests and examples; not a product. Limits are typical values, check your machine."
               }
@@ -11270,8 +11465,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -11346,6 +11553,20 @@
             "id": {
               "type": "string"
             },
+            "max_cut": {
+              "description": "The highest feed of cutting moves, mm/min (`feeds.max_cut`).",
+              "format": "double",
+              "type": "number"
+            },
+            "max_rpm": {
+              "format": "double",
+              "type": "number"
+            },
+            "min_rpm": {
+              "description": "The spindle's slowest and fastest speed, rpm (M2l.19: what a feed estimate's speed is\nheld within).",
+              "format": "double",
+              "type": "number"
+            },
             "name": {
               "type": "string"
             },
@@ -11372,6 +11593,9 @@
             "name",
             "dialect",
             "axes",
+            "min_rpm",
+            "max_rpm",
+            "max_cut",
             "notes",
             "shadows"
           ],
@@ -12090,8 +12314,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -12636,8 +12872,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -13328,8 +13576,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -13995,8 +14255,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -15377,8 +15649,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -15766,8 +16050,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -16375,8 +16671,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -17571,8 +17879,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -17940,7 +18260,7 @@
   },
   {
     "docs": {
-      "body": "The stock of `sim.stock`, bit for bit, on the same grid (`stride`, `max_cells`), for a player that moves on frame by frame. The session keeps the oracle's resumable stock simulation per playback: forward it runs only the moves between `from` and `to` (at most `max_steps` steps; `at` says where it got), and returns the rectangle of cells that changed with their heights. Without `from`, or with `from` after `to`, it returns the whole grid at `to`, from the nearest of the keyframes it keeps while it advances (a memory budget of 128 MiB). The result depends only on the parameters, never on earlier calls, which only make it faster. Uses the program of the last `job.run` of the session for the job source and setup, or runs that pipeline first, as `sim.stock`. No G-code is returned or written. Call it from a player that steps through a program; for one stock, `sim.stock` is simpler. On a setup that turns the part on a rotary axis the stock is the oracle's tri-dexel one, as `sim.stock` gives it: the changed cells of the grid of its Z rays' tops, and its Z rays whole as `region` whenever one changed.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`max_steps` of 0, `stride`, `max_cells`).",
+      "body": "The stock of `sim.stock`, bit for bit, on the same grid (`stride`, `max_cells`), for a player that moves on frame by frame. The session keeps the oracle's resumable stock simulation per playback: forward it runs only the moves between `from` and `to` (at most `max_steps` steps; `at` says where it got), and returns the rectangle of cells that changed with their heights. Without `from`, or with `from` after `to`, it returns the whole grid at `to`, from the nearest of the keyframes it keeps while it advances (a memory budget of 128 MiB). The result depends only on the parameters, never on earlier calls, which only make it faster. Uses the program of the last `job.run` of the session for the job source and setup, or runs that pipeline first, as `sim.stock`. No G-code is returned or written. Call it from a player that steps through a program; for one stock, `sim.stock` is simpler. On a setup that turns the part on a rotary axis the stock is the oracle's tri-dexel one, as `sim.stock` gives it: the changed cells of the grid of its Z rays' tops, and its Z rays (thinned as `sim.stock`'s) as `region` whenever one changed.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`max_steps` of 0, `stride`, `max_cells`).",
       "examples": [
         {
           "expect": {
@@ -18214,8 +18534,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -18450,7 +18782,7 @@
           "description": "The thread region's stock (D92, M5.48): its tri-dexel columns, each the material along Z\nover one cell of the region's lattice, in the workpiece frame. Outside the region the stock\nis the grid's; over the region's cells it is these columns. Draw them as the boundary of\ntheir boxes (each interval of a column a box over its cell): `engine::sim_region`'s\n`RegionColumns::from_flat` and `mesh` build that mesh, which a vertical line through a cell\nmeets exactly at the column's interval ends.",
           "properties": {
             "cell_mm": {
-              "description": "The region's cell, mm: column `(i, j)` stands over `[i·cell_mm, (i+1)·cell_mm] ×\n[j·cell_mm, (j+1)·cell_mm]` of the workpiece frame.",
+              "description": "The region's cell, mm: column `(i, j)` stands over `[i·cell_mm, (i+1)·cell_mm] ×\n[j·cell_mm, (j+1)·cell_mm]` of the workpiece frame. A rotary stock with more Z rays\nthan `max_cells` comes thinned (M2l.11): each column then stands for `ray_stride ×\nray_stride` rays and holds the material all of them hold.",
               "format": "double",
               "type": "number"
             },
@@ -18472,6 +18804,12 @@
               "description": "Base64 of little-endian `f32`, two per interval in the columns' order: its bottom and\ntop, mm, rising within a column.",
               "type": "string"
             },
+            "ray_stride": {
+              "description": "Lattice cells per side of a column: 1, every ray, unless the region is thinned.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
             "unsupported": {
               "description": "Why the oracle could not follow the region, or could not give it (its snapshot\nbudget, a cap). It then has no columns: `cell_mm` 0, `columns` and `intervals` 0, and\nboth data strings empty; the stock is the grid's there.",
               "type": [
@@ -18482,6 +18820,7 @@
           },
           "required": [
             "cell_mm",
+            "ray_stride",
             "columns",
             "intervals",
             "columns_i32",
@@ -18942,8 +19281,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -19201,7 +19552,7 @@
   },
   {
     "docs": {
-      "body": "Uses the programs the last `job.run` of this session posted and the oracle judged for the job source (`path`, `session` or inline) and setup, passed or not; when there are none, it runs the pipeline of `job.run` first (generate, post, verify; nothing is written), or takes the run the session judged for the same inputs, and keeps the result. A step is a line with at least one move, over the files in order; `at: k` is the stock after the first k steps: the oracle's own final stock of the program cut off after that line, so playback shows what the oracle checked, never the preview. `at_many` asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the program once, up to the furthest step asked, without its checks; at most `max_stocks` stocks per call. The grid is reduced by `stride` (each cell the lowest of the cells it covers) to fit `max_cells`; more cells than that are an error, never a cut-off grid. The path (`include_path`) is the program read with the dialect's profile and the oracle's forward kinematics, arcs as chords within `tolerance`, with each step's file and line so a G-code view can follow, and each segment's seconds of machine time (`seconds_f32`, `waits`) from the cycle-time estimate of `job.run`, or, where there is none, from length over feed (`timing` says which and why). Bulk arrays are base64 of little-endian numbers. No G-code is returned or written. Call it to see the stock at a finding's line (`at` is a step, not a line: `include_path` maps steps to lines); heights are in mm in the workpiece frame. A setup that turns the part on a rotary axis is judged on the oracle's tri-dexel stock, and that stock is what plays back: its Z rays come as `region` (each ray's material intervals over its cell, drawn as the mesh of a thread's region) and the grid holds their tops; the path's `rotary` gives the joint's angle at each point, to turn the scene by so the part turns as the program turns it.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`stride`, `max_cells`, more than `max_stocks` stocks) or a grid larger than `max_cells`: raise `stride`.",
+      "body": "Uses the programs the last `job.run` of this session posted and the oracle judged for the job source (`path`, `session` or inline) and setup, passed or not; when there are none, it runs the pipeline of `job.run` first (generate, post, verify; nothing is written), or takes the run the session judged for the same inputs, and keeps the result. A step is a line with at least one move, over the files in order; `at: k` is the stock after the first k steps: the oracle's own final stock of the program cut off after that line, so playback shows what the oracle checked, never the preview. `at_many` asks for more stocks (in `stocks`) in the same pass: the oracle sweeps the program once, up to the furthest step asked, without its checks; at most `max_stocks` stocks per call. The grid is reduced by `stride` (each cell the lowest of the cells it covers) to fit `max_cells`; more cells than that are an error, never a cut-off grid. The path (`include_path`) is the program read with the dialect's profile and the oracle's forward kinematics, arcs as chords within `tolerance`, with each step's file and line so a G-code view can follow, and each segment's seconds of machine time (`seconds_f32`, `waits`) from the cycle-time estimate of `job.run`, or, where there is none, from length over feed (`timing` says which and why). Bulk arrays are base64 of little-endian numbers. No G-code is returned or written. Call it to see the stock at a finding's line (`at` is a step, not a line: `include_path` maps steps to lines); heights are in mm in the workpiece frame. A setup that turns the part on a rotary axis is judged on the oracle's tri-dexel stock, and that stock is what plays back: its Z rays come as `region` (each ray's material intervals over its cell, drawn as the mesh of a thread's region; with more rays than `max_cells`, blocks of `ray_stride` × `ray_stride` rays, each the material all of them hold) and the grid holds their tops; the path's `rotary` gives the joint's angle at each point, to turn the scene by so the part turns as the program turns it.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read; `invalid_params` for a parameter out of range (`stride`, `max_cells`, more than `max_stocks` stocks) or a grid larger than `max_cells`: raise `stride`.",
       "examples": [
         {
           "expect": {
@@ -19738,8 +20089,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -19928,6 +20291,10 @@
               "description": "Base64, one byte per segment: 0 rapid, 1 feed, 2 a jump to the next file's start (not\na move), plus 16 for a chord of an arc.",
               "type": "string"
             },
+            "moves_u8": {
+              "description": "Base64, one byte per segment (M2l.8): the move class of the program line that drew it,\nas the post's line map gives it and the preview numbers it (0 rapid, 1 cut, 2 plunge,\n3 ramp, 4 lead-in, 5 lead-out, 6 link, 7 drill, 8 reorient); a feed on a line no\noperation's move wrote is a cut, a jump is 255.",
+              "type": "string"
+            },
             "points_f32": {
               "description": "Base64 of little-endian `f32`, six per point: the tip x, y, z and the tool axis x, y, z\nin the workpiece frame. Point 0 is the program start; segment `i` runs from point `i` to\npoint `i + 1`.",
               "type": "string"
@@ -19991,6 +20358,7 @@
             "segments",
             "points_f32",
             "classes_u8",
+            "moves_u8",
             "step_ends_u32",
             "step_files_u32",
             "step_lines_u32",
@@ -20006,7 +20374,7 @@
           "description": "The thread region's stock (D92, M5.48): its tri-dexel columns, each the material along Z\nover one cell of the region's lattice, in the workpiece frame. Outside the region the stock\nis the grid's; over the region's cells it is these columns. Draw them as the boundary of\ntheir boxes (each interval of a column a box over its cell): `engine::sim_region`'s\n`RegionColumns::from_flat` and `mesh` build that mesh, which a vertical line through a cell\nmeets exactly at the column's interval ends.",
           "properties": {
             "cell_mm": {
-              "description": "The region's cell, mm: column `(i, j)` stands over `[i·cell_mm, (i+1)·cell_mm] ×\n[j·cell_mm, (j+1)·cell_mm]` of the workpiece frame.",
+              "description": "The region's cell, mm: column `(i, j)` stands over `[i·cell_mm, (i+1)·cell_mm] ×\n[j·cell_mm, (j+1)·cell_mm]` of the workpiece frame. A rotary stock with more Z rays\nthan `max_cells` comes thinned (M2l.11): each column then stands for `ray_stride ×\nray_stride` rays and holds the material all of them hold.",
               "format": "double",
               "type": "number"
             },
@@ -20028,6 +20396,12 @@
               "description": "Base64 of little-endian `f32`, two per interval in the columns' order: its bottom and\ntop, mm, rising within a column.",
               "type": "string"
             },
+            "ray_stride": {
+              "description": "Lattice cells per side of a column: 1, every ray, unless the region is thinned.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
             "unsupported": {
               "description": "Why the oracle could not follow the region, or could not give it (its snapshot\nbudget, a cap). It then has no columns: `cell_mm` 0, `columns` and `intervals` 0, and\nboth data strings empty; the stock is the grid's there.",
               "type": [
@@ -20038,6 +20412,7 @@
           },
           "required": [
             "cell_mm",
+            "ray_stride",
             "columns",
             "intervals",
             "columns_i32",
@@ -20725,8 +21100,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -21420,8 +21807,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -21717,7 +22116,7 @@
     "output_schema": {
       "$defs": {
         "Cutter": {
-          "description": "The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer\nmill, engraver) and the thread mill. A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.\n\nThe thread mill is no end mill and no cone: a form tooth (or a row of them) on a neck\nnarrower than the teeth ([`ThreadForm`]), whose section is wider at each crest than above\nit. No operation cuts with it yet (the `thread` operation, roadmap M5.44).",
+          "description": "The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer\nmill, engraver), the thread mill and the drill (D151).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.\n\nThe thread mill is no end mill and no cone: a form tooth (or a row of them) on a neck\nnarrower than the teeth ([`ThreadForm`]), whose section is wider at each crest than above\nit. No operation cuts with it yet (the `thread` operation, roadmap M5.44).",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -21944,6 +22343,32 @@
                 "teeth",
                 "neck_d",
                 "neck_len"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Twist drill of diameter `d` (mm) with a pointed tip of included angle `point_angle`\n(D151): a cone from a sharp point up to the body diameter, then the cylinder. It cuts at\nits centre, and a hole's depth is its tip's, as a drill cycle reads Z. No operation takes\nit yet (roadmap M2l.23).",
+              "properties": {
+                "d": {
+                  "description": "Diameter (mm), above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "drill",
+                  "type": "string"
+                },
+                "point_angle": {
+                  "description": "Included angle (degrees) of the point, above 0 and below 180: 118 or 135 for most\ntwist drills. Required: no default (D151).",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "point_angle"
               ],
               "type": "object"
             }
@@ -22302,8 +22727,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -22799,8 +23236,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -22975,7 +23424,7 @@
     "output_schema": {
       "$defs": {
         "Cutter": {
-          "description": "The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer\nmill, engraver) and the thread mill. A drill follows with the strategy and oracle check that use it (roadmap M5).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.\n\nThe thread mill is no end mill and no cone: a form tooth (or a row of them) on a neck\nnarrower than the teeth ([`ThreadForm`]), whose section is wider at each crest than above\nit. No operation cuts with it yet (the `thread` operation, roadmap M5.44).",
+          "description": "The cutting shape: the end mills (flat, ball, bull-nose), the cone kinds (V-bit, chamfer\nmill, engraver), the thread mill and the drill (D151).\nWhich operations accept which shape is each operation's decision (architecture §3, \"Tool\").\n`d` is every kind's largest cutting diameter (an end mill's `measured_d` replaces it).\n\nThe cone kinds share one shape (module docs): a flat tip, a straight flank at half the\nincluded `angle` from the axis, and a cylindrical body of diameter `d` above it. They are\nkinds of their own because operations take them for different work: a V-bit carves and\nengraves, a chamfer mill bevels edges with its flank, an engraver (a single-flute ground\ntool) engraves fine lines with its tip flat.\n\nThe thread mill is no end mill and no cone: a form tooth (or a row of them) on a neck\nnarrower than the teeth ([`ThreadForm`]), whose section is wider at each crest than above\nit. No operation cuts with it yet (the `thread` operation, roadmap M5.44).",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -23202,6 +23651,32 @@
                 "teeth",
                 "neck_d",
                 "neck_len"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Twist drill of diameter `d` (mm) with a pointed tip of included angle `point_angle`\n(D151): a cone from a sharp point up to the body diameter, then the cylinder. It cuts at\nits centre, and a hole's depth is its tip's, as a drill cycle reads Z. No operation takes\nit yet (roadmap M2l.23).",
+              "properties": {
+                "d": {
+                  "description": "Diameter (mm), above 0.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "const": "drill",
+                  "type": "string"
+                },
+                "point_angle": {
+                  "description": "Included angle (degrees) of the point, above 0 and below 180: 118 or 135 for most\ntwist drills. Required: no default (D151).",
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "kind",
+                "d",
+                "point_angle"
               ],
               "type": "object"
             }
@@ -23560,8 +24035,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -24166,8 +24653,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -25071,8 +25570,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"
@@ -26024,8 +26535,20 @@
               "type": "object"
             },
             {
-              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it.",
+              "description": "A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into\nthe job as the edit would have left it. `at`: the place in the workpiece frame (mm) a\ndiagnostic of an operation is about, where it has one (a piece of material the tool\ncannot reach, a drilled hole's centre, M2l.12).",
               "properties": {
+                "at": {
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "const": "job",
                   "type": "string"

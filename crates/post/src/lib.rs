@@ -16,7 +16,10 @@
 //! written (`rapid_to`): one that would change XY and Z on one line, or change XY below the
 //! clearance height, is an `invalid_ir` error and writes nothing. A setup under the keep-down
 //! policy (`retract: minimum`, D121) may change XY below the clearance height (`PostInput::
-//! keep_down`); linking keeps those rapids clear, and the oracle judges them.
+//! keep_down`), one axis at a time; linking keeps those rapids clear, and the oracle judges
+//! them. A laser file's rapids cross at the highest focus height on their way (D161), below the
+//! clearance height and in X and Y at once: linking keeps the head clear under their dog-leg
+//! boxes, and the oracle judges the head there (oracle.md §2b step 4).
 //!
 //! **Rotary setups (M6, architecture §12.1).** A setup held by rotary workholding needs a dialect
 //! with a verified `rotary` entry (`unsupported` otherwise) and a machine whose only rotary joint
@@ -37,8 +40,9 @@
 //! stays within the dialect's `linearize_tol` of the IR's, each with the unwrapped rotary word, rounded; an
 //! arc about the joint's own axis is one line. Each written point is checked against the travel
 //! and the rotary range. A rapid's parts are `G0`s that turn the joint only with Z at or above
-//! the clearance height and move no Z while it turns. A feed move that turns the joint needs
-//! inverse-time feed (D67), which is not written yet (M7.11): `unsupported`. No rotary word
+//! the clearance height and move no Z while it turns. A feed move that turns the joint is
+//! written in inverse time (`G93`, D67, module `inverse`) on a dialect whose `G93` is
+//! enabled (none until M7.2 checks LinuxCNC's), and is `unsupported` on any other. No rotary word
 //! goes on a G2/G3. A move that keeps an angle a turn left off the words' grid is checked for
 //! that rounding; a later block of another mode at such an angle is `unsupported`.
 #![forbid(unsafe_code)]
@@ -54,6 +58,7 @@
 mod arc;
 pub mod dialects;
 mod fmt;
+mod inverse;
 mod simultaneous;
 
 pub use dialects::Dialect;
@@ -210,6 +215,9 @@ struct Writer<'a> {
     /// The last value written per axis letter and for F, as formatted.
     last: BTreeMap<char, String>,
     feed: Option<String>,
+    /// Whether the controller is in inverse-time feed (`G93`, module `inverse`): set by a run of
+    /// feed moves that turn a rotary joint, cleared by the `G94` before the next other feed move.
+    inverse: bool,
     /// Whether this file has started the spindle and not stopped it since.
     spindle_on: bool,
     /// The beam of a laser file; `None` in a cutting tool's file.
@@ -223,6 +231,7 @@ impl Writer<'_> {
             lines: vec![],
             last: BTreeMap::new(),
             feed: None,
+            inverse: false,
             spindle_on: false,
             beam: None,
         }
@@ -313,14 +322,21 @@ impl Writer<'_> {
     }
 
     /// The feed word for `s` (formatted), empty when the controller already has it.
-    fn feed_word(&mut self, s: String) -> String {
+    /// The F word of a feed line in units per minute (`G94`); in inverse time it writes the
+    /// `G94` first, which forgets F, so the word is written again.
+    fn feed_word(&mut self, s: String) -> Result<String, PostError> {
+        if self.inverse {
+            self.line("G94".to_owned())?;
+            self.inverse = false;
+            self.feed = None;
+        }
         let fw = if self.feed.as_ref() != Some(&s) {
             format!(" F{s}")
         } else {
             String::new()
         };
         self.feed = Some(s);
-        fw
+        Ok(fw)
     }
 
     /// Whether this file has written X and Y: until then the machine's XY is unknown.
@@ -739,6 +755,12 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
     let mut w: Option<(Head, Writer)> = None;
     let finish =
         |(head, mut w): (Head, Writer), files: &mut Vec<PostedFile>| -> Result<(), PostError> {
+            // A file never ends in inverse time: the controller's next program, or the
+            // operator's next command, reads F per minute.
+            if w.inverse {
+                w.line("G94".to_owned())?;
+                w.inverse = false;
+            }
             if matches!(head, Head::Tool(_)) {
                 // Each once: the program's own spindle stop and its last retract to the
                 // clearance height already count.
@@ -1071,7 +1093,7 @@ fn rotary_setup(
             code::UNSUPPORTED,
             format!(
                 "dialect {} moves its rotary axes the {:?} way; the posts write for continuous \
-                 axes only (D66)",
+                 axes only",
                 d.id, out.wrap
             ),
         ));
@@ -1420,8 +1442,8 @@ fn write_move(
 /// A move of a `Simultaneous` block that turns the rotary joint (architecture §12.1): the
 /// joint values of its parts (`simultaneous::parts`), each a line with the unwrapped rotary
 /// word. A rapid's lines are `G0`s that turn the joint only on the clearance surface; a feed
-/// move needs inverse-time feed (`G93`, D67), which the post does not write yet (M7.11), and is
-/// an error. Never a G2/G3: a rotary word goes on a straight line only (§7).
+/// move's are `G1`s in inverse time (`G93`, D67, `inverse::feed_parts`). Never a G2/G3: a
+/// rotary word goes on a straight line only (§7).
 fn write_turning(
     c: &MoveCtx<'_>,
     out: &mut Writer<'_>,
@@ -1448,13 +1470,11 @@ fn write_turning(
             }
             Ok(())
         }
-        MoveKind::Feed { .. } | MoveKind::Beam { .. } => Err(err(
+        MoveKind::Feed { f, .. } => inverse::feed_parts(c, out, joints, &parts, f),
+        MoveKind::Beam { .. } => Err(err(
             code::UNSUPPORTED,
-            format!(
-                "a feed move that turns rotary axis {} needs inverse-time feed (G93), which the \
-                 post does not write yet (roadmap M7.11)",
-                r.letter
-            ),
+            "a laser's move that turns a rotary joint is not written (laser work in a rotary \
+             setup)",
         )),
     }
 }
@@ -1698,7 +1718,11 @@ fn rapid_to(
     // one leg at a time.
     let grid = |v: f64| rounded(v * c.k, c.dec);
     let at_safe = matches!((grid(low_z), grid(c.safe_z)), (Some(low), Some(safe)) if low >= safe);
-    if moves_xy && !at_safe && (!c.keep_down || force_xy) {
+    // A laser file's rapids cross at the highest focus height on their way (D161): linking
+    // keeps the head clear of the material and fixtures under them, and the oracle judges each
+    // over its dog-leg box (oracle.md §2b step 4), so X and Y may move together there.
+    let laser = out.beam.is_some();
+    if moves_xy && !at_safe && (!(c.keep_down || laser) || force_xy) {
         return Err(err(
             code::INVALID_IR,
             format!(
@@ -1707,7 +1731,7 @@ fn rapid_to(
             ),
         ));
     }
-    if moves_x && moves_y && !at_safe {
+    if moves_x && moves_y && !at_safe && !laser {
         return Err(err(
             code::INVALID_IR,
             format!(
@@ -1747,7 +1771,7 @@ fn feed_to(c: &MoveCtx<'_>, out: &mut Writer<'_>, f: f64, xyz: [f64; 3]) -> Resu
     if words.is_empty() {
         return Ok(());
     }
-    let fw = out.feed_word(s);
+    let fw = out.feed_word(s)?;
     let sw = out.s_word();
     out.line(format!("G1{words}{fw}{sw}"))
 }
@@ -1848,7 +1872,7 @@ fn arc_to(
                     };
                     let (i, j) = (ijw(ij[0])?, ijw(ij[1])?);
                     let g = if ccw { "G3" } else { "G2" };
-                    let fw = out.feed_word(s.clone());
+                    let fw = out.feed_word(s.clone())?;
                     let sw = out.s_word();
                     out.line(format!("{g}{xy}{z} I{i} J{j}{fw}{sw}"))?;
                 }

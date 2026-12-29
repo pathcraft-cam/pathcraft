@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 
 /// The cutter kinds in the order the tree and the *Add* menu list them, with the words for
 /// several of a kind.
-pub const KINDS: [(&str, &str); 7] = [
+pub const KINDS: [(&str, &str); 8] = [
     ("flat", "Flat end mills"),
     ("ball", "Ball end mills"),
     ("bull", "Bull-nose end mills"),
@@ -20,6 +20,7 @@ pub const KINDS: [(&str, &str); 7] = [
     ("chamfer", "Chamfer mills"),
     ("engraver", "Engravers"),
     ("thread_mill", "Thread mills"),
+    ("drill", "Drills"),
 ];
 
 /// One library as the window shows it.
@@ -358,7 +359,7 @@ mod tests {
             name: "Shop".to_owned(),
             tools: vec![
                 tool("e30", "engraver", 3.0, None, None),
-                tool("odd", "drill", 3.0, None, None),
+                tool("odd", "laser", 3.0, None, None),
             ],
         };
         let rows: Vec<(u8, String)> = tree(&[mine(), second])
@@ -379,7 +380,7 @@ mod tests {
                 row(0, "Shop (2)"),
                 row(1, "Engravers (1)"),
                 // A kind this version has no words for is still listed.
-                row(1, "drill (1)"),
+                row(1, "laser (1)"),
             ]
         );
         // An empty library is a row of its own.

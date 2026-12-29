@@ -732,3 +732,62 @@ fn commands_end_stays_still(ppp: f32, height: f32) {
         at_end.top()
     );
 }
+
+/// M2m.2: the Verify tab's engagement lines say where a ball's engagement is measured.
+#[test]
+fn the_engagement_lines_say_where_a_ball_is_measured() {
+    let files = block_files();
+    let mut h = ui(&files);
+    open(&mut h, block_job(100.0, false));
+    click(&mut h, "Calculate all");
+    click(&mut h, "Verify");
+    h.get_by_label_contains("Largest radial engagement per operation");
+    h.get_by_label(crate::bottom_panel::ENGAGEMENT_NOTE);
+}
+
+/// M2l.13: example 15 with a third tab fails against its fixed two-tab model with gouges; the
+/// Verify tab says it is judged against that model, which may not match the edited operations,
+/// and *Judge against the drawing* removes the setup's `verify_part`, after which the program
+/// is judged against the part derived from the drawing and passes.
+#[test]
+fn a_setup_judged_against_a_fixed_model_offers_the_drawing() {
+    let mut job: Value =
+        serde_json::from_str(include_str!("../../../corpus/15-plate-two-tools/job.json")).unwrap();
+    job["parts"][0]["source"]["path"] = json!(crate::abs!("/w/part.dxf"));
+    job["parts"][1]["source"]["path"] = json!(crate::abs!("/w/part.stl"));
+    job["setups"][0]["operations"][3]["kind"]["profile"]["tabs"]["count"] = json!(3);
+    let files = Files::with(&[
+        (
+            crate::abs!("/w/part.dxf"),
+            include_bytes!("../../../corpus/15-plate-two-tools/part.dxf"),
+        ),
+        (
+            crate::abs!("/w/part.stl"),
+            include_bytes!("../../../corpus/15-plate-two-tools/part.stl"),
+        ),
+    ]);
+    let mut h = ui(&files);
+    open(&mut h, job);
+    click(&mut h, "Calculate all");
+    let r = h.state().verify_report().unwrap();
+    assert!(
+        r.findings.iter().any(|f| f.oracle && f.code == "gouge"),
+        "{:?}",
+        r.findings
+    );
+    h.get_by_label_contains("judged against the fixed model `finished`");
+    click(&mut h, crate::bottom_panel::JUDGE_AGAINST_DRAWING);
+    let job = h.state().job().unwrap();
+    assert!(job["setups"][0].get("verify_part").is_none(), "{job}");
+    click(&mut h, "Calculate all");
+    let r = h.state().verify_report().unwrap();
+    assert!(
+        r.findings.iter().all(|f| f.code != "gouge"),
+        "{:?}",
+        r.findings
+    );
+    assert!(
+        h.query_by_label(crate::bottom_panel::JUDGE_AGAINST_DRAWING)
+            .is_none()
+    );
+}

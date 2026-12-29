@@ -14,6 +14,7 @@ use crate::fixture::Obstacle;
 use crate::fixture::ToolColumn;
 use crate::fk;
 use crate::fk::PoseSegment;
+use crate::focus::FocusInput;
 use crate::heightmap::CellRect;
 use crate::heightmap::FeedContact;
 use crate::heightmap::Heightmap;
@@ -687,6 +688,39 @@ pub fn verify_laser_cancellable(
     laser: &LaserInput,
     cancel: &Cancel,
 ) -> Result<Report, Cancelled> {
+    verify_laser_focus_cancellable(files, input, laser, &FocusInput::default(), cancel)
+}
+
+/// [`verify_laser`] with the drawing's lines projected onto parts (oracle.md §2b item 7,
+/// D159): the focus of every burning move near one is judged against that part's surface.
+pub fn verify_laser_focus(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    focus: &FocusInput,
+) -> Report {
+    match verify_laser_focus_cancellable(files, input, laser, focus, &Cancel::never()) {
+        Ok(r) => r,
+        Err(Cancelled) => {
+            let mut col = Collector::default();
+            col.push(Finding::new(
+                code::CANCELLED,
+                Severity::Block,
+                "the verification stopped before its end",
+            ));
+            finish(col, Vec::new(), empty_metrics(0.0))
+        }
+    }
+}
+
+/// [`verify_laser_focus`] that checks `cancel` as [`verify_laser_cancellable`] does.
+pub fn verify_laser_focus_cancellable(
+    files: &[ProgramFile],
+    input: &VerifyInput,
+    laser: &LaserInput,
+    focus: &FocusInput,
+    cancel: &Cancel,
+) -> Result<Report, Cancelled> {
     cancel.check()?;
     let mut col = Collector::default();
     let tol = match Tolerances::owner() {
@@ -761,10 +795,80 @@ pub fn verify_laser_cancellable(
             Err(Ok(m)) => col.push(Finding::new(code::UNSUPPORTED, Severity::Block, m)),
             Err(Err(Cancelled)) => return Err(Cancelled),
         }
+        laser_focus(
+            &lz.pieces,
+            &lz.input,
+            focus,
+            tol.laser_track_mm,
+            cancel,
+            &mut col,
+            &mut metrics,
+        )?;
     }
     let mut report = finish(col, file_reports, metrics);
     report.motion = std::mem::take(&mut run.motion);
     Ok(report)
+}
+
+/// The focus of a laser program's projected lines (oracle.md §2b item 7, D159): bad focus
+/// data is `invalid_input`, a focus past its tolerance `focus_off_surface`.
+fn laser_focus(
+    pieces: &[BurnPiece],
+    laser: &LaserInput,
+    focus: &FocusInput,
+    track: f64,
+    cancel: &Cancel,
+    col: &mut Collector,
+    metrics: &mut Metrics,
+) -> Result<(), Cancelled> {
+    if let Err(m) = focus.check(laser) {
+        col.push(Finding::new(
+            code::INVALID_INPUT,
+            Severity::Block,
+            format!("laser focus: {m}"),
+        ));
+        return Ok(());
+    }
+    let r = match crate::focus::judge_focus(pieces, laser, focus, track, cancel) {
+        Ok(r) => r,
+        Err(Ok(m)) => {
+            col.push(Finding::new(code::UNSUPPORTED, Severity::Block, m));
+            return Ok(());
+        }
+        Err(Err(c)) => return Err(c),
+    };
+    metrics.laser_focus_off_mm = r.worst_mm;
+    for (&(fi, line), off) in &r.off {
+        let p = off.at;
+        let f = match off.height {
+            Some(h) => Finding::new(
+                code::FOCUS_OFF_SURFACE,
+                Severity::Block,
+                format!(
+                    "the focus lies {} mm {} the surface of `{}` (focus tolerance {} mm)",
+                    h.abs(),
+                    if h > 0.0 { "above" } else { "below" },
+                    off.surface,
+                    off.tolerance
+                ),
+            )
+            .value(h.abs()),
+            None => Finding::new(
+                code::FOCUS_OFF_SURFACE,
+                Severity::Block,
+                format!(
+                    "the beam burns a line projected onto `{}` where no surface of it lies under the focus",
+                    off.surface
+                ),
+            ),
+        };
+        col.push(
+            f.at_line(fi, line, off.column)
+                .point(p.x, p.y, p.z)
+                .limit(off.tolerance),
+        );
+    }
+    Ok(())
 }
 
 /// A point of a sequence: after the first `line` lines of file `file` (0: before its first
@@ -1210,6 +1314,7 @@ fn empty_metrics(cell: f64) -> Metrics {
         ignored_leftover_area_mm2: 0.0,
         unselected_leftover_area_mm2: 0.0,
         unselected_leftover_max_mm: 0.0,
+        scrap_area_mm2: 0.0,
         achievable_surface: false,
         achievable_skipped_cells: 0,
         scallop_mm: None,
@@ -1217,6 +1322,7 @@ fn empty_metrics(cell: f64) -> Metrics {
         fine_cells: 0,
         laser_coverage_pct: None,
         laser_off_track_mm: None,
+        laser_focus_off_mm: None,
         part_closed: false,
         runtime_ms: None,
     }
@@ -3354,6 +3460,7 @@ impl<'a> Run<'a> {
             tip_speed_mm_min: length / minutes,
             tip_speed_min_mm_min: vmin,
             tip_speed_max_mm_min: vmax,
+            tip_speed_spread: crate::report::spread(vmin, vmax, length / minutes),
             joint_rates: rates,
             path,
             path_error_mm: path_error_mm.as_ref().ok().copied(),
@@ -3425,6 +3532,7 @@ impl<'a> Run<'a> {
             tip_speed_mm_min: speed,
             tip_speed_min_mm_min: speed,
             tip_speed_max_mm_min: speed,
+            tip_speed_spread: crate::report::spread(speed, speed, speed),
             joint_rates: rates,
             path,
             path_error_mm: path_error_mm.as_ref().ok().copied(),
@@ -3683,7 +3791,14 @@ impl<'a> Run<'a> {
                 .value(low)
                 .limit(cyl.radius),
             );
-            return CylinderRapid::Stop;
+            // A rapid across the part inside the cylinder is still judged against the stock,
+            // as a rapid below a table's clearance plane is (#153): on the tri-dexel, or at +Z
+            // on the heightmap. A turning one is judged at its lower end alone (D64).
+            return if !self.rotating && (self.rotary.is_some() || plus_z(s)) {
+                CylinderRapid::Inside
+            } else {
+                CylinderRapid::Stop
+            };
         }
         if plus_z(s) {
             return CylinderRapid::PlusZ;
@@ -4592,7 +4707,7 @@ impl<'a> Run<'a> {
                     }
                     return false;
                 }
-                CylinderRapid::PlusZ => {}
+                CylinderRapid::PlusZ | CylinderRapid::Inside => {}
             }
             if self.rotary.is_some() {
                 if !self.checks {
@@ -5299,6 +5414,63 @@ impl<'a> Run<'a> {
                 j0 = j1;
             }
         }
+        // Scrap (step 4c, D162): stock a through-cut separates from the part is reported with
+        // its area and leaves the coverage share; it is not judged against the achievable
+        // surface. A gouged cell is never scrap (it lies over the part), and a cell a declared
+        // region excuses stays that region's.
+        if !high.is_empty() {
+            let sc = crate::scrap::scrap(hm, &part_h, &e.ignore_regions, bottom, slack, cancel)?;
+            if sc.components > 0 {
+                // Per component: cells, the highest stock above its target and where.
+                let mut parts: BTreeMap<u32, (u64, f64, usize)> = BTreeMap::new();
+                let mut kept = Vec::with_capacity(high.len());
+                for (n, &(k, gouged)) in high.iter().enumerate() {
+                    if n % CHECK_EVERY == CHECK_EVERY - 1 {
+                        cancel.check()?;
+                    }
+                    let (i, j) = (k % g.nx, k / g.nx);
+                    let h = hm.cell(i, j).map_or(bottom, |c| f64::from(c.0));
+                    // A region the job declares keeps its cells: ignored leftover, as declared.
+                    let declared = || {
+                        e.ignore_regions
+                            .iter()
+                            .any(|r| r.excuses(g.cx(i), g.cy(j), h, slack))
+                    };
+                    let Some(c) = sc.component(k).filter(|_| !gouged && !declared()) else {
+                        kept.push((k, gouged));
+                        continue;
+                    };
+                    let above = normal(k, h - target(i, j));
+                    let entry = parts.entry(c).or_insert((0, f64::NEG_INFINITY, k));
+                    entry.0 += 1;
+                    if above > entry.1 {
+                        entry.1 = above;
+                        entry.2 = k;
+                    }
+                    total = total.saturating_sub(1);
+                }
+                high = kept;
+                for (cells, above, k) in parts.into_values() {
+                    let region_area = cells as f64 * area;
+                    met.scrap_area_mm2 += region_area;
+                    let (i, j) = (k % g.nx, k / g.nx);
+                    let h = hm.cell(i, j).map_or(bottom, |c| f64::from(c.0));
+                    col.push(
+                        Finding::new(
+                            code::SCRAP,
+                            Severity::Metric,
+                            format!(
+                                "scrap: {region_area} mm² of stock a through-cut separates from \
+                                 the part, up to {above} mm above the target"
+                            ),
+                        )
+                        .point(g.cx(i), g.cy(j), h)
+                        .value(region_area)
+                        .detail(format!("area_mm2={region_area}")),
+                    );
+                }
+            }
+        }
         // The achievable surface (§2 step 4) of the program's tools over the cells that fail
         // against the target alone: flat cutters on their bounding window, others per cell
         // (branch and bound, under a work cap). A cell where some tool's surface is unknown gets
@@ -5762,20 +5934,68 @@ impl<'a> Run<'a> {
         // material at a tab's top joined to the stock's edge, at most `tol.gouge` below it.
         match crate::hold::unheld_parts(hm, &part_h, &e.ignore_regions, self.tol.gouge_mm, cancel) {
             Ok(free) => {
-                for u in free {
-                    let (fi, line, column) = u
-                        .cut_tag
-                        .checked_sub(1)
+                let at_tag = |tag: u32| {
+                    tag.checked_sub(1)
                         .and_then(|t| self.moves.get(t as usize))
                         .copied()
-                        .unwrap_or((0, 0, 0));
+                };
+                for u in free {
+                    let (fi, line, column) = at_tag(u.cut_tag).unwrap_or((0, 0, 0));
+                    // The operations that cut the tab's own material below its top (M2m.11),
+                    // in program order; without operation spans, their lines.
+                    let cuts: Vec<(usize, usize)> = u
+                        .tab_tags
+                        .iter()
+                        .filter_map(|&t| at_tag(t))
+                        .map(|(f, l, _)| (f, l))
+                        .collect();
+                    let mut ops: Vec<&str> = Vec::new();
+                    for &(f, l) in &cuts {
+                        if let Some(name) = self.meter.as_ref().and_then(|m| m.op_name(f, l))
+                            && !ops.contains(&name)
+                        {
+                            ops.push(name);
+                        }
+                    }
+                    let by = if !ops.is_empty() {
+                        let list: Vec<String> = ops.iter().map(|o| format!("`{o}`")).collect();
+                        format!(
+                            "; the tab's top is cut by operation{} {}",
+                            if ops.len() == 1 { "" } else { "s" },
+                            list.join(", ")
+                        )
+                    } else if !cuts.is_empty() {
+                        const LISTED: usize = 5;
+                        let list: Vec<String> = cuts
+                            .iter()
+                            .take(LISTED)
+                            .map(|(_, l)| l.to_string())
+                            .collect();
+                        let more = cuts.len().saturating_sub(LISTED);
+                        format!(
+                            "; the tab's top is cut by line{} {}{}",
+                            if cuts.len() == 1 { "" } else { "s" },
+                            list.join(", "),
+                            if more > 0 {
+                                format!(" and {more} more")
+                            } else {
+                                String::new()
+                            }
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let mut detail = format!("area_mm2={}", u.area_mm2);
+                    if !ops.is_empty() {
+                        detail.push_str(&format!("; operations={}", ops.join(",")));
+                    }
                     col.push(
                         Finding::new(
                             code::PART_NOT_HELD,
                             Severity::Warn,
                             format!(
                                 "a part beside a tab is cut free: its material at the tab's top \
-                                 (z = {} mm) does not reach the stock's edge ({} mm² free)",
+                                 (z = {} mm) does not reach the stock's edge ({} mm² free){by}",
                                 u.level, u.area_mm2
                             ),
                         )
@@ -5783,7 +6003,7 @@ impl<'a> Run<'a> {
                         .point(u.at[0], u.at[1], u.at[2])
                         .value(u.area_mm2)
                         .limit(u.level)
-                        .detail(format!("area_mm2={}", u.area_mm2)),
+                        .detail(detail),
                     );
                 }
             }
@@ -5885,6 +6105,9 @@ enum CylinderRapid {
     /// Judged on the stock model: the heightmap's checks at +Z as at any 3-axis rapid, or a
     /// rotary setup's tri-dexel (M6.8).
     PlusZ,
+    /// Inside the cylinder, reported as `rapid_clearance`, and judged on the stock model as
+    /// `PlusZ` is (#153).
+    Inside,
 }
 
 /// A table setup's holder check (M6.21): the holder stacks of the tools with holder data,

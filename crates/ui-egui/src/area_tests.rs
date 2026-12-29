@@ -2,7 +2,8 @@
 //! visits each kind of node, a button of a placed action ([`crate::actions::home`]) is found in
 //! its home only: a row's bin and eye and the run order in the job tree, the ribbon's tools in
 //! the ribbon, calculating, simulating and exporting the program in the program bar (M2g.10),
-//! the colour key's switches in the 3D view (M2i.2);
+//! the colour key's switches in the 3D view (M2i.2); *Send to machine* in the ribbon and in the
+//! Program's inspector (D148, M2k.1);
 //! the status bar holds no button; the ribbon holds no state (its texts besides its
 //! buttons are its groups' names, `ribbon_tests::the_ribbon_holds_no_notes`). A context menu's
 //! entries are actions with a home button (`context_menu_tests`), so no action lives in a menu
@@ -41,6 +42,8 @@ fn areas(h: &Harness<'_, Shell>, step: &str) -> Result<(), String> {
             Area::ProgramBar => r.program_bar.contains(at),
             Area::View => r.view.contains(at),
         };
+        // D148 (M2k.1): *Send to machine* has the Program's inspector as a second place.
+        let inside = inside || (label == crate::send::SEND && r.inspector.contains(at));
         if !inside {
             wrong.push(format!("{label}: outside its home {home:?} at {at:?}"));
         }
