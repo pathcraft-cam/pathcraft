@@ -1,8 +1,8 @@
 //! Face selections of a 3D part (`geometry.select` `faces`, M2h.11; architecture §3 "Face
 //! selections"): a face is its index in the part's file, and `geometry.faces_sha256` names that
 //! file. The job takes the selection only for an operation that reads faces
-//! (`OpKind::reads_faces`: the waterline, profile, pocket and chamfer on a 3D part, M2j, and
-//! the thread, D139); every other kind refuses it as `unsupported`, naming itself. A selection
+//! (`OpKind::reads_faces`: the waterline, the raster, M2m.5, profile, pocket and chamfer on a
+//! 3D part, M2j, and the thread, D139); every other kind refuses it as `unsupported`, naming itself. A selection
 //! that counts in another file than the part's is `selection_stale`, never
 //! counted in the new file.
 
@@ -126,6 +126,25 @@ fn a_switched_off_operation_may_keep_stale_faces() {
     assert_eq!(errors(&bare), one("invalid_value", "/faces_sha256"));
 }
 
+/// The raster takes faces as the waterline does (M2m.5), and the job writes them back as it read
+/// them; a stale selection is refused at the selection.
+#[test]
+fn a_raster_takes_faces_and_the_job_round_trips_them() {
+    let geometry = json!({ "select": { "faces": [4, 0, 7] }, "faces_sha256": sha('a') });
+    let v = job(json!({ "dropcutter": { "stepover": 1 } }), geometry.clone());
+    let j = Job::from_json(&v.to_string(), &machines()).unwrap();
+    let g = &j.setups[0].operations[0].geometry;
+    assert_eq!(g.select, Selection::Faces(vec![4, 0, 7]));
+    let written: Value = serde_json::from_str(&j.to_json()).unwrap();
+    assert_eq!(written["setups"][0]["operations"][0]["geometry"], geometry);
+    assert_eq!(Job::from_json(&j.to_json(), &machines()).unwrap(), j);
+    let stale = job(
+        json!({ "dropcutter": { "stepover": 1 } }),
+        json!({ "select": { "faces": [0] }, "faces_sha256": sha('b') }),
+    );
+    assert_eq!(errors(&stale), one("selection_stale", "/select/faces"));
+}
+
 /// Without a face selection nothing of it is written: a job from before the field reads and
 /// writes as it did.
 #[test]
@@ -210,16 +229,13 @@ fn too_many_faces_are_refused() {
     assert_eq!(errors(&v), one("too_large", "/select/faces"));
 }
 
-/// Only the waterline reads faces. The other 3D operations refuse them as `unsupported`,
-/// naming themselves, with or without the check value; the waterline refuses what a 3D part
-/// does not have.
+/// Of the 3D operations the waterline and the raster read faces. Z-level refuses them as
+/// `unsupported`, naming itself, with or without the check value; the waterline refuses what a
+/// 3D part does not have.
 #[test]
 fn every_other_operation_refuses_faces() {
     let select = one("unsupported", "/select");
-    for (kind, name) in [
-        (json!({ "zlevel": {} }), "zlevel"),
-        (json!({ "dropcutter": { "stepover": 1 } }), "dropcutter"),
-    ] {
+    for (kind, name) in [(json!({ "zlevel": {} }), "zlevel")] {
         for geometry in [
             json!({ "select": { "faces": [0] }, "faces_sha256": sha('a') }),
             json!({ "select": { "faces": [0] } }),
@@ -232,21 +248,26 @@ fn every_other_operation_refuses_faces() {
             assert!(e[0].message.contains(name), "{}", e[0].message);
         }
     }
-    for other in [
-        json!({ "edges": [0] }),
-        json!({ "curves": [0] }),
-        json!({ "regions": [0] }),
+    for (kind, name) in [
+        (json!({ "waterline": {} }), "waterline"),
+        (json!({ "dropcutter": { "stepover": 1 } }), "dropcutter"),
     ] {
-        let v = waterline(json!({ "select": other }));
-        assert_eq!(errors(&v), select, "{other}");
-        let e = Job::from_json(&v.to_string(), &machines()).unwrap_err();
-        assert!(e[0].message.contains("waterline"), "{}", e[0].message);
+        for other in [
+            json!({ "edges": [0] }),
+            json!({ "curves": [0] }),
+            json!({ "regions": [0] }),
+        ] {
+            let v = job(kind.clone(), json!({ "select": other }));
+            assert_eq!(errors(&v), select, "{other}");
+            let e = Job::from_json(&v.to_string(), &machines()).unwrap_err();
+            assert!(e[0].message.contains(name), "{}", e[0].message);
+        }
     }
 }
 
-/// The kinds that read faces are the waterline, the 2.5D operations that take their contours
-/// from picked faces (M2j): profile, pocket and chamfer, and the thread (D139). A kind added to
-/// the format is decided here.
+/// The kinds that read faces are the waterline, the raster (M2m.5), the 2.5D operations that
+/// take their contours from picked faces (M2j): profile, pocket and chamfer, and the thread
+/// (D139). A kind added to the format is decided here.
 #[test]
 fn the_kinds_that_read_faces() {
     for (kind, reads) in [
@@ -256,7 +277,7 @@ fn the_kinds_that_read_faces() {
         (json!({ "chamfer": { "width": 1 } }), true),
         (json!({ "thread": { "major_d": 6, "pitch": 1 } }), true),
         (json!({ "zlevel": {} }), false),
-        (json!({ "dropcutter": { "stepover": 1 } }), false),
+        (json!({ "dropcutter": { "stepover": 1 } }), true),
         (json!({ "facing": {} }), false),
         (json!({ "drill": {} }), false),
         (json!({ "adaptive": {} }), false),
