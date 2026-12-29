@@ -980,8 +980,30 @@ fn the_wrapped_setups_rule_is_the_references() {
         json!({ "rotary_rough": {} }),
         json!({ "rotary_finish": { "stepover": 1 } }),
     ];
-    // Every variant of `OpKind` is among them: a new kind fails here until it is added.
-    let mut names = std::collections::BTreeSet::new();
+    // Every variant of `OpKind` is among them: `kind_index` has no wildcard arm, so a new
+    // kind does not compile until it is given a place, and is missed here until it is listed.
+    fn kind_index(k: &OpKind) -> usize {
+        match k {
+            OpKind::Facing(_) => 0,
+            OpKind::Profile(_) => 1,
+            OpKind::Pocket(_) => 2,
+            OpKind::Drill(_) => 3,
+            OpKind::Dropcutter(_) => 4,
+            OpKind::Waterline(_) => 5,
+            OpKind::Zlevel(_) => 6,
+            OpKind::Adaptive(_) => 7,
+            OpKind::Engrave(_) => 8,
+            OpKind::Vcarve(_) => 9,
+            OpKind::Chamfer(_) => 10,
+            OpKind::Thread(_) => 11,
+            OpKind::LaserLine(_) => 12,
+            OpKind::LaserFill(_) => 13,
+            OpKind::RotaryRough(_) => 14,
+            OpKind::RotaryFinish(_) => 15,
+        }
+    }
+    const KINDS: usize = 16;
+    let mut seen = [false; KINDS];
     let mut cases: Vec<(String, bool, Vec<pathcraft_job::Operation>)> = Vec::new();
     let base = |f: &Files| {
         let (c, _) = ctx(f);
@@ -995,7 +1017,7 @@ fn the_wrapped_setups_rule_is_the_references() {
     let op = rect.job.setups[0].operations[0].clone();
     for k in &kinds {
         let kind: OpKind = serde_json::from_value(k.clone()).unwrap_or_else(|e| panic!("{k}: {e}"));
-        names.insert(kind.name());
+        seen[kind_index(&kind)] = true;
         let drill = matches!(kind, OpKind::Drill(_));
         let mut o = if drill {
             round.job.setups[0].operations[0].clone()
@@ -1005,7 +1027,7 @@ fn the_wrapped_setups_rule_is_the_references() {
         o.kind = kind;
         cases.push((k.to_string(), drill, vec![o]));
     }
-    assert_eq!(names.len(), 16, "{names:?}");
+    assert!(seen.iter().all(|s| *s), "a kind is not listed: {seen:?}");
     let mut fixed = op.clone();
     fixed.tool_axis = ToolAxis::default();
     cases.push(("not wrapped".to_owned(), false, vec![op.clone(), fixed]));
