@@ -100,6 +100,11 @@ pub struct Context {
     /// caller has none (a strategy that cuts by faces then refuses, never cutting the whole
     /// part). Set by the caller after `from_job`, like `planar`.
     pub faces: Option<Arc<[Option<u32>]>>,
+    /// For a `thread` on a 3D part's faces (D139, M5.54): the cylinder the faces lie on and
+    /// the heights the thread runs between, as the engine checked them
+    /// (`engine::faces::thread_target`). `None` for a thread on a drawing's circles and every
+    /// other operation. Set by the caller after `from_job`, like `planar`.
+    pub thread_faces: Option<crate::thread::ThreadOnFaces>,
     /// For an `edges` selection (D137, M2j.16): the STEP part's B-rep edges and its faces' runs
     /// of triangles, in the import's order (M2j.13), over `solid`'s vertices and triangles. The
     /// engine reads them from the part's file; `None` where no edges are selected or the caller
@@ -293,6 +298,7 @@ impl Context {
             material: None,
             feed_cap: None,
             faces: None,
+            thread_faces: None,
             part_edges: None,
             cancel: Cancel::never(),
             fixtures,
@@ -652,6 +658,34 @@ pub fn operation_motion(
             format!("the operation frame at {deg}°: {e:?}"),
         )
     })
+}
+
+/// The axis of setup `setup`'s rotary joint in its workpiece frame, for the material carried
+/// across its index positions (`material::Carried`, architecture §12.1): the joint's direction
+/// and its pivot on the setup's chain (`Machine::setup_chain`: the WCS origin lies on the axis,
+/// D63). `None` for table workholding, without the machine, or on a chain without exactly that
+/// one part-side rotary joint (an indexed operation is refused there, `operation_motion`).
+pub fn rotary_axis(
+    job: &Job,
+    machine: Option<&Machine>,
+    setup: usize,
+) -> Option<crate::material::JointAxis> {
+    let s = job.setups.get(setup)?;
+    let Workholding::Rotary { joint, .. } = &s.workholding else {
+        return None;
+    };
+    let chain = machine?.setup_chain(&s.workholding, None).ok()?;
+    let j = chain
+        .single_part_rotary()
+        .and_then(|i| chain.joints().get(i))
+        .filter(|j| &j.name == joint)?;
+    match j.kind {
+        pathcraft_kin::JointKind::Rotary { pivot, .. } => Some(crate::material::JointAxis {
+            point: pivot,
+            dir: j.dir,
+        }),
+        pathcraft_kin::JointKind::Linear { .. } => None,
+    }
 }
 
 /// The round stock of setup `setup` (D117) in the frame `motion` turns its workpiece frame

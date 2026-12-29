@@ -1163,6 +1163,11 @@ Items that belong to no work package yet. Remove an item when a package takes it
   V-bit's isolation, engraving or V-carving): its engagement model takes a flat end mill's
   depth of cut, which a cone's has none of. What it should report for a cone is oracle-path
   work the owner assigns.
+- An engraved text's `size` is the font's stated cap height (SVG 1.1 §20.8.3 `cap-height`), and
+  the built-in HersheySans1 states 500 units while drawing its capitals 662 units tall, so its
+  capitals come out 1.32 times `size` (`36-engrave-text`: 7.9 mm for size 6). Whether the
+  reader should measure the drawn capitals where a font states a smaller cap height is the
+  owner's.
 - The oracle's radial engagement on rotary setups (oracle session): it is measured on the
   heightmap, and a rotary setup is judged on the tri-dexel stock (D68), so the oracle refuses
   operation spans there and no M6 or M7 package measures it. `job.run` passes none for a rotary

@@ -172,8 +172,12 @@ pub const STOCK_VERTEX_BYTES: usize = 28;
 
 /// Circle segments of the tool's outline.
 const TOOL_SIDES: usize = 24;
-/// Line vertices of the tool's outline: two circles and four lines along the axis.
-pub const TOOL_VERTICES: usize = (2 * TOOL_SIDES + 4) * 2;
+/// The most rings of the tool's outline ([`tool_rings`]).
+const TOOL_RINGS: usize = 3;
+/// The most line vertices of the tool's outline: its rings and its half outline in four
+/// planes through the axis ([`tool_lines`]).
+pub const TOOL_VERTICES: usize =
+    (TOOL_RINGS * TOOL_SIDES + 4 * (pathcraft_tool::outline::MAX_POINTS - 1)) * 2;
 
 /// A file of the program, as `job.run` returned it.
 #[derive(Debug, Clone, PartialEq)]
@@ -182,12 +186,16 @@ pub struct SimFile {
     pub tool: Option<u32>,
 }
 
-/// A tool's size for drawing it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A tool's size and shape for drawing it.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SimTool {
     pub number: u32,
     pub diameter: f64,
     pub flute_length: f64,
+    /// The cutter's half outline, `[ρ, h]` from the axis at the tip up (M2l.9): finite, ρ and
+    /// h at least 0, at most `pathcraft_tool::outline::MAX_POINTS`; empty when `sim.stock` sent
+    /// none (the tool is then drawn as a cylinder).
+    pub profile: Vec<[f64; 2]>,
 }
 
 /// What `sim.stock` returned with `include_path`: the program as the oracle read it.
@@ -698,6 +706,10 @@ impl SimData {
                     .map_err(|_| format!("{p}/number is not a T number"))?,
                 diameter: finite(t, &p, "diameter")?,
                 flute_length: finite(t, &p, "flute_length")?,
+                profile: match t.get("profile") {
+                    Some(o) => profile_of(o, &format!("{p}/profile"))?,
+                    None => Vec::new(),
+                },
             };
             if !(tool.diameter > 0.0 && tool.flute_length >= 0.0) {
                 return Err(format!("{p}: not a tool size"));
@@ -946,7 +958,7 @@ impl SimData {
     }
 
     /// The tool loaded at step `k` (the one the next move cuts with).
-    pub fn tool_at(&self, k: usize) -> Option<SimTool> {
+    pub fn tool_at(&self, k: usize) -> Option<&SimTool> {
         let step = k.saturating_sub(1);
         let t = self
             .tool_changes
@@ -954,7 +966,7 @@ impl SimData {
             .take_while(|&&(s, _)| s <= step)
             .last()
             .map(|&(_, t)| t)?;
-        self.tools.iter().find(|x| x.number == t).copied()
+        self.tools.iter().find(|x| x.number == t)
     }
 }
 
@@ -1525,10 +1537,68 @@ fn same_region(a: &Option<Arc<RegionColumns>>, b: &Option<Arc<RegionColumns>>) -
     }
 }
 
-/// The tool's outline at a pose: circles at the tip and at the top of the flutes, joined by
-/// four lines along the tool axis (rule 7: the axis is the pose's, never assumed +Z). Line
-/// vertices relative to `origin`, [`TOOL_VERTICES`] of them.
-pub fn tool_lines(pose: PathPoint, tool: SimTool, origin: [f64; 3]) -> Vec<u8> {
+/// A tool's half outline as `sim.stock` sends it (M2l.9): a list of `[ρ, h]` pairs, finite,
+/// neither below 0, at most `pathcraft_tool::outline::MAX_POINTS`.
+fn profile_of(v: &Value, p: &str) -> Result<Vec<[f64; 2]>, String> {
+    let list = v.as_array().ok_or_else(|| format!("{p} is not a list"))?;
+    if list.len() > pathcraft_tool::outline::MAX_POINTS {
+        return Err(format!(
+            "{p}: {} points, more than an outline has",
+            list.len()
+        ));
+    }
+    list.iter()
+        .enumerate()
+        .map(|(i, q)| {
+            let pair = q
+                .as_array()
+                .and_then(|a| match a.as_slice() {
+                    [r, h] => Some([r.as_f64()?, h.as_f64()?]),
+                    _ => None,
+                })
+                .filter(|[r, h]| r.is_finite() && h.is_finite() && *r >= 0.0 && *h >= 0.0);
+            pair.ok_or_else(|| format!("{p}/{i} is not a point [ρ, h] of a tool"))
+        })
+        .collect()
+}
+
+/// The half outline drawn for `tool`: its profile, or a cylinder of its diameter up to its
+/// flute length (at least as high as it is wide) when it has none.
+fn tool_outline(tool: &SimTool) -> Vec<[f64; 2]> {
+    if tool.profile.len() >= 2 {
+        return tool.profile.clone();
+    }
+    let r = tool.diameter / 2.0;
+    let top = tool.flute_length.max(tool.diameter);
+    vec![[0.0, 0.0], [r, 0.0], [r, top]]
+}
+
+/// The points of `outline` that get a ring, at most [`TOOL_RINGS`], by index: where the end
+/// flat ends (a flat end mill's or a cone's tip flat, its last point at the tip's height with ρ
+/// above 0), where the cutter first reaches its diameter, and the top.
+pub fn tool_rings(outline: &[[f64; 2]]) -> Vec<usize> {
+    let Some(&[_, h0]) = outline.first() else {
+        return Vec::new();
+    };
+    let mut rings = Vec::with_capacity(TOOL_RINGS);
+    if let Some(i) = outline.iter().rposition(|&[r, h]| h == h0 && r > 0.0) {
+        rings.push(i);
+    }
+    let widest = outline.iter().map(|p| p[0]).fold(0.0, f64::max);
+    if let Some(i) = outline.iter().position(|&[r, _]| r >= widest && r > 0.0) {
+        rings.push(i);
+    }
+    rings.push(outline.len() - 1);
+    rings.sort_unstable();
+    rings.dedup();
+    rings
+}
+
+/// The tool's outline at a pose (M2l.9): its half outline in four planes through the axis, a
+/// silhouette for every cutter kind, and rings where its end flat ends, where it reaches its
+/// diameter and at its top (rule 7: the axis is the pose's, never assumed +Z). Line vertices
+/// relative to `origin`, at most [`TOOL_VERTICES`] of them.
+pub fn tool_lines(pose: PathPoint, tool: &SimTool, origin: [f64; 3]) -> Vec<u8> {
     let tip = [0, 1, 2].map(|k| f64::from(pose.tip[k]) - origin[k]);
     let mut a = pose.axis.map(f64::from);
     let len = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
@@ -1554,24 +1624,31 @@ pub fn tool_lines(pose: PathPoint, tool: SimTool, origin: [f64; 3]) -> Vec<u8> {
     let ul = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt().max(1e-12);
     u = u.map(|x| x / ul);
     let v = cross(a, u);
-    let r = tool.diameter / 2.0;
-    let top = tool.flute_length.max(tool.diameter);
-    let at = |angle: f64, h: f64| -> [f64; 3] {
+    let at = |angle: f64, [r, h]: [f64; 2]| -> [f64; 3] {
         let (c, s) = (m::cos(angle), m::sin(angle));
         [0, 1, 2].map(|k| tip[k] + (u[k] * c + v[k] * s) * r + a[k] * h)
     };
+    let mut outline = tool_outline(tool);
+    outline.truncate(pathcraft_tool::outline::MAX_POINTS);
     let step = 2.0 * m::PI / TOOL_SIDES as f64;
     let mut out = Vec::with_capacity(TOOL_VERTICES * LINE_VERTEX_BYTES);
-    for h in [0.0, top] {
-        for i in 0..TOOL_SIDES {
-            push_vertex(&mut out, at(i as f64 * step, h), CLASS_TOOL);
-            push_vertex(&mut out, at((i + 1) as f64 * step, h), CLASS_TOOL);
+    for i in tool_rings(&outline) {
+        let Some(&p) = outline.get(i) else {
+            continue;
+        };
+        for k in 0..TOOL_SIDES {
+            push_vertex(&mut out, at(k as f64 * step, p), CLASS_TOOL);
+            push_vertex(&mut out, at((k + 1) as f64 * step, p), CLASS_TOOL);
         }
     }
     for i in 0..4 {
         let angle = i as f64 * m::PI / 2.0;
-        push_vertex(&mut out, at(angle, 0.0), CLASS_TOOL);
-        push_vertex(&mut out, at(angle, top), CLASS_TOOL);
+        for pair in outline.windows(2) {
+            if let [p, q] = *pair {
+                push_vertex(&mut out, at(angle, p), CLASS_TOOL);
+                push_vertex(&mut out, at(angle, q), CLASS_TOOL);
+            }
+        }
     }
     out
 }

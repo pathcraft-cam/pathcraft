@@ -37,6 +37,7 @@ enum Class {
 const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     ("/machine/ref/id", "Machine"),
     ("/meta/name", crate::editors::APPLY_JOB),
+    ("/meta/notes", crate::editors::APPLY_JOB),
     // A library tool copied into the job names its library (D119, `library_link`).
     ("/libraries", "Add to job"),
     ("/tools/*/library", "Add to job"),
@@ -57,6 +58,12 @@ const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
         "/setups/*/operations/*/kind/vcarve/inlay/of",
         crate::editors::inlay_form::ADD,
     ),
+    // A floor pocket is linked to its carving (M2n.5): the carving's *Floor clearing* buttons
+    // open the new pocket's editor with the link, and its *Add* writes it.
+    (
+        "/setups/*/operations/*/kind/pocket/clears",
+        "Add the operation",
+    ),
 ];
 
 /// Leaves of `pathcraft.job/1` that are not in the app: (pointer prefix, class, reason).
@@ -71,14 +78,12 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         Class::D,
         "architecture §3: the format's identifier",
     ),
-    ("/lasers", Class::C, "M2m.3: lasers in the app"),
     (
         "/machine/inline",
         Class::C,
         "M2n.1: a machine editor; the app chooses a library machine and shows an inline \
          one's id, dialect and axes",
     ),
-    ("/meta/notes", Class::C, "M2n.7: the job's notes"),
     (
         "/parts/*/source",
         Class::C,
@@ -103,11 +108,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "/setups/*/operations/*/geometry/text",
         Class::C,
         "M2n.2: engraved text (D78) in the engrave editor",
-    ),
-    (
-        "/setups/*/operations/*/kind/pocket/clears",
-        Class::C,
-        "M2n.5: Floor clearing links its pockets with `clears` (D79)",
     ),
     (
         "/setups/*/operations/*/kind/engrave/onto",
@@ -532,6 +532,12 @@ fn job_pointers(kinds: &BTreeSet<String>) -> BTreeSet<String> {
     pointers(
         &crate::editors::fields::tool_fields_in(Units::Mm),
         "/tools/*",
+        &mut out,
+    );
+    // The job's lasers (M2m.3).
+    pointers(
+        &crate::editors::fields::laser_entry_fields(),
+        "/lasers/*",
         &mut out,
     );
     out

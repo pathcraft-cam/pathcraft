@@ -10,3 +10,7 @@
 # no line-ending conversion on checkout.
 tests/golden/** -text
 corpus/** -text
+
+# The bundled fonts (D153) are kept byte for byte as published; `cargo xtask assets` checks their
+# SHA-256.
+crates/engine/fonts/** -text

@@ -1160,6 +1160,33 @@ pub(crate) fn apply_and_validate(
     validate(ctx, &v, origin)
 }
 
+/// The id an operation of `kind` (as in the job file: `{ "drill": { … } }`) gets when it is
+/// added without one: its kind's name (`drill`), or with the first free number from 2 where the
+/// job uses that (`drill-2`), so the job tree reads what each operation is. A kind whose name is
+/// no id (an invalid kind, which validation then reports) is named `op`. `used` says whether the
+/// job has an operation of an id. The one rule for `op.add`, `region.preview` and the shell.
+pub fn free_op_id(used: impl Fn(&str) -> bool, kind: &Value) -> String {
+    let name = kind
+        .as_object()
+        .and_then(|m| m.keys().next().map(String::as_str))
+        .or_else(|| kind.as_str())
+        .filter(|k| {
+            !k.is_empty()
+                && k.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+        .unwrap_or("op");
+    if !used(name) {
+        return name.to_owned();
+    }
+    // At most as many ids are used as the job has operations, which a job's size bounds, and
+    // one of the first `u32::MAX` numbers is free long before.
+    (2..=u32::MAX)
+        .map(|n| format!("{name}-{n}"))
+        .find(|id| !used(id))
+        .unwrap_or_else(|| name.to_owned())
+}
+
 pub struct OpAdd;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1168,7 +1195,7 @@ pub struct OpAddParams {
     /// The setup id. Default: the job's only setup.
     #[serde(default)]
     pub setup: Option<String>,
-    /// The operation, as in the job file. Without `id` it gets the first free `op-<n>`.
+    /// The operation, as in the job file. Without `id` it is named by its kind (`drill`, `drill-2`).
     pub op: Value,
     /// Its place in the setup's run order (0 = first). Default: last.
     #[serde(default)]
@@ -1187,8 +1214,9 @@ impl Command for OpAdd {
                 "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and \
                    validated with the whole job; an invalid one changes nothing and every problem \
                    is located in the job as the edit would have left it. Without `setup` it goes \
-                   to the job's only setup; without an `id` it gets the first free \
-                   `op-<n>`, returned as `op_id`; without `index` it runs last. A pocket, or a Z-level roughing without adaptive \
+                   to the job's only setup; without an `id` it is named by its kind \
+                   (`facing`, or `facing-2` where the job has a `facing`), returned as `op_id`; \
+                   without `index` it runs last. A pocket, or a Z-level roughing without adaptive \
                    passes, that names no `linking.entry` starts with a helix at {}° (or the tool's \
                    ramp limit where lower) of {} × the tool's radius, entered with a plunge where \
                    an area has no room for it (`or_plunge`).\n\n\
@@ -1209,7 +1237,7 @@ impl Command for OpAdd {
                     } }),
                     expect: Expect::Ok(Some(json!({
                         "changed": ["/setups/0/operations"], "modified": true,
-                        "undo": 1, "redo": 0, "op_id": "op-2"
+                        "undo": 1, "redo": 0, "op_id": "facing"
                     }))),
                 },
                 Example {
@@ -1263,15 +1291,14 @@ impl Command for OpAdd {
                 );
             }
             None => {
-                let used: std::collections::BTreeSet<&str> = job
-                    .setups
-                    .iter()
-                    .flat_map(|s| s.operations.iter().map(|o| o.id.as_str()))
-                    .collect();
-                let n = (1..=used.len().saturating_add(1))
-                    .find(|n| !used.contains(format!("op-{n}").as_str()))
-                    .unwrap_or(1);
-                let id = format!("op-{n}");
+                let id = free_op_id(
+                    |id| {
+                        job.setups
+                            .iter()
+                            .any(|s| s.operations.iter().any(|o| o.id == id))
+                    },
+                    &m.get("kind").cloned().unwrap_or_default(),
+                );
                 m.insert("id".into(), Value::String(id.clone()));
                 id
             }
@@ -1613,7 +1640,7 @@ pub struct References;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReferencesParams {
-    /// The kind of item: `tool`, `part`, `setup` or `operation`.
+    /// The kind of item: `tool`, `laser`, `part`, `setup` or `operation`.
     pub kind: ItemKind,
     /// Its id.
     pub id: String,
@@ -1637,7 +1664,7 @@ impl Command for References {
         CommandDocs {
             summary: "Where an item of the open job is named: its id and every field naming it."
                 .into(),
-            body: "Tools are named by the operations' `tool`; parts by a setup's \
+            body: "Tools and lasers are named by the operations' `tool`; parts by a setup's \
                    `verify_part`, its `from_part` stock and `part_point` origin, and the \
                    operations' `geometry.part`; an operation by the `pocket.clears` of a pocket \
                    that clears its floor and the `vcarve.inlay.of` of its plug; nothing names a \
@@ -1692,7 +1719,7 @@ pub struct Rename;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenameParams {
-    /// The kind of item: `tool`, `part`, `setup` or `operation`.
+    /// The kind of item: `tool`, `laser`, `part`, `setup` or `operation`.
     pub kind: ItemKind,
     /// Its id.
     pub from: String,
@@ -1707,13 +1734,14 @@ impl Command for Rename {
 
     fn docs() -> CommandDocs {
         CommandDocs {
-            summary: "Rename a tool, part, setup or operation of the open job, and every field \
-                      naming it; one undo step."
+            summary: "Rename a tool, laser, part, setup or operation of the open job, and every \
+                      field naming it; one undo step."
                 .into(),
             body: "An item's id is its name. The rename changes it and every field that names \
                    the item (`job.references` lists them), so the job stays valid. An unknown \
                    item is `unknown_reference` (at `/from`); a new id that is not an id \
-                   (`invalid_value`) or is taken by another item of the kind (`duplicate_id`) \
+                   (`invalid_value`) or is taken by another item of the kind, or by a tool for a \
+                   laser and a laser for a tool (`duplicate_id`), \
                    is located at `/to`, and nothing changes. `changed` lists the pointers \
                    changed."
                 .into(),

@@ -1143,3 +1143,19 @@ fn feeds_beside_the_axis_are_lowered_by_the_tips_own_path() {
     );
     assert!(f < 180.0);
 }
+
+/// A laser's pose chain is refused by name, never linked as a cutter's, which would drop its
+/// beam power.
+#[test]
+fn a_lasers_pose_chain_is_refused_not_linked_as_a_cutters() {
+    let mut laser = groove(5.0, 0.0, 45.0, 90.0, 9.0);
+    laser.power = vec![0.4];
+    let tp = toolpath(vec![groove(5.0, 0.0, 45.0, 90.0, 9.0), laser]);
+    let e = link_poses(&tp, &params(), &machine(), &start()).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert_eq!(e.pointer, params().op_pointer);
+    assert!(
+        e.message.starts_with("chain 1 is a laser's") && e.message.contains("M7.18"),
+        "{e}"
+    );
+}

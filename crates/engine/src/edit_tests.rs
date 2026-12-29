@@ -499,7 +499,8 @@ fn rejected_edits_point_at_the_problem() {
 }
 
 #[test]
-fn op_add_assigns_free_ids_and_op_move_reorders() {
+fn op_add_names_operations_by_their_kind_and_op_move_reorders() {
+    // The job has a `drill`: new drills are `drill-2`, `drill-3` (M2l.7).
     let r = Registry::new();
     let (mut ctx, _, _) = open_ctx();
     let mut rng = Rng(7);
@@ -510,7 +511,7 @@ fn op_add_assigns_free_ids_and_op_move_reorders() {
             json!({ "op": random_op(&mut rng, "drill"), "index": 0 }),
         )
         .unwrap();
-    assert_eq!(v["value"]["op_id"], json!("op-1"));
+    assert_eq!(v["value"]["op_id"], json!("drill-2"));
     let v = r
         .invoke(
             &mut ctx,
@@ -518,16 +519,16 @@ fn op_add_assigns_free_ids_and_op_move_reorders() {
             json!({ "op": random_op(&mut rng, "drill") }),
         )
         .unwrap();
-    assert_eq!(v["value"]["op_id"], json!("op-2"));
-    r.invoke(&mut ctx, "op.move", json!({ "id": "op-2", "index": 1 }))
+    assert_eq!(v["value"]["op_id"], json!("drill-3"));
+    r.invoke(&mut ctx, "op.move", json!({ "id": "drill-3", "index": 1 }))
         .unwrap();
     let order: Vec<String> = ops(&ctx).into_iter().map(|o| o.0).collect();
     assert_eq!(
         order,
-        ["op-1", "op-2", "face", "profile", "pocket", "drill"]
+        ["drill-2", "drill-3", "face", "profile", "pocket", "drill"]
     );
     let v = r.invoke(&mut ctx, "job.get", json!({})).unwrap();
-    assert_eq!(v["value"]["undo"][0]["summary"], json!("move op-2"));
+    assert_eq!(v["value"]["undo"][0]["summary"], json!("move drill-3"));
     assert_eq!(v["value"]["undo"].as_array().unwrap().len(), 3);
 }
 
@@ -809,6 +810,20 @@ fn close_leaves_no_job_open_and_guards_unsaved_edits() {
     );
     r.invoke(&mut ctx, "job.open", json!({ "path": JOB_PATH }))
         .unwrap();
+}
+
+/// The id of an operation added without one (M2l.7): its kind's name, numbered from 2 where
+/// the job uses it, and `op` for a kind whose name is no id.
+#[test]
+fn a_new_operation_is_named_by_its_kind() {
+    use crate::commands::edit::free_op_id;
+    let used = ["pocket", "pocket-2", "drill"];
+    let has = |id: &str| used.contains(&id);
+    assert_eq!(free_op_id(has, &json!({ "facing": {} })), "facing");
+    assert_eq!(free_op_id(has, &json!({ "drill": {} })), "drill-2");
+    assert_eq!(free_op_id(has, &json!({ "pocket": {} })), "pocket-3");
+    assert_eq!(free_op_id(has, &json!({ "no such/kind": {} })), "op");
+    assert_eq!(free_op_id(has, &serde_json::Value::Null), "op");
 }
 
 /// M2m.15: `job.save` names each part file relative to the job's new file, so a job saved

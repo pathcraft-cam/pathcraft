@@ -176,7 +176,10 @@ fn the_search_finds_rows_by_label_words_and_group() {
     assert!(f.drawn().is_empty());
     let mut s = f.script();
     s.type_into(SEARCH, "");
-    assert_eq!(f.h.query_all_by_label_contains(GROUP_ENTRY).count(), 7);
+    assert_eq!(
+        f.h.query_all_by_label_contains(GROUP_ENTRY).count(),
+        Group::ALL.len()
+    );
 }
 
 /// The order: *move up* and *move down* change the list, applied and stored as

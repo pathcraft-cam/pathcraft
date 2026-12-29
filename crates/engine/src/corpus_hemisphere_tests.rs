@@ -71,8 +71,13 @@ fn hemisphere_raster_and_waterline_stay_down_within_the_keep_down_budget() {
     let found = retracts(&program);
     // Before keep-down: 84 retracts of the raster inside the part, 27 of the waterline between
     // its levels, 113 in all. Now one between the operations (the waterline starts on the other
-    // side of the part) and one at the end.
-    assert_eq!(found.len(), 2, "{found:?}");
+    // side of the part), three in the steep waterline's bottom level, and one at the end. The
+    // bottom level lies 0.0005 mm under the flat level of the block top, which already cuts the
+    // whole loop round the dome; there the ball rolls off the block's edge, and by contact
+    // (D160) the slope range keeps only its four arcs round the dome, each about 13 mm long and
+    // 29 mm from the next. Both levels are kept because `SAME_LEVEL` is less than the drop
+    // between them; merging them (open) removes the three.
+    assert_eq!(found.len(), 5, "{found:?}");
     for d in found.iter().flatten() {
         assert!(*d > budget, "a retract before a cut {d} mm away");
     }

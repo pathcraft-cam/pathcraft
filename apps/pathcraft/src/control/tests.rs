@@ -260,19 +260,23 @@ fn loopback_runs_commands_and_reads_state() {
             .map(|l| l["id"].as_str().unwrap())
             .collect();
         // The window reads the new job and its scene after `job.new`, as after the UI's own
-        // New job (M2l.24).
+        // New job (M2l.24). The refresh runs in the window's frames while the client goes on,
+        // so `no.such` may be logged before or between them: only their order relative to
+        // `job.new` and to each other is the contract.
         assert_eq!(
-            ids,
-            [
-                "command.list",
-                "machine.list",
-                "tools.load",
-                "job.new",
-                "job.get",
-                "view.scene",
-                "no.such"
-            ]
+            ids.get(..4),
+            Some(&["command.list", "machine.list", "tools.load", "job.new"][..]),
+            "{ids:?}"
         );
+        let mut rest = ids.get(4..).unwrap_or_default().to_vec();
+        let get = rest.iter().position(|id| *id == "job.get");
+        let scene = rest.iter().position(|id| *id == "view.scene");
+        assert!(
+            matches!((get, scene), (Some(g), Some(v)) if g < v),
+            "{ids:?}"
+        );
+        rest.sort_unstable();
+        assert_eq!(rest, ["job.get", "no.such", "view.scene"], "{ids:?}");
         assert_eq!(s["open_job"]["job"]["meta"]["name"], "ctl", "{s}");
         // The harness captures no frames, so a screenshot expires with an error.
         let r = c.send("{\"id\": 9, \"method\": \"ui.screenshot\"}\n");

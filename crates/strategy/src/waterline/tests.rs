@@ -52,6 +52,7 @@ pub(super) fn ctx(stock: Aabb3, cutter: Cutter, heights: Heights) -> Context {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        thread_faces: None,
         part_edges: None,
     }
 }
@@ -860,10 +861,15 @@ fn a_loop_leaving_the_slope_region_becomes_open_pieces_with_the_crossing_moves()
 }
 
 #[test]
-fn a_slope_limit_keeps_the_levels_whose_loops_reach_steep_facets() {
-    // A hemisphere R25, a ball R3: from 45° on, the steep facets lie at least
-    // 25 · sin 45° ≈ 17.7 mm from the axis, and a loop belongs to the region when its centre
-    // runs within 3 mm of them. The kept loops are the unlimited plan's, unchanged.
+fn a_slope_limit_keeps_the_levels_whose_loops_touch_steep_facets() {
+    // A hemisphere R25, a ball R3: a loop's ball touches the sphere where the line from the
+    // centre to the ball's centre meets it, at the angle φ from the pole with
+    // sin φ = r / 28 (r the loop's radius about the axis). From 45° on, a loop is kept when its
+    // ball comes within the face band (the step down, 2.5 mm) of a facet at 45° or steeper
+    // (D160): on this sphere down to about φ = 36.6° (the ball and the sphere part by about
+    // 28 · 25 / (2 · 3) · Δφ² at Δφ from the contact). The kept loops are the unlimited plan's,
+    // unchanged, and a loop that touches only shallow facets is left out, as a footprint over
+    // the steep facets kept it.
     let part = hemisphere(25.0, 64, 16);
     let c = ctx(stock(30.0, 26.0), Cutter::Ball { d: 6.0 }, step(2.5));
     let full = super::plan(&Waterline::default(), &c, &part).unwrap();
@@ -886,21 +892,33 @@ fn a_slope_limit_keeps_the_levels_whose_loops_reach_steep_facets() {
                 .iter()
                 .all(|q| b.points.contains(q))
     };
+    // The angle of a loop's contact from the pole, in degrees.
+    let phi = |ch: &Chain| {
+        let s = (ch.points[0].xy().length() / 28.0).min(1.0);
+        m::atan2(s, (1.0 - s * s).sqrt()).to_degrees()
+    };
     for ch in &p.toolpath.chains {
         assert!(
             full.toolpath.chains.iter().any(|f| same(ch, f)),
             "{:?}",
             ch.points.first()
         );
-        let r = ch.points[0].xy().length();
-        assert!(r >= 25.0 * m::sin(m::deg_to_rad(45.0)) - 3.0 - 0.7, "{r}");
+        assert!(phi(ch) >= 36.0, "{}", phi(ch));
     }
-    // The full plan's loops that lie well inside the region are all kept.
+    // The full plan's loops that touch steep facets are all kept; those that touch the sphere
+    // more than the band above 45° are not.
+    let mut dropped = 0;
     for ch in &full.toolpath.chains {
-        if ch.points[0].xy().length() > 25.0 * m::sin(m::deg_to_rad(45.0)) - 3.0 + 0.7 {
-            assert!(p.toolpath.chains.iter().any(|q| same(q, ch)));
+        let kept = p.toolpath.chains.iter().any(|q| same(q, ch));
+        if phi(ch) >= 45.0 {
+            assert!(kept, "{}", phi(ch));
+        }
+        if phi(ch) < 35.0 {
+            assert!(!kept, "{}", phi(ch));
+            dropped += 1;
         }
     }
+    assert!(dropped >= 2, "{dropped}");
     // No facet is vertical (the base disc faces down): a range without facets is an error.
     let none = Waterline {
         slope: Some(Slope {
@@ -913,13 +931,193 @@ fn a_slope_limit_keeps_the_levels_whose_loops_reach_steep_facets() {
     assert_eq!(e.code, code::NOTHING_TO_CUT, "{e:?}");
 }
 
+/// The owner's ruler (D160): a bar 10 mm long, flat on top at z = 3 for |x| < 7, two planar
+/// slopes of about 16° down to z = 1 at |x| = 14, vertical sides to its base. A waterline up to
+/// 45° keeps the loops whose ball touches the slopes; beside the sides the ball touches only the
+/// slopes' foot edge, which the sides share, and is left out. A footprint over the slopes kept
+/// those loops down to the stock bottom: a slot round the bar.
+#[test]
+fn a_slope_limited_waterline_cuts_no_slot_beside_the_part() {
+    let section = [
+        (14.0, 0.0),
+        (-14.0, 0.0),
+        (-14.0, 1.0),
+        (-7.0, 3.0),
+        (7.0, 3.0),
+        (14.0, 1.0),
+    ];
+    let mut b = Builder::default();
+    let a: Vec<u32> = section.iter().map(|&(x, z)| b.v(v3(x, 0.0, z))).collect();
+    let e: Vec<u32> = section.iter().map(|&(x, z)| b.v(v3(x, 10.0, z))).collect();
+    for k in 0..6 {
+        let j = (k + 1) % 6;
+        b.quad(a[k], a[j], e[j], e[k]);
+    }
+    for k in 1..5 {
+        b.tri(a[0], a[k + 1], a[k]);
+        b.tri(e[0], e[k], e[k + 1]);
+    }
+    let part = b.mesh();
+    let stock = Aabb3 {
+        min: v3(-16.0, -2.0, 0.0),
+        max: v3(16.0, 12.0, 3.0),
+    };
+    let c = ctx(stock, Cutter::Ball { d: 6.0 }, step(0.5));
+    let shallow = Waterline {
+        slope: Some(Slope {
+            min_deg: None,
+            max_deg: Some(45.0),
+        }),
+        ..Waterline::default()
+    };
+    let full = super::plan(&Waterline::default(), &c, &part).unwrap();
+    assert!(
+        full.toolpath
+            .chains
+            .iter()
+            .any(|ch| ch.points.iter().any(|q| q.z < 0.5)),
+        "the whole part's waterline runs round the sides"
+    );
+    let p = super::plan(&shallow, &c, &part).unwrap();
+    let theta = m::atan2(2.0, 7.0);
+    let low = 1.0 - 3.0 * (1.0 - m::cos(theta));
+    let mut cut = 0;
+    for ch in &p.toolpath.chains {
+        // The cuts: every point but the exit up.
+        for q in &ch.points[..ch.points.len() - 1] {
+            assert!(
+                q.z >= low - 0.01,
+                "{q} below the foot of the slopes ({low})"
+            );
+            cut += 1;
+        }
+    }
+    assert!(cut > 0);
+}
+
+/// A vertical wall above a slope in the range (D160): a prism whose section rises from a 15°
+/// slope (z 0.64 at x = −20 to 6 at x = 0) up a vertical wall to a flat top at z = 15. Limited to
+/// 10°–20°, the waterline finishes the wall only within its band (the step down) above the
+/// slope, where its cutter comes within the band of the slope's facets; above that the wall's
+/// loops are left out, as is the top.
+/// D166: in a stock no wider than the ruler bar, the waterline's loops whose ball rolls over
+/// the slopes' foot edge beside the walls are over air, and kept.
+#[test]
+fn a_waterline_roll_off_over_air_is_kept() {
+    let section = [
+        (14.0, 0.0),
+        (-14.0, 0.0),
+        (-14.0, 1.0),
+        (-7.0, 3.0),
+        (7.0, 3.0),
+        (14.0, 1.0),
+    ];
+    let mut b = Builder::default();
+    let a: Vec<u32> = section.iter().map(|&(x, z)| b.v(v3(x, 0.0, z))).collect();
+    let e: Vec<u32> = section.iter().map(|&(x, z)| b.v(v3(x, 10.0, z))).collect();
+    for k in 0..6 {
+        let j = (k + 1) % 6;
+        b.quad(a[k], a[j], e[j], e[k]);
+    }
+    for k in 1..5 {
+        b.tri(a[0], a[k + 1], a[k]);
+        b.tri(e[0], e[k], e[k + 1]);
+    }
+    let part = b.mesh();
+    let stock = Aabb3 {
+        min: v3(-14.0, 0.0, 0.0),
+        max: v3(14.0, 10.0, 3.0),
+    };
+    let c = ctx(stock, Cutter::Ball { d: 6.0 }, step(0.5));
+    let shallow = Waterline {
+        slope: Some(Slope {
+            min_deg: None,
+            max_deg: Some(45.0),
+        }),
+        ..Waterline::default()
+    };
+    let full = super::plan(&Waterline::default(), &c, &part).unwrap();
+    assert!(
+        full.toolpath
+            .chains
+            .iter()
+            .any(|ch| ch.points.iter().any(|q| q.z < 0.5)),
+        "the whole part's waterline runs round the sides"
+    );
+    let p = super::plan(&shallow, &c, &part).unwrap();
+    let theta = m::atan2(2.0, 7.0);
+    let low = 1.0 - 3.0 * (1.0 - m::cos(theta));
+    // Beside the walls the ball rolls over the slopes' foot edge, over air (D166): kept below
+    // the foot of the slopes.
+    let rolled = p
+        .toolpath
+        .chains
+        .iter()
+        .flat_map(|ch| ch.points[..ch.points.len() - 1].iter().copied())
+        .filter(|q| q.z < low - 0.01)
+        .count();
+    assert!(rolled > 0);
+}
+
+#[test]
+fn a_wall_above_a_slope_in_range_is_finished_only_within_the_band() {
+    let section = [
+        (20.0, 0.0),
+        (-20.0, 0.0),
+        (-20.0, 6.0 - 20.0 * m::tan(m::deg_to_rad(15.0))),
+        (0.0, 6.0),
+        (0.0, 15.0),
+        (20.0, 15.0),
+    ];
+    let mut b = Builder::default();
+    let a: Vec<u32> = section.iter().map(|&(x, z)| b.v(v3(x, 0.0, z))).collect();
+    let e: Vec<u32> = section.iter().map(|&(x, z)| b.v(v3(x, 10.0, z))).collect();
+    for k in 0..6 {
+        let j = (k + 1) % 6;
+        b.quad(a[k], a[j], e[j], e[k]);
+    }
+    for k in 1..5 {
+        b.tri(a[0], a[k + 1], a[k]);
+        b.tri(e[0], e[k], e[k + 1]);
+    }
+    let part = b.mesh();
+    let stock = Aabb3 {
+        min: v3(-20.0, 0.0, 0.0),
+        max: v3(20.0, 10.0, 15.0),
+    };
+    let c = ctx(stock, Cutter::Ball { d: 6.0 }, step(0.5));
+    let w = Waterline {
+        slope: Some(Slope {
+            min_deg: Some(10.0),
+            max_deg: Some(20.0),
+        }),
+        ..Waterline::default()
+    };
+    let p = super::plan(&w, &c, &part).unwrap();
+    let band = super::faces::band(0.5, 3.0);
+    let (mut on_wall, mut on_slope) = (0, 0);
+    for ch in &p.toolpath.chains {
+        for q in &ch.points[..ch.points.len() - 1] {
+            // Beside the wall: the ball's centre within its radius (and the loops' margins)
+            // of the wall's plane, the slope's top at z = 6 below it.
+            if q.x > -3.1 && q.x < 0.0 && q.y > 0.5 && q.y < 9.5 {
+                assert!(q.z <= 6.0 + band + 1e-6, "{q} on the wall above the band");
+                on_wall += 1;
+            } else if q.x < -4.0 {
+                on_slope += 1;
+            }
+        }
+    }
+    assert!(on_slope > 0 && on_wall > 0, "{on_slope} {on_wall}");
+}
+
 #[test]
 fn a_slope_limit_up_to_vertical_keeps_the_loops_around_vertical_walls() {
     // A box: its walls are vertical, 90° by D53 and so in every range that reaches 90°. A
     // cutter beside a vertical wall touches it on the rim of its footprint, and its loop lies
-    // up to two wall margins outside the exact contour (the module note), so a region of
-    // exactly the cutter's radius left every such loop out: the walls stayed unfinished, or the
-    // operation was `nothing_to_cut`.
+    // up to two wall margins outside the exact contour (the module note), where a drop of the
+    // cutter lands below the level: the face band's test reads the wall (`crate::slope`), so
+    // the walls are finished, never `nothing_to_cut`.
     let mut b = Builder::default();
     cuboid(&mut b, v3(-10.0, -10.0, 0.0), v3(10.0, 10.0, 10.0));
     let part = b.mesh();
@@ -945,10 +1143,29 @@ fn a_slope_limit_up_to_vertical_keeps_the_loops_around_vertical_walls() {
                 ..Waterline::default()
             };
             let p = super::plan(&steep, &c, &part).unwrap();
-            assert_eq!(p.toolpath.chains.len(), full.toolpath.chains.len(), "{min}");
-            for (kept, all) in p.toolpath.chains.iter().zip(&full.toolpath.chains) {
-                assert_eq!(kept.points, all.points, "{min}");
+            // Each level's loop, the same points whichever vertex enters it (each but the
+            // closing one and the exit). A ball whose centre lies above the box's top touches
+            // only the top's edge, which the top (0°) shares: that level's loop is out of every
+            // range above 0° (D160); the others touch the walls.
+            let loops = |plan: &Plan| -> Vec<(i64, Vec<Vec3>)> {
+                let mut v: Vec<(i64, Vec<Vec3>)> = plan
+                    .toolpath
+                    .chains
+                    .iter()
+                    .map(|ch| {
+                        let mut pts = ch.points[..ch.points.len() - 2].to_vec();
+                        pts.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+                        ((ch.points[0].z * 1000.0).round() as i64, pts)
+                    })
+                    .collect();
+                v.sort_by_key(|l| l.0);
+                v
+            };
+            let mut expected = loops(&full);
+            if matches!(cutter, Cutter::Ball { .. }) && min > 0.0 {
+                expected.retain(|l| l.0 != 8000);
             }
+            assert_eq!(loops(&p), expected, "{cutter:?} {min}");
         }
         // A range that ends below vertical holds only the top (0°): the walls' loops go.
         let shallow = Waterline {
