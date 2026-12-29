@@ -707,7 +707,9 @@ fn a_tab_that_does_not_bridge_the_cut_is_warned_about() {
         .collect();
     assert_eq!(d.len(), 1, "one warning for the part");
     assert!(d[0].pointer.ends_with("/kind/profile/tabs/width"));
-    for text in ["region 0", "at least 0.5 mm", "7 mm", "D76"] {
+    for text in ["region 0", "at least 0.5 mm", "7 mm"] {
+        // No decision ID in what the user reads (M2l.12).
+        assert!(!d[0].message.contains("D76"), "{}", d[0].message);
         assert!(d[0].message.contains(text), "{}", d[0].message);
     }
     // The reviewer's case: diagonal squares, one 4 mm tab each, both free of the stock.

@@ -11,7 +11,7 @@
 //!   as [`crate::thread`] reads it; its target triangles are that surface's.
 //!
 //! The target is the union of the faces the setup's enabled operations on the part select: its
-//! 3D operations, and the 2.5D operations that take their contours from picked faces
+//! 3D operations (a waterline's or a raster's picked faces, M2m.6), and the 2.5D operations that take their contours from picked faces
 //! (`profile`, `pocket` and `chamfer`, M2j; D135: their target is their picked faces, as the
 //! waterline's). One such operation on the whole part (`select: all`) makes the whole part the
 //! target. Leftover on the other faces is `unselected_leftover`; gouges are judged against the

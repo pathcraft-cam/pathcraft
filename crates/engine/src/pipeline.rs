@@ -12,6 +12,7 @@ use crate::load::Loaded;
 use crate::load::PartGeom;
 use crate::load::sibling;
 use crate::plan_cache;
+use crate::progress::Stage;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Iso3;
 use pathcraft_geom::Pose;
@@ -397,11 +398,8 @@ pub(crate) fn generate(
     // A laser setup's operations are planned, linked and armed by `laser` (one head per setup).
     let laser = crate::laser::is_laser_setup(setup);
     // The keep-outs that stay put while the part turns, the same in every operation frame.
-    let fixed_keep_outs = if laser {
-        Vec::new()
-    } else {
-        crate::keep_outs::machine_keep_outs(loaded, machine, setup_index)?
-    };
+    // A laser's rapids clear them too (D161).
+    let fixed_keep_outs = crate::keep_outs::machine_keep_outs(loaded, machine, setup_index)?;
     // A setup that uses `retract: minimum` is linked with its keep-down rapids (M2h.16, D121),
     // which keep their clearance from every fixture, machine-frame ones and mounted units'
     // bodies included.
@@ -438,11 +436,17 @@ pub(crate) fn generate(
             &parts,
             start,
             feed_limits.as_ref(),
+            &fixed_keep_outs.iter().map(|k| k.bounds).collect::<Vec<_>>(),
             &mut diagnostics,
         )?;
         blocks = l.blocks;
         summaries = l.summaries;
     }
+    // The progress report's count (`progress`): the enabled operations, then the post and the
+    // verification.
+    let enabled = setup.operations.iter().filter(|o| o.enabled).count();
+    let steps = enabled.saturating_add(2);
+    let mut k = 0usize;
     for (j, op) in setup.operations.iter().enumerate() {
         if laser {
             break;
@@ -459,6 +463,21 @@ pub(crate) fn generate(
             continue;
         }
         ctx.checkpoint()?;
+        let name = if op.name.is_empty() {
+            op.id.clone()
+        } else {
+            op.name.clone()
+        };
+        ctx.progress.stage(
+            Stage::Plan {
+                k: k.saturating_add(1),
+                n: enabled,
+                name: name.clone(),
+            },
+            k,
+            steps,
+        );
+        k = k.saturating_add(1);
         // Engraved text (D78): its font, read through the host, before the plan's key, which
         // names the font's bytes.
         let text_field = |field: &str| {
@@ -476,6 +495,14 @@ pub(crate) fn generate(
             Context::from_job_parts(job, machine, setup_index, j, &bbox, &top_by).map_err(fail)?;
         let motion =
             pathcraft_strategy::operation_motion(job, machine, setup_index, j).map_err(fail)?;
+        // A diagnostic's place, from the operation frame the strategy planned in to the
+        // workpiece frame (M2l.12); a place that is not finite is left out.
+        let to_workpiece = motion.inverse();
+        let in_workpiece = |at: Option<Vec3>| {
+            at.map(|p| to_workpiece.point(p))
+                .filter(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+                .map(|p| [p.x, p.y, p.z])
+        };
         let frame = frame_key(&op.tool_axis);
         c.cancel = ctx.cancel.clone();
         c.feed_cap = feed_cap(job.resolve_machine(&ctx.machines), op);
@@ -483,6 +510,9 @@ pub(crate) fn generate(
         // The strategy cuts by the faces' triangles (M2h.12), in the mesh's order, which the
         // workpiece frame keeps (`faces` module).
         c.faces = crate::faces::check_selection(ctx, loaded, setup_index, j, op)?.map(Arc::from);
+        // Picked edges (D137): checked against the part's edges, which the strategy then reads
+        // with its face runs (M2j.16).
+        c.part_edges = crate::faces::check_edges(ctx, loaded, setup_index, j, op)?;
         // A thread on a 3D part's faces (D139): its target is checked before anything else,
         // so an error of the faces comes ahead of a strategy's refusal.
         crate::faces::check_thread_faces(ctx, loaded, setup_index, j, op, c.wcs_origin)?;
@@ -519,7 +549,10 @@ pub(crate) fn generate(
             None => None,
         };
         let plan = match ctx.session.plan_cache.get(&key) {
-            Some(plan) => plan,
+            Some(plan) => {
+                ctx.progress.cached(&name);
+                plan
+            }
             None => {
                 if let Some(curves) = text_curves {
                     c.planar = Some(curves);
@@ -537,6 +570,7 @@ pub(crate) fn generate(
                     if let PartGeom::Solid(m) = p
                         && (op.kind.needs_solid()
                             || c.faces.is_some()
+                            || c.part_edges.is_some()
                             || matches!(op.kind, pathcraft_job::OpKind::Profile(_)))
                     {
                         let at_frame = format!("{id}{frame}");
@@ -623,7 +657,7 @@ pub(crate) fn generate(
                 severity,
                 d.code,
                 d.message.clone(),
-                Some(loaded.locate(&d.pointer)),
+                Some(loaded.locate_at(&d.pointer, in_workpiece(d.at))),
             ));
         }
         let mut items = Vec::new();
@@ -665,6 +699,15 @@ pub(crate) fn generate(
             ));
         }
         let from = Pose::new(motion.point(at.p), UnitVec3::Z);
+        ctx.progress.stage(
+            Stage::Link {
+                k,
+                n: enabled,
+                name,
+            },
+            k.saturating_sub(1),
+            steps,
+        );
         let params = LinkParams {
             op_pointer: c.op_pointer.clone(),
             clearance_pointer: clearance_pointer.clone(),
@@ -692,7 +735,7 @@ pub(crate) fn generate(
                 severity,
                 d.code,
                 d.message.clone(),
-                Some(loaded.locate(&d.pointer)),
+                Some(loaded.locate_at(&d.pointer, in_workpiece(d.at))),
             ));
         }
         // The operation frame's axes are the machine's linear axes, so the feed limits apply as
@@ -798,19 +841,69 @@ pub(crate) fn generate(
         setup: setup.id.clone(),
         blocks,
     };
-    // Hints name the machine's rotary joints.
-    let joints: Vec<&str> = machine
-        .map(|m| {
-            m.axes
-                .iter()
-                .filter_map(|a| match a {
-                    Axis::Rotary { name, .. } => Some(name.as_str()),
-                    Axis::Linear { .. } => None,
+    validate_program(&program, start, machine, setup)?;
+    Ok(Generated {
+        setup_index,
+        setup_id: setup.id.clone(),
+        program,
+        start,
+        context: first,
+        parts,
+        summaries,
+        diagnostics,
+    })
+}
+
+/// A generated program's IR checks (architecture §4): hints name the machine's rotary joints,
+/// and a program with a `Simultaneous` block is judged on the setup's kinematic chain
+/// (`ir::validate_on_chain`), the only check that judges such a block in full (invariant 2);
+/// without a machine to give the chain it is `unsupported_axis_mode`. A failure is a PathCraft
+/// bug (`invalid_toolpath`), with the IR's errors as diagnostics.
+pub(crate) fn validate_program(
+    program: &Program,
+    start: Pose,
+    machine: Option<&Machine>,
+    setup: &pathcraft_job::Setup,
+) -> Result<(), CommandError> {
+    let simultaneous = program
+        .blocks
+        .iter()
+        .any(|b| b.axis_mode == AxisMode::Simultaneous);
+    let result = match (simultaneous, machine) {
+        (true, Some(m)) => {
+            let origin = m.wcs_hint.get(&setup.wcs.register).copied();
+            let chain = m.setup_chain(&setup.workholding, origin).map_err(|e| {
+                CommandError::new(
+                    code::INVALID_JOB,
+                    format!("the machine's kinematic chain: {e}"),
+                )
+            })?;
+            pathcraft_ir::validate_on_chain(program, start, &chain)
+        }
+        (true, None) => {
+            return Err(CommandError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                "a toolpath whose tool axis turns on its moves (a Simultaneous block) is checked \
+                 on the machine's kinematic chain, and the job names no machine",
+            ));
+        }
+        (false, _) => {
+            // Hints name the machine's rotary joints.
+            let joints: Vec<&str> = machine
+                .map(|m| {
+                    m.axes
+                        .iter()
+                        .filter_map(|a| match a {
+                            Axis::Rotary { name, .. } => Some(name.as_str()),
+                            Axis::Linear { .. } => None,
+                        })
+                        .collect()
                 })
-                .collect()
-        })
-        .unwrap_or_default();
-    pathcraft_ir::validate_with_joints(&program, start, &joints).map_err(|errs| {
+                .unwrap_or_default();
+            pathcraft_ir::validate_with_joints(program, start, &joints)
+        }
+    };
+    result.map_err(|errs| {
         let mut e = CommandError::new(
             code::INVALID_TOOLPATH,
             "the generated toolpath breaks an IR invariant (a PathCraft bug)",
@@ -829,16 +922,6 @@ pub(crate) fn generate(
             })
             .collect();
         e
-    })?;
-    Ok(Generated {
-        setup_index,
-        setup_id: setup.id.clone(),
-        program,
-        start,
-        context: first,
-        parts,
-        summaries,
-        diagnostics,
     })
 }
 
@@ -1060,7 +1143,8 @@ pub(crate) fn declared_scallop(op: &pathcraft_job::Operation, tool: &pathcraft_t
             pathcraft_tool::Cutter::Vbit { .. }
             | pathcraft_tool::Cutter::Chamfer { .. }
             | pathcraft_tool::Cutter::Engraver { .. }
-            | pathcraft_tool::Cutter::ThreadMill { .. } => 0.0,
+            | pathcraft_tool::Cutter::ThreadMill { .. }
+            | pathcraft_tool::Cutter::Drill { .. } => 0.0,
         },
         pathcraft_job::OpKind::Waterline(_) => match cutter {
             pathcraft_tool::Cutter::Ball { .. } => {
@@ -1074,7 +1158,8 @@ pub(crate) fn declared_scallop(op: &pathcraft_job::Operation, tool: &pathcraft_t
             pathcraft_tool::Cutter::Vbit { .. }
             | pathcraft_tool::Cutter::Chamfer { .. }
             | pathcraft_tool::Cutter::Engraver { .. }
-            | pathcraft_tool::Cutter::ThreadMill { .. } => 0.0,
+            | pathcraft_tool::Cutter::ThreadMill { .. }
+            | pathcraft_tool::Cutter::Drill { .. } => 0.0,
         },
         _ => 0.0,
     }
@@ -1322,6 +1407,7 @@ pub(crate) fn plan_states(
                 t,
                 &Location::Job {
                     pointer: String::new(),
+                    at: None,
                 },
             )
             .ok()
@@ -1452,95 +1538,8 @@ fn verification_part(
             Some((*one).to_owned()),
         )),
         list if !list.is_empty() && list.iter().all(drawing) => {
-            // The derived part (D36) covers table setups only: a rotary setup's drawings are
-            // read in the operation frames of their angles (D65), which the reference does not
-            // turn.
-            if matches!(s.workholding, pathcraft_job::Workholding::Rotary { .. }) {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    "this setup turns the part on a rotary axis and its operations work on \
-                     drawings only: no part to verify against can be derived for a rotary setup \
-                     (D65); set the setup's `verify_part` to an STL, STEP or 3MF model of the \
-                     finished shape. Without a part to verify against no G-code is written",
-                )
-                .at(at("/verify_part")));
-            }
-            // The derived part has vertical walls and flat floors, and a V-carving's sloped
-            // walls (`pathcraft-reference`, M5.37); it has no bevel to judge a chamfer against.
-            if let Some(o) = s
-                .operations
-                .iter()
-                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Chamfer(_)))
-            {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    format!(
-                        "operation `{}` (chamfer) bevels edges, and the part derived from a \
-                         drawing has none (vertical walls and flat floors only); set the setup's \
-                         `verify_part` to an STL, STEP or 3MF model of the finished, chamfered \
-                         shape",
-                        o.id
-                    ),
-                )
-                .at(at("/verify_part")));
-            }
-            // Nor has it a thread (the reference derives none): the oracle judges a thread
-            // against the analytic thread it is given (`thread_specs`) inside its ring, and
-            // against the part's model everywhere else.
-            if let Some(o) = s
-                .operations
-                .iter()
-                .find(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Thread(_)))
-            {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    format!(
-                        "operation `{}` (thread) cuts a thread, and the part derived from a \
-                         drawing has none (vertical walls and flat floors only); set the setup's \
-                         `verify_part` to an STL, STEP or 3MF model of the finished, threaded \
-                         part",
-                        o.id
-                    ),
-                )
-                .at(at("/verify_part")));
-            }
-            // The reference derives no part for an engraving (owner question D75): its own
-            // error would speak of 3D operations, so the engine says what is missing.
-            if let Some((j, op)) = s
-                .operations
-                .iter()
-                .enumerate()
-                .find(|(_, o)| o.enabled && matches!(o.kind, pathcraft_job::OpKind::Engrave(_)))
-            {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    format!(
-                        "operation `{}` is an engraving, and no part to verify an engraving \
-                         against can be derived from a drawing yet; set the setup's \
-                         `verify_part` to an STL, STEP or 3MF model of the engraved shape. \
-                         Without a part to verify against no G-code is written",
-                        op.id
-                    ),
-                )
-                .at(at(&format!("/operations/{j}/kind"))));
-            }
-            // Nor for isolation passes (M5.9): the reference takes an outside profile to
-            // remove everything around the regions, not a band of passes.
-            if let Some((j, op)) = s.operations.iter().enumerate().find(|(_, o)| {
-                o.enabled
-                    && matches!(&o.kind, pathcraft_job::OpKind::Profile(p) if p.isolation.is_some())
-            }) {
-                return Err(CommandError::new(
-                    code::UNSUPPORTED,
-                    format!(
-                        "operation `{}` has isolation passes: isolation is judged against a \
-                         verify part; the reference does not model isolation bands. Set the \
-                         setup's `verify_part` to an STL, STEP or 3MF model of the isolated \
-                         board. Without a part to verify against no G-code is written",
-                        op.id
-                    ),
-                )
-                .at(at(&format!("/operations/{j}/kind/profile/isolation"))));
+            if let Some((field, message)) = derived_part_refusal(s) {
+                return Err(CommandError::new(code::UNSUPPORTED, message).at(at(&field)));
             }
             let cuts = setup_cuts(loaded, setup, context, parts)?;
             let mesh = pathcraft_reference::derive::derived_part(context.stock, &cuts).map_err(|e| {
@@ -1556,7 +1555,7 @@ fn verification_part(
             Ok((
                 mesh,
                 note(format!(
-                    "verified against a part derived from the drawing and the operations ({n} triangles); `verify_part` with a model of the finished shape checks more (D30)"
+                    "verified against a part derived from the drawing and the operations ({n} triangles); `verify_part` with a model of the finished shape checks more"
                 )),
                 None,
             ))
@@ -1567,6 +1566,135 @@ fn verification_part(
         )
         .at(at(""))),
     }
+}
+
+/// Why no part to verify against can be derived for setup `s`, whose operations work on
+/// drawings only: its pointer within the setup and the message; `None` when one can be. The
+/// one rule for Calculate (`verification_part`) and the app, which offers to judge a setup
+/// against its drawing only where this is `None` (M2l.13).
+pub fn derived_part_refusal(s: &pathcraft_job::Setup) -> Option<(String, String)> {
+    // The derived part (D36) covers table setups only: a rotary setup's drawings are read in
+    // the operation frames of their angles (D65), which the reference does not turn.
+    if matches!(s.workholding, pathcraft_job::Workholding::Rotary { .. }) {
+        return Some((
+            "/verify_part".to_owned(),
+            "this setup turns the part on a rotary axis and its operations work on drawings \
+             only: no part to verify against can be derived for a rotary setup; set the \
+             setup's `verify_part` to an STL, STEP or 3MF model of the finished shape. Without \
+             a part to verify against no G-code is written"
+                .to_owned(),
+        ));
+    }
+    let enabled = || s.operations.iter().enumerate().filter(|(_, o)| o.enabled);
+    // The derived part has vertical walls and flat floors, and a V-carving's sloped walls
+    // (`pathcraft-reference`, M5.37); it has no bevel to judge a chamfer against.
+    if let Some((_, o)) =
+        enabled().find(|(_, o)| matches!(o.kind, pathcraft_job::OpKind::Chamfer(_)))
+    {
+        return Some((
+            "/verify_part".to_owned(),
+            format!(
+                "operation `{}` (chamfer) bevels edges, and the part derived from a drawing has \
+                 none (vertical walls and flat floors only); set the setup's `verify_part` to \
+                 an STL, STEP or 3MF model of the finished, chamfered shape",
+                o.id
+            ),
+        ));
+    }
+    // Nor has it a thread (the reference derives none): the oracle judges a thread against the
+    // analytic thread it is given (`thread_specs`) inside its ring, and against the part's
+    // model everywhere else.
+    if let Some((_, o)) =
+        enabled().find(|(_, o)| matches!(o.kind, pathcraft_job::OpKind::Thread(_)))
+    {
+        return Some((
+            "/verify_part".to_owned(),
+            format!(
+                "operation `{}` (thread) cuts a thread, and the part derived from a drawing has \
+                 none (vertical walls and flat floors only); set the setup's `verify_part` to \
+                 an STL, STEP or 3MF model of the finished, threaded part",
+                o.id
+            ),
+        ));
+    }
+    // The reference derives no part for an engraving (owner question D75): its own error would
+    // speak of 3D operations, so the engine says what is missing.
+    if let Some((j, o)) =
+        enabled().find(|(_, o)| matches!(o.kind, pathcraft_job::OpKind::Engrave(_)))
+    {
+        return Some((
+            format!("/operations/{j}/kind"),
+            format!(
+                "operation `{}` is an engraving, and no part to verify an engraving against can \
+                 be derived from a drawing yet; set the setup's `verify_part` to an STL, STEP or \
+                 3MF model of the engraved shape. Without a part to verify against no G-code is \
+                 written",
+                o.id
+            ),
+        ));
+    }
+    // Nor for isolation passes (M5.9): the reference takes an outside profile to remove
+    // everything around the regions, not a band of passes.
+    if let Some((j, o)) = enabled().find(
+        |(_, o)| matches!(&o.kind, pathcraft_job::OpKind::Profile(p) if p.isolation.is_some()),
+    ) {
+        return Some((
+            format!("/operations/{j}/kind/profile/isolation"),
+            format!(
+                "operation `{}` has isolation passes: isolation is judged against a verify part; \
+                 the reference does not model isolation bands. Set the setup's `verify_part` to \
+                 an STL, STEP or 3MF model of the isolated board. Without a part to verify \
+                 against no G-code is written",
+                o.id
+            ),
+        ));
+    }
+    None
+}
+
+/// Why setup `setup` of `job` (as the job file writes it) cannot be judged against a part
+/// derived from its drawings, or `None` when it can: the parts its operations name
+/// (`Job::operation_part`; a facing names none) are all drawings (DXF, SVG) and
+/// [`derived_part_refusal`] has nothing against the setup. A job or setup that does not read is
+/// a refusal too, never taken for derivable. The one question the app asks before it offers to
+/// judge a setup against its drawing in place of its `verify_part` (M2l.13). Passing it does
+/// not promise that Calculate succeeds: the reference can still refuse the drawing's shape.
+pub fn drawing_judgement_refusal(job: &serde_json::Value, setup: usize) -> Option<String> {
+    let Ok(parts) = serde_json::from_value::<Vec<pathcraft_job::Part>>(job["parts"].clone()) else {
+        return Some("the job's parts could not be read".to_owned());
+    };
+    let Some(value) = job["setups"].get(setup) else {
+        return Some(format!("the job has no setup {setup}"));
+    };
+    let Ok(s) = serde_json::from_value::<pathcraft_job::Setup>(value.clone()) else {
+        return Some("the setup could not be read".to_owned());
+    };
+    let named: Vec<&str> = s
+        .operations
+        .iter()
+        .filter(|o| o.geometry.text.is_none())
+        .filter_map(|o| match (&o.geometry.part, parts.as_slice()) {
+            (Some(id), _) => Some(id.as_str()),
+            (None, [only]) => Some(only.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let drawing = |id: &str| {
+        parts.iter().any(|p| {
+            p.id == id
+                && matches!(
+                    p.source.format,
+                    pathcraft_job::PartFormat::Dxf | pathcraft_job::PartFormat::Svg
+                )
+        })
+    };
+    if named.is_empty() {
+        return Some("the setup's operations name no drawing".to_owned());
+    }
+    if let Some(id) = named.iter().find(|id| !drawing(id)) {
+        return Some(format!("part `{id}` is no drawing"));
+    }
+    derived_part_refusal(&s).map(|(_, message)| message)
 }
 
 /// The setup's drawings in the workpiece frame, by part id, as the reference reads them.
@@ -1652,6 +1780,20 @@ pub(crate) fn tab_regions(
             top: Some(t.top),
         })
         .collect())
+}
+
+/// A setup's declared regions (`verify_ignore`, D141) as the oracle's ignore regions: each
+/// polygon as it is written, in the workpiece XY plane, up to its top. The job's validation
+/// has refused a bad polygon and a setup not cut along +Z.
+pub(crate) fn declared_regions(
+    s: &pathcraft_job::Setup,
+) -> impl Iterator<Item = pathcraft_oracle::IgnoreRegion> + '_ {
+    s.verify_ignore
+        .iter()
+        .map(|r| pathcraft_oracle::IgnoreRegion {
+            shape: pathcraft_oracle::RegionShape::Polygon(r.polygon.clone()),
+            top: r.top,
+        })
 }
 
 /// A 3D part for the reference's reading of its picked faces: its mesh in the workpiece frame,
@@ -2130,10 +2272,14 @@ fn verify_input_part(
             } else {
                 pathcraft_oracle::RapidPolicy::Retract
             },
-            ignore_regions: if laser {
-                Vec::new()
-            } else {
-                tab_regions(ctx, loaded, setup, context, parts)?
+            ignore_regions: {
+                let mut regions = if laser {
+                    Vec::new()
+                } else {
+                    tab_regions(ctx, loaded, setup, context, parts)?
+                };
+                regions.extend(declared_regions(s));
+                regions
             },
             // Set by `verify_input_for` for a rotary setup's part (`part_faces`).
             faces: None,
@@ -2580,6 +2726,7 @@ pub(crate) fn check_setup(
     let loaded = resolved.as_ref().unwrap_or(loaded);
     let mut g = generate(ctx, loaded, setup)?;
     let machine = machine(ctx, loaded)?;
+    ctx.progress.after_ops(Stage::Post);
     let (
         pathcraft_post::Posted {
             files: posted,
@@ -2598,6 +2745,7 @@ pub(crate) fn check_setup(
         g.start,
     )?;
     ctx.checkpoint()?;
+    ctx.progress.after_ops(Stage::Verify);
     // Each operation's lines, for the radial engagement per operation (oracle.md §2 step 3c).
     let spans = op_spans(
         &op_lines(&g.program, &lines),
@@ -2607,7 +2755,11 @@ pub(crate) fn check_setup(
     // verification returns `cancelled` and no report, so nothing of it is kept.
     let files: Vec<(u32, String)> = posted.into_iter().map(|f| (f.tool, f.text)).collect();
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
-        Some(laser) => crate::verified::judge_laser(files, &input, &laser, &ctx.cancel)?,
+        Some(laser) => {
+            let onto =
+                crate::laser::onto_solids(loaded, g.setup_index, &g.parts, g.context.wcs_origin)?;
+            crate::verified::judge_laser(files, &input, &laser, onto, &ctx.cancel)?
+        }
         None => {
             let threads = thread_specs(ctx, loaded, g.setup_index, &g.context, &g.parts)?;
             let spans =

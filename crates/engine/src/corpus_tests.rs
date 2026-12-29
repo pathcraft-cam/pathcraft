@@ -134,6 +134,8 @@ enum Source {
     /// Several parts of a job, one file of each format at most (M5.20's nested sheet of a DXF,
     /// an SVG and an STL part): `part.dxf`, `part.svg`, `part.stl`.
     Sheet(&'static [Source]),
+    /// A STEP part, `part.step` (M2j.16: a chamfer on its picked edges).
+    Step(fn() -> String),
 }
 
 impl Source {
@@ -152,6 +154,7 @@ impl Source {
             Source::StlNamed(name, _) => name,
             Source::Dxf(_) => "part.dxf",
             Source::Svg(_) => "part.svg",
+            Source::Step(_) => "part.step",
             Source::Sheet(_) => "",
         }
     }
@@ -159,7 +162,7 @@ impl Source {
     fn bytes(&self) -> Vec<u8> {
         match self {
             Source::Stl(f) | Source::StlNamed(_, f) => pathcraft_mesh::stl::write_binary(&f()),
-            Source::Dxf(f) | Source::Svg(f) => f().into_bytes(),
+            Source::Dxf(f) | Source::Svg(f) | Source::Step(f) => f().into_bytes(),
             Source::Sheet(_) => Vec::new(),
         }
     }
@@ -886,6 +889,58 @@ const ENTRIES_LASER_PROJECTED: &[Entry] = &[Entry {
         Source::StlNamed("dome.stl", dome),
     ]),
 }];
+
+/// The ruler corpus (M2m.14): a bar with two sloped faces ([`ruler`]) and the drawing of its
+/// tick marks ([`ruler_ticks`]), one job of two setups on a machine with a spindle and a laser
+/// head. `55-ruler` mills the bar (the `mill` setup); `56-ruler-marks` burns the ticks onto its
+/// slope and top (the `marks` setup of the same job, so it has no file of its own).
+const ENTRIES_RULER: &[Entry] = &[
+    Entry {
+        name: "55-ruler",
+        part: Source::Sheet(&[
+            Source::Dxf(|| dxf_curves(4, &ruler_ticks())),
+            Source::Stl(ruler),
+        ]),
+    },
+    Entry {
+        name: "56-ruler-marks",
+        part: Source::Sheet(&[]),
+    },
+];
+
+/// The ruler's size (mm): its length along X, its width along Y, its thickness, the width of
+/// each sloped face along Y and the height of its edges.
+pub(crate) const RULER: [f64; 5] = [120.0, 30.0, 6.0, 8.0, 2.0];
+
+/// The ruler's top at `y` (mm): flat in the middle, falling over the last [`RULER`]`[3]` mm on
+/// either side to the edge's height, a slope of 26.57° (1 in 2).
+pub(crate) fn ruler_z(y: f64) -> f64 {
+    let [_, w, t, s, e] = RULER;
+    let from_edge = y.min(w - y).clamp(0.0, s);
+    e + (t - e) * from_edge / s
+}
+
+/// The ruler of `55-ruler`: a prism along X, its two sloped faces and its flat top each one
+/// plane, on a grid of 10 mm along X.
+fn ruler() -> Mesh {
+    let [l, w, _, s, _] = RULER;
+    let xs: Vec<f64> = (0..=12).map(|i| l * f64::from(i) / 12.0).collect();
+    barrel_mesh_with(&xs, &[0.0, s, w - s, w], &|_, y| ruler_z(y))
+}
+
+/// The ruler's tick marks (mm, on the ruler's XY): a straight line across the front slope every
+/// 10 mm from x = 10 to 110, from 1 mm inside the edge to 2 mm short of the slope's top; every
+/// fifth one (x = 10, 60, 110) runs on over the slope's top edge, 3 mm onto the flat top.
+fn ruler_ticks() -> Vec<Curve> {
+    let s = RULER[3];
+    (1..=11)
+        .map(|i| {
+            let x = 10.0 * f64::from(i);
+            let end = if i % 5 == 1 { s + 3.0 } else { s - 2.0 };
+            (false, vec![(x, 1.0, 0.0), (x, end, 0.0)])
+        })
+        .collect()
+}
 
 /// The dome of `37-laser-dome` (mm): a 60 × 40 block 4 mm high whose top rises within 25 mm of
 /// (30, 20) as a paraboloid to 10 mm at its centre (25.6° steep at its rim), on a 1 mm grid.
@@ -1904,11 +1959,83 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_LASER)
         .chain(ENTRIES_PROJECTED)
         .chain(ENTRIES_LASER_PROJECTED)
+        .chain(ENTRIES_RULER)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
         .chain(ENTRIES_FACES)
+        .chain(ENTRIES_EDGES)
         .chain(ENTRIES_INLAY)
         .chain(ENTRIES_ROTARY)
+}
+
+/// The edge-chamfer corpus (M2j.16, D137): a STEP block with rounded corners and a hole
+/// through it ([`edge_block`]), cut from a box by its drawn outline and hole (`part.dxf`), then
+/// its top outline chamfered outside and the hole's top edge inside, both picked as edges; the
+/// setup's `verify_part` is the block, which the reference bevels as the job says (M2j.15).
+#[cfg(feature = "step")]
+const ENTRIES_EDGES: &[Entry] = &[Entry {
+    name: "45-chamfer-edges",
+    part: Source::Sheet(&[
+        Source::Step(edge_block),
+        Source::Dxf(|| {
+            dxf(
+                4,
+                &[rounded_rect(0.0, 0.0, 60.0, 40.0, 6.0)],
+                &[(30.0, 20.0, 8.0)],
+            )
+        }),
+    ]),
+}];
+#[cfg(not(feature = "step"))]
+const ENTRIES_EDGES: &[Entry] = &[];
+
+/// The block of `45-chamfer-edges` (mm): 60 × 40 × 12, its vertical edges rounded to 6 mm, a
+/// hole of 8 mm radius through it at (30, 20). Its top outline is edges 2 to 9 of the import,
+/// the hole's top edge edge 1 ([`the_edge_corpus_picks_the_top_loops`]).
+#[cfg(feature = "step")]
+fn edge_block() -> String {
+    pathcraft_import::step::block_file([60.0, 40.0, 12.0], 6.0, &[[30.0, 20.0, 8.0]])
+}
+
+/// The edges `45-chamfer-edges` picks are the block's top outline and its hole's top edge.
+#[cfg(feature = "step")]
+#[test]
+fn the_edge_corpus_picks_the_top_loops() {
+    use pathcraft_geom::Vec2;
+    let text = edge_block();
+    let (m, report) = pathcraft_import::step::read(
+        text.as_bytes(),
+        pathcraft_mesh::stl::Units::Millimetres,
+        pathcraft_import::step::Limits::default(),
+    )
+    .unwrap();
+    let at = |i: usize| -> Vec<pathcraft_geom::Vec3> {
+        report.edges[i]
+            .vertices
+            .iter()
+            .map(|&v| m.vertices()[v as usize])
+            .collect()
+    };
+    let on_top = |i: usize| at(i).iter().all(|p| (p.z - 12.0).abs() < 1e-9);
+    let on_hole = |i: usize| {
+        at(i)
+            .iter()
+            .all(|p| (Vec2::new(p.x - 30.0, p.y - 20.0).length() - 8.0).abs() < 1e-6)
+    };
+    let top: Vec<usize> = (0..report.edges.len()).filter(|&i| on_top(i)).collect();
+    assert_eq!(top, (1..=9).collect::<Vec<_>>());
+    assert!(on_hole(1));
+    assert!((2..=9).all(|i| !on_hole(i)));
+    let job: Value = serde_json::from_slice(
+        &std::fs::read(root().join("corpus/45-chamfer-edges/job.json")).unwrap(),
+    )
+    .unwrap();
+    let ops = &job["setups"][0]["operations"];
+    assert_eq!(
+        ops[2]["geometry"]["select"]["edges"],
+        json!([2, 3, 4, 5, 6, 7, 8, 9])
+    );
+    assert_eq!(ops[3]["geometry"]["select"]["edges"], json!([1]));
 }
 
 /// Files by name, with their bytes.

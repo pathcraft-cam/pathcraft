@@ -1,14 +1,17 @@
-//! Goldens of LinuxCNC's rotary output (M6.13): an indexed program written by hand in the IR (the
-//! shape M6.12's linking produces: a run of moves per index position in the workpiece frame, a
-//! `Reorient` between positions on the clearance surface), posted for a 4-axis machine (the
-//! library's LinuxCNC router with an A axis along X added in code) and compared byte for byte
-//! with `tests/golden/linuxcnc/<case>.nc`. `PATHCRAFT_BLESS=1 cargo test -p pathcraft-post --test
+//! Goldens of LinuxCNC's rotary output, programs written by hand in the IR, posted for a 4-axis
+//! machine (the library's LinuxCNC router with an A axis along X added in code) and compared
+//! byte for byte with `tests/golden/linuxcnc/<case>.nc`. Indexed (M6.13): the shape M6.12's
+//! linking produces, a run of moves per index position in the workpiece frame and a `Reorient`
+//! between positions on the clearance surface. Simultaneous (M7.10): turns with the tip about
+//! the A axis on the clearance cylinder, each one line, between cuts that keep the angle; a
+//! feed move that turns the joint waits for inverse-time feed (M7.11). `PATHCRAFT_BLESS=1 cargo test -p pathcraft-post --test
 //! rotary_golden` rewrites them; review the diff before committing.
 //!
 //! The A axis turns about -X: RS274's positive turn, counterclockwise seen from +X from the
 //! workpiece's point of view (gcode.md §2 item 15), so at A = +90 the tool axis is workpiece -Y.
-//! Every golden is also checked line by line: the rotary word is always alone on a `G0`, and only
-//! while the last Z written is at or above the clearance height.
+//! Every golden is also checked line by line: the rotary word is only on a `G0`, never on a G1,
+//! G2 or G3, and only while the last Z written is at or above the clearance height; on an
+//! indexed program it stands alone, on a simultaneous one the line moves no Z.
 
 use pathcraft_geom::Pose;
 use pathcraft_geom::UnitVec3;
@@ -144,46 +147,226 @@ fn three_faces() -> Vec<Item> {
     ]
 }
 
-fn cases() -> Vec<(&'static str, Vec<Item>)> {
-    vec![("indexed-three-faces", three_faces())]
+/// The tool axis at A = `deg`: the joint turns about -X, so +Z goes to -Y at 90°.
+fn axis_at(deg: f64) -> UnitVec3 {
+    let (s, c) = pathcraft_geom::m::sin_cos_deg(deg);
+    UnitVec3::new(Vec3::new(0.0, -s, c)).unwrap()
 }
 
-/// The rotary word stands alone on a `G0`, with the last Z written at or above the clearance.
-fn check_rotary_file(name: &str, text: &str) {
+/// The tip `r` from the A axis along the tool axis of A = `deg`, at `x`.
+fn radial(x: f64, r: f64, deg: f64) -> Pose {
+    let a = axis_at(deg);
+    Pose::new(Vec3::new(x, 0.0, 0.0) + a.get() * r, a)
+}
+
+/// A rapid turn with the tip about the A axis on the clearance cylinder to `to`, the joint's
+/// angle rising when `up`, with a hint (degrees) at its end.
+fn around(to: Pose, up: bool, hint: Option<f64>) -> Item {
+    Item::Move(Move {
+        kind: MoveKind::Rapid,
+        shape: Shape::Arc {
+            center: Vec3::new(to.p.x, 0.0, 0.0),
+            normal: UnitVec3::X,
+            ccw: up,
+            turns: 0,
+        },
+        to,
+        hint: hint
+            .map(|deg| JointHint {
+                joint: "A".into(),
+                deg,
+            })
+            .into_iter()
+            .collect(),
+    })
+}
+
+/// Slots in a round bar, 6 mm deep below the clearance cylinder's radius 30: one along X at
+/// A = 0; a quarter turn about the axis with a travel along it, to A = 90, and a slot there that
+/// ends in a half circle; a whole turn with a travel along the axis (the word unwrapped to 450),
+/// a quarter turn on to 540.0004°, off the 0.001° grid (written rounded, within the rounding
+/// budget), and a slot there; then back to A = 360. The last slot's angle is a multiple of 90°
+/// as written: the oracle blocks a retract along the tool axis over the stock at other angles
+/// (oracle issue #160; `engine::corpus_rotary_tests`).
+fn wrapped_slots() -> Vec<Item> {
+    vec![
+        Item::ToolChange {
+            tool: "flat6".into(),
+            number: 1,
+        },
+        Item::Spindle {
+            rpm: 18000.0,
+            dir: SpindleDir::Cw,
+        },
+        rapid(radial(10.0, SAFE_R, 0.0)),
+        feed(radial(10.0, 24.0, 0.0)),
+        feed(radial(40.0, 24.0, 0.0)),
+        rapid(radial(40.0, SAFE_R, 0.0)),
+        around(radial(20.0, SAFE_R, 90.0), true, None),
+        feed(radial(20.0, 24.0, 90.0)),
+        feed(radial(35.0, 24.0, 90.0)),
+        Item::Move(Move {
+            kind: MoveKind::Feed {
+                f: 600.0,
+                class: FeedClass::Cut,
+            },
+            shape: Shape::Arc {
+                center: Vec3::new(40.0, -24.0, 0.0),
+                normal: axis_at(90.0),
+                ccw: true,
+                turns: 0,
+            },
+            to: radial(45.0, 24.0, 90.0),
+            hint: vec![],
+        }),
+        rapid(radial(45.0, SAFE_R, 90.0)),
+        around(radial(15.0, SAFE_R, 450.0), true, Some(450.0)),
+        around(radial(15.0, SAFE_R, 540.0004), true, Some(540.0004)),
+        feed(radial(15.0, 24.0, 540.0004)),
+        feed(radial(45.0, 24.0, 540.0004)),
+        rapid(radial(45.0, SAFE_R, 540.0004)),
+        around(radial(45.0, SAFE_R, 360.0), false, Some(360.0)),
+    ]
+}
+
+/// A feed move with rotary motion at the tip feed `f`: a turn with the tip about the A axis to
+/// `to`, the angle rising when `up`, with a hint at its end.
+fn cut_around(to: Pose, up: bool, f: f64, hint: Option<f64>) -> Item {
+    let Item::Move(mut m) = around(to, up, hint) else {
+        unreachable!()
+    };
+    m.kind = MoveKind::Feed {
+        f,
+        class: FeedClass::Cut,
+    };
+    Item::Move(m)
+}
+
+/// Inverse-time feed (M7.11) in a round bar of radius 12 from x 5 to 25: a groove 2 mm deep, a
+/// quarter helix from A = 0 to A = 90 with 5 mm along the axis (one `G93` line); a cut along X
+/// at that angle, which interrupts the run (`G94`, F again); a quarter turn back to A = 0 at
+/// another feed (`G93` again); the retract along the tool axis (at a multiple of 90°: oracle
+/// issue #160), which leaves inverse time only at the file's end (`G94`). Short, so the oracle's
+/// sweep of its turning feed moves stays quick (`engine::corpus_rotary_tests`).
+fn inverse_time() -> Vec<Item> {
+    vec![
+        Item::ToolChange {
+            tool: "flat6".into(),
+            number: 1,
+        },
+        Item::Spindle {
+            rpm: 18000.0,
+            dir: SpindleDir::Cw,
+        },
+        rapid(radial(10.0, SAFE_R, 0.0)),
+        feed(radial(10.0, 10.0, 0.0)),
+        cut_around(radial(15.0, 10.0, 90.0), true, 300.0, None),
+        feed(radial(18.0, 10.0, 90.0)),
+        cut_around(radial(18.0, 10.0, 0.0), false, 200.0, None),
+        rapid(radial(18.0, SAFE_R, 0.0)),
+    ]
+}
+
+/// LinuxCNC with `G93` on, for the inverse-time golden: a test-only copy until M7.2 enables it
+/// on the real dialect (the golden is then the real dialect's output unchanged).
+fn linuxcnc_g93() -> pathcraft_post::Dialect {
+    let mut d = dialects::linuxcnc();
+    if let Some(r) = d.rotary.as_mut() {
+        r.inverse_time = true;
+    }
+    d
+}
+
+fn cases() -> Vec<(&'static str, AxisMode, Vec<Item>)> {
+    vec![
+        ("indexed-three-faces", AxisMode::Indexed, three_faces()),
+        (
+            "simultaneous-wrapped-slots",
+            AxisMode::Simultaneous,
+            wrapped_slots(),
+        ),
+        (
+            "simultaneous-inverse-time",
+            AxisMode::Simultaneous,
+            inverse_time(),
+        ),
+    ]
+}
+
+/// The rotary word is on a `G0` only, with the last Z written at or above the clearance: alone
+/// on an indexed program, with no Z word on a simultaneous one.
+fn check_rotary_file(name: &str, text: &str, mode: AxisMode) {
     let mut z: Option<f64> = None;
     let mut rotations = 0;
+    // The feed mode as written: `G93` until a `G94`.
+    let mut inverse = false;
     for line in text.lines().filter(|l| !l.starts_with('(')) {
-        for w in line.split_whitespace() {
-            if let Some(v) = w.strip_prefix('Z') {
-                z = v.parse().ok();
-            }
+        if line.split_whitespace().any(|w| w == "G93") {
+            inverse = true;
         }
-        if line.contains(" A") || line.starts_with('A') {
+        if line.split_whitespace().any(|w| w == "G94") {
+            inverse = false;
+        }
+        let motion = line.split_whitespace().next().unwrap_or("");
+        // F on every feed line in inverse time.
+        if inverse && ["G1", "G2", "G3"].contains(&motion) {
             assert!(
-                line.starts_with("G0 A") && line.split_whitespace().count() == 2,
-                "{name}: a rotary word not alone on a G0: `{line}`"
+                line.contains(" F"),
+                "{name}: a G93 feed line without F: `{line}`"
             );
+        }
+        let rotary = line.contains(" A") || line.starts_with('A');
+        if rotary && motion == "G1" {
+            assert!(
+                mode == AxisMode::Simultaneous && inverse,
+                "{name}: a rotary word on a G1 outside inverse time: `{line}`"
+            );
+            rotations += 1;
+        } else if rotary {
+            if mode == AxisMode::Simultaneous {
+                assert!(
+                    line.starts_with("G0 ") && !line.contains(" Z"),
+                    "{name}: a rotary word on a line other than a G0 without Z or a G93 G1: \
+                     `{line}`"
+                );
+            } else {
+                assert!(
+                    line.starts_with("G0 A") && line.split_whitespace().count() == 2,
+                    "{name}: a rotary word not alone on a G0: `{line}`"
+                );
+            }
             assert!(
                 z.is_some_and(|z| z >= SAFE_R),
                 "{name}: a rotation below the clearance height: `{line}`"
             );
             rotations += 1;
         }
+        for w in line.split_whitespace() {
+            if let Some(v) = w.strip_prefix('Z') {
+                z = v.parse().ok();
+            }
+        }
     }
+    assert!(!inverse, "{name}: the file ends in G93");
     assert!(rotations >= 1, "{name}: no rotary word");
 }
 
 #[test]
 fn linuxcnc_rotary_goldens_match() {
     let bless = std::env::var_os("PATHCRAFT_BLESS").is_some();
-    let d = dialects::linuxcnc();
     let m = machine();
     let workholding = Workholding::Rotary {
         joint: "A".into(),
         pivot: None,
     };
     let mut diffs = Vec::new();
-    for (name, items) in cases() {
+    for (name, axis_mode, items) in cases() {
+        // Inverse time on the test-only copy, until M7.2 (`linuxcnc_g93`).
+        let d = if name == "simultaneous-inverse-time" {
+            linuxcnc_g93()
+        } else {
+            dialects::linuxcnc()
+        };
         let p = Program {
             setup: "bar".into(),
             blocks: vec![Block {
@@ -191,7 +374,7 @@ fn linuxcnc_rotary_goldens_match() {
                     op_id: "op-1".into(),
                     region: None,
                 },
-                axis_mode: AxisMode::Indexed,
+                axis_mode,
                 items,
             }],
         };
@@ -210,7 +393,7 @@ fn linuxcnc_rotary_goldens_match() {
         .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(files.len(), 1, "{name}");
         let text = &files[0].text;
-        check_rotary_file(name, text);
+        check_rotary_file(name, text, axis_mode);
         let path = root()
             .join("tests/golden")
             .join(d.id)
@@ -287,7 +470,7 @@ fn the_moves_after_a_turn_to_30_degrees_keep_its_angle() {
     })
     .unwrap();
     let text = &files[0].text;
-    check_rotary_file("thirty", text);
+    check_rotary_file("thirty", text, AxisMode::Indexed);
     let turns: Vec<&str> = text.lines().filter(|l| l.starts_with("G0 A")).collect();
     assert_eq!(turns, ["G0 A0", "G0 A30"], "{text}");
     assert!(text.lines().any(|l| l.starts_with("G1 X40")), "{text}");

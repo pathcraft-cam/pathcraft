@@ -23,6 +23,8 @@ pub struct Decimals {
     pub deg: usize,
     pub feed_mm: usize,
     pub feed_inch: usize,
+    /// An inverse-time F (`G93`, 1/min): 3 on every dialect (D67, architecture §6).
+    pub feed_inverse: usize,
     pub rpm: usize,
     /// Dwell seconds.
     pub seconds: usize,
@@ -77,6 +79,11 @@ pub struct Dialect {
     /// Whether the controller's arc semantics are verified (architecture §6): IR arcs are then
     /// written as G2/G3 in the G17 plane with incremental I/J, otherwise as chords.
     pub arcs: bool,
+    /// How far (mm) the path the controller follows for a move that turns a rotary joint in a
+    /// `Simultaneous` block may lie from the IR's path: the joint-space subdivision bound and the
+    /// rounding of the written words together (architecture §6's dialect table, §12.1):
+    /// [`LINEARIZE_TOL_MM`] on every dialect.
+    pub linearize_tol: f64,
     /// The controller setting for how closely it cuts an arc, if it has one the machine
     /// definition must state: `None` asks nothing of the machine.
     pub arc_segments: Option<ArcSegments>,
@@ -111,13 +118,17 @@ pub enum Wrap {
 }
 
 /// A controller's rotary words (architecture §6). The posts write for `Wrap::Continuous` only
-/// (D66); M6 writes rotary motion in rapids only, so no rotary feed mode is used yet (D67).
+/// (D66); a feed move with rotary motion is written in inverse time (`G93`, D67) only where
+/// `inverse_time` is verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RotaryOutput {
     /// The axis letters the controller documents as rotary words.
     pub letters: &'static [&'static str],
     pub wrap: Wrap,
-    /// Whether inverse-time feed (`G93`) is verified (gcode.md §2 item 15), for M7's rotary feed.
+    /// Whether the post writes inverse-time feed (`G93`) for a feed move with rotary motion
+    /// (module `inverse`): only once the controller's `G93` is documented (gcode.md §2 item 15)
+    /// and checked on its hardware or official simulator (roadmap M7.2); `false` otherwise, and
+    /// such a move is `unsupported`.
     pub inverse_time: bool,
     /// The controller setting a rotary file's header names, with `{axis}` for the letter: what
     /// the controller's configuration must hold for `wrap` to be true.
@@ -154,6 +165,10 @@ pub struct LaserOutput {
     /// Decimals of the S word.
     pub s_decimals: usize,
 }
+
+/// The `linearize_tol` of every dialect (mm): architecture §6's dialect-table value. Its
+/// consequences for inch output and for tips far from a rotary axis are owner question D146.
+pub const LINEARIZE_TOL_MM: f64 = 0.002;
 
 /// Every dialect of this build.
 pub fn all() -> Vec<Dialect> {

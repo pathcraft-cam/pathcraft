@@ -50,6 +50,9 @@ pub(crate) struct Judged {
     /// The files exactly as the oracle judged them, for simulation playback (`sim.stock`),
     /// which returns no G-code.
     program_files: Arc<[ProgramFile]>,
+    /// Judged by the oracle's laser checks ([`judge_laser`]), which keep no stock model: the 3D
+    /// parts its operations burn onto, in the workpiece frame; `None` for any other setup.
+    laser: Option<Arc<[Arc<pathcraft_mesh::Mesh>]>>,
 }
 
 /// The files of a [`Judged`] whose report passed (no `block` finding); only
@@ -106,6 +109,7 @@ pub(crate) fn judge_threads(
         report,
         stock: stock.map(Arc::new),
         program_files: program_files.into(),
+        laser: None,
     })
 }
 
@@ -116,6 +120,7 @@ pub(crate) fn judge_laser(
     files: Vec<(u32, String)>,
     input: &VerifyInput,
     laser: &pathcraft_oracle::LaserInput,
+    onto: Vec<Arc<pathcraft_mesh::Mesh>>,
     cancel: &Cancel,
 ) -> Result<Judged, CommandError> {
     let names: Vec<String> = if files.len() == 1 {
@@ -145,10 +150,17 @@ pub(crate) fn judge_laser(
         report,
         stock: None,
         program_files: program_files.into(),
+        laser: Some(onto.into()),
     })
 }
 
 impl Judged {
+    /// The parts a laser setup burns onto, when the oracle's laser checks judged the files
+    /// ([`judge_laser`]); `None` for any other setup.
+    pub(crate) fn laser_onto(&self) -> Option<&[Arc<pathcraft_mesh::Mesh>]> {
+        self.laser.as_deref()
+    }
+
     pub(crate) fn names(&self) -> &[String] {
         &self.names
     }

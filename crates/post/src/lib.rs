@@ -16,7 +16,10 @@
 //! written (`rapid_to`): one that would change XY and Z on one line, or change XY below the
 //! clearance height, is an `invalid_ir` error and writes nothing. A setup under the keep-down
 //! policy (`retract: minimum`, D121) may change XY below the clearance height (`PostInput::
-//! keep_down`); linking keeps those rapids clear, and the oracle judges them.
+//! keep_down`), one axis at a time; linking keeps those rapids clear, and the oracle judges
+//! them. A laser file's rapids cross at the highest focus height on their way (D161), below the
+//! clearance height and in X and Y at once: linking keeps the head clear under their dog-leg
+//! boxes, and the oracle judges the head there (oracle.md §2b step 4).
 //!
 //! **Rotary setups (M6, architecture §12.1).** A setup held by rotary workholding needs a dialect
 //! with a verified `rotary` entry (`unsupported` otherwise) and a machine whose only rotary joint
@@ -28,8 +31,20 @@
 //! `G0` with the rotary word alone; both happen only with Z at or above the clearance height,
 //! where the whole tool is outside the cylinder at every angle (D64). The word is the unwrapped
 //! angle in degrees with `decimals.deg` places, and an angle off that grid is an error naming
-//! the nearest ones: a rounded index would turn every cut after it. No other move turns the
-//! joint, and no rotary feed is written (D67). Laser work in a rotary setup is `unsupported`.
+//! the nearest ones: a rounded index would turn every cut after it. Outside a `Simultaneous`
+//! block no other move turns the joint. Laser work in a rotary setup is `unsupported`.
+//!
+//! **Simultaneous blocks (M7.10, module `simultaneous`).** A program with one is judged on the
+//! setup's chain first (`ir::validate_on_chain`). A move in such a block may turn the joint: it
+//! is written in the fewest equal parts whose path, joints linear between the rounded words,
+//! stays within the dialect's `linearize_tol` of the IR's, each with the unwrapped rotary word, rounded; an
+//! arc about the joint's own axis is one line. Each written point is checked against the travel
+//! and the rotary range. A rapid's parts are `G0`s that turn the joint only with Z at or above
+//! the clearance height and move no Z while it turns. A feed move that turns the joint is
+//! written in inverse time (`G93`, D67, module `inverse`) on a dialect whose `G93` is
+//! enabled (none until M7.2 checks LinuxCNC's), and is `unsupported` on any other. No rotary word
+//! goes on a G2/G3. A move that keeps an angle a turn left off the words' grid is checked for
+//! that rounding; a later block of another mode at such an angle is `unsupported`.
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -43,6 +58,8 @@
 mod arc;
 pub mod dialects;
 mod fmt;
+mod inverse;
+mod simultaneous;
 
 pub use dialects::Dialect;
 pub use fmt::fmt_fixed;
@@ -198,6 +215,9 @@ struct Writer<'a> {
     /// The last value written per axis letter and for F, as formatted.
     last: BTreeMap<char, String>,
     feed: Option<String>,
+    /// Whether the controller is in inverse-time feed (`G93`, module `inverse`): set by a run of
+    /// feed moves that turn a rotary joint, cleared by the `G94` before the next other feed move.
+    inverse: bool,
     /// Whether this file has started the spindle and not stopped it since.
     spindle_on: bool,
     /// The beam of a laser file; `None` in a cutting tool's file.
@@ -211,6 +231,7 @@ impl Writer<'_> {
             lines: vec![],
             last: BTreeMap::new(),
             feed: None,
+            inverse: false,
             spindle_on: false,
             beam: None,
         }
@@ -301,14 +322,21 @@ impl Writer<'_> {
     }
 
     /// The feed word for `s` (formatted), empty when the controller already has it.
-    fn feed_word(&mut self, s: String) -> String {
+    /// The F word of a feed line in units per minute (`G94`); in inverse time it writes the
+    /// `G94` first, which forgets F, so the word is written again.
+    fn feed_word(&mut self, s: String) -> Result<String, PostError> {
+        if self.inverse {
+            self.line("G94".to_owned())?;
+            self.inverse = false;
+            self.feed = None;
+        }
         let fw = if self.feed.as_ref() != Some(&s) {
             format!(" F{s}")
         } else {
             String::new()
         };
         self.feed = Some(s);
-        fw
+        Ok(fw)
     }
 
     /// Whether this file has written X and Y: until then the machine's XY is unknown.
@@ -392,29 +420,6 @@ fn no_laser(d: &Dialect) -> PostError {
             d.id
         ),
     )
-}
-
-/// Refuses a program with a `Simultaneous` block, which `ir::validate` accepts (M7.3) and no
-/// dialect writes yet (joint-space subdivision and inverse-time feed, roadmap M7.10 and M7.11):
-/// `unsupported_axis_mode` at the block, before anything is written.
-fn refuse_simultaneous(program: &Program) -> Result<(), PostError> {
-    match program
-        .blocks
-        .iter()
-        .enumerate()
-        .find(|(_, b)| b.axis_mode == AxisMode::Simultaneous)
-    {
-        Some((b, block)) => Err(PostError {
-            code: code::UNSUPPORTED_AXIS_MODE,
-            op_id: Some(block.source.op_id.clone()),
-            block: Some(b),
-            item: Some(0),
-            message: "a block whose tool axis turns on its moves (Simultaneous) is not written \
-                      yet"
-            .to_owned(),
-        }),
-        None => Ok(()),
-    }
 }
 
 /// Refuses a program with laser work (an `Item::Laser`, a `MoveKind::Beam`) for a dialect
@@ -637,6 +642,18 @@ fn arc_segments_note(d: &Dialect, m: &Machine) -> Result<Option<String>, PostErr
     )))
 }
 
+/// The first of the IR checks' errors, as the post reports it.
+fn ir_error(errs: Vec<pathcraft_ir::IrError>) -> PostError {
+    let e = errs.into_iter().next();
+    PostError {
+        code: e.as_ref().map_or(code::INVALID_IR, |e| e.code),
+        op_id: e.as_ref().map(|e| e.op_id.clone()),
+        block: e.as_ref().map(|e| e.block),
+        item: e.as_ref().map(|e| e.item),
+        message: e.map_or_else(String::new, |e| e.message),
+    }
+}
+
 /// Posts `input.program`. Returns one file per tool change for split-file tool changes.
 pub fn post(input: &PostInput<'_>) -> Result<Vec<PostedFile>, PostError> {
     post_mapped(input).map(|p| p.files)
@@ -655,17 +672,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
             pathcraft_job::Axis::Linear { .. } => None,
         })
         .collect();
-    pathcraft_ir::validate_with_joints(input.program, input.start, &rotary).map_err(|errs| {
-        let e = errs.into_iter().next();
-        PostError {
-            code: e.as_ref().map_or(code::INVALID_IR, |e| e.code),
-            op_id: e.as_ref().map(|e| e.op_id.clone()),
-            block: e.as_ref().map(|e| e.block),
-            item: e.as_ref().map(|e| e.item),
-            message: e.map_or_else(String::new, |e| e.message),
-        }
-    })?;
-    refuse_simultaneous(input.program)?;
+    pathcraft_ir::validate_with_joints(input.program, input.start, &rotary).map_err(ir_error)?;
     refuse_laser(input.program, d)?;
     let arc_note = arc_segments_note(d, m)?;
     match (m.tool_change.procedure, d.tool_change) {
@@ -700,6 +707,16 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
     let chain = m
         .setup_chain(input.workholding, origin)
         .map_err(|e| err(code::MACHINE, e.to_string()))?;
+    // A Simultaneous block is judged in full only on the machine's chain (architecture §4,
+    // invariant 2): every pose reachable, the joint turning the way each move turns the tool.
+    if input
+        .program
+        .blocks
+        .iter()
+        .any(|b| b.axis_mode == AxisMode::Simultaneous)
+    {
+        pathcraft_ir::validate_on_chain(input.program, input.start, &chain).map_err(ir_error)?;
+    }
     let rotary = rotary_setup(input, &chain)?;
     let index = |n: &str| chain.index(n);
     let (ix, iy, iz) = match (index("X"), index("Y"), index("Z")) {
@@ -738,6 +755,12 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
     let mut w: Option<(Head, Writer)> = None;
     let finish =
         |(head, mut w): (Head, Writer), files: &mut Vec<PostedFile>| -> Result<(), PostError> {
+            // A file never ends in inverse time: the controller's next program, or the
+            // operator's next command, reads F per minute.
+            if w.inverse {
+                w.line("G94".to_owned())?;
+                w.inverse = false;
+            }
             if matches!(head, Head::Tool(_)) {
                 // Each once: the program's own spindle stop and its last retract to the
                 // clearance height already count.
@@ -972,7 +995,7 @@ pub fn post_mapped(input: &PostInput<'_>) -> Result<Posted, PostError> {
                             };
                             beam.pending = Some(laser_s(lo, ml, power)?);
                         }
-                        write_move(&mc, out, &mut joints, &mut at, mv)
+                        write_move(&mc, out, &mut joints, &mut at, mv, block.axis_mode)
                     }
                 }
             })();
@@ -1070,7 +1093,7 @@ fn rotary_setup(
             code::UNSUPPORTED,
             format!(
                 "dialect {} moves its rotary axes the {:?} way; the posts write for continuous \
-                 axes only (D66)",
+                 axes only",
                 d.id, out.wrap
             ),
         ));
@@ -1176,9 +1199,30 @@ impl MoveCtx<'_> {
         Ok(self.xyz(&self.ik(at, joints, &[])?)[2])
     }
 
-    /// Joint values for a pose (inverse kinematics; the envelope is checked). No move turns a
-    /// rotary joint: only a reorientation does (`write_reorient`).
+    /// Joint values for a pose (inverse kinematics; the envelope is checked) that keep the
+    /// rotary joints' angles: outside a `Simultaneous` block only a reorientation turns one
+    /// (`write_reorient`).
     fn ik(&self, to: Pose, prev: &Joints, hints: &[(usize, f64)]) -> Result<Joints, PostError> {
+        let next = self.solve(to, prev, hints)?;
+        let turns = self
+            .chain
+            .joints()
+            .iter()
+            .enumerate()
+            .any(|(i, j)| j.is_rotary() && next.0.get(i).copied() != prev.0.get(i).copied());
+        if turns {
+            return Err(err(
+                code::UNSUPPORTED_AXIS_MODE,
+                "the move turns a rotary joint; outside a Simultaneous block only a \
+                 reorientation turns one (architecture §12.1)",
+            ));
+        }
+        Ok(next)
+    }
+
+    /// Joint values for a pose (inverse kinematics; the envelope is checked), the rotary joints
+    /// keeping their angles unless the pose or a hint needs another.
+    fn solve(&self, to: Pose, prev: &Joints, hints: &[(usize, f64)]) -> Result<Joints, PostError> {
         // The rotary joints keep their angles, given to `ik` as hints: a pose at the current
         // angle gets that angle exactly, where an angle solved again from the pose's axis can
         // differ from it in the last bits (30° is not exact in radians) and would read as a turn.
@@ -1198,20 +1242,12 @@ impl MoveCtx<'_> {
             Err(pathcraft_kin::KinError::BadHint { .. }) => self.ik_turning(to, prev, hints)?,
             Err(e) => return Err(kin_error(e)),
         };
-        let turns = self
-            .chain
-            .joints()
-            .iter()
-            .enumerate()
-            .any(|(i, j)| j.is_rotary() && next.0.get(i).copied() != prev.0.get(i).copied());
-        if turns {
-            return Err(err(
-                code::UNSUPPORTED_AXIS_MODE,
-                "the move turns a rotary joint; only a reorientation turns one (architecture \
-                 §12.1)",
-            ));
-        }
         Ok(next)
+    }
+
+    /// The rotary joint's angle in `j` (radians), on a rotary setup.
+    fn angle(&self, j: &Joints) -> Option<f64> {
+        self.rotary.as_ref().and_then(|r| j.0.get(r.index).copied())
     }
 
     /// Joint values for a pose, rotary joints free to turn.
@@ -1301,27 +1337,61 @@ impl MoveCtx<'_> {
     }
 }
 
-/// Writes one IR move (architecture §4, §6).
+/// Writes one IR move (architecture §4, §6). In a `Simultaneous` block of a rotary setup a move
+/// may turn the rotary joint (`write_turning`); a move that keeps the angle a turn left off the
+/// rotary words' grid is checked for that angle's rounding (`simultaneous::check_kept_angle`).
+/// Any other block keeps the joint, at an angle on the grid.
 fn write_move(
     c: &MoveCtx<'_>,
     out: &mut Writer<'_>,
     joints: &mut Joints,
     at: &mut Pose,
     mv: &Move,
+    mode: AxisMode,
 ) -> Result<(), PostError> {
     let hints = joint_hints(c, &mv.hint)?;
-    let next = c.ik(mv.to, joints, &hints)?;
+    let simultaneous = mode == AxisMode::Simultaneous && c.rotary.is_some();
+    let next = if simultaneous {
+        c.solve(mv.to, joints, &hints)?
+    } else {
+        c.ik(mv.to, joints, &hints)?
+    };
+    let turns = simultaneous && c.angle(&next) != c.angle(joints);
+    if !turns
+        && let Some(angle) = c.angle(joints)
+        && !simultaneous::on_grid(c, angle)
+    {
+        if !simultaneous {
+            return Err(err(
+                code::UNSUPPORTED,
+                format!(
+                    "a {mode:?} block at the angle {}° a Simultaneous block left, which is not \
+                     a multiple of the controller's resolution; a reorientation sets an exact \
+                     angle",
+                    angle * 180.0 / pathcraft_geom::m::PI
+                ),
+            ));
+        }
+        simultaneous::check_kept_angle(c, *at, mv)?;
+    }
     let rapid_line = mv.kind == MoveKind::Rapid && matches!(mv.shape, Shape::Line);
     if !out.knows_xy() {
         // The first motion of a file: where the machine stands in XY is unknown, so both words
         // are written at the height the file retracted to, before anything descends or cuts.
-        // The move itself does that when it is a rapid at that height; any other move gets a
-        // rapid to the XY the program believes the tool is at first.
-        let own = rapid_line && out.same_as_written('Z', c.xyz(&next)[2])?;
+        // The move itself does that when it is a rapid at that height that keeps the rotary
+        // joint; any other move gets a rapid to the XY the program believes the tool is at
+        // first.
+        let own = rapid_line && !turns && out.same_as_written('Z', c.xyz(&next)[2])?;
         if !own {
             let here = c.ik(*at, joints, &[])?;
-            rapid_to(c, out, c.xyz(&here), c.height(*at, joints)?, true)?;
+            rapid_to(c, out, c.xyz(&here), c.height(*at, joints)?, true, None)?;
         }
+    }
+    if turns {
+        write_turning(c, out, joints, *at, &next, mv)?;
+        *joints = next;
+        *at = mv.to;
+        return Ok(());
     }
     match mv.shape {
         Shape::Line => match mv.kind {
@@ -1332,7 +1402,7 @@ fn write_move(
                 } else {
                     at.p.z.min(mv.to.p.z)
                 };
-                rapid_to(c, out, c.xyz(&next), low, force)?;
+                rapid_to(c, out, c.xyz(&next), low, force, None)?;
             }
             MoveKind::Feed { f, .. } | MoveKind::Beam { f, .. } => {
                 feed_to(c, out, f, c.xyz(&next))?
@@ -1367,6 +1437,46 @@ fn write_move(
     *joints = next;
     *at = mv.to;
     Ok(())
+}
+
+/// A move of a `Simultaneous` block that turns the rotary joint (architecture §12.1): the
+/// joint values of its parts (`simultaneous::parts`), each a line with the unwrapped rotary
+/// word. A rapid's lines are `G0`s that turn the joint only on the clearance surface; a feed
+/// move's are `G1`s in inverse time (`G93`, D67, `inverse::feed_parts`). Never a G2/G3: a
+/// rotary word goes on a straight line only (§7).
+fn write_turning(
+    c: &MoveCtx<'_>,
+    out: &mut Writer<'_>,
+    joints: &Joints,
+    at: Pose,
+    next: &Joints,
+    mv: &Move,
+) -> Result<(), PostError> {
+    let Some(r) = &c.rotary else {
+        return Err(err(code::INVALID_IR, "a turning move in a table setup"));
+    };
+    let parts = simultaneous::parts(c, joints, at, next, mv)?;
+    match mv.kind {
+        MoveKind::Rapid => {
+            let mut prev = joints.clone();
+            for q in &parts {
+                let angle = c
+                    .angle(q)
+                    .ok_or_else(|| err(code::INVALID_IR, "no value for the rotary joint"))?;
+                let word = simultaneous::angle_word(c, r.index, angle)?;
+                let low = c.xyz(&prev)[2].min(c.xyz(q)[2]);
+                rapid_to(c, out, c.xyz(q), low, false, Some((r.letter, word)))?;
+                prev = q.clone();
+            }
+            Ok(())
+        }
+        MoveKind::Feed { f, .. } => inverse::feed_parts(c, out, joints, &parts, f),
+        MoveKind::Beam { .. } => Err(err(
+            code::UNSUPPORTED,
+            "a laser's move that turns a rotary joint is not written (laser work in a rotary \
+             setup)",
+        )),
+    }
 }
 
 /// The IR's joint hints as (joint index, radians).
@@ -1511,6 +1621,12 @@ fn rotate_to(
     out.line(format!("G0 {}{word}", r.letter))
 }
 
+/// How far (degrees) an angle may lie from the grid of rotary words and still count as on it:
+/// the round-off of an exact degree value carried through radians and back (about 1e-14° for
+/// angles of a few turns), far below the 0.001° grid. An exact index angle (`angle_word`) and
+/// an angle a Simultaneous block leaves (`simultaneous::on_grid`) are judged by it.
+pub(crate) const ANGLE_GRID_TOL_DEG: f64 = 1e-7;
+
 /// The rotary word of an angle (radians) in degrees with `decimals.deg` places. An angle off that
 /// grid is an error naming the nearest angles on it: a rounded index angle would turn every cut
 /// of the operation (architecture §12.1, "Exact index angles").
@@ -1518,9 +1634,7 @@ fn angle_word(d: &Dialect, angle: f64) -> Result<String, PostError> {
     let deg = angle * 180.0 / pathcraft_geom::m::PI;
     let dec = d.decimals.deg;
     let s = fmt_fixed(deg, dec).ok_or_else(|| err(code::INVALID_IR, "angle is not finite"))?;
-    // 1e-7° covers the round-off of an exact degree value carried through radians and back
-    // (about 1e-14° for angles of a few turns), far below the 0.001° grid.
-    let on_grid = rounded(deg, dec).is_some_and(|r| (r - deg).abs() <= 1e-7);
+    let on_grid = rounded(deg, dec).is_some_and(|r| (r - deg).abs() <= ANGLE_GRID_TOL_DEG);
     if !on_grid {
         let mut scale = 1.0;
         for _ in 0..dec {
@@ -1546,18 +1660,51 @@ fn angle_word(d: &Dialect, angle: f64) -> Result<String, PostError> {
 /// The rapid policy (gcode.md §1) is checked on the words as written: a line with an X or Y word
 /// has no Z word, and is at or above the clearance height. A rapid that breaks it is an error and
 /// writes nothing, whatever produced it.
+///
+/// `rotary` is the rotary word of a rapid in a `Simultaneous` block (its letter and value as
+/// written). A line that changes it moves neither Z nor anything below the clearance height:
+/// at or above the tangent height the whole tool is outside the clearance cylinder at every
+/// angle, whatever the controller's order of the axes (D64, architecture §12.1).
 fn rapid_to(
     c: &MoveCtx<'_>,
     out: &mut Writer<'_>,
     xyz: [f64; 3],
     low_z: f64,
     force_xy: bool,
+    rotary: Option<(char, String)>,
 ) -> Result<(), PostError> {
     let [x, y, z] = xyz;
     let moves_x = !out.same_as_written('X', x)?;
     let moves_y = !out.same_as_written('Y', y)?;
     let moves_xy = force_xy || moves_x || moves_y;
     let moves_z = !out.same_as_written('Z', z)?;
+    let turn = rotary.filter(|(letter, word)| out.last.get(letter) != Some(word));
+    if let Some((letter, _)) = &turn {
+        let grid = |v: f64| rounded(v * c.k, c.dec);
+        let on_surface = match (out.written('Z'), grid(c.safe_z)) {
+            (Some(written), Some(safe)) => grid(written).is_some_and(|w| w >= safe),
+            _ => false,
+        };
+        if moves_z || !on_surface {
+            return Err(err(
+                code::INVALID_IR,
+                format!(
+                    "a rapid would turn the rotary axis {letter} {}; a rapid turns it only with \
+                     Z at or above the clearance height {}, and moves no Z while it turns",
+                    if moves_z {
+                        "and move along Z on one line".to_owned()
+                    } else {
+                        format!(
+                            "with Z written at {}, below the clearance height",
+                            out.written('Z')
+                                .map_or("no value".to_owned(), |z| z.to_string())
+                        )
+                    },
+                    c.safe_z
+                ),
+            ));
+        }
+    }
     if moves_xy && moves_z {
         return Err(err(
             code::INVALID_IR,
@@ -1571,7 +1718,11 @@ fn rapid_to(
     // one leg at a time.
     let grid = |v: f64| rounded(v * c.k, c.dec);
     let at_safe = matches!((grid(low_z), grid(c.safe_z)), (Some(low), Some(safe)) if low >= safe);
-    if moves_xy && !at_safe && (!c.keep_down || force_xy) {
+    // A laser file's rapids cross at the highest focus height on their way (D161): linking
+    // keeps the head clear of the material and fixtures under them, and the oracle judges each
+    // over its dog-leg box (oracle.md §2b step 4), so X and Y may move together there.
+    let laser = out.beam.is_some();
+    if moves_xy && !at_safe && (!(c.keep_down || laser) || force_xy) {
         return Err(err(
             code::INVALID_IR,
             format!(
@@ -1580,7 +1731,7 @@ fn rapid_to(
             ),
         ));
     }
-    if moves_x && moves_y && !at_safe {
+    if moves_x && moves_y && !at_safe && !laser {
         return Err(err(
             code::INVALID_IR,
             format!(
@@ -1592,6 +1743,10 @@ fn rapid_to(
     }
     let mut words = out.axes(&[('X', x), ('Y', y)], force_xy)?;
     words.push_str(&out.axes(&[('Z', z)], false)?);
+    if let Some((letter, word)) = turn {
+        words.push_str(&format!(" {letter}{word}"));
+        out.last.insert(letter, word);
+    }
     // A move that rounds to no change writes nothing; the tool does not move.
     if words.is_empty() {
         return Ok(());
@@ -1616,7 +1771,7 @@ fn feed_to(c: &MoveCtx<'_>, out: &mut Writer<'_>, f: f64, xyz: [f64; 3]) -> Resu
     if words.is_empty() {
         return Ok(());
     }
-    let fw = out.feed_word(s);
+    let fw = out.feed_word(s)?;
     let sw = out.s_word();
     out.line(format!("G1{words}{fw}{sw}"))
 }
@@ -1717,7 +1872,7 @@ fn arc_to(
                     };
                     let (i, j) = (ijw(ij[0])?, ijw(ij[1])?);
                     let g = if ccw { "G3" } else { "G2" };
-                    let fw = out.feed_word(s.clone());
+                    let fw = out.feed_word(s.clone())?;
                     let sw = out.s_word();
                     out.line(format!("{g}{xy}{z} I{i} J{j}{fw}{sw}"))?;
                 }

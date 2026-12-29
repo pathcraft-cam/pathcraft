@@ -382,19 +382,28 @@ fn an_indexed_block_is_refused_at_its_reorientation() {
     assert_eq!(run(&p, &machine(), &grbl()).unwrap_err().code, "invalid_ir");
 }
 
-/// `ir::validate` accepts Simultaneous blocks (M7.3), but no dialect writes one yet (M7.10): the
-/// post refuses the block, a valid one included, with its location, before writing anything.
+/// A Simultaneous block whose axis does not turn is written as a Fixed one is, on any machine
+/// (M7.10); one the machine's chain cannot follow is refused by `ir::validate_on_chain`, before
+/// anything is written.
 #[test]
-fn a_simultaneous_block_is_refused() {
+fn a_simultaneous_block_is_judged_on_the_machines_chain() {
     let mut items = head(1);
-    items.push(rapid(0.0, 0.0, 5.0));
-    let mut p = program(items);
+    items.extend([rapid(10.0, 0.0, 5.0), feed(500.0, 10.0, 0.0, 1.0)]);
+    let mut p = program(items.clone());
+    let fixed = run(&p, &machine(), &grbl()).unwrap();
     p.blocks[0].axis_mode = AxisMode::Simultaneous;
+    assert_eq!(run(&p, &machine(), &grbl()).unwrap(), fixed);
+    // A tool axis a 3-axis machine cannot reach: the chain's check names it.
+    p.blocks[0].items.push(mv(
+        MoveKind::Rapid,
+        Pose::new(Vec3::new(10.0, 0.0, 5.0), UnitVec3::Y),
+    ));
     let e = run(&p, &machine(), &grbl()).unwrap_err();
-    assert_eq!(e.code, "unsupported_axis_mode");
-    assert_eq!((e.block, e.item), (Some(0), Some(0)));
-    assert!(e.message.contains("Simultaneous"), "{}", e.message);
+    assert_eq!(e.code, "invalid_ir");
+    assert_eq!((e.block, e.item), (Some(0), Some(5)));
+    assert!(e.message.contains("cannot reach the pose"), "{}", e.message);
     // An invalid one is invalid IR first.
+    p.blocks[0].items.pop();
     p.blocks[0].items.push(Item::Move(Move {
         kind: MoveKind::Rapid,
         shape: Shape::Line,
@@ -566,6 +575,7 @@ fn facing_end_to_end() {
         fixtures: Vec::new(),
         feed_cap: None,
         faces: None,
+        part_edges: None,
     };
     let f = Facing {
         stepover: 0.6,
@@ -1010,7 +1020,7 @@ fn smoothieware_posts_a_small_program_exactly() {
 ; PathCraft job: block
 ; Tool T1: 6 mm flat _2F_
 ; Load this tool, then set Z zero for it before running
-; Not accepted on hardware: written from Smoothieware's docs, D100
+; Not accepted on hardware: written from Smoothieware's docs
 ; Controller config: grbl_mode true
 G21
 G17 G90 G94
@@ -1770,6 +1780,35 @@ fn grbl_writes_a_laser_program_in_laser_mode() {
     );
 }
 
+/// A laser file's rapids cross below the clearance height, in X and Y at once (D161): linking
+/// keeps the head clear under them and the oracle judges it. Its first XY move is still written
+/// at the clearance height, and a rapid that moves in XY and along Z on one line is refused.
+#[test]
+fn a_laser_rapid_crosses_below_the_clearance_height() {
+    use pathcraft_ir::LaserMode;
+    let low = |last: Item| {
+        program(vec![
+            laser(LaserMode::Dynamic),
+            rapid(10.0, 0.0, 5.0),
+            rapid(10.0, 0.0, 0.0),
+            beam(0.6, 20.0, 0.0),
+            last,
+            beam(0.5, 35.0, 5.0),
+            laser(LaserMode::Off),
+        ])
+    };
+    let m = laser_machine(1000.0, 0.0, 1.0);
+    let files = run(&low(rapid(30.0, 5.0, 0.0)), &m, &grbl()).unwrap();
+    let text = &files[0].text;
+    assert!(
+        text.contains("M4 S0\nG0 X10 Y0\nG0 Z0\nG1 X20 F1500 S600\nS0\nG0 X30 Y5\nG1 X35 S500\n"),
+        "{text}"
+    );
+    let e = run(&low(rapid(30.0, 5.0, 1.0)), &m, &grbl()).unwrap_err();
+    assert_eq!(e.code, code::INVALID_IR, "{e}");
+    assert!(e.message.contains("XY and along Z"), "{e}");
+}
+
 /// Constant power (M3) is refused: it keeps the beam burning while the machine stands still, and
 /// the oracle blocks it (W-LASERM3). Nothing is written.
 #[test]
@@ -2341,4 +2380,433 @@ fn the_default_arc_tolerance_of_each_controller() {
     assert_eq!(dialects::default_arc_tolerance_mm("grbl-1.1"), Some(0.002));
     assert_eq!(dialects::default_arc_tolerance_mm("linuxcnc"), None);
     assert_eq!(dialects::default_arc_tolerance_mm("no-such"), None);
+}
+
+// Simultaneous output (M7.10, architecture §12.1).
+
+/// `items` as one Simultaneous block of a setup on the A axis.
+fn run_simultaneous(items: Vec<Item>, m: &Machine) -> Result<Vec<PostedFile>, PostError> {
+    run_blocks(vec![(AxisMode::Simultaneous, items)], m)
+}
+
+fn run_blocks(
+    blocks: Vec<(AxisMode, Vec<Item>)>,
+    m: &Machine,
+) -> Result<Vec<PostedFile>, PostError> {
+    run_blocks_on(blocks, m, &dialects::linuxcnc())
+}
+
+fn run_blocks_on(
+    blocks: Vec<(AxisMode, Vec<Item>)>,
+    m: &Machine,
+    d: &Dialect,
+) -> Result<Vec<PostedFile>, PostError> {
+    let p = Program {
+        setup: "bar".into(),
+        blocks: blocks
+            .into_iter()
+            .enumerate()
+            .map(|(i, (axis_mode, items))| Block {
+                source: OpRef {
+                    op_id: format!("op-{}", i + 1),
+                    region: None,
+                },
+                axis_mode,
+                items,
+            })
+            .collect(),
+    };
+    post(&PostInput {
+        program: &p,
+        start: at(0.0, 0.0, SAFE_R),
+        safe_z: SAFE_R,
+        machine: m,
+        workholding: &on_a(),
+        dialect: d,
+        wcs: WcsRegister::G54,
+        job_name: "bar",
+        tool_names: &BTreeMap::new(),
+        keep_down: false,
+    })
+}
+
+/// The tool axis at A = `deg` (the joint turns about -X, so +Z goes to -Y at 90°).
+fn axis_at(deg: f64) -> UnitVec3 {
+    let (s, c) = pathcraft_geom::m::sin_cos_deg(deg);
+    UnitVec3::new(Vec3::new(0.0, -s, c)).unwrap()
+}
+
+/// The tip at `r` from the A axis along the tool axis of A = `deg`, at `x`.
+fn on_axis_at(x: f64, r: f64, deg: f64) -> Pose {
+    let a = axis_at(deg);
+    Pose::new(Vec3::new(x, 0.0, 0.0) + a.get() * r, a)
+}
+
+/// A turn with the tip about the A axis (an arc about +X through the WCS origin) to the pose
+/// `to`, by `turns` whole turns more, with `hint` (degrees) at its end.
+fn about_a(kind: MoveKind, to: Pose, turns: u32, hint: Option<f64>) -> Item {
+    Item::Move(Move {
+        kind,
+        shape: Shape::Arc {
+            center: Vec3::new(to.p.x, 0.0, 0.0),
+            normal: UnitVec3::X,
+            ccw: true,
+            turns,
+        },
+        to,
+        hint: hint
+            .map(|deg| pathcraft_ir::JointHint {
+                joint: "A".into(),
+                deg,
+            })
+            .into_iter()
+            .collect(),
+    })
+}
+
+fn after_wcs(text: &str) -> Vec<&str> {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('(')).collect();
+    let from = lines.iter().position(|l| *l == "G54").unwrap();
+    lines[from + 1..].to_vec()
+}
+
+#[test]
+fn a_rapid_about_the_rotary_axis_is_one_line_with_its_unwrapped_word() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        // A quarter turn with a travel along the axis: one line, the joint's own motion.
+        about_a(MoveKind::Rapid, on_axis_at(20.0, SAFE_R, 90.0), 0, None),
+        // A turn and a quarter more, by hint: the word is the unwrapped angle.
+        about_a(
+            MoveKind::Rapid,
+            on_axis_at(20.0, SAFE_R, 180.0),
+            1,
+            Some(540.0),
+        ),
+    ]);
+    let files = run_simultaneous(items, &m).unwrap();
+    assert_eq!(
+        after_wcs(&files[0].text),
+        [
+            "G0 Z30",
+            "G0 A0",
+            "M3 S18000",
+            "G4 P3",
+            "G0 X10 Y0",
+            "G0 X20 A90",
+            "G0 A540",
+            "M5",
+            "M9",
+            "M30"
+        ]
+    );
+}
+
+fn cut(f: f64) -> MoveKind {
+    MoveKind::Feed {
+        f,
+        class: FeedClass::Cut,
+    }
+}
+
+/// LinuxCNC with `G93` on: a test-only copy until M7.2 enables it on the real dialect.
+fn linuxcnc_g93() -> Dialect {
+    let mut d = dialects::linuxcnc();
+    if let Some(r) = d.rotary.as_mut() {
+        r.inverse_time = true;
+    }
+    d
+}
+
+fn run_g93(items: Vec<Item>, m: &Machine) -> Result<Vec<PostedFile>, PostError> {
+    run_blocks_on(vec![(AxisMode::Simultaneous, items)], m, &linuxcnc_g93())
+}
+
+/// The F of each `G1` line with a rotary word, and its line.
+fn inverse_lines(text: &str) -> Vec<(&str, f64)> {
+    text.lines()
+        .filter(|l| l.starts_with("G1") && l.contains(" A"))
+        .map(|l| {
+            let f = l
+                .split_whitespace()
+                .find_map(|w| w.strip_prefix('F'))
+                .unwrap_or_else(|| panic!("no F on `{l}`"))
+                .parse()
+                .unwrap();
+            (l, f)
+        })
+        .collect()
+}
+
+/// M7.11: a feed move that turns the joint is written in inverse time: `G93` before the run,
+/// F on every line (the line takes 1/F minutes, its tip's path length over the IR's feed),
+/// `G94` and F again before the next feed move without rotary motion, and no file ends in
+/// `G93`.
+#[test]
+fn a_feed_move_that_turns_the_joint_is_written_in_inverse_time() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        feed(500.0, 10.0, 0.0, 24.0),
+        // A quarter turn at radius 24 with 10 mm along the axis: a helix of length
+        // √((24·π/2)² + 10²), one line.
+        about_a(cut(500.0), on_axis_at(20.0, 24.0, 90.0), 0, None),
+        // A cut that keeps the angle interrupts the run.
+        mv(cut(500.0), on_axis_at(30.0, 24.0, 90.0)),
+        about_a(cut(400.0), on_axis_at(30.0, 24.0, 180.0), 0, None),
+        mv(MoveKind::Rapid, on_axis_at(30.0, SAFE_R, 180.0)),
+    ]);
+    let files = run_g93(items, &m).unwrap();
+    let lines = after_wcs(&files[0].text);
+    let arc = 24.0 * std::f64::consts::FRAC_PI_2;
+    let helix = (arc * arc + 100.0).sqrt();
+    let quarter = 24.0 * std::f64::consts::FRAC_PI_2;
+    assert_eq!(
+        lines,
+        [
+            "G0 Z30",
+            "G0 A0",
+            "M3 S18000",
+            "G4 P3",
+            "G0 X10 Y0",
+            "G1 Z24 F500",
+            "G93",
+            &format!("G1 X20 A90 F{}", fmt_fixed(500.0 / helix, 3).unwrap()),
+            "G94",
+            "G1 X30 F500",
+            "G93",
+            &format!("G1 A180 F{}", fmt_fixed(400.0 / quarter, 3).unwrap()),
+            "G0 Z30",
+            "G94",
+            "M5",
+            "M9",
+            "M30"
+        ]
+    );
+}
+
+/// M7.11: a dialect whose `G93` is not enabled refuses a feed move that turns the joint,
+/// naming itself, where it is; one that keeps the angle is written as before. Every real
+/// dialect until M7.2: LinuxCNC's `G93` is documented and waits for its simulator check.
+#[test]
+fn a_dialect_without_enabled_g93_refuses_a_turning_feed_move() {
+    let m = rotary_machine(continuous());
+    let d = dialects::linuxcnc();
+    assert!(
+        dialects::all()
+            .iter()
+            .all(|d| d.rotary.is_none_or(|r| !r.inverse_time))
+    );
+    for turning in [
+        about_a(cut(500.0), on_axis_at(20.0, SAFE_R, 90.0), 0, None),
+        mv(
+            cut(500.0),
+            Pose::new(Vec3::new(30.0, -10.0, 20.0), axis_at(20.0)),
+        ),
+    ] {
+        let mut items = head(1);
+        items.extend([rapid(10.0, 0.0, SAFE_R), turning]);
+        let e = run_blocks_on(vec![(AxisMode::Simultaneous, items)], &m, &d).unwrap_err();
+        assert_eq!(e.code, "unsupported", "{e}");
+        assert!(
+            e.message.contains("G93") && e.message.contains("dialect linuxcnc"),
+            "{e}"
+        );
+        assert_eq!((e.block, e.item), (Some(0), Some(4)));
+    }
+    let mut items = head(1);
+    items.extend([rapid(10.0, 0.0, SAFE_R), feed(500.0, 20.0, 0.0, SAFE_R)]);
+    assert!(run_blocks_on(vec![(AxisMode::Simultaneous, items)], &m, &d).is_ok());
+}
+
+/// M7.11: a line whose rounded F is more than 0.5 % off is cut into halves in joint space until
+/// every part's is within it; each part's F is its own length over the feed.
+#[test]
+fn an_inverse_time_f_is_within_half_a_percent_of_its_length_over_the_feed() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        feed(500.0, 10.0, 0.0, 24.0),
+        // 1 mm/min over 39 mm: F 0.0256 rounds to 0.026, 1.6 % off; quartered, F 0.1026.
+        about_a(cut(1.0), on_axis_at(20.0, 24.0, 90.0), 0, None),
+    ]);
+    let files = run_g93(items, &m).unwrap();
+    let lines = inverse_lines(&files[0].text);
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    let arc = 24.0 * std::f64::consts::FRAC_PI_2;
+    let helix = (arc * arc + 100.0).sqrt();
+    for (line, f) in &lines {
+        let exact = 1.0 / (helix / 4.0);
+        assert!((f - exact).abs() / exact <= 0.005, "{line}: {exact}");
+    }
+    assert_eq!(lines[3].0, "G1 X20 A90 F0.103");
+}
+
+/// M7.11: the joint rates of what is written stay within each joint's `max_feed`, and the
+/// linear axes' speed within `max_cut`: past either the line is `feed_limit`, never lowered.
+#[test]
+fn an_inverse_time_line_past_a_joints_max_feed_is_refused() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        feed(500.0, 10.0, 0.0, 5.0),
+        // A quarter turn at radius 5 at 3000 mm/min: 90° in 0.0026 min, 34 000°/min.
+        about_a(cut(3000.0), on_axis_at(10.0, 5.0, 90.0), 0, None),
+    ]);
+    let e = run_g93(items, &m).unwrap_err();
+    assert_eq!(e.code, "feed_limit", "{e}");
+    assert!(
+        e.message.contains("joint A") && e.message.contains("3600"),
+        "{e}"
+    );
+    assert_eq!((e.block, e.item), (Some(0), Some(5)));
+}
+
+#[test]
+fn a_rapid_turns_the_joint_only_on_the_clearance_surface() {
+    let m = rotary_machine(continuous());
+    // Below the clearance height.
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        rapid(10.0, 0.0, 20.0),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, 20.0, 90.0), 0, None),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert!(e.message.contains("turn the rotary axis A"), "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(5)));
+    // A straight rapid that turns the joint: its parts move Z with it.
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        mv(
+            MoveKind::Rapid,
+            Pose::new(Vec3::new(10.0, -SAFE_R, SAFE_R), axis_at(45.0)),
+        ),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir");
+    assert!(e.message.contains("move along Z"), "{e}");
+}
+
+#[test]
+fn the_rotary_range_and_the_envelope_hold_along_a_move() {
+    // The rotary range at a turn's end: the chain's check of the IR finds it first, as a pose
+    // the machine cannot reach.
+    let m = rotary_machine(pathcraft_job::RotaryRange::Limited {
+        min: -10.0,
+        max: 100.0,
+    });
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, SAFE_R, 180.0), 0, None),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir", "{e}");
+    assert!(e.message.contains("joint A would move to"), "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(4)));
+    // A turn to the range's end, rounded past it as written: the word is checked as well.
+    let m = rotary_machine(pathcraft_job::RotaryRange::Limited {
+        min: -10.0,
+        max: 99.9996,
+    });
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, SAFE_R, 99.9996), 0, None),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "envelope", "{e}");
+    assert!(e.message.contains("written as 100°"), "{e}");
+    // A line whose ends lie inside Z's travel while its middle does not: from A = 45 to
+    // A = -45 at 20 mm from the axis, the tip straight, Z (along the tool axis) dips to 14.1 mm
+    // halfway. Z's travel ends 15 mm above the axis.
+    let mut m = rotary_machine(continuous());
+    m.wcs_hint.insert(WcsRegister::G54, [200.0, 150.0, -135.0]);
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(10.0, SAFE_R, 45.0), 0, None),
+        mv(
+            MoveKind::Feed {
+                f: 300.0,
+                class: FeedClass::Plunge,
+            },
+            on_axis_at(10.0, 20.0, 45.0),
+        ),
+        mv(
+            MoveKind::Feed {
+                f: 500.0,
+                class: FeedClass::Cut,
+            },
+            Pose::new(
+                Vec3::new(10.0, 20.0 * 0.5_f64.sqrt(), 20.0 * 0.5_f64.sqrt()),
+                axis_at(-45.0),
+            ),
+        ),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "envelope", "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(6)));
+}
+
+/// A turn may end off the grid of rotary words: it is written rounded, within its budget. A
+/// later Indexed block at that angle is refused; it needs an exact angle.
+#[test]
+fn an_angle_off_the_grid_is_rounded_in_a_simultaneous_block_only() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        about_a(MoveKind::Rapid, on_axis_at(20.0, SAFE_R, 45.0004), 0, None),
+        mv(MoveKind::Rapid, on_axis_at(30.0, SAFE_R, 45.0004)),
+    ]);
+    let files = run_simultaneous(items.clone(), &m).unwrap();
+    let lines = after_wcs(&files[0].text);
+    assert!(lines.contains(&"G0 X20 A45"), "{lines:?}");
+    assert!(lines.contains(&"G0 X30"), "{lines:?}");
+    let next = vec![mv(MoveKind::Rapid, on_axis_at(40.0, SAFE_R, 45.0004))];
+    let e = run_blocks(
+        vec![(AxisMode::Simultaneous, items), (AxisMode::Indexed, next)],
+        &m,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "unsupported");
+    assert!(
+        e.message.contains("a reorientation sets an exact angle"),
+        "{e}"
+    );
+    assert_eq!((e.block, e.item), (Some(1), Some(0)));
+}
+
+/// A turn whose arc does not turn about the joint's direction is not one the machine makes:
+/// `ir::validate_on_chain` refuses it (architecture §4, invariant 2).
+#[test]
+fn a_turn_the_machine_cannot_make_is_invalid_ir() {
+    let m = rotary_machine(continuous());
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        Item::Move(Move {
+            kind: MoveKind::Rapid,
+            shape: Shape::Arc {
+                center: Vec3::new(10.0, 0.0, 0.0),
+                normal: UnitVec3::Y,
+                ccw: true,
+                turns: 0,
+            },
+            to: Pose::new(Vec3::new(10.0 + SAFE_R, 0.0, 0.0), UnitVec3::X),
+            hint: vec![],
+        }),
+    ]);
+    let e = run_simultaneous(items, &m).unwrap_err();
+    assert_eq!(e.code, "invalid_ir", "{e}");
+    assert_eq!((e.block, e.item), (Some(0), Some(4)));
 }

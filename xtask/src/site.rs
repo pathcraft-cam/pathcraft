@@ -999,6 +999,7 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
         units,
         decimals,
         arcs,
+        linearize_tol,
         arc_segments,
         comments,
         max_line_len,
@@ -1015,6 +1016,7 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
         deg,
         feed_mm,
         feed_inch,
+        feed_inverse,
         rpm,
         seconds,
     } = decimals;
@@ -1045,7 +1047,8 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
             "Decimals".to_owned(),
             format!(
                 "coordinates {mm} (mm) or {inch} (inch); angles {deg}; feed {feed_mm} (mm/min) \
-                 or {feed_inch} (inch/min); spindle speed {rpm}; dwell {seconds} (s)"
+                 or {feed_inch} (inch/min), {feed_inverse} in inverse time (1/min, G93); spindle \
+                 speed {rpm}; dwell {seconds} (s)"
             ),
         ),
         (
@@ -1056,6 +1059,13 @@ pub fn dialect_facts(d: &Dialect) -> Vec<(String, String)> {
                 "written as chords (G1)"
             }
             .to_owned(),
+        ),
+        (
+            "Turning moves".to_owned(),
+            format!(
+                "a move that turns a rotary joint is written in parts whose path, words rounded, \
+                 stays within {linearize_tol} mm of the toolpath"
+            ),
         ),
         (
             "Arc accuracy setting".to_owned(),

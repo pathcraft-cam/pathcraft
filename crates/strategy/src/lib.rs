@@ -39,14 +39,18 @@ pub mod pose;
 pub mod profile;
 pub mod rest;
 pub mod rest3d;
+pub mod rotary_finish;
 pub mod slope;
 pub mod thread;
 mod track;
 pub mod vcarve;
 pub mod waterline;
+pub mod wrap;
 pub mod zlevel;
 
 pub use context::Context;
+pub use context::PartEdge;
+pub use context::PartEdges;
 pub use context::SetupContext;
 pub use context::SetupFrame;
 pub use context::cancelled;
@@ -121,6 +125,9 @@ pub mod code {
     /// A Z-level left out its pass along the stock edge, or cut only the stock's corners with
     /// it, where the passes inside it had cut the rest (an info, with the first level and place).
     pub const EDGE_PASS_REDUCED: &str = "edge_pass_reduced";
+    /// A Z-level left out small closed passes whose material the level's other passes cut
+    /// (an info, with the count, the first level and place).
+    pub const SLIVER_PASSES: &str = "sliver_passes";
     /// Feed modulation's scale reached a bound: moves that would need less than the smallest
     /// scale (a warning: their chip is above the nominal one), or more than the largest (an
     /// info), with the count and the first move.
@@ -392,6 +399,10 @@ pub struct Diagnostic {
     /// JSON pointer into the job.
     pub pointer: String,
     pub message: String,
+    /// The place the diagnostic is about, where it has one: a point in the workpiece frame
+    /// (mm), such as a piece of `unreachable` material or a drilled hole's centre. The message
+    /// still names it in words; this is the place a front end can show.
+    pub at: Option<Vec3>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -458,11 +469,10 @@ pub fn cuts_faces(kind: &OpKind) -> bool {
     )
 }
 
-/// Whether the strategy of `kind` cuts by an `edges` selection (D137): none yet. The job takes
-/// edges for the chamfer (`pathcraft_job::OpKind::reads_edges`, M2j.14), whose strategy refuses
-/// them with `unsupported` at `geometry/select` until it bevels them (M2j.16).
-pub fn cuts_edges(_kind: &OpKind) -> bool {
-    false
+/// Whether the strategy of `kind` cuts by an `edges` selection (D137): the chamfer, which
+/// bevels the loops of picked edges of a STEP part (M2j.16, `chamfer::edges`).
+pub fn cuts_edges(kind: &OpKind) -> bool {
+    matches!(kind, OpKind::Chamfer(_))
 }
 
 /// The error for a face or edge selection `select` that the strategy of `kind` does not cut
@@ -534,8 +544,9 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
             format!("{}/kind", ctx.op_pointer),
             format!("{} is planned by `laser::plan`", kind.name()),
         )),
-        // They cut with a simultaneous tool axis only (`Job::validate`), which this build does
-        // not machine (roadmap M7.14, M7.15).
+        // They cut with a simultaneous tool axis only (`Job::validate`), whose chains carry a
+        // pose per point: rotary finishing plans them (`rotary_finish::plan`, on the machine's
+        // chain), and nothing links or posts them yet (roadmap M7.12, M7.15, M7.16).
         OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{}/tool_axis", ctx.op_pointer),
@@ -597,6 +608,12 @@ pub fn reads_material(kind: &OpKind) -> bool {
         OpKind::Zlevel(z) => z.rest || z.adaptive.is_some(),
         OpKind::Adaptive(_) => true,
     }
+}
+
+/// A point of the drawing's plane for a message: `(x, y)` in mm to 0.001 mm, as the app shows
+/// lengths (`engrave::mm`), never a float's last digits (M2l.12).
+pub(crate) fn place(p: Vec2) -> String {
+    format!("({}, {})", engrave::mm(p.x), engrave::mm(p.y))
 }
 
 /// Whether an operation of `kind` plans with `Context::feed_cap`: Z-level roughing with adaptive
@@ -689,6 +706,15 @@ pub fn flat_end_mill(ctx: &Context, operation: &str) -> Result<f64, StrategyErro
                 tool.number, tool.name
             ),
         )),
+        pathcraft_tool::Cutter::Drill { .. } => Err(StrategyError::new(
+            code::UNSUPPORTED,
+            format!("{}/tool", ctx.op_pointer),
+            format!(
+                "{operation} cuts with a flat end mill only: tool T{} ({}) is a drill (cutter \
+                 kind `drill`), which no operation takes yet",
+                tool.number, tool.name
+            ),
+        )),
     }
 }
 
@@ -741,6 +767,7 @@ pub fn flute_depth(
             code: code::DEEPER_THAN_FLUTES,
             pointer: pointer.clone(),
             message,
+            at: None,
         }))
     };
     if tool.shank_d < d {

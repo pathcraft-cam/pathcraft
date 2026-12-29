@@ -48,10 +48,24 @@
 //! on the tool's side, where s is the least distance that keeps the flank off the material at
 //! the band's top (the band W from the loop), at the cut's lower end or the loop (the band
 //! (z − z_low)·W / Δz from it) and along the wall below (0): every constraint is linear in z,
-//! so its ends bound it. The band's width there is its narrowest facet's: a cone's facets are
-//! its chords, W·cos(δ/2) wide, and the flank must stay off them. Bands whose cuts lie at one
-//! height with one centre distance (within `picked::FLAT_TOL`) are grown together, as a
-//! drawing's regions are.
+//! so its ends bound it. The band's width there is each face's narrowest facet's: a cone's facets
+//! are its chords, W·cos(δ/2) wide, and the flank must stay off them, while a planar strip is its
+//! own width. Each segment of the lower loop takes the distance of the face whose facet runs
+//! along it, so a band of strips and cones cuts every strip fully. Where the faces need
+//! different distances, the path keeps each segment's own: the regions grown by the nearest,
+//! joined with the capsule round each segment that needs more (`chamfer::stretched_sets`). In
+//! such a band a cone's steepest facet over-states its clearance (a concave cone's chords tilt
+//! across it), so when the whole band is cut a curved face is kept clear exactly instead: the
+//! flank at height z is ρ(z) = a + (z − z₀)·tan θ wide, ρ is affine in z, so the points of a
+//! planar facet keep the tool centre out of the hull of the discs ρ round its corners, which
+//! the hulls of its edges cover together with the region; its segments then need only ρ at the
+//! loop. A band of one cone keeps its one distance. A segment the path passes farther from than
+//! it needs (beside one that needs more room, or in the valley between two facets of a concave
+//! cone, which the round flank cannot fill) is cut short there, an `unreachable` warning with
+//! the amount and the place. The checks beside and
+//! above the band take the farthest distance. Bands whose cuts lie at one height with one
+//! farthest distance (within `picked::FLAT_TOL`) are grown together, as a drawing's regions
+//! are.
 //!
 //! **What stands beside it.** A wall below the loop next to it is not enough: a short wall over
 //! a ledge, or the far wall of a groove, stands within the cone's reach. Part material above the
@@ -77,6 +91,8 @@
 
 use super::Cone;
 use super::Cut;
+use super::Stretch;
+use super::TaperedEdge;
 use crate::Context;
 use crate::Diagnostic;
 use crate::Severity;
@@ -117,7 +133,7 @@ pub const ANGLE_TOL_DEG: f64 = picked::SLOPE_TOL_DEG;
 pub const TOP_TOL: f64 = picked::FLAT_TOL;
 
 /// At most this many corner pairs are measured for the widths of an operation's cones.
-const MAX_PAIRS: usize = 20_000_000;
+pub(super) const MAX_PAIRS: usize = 20_000_000;
 
 /// The cuts of the picked bands, grouped by height (module docs), with the warnings of the
 /// values the faces contradict appended to `diagnostics`.
@@ -183,7 +199,8 @@ pub(super) fn cuts(
         ctx.checkpoint()?;
         check_level(ctx, &picked, mesh, band)?;
         check_wall_below(ctx, &picked, mesh, &edges, band)?;
-        let (width, narrowest) = band_width(ctx, &picked, mesh, band, &mut pairs)?;
+        let measured = band_width(ctx, &picked, mesh, band, &mut pairs)?;
+        let width = measured.width;
         let named = entries(&picked, &band.faces);
         let (low, high) = (band.low, band.high);
         let dz = high - low;
@@ -195,6 +212,7 @@ pub(super) fn cuts(
             code: code::FACES_DIFFER,
             pointer: format!("{}{field}", ctx.op_pointer),
             message,
+            at: None,
         };
         // The cut's lower end and how far the tip runs below it.
         let (z_end, under) = if op.width > width + WIDTH_TOL {
@@ -239,12 +257,75 @@ pub(super) fn cuts(
         }
         // The least centre distance that keeps the flank off the band and the wall (module
         // docs): at the band's top, and at the cut's lower end or the loop, whichever is
-        // higher (the wall's constraint at the loop is the same); against the narrowest of
-        // the band's facets, which a cone's facets are (their chords cut its corners).
+        // higher (the wall's constraint at the loop is the same); against each face's narrowest
+        // facet, which a cone's facets are (their chords cut its corners). Each stretch of
+        // the lower loop takes its own face's; the checks take the farthest.
         let foot = z_end.max(low);
-        let at_top = cone.a + (high - tip) * t - narrowest;
-        let at_foot = cone.a + (foot - tip) * t - (foot - low) * (narrowest / dz);
-        let centre = at_top.max(at_foot);
+        let centre_for = |narrowest: f64| {
+            let at_top = cone.a + (high - tip) * t - narrowest;
+            let at_foot = cone.a + (foot - tip) * t - (foot - low) * (narrowest / dz);
+            at_top.max(at_foot)
+        };
+        let face_centre: BTreeMap<usize, f64> = measured
+            .narrowest
+            .iter()
+            .map(|(&f, &w)| (f, centre_for(w)))
+            .collect();
+        let farthest = face_centre
+            .values()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
+        let centre = if farthest.is_finite() {
+            farthest
+        } else {
+            centre_for(width)
+        };
+        // A cone's chords are not the slope of its surface: placed by its steepest facet the
+        // tool stands off where its true clearance is nearer. When the whole band is cut, each
+        // curved face is kept clear exactly instead: the flank at height z is ρ(z) wide, so a
+        // planar facet keeps the tool centre out of the hull of the discs ρ(z) round its corners
+        // (module docs), and the hulls of its edges cover it with the region. Its stretches
+        // then need only the lower loop's own distance, ρ at the loop.
+        // Only a band of planar and curved faces together: a band of one cone (a countersink,
+        // a pocket's chamfer) keeps its one distance.
+        let exact = foot <= low + picked::FLAT_TOL
+            && !measured.curved.is_empty()
+            && measured.narrowest.len() > measured.curved.len();
+        let mut face_centre = face_centre;
+        let mut hulls: Vec<TaperedEdge> = Vec::new();
+        if exact {
+            let rho = |z: f64| cone.a + (z - tip).max(0.0) * t;
+            let at_loop = rho(low);
+            for (f, tris) in &measured.curved {
+                face_centre.insert(*f, at_loop);
+                for q in tris {
+                    for k in 0..3 {
+                        let (Some(&a), Some(&b)) = (q.get(k), q.get((k + 1) % 3)) else {
+                            continue;
+                        };
+                        hulls.push(TaperedEdge {
+                            a: Vec2::new(a.x, a.y),
+                            ra: rho(a.z),
+                            b: Vec2::new(b.x, b.y),
+                            rb: rho(b.z),
+                        });
+                    }
+                }
+            }
+        }
+        let mut stretches = stretches(band, &measured, &face_centre, centre);
+        if exact && stretches.is_empty() {
+            // One distance on the loop, but the curved faces keep their own clearance.
+            stretches = band
+                .lower
+                .segments()
+                .map(|s| Stretch {
+                    a: s.a,
+                    b: s.b,
+                    centre: face_centre.values().copied().fold(f64::INFINITY, f64::min),
+                })
+                .collect();
+        }
         check_beside(ctx, &picked, &bvh, band, cone, tip, centre)?;
         check_above(ctx, &picked, &bvh, band, cone, tip, centre)?;
         let alpha = m::atan(g).to_degrees();
@@ -282,6 +363,8 @@ pub(super) fn cuts(
             Some(c) => {
                 c.regions.push(region);
                 c.upper.push(band.upper.clone());
+                c.stretches.extend(stretches);
+                c.hulls.extend(hulls);
             }
             None => out.push(Cut {
                 regions: vec![region],
@@ -292,6 +375,8 @@ pub(super) fn cuts(
                 meet: false,
                 upper: vec![band.upper.clone()],
                 upper_width: width,
+                stretches,
+                hulls,
             }),
         }
     }
@@ -691,7 +776,7 @@ fn check_level(
                      bevels a level edge",
                     entries(picked, &band.faces),
                     at.z,
-                    Vec2::new(at.x, at.y),
+                    crate::place(Vec2::new(at.x, at.y)),
                     band.low,
                     band.high
                 ),
@@ -776,7 +861,7 @@ fn check_wall_below(
                              it, and the tool's tip would run into what lies there",
                             entries(picked, &band.faces),
                             band.low,
-                            Vec2::new(mid.x, mid.y)
+                            crate::place(Vec2::new(mid.x, mid.y))
                         ),
                     ));
                 }
@@ -794,11 +879,14 @@ fn band_width(
     mesh: &Mesh,
     band: &Band,
     pairs: &mut usize,
-) -> Result<(f64, f64), StrategyError> {
+) -> Result<BandWidth, StrategyError> {
     let mut widths: Vec<(usize, f64)> = Vec::new();
     let dz = band.high - band.low;
-    // The narrowest facet: each triangle's plane across the band's height.
-    let mut narrowest = f64::INFINITY;
+    // Each face's narrowest facet: each triangle's plane across the band's height; and the
+    // edges of its facets along the lower loop.
+    let mut narrowest: BTreeMap<usize, f64> = BTreeMap::new();
+    let mut lower_edges: BTreeMap<([u64; 2], [u64; 2]), usize> = BTreeMap::new();
+    let mut curved: BTreeMap<usize, Vec<[Vec3; 3]>> = BTreeMap::new();
     for &i in &band.faces {
         ctx.checkpoint()?;
         let Some(f) = picked.faces.get(i) else {
@@ -855,6 +943,9 @@ fn band_width(
             let Some(q) = mesh.triangle(t) else {
                 continue;
             };
+            if !planar {
+                curved.entry(i).or_default().push(q);
+            }
             let n = (q[1] - q[0]).cross(q[2] - q[0]);
             let len = n.length();
             if len <= 0.0 || n.z <= 0.0 {
@@ -863,7 +954,16 @@ fn band_width(
             let nz = n.z / len;
             let across = (1.0 - nz * nz).max(0.0).sqrt();
             if across > 0.0 {
-                narrowest = narrowest.min(dz * nz / across);
+                let w = narrowest.entry(i).or_insert(f64::INFINITY);
+                *w = w.min(dz * nz / across);
+            }
+            for k in 0..3 {
+                let (Some(&a), Some(&b)) = (q.get(k), q.get((k + 1) % 3)) else {
+                    continue;
+                };
+                if (a.z - band.low).abs() <= TOP_TOL && (b.z - band.low).abs() <= TOP_TOL {
+                    lower_edges.insert(edge_key(a, b), i);
+                }
             }
         }
     }
@@ -891,7 +991,66 @@ fn band_width(
         ));
     }
     let width = widths.iter().map(|w| w.1).sum::<f64>() / widths.len() as f64;
-    Ok((width, narrowest.min(width)))
+    for w in narrowest.values_mut() {
+        *w = w.min(width);
+    }
+    Ok(BandWidth {
+        width,
+        narrowest,
+        lower_edges,
+        curved,
+    })
+}
+
+/// A band's width (its faces' mean), each face's narrowest facet across the band's height, and
+/// which face each facet edge along the lower loop belongs to ([`edge_key`]).
+struct BandWidth {
+    width: f64,
+    narrowest: BTreeMap<usize, f64>,
+    lower_edges: BTreeMap<([u64; 2], [u64; 2]), usize>,
+    /// The triangles of each face that is not one plane (a cone), for its exact clearance.
+    curved: BTreeMap<usize, Vec<[Vec3; 3]>>,
+}
+
+/// An edge across the axis as a key, its ends in order: the same for either direction.
+fn edge_key(a: Vec3, b: Vec3) -> ([u64; 2], [u64; 2]) {
+    let k = |p: Vec3| [(p.x + 0.0).to_bits(), (p.y + 0.0).to_bits()];
+    let (ka, kb) = (k(a), k(b));
+    if ka <= kb { (ka, kb) } else { (kb, ka) }
+}
+
+/// The lower loop's segments, each with the centre distance of the face its facet belongs to
+/// (`centre` where no face's facet runs along it, the farthest of the band): empty when every
+/// face takes the same, so that the cut is a plain offset.
+fn stretches(
+    band: &Band,
+    measured: &BandWidth,
+    face_centre: &BTreeMap<usize, f64>,
+    centre: f64,
+) -> Vec<Stretch> {
+    let nearest = face_centre.values().copied().fold(centre, f64::min);
+    if centre - nearest <= picked::FLAT_TOL {
+        return Vec::new();
+    }
+    band.lower
+        .segments()
+        .map(|s| {
+            let c = measured
+                .lower_edges
+                .get(&edge_key(
+                    Vec3::new(s.a.x, s.a.y, 0.0),
+                    Vec3::new(s.b.x, s.b.y, 0.0),
+                ))
+                .and_then(|f| face_centre.get(f))
+                .copied()
+                .unwrap_or(centre);
+            Stretch {
+                a: s.a,
+                b: s.b,
+                centre: c,
+            }
+        })
+        .collect()
 }
 
 /// The region the band's lower loop bounds (the part for an outside chamfer, the cavity for an

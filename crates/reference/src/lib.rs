@@ -16,7 +16,7 @@
 //! through [`terrain`].
 //!
 //! A face selection of a 3D part is read as the oracle's target triangles
-//! ([`faces::target_triangles`]): what a face-limited waterline is to finish (M2h.13), and the
+//! ([`faces::target_triangles`]): what a face-limited waterline (M2h.13) or raster (M2m.6) is to finish, and the
 //! faces a profile, pocket or chamfer picks (D135). A profile's picked walls are read as closed
 //! loops ([`walls::wall_loops`]) for its tabs (D134), and a profile on a 3D part's whole
 //! (`select: all`) follows the part's silhouette ([`silhouette::silhouette`], M2j.18).
@@ -51,6 +51,7 @@ pub mod tabs;
 pub mod terrain;
 pub mod thread;
 pub mod walls;
+pub mod wrap;
 
 use derive::Cut;
 use derive::Removal;
@@ -151,9 +152,27 @@ pub fn setup_cuts<'p>(
         .map(|o| (op_part(job, o), &o.geometry.select))
         .collect();
     for (j, op) in s.operations.iter().enumerate() {
-        if !op.enabled {
-            continue;
+        if op.enabled {
+            op_cuts(job, setup, j, parts, &carved, &mut cuts)?;
         }
+    }
+    Ok(cuts)
+}
+
+/// What enabled operation `j` of setup `setup` removes, appended to `cuts` ([`setup_cuts`]);
+/// `carved` lists the curves each enabled V-carving of the setup works on.
+pub(crate) fn op_cuts<'p>(
+    job: &Job,
+    setup: usize,
+    j: usize,
+    parts: &dyn Fn(&str) -> Option<PartView<'p>>,
+    carved: &[(Option<&str>, &pathcraft_job::Selection)],
+    cuts: &mut Vec<Cut>,
+) -> Result<(), Error> {
+    let Some(op) = job.setups.get(setup).and_then(|s| s.operations.get(j)) else {
+        return Ok(());
+    };
+    {
         let at = format!("/setups/{setup}/operations/{j}");
         // The part the operation works on, recorded on its cuts (issue #305).
         let own = op_part(job, op).map(str::to_owned);
@@ -363,7 +382,7 @@ pub fn setup_cuts<'p>(
             }
         }
     }
-    Ok(cuts)
+    Ok(())
 }
 
 /// The outline of every instance of every part on setup `setup`'s nested sheet (issue #305,

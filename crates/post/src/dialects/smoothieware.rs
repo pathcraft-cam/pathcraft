@@ -57,10 +57,12 @@ pub(crate) fn table() -> Dialect {
             deg: 3,
             feed_mm: 1,
             feed_inch: 2,
+            feed_inverse: 3,
             rpm: 0,
             seconds: 3,
         },
         arcs: false,
+        linearize_tol: super::LINEARIZE_TOL_MM,
         arc_segments: None,
         comments: Comments::Semicolon,
         max_line_len: 70,
@@ -90,7 +92,7 @@ pub(crate) fn table() -> Dialect {
 /// Stock Smoothieware V1, CNC build with `grbl_mode` on, from its documentation (D100).
 pub fn smoothieware() -> Dialect {
     Dialect {
-        not_accepted: Some("Not accepted on hardware: written from Smoothieware's docs, D100"),
+        not_accepted: Some("Not accepted on hardware: written from Smoothieware's docs"),
         ..table()
     }
 }

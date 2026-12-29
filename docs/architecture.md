@@ -33,6 +33,13 @@ probing, hold and resume) adds failure modes the oracle cannot see, such as lost
 overruns or a resume from the wrong line; if one comes after 1.0, it is a separate crate, not
 reachable from MCP, with its own safety review and owner decision.
 
+**Send to machine (D148, the owner, 2026-12-27)** is no sender: the desktop app writes the
+verified program, the bytes *Export* writes, to a file in its cache folder and starts the user's
+own G-code sender with it, as a preference's command line with a `{file}` placeholder, started
+directly (no shell). It is enabled exactly when *Export* is, reaches no network, exists in the
+desktop app only (never in the CLI, MCP or the control channel, so no agent starts a program)
+and leaves the file in place, since the sender may read it after PathCraft closes.
+
 ---
 
 ## 2. Crate map and layers
@@ -178,7 +185,7 @@ local/                  # gitignored: research notes, STEP corpus (docs/workflow
   (M5.29: a per-user NSIS setup, a `.deb` and an AppImage, with cargo-packager, a build tool
   listed in `ATTRIBUTION.md`). Every package carries the licence texts under `licences/`
   (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the licences of egui's fonts,
-  D45, and jagua-rs's MPL-2.0 text with a note naming where its source is, AGENTS.md rule 5) and
+  D45, the Hershey Fonts notice and `OFL.txt` of the bundled single-line fonts, D153, and jagua-rs's MPL-2.0 text with a note naming where its source is, AGENTS.md rule 5) and
   icons rendered from the one drawn in code; the Linux packages register the job type
   `application/x-pathcraft-job` (`*.pcjob.json`), and the app opens files given on its command
   line. xtask reads each package back and fails if a licence text is missing.
@@ -221,6 +228,10 @@ serves files, CLI and MCP, which speaks the same JSON.
   change.
 * Unknown fields are an error (`#[serde(deny_unknown_fields)]`), which follows from golden
   rule 2.
+* A field that the operation's kind ignores is an error too, naming the field and the kind
+  (D165, M2n.8): a step-down on a drill, a lead feed on a facing. Why: golden rule 2; the job
+  would read as if the value took effect. Rejected: a warning, which keeps such jobs running but
+  leaves the rule bent.
 * Writing is deterministic: keys in a fixed order (struct order, `BTreeMap`/`IndexMap`, never
   `HashMap`), so saving the same data twice gives the same bytes (§10).
 * Numbers round-trip exactly (`serde_json` feature `float_roundtrip`).
@@ -263,8 +274,11 @@ Job { schema: "pathcraft.job/1", $schema }
      └─ operations: [Operation]
           ├─ id (stable, user-visible, e.g. "op-3"), name, enabled, tool (a tools[].id,
           │                                        a lasers[].id for a laser operation)
-          ├─ tool_axis: fixed [x, y, z] | indexed { joints } | wrapped { joint, radius? }
-          │             | simultaneous { policy: radial }   # default fixed +Z; §12
+          ├─ tool_axis: fixed [x, y, z] | indexed { joints }
+          │             | wrapped { joint, radius?, walls? }
+          │             | simultaneous { policy: radial | offset | lean | accessible }
+          │                                        # default fixed +Z; §12, §12.1;
+          │                                        # walls, offset, lean, accessible: planned, M7.31
           ├─ kind: facing | profile | pocket | adaptive | chamfer | drill | engrave
           │        | vcarve | thread | dropcutter | waterline | zlevel | laser_line
           │        | laser_fill | rotary_rough | rotary_finish   # the last two: §12.1
@@ -273,7 +287,7 @@ Job { schema: "pathcraft.job/1", $schema }
           ├─ feeds: { rpm, cut, plunge, ramp, lead }   # mm/min
           ├─ heights: { top, bottom, step_down, allowance_xy, allowance_z }
           │                                        # overrides along the tool axis
-          └─ linking: { entry: plunge | ramp { angle } | helix { r, angle },
+          └─ linking: { entry: plunge | ramp { angle } | helix { r, angle, or_plunge },
                         lead_in, lead_out: arc { r } | line { length },
                         retract: full | minimum | keep_down }
 ```
@@ -336,7 +350,12 @@ or only across it at `safe_z`, never both: some controllers move each axis indep
 G0 ("dog-leg", [oracle.md](oracle.md) §2), and a single-axis or constant-height rapid cannot
 dog-leg into anything. On a rotary setup a G0 may also move its axes in any order while the
 whole tool stays on or beyond the clearance surface, and an index rotation is a G0 with the
-rotary word alone (D64, §12.1). `retract: keep_down` links (D77) are feed moves (G1, within the
+rotary word alone (D64, §12.1). A laser setup's XY rapids, beam off, run at the highest focus
+height on their way instead (**D161**, the owner, 2026-12-27): the head, `focus_distance` above
+the focus, then stays at least that far above all stock, part and fixtures under the rapid's
+dog-leg box, which the oracle checks on every rapid ([oracle.md](oracle.md) §2b step 4;
+planned, M2m.10); each
+rapid still moves along Z or across at one height, never both. `retract: keep_down` links (D77) are feed moves (G1, within the
 machine's feed limits) between two consecutive cuts of one drop-cutter, waterline or pocket
 operation, which the oracle checks like any cut. A link follows the drop-cutter surface of the
 part plus its allowance, never a chord across it; beside a near-vertical wall a waterline link
@@ -353,7 +372,11 @@ waterline link joins two loops of one level or of consecutive levels only. Desce
 run at the entry's feed (plunge or ramp) and no steeper than the entry may (the tool's ramp
 limit for a plunge entry, the ramp's or helix's angle otherwise); level and rising moves run
 at the cut feed. A link that does not meet all of these is not taken: the tool retracts fully,
-and infos count those retracts by reason. Rapids are the one move a machine makes at full speed
+and infos count those retracts by reason. Within a level, a pocket and a Z-level roughing join
+their passes into one chain themselves, under every `retract`: the move between two passes stays
+in the zone and within the stepover of the moves the same chain has cut at that level, so it cuts
+no more than a pass at the stepover; passes no such move reaches keep their own entry and
+retract. Rapids are the one move a machine makes at full speed
 without thought, so their rule must be the simplest to verify.
 
 **Keep-down rapids: `retract: minimum`** (the owner, 2026-12-11; D121). The strict policy stays
@@ -462,6 +485,23 @@ before any face is looked up. Reading the same file again gives the same faces, 
 part's transform. The check is on the file, not on a face's shape: a changed file invalidates
 every face selection on it, and a change of the tessellation invalidates none.
 
+One step maps faces into another file: *Replace file…* (D169, M2n.3). When it points a part at
+a revised file, a picked face is carried only where the new file has a face of exactly the same
+triangles, bit for bit in file coordinates, and takes that face's index there; every other
+picked face leaves the selection with a warning naming the operation and the face, and an
+operation left with no face is switched off (`enabled: false`), its selection set to `all`
+(an empty or stale selection is invalid on an operation switched on), with a warning
+naming it and its lost faces. A kind that needs picked faces (a 3D pocket, a chamfer, a thread)
+has no `all`: it stays switched off and keeps its stale picks, which the validator accepts only
+on an operation switched off, with a warning naming it; switching it on is refused until its
+faces are picked again (planned, M2n.3; D171). Without the old
+file's geometry every picked face warns. A moved file (the same SHA-256) keeps everything. Why:
+the replace goes through, and nothing is cut from a face nobody picked; identical triangles need
+no tolerance; the stale picks show the user what to pick again. Rejected: refusing the replace
+while an operation would be left without a face, refusing a revised file while any face is
+picked, keeping faces by index, which a CAD re-export renumbers, and removing an operation that
+has no `all` in the replace's undo step.
+
 Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline,
 on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j, and the thread, D139; a strategy
 that does not cut faces, `strategy::cuts_faces`, refuses them with `unsupported` at
@@ -533,7 +573,10 @@ by index, counted by the import from the file and independent of the tessellatio
 file's check value `geometry.faces_sha256` (additive, D27); only `chamfer` reads them, and a mesh
 part has none. A chamfer on picked edges bevels a sharp edge the model keeps, its width the
 operation's `width`, so the oracle judges it against the model with that bevel taken off, which
-the reference derives from the job alone (D36).
+the reference derives from the job alone (D36). The strategy cuts only what that model covers
+(`strategy::chamfer::edges`, M2j.16): closed loops of picked edges where a vertical wall below
+meets a horizontal face above at the stock top, each bevelled as a drawing's edge; anything else
+is `unsupported` with the reference's reason.
 
 **Overlapping curves (D97).** That refusal is `geometry.overlaps` `refuse`, the default. With
 `overlaps: "join"` (additive, D27; not yet implemented: the job's validation refuses it as
@@ -575,9 +618,17 @@ mm), spacing, alignment and position in the setup's workpiece frame. The text is
 curves that `engrave` follows as it follows a drawing's (`engine/src/text.rs`).
 
 * `font` is a file stem. The engine resolves it under `PATHCRAFT_FONTS_DIR` through its host's
-  file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`. An
-  unset directory or no font file of that stem is a `font_missing` error naming the stem: fonts
-  are never committed (rule 8), so there is no fallback.
+  file access, as `part.import` reads files, so the L0–L5 crates stay without `std::fs`, and
+  then among the bundled single-line fonts (**D153**, the owner, 2026-12-27): the nine Hershey
+  SVG fonts and those EMS fonts whose upstream licence is confirmed (**D163**), committed
+  unmodified under rule 8's exception and built into every front end, wasm included. The EMS
+  fonts' distributions (Inkscape's and Evil Mad Scientist's) carry only the unfilled OFL-1.1
+  template and no copyright line, so an EMS font is added only once its upstream font's licence
+  file confirms OFL-1.1 and gives the copyright lines and Reserved Font Names that complete the
+  notice; EMS Elfin, whose upstream Google lists under Apache-2.0, stays out. A font in the directory overrides a bundled one of the same stem. No
+  font of that stem in either is a `font_missing` error naming the stem. Shipping our
+  code-generated test font was rejected as crude next to the Hershey set, and shipping no font
+  because text engraving should work out of the box.
 * The file's extension chooses the reader: `.svg` is an SVG 1.1 font (`<font>` with `<glyph d
   horiz-adv-x>`, W3C SVG 1.1 §20), its path data parsed as the SVG import parses paths; `.jhf`
   is Hershey's fixed-column format. A stem with a file of each format is an error naming both,
@@ -662,7 +713,7 @@ source, in the strategy module's `//!` docs:
 | `drill` | a drawing | `strategy::drill` | Full circles; G81/G82/G83 semantics as plain moves, each peck its own chain retracting to `safe_z` |
 | `engrave` | a drawing | `strategy::engrave` | The tool's tip on the selected curves at `heights.bottom`, open curves as drawn and closed ones as loops, with an end mill, a V-bit or an engraver; cut into the stock top (a `heights.top` other than it is `unsupported`), the depth at most the flute length; one pass unless `step_down` is set, the points of all passes bounded (`too_large`); the allowances, the leads and a helix entry are `unsupported`; reports the line's width at the top (`cut_width`); every pass of a cutter narrower at its tip than its body ends with a feed straight up to the stock top, and the next comes down above the stock top (the oracle sweeps a rapid as the body's cylinder from the tip). With `onto` (a 3D part and a depth, M5.14, `engrave::projected`) the curves are projected along the tool axis (+Z only) onto that part: the tool rides on the part's drop-cutter surface (every cutter `engrave` takes: end mills, V-bits, engravers), lowered by the depth, so no point of it cuts deeper than the depth below the surface along the axis (with a cone the depth also sets the line's width, reported as `cut_width`); the shank and holder clear the part and the in-process material with the tool lowered; stretches without the part in reach, where the curve leaves the part (`off_part`) and where a wall holds the lowered tip above the surface under the curve (`unreachable`) are warnings with their places |
 | `vcarve` | a drawing | `strategy::vcarve` | A V-bit follows the regions' medial axes (`geom::medial_axis`) at the depth where it is as wide as the region, `start_depth + (r − tip_d/2) / tan(angle/2)` for the clearance r, so its flanks cut the outline `start_depth` below the stock top (default 0) and sloped walls below it; above the start depth the cone cuts on at the bit's angle into the material beside the outline, which is an inlay plug's carving (D79), and the depth limits and the floor below stay measured from the stock top; a `heights.top` other than the stock top is `unsupported` (the depth limits and the width cut at the surface count from the material that stands). The depth is limited by the bit's cutting depth (its cone's height, at most the flute length) and by `heights.bottom` when given: where the walls ask for more the tool follows the axis at the limit (`depth_limited`, an info) and the strips it leaves along the walls are an `unreachable` warning, as is every place narrower than a tip flat. `heights.step_down` cuts in passes (default: one). Allowances, a `linking.entry` other than `plunge` and leads are `unsupported`. With `flat_bottom`, `heights.bottom` is required and is the carving's flat floor at the depth F below the stock top, which the bit must reach: the bit follows the axis only where it fits above the floor and the outline's offset curves by `tip_d/2 + (F − start_depth)·tan(angle/2)` with its tip on the floor (with a step-down, each level as a floor of its own, the levels half a step apart: an outline pass's tip lands where the level before left the material its spacing higher, so it cuts twice the spacing), so its flanks cut the walls down to the floor. The floor is cleared by the setup's operations before it: a `pocket` with the same `bottom` and an `allowance_xy` of `(F − start_depth)·tan(angle/2)`, and a `pocket` with `rest` and a smaller end mill for its corners (each one, with `clears` naming the carving, takes both from it). One operation has one tool, so the clearing is no option of `vcarve`; instead the carving reads the in-process material, carves with its tip on the floor what the end mills left in the floor's sharp corners, which no round tool reaches (within a corner allowance and a step of the bit), and reports each piece of the floor that still stands as an `unreachable` warning with its location (`strategy::vcarve::flat`). Every chain ends with a feed move up to the stock top: the oracle sweeps a rapid as the bit's body cylinder, which does not fit the groove. Without `verify_part` the carving is judged against the derived part (below). With `inlay: { of, glue_gap, depth, margin }` it is the plug of an inlay (D79): `of` names the pocket, an enabled flat-bottom `vcarve` carved from the top in another setup, and the plug works on its own part, the pocket's drawing placed mirrored (same file, a transform of the other handedness). Before planning and verifying, the engine resolves the link into a plain flat-bottom carving (`engine::inlay`), which the reference judges as any other (D113): the pocket's V-bit, `start_depth = Df − glue_gap` (`Df` the pocket's floor depth), its floor `depth` below its stock top, and a drawing of its own, the pocket's selected regions read on the plug's part with their outline grown by `margin`, read even-odd (the margin less the design). What it derives may not be set on the plug (`invalid_value`); `glue_gap` below `Df` and `depth` at least `glue_gap` below the start depth are checked there, at their fields. A fit check compares the pocket's cavity and the plug's material, turned over into it, depth by depth from the derived shapes, and refuses an overlap past the oracle's `gouge_mm` (`inlay_interference`, which a tip flat causes at the corners); otherwise it reports the smallest gap (`inlay_fit`, an info) |
-| `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below); with `adaptive` (the `adaptive` kind's parameters) each level is cleared with adaptive passes on the in-process material of its layer, within `adaptive.target_engagement_deg` and entered as `adaptive` enters (D71), with a flat end mill; the offset passes' `stepover`, `pattern`, `angle` and `direction` changed from their defaults, `rest`, and a `linking.entry` other than `plunge` are then `unsupported` |
+| `zlevel` | a 3D part | `strategy::zlevel` | Roughing level by level, never under an overhang; `rest` clears only what the earlier operations left (below); with `adaptive` (the `adaptive` kind's parameters) each level is cleared with adaptive passes on the in-process material of its layer, within `adaptive.target_engagement_deg` and entered as `adaptive` enters (D71), with a flat end mill; of a level's plans the morphed passes (one family from the stock's edge to the walls) are kept unless they cost more than 30 % more than the cheapest other plan, which is kept otherwise (**D152**, the owner, 2026-12-27); the offset passes' `stepover`, `pattern`, `angle` and `direction` changed from their defaults, `rest`, and a `linking.entry` other than `plunge` are then `unsupported` |
 | `waterline` | a 3D part | `strategy::waterline` | Closed loops of the cutter-location surface per level |
 | `dropcutter` | a 3D part | `strategy::dropcutter` | Raster on the cutter-location surface; `heights.top` and `step_down` are errors; `rest` as for `zlevel` |
 | `laser_line` | a drawing | `strategy::laser` | A laser burns the selected curves on centre ("Laser operations" below) |
@@ -781,6 +832,23 @@ centred at (k + ½)·L/n and spans `width` along the loop.
   tabs), and a stretch between two tabs reports no room for a lead (`lead_room` and
   `line_room` 0).
 
+* **Tab shape (D149, the owner, 2026-12-27).** `tabs.shape` is `rect` (default) or
+  `triangle`. A triangular tab's section along the loop is a triangle on the tab's span: it
+  rises from the bottom at both ends of `width` to `height` at the middle, so it is defined by
+  the fields a tab already has and needs no new value. The tool climbs and descends its flanks at
+  feed; a flank steeper than the tool's `max_ramp_angle` (when the tool has one) is refused
+  (`invalid_value` at `tabs/shape`, naming both angles). The reference reads the same triangle
+  from the job. Its material is what a flat end mill leaves with its tip on the triangle along
+  the tool-centre loop (the flat bottom reaches ahead of the centre on the rising flank, as at a
+  rectangular tab's ends); material cut more than `gouge_mm` below that is a blocking `gouge`
+  (**D150**, the owner, 2026-12-27), while a rectangular tab stays judged by the hold check
+  alone. A triangular tab is therefore planned for flat end mills only (`unsupported` at
+  `tabs/shape` for any other cutter), and its flanks are checked against the tool's ramp limit
+  as the oracle reads it (`max_ramp_angle`, else 90° for a centre-cutting tool and 0° for one
+  that is not). A warning only, as for a rectangular tab, was rejected because a flank cut too low
+  weakens the tab with no further sign; the same block finding for rectangular tabs was rejected
+  for now because it tightens a check existing jobs pass.
+
 Placement and the wall measure are `strategy::profile::tabs`. The reference places every tab at the
 rule's place, per region, without the move off a barrier and without shared loops, so it
 excuses neither a moved tab nor the tabs of a shared loop: their material is reported as
@@ -836,6 +904,16 @@ against (a `verify_part` info).
   limit or envelope error. The engine test
   `the_reference_and_the_strategies_place_every_corpus_tab_alike` compares the reference's tab
   spans with the strategy's.
+* **Declared regions (D141, the owner, 2026-12-27).** A setup's `verify_ignore` (additive, D27)
+  lists polygons in the workpiece XY plane, each with an optional `top`, for material a job
+  leaves on purpose, such as the frame around a 3D part cut out with tabs. The engine hands each
+  to the oracle as an ignore region of that polygon and top, as it hands a tab's: it excuses
+  leftover inside it up to its top and never a `block` finding, and every excused cell is still
+  reported as `ignored_leftover` with its area and height. A polygon of fewer than three
+  points, with a non-finite coordinate or crossing itself is `invalid_value` at its pointer.
+  A finished model built in code for the corpus was rejected because a user with a real part
+  could not do the same, and the frame left as `unexpected_leftover` because the answer to #103
+  asks for the frame to be declared.
 
 **3D operations on the part's mesh.** `job.run` imports the part, moves its mesh into the
 workpiece frame once per setup, and plans every operation on it; the oracle judges the setup
@@ -849,9 +927,19 @@ the whole tool. Planning sizes are capped (`too_large`), never truncated.
 
 **Slope regions** (D53, `strategy::slope`). `slope: { min_deg, max_deg }` limits a raster or a
 waterline to where the part has that slope (a raster for the shallow part, a waterline for the
-steep rest). A cutter position belongs to the region when its footprint covers a facet in the
-range, so the region is conservative: an operation keeps every cut it would make on those
-facets, and two ranges that meet overlap along the dividing slope.
+steep rest). A cutter position belongs to the region when its contact with the part lies on a
+facet in the range (planned, M2m.8; **D160**, the owner, 2026-12-27): a position whose cutter touches no facet in
+the range, beside the part or over a facet outside it, is left out, so a slope range never cuts
+below the part's surface beside it. Two ranges that meet share the positions whose contact lies
+on the dividing slope. (A footprint rule, every position whose footprint covers a facet in the
+range, would cut a slot round a part's foot down to `heights.bottom` and can free the part.)
+A contact on the range's border, an edge or corner between a facet in the range and one outside
+it, where the cutter rolls over a part's edge, is kept only where the cutter beyond that edge
+overlaps no stock (**D166**, the owner, 2026-12-28): over air it finishes the edge, beside stock
+it would cut the slot. Why: with the strict border rule, M3's hemisphere (D53) dropped to
+98.997 % coverage, its block's edge cells reachable only by rolling over the edge. Rejected: a
+wider corpus block (the case stays unhandled on real parts), a lower D53 criterion, and a band
+around facets in the range (a new number).
 
 **What a 3D operation declares.** The oracle's `scallop_max` (oracle.md §3: "from the
 operation") is, for the setup, the largest an enabled operation declares, at least the default
@@ -942,8 +1030,14 @@ thread mill is a row of form teeth on a neck narrower than them:
 angle (60 for ISO metric threads), a crest that is flat (`crest_flat`, 0 for sharp) or rounded
 (`crest_r`), one of the two, `teeth` (1 for single-form) and, for more than one, their `pitch`;
 `neck_d` is below `d`, the flute length covers the teeth and the stickout the teeth and the
-neck. There is no drill kind: `drill` takes flat end mills until the owner decides whether a
-drill's sweep joins the oracle ([roadmap](roadmap.md), "Open").
+neck. **A drill (D151, the owner, 2026-12-27)** is a kind of its own, `{"kind": "drill", "d": 5,
+"point_angle": 118}`, with `point_angle` the tip's included angle (required: no default); only
+the `drill` operation takes it, and a hole's depth is the tip's, as a drill cycle reads Z. The
+oracle sweeps its cone tip and refuses any move in material that is not along the tool axis
+(an oracle package of its own, before the kind). Until the kind lands (M2l.22, M2l.23),
+`drill` takes flat end mills. Depth to the full diameter was rejected because the drill cycles
+and the drill operation's `bottom` both read the tip, and keeping end mills only (no kind)
+because a twist drill is the tool most holes are made with.
 
 `Cutter::profile(ρ) -> Option<z>` gives the height of the cutter's lower envelope above the tip
 at radial distance ρ, `None` beyond the radius; `Cutter::radius_at(h)` is its inverse, the
@@ -1007,8 +1101,8 @@ limit, and a cutter has no beam. A job and the tool library list lasers in `lase
   `feeds.rpm` is 0 and `feeds.plunge` is the focus steps' feed; a cutter's fields (a bottom,
   a step down, allowances, leads, a ramp or helix entry, keep-down links) are `unsupported`,
   never dropped. A laser operation is planned with its own context (`LaserContext`, no cutter
-  stands in for the laser) and linked by `link_laser`: up to `safe_z`, across and down to the
-  focus by rapids, the beam off; beam feeds are never lowered to the machine's limits (with
+  stands in for the laser) and linked by `link_laser`: up to the highest focus height on the
+  way, across and down to the focus by rapids, the beam off (D161, §3 "Rapid policy"; planned, M2m.10); beam feeds are never lowered to the machine's limits (with
   dynamic power a lower programmed feed burns more), and one above them is an error.
   `laser_line` with `onto` (a 3D part and a focus tolerance, M5.15,
   `strategy::laser::projected`) projects the curves along the tool axis (+Z only) onto that
@@ -1104,7 +1198,11 @@ The strategy measures, linking decides: a strategy reports the room it knows abo
 (`entry_room`, `lead_room`, `line_room`, `waste`), and linking chooses the entry, leads and order
 within it, or returns an error naming the room it lacks. Strategies never add entries, leads or
 rapids. A tool that cannot plunge needs a ramp or a helix; a plunge into material needs a tool
-that cuts at its centre.
+that cuts at its centre. A helix with `or_plunge` (D164 (b)) is the one exception to the error:
+where an area's first cut lacks the helix's room and the tool cuts at its centre, linking plunges
+there and says so in an info (`helix_plunged`); `op.add` writes such a helix into a new pocket or
+Z-level roughing that names no entry (`engine::new_op`, D155, D164 (a)), and the format's default
+for a job without `entry` stays a plunge.
 
 **Fixed-axis by design.** One `axis` holds for every chain; points are tip positions,
 `material_top` is a height along the axis, and `waste` is a side in the plane normal to it,
@@ -1212,9 +1310,9 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    the way each move turns the tool: a line the short way along its great circle, an arc by its
    sweep about the joint's direction (an arc whose axis turns about another line is an error).
    A hint fixes the turn count where the nearest angle would not, as at the end of an arc over
-   half a turn. A `Reorient`, a tilted axis or a hint in a `Fixed` block returns
-   `unsupported_axis_mode` from `ir::validate`, and the post returns it for a `Simultaneous`
-   block until it writes one (M7.10); nothing is silently dropped or flattened.
+   half a turn. The post and the engine judge a program with a `Simultaneous` block on the
+   setup's chain. A `Reorient`, a tilted axis or a hint in a `Fixed` block returns
+   `unsupported_axis_mode` from `ir::validate`; nothing is silently dropped or flattened.
    `Program::moved` carries a program into another frame (§12.1, the operation frame).
 3. Arcs: `|to − center| ≈ |from − center|` within 1e-6 mm after projection onto the arc plane.
    `normal` is ±`axis` (the arc lies in the plane normal to the tool axis). The post emits G17
@@ -1480,8 +1578,15 @@ Dialect {
   clearance surface unless the block is `Simultaneous`. Built (M6.13): on a dialect with a
   verified `rotary` entry (LinuxCNC), a rotary setup's file sets the joint's angle in a `G0` of
   its own right after its retract, and a `Reorient` is a `G0` with the rotary word alone, both at
-  or above the clearance height (`crates/post/src/lib.rs`); any other move that turns a rotary
-  joint is `unsupported_axis_mode`, and a dialect without the entry is `unsupported`.
+  or above the clearance height (`crates/post/src/lib.rs`); outside a `Simultaneous` block any
+  other move that turns a rotary joint is `unsupported_axis_mode`, and a dialect without the
+  entry is `unsupported`. Built (M7.10): in a `Simultaneous` block a move that turns the joint
+  is written in parts with the unwrapped rotary word (§12.1; `crates/post/src/simultaneous.rs`),
+  a rapid's parts as `G0`s that turn the joint only with Z at or above the clearance height and
+  move no Z while it turns. Built (M7.11): a feed move that turns it is written in inverse time
+  (§12.1, "Feed"; `crates/post/src/inverse.rs`) on a dialect whose `rotary.inverse_time` is
+  on, and is `unsupported` on any other. It is on for no dialect until M7.2 has checked
+  LinuxCNC's `G93` in its simulator.
 * **Errors, never omissions**: unsupported tool axis, rotary axis, inch output on a dialect
   without G20, or a feed above machine limits all return `PostError` with the op id and IR
   index.
@@ -1670,6 +1775,12 @@ again; a plan or verification the cancel interrupted is never kept. Playback's p
 cancel may stop between two steps, starts again from step 0. Checking a token changes no result
 (§10). Only the desktop app's worker sets one (the CLI and MCP do not).
 
+**Progress** (M2l.3, `engine::progress`). `Ctx::progress` is where the running command reports
+the pipeline's stage (planning or linking operation k of n, the post, the verification) and the
+operations whose plans came from the plan cache; the desktop app's worker hands each long command
+a fresh one with its token and the shell reads it through `Dispatch::progress`. The engine only
+writes it, so a report changes no result (§10).
+
 **Cycle time** (`engine::cycle_time`, M4.10). `job.run` and `gcode.verify` return `cycle_time`
 beside the report, never in it (the report is the oracle's): the program's estimated run time
 on the job's machine from the canonical motions the oracle's reader gives, per-axis
@@ -1774,9 +1885,13 @@ Part hashes use an in-crate SHA-256 (FIPS 180-4), so hashing adds no dependency.
 
 **CLI** (`apps/pathcraft-cli/src/main.rs`; its usage text lists the subcommands). Each
 friendly subcommand is one registry id (`SUBCOMMANDS`), `call <id>` reaches any id, and `mcp`
-starts the MCP server. Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}` or
-`{"ok": false, "error"}`); exit codes 0 success, 1 the command failed or a verification did not
-pass, 2 bad usage.
+starts the MCP server. `call <id> --job <file> -o <file>` runs a command of the editing session
+(`part.transform`, `op.update`, `job.edit`, …) on a job file: `job.open`, the command,
+`job.save` to the output, which may be the job file itself; a step that fails writes nothing
+(M2m.12). `call job.new <params> -o <file>` writes a new job the same way, without a job to open
+(M2n.9). Output is JSON on stdout (`{"ok": true, "value", "diagnostics"}`, with `saved`, the
+result of `job.save`, after a session call; or `{"ok": false, "error"}`); exit codes 0 success,
+1 the command failed or a verification did not pass, 2 bad usage.
 
 **Where the data comes from** (M5.28; `pathcraft_mcp::library`, its tests). The executables run
 from any directory: the built-in machine library (`machines/*.json`) and examples (every corpus
@@ -2295,7 +2410,8 @@ failure (shown, rule 2) from a cancel. Settings live in `$PATHCRAFT_CONFIG_DIR`,
 configuration directory; `recent.json` (`pathcraft.recent/1`), the tool libraries of `tool-libraries/`, `ui.json` and
 `prefs.json` (`pathcraft.prefs/1`, the Preferences: tooltips, display units, the defaults of a new
 job (its tool libraries among them) and of new operations, the order the tool libraries are listed
-in, the folders the dialogs start in; in groups with a search, `prefs.rs`, `prefs/groups.rs`) are the app's own files, and a malformed one is a
+in, the folders the dialogs start in, the G-code sender's command line of *Send to machine* (D148;
+its file goes to `pathcraft` in the platform's cache folder); in groups with a search, `prefs.rs`, `prefs/groups.rs`) are the app's own files, and a malformed one is a
 start-up notice, never a panic. **A preference never changes a program** (D120, the owner, 2026-12-13): it
 changes how the app behaves and what it shows, and it may set a default that a new job or operation
 starts with, which is then the job's own value; how a job becomes G-code is the job's and the
@@ -2473,6 +2589,14 @@ positive turn is the other way, a direction of −X ([gcode.md](gcode.md) §2 it
   range the choice is §5.1's (hints, least travel, joint order, smaller angle); `u ∥ d` takes
   the hint, else keeps the previous angle. The linear values follow as for a chain without rotary motion. Closed
   form: no iteration (§10). Two rotary joints stay `unsupported_axis_mode`.
+* **No singularity at the joint's axis (D174).** The angle comes from the pose's tool axis
+  alone, so a tip on the joint's axis, beside it or beyond it is an ordinary pose, and for a
+  joint across the tool axis no reachable axis lies along the joint. What degenerates at the
+  axis is a description of the tip by its distance ρ from the axis and its polar angle: there
+  the angle is undefined. That description belongs to the strategies that use it (the
+  `radial` policy, the unrolled plane), and each of them keeps a core around the axis
+  (`min_core`, below). Everything else states a position by its height `z` along the tool
+  axis in the operation frame, signed: `z < 0` is beyond the axis.
 * **The operation frame** of joint values `q` is the workpiece frame moved by `P(q)`
   (`kin::part_motion`). In it the tool axis is +Z and coordinates are the linear joint values,
   so what a strategy plans there is what the program's X, Y and Z words say.
@@ -2537,6 +2661,33 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   rotary axis, so one drawing serves every face of a prism. A rotary setup is verified against
   its `verify_part` or its 3D operations' part; without either it is `unsupported` (the derived
   part of D36 covers table setups only).
+* **Cuts past the axis (D174; tested in M7.24).** In an operation frame a depth is a height `z`, never a
+  radius, and the part, the fixtures and the stock are resolved there over their whole
+  extent, on both sides of the joint's axis. An indexed operation may therefore cut below
+  `z = 0`: a slot deeper than the stock's radius, a flat below the centre, a pocket through
+  the middle. Nothing is special about the far side: what lies under the cutter at any `z`
+  the path reaches is cut, as on a table, and the operation's own depth is what limits it.
+  The tool's usable length covers the distance from the clearance cylinder to the lowest
+  point, and the holder is checked against stock and part at that depth as at any other.
+  Reason: with the joint standing still the cut is a 3-axis cut, and treating the depth as a
+  radius would hide that beyond the axis the cutter meets the part's opposite face.
+* **Material across index positions (D174; planned, M7.36, M7.37, M7.39).** The generator carries its own model of the
+  material from one index position of a setup to the next: what an earlier position removed
+  is gone when a later one plans, so the later one neither feeds through air nor reports
+  material over its entries that is no longer there. It is the generator's model, never the
+  oracle's (D33), and it only ever holds at least the real material, so a plan may cut air
+  and never meets material it does not expect. A through cut from two sides uses it: the
+  first side stops short of breaking through by an allowance, and the second breaks through
+  into the open side with an overlap, so that the last material removed is not a thin sheet
+  spanning the cut. Reason: a web left between two opposing cuts deflects and can wind round
+  the tool. Two findings come with it: `weak_section` (a warning naming the place along the
+  axis where the least material connects the part to its held end) and an error for a plan
+  that cuts the part free of its held end.
+* **Two sides meet with twice the setting error (measured in M7.47).** A Y zero that misses the joint's axis by
+  `e` (D63) displaces what is cut at 0° and at 180° by `+e` and `−e`: a step of `2e` where
+  they meet, and an error in the height of the axis doubles likewise in a thickness cut from
+  two sides. The oracle judges the program on the ideal machine and cannot see it; the
+  owner's hardware check (roadmap M7.20) measures it with a slot cut from both sides.
 * A `fixed` axis other than +Z stays `unsupported_axis_mode`: on a 4-axis machine the angle
   is given, not solved for.
 
@@ -2557,7 +2708,14 @@ dialect is `unsupported`.
 * **Rounding (M7).** In a `Simultaneous` block a rounded angle moves the tip by up to
   `ρ · 0.0005° · π/180` at distance ρ from the axis. The post checks, per move, that this, the
   linear rounding and the subdivision bound together stay within `linearize_tol`, and returns
-  an error otherwise.
+  an error otherwise. **(D146)** `linearize_tol` stays the §6 value, 0.002 mm, with the
+  decimals of §6. The linear rounding is half the grid diagonal, `√3/2 · 10^-dec` mm (0.00087
+  at 3 decimals), so inch output (4 decimals, 0.0022) leaves no budget: a `Simultaneous` move
+  with rotary motion in inch is an error that says to post in mm. In mm the budget runs out
+  near ρ ≈ 130 mm, and such a move is an error naming ρ; close to that limit the subdivision
+  is very fine. More decimals were rejected because every rotary controller would first have to
+  be checked to read them, and a larger tolerance because it loosens a cut's accuracy for parts
+  a hobby 4th axis rarely holds.
 * **Feed (D67).** M6 writes no rotary feed: rotary joints move in rapids only.
   M7 writes a feed move with rotary motion in inverse time: `G93` before a run of such moves,
   `F = f / L` on every line (f: the IR's tip feed, L: the move's tip path length in the
@@ -2587,7 +2745,16 @@ generator it judges (D33):
   each reviewed);
 * M7: the swept volume of a move whose tool axis turns, the rotary feed limits, the tip speed
   of every move (inverse time included) and the reconstructed pose path in its result, which
-  engine tests compare with the IR (the oracle never reads the IR).
+  engine tests compare with the IR (the oracle never reads the IR);
+* M7 (D174): judging is correct for tool axes that do not cross the joint's axis and for cuts
+  past it, with the whole cutter, shank and holder (reasons: there the sweep of a turn is not
+  the cutter's profile turned about the axis, the tip's centre is not the cutter's point
+  nearest the axis, and the cutter's side cuts while the axis turns); removal on either side
+  of the joint's axis at an index position is attributed to the face it belongs to; and a tip
+  speed that may fall to zero inside a legal move (D156, M7.23);
+* M7 (D174): the reference's walls of a wrapped removal for each `walls` value (below), and
+  whether a program that cuts the part free of its held end, or leaves less than a limit of
+  material connecting it, is a finding of its own kind: neither is a gouge or a leftover.
 
 **Which model judges (D68).** A setup with table workholding is judged on the heightmap as in
 v1 (a thread mill's moves on the tri-dexel stock, D90), a rotary setup on the tri-dexel stock.
@@ -2606,8 +2773,8 @@ axis, the second is arc length at `r_w`, heights are radial distances from that 
 The joint is the setup's rotary workholding joint; profile, pocket, drill, engrave and the
 laser's operations wrap, the other kinds are `unsupported_axis_mode`.
 
-* **The map (D145).** The drawing's point `(x, σ)` at height `h` lies at
-  `O + x·u + (r_w − h)·R_u(−σ/r_w)·Ẑ`: `O` is the WCS origin, which lies on the axis (D63),
+* **The map (D145).** The drawing's point `(x, σ)` at height `h` (radial, negative below the
+  surface) lies at `O + x·u + (r_w + h)·R_u(−σ/r_w)·Ẑ`: `O` is the WCS origin, on the axis (D63),
   `u` the joint's unit direction from the machine with its sign, `R_u(θ)` the turn by θ about
   `u`. So `σ = 0` is the top (+Z), and the point at `σ` is under the tool when the joint stands
   at `a = σ/r_w` rad, kin's convention for a part-side joint (tool axis `R_u(−a)·Ẑ`). Seen from
@@ -2618,10 +2785,54 @@ laser's operations wrap, the other kinds are `unsupported_axis_mode`.
 
 * The 2D strategies plan on the unrolled plane, and the result is mapped to poses with the
   tool axis through and perpendicular to the rotary axis. A wall is therefore parallel to the
-  tool axis where it was cut, not radial: a slot keeps its width at every depth.
-* On the unrolled plane the cutter's footprint is not a circle: across the axis it is
-  `r_w·asin(R/r_w)` wide instead of R. The strategies plan with the circle and return an error
-  when the difference, about `R³/(6·r_w²)`, exceeds 0.005 mm, naming the largest tool that fits.
+  tool axis at the angle where it was cut, not radial. A slot one tool wide keeps its width
+  at every depth. A slot of width `w` along the axis cut with a tool of radius `R < w/2`
+  does not: each wall leans by `(w/2 − R)/r_w` radians from the slot's mid-plane, so the slot
+  narrows with depth (6 mm wide and 2 mm deep at `r_w` = 20 mm with a Ø3 tool: 0.30 mm).
+* **Walls (D174; planned, M7.31, M7.35).** `walls: tool | parallel | radial` (optional, default `tool`; additive,
+  D27) names the wall a wrapped profile or pocket cuts along an edge. `tool` is the wall
+  above. `parallel` keeps the joint at the angle of the feature's centre and reaches the
+  walls with the linear axis across the joint (Y for A about X), so the walls of a slot along
+  the axis are parallel to each other at every depth; it is an indexed cut at that angle with
+  the wrapped drawing as its drawing. `radial` takes the joint's angle from the drawing's
+  point and shifts the tool by its radius along the edge's normal in the tangent plane; the
+  shift's part around the axis is a travel of that same linear axis, and the wall contains
+  the radial line through the edge: exact for an edge along the axis or around it, and within
+  a declared error for an oblique one, whose wall twists with depth. Both need that linear
+  axis to reach across the joint's axis by the shift, which the post's envelope check holds.
+  Reason: the `tool` wall is neither of the two a drawing usually means, a keyway's or a
+  spline's and roller groove's.
+* **The seam and curves that run all the way round (D174; planned, M7.27–M7.30).** The cylinder is the unrolled
+  plane taken modulo the circumference `P = 2π·r_w`. Curves whose ends coincide modulo `P`
+  are one curve, so a region drawn split at the seam is one region. A closed curve on the
+  cylinder either bounds a patch (it unrolls to a closed curve, wherever the seam falls) or
+  runs once round the axis (it unrolls to an open curve whose ends differ by `P`: a periodic
+  curve). A region that runs all the way round lies between two periodic curves: a ring
+  groove, a cam track. A periodic curve has no inside; the side a profile cuts is named along
+  the axis. The planar offset runs on three periods of the drawing and its middle period is
+  kept, so no offset algorithm of the cylinder's own is needed. Each pass along a periodic
+  curve turns the joint one whole turn the same way; on a `Continuous` joint (D66) the passes
+  of one depth join into one helix, on a limited joint they alternate. A region that spans
+  more than `P` is an error.
+* **Depth (D174; planned, M7.25, M7.26).** A wrapped profile, pocket or engraving keeps its floor at least
+  `min_core` from the joint's axis (an optional field of the operation, mm, whose default
+  the owner decides in M7.25; additive, D27), and a floor nearer is an error naming it: at the
+  axis the unrolled plane ends, and a turn of the joint with the cutter there parts the
+  workpiece. A wrapped drill moves along its tool axis only, with the joint still, so its
+  depth is measured along the tool and may pass the axis and leave the far side (a cross
+  hole through the diameter); it is not held to `min_core`.
+* On the unrolled plane the cutter's footprint is not a circle: across the axis a cutter of
+  radius `R` covers `r·asin(R/r)` of arc length at the radius `r` it cuts at, instead of `R`.
+  The strategies plan with the circle and return an error when the difference,
+  `r·asin(R/r) − R` (about `R³/(6·r²)`), exceeds 0.005 mm, naming the largest tool that fits.
+  **(D175)** The difference is judged at the smallest radius the cut reaches, `r = r_w + h`
+  for the lowest height `h` of its chains, not at `r_w`: it grows as `r` shrinks, so this is
+  the stricter of the two, by about `(r_w/r)²` (at `r_w` = 20 mm a cut 5 mm deep takes a tool
+  up to Ø3.77 instead of Ø4.57). Reason: an edge met below the wrap cylinder (a pocket inside
+  a pocket) has its wall error at the radius where it is met, and one rule that holds at
+  every depth is simpler to state and to verify than one per edge. Judging at `r_w` was
+  rejected because it is right only for edges that start at the surface. A drill moves along
+  its tool axis only and is not held to it.
 * What a wrapped job without `verify_part` is verified against is the reference's (D36, an
   oracle path): the cylinder minus the wrapped removals with such walls.
 * **The floor (D144)** of a wrapped removal at depth `d` is the cylinder `ρ = r_w − d`, and
@@ -2637,21 +2848,97 @@ laser's operations wrap, the other kinds are `unsupported_axis_mode`.
   word, which the controller's joint interpolation follows exactly, and chords it otherwise.
 
 **`Simultaneous` (M7).** The strategy output gains a chain type with a `Pose` and joint hints
-per point (§3, "Fixed-axis by design"); `policy` names how the axis is chosen, `radial` (the
-tool axis through and perpendicular to the rotary axis) being the one a 4-axis machine with a
-fixed spindle offers. Rotary roughing and finishing drop the cutter along radial lines, so the
+per point (§3, "Fixed-axis by design"); `policy` names how the axis is chosen (the policies
+are listed after this paragraph). Rotary roughing and finishing drop the cutter along radial lines, so the
 drop-cutter takes any axis (§3). They are the operation kinds `rotary_rough` (radial levels
 from cylinder stock, `stepover` a fraction of the diameter) and `rotary_finish` (`stepover`
 in mm), each with `passes: around | along`; they take the `simultaneous` axis and it takes
-nothing else.
+nothing else. Rotary finishing's pose chains start on the surface, their `material_above`
+the stock's largest distance from the axis above the first point, so linking enters them along
+the tool axis (a rapid to its standoff, a plunge at the plunge feed, refused for a tool that
+cannot plunge), and end with a radial move out to that distance. A part reaching beyond the
+stock is an error. With no in-process material read for a turning tool axis, rotary finishing
+takes the material before it as that whole cylinder, which its shank and holder stay outside
+(`crates/strategy/src/rotary_finish/`).
+
+* **Policies (D174; `offset` and `lean` planned in M7.31 and M7.33, `accessible` in M7.41–M7.45).** A machine with one rotary joint across its spindle has one free
+  orientation: the tool axis may be any direction perpendicular to the joint, wherever the
+  tip is, and a tilt along the joint is unreachable (`kin`'s `Unreachable`). A tool axis that
+  passes the joint's axis at the signed distance `d` and one that leans by the angle `β`
+  from the radial line through its tip are the same thing, `d = ρ·sin β`; the linear axis
+  across the joint carries `d`, and it and the tool axis's own linear axis move with the
+  joint whenever `d` or the tip's height changes. The policies, all additive (D27):
+  * `radial`: `d = 0`, the default. The only policy that needs no travel across the joint and
+    no accessibility computation, and whose passes around the axis at one depth are single
+    exact machine moves.
+  * `offset { d }` (mm): a constant `d`. A pass at a constant height is still one exact
+    helix. The tip cannot come nearer the axis than `|d|`, and as ρ nears `|d|` the lean
+    turns without bound per millimetre of ρ, so a tip at `ρ < 2·|d|` is an error (there the
+    lean passes 30°). With `|d|` above the cutter's radius `R` a flat cutter reaches the
+    floor radius `ρ_f` at the height `z = √(ρ_f² − (|d| − R)²)`.
+  * `lean { angle }` (degrees from radial, signed): a constant `β`, so `d` follows ρ.
+  * `accessible { prefer: radial | normal, max_lean, max_contact, margin }` (degrees): the
+    axis is chosen per point from the directions that reach it. At a surface point with
+    normal `n` those are, first, the directions within `max_contact` of `n`: with `n_⊥` the
+    part of `n` across the joint and `θ_n` its direction, `|θ − θ_n| ≤ acos(cos(max_contact)
+    / |n_⊥|)`, none where `|n_⊥| < cos(max_contact)`; second, within `max_lean` of radial;
+    third, those at which the cutter, shank and holder dropped along them are free of the
+    part, the fixtures and the generator's carried material, tested at a fixed set of
+    angles. The axis is the preferred direction held inside that band less `margin`, then
+    smoothed along the pass by a fixed number of averaging sweeps that never leave the
+    band, within the joint's rate at the pass's feed, and without reversing the joint
+    inside a pass where the band allows. Where the band is empty the chain ends, and the
+    area is the warning `unreachable` with its reason (contact, lean limit or collision);
+    `lean_limited` names where `max_lean` held the axis. Nothing is chosen at random (§10).
+  A wall or a region that needs its own axis is its own operation with a selection; there is
+  no per-region field. `rotary_finish` takes every policy; `rotary_rough` takes `radial`
+  only, because an offset flat cutter's floor on a pass around the axis rises toward the
+  walls by about `d²/(2z)` and gains nothing on radial levels. A part with places no radial
+  tool reaches is roughed at index angles chosen as a cover of the same bands, with the
+  carried material (above). Reasons: a part whose faces look toward the axis, or lie behind
+  a neighbouring branch, has no radial access there, and a thin section on the axis meets a
+  radial tool far from the tool's tip over most of its outline; a random or per-point choice
+  without smoothing was rejected because it leaves marks and is not deterministic.
+* **What stays as it is for every policy.** The joint's angle of a pose comes from its axis
+  alone, the deviation bound below holds with ρ the tip's own distance from the joint's
+  axis, the tool axis of a joint-linear move is exact, inverse time's `F = f / L` uses the
+  tip's true path, and the clearance cylinder's rule is stated in the height along the tool
+  axis, so it holds at any `d`. What changes is that the linear axes travel much further
+  than the tip does in the part, so `feed_limited` acts on ordinary moves.
+* **A core around the axis (planned, M7.25).** `rotary_finish` and `rotary_rough` keep the tip at least
+  `min_core` from the joint's axis (as for wrapped work, above) under `radial` and `lean`,
+  and return an error below it: a pass around the axis there parts the workpiece, and a move
+  that turns the joint with the tip on the axis has no tip travel for inverse time to divide
+  by.
 
 * **Joint-space subdivision.** The controller interpolates joints linearly. For one rotary
   joint the written path leaves the IR's line by at most `(Δa²·ρ + 2·Δa·|Δx|)/8` (Δa: the
   joint's turn in radians, ρ: the largest distance of the move's tip from the axis, Δx: the
   move's linear travel). The post splits a move into the fewest equal parts for which this
   bound and the rounding stay within `linearize_tol`: a count from a closed form, never a
-  search (§10). Every written end point is the `ik` of a point of the IR path.
+  search (§10). Every written end point is the `ik` of a point of the IR path, so a part's
+  linear travel is bounded by the IR's travel plus the turn at ρ (`Δx ≤ |Δp| + Δa·ρ`), and an
+  arc's parts add their chords' sagitta. The rounding is the written grid's: half its diagonal
+  for X, Y and Z, and the angle's half step at ρ; the parts get what is left of
+  `linearize_tol` (the dialect table's), and a move with nothing left is an error, as is every
+  move that turns the joint in inch output (4 decimals: 0.0022 mm of linear rounding; D146,
+  open).
 * Hints carry the unwrapped angle, so a path that winds around the part keeps its turn count.
+* **Linking pose chains** (`linking::pose`) writes the `Simultaneous` block in the workpiece
+  frame, every move checked on the machine's chain as it is built. A chain is entered down
+  its tool axis from the cylinder's tangent height: a rapid to the standoff above the material
+  the chain reports over its entry, then a plunge (from the cylinder when it reports none).
+  Ramps and helices are `unsupported`. A link runs at the tangent height as an arc about the
+  joint's line: the joint and the linear axis along the line move together, and the post
+  writes it as one line. The link's end carries the joint's angle as a hint. A wrapped
+  operation's line leads continue the chain on the unrolled plane, as helices; lead arcs stay
+  `unsupported` until linking chords them (D147, below). Feeds are lowered to the joints'
+  rates with `feed_limited`.
+* **Leads on pose chains (D147).** Linking lays a pose chain's leads out on the unrolled plane,
+  within the room the chain reports. A lead arc there is no single machine move once wrapped,
+  so linking chords it into joint-linear lines within the dialect's `linearize_tol`, the
+  budget every other joint-linear approximation uses. The oracle's arc chord limit was rejected
+  because the generator does not take the oracle's tolerances (D33).
 * A G2/G3 block never carries a rotary word (§7).
 
 **Research first.** M6.1 and M7.1 collect, from controller documentation and papers only

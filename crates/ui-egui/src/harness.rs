@@ -252,6 +252,14 @@ impl crate::files::Settings for MemSettings {
         self.files.0.borrow().contains_key(path)
     }
 
+    /// A folder is there when a file is in it.
+    fn is_dir(&self, path: &str) -> bool {
+        let dir = path.trim_end_matches(['/', '\\']);
+        self.files.0.borrow().keys().any(|f| {
+            f.len() > dir.len() + 1 && f.starts_with(dir) && f[dir.len()..].starts_with(['/', '\\'])
+        })
+    }
+
     fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
         if let Some(e) = self.fail.borrow().clone() {
             return Err(e);
@@ -492,9 +500,10 @@ pub fn controlled<'a>(c: crate::control::Controlled) -> Harness<'a, crate::contr
     h
 }
 
-/// The buttons that may be on screen twice, one action under one name in two places: none
-/// (D62: an action has one home; *Simulate* is the 3D view's alone, M2f.6).
-const SHOWN_TWICE: [&str; 0] = [];
+/// The buttons that may be on screen twice, one action under one name in two places (D62: an
+/// action has one home; *Simulate* is the 3D view's alone, M2f.6): *Send to machine*, which
+/// D148 puts in the ribbon and in the Program's inspector (M2k.1).
+const SHOWN_TWICE: [&str; 1] = [crate::send::SEND];
 
 /// One step of a [`Script`]: the label of the widget the user worked, and the commands the
 /// step ran (a range of [`Shell::log`]).
@@ -985,6 +994,27 @@ pub fn solid_face_pos(shell: &mut Shell, part: &str, face: usize) -> Option<egui
     })
 }
 
+/// Where edge `edge` of solid `part` is on the 3D view's canvas, as drawn last frame, while a
+/// chamfer's edges are chosen (M2j.17): the middle of one of its chords, where a pick finds
+/// that edge. `None` when the edge is nowhere in front or no edges are being chosen.
+pub fn solid_edge_pos(shell: &mut Shell, part: &str, edge: usize) -> Option<egui::Pos2> {
+    let middles: Vec<[f64; 3]> = shell
+        .view()
+        .pick_scene()?
+        .edge_lines(part, edge)
+        .into_iter()
+        .map(|[a, b]| [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0))
+        .collect();
+    let want = crate::view3d::pick::Picked::Edge {
+        part: part.to_owned(),
+        edge,
+    };
+    middles.into_iter().find_map(|m| {
+        let pos = shell.view().screen_pos(m)?;
+        (shell.view_mut().pick_at(pos).as_ref() == Some(&want)).then_some(pos)
+    })
+}
+
 /// Where the offered facet of solid `part` whose outward normal is `normal` (the scene's frame,
 /// snapped) is on the 3D view's canvas, as drawn last frame, while that part is laid flat
 /// (M2e.6, M2g.7): its centroid, when a pick there finds that facet. `None` when no offered
@@ -1263,6 +1293,14 @@ pub fn build_pocket_job_to(
     s.choose("Entry", "Helix");
     s.type_into("Helix radius (mm)", "2");
     s.type_into("Helix angle (deg)", "3");
+    // The corpus job's helix errs where it has no room (it predates D164's fallback): the
+    // switch a new pocket's helix starts with on goes off.
+    if s.h
+        .query_by_label("Plunge where the helix does not fit")
+        .is_some_and(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+    {
+        s.click("Plunge where the helix does not fit");
+    }
     s.click("Add the operation");
     if s.shell().selection() != &Selection::Op("pocket".into()) {
         return Err(format!(

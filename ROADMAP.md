@@ -43,6 +43,10 @@ has every package done.
 | M2h | UI review 5: material kind optional, feeds from the tool, the cylinder in the setup form and *Fit to part*, lay flat on every planar face, *Align with stock*, toolpath display in the job tree, waterline on faces and by region, `retract: minimum` | packages done; closes with the owner's walkthrough sign-off | — |
 | M2i | UI review 6: *Close job*, the colour key as the toolpath switch, the tool library as the one source of a job's tools (D119), several libraries, the library window with its drawing, preferences in groups that never change a program (D120), autosave, the defaults of new operations and jobs | packages done; closes with the owner's walkthrough sign-off | — |
 | M2j | Machining picked faces: pocket, profile with tabs and chamfer from the faces of a 3D part picked in the 3D view, and a chamfer from its picked edges, for the owner's tealight star | under way | — |
+| M2k | Send to machine (the verified program opened in the user's own sender, D148) and triangular tabs (D149) | under way | — |
+| M2l | The owner's review of the examples and the usability review: examples that load, the 1280×800 layout, progress, stock for drawings, fixtures, simulation, located diagnostics, links within a level | under way | — |
+| M2m | The owner's ruler: raster on picked faces, slope regions by contact, the projected laser made in the app and its focus verified, laser travel near the work, scrap outside a cut-out | under way | — |
+| M2n | The app reaches the job format: a machine editor, engraved text, a part's file replaced, the tool holder, floor clearing that follows its carving, nesting keep-outs, ignored fields refused | under way | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | complete | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |

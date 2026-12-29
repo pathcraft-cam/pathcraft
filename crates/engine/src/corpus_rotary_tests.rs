@@ -219,3 +219,183 @@ fn every_rotary_corpus_program_reads_back_as_its_ir() {
         assert!(moves > 10, "{name}: {moves} moves");
     }
 }
+
+/// M7.10: a program with a Simultaneous block is judged on the setup's kinematic chain
+/// (`ir::validate_on_chain`), on the hex bar's rotary setup. A rigid turn about +Y is valid
+/// geometry, which `ir::validate` accepts, and a turn the machine's A axis (about X) cannot
+/// make, which only the chain's check refuses; without a machine the block is not judged.
+#[test]
+fn a_simultaneous_program_is_judged_on_the_setups_chain() {
+    use pathcraft_geom::Pose;
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_geom::Vec3;
+    use pathcraft_ir::AxisMode;
+    use pathcraft_ir::Block;
+    use pathcraft_ir::Item;
+    use pathcraft_ir::Move;
+    use pathcraft_ir::MoveKind;
+    use pathcraft_ir::OpRef;
+    use pathcraft_ir::Program;
+    use pathcraft_ir::Shape;
+    use pathcraft_ir::SpindleDir;
+
+    let ctx = crate::corpus_tests::ctx();
+    let loaded = load::load_job(
+        &ctx,
+        &load::JobSource {
+            path: Some("corpus/49-hex-bar/job.json".to_owned()),
+            job: None,
+            session: false,
+        },
+    )
+    .unwrap();
+    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+    let machine = pipeline::machine(&ctx, &loaded).unwrap().clone();
+    let setup = &loaded.job.setups[g.setup_index];
+    let s = g.start.p;
+    let program = |items: Vec<Item>| Program {
+        setup: setup.id.clone(),
+        blocks: vec![Block {
+            source: OpRef {
+                op_id: "op-1".into(),
+                region: None,
+            },
+            axis_mode: AxisMode::Simultaneous,
+            items,
+        }],
+    };
+    let mut items = vec![
+        Item::ToolChange {
+            tool: "t1".into(),
+            number: 1,
+        },
+        Item::Spindle {
+            rpm: 18000.0,
+            dir: SpindleDir::Cw,
+        },
+    ];
+    // Valid: a move that keeps the axis.
+    items.push(Item::Move(Move {
+        kind: MoveKind::Rapid,
+        shape: Shape::Line,
+        to: Pose::new(s + Vec3::new(10.0, 0.0, 0.0), g.start.axis),
+        hint: vec![],
+    }));
+    let valid = program(items.clone());
+    pipeline::validate_program(&valid, g.start, Some(&machine), setup).unwrap();
+    // A quarter turn about +Y through the origin, the tool axis turning with the tip.
+    let from = s + Vec3::new(10.0, 0.0, 0.0);
+    items.push(Item::Move(Move {
+        kind: MoveKind::Rapid,
+        shape: Shape::Arc {
+            center: Vec3::ZERO,
+            normal: UnitVec3::Y,
+            ccw: true,
+            turns: 0,
+        },
+        to: Pose::new(Vec3::new(from.z, from.y, -from.x), UnitVec3::X),
+        hint: vec![],
+    }));
+    let turning = program(items);
+    pathcraft_ir::validate(&turning, g.start).unwrap();
+    let e = pipeline::validate_program(&turning, g.start, Some(&machine), setup).unwrap_err();
+    assert_eq!(e.code, crate::code::INVALID_TOOLPATH, "{e:?}");
+    assert_eq!(e.diagnostics.len(), 1, "{e:?}");
+    let e = pipeline::validate_program(&valid, g.start, None, setup).unwrap_err();
+    assert_eq!(e.code, crate::code::UNSUPPORTED_AXIS_MODE, "{e:?}");
+}
+
+/// M7.10's simultaneous golden (`crates/post/tests/golden/linuxcnc/simultaneous-wrapped-slots.nc`)
+/// verified by the oracle, so a change to it is gated: the hex bar's rotary setup on the
+/// corpus's 4-axis LinuxCNC machine (A about -X, as the golden's machine), with the stock and
+/// clearance the golden was written for: round stock of radius 26 from x 5 to 50 on the A axis,
+/// the clearance cylinder at radius 30, the program starting on it above the origin. The part
+/// (the hex bar, within radius 4.1) lies inside the slots' floor at radius 24, so nothing may
+/// gouge; the slots leave stock the part does not ask for (`unexpected_leftover` warnings).
+/// No finding blocks: the turns on the clearance cylinder (`G0 X.. A..`, one line each), the
+/// cuts at A 0, 90 and 540 (written A540 for 540.0004°) and the unwrapped words included.
+#[test]
+fn the_simultaneous_golden_passes_the_oracle() {
+    let (file, input) = golden_input();
+    let text = include_str!("../../post/tests/golden/linuxcnc/simultaneous-wrapped-slots.nc");
+    let report = verify(&file, text.to_owned(), &input);
+    assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
+    assert!(text.contains("\nG0 X20 A90\n") && text.contains("\nG0 X15 A450\n"));
+}
+
+/// Oracle issue #160: a retract along the tool axis over the stock at an angle other than a
+/// multiple of 90° is blocked as a rapid across the part, since the oracle compares the
+/// retract's distance from the tool axis, a round-off residual, with exactly 0. The golden with
+/// its last slot at A450.5 instead of A540: its retract (`G0 Z30` at line 28) must pass once
+/// #160 is fixed; un-ignore this test then.
+#[test]
+#[ignore = "oracle #160"]
+fn a_retract_along_the_tool_axis_at_any_angle_passes_the_oracle() {
+    let (file, input) = golden_input();
+    let text = include_str!("../../post/tests/golden/linuxcnc/simultaneous-wrapped-slots.nc")
+        .replace("\nG0 A540\n", "\nG0 A450.5\n");
+    let report = verify(&file, text, &input);
+    assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
+}
+
+/// M7.11's inverse-time golden (`crates/post/tests/golden/linuxcnc/simultaneous-inverse-time.nc`)
+/// verified by the oracle on M7.10's golden's setup (`golden_input`) with the golden's own
+/// stock, round of radius 12 from x 5 to 25: no finding blocks, the oracle reads each `G93`
+/// line as inverse time, and the tip's average speed it reconstructs on each is the IR's feed
+/// (300 and 200 mm/min: the helix and the turn) within 1 % (M7's exit criterion, on the
+/// average, D156).
+#[test]
+fn the_inverse_time_golden_passes_the_oracle_at_the_irs_feeds() {
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_geom::Vec3;
+    use pathcraft_oracle::StockShape;
+
+    let (file, mut input) = golden_input();
+    input.stock = StockShape::Cylinder {
+        base: Vec3::new(5.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 12.0,
+        length: 20.0,
+    };
+    // A 1 mm cell (D111, a quick test): the oracle sweeps a turning feed move in pieces of
+    // cell / 20, so the cost grows with the cube of the cell's inverse; at 1 mm the program's
+    // 180° of turning feed moves take about 11 s in a debug build (78 s at 0.5 mm, the cell of
+    // the oracle's own tests, `oracle/tests/rotary_feed.rs`; over half an hour at the owner's
+    // 0.05 mm). The tip speeds do not depend on the cell: the oracle reads them from the joints.
+    input.resolution.cell = 1.0;
+    let text = include_str!("../../post/tests/golden/linuxcnc/simultaneous-inverse-time.nc");
+    let report = verify(&file, text.to_owned(), &input);
+    assert!(blocks(&report).is_empty(), "{:?}", blocks(&report));
+    let speeds: Vec<f64> = report
+        .motion
+        .iter()
+        .filter(|r| r.feed_mode == "inverse_time")
+        .map(|r| r.tip_speed_mm_min)
+        .collect();
+    assert_eq!(speeds.len(), 2, "{:?}", report.motion);
+    for (speed, f) in speeds.iter().zip([300.0, 200.0]) {
+        assert!((speed - f).abs() <= 0.01 * f, "{speed} for {f}");
+    }
+}
+
+/// The oracle's input for M7.10's and M7.11's simultaneous goldens (above).
+fn golden_input() -> (ProgramFile, VerifyInput) {
+    use pathcraft_geom::UnitVec3;
+    use pathcraft_geom::Vec3;
+    use pathcraft_oracle::Clearance;
+    use pathcraft_oracle::StockShape;
+
+    let (file, mut input) = hex_bar(|_| {});
+    input.stock = StockShape::Cylinder {
+        base: Vec3::new(5.0, 0.0, 0.0),
+        axis: UnitVec3::X,
+        radius: 26.0,
+        length: 45.0,
+    };
+    let Clearance::Cylinder { radius, .. } = &mut input.expect.clearance else {
+        panic!("a rotary setup has a clearance cylinder");
+    };
+    *radius = 30.0;
+    input.start = Vec3::new(0.0, 0.0, 30.0);
+    (file, input)
+}

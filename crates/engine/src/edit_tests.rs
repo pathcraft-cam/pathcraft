@@ -172,8 +172,9 @@ fn random_edit(rng: &mut Rng, ctx: &Ctx) -> (&'static str, Value, bool, Option<&
                     2 => {
                         json!({ "name": format!("pass {}", rng.below(100)), "enabled": rng.chance(80) })
                     }
+                    // A drill takes no step down (D165).
                     3 if kind != "facing" => {
-                        json!({ "heights": { "bottom": -rng.eighths(1.0, 12.0), "step_down": if rng.chance(50) { json!(null) } else { json!(rng.eighths(0.5, 3.0)) } } })
+                        json!({ "heights": { "bottom": -rng.eighths(1.0, 12.0), "step_down": if kind == "drill" || rng.chance(50) { json!(null) } else { json!(rng.eighths(0.5, 3.0)) } } })
                     }
                     3 => json!({ "heights": { "step_down": rng.eighths(0.5, 3.0) } }),
                     4 => {
@@ -188,6 +189,10 @@ fn random_edit(rng: &mut Rng, ctx: &Ctx) -> (&'static str, Value, bool, Option<&
                         let mut c = json!({ "kind": k });
                         if to != "facing" {
                             c["heights"] = json!({ "bottom": -rng.eighths(1.0, 12.0) });
+                        }
+                        // A drill takes no step down (D165): the merge patch removes one.
+                        if to == "drill" {
+                            c["heights"]["step_down"] = json!(null);
                         }
                         return (
                             "op.update",
@@ -458,7 +463,8 @@ fn rejected_edits_point_at_the_problem() {
     assert_eq!(
         e.location,
         Some(Location::Job {
-            pointer: "/setups/0/operations/2/kind/pocket/stepover".into()
+            pointer: "/setups/0/operations/2/kind/pocket/stepover".into(),
+            at: None,
         })
     );
     let e = r
@@ -803,4 +809,159 @@ fn close_leaves_no_job_open_and_guards_unsaved_edits() {
     );
     r.invoke(&mut ctx, "job.open", json!({ "path": JOB_PATH }))
         .unwrap();
+}
+
+/// M2n.5: `job.rename` of a carving takes the pocket linked to it along. Corpus 32's `carve`
+/// with a pocket that clears its floor (`pocket.clears`): `job.references` lists the link, the
+/// rename to `carve2` changes it with the id in one step, the job stays valid, and undo gives
+/// the file back byte for byte.
+#[test]
+fn renaming_a_carving_renames_the_pocket_linked_to_it() {
+    let text = std::fs::read_to_string("../../corpus/32-vcarve-flat-drawing/job.json").unwrap();
+    let mut job: Value = serde_json::from_str(&text).unwrap();
+    let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+    ops.remove(1);
+    ops[0]["kind"]["pocket"] = json!({ "clears": "carve" });
+    ops[0].as_object_mut().unwrap().remove("geometry");
+    ops[0]["heights"] = json!({ "step_down": 1 });
+    let r = Registry::new();
+    let host = MemHost::default();
+    let machine = Machine::from_json(MACHINE).unwrap();
+    job["machine"] = json!({ "ref": { "id": machine.id } });
+    let machines = BTreeMap::from([(machine.id.clone(), machine)]);
+    let text = pathcraft_job::Job::from_json(&job.to_string(), &machines)
+        .unwrap()
+        .to_json();
+    host.0
+        .borrow_mut()
+        .insert(JOB_PATH.into(), text.clone().into_bytes());
+    let mut ctx = Ctx::new(Box::new(host.clone()), machines);
+    r.invoke(&mut ctx, "job.open", json!({ "path": JOB_PATH }))
+        .unwrap();
+    let link = "/setups/0/operations/0/kind/pocket/clears";
+    let refs = r
+        .invoke(
+            &mut ctx,
+            "job.references",
+            json!({ "kind": "operation", "id": "carve" }),
+        )
+        .unwrap();
+    assert_eq!(
+        refs["value"],
+        json!({ "id": "/setups/0/operations/1/id", "references": [link] })
+    );
+    let v = r
+        .invoke(
+            &mut ctx,
+            "job.rename",
+            json!({ "kind": "operation", "from": "carve", "to": "carve2" }),
+        )
+        .unwrap();
+    assert_eq!(depth(&ctx), (1, 0));
+    let changed = v["value"]["changed"].as_array().unwrap();
+    assert!(changed.contains(&json!(link)), "{changed:?}");
+    let now = ctx.session.job.as_ref().unwrap().job().clone();
+    assert_eq!(now.setups[0].operations[1].id, "carve2");
+    assert!(matches!(
+        &now.setups[0].operations[0].kind,
+        pathcraft_job::OpKind::Pocket(p) if p.clears.as_deref() == Some("carve2")
+    ));
+    r.invoke(&mut ctx, "job.validate", json!({ "session": true }))
+        .unwrap();
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+    assert_eq!(bytes(&ctx), text);
+}
+
+/// M2l.18 (D165 with D155): a pocket added with the default helix entry turns into a drill with
+/// `op.update`: the entry, which a drill does not read, goes with the pocket, and an info names
+/// it; undo brings the pocket back with its helix. A change that sets such a field itself is
+/// still refused (the seed-3 random edit of the merge queue).
+#[test]
+fn a_kind_change_drops_the_fields_the_new_kind_ignores() {
+    let (mut ctx, _, _) = open_ctx();
+    let r = Registry::new();
+    let pocket = json!({
+        "id": "p", "tool": "flat6", "kind": { "pocket": {} },
+        "heights": { "bottom": -2.0, "step_down": 1.0 },
+        "feeds": { "rpm": 18000, "cut": 1200, "plunge": 300 }
+    });
+    r.invoke(&mut ctx, "op.add", json!({ "op": pocket }))
+        .unwrap();
+    let get = |ctx: &mut Ctx| {
+        let v = r.invoke(ctx, "job.get", json!({})).unwrap();
+        let ops = v["value"]["job"]["setups"][0]["operations"].clone();
+        ops.as_array()
+            .and_then(|o| o.iter().find(|x| x["id"] == "p").cloned())
+            .unwrap()
+    };
+    let helix = get(&mut ctx)["linking"]["entry"].clone();
+    assert!(helix.get("helix").is_some(), "{helix}");
+
+    let v = r
+        .invoke(
+            &mut ctx,
+            "op.update",
+            json!({ "id": "p", "changes": {
+                "kind": { "pocket": null, "drill": { "clearance": 3, "cycle": { "peck": { "depth": 0.875 } } } },
+                "heights": { "step_down": null }
+            } }),
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let op = get(&mut ctx);
+    assert_eq!(op["linking"]["entry"], json!("plunge"), "{op}");
+    let notes: Vec<&Value> = v["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| d["code"] == code::KIND_CHANGE_DROPPED)
+        .collect();
+    assert_eq!(notes.len(), 1, "{}", v["diagnostics"]);
+    assert_eq!(notes[0]["severity"], "info");
+    assert!(
+        notes[0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("`linking.entry`") && m.contains("`drill`")),
+        "{}",
+        notes[0]
+    );
+    // At the field's pointer in the job: the pocket was added last, after the base job's.
+    let n = r.invoke(&mut ctx, "job.get", json!({})).unwrap()["value"]["job"]["setups"][0]
+        ["operations"]
+        .as_array()
+        .map_or(0, Vec::len);
+    assert_eq!(
+        notes[0]["location"],
+        json!({
+            "kind": "job",
+            "pointer": format!("/setups/0/operations/{}/linking/entry", n - 1)
+        }),
+        "{}",
+        notes[0]
+    );
+    let drilled = get(&mut ctx);
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+    assert_eq!(get(&mut ctx)["linking"]["entry"], helix);
+    // Redo: the drill again, without the entry.
+    r.invoke(&mut ctx, "job.redo", json!({})).unwrap();
+    assert_eq!(get(&mut ctx), drilled);
+    r.invoke(&mut ctx, "job.undo", json!({})).unwrap();
+
+    // Setting an ignored field in the same change is refused, naming it.
+    let e = r
+        .invoke(
+            &mut ctx,
+            "op.update",
+            json!({ "id": "p", "changes": {
+                "kind": { "pocket": null, "drill": { "clearance": 3, "cycle": { "peck": { "depth": 0.875 } } } },
+                "heights": { "step_down": null },
+                "linking": { "entry": { "helix": null, "ramp": { "angle": 3 } } }
+            } }),
+        )
+        .unwrap_err();
+    assert!(
+        e.diagnostics
+            .iter()
+            .any(|d| d.code == pathcraft_job::code::IGNORED_FIELD),
+        "{e:?}"
+    );
 }

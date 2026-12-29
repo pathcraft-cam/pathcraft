@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 mod links;
+mod region;
 mod turning;
 pub use links::OpAt;
 
@@ -289,6 +290,13 @@ impl Job {
                 e.invalid(
                     ptr(&at, "transform"),
                     "the linear part must be invertible (its determinant is zero, so the part would collapse)",
+                );
+            }
+            // A page is a drawing's (M2m.13); a solid has none.
+            if p.anchor.is_page() && !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg) {
+                e.invalid(
+                    ptr(&at, "anchor"),
+                    "only a drawing (DXF or SVG) has a page; anchor a solid at a point of its box",
                 );
             }
             if let Some(turns) = &p.nest_rotations {
@@ -691,6 +699,44 @@ impl Job {
                 Some(_) => {}
             }
         }
+        let plain_z = matches!(s.workholding, Workholding::Table)
+            && s.operations
+                .iter()
+                .all(|o| matches!(o.tool_axis, ToolAxis::Fixed(a) if a == [0.0, 0.0, 1.0]));
+        if !s.verify_ignore.is_empty() && !plain_z {
+            e.push(
+                code::UNSUPPORTED_AXIS_MODE,
+                ptr(at, "verify_ignore"),
+                "declared regions lie in the workpiece XY plane and need a setup cut along +Z (roadmap M6)",
+            );
+        }
+        for (i, r) in s.verify_ignore.iter().enumerate() {
+            let ra = ptr(&ptr(at, "verify_ignore"), i);
+            if let Some(top) = r.top
+                && !top.is_finite()
+            {
+                e.invalid(
+                    ptr(&ra, "top"),
+                    format!("must be a finite height, is {top}"),
+                );
+            }
+            let pa = ptr(&ra, "polygon");
+            if let Some((j, p)) = r
+                .polygon
+                .iter()
+                .enumerate()
+                .find(|(_, p)| !(p[0].is_finite() && p[1].is_finite()))
+            {
+                e.invalid(ptr(&pa, j), format!("{p:?} is not a finite point"));
+            } else if r.polygon.len() < 3 {
+                e.invalid(
+                    pa,
+                    format!("{} point(s); a region has at least 3", r.polygon.len()),
+                );
+            } else if let Some(why) = region::problem(&r.polygon) {
+                e.invalid(pa, why);
+            }
+        }
         for (i, f) in s.fixtures.iter().enumerate() {
             let fa = ptr(&ptr(at, "fixtures"), i);
             match f.shape {
@@ -860,7 +906,7 @@ impl Job {
     fn adaptive_entry(&self, e: &mut Errors, at: &str, op: &Operation) {
         let why = "adaptive clearing enters closed material with two vertical plunges \
                    of its own, or where the tool is free of material, since a level move \
-                   after a ramp or a helix cuts at full width (D71)";
+                   after a ramp or a helix cuts at full width";
         match op.linking.entry {
             Entry::Plunge => {}
             Entry::Ramp { .. } | Entry::Helix { .. } => e.push(
@@ -1204,13 +1250,11 @@ impl Job {
         }
     }
 
-    /// A finish that follows the part in one pass (`dropcutter`, `rotary_finish`), described
-    /// as `what`: its `stepover` at `field` is in mm, above 0 and at most the tool's diameter,
-    /// and it takes no `top` or `step_down`.
-    fn one_pass_finish(
+    /// A finishing stepover in mm at `field`, of `what`: above 0 and at most the tool's
+    /// effective diameter.
+    fn surface_stepover(
         &self,
         e: &mut Errors,
-        at: &str,
         op: &Operation,
         field: &str,
         stepover: f64,
@@ -1234,6 +1278,21 @@ impl Job {
                 ),
             );
         }
+    }
+
+    /// A finish that follows the part in one pass (`dropcutter`, `rotary_finish`), described
+    /// as `what`: its `stepover` at `field` is in mm, above 0 and at most the tool's diameter,
+    /// and it takes no `top` or `step_down`.
+    fn one_pass_finish(
+        &self,
+        e: &mut Errors,
+        at: &str,
+        op: &Operation,
+        field: &str,
+        stepover: f64,
+        what: &str,
+    ) {
+        self.surface_stepover(e, op, field, stepover, what);
         let ha = ptr(at, "heights");
         for (name, v) in [("top", op.heights.top), ("step_down", op.heights.step_down)] {
             if v.is_some() {
@@ -1278,7 +1337,7 @@ impl Job {
                 e.push(
                     code::UNSUPPORTED,
                     ptr(&ptr(at, "geometry"), "overlaps"),
-                    "`join` is not implemented yet (D97)",
+                    "`join` is not implemented yet",
                 );
             } else {
                 e.push(
@@ -1356,7 +1415,11 @@ impl Job {
                 false
             }
             OpKind::Waterline(w) => {
-                slope(e, ptr(&ptr(&kind, "waterline"), "slope"), &w.slope);
+                let wa = ptr(&kind, "waterline");
+                slope(e, ptr(&wa, "slope"), &w.slope);
+                if let Some(s) = w.stepover {
+                    self.surface_stepover(e, op, &ptr(&wa, "stepover"), s, "a waterline");
+                }
                 false
             }
             OpKind::RotaryRough(r) => {
@@ -1704,6 +1767,22 @@ impl Job {
             }
         };
 
+        // A shared field the kind does not read (D165), where its own check above has not
+        // already said why.
+        for &field in op.kind.ignored_fields() {
+            let pointer = format!("{at}{}", field.pointer());
+            let reported = e.0.iter().any(
+                |d| matches!(&d.location, crate::Location::Pointer(p) if p.starts_with(&pointer)),
+            );
+            if field.is_set(op) && !reported {
+                e.push(
+                    code::IGNORED_FIELD,
+                    pointer,
+                    crate::ignored_message(op.kind.name(), field),
+                );
+            }
+        }
+
         let geo = ptr(at, "geometry");
         if let Some(t) = &op.geometry.text {
             self.check_text(e, &geo, op, t);
@@ -1997,7 +2076,7 @@ impl Job {
         match op.linking.entry {
             Entry::Plunge => {}
             Entry::Ramp { angle } => e.angle(ptr(&ptr(&ptr(&la, "entry"), "ramp"), "angle"), angle),
-            Entry::Helix { r, angle } => {
+            Entry::Helix { r, angle, .. } => {
                 let ha = ptr(&ptr(&la, "entry"), "helix");
                 e.positive(ptr(&ha, "r"), r);
                 e.angle(ptr(&ha, "angle"), angle);
@@ -2193,7 +2272,7 @@ mod rotary_setup {
                             ptr(&ptr(&at, "wcs"), "origin"),
                             format!(
                                 "the machine places this WCS origin {} mm from the axis of \
-                                 {joint}; a rotary setup zeroes on the axis (D63), or its \
+                                 {joint}; a rotary setup zeroes on the axis, or its \
                                  program turns about the wrong line",
                                 (off * 1000.0).round() / 1000.0
                             ),
