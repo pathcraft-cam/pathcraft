@@ -746,7 +746,8 @@ fn what_a_wrapped_laser_cannot_do_is_refused_at_its_place() {
     let kind = j.setups[0].operations[0].kind.clone();
     let e = plan_wrapped_laser(&kind, &c, &w, TOL).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED);
-    assert!(e.message.contains("all the way round"), "{e}");
+    assert_eq!(e.pointer, "/setups/0/operations/0/tool_axis/wrapped");
+    assert!(e.message.contains("onto itself twice"), "{e}");
     let facing = OpKind::Facing(serde_json::from_value(json!({})).unwrap());
     let e = plan_wrapped_laser(&facing, &c, &w, TOL).unwrap_err();
     assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE);
@@ -756,4 +757,42 @@ fn what_a_wrapped_laser_cannot_do_is_refused_at_its_place() {
             code::INVALID_VALUE
         );
     }
+}
+
+/// A wrapped laser drawing that reaches round onto itself would burn the overlap twice, so it
+/// is refused at the wrap, never burnt twice in silence: an open line from σ = 0 to 1.3 turns
+/// (whose first 108° would burn twice), and a fill of two rectangles one turn apart (the same
+/// patch rastered twice). Within one turn less the spot it is planned.
+#[test]
+fn a_wrapped_laser_drawing_that_reaches_round_onto_itself_is_refused() {
+    let turn = 2.0 * m::PI * R;
+    let refused = |kind: Value, curves: Vec<Polyline>| {
+        let j = laser_job(kind, json!({}));
+        let (c, w, _) = laser_context(&j, curves);
+        let kind = j.setups[0].operations[0].kind.clone();
+        let e = plan_wrapped_laser(&kind, &c, &w, TOL).unwrap_err();
+        assert_eq!(e.code, code::UNSUPPORTED, "{e}");
+        assert_eq!(e.pointer, "/setups/0/operations/0/tool_axis/wrapped");
+        assert!(e.message.contains("onto itself twice"), "{e}");
+    };
+    refused(
+        json!({ "laser_line": { "power": 0.5 } }),
+        vec![line((50.0, 0.0), (50.0, 1.3 * turn))],
+    );
+    refused(
+        json!({ "laser_fill": { "power": 0.3 } }),
+        vec![
+            rect(40.0, 0.0, 46.0, 8.0),
+            rect(40.0, turn, 46.0, turn + 8.0),
+        ],
+    );
+    // The spot counts: a line one turn less half the spot long still reaches round onto itself.
+    refused(
+        json!({ "laser_line": { "power": 0.5 } }),
+        vec![line((50.0, 0.0), (50.0, turn - 0.1))],
+    );
+    // Within a turn less the spot (0.2 mm), it is planned.
+    let j = laser_job(json!({ "laser_line": { "power": 0.5 } }), json!({}));
+    let (p, chain) = plan_laser(&j, vec![line((50.0, 0.0), (50.0, turn - 0.3))]);
+    assert_radial(&p, &chain);
 }

@@ -64,9 +64,10 @@
 //! beam's focus, at the radial `heights.top` (default 0, the wrap cylinder itself: the focus on
 //! the surface of a cylinder of that radius), and `focus_step` lowers it radially. A fill's
 //! raster runs on the plane at its `angle`, so rows along `σ` map to helices and rows along `x`
-//! to straight lines at one angle. A laser has no cutter, so the footprint below does not apply;
-//! a region all the way round, where a line or a raster would burn its overlap at the seam twice,
-//! and a line projected onto a part (`onto`) are `unsupported`.
+//! to straight lines at one angle. A laser has no cutter, so the footprint below does not apply.
+//! A drawing whose curves, with the spot's width, span more than a turn in `σ` (a line past a
+//! whole turn, a region all the way round, two curves a turn apart) would burn where it
+//! reaches round onto itself twice, and a line projected onto a part (`onto`): `unsupported`.
 //!
 //! A drill's dwell and keep-down links are not wrapped: `unsupported`;
 //! so is a setup's workpiece-frame fixture, which turns with the part and cannot be seen on the
@@ -483,7 +484,8 @@ pub fn plan_wrapped(
         return Err(StrategyError::new(
             code::UNSUPPORTED,
             format!("{op}/kind"),
-            "a laser's chains are wrapped by `plan_wrapped_laser`",
+            "a laser's chains burn at a power on each move, which a cutter's wrapping does \
+             not carry onto the cylinder; a laser operation is planned with its own context",
         ));
     }
     // A drilled hole moves only along its tool axis: no move carries the footprint across the
@@ -557,14 +559,33 @@ pub fn plan_wrapped_laser(
     let spot = ctx.laser.spot_d;
     // The stock covers the drawing in σ and the beam's reach beyond it (spot and overscan).
     if let Some(curves) = &ctx.planar {
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for c in curves {
             let b = c.bbox();
-            ctx.stock.min.y = ctx.stock.min.y.min(b.min.y);
-            ctx.stock.max.y = ctx.stock.max.y.max(b.max.y);
+            lo = lo.min(b.min.y);
+            hi = hi.max(b.max.y);
         }
-        // A region all the way round has no seam a raster or a line could cross without
-        // burning its overlap twice: refused by name (`around`).
-        ctx.planar = Some(around(curves, wrap, spot, false, &at)?);
+        // A drawing that reaches round onto itself, the spot's width included, would burn
+        // where it overlaps twice, as any curve or region beyond a whole turn, or two curves a
+        // turn apart, would: refused by name, never burnt twice in silence. (A cutter's pocket
+        // band is carried across its seam instead, `around`; a second burn darkens a line.)
+        let turn = TURN * wrap.radius;
+        let span = hi - lo;
+        if hi >= lo && span + spot > turn {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                at,
+                format!(
+                    "the drawing spans {span:.3} mm around the cylinder, and with the beam's \
+                     {spot} mm spot it reaches {:.3} mm, more than the {turn:.3} mm \
+                     circumference: the beam would burn where it reaches round onto itself \
+                     twice; a wrapped laser drawing fits within one turn",
+                    span + spot
+                ),
+            ));
+        }
+        ctx.stock.min.y = ctx.stock.min.y.min(lo);
+        ctx.stock.max.y = ctx.stock.max.y.max(hi);
     }
     ctx.stock.min.y -= spot + margin;
     ctx.stock.max.y += spot + margin;
