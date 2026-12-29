@@ -64,6 +64,12 @@ pub struct RegionParams {
     /// same `id` is replaced by it, otherwise it is added after the setup's operations (without
     /// an `id` it gets the first free `op-<n>`). Nothing is changed in the job.
     pub op: Value,
+    /// The id of the operation of the setup a new operation goes before, where its place
+    /// matters: a pocket that clears a V-carving's floor (`pocket.clears`) comes before its
+    /// carving. Default: after the setup's operations. Only for an operation the setup does
+    /// not have yet.
+    #[serde(default)]
+    pub before: Option<String>,
     /// Tools to add to the job's tools for this call, as in the job file (`{ "id", "tool" }`):
     /// a tool the operation names that the job does not have yet (one of the user's library).
     #[serde(default)]
@@ -187,7 +193,7 @@ impl Command for Region {
             body: "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or \
                    changing anything: the operation is given as it would be (an operation of \
                    the setup with its `id` is replaced by it for this call, otherwise it is \
-                   added), the job is validated as a whole, and the area comes from the \
+                   added, after the setup's operations or before the one `before` names), the job is validated as a whole, and the area comes from the \
                    strategies' own regions, in the setup's workpiece frame. A pocket (and \
                    adaptive clearing, which keeps its passes in the pocket's zone) clears its \
                    regions (islands left standing) less the corners the round tool cannot \
@@ -208,7 +214,8 @@ impl Command for Region {
                    when the job with the operation is invalid (an unknown tool, a 3D part where \
                    a drawing is needed): fix the fields the diagnostics point at; `unsupported` \
                    for an operation kind without an area of its own (facing, the 3D \
-                   strategies); `invalid_params` for a parameter out of range (`tolerance`)."
+                   strategies); `invalid_params` for a parameter out of range (`tolerance`), or a `before` that \
+                   names no operation of the setup or comes with an operation the setup has."
                 .into(),
             read_only: true,
             examples: vec![
@@ -322,8 +329,34 @@ impl Command for Region {
             .position(|o| o["id"].as_str() == Some(id.as_str()))
             .unwrap_or(ops.len());
         let mut ops = ops;
+        // A new operation's place (`before`); an operation the setup has keeps its own.
+        let oi = match &p.before {
+            None => oi,
+            Some(_) if oi < ops.len() => {
+                return Err(CommandError::new(
+                    code::INVALID_PARAMS,
+                    format!(
+                        "`before` places a new operation, and the setup has `{id}` already: \
+                         leave it out"
+                    ),
+                )
+                .at(param("/before")));
+            }
+            Some(b) => ops
+                .iter()
+                .position(|o| o["id"].as_str() == Some(b.as_str()))
+                .ok_or_else(|| {
+                    CommandError::new(
+                        code::INVALID_PARAMS,
+                        format!("no operation `{b}` in the setup to go before"),
+                    )
+                    .at(param("/before"))
+                })?,
+        };
         match ops.get_mut(oi) {
-            Some(slot) => *slot = Value::Object(op),
+            Some(slot) if p.before.is_none() => *slot = Value::Object(op),
+            // `oi` is a position in `ops`.
+            Some(_) => ops.insert(oi, Value::Object(op)),
             None => ops.push(Value::Object(op)),
         }
         if let Some(slot) = job.pointer_mut(&format!("/setups/{si}/operations")) {
