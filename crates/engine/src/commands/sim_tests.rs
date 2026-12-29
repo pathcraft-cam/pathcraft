@@ -852,3 +852,66 @@ fn a_laser_setup_plays_on_its_uncut_stock() {
         .unwrap_err();
     assert_eq!(e.code, "invalid_params");
 }
+
+/// M2l.10: a laser setup that burns onto a 3D part plays on that part's surface, not on the
+/// stock box's top: example 37's burns lie on the dome, and the stock under each one is no
+/// higher than the burn.
+#[test]
+fn a_laser_setup_onto_a_part_plays_on_its_surface() {
+    let mut ctx = crate::corpus_tests::ctx();
+    let job = "corpus/37-laser-dome/job.json";
+    let v = call(
+        &mut ctx,
+        json!({ "path": job, "stride": 1, "max_cells": 4_000_000 }),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let value = &v["value"];
+    let stock = &value["stock"];
+    let (nx, ny) = (
+        stock["nx"].as_u64().unwrap() as usize,
+        stock["ny"].as_u64().unwrap() as usize,
+    );
+    let cell = stock["cell_mm"].as_f64().unwrap();
+    let origin = [
+        stock["origin"][0].as_f64().unwrap(),
+        stock["origin"][1].as_f64().unwrap(),
+    ];
+    let top = stock["top"].as_f64().unwrap() as f32;
+    let heights = f32s(&stock["heights_f32"]);
+    // The dome: not the box's flat top.
+    let low = heights.iter().copied().fold(f32::INFINITY, f32::min);
+    let high = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    assert!(high <= top);
+    assert!(high - low > 5.0, "{low} {high} (top {top})");
+    let points = f32s(&value["path"]["points_f32"]);
+    let classes = base64::decode(value["path"]["classes_u8"].as_str().unwrap()).unwrap();
+    let mut worst = f64::NEG_INFINITY;
+    for (i, c) in classes.iter().enumerate() {
+        if c & !sim::ARC_FLAG != sim::seg::FEED {
+            continue;
+        }
+        let p = &points[(i + 1) * 6..(i + 1) * 6 + 3];
+        let at = |k: usize, o: f64| ((f64::from(p[k]) - o) / cell).round();
+        let (ci, cj) = (at(0, origin[0]), at(1, origin[1]));
+        if ci < 0.0 || cj < 0.0 || ci as usize >= nx || cj as usize >= ny {
+            continue;
+        }
+        let h = f64::from(heights[cj as usize * nx + ci as usize]);
+        worst = worst.max(h - f64::from(p[2]));
+    }
+    // A burn lies on the surface, or below it by the circle's lowered focus on its second pass
+    // (the job's `focus_step`), within a cell.
+    let job_text = std::fs::read_to_string(crate::corpus_tests::root().join(job)).unwrap();
+    let job_value: Value = serde_json::from_str(&job_text).unwrap();
+    let step = job_value["setups"][0]["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|op| op["kind"]["laser_line"]["focus_step"].as_f64())
+        .fold(0.0, f64::max);
+    assert!(worst.is_finite());
+    assert!(
+        worst <= step + cell,
+        "the stock stands {worst} mm above a burn (focus step {step}, cell {cell})"
+    );
+}

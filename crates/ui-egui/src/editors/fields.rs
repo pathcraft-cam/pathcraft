@@ -67,6 +67,9 @@ pub(crate) struct OpContext {
     /// An inlay's plug (M5.40): its row of what it shares with its pocket
     /// (`crate::inlay::plug_row`), shown in place of the values the plug takes from it.
     pub plug: Option<Field>,
+    /// The operation's part is a 3D part (STL, STEP or 3MF; M2m.2): a profile's or a pocket's
+    /// bottom then defaults to the part's, as the job format has it.
+    pub solid: bool,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
@@ -581,8 +584,20 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                             Field::req("Tab height (mm)", "/height")
                                 .hint("How high a tab stands above the bottom")
                                 .tooltip(
-                                    "Above 0. The levels below the tab top skip the tabs; \
-                                     above it the profile cuts all round.",
+                                    "Above 0. The levels below the tab top leave the tabs \
+                                     standing; above it the profile cuts all round.",
+                                ),
+                            choices("Tab shape", "/shape", &labels::TAB_SHAPE, "rect")
+                                .hint("The tab's section along the curve")
+                                .tooltip(
+                                    "Rectangle: the tab height over its whole width; the \
+                                     levels below the tab top stop at the tab. Triangle: \
+                                     rising from the bottom at both ends to the tab height \
+                                     at the middle, easier to break off; the tool climbs and \
+                                     descends its flanks at feed, so they may be no steeper \
+                                     than the tool may ramp (its max ramp angle; without \
+                                     one, any angle if it cuts at its centre, none if not). \
+                                     Flat end mills only.",
                                 ),
                         ],
                     },
@@ -1026,6 +1041,15 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                  edge) would run below this height is an error, as for the edge of a pocket's \
                  or a step's floor.",
             ),
+        // On a 3D part the picked faces, or the part's outline, give the depth (M2m.2).
+        "profile" | "pocket" if c.solid => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("part bottom")
+            .hint("The lowest the tool tip goes")
+            .tooltip(
+                "Default: the lowest point of the picked faces, or of the part for its \
+                 outline. Set, the cut stops at this height, in the workpiece frame along the \
+                 tool axis.",
+            ),
         _ if planar => Field::req("Bottom (mm)", "/heights/bottom")
             .hint("Depth of the cut, in the workpiece coordinates")
             .tooltip(&format!(
@@ -1125,6 +1149,18 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 Field::req("Helix angle (deg)", "/angle")
                     .hint("Slope of the spiral")
                     .tooltip("Above 0, at most 90 and at most the tool's max ramp angle."),
+                Field::new(
+                    "Plunge where the helix does not fit",
+                    "/or_plunge",
+                    Kind::Bool,
+                )
+                .omit_false()
+                .hint("Else such an area is an error")
+                .tooltip(
+                    "On: an area whose first cut has less room than the helix's width is \
+                         entered with a plunge, and a message names it (a tool that does not \
+                         cut at its centre still cannot plunge). Off: such an area is an error.",
+                ),
             ],
         ),
     ];
@@ -2175,6 +2211,20 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                     Variant::with("chamfer", vec![body_d(), angle(), tip("/tip_d")]),
                     Variant::with("engraver", vec![body_d(), angle(), tip("/tip_flat")]),
                     Variant::with("thread_mill", thread_mill_fields()),
+                    // A twist drill (D151): its diameter and the point's included angle, which
+                    // has no default.
+                    Variant::with(
+                        "drill",
+                        vec![
+                            d(),
+                            Field::req("Point angle (deg)", "/point_angle")
+                                .hint("The point's included angle: 118, 135")
+                                .tooltip(
+                                    "Above 0 and below 180 degrees, as the drill maker states \
+                                     it. No operation drills with a drill yet.",
+                                ),
+                        ],
+                    ),
                 ],
             },
         )

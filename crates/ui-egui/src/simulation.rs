@@ -12,10 +12,12 @@
 //! in one call ([`Shell::follow_stock`]).
 
 use crate::Shell;
+use crate::Started;
 use crate::busy::Next;
 use crate::busy::Run;
 use crate::busy::Task;
 use crate::findings::Level;
+use crate::view3d::playback::Advancing;
 use crate::view3d::playback::MAX_CALLS;
 use crate::view3d::playback::PlaybackLine;
 use crate::view3d::playback::STOCK_BUDGET;
@@ -166,6 +168,11 @@ impl Shell {
     /// follows it within the frame's budget, and the clock waits where the stock got to.
     pub(crate) fn play_frame(&mut self, ctx: &egui::Context) {
         let (now, dt) = ctx.input(|i| (i.time, f64::from(i.stable_dt)));
+        if self.advance_params.is_some() {
+            self.take_advance(false);
+            // Its result is looked for on the next frame.
+            ctx.request_repaint();
+        }
         if self.view.playback_tick(now, dt) {
             self.sync_stock(true);
         }
@@ -190,10 +197,17 @@ impl Shell {
 
     /// Brings the playback's stock to the step shown with `sim.advance`. `budgeted` (playing):
     /// in calls of the view's chunk of steps until [`STOCK_BUDGET`] of the front end's clock is
-    /// spent (without a clock, one call to the step); else in one call, from the engine's
-    /// keyframes going back.
+    /// spent (without a clock, one call to the step); a call still running when the budget is
+    /// spent goes on beside the frames (M2l.11, [`Shell::advance_beside`]). Else in one call,
+    /// from the engine's keyframes going back. Either way only once a call beside the frames is
+    /// in.
     pub(crate) fn sync_stock(&mut self, budgeted: bool) {
         let timed = budgeted && self.work_clock.is_some();
+        // A call beside the frames first: its result is the stock's next. The frames do not
+        // wait for it; a later frame takes it.
+        if !self.take_advance(false) {
+            return;
+        }
         let start = self.work_seconds();
         for _ in 0..MAX_CALLS {
             let Some((from, to, chunk)) = self
@@ -210,7 +224,21 @@ impl Shell {
                 params["max_steps"] = json!(chunk);
             }
             let t0 = self.work_seconds();
-            let result = self.call("sim.advance", params);
+            let result = match (timed, start, t0) {
+                (true, Some(start), Some(t0)) => {
+                    let wait = (STOCK_BUDGET - (t0 - start)).max(0.0);
+                    let reach = if from < to {
+                        to.min(from.saturating_add(chunk))
+                    } else {
+                        to
+                    };
+                    match self.advance_beside(params, wait, from, reach, t0) {
+                        Some(r) => r,
+                        None => return,
+                    }
+                }
+                _ => self.call("sim.advance", params),
+            };
             let now = self.work_seconds();
             let Some(p) = self.view.playback_mut() else {
                 return;
@@ -225,6 +253,73 @@ impl Shell {
                 }
             }
         }
+    }
+
+    /// Starts `sim.advance` with `params` (the stock from step `from` to step `reach` at most),
+    /// waiting `wait` seconds for it: its result when it came in time; `None` when it runs on
+    /// beside the frames, the playback knowing it ([`crate::view3d::playback::Advancing`]).
+    fn advance_beside(
+        &mut self,
+        params: Value,
+        wait: f64,
+        from: usize,
+        reach: usize,
+        since: f64,
+    ) -> Option<Result<Value, pathcraft_engine::CommandError>> {
+        if let Some(e) = self.refusal("sim.advance") {
+            let result = Err(e);
+            self.record("sim.advance", params, &result);
+            return Some(result);
+        }
+        match self
+            .dispatch
+            .start_background("sim.advance", params.clone(), wait)
+        {
+            Started::Done(result) => {
+                self.record("sim.advance", params, &result);
+                Some(result)
+            }
+            Started::Running => {
+                self.advance_params = Some(params);
+                if let Some(p) = self.view.playback_mut() {
+                    p.advancing = Some(Advancing {
+                        from,
+                        to: reach,
+                        since,
+                    });
+                }
+                None
+            }
+        }
+    }
+
+    /// Takes the result of a `sim.advance` call beside the frames, waiting for it with `block`.
+    /// Returns whether none is under way any more. A result for a stock the playback no longer
+    /// shows (it was closed, or moved to another step) is not applied.
+    pub(crate) fn take_advance(&mut self, block: bool) -> bool {
+        if self.advance_params.is_none() {
+            return true;
+        }
+        let Some(result) = self.dispatch.poll_background(block) else {
+            return false;
+        };
+        let params = self.advance_params.take().unwrap_or(Value::Null);
+        self.record("sim.advance", params, &result);
+        let now = self.work_seconds();
+        let Some(p) = self.view.playback_mut() else {
+            return true;
+        };
+        let Some(a) = p.advancing.take() else {
+            return true;
+        };
+        if p.stock.at != a.from {
+            return true;
+        }
+        if let (Ok(ran), Some(now)) = (p.take_stock(result), now) {
+            p.tune_chunk(ran, now - a.since);
+        }
+        self.repaint = true;
+        true
     }
 
     /// The front end's work clock, s.
