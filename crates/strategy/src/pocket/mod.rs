@@ -383,6 +383,7 @@ impl Strategy for Pocket {
                 .map_err(|_| crate::cancelled(op))?;
             diagnostics.extend(rest::report(
                 &left,
+                bottom,
                 &format!("{op}/geometry"),
                 &format!("of region {ri} the tool cannot reach, left uncut"),
             ));

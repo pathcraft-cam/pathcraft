@@ -27,7 +27,8 @@ fn findings_are_grouped_and_located() {
         // The report's warning again, as job.run returns it: listed once.
         json!({ "severity": "warning", "code": "unexpected_leftover", "message": "leftover" }),
         json!({ "severity": "warning", "code": "unreachable", "message": "too narrow",
-                "location": { "kind": "job", "pointer": "/setups/0/operations/1/geometry" } }),
+                "location": { "kind": "job", "pointer": "/setups/0/operations/1/geometry",
+                              "at": [5.0, 6.0, -2.0] } }),
         json!({ "severity": "info", "code": "disabled", "message": "off",
                 "location": { "kind": "op", "op_id": "op-1" } }),
     ];
@@ -67,6 +68,8 @@ fn findings_are_grouped_and_located() {
     assert_eq!(block.op.as_deref(), Some("op-2"));
     assert_eq!(r.findings[1].op, None, "a leftover is the whole program's");
     assert_eq!(r.findings[2].op.as_deref(), Some("op-2"));
+    // A strategy's diagnostic with a place is located at it (M2l.12).
+    assert_eq!(r.findings[2].point, Some([5.0, 6.0, -2.0]));
     assert_eq!(r.findings[3].op.as_deref(), Some("op-1"));
     assert_eq!(r.count(Level::Warning), 2);
     assert_eq!(r.total(Level::Block), 57);
@@ -350,7 +353,8 @@ fn groups_by_operation_and_kind_keep_the_counts() {
     ]);
     let diagnostics = [
         json!({ "severity": "warning", "code": "unreachable", "message": "corner",
-                "location": { "kind": "job", "pointer": "/setups/0/operations/1/geometry" } }),
+                "location": { "kind": "job", "pointer": "/setups/0/operations/1/geometry",
+                              "at": [5.0, 6.0, -2.0] } }),
         json!({ "severity": "warning", "code": "unreachable", "message": "slot",
                 "location": { "kind": "job", "pointer": "/setups/0/operations/0/geometry" } }),
     ];

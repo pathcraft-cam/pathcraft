@@ -27,7 +27,7 @@ pub const CHORD_TOL: f64 = 0.002;
 pub const MIN_STEP: f64 = 0.002;
 /// The recursion bound of the refinement (AGENTS.md rule 3); the halving reaches [`MIN_STEP`]
 /// long before it from any sample spacing the strategy uses.
-const MAX_DEPTH: usize = 48;
+pub(crate) const MAX_DEPTH: usize = 48;
 /// The smallest widening (mm) of the cutter for an upper bound; a wider cutter bounds a shorter
 /// stretch too.
 const MIN_WIDEN: f64 = 1e-4;

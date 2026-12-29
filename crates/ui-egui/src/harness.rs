@@ -252,6 +252,14 @@ impl crate::files::Settings for MemSettings {
         self.files.0.borrow().contains_key(path)
     }
 
+    /// A folder is there when a file is in it.
+    fn is_dir(&self, path: &str) -> bool {
+        let dir = path.trim_end_matches(['/', '\\']);
+        self.files.0.borrow().keys().any(|f| {
+            f.len() > dir.len() + 1 && f.starts_with(dir) && f[dir.len()..].starts_with(['/', '\\'])
+        })
+    }
+
     fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
         if let Some(e) = self.fail.borrow().clone() {
             return Err(e);
@@ -492,9 +500,10 @@ pub fn controlled<'a>(c: crate::control::Controlled) -> Harness<'a, crate::contr
     h
 }
 
-/// The buttons that may be on screen twice, one action under one name in two places: none
-/// (D62: an action has one home; *Simulate* is the 3D view's alone, M2f.6).
-const SHOWN_TWICE: [&str; 0] = [];
+/// The buttons that may be on screen twice, one action under one name in two places (D62: an
+/// action has one home; *Simulate* is the 3D view's alone, M2f.6): *Send to machine*, which
+/// D148 puts in the ribbon and in the Program's inspector (M2k.1).
+const SHOWN_TWICE: [&str; 1] = [crate::send::SEND];
 
 /// One step of a [`Script`]: the label of the widget the user worked, and the commands the
 /// step ran (a range of [`Shell::log`]).
@@ -978,6 +987,27 @@ pub fn solid_face_pos(shell: &mut Shell, part: &str, face: usize) -> Option<egui
     let want = crate::view3d::pick::Picked::Face {
         part: part.to_owned(),
         face,
+    };
+    middles.into_iter().find_map(|m| {
+        let pos = shell.view().screen_pos(m)?;
+        (shell.view_mut().pick_at(pos).as_ref() == Some(&want)).then_some(pos)
+    })
+}
+
+/// Where edge `edge` of solid `part` is on the 3D view's canvas, as drawn last frame, while a
+/// chamfer's edges are chosen (M2j.17): the middle of one of its chords, where a pick finds
+/// that edge. `None` when the edge is nowhere in front or no edges are being chosen.
+pub fn solid_edge_pos(shell: &mut Shell, part: &str, edge: usize) -> Option<egui::Pos2> {
+    let middles: Vec<[f64; 3]> = shell
+        .view()
+        .pick_scene()?
+        .edge_lines(part, edge)
+        .into_iter()
+        .map(|[a, b]| [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0))
+        .collect();
+    let want = crate::view3d::pick::Picked::Edge {
+        part: part.to_owned(),
+        edge,
     };
     middles.into_iter().find_map(|m| {
         let pos = shell.view().screen_pos(m)?;

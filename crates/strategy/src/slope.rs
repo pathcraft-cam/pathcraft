@@ -36,6 +36,23 @@ use pathcraft_mesh::Mesh;
 /// ends are inclusive despite rounding.
 const COS_TOL: f64 = 1e-12;
 
+/// Whether a facet's slope against +Z lies in `slope` (the ends inclusive within
+/// [`COS_TOL`]); a facet without area lies in no range.
+pub(crate) fn facet_filter(slope: &Slope) -> impl Fn(&[Vec3; 3]) -> bool + use<> {
+    let (lo, hi) = slope.range();
+    // Slope θ in [lo, hi] is cos θ in [cos hi, cos lo].
+    let (cos_lo, cos_hi) = (m::sin_cos_deg(lo).1, m::sin_cos_deg(hi).1);
+    move |c: &[Vec3; 3]| {
+        let n = (c[1] - c[0]).cross(c[2] - c[0]);
+        let len = n.length();
+        if len.is_nan() || len <= 0.0 {
+            return false;
+        }
+        let cos = n.z / len;
+        cos >= cos_hi - COS_TOL && cos <= cos_lo + COS_TOL
+    }
+}
+
 /// The cutter positions whose footprint covers part of a facet in a slope range.
 pub struct SlopeRegion {
     bvh: Bvh,
@@ -73,21 +90,12 @@ impl SlopeRegion {
                 format!("the cutter's footprint radius {reach} mm is not above 0"),
             ));
         }
-        // Slope θ in [lo, hi] is cos θ in [cos hi, cos lo].
-        let (cos_lo, cos_hi) = (m::sin_cos_deg(lo).1, m::sin_cos_deg(hi).1);
+        let in_range = facet_filter(slope);
         let tris: Vec<[u32; 3]> = part
             .triangles()
             .iter()
             .zip(part.iter_triangles())
-            .filter(|(_, c)| {
-                let n = (c[1] - c[0]).cross(c[2] - c[0]);
-                let len = n.length();
-                if len.is_nan() || len <= 0.0 {
-                    return false;
-                }
-                let cos = n.z / len;
-                cos >= cos_hi - COS_TOL && cos <= cos_lo + COS_TOL
-            })
+            .filter(|(_, c)| in_range(c))
             .map(|(t, _)| *t)
             .collect();
         let facets = tris.len();
