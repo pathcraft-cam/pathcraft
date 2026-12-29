@@ -741,7 +741,10 @@ pub trait HeightField: StockModel {
    * **A drill** (D151) is swept as the sharp cone of its point angle under the cylinder of its
      diameter, so a hole's depth is its tip's and the floor it leaves is that cone. A feed move
      of a drill that removes material is judged against the axis line of the piece on which it
-     entered the material (kept until a piece removes nothing, a rapid or another tool): it is
+     entered the material. A piece that removes nothing keeps the line; a rapid or another tool
+     clears it, and a cutting piece that begins more than `height_noise_mm` across the axis from
+     both the line and the end of the last cutting piece (the drill got there through the air,
+     to the next hole) starts a new one. A piece is
      `drill_off_axis` when an end of it lies more than `height_noise_mm` from that line (along
      the axis within the noise, as #160 reads a retract), with that distance as its value and
      `height_noise_mm` as its limit, or when its axis turns or differs from the line's. So a
@@ -1829,7 +1832,7 @@ move's cut depends on the stock the moves before it left.
   stock, the tip's depth on the axis and `R / tan(angle / 2)` above it at the full diameter; a
   hole drilled to its depth passes; the tip just past `gouge_mm` too deep is a gouge, just within
   it is not; a move in material across the axis by twice `height_noise_mm` is `drill_off_axis`,
-  by less is not; a drift of 2500 steps of 0.0004 mm each is reported once it passes the noise; the floor's leftover follows the point angle; at a 30° index a plunge along the
+  by less is not; a drift of 2500 steps of 0.0004 mm each is reported once it passes the noise, also with a zero-length move or a step up between its steps, and two holes joined by a feed above the stock are not; the floor's leftover follows the point angle; at a 30° index a plunge along the
   tool axis is along it within the noise.
 * **Metamorphic tests** (transformations with a known effect on the report): translating part,
   stock and program together by a whole number of cells gives the same report, translated; a 90°

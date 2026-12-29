@@ -1468,10 +1468,12 @@ impl std::ops::Deref for InputRef<'_> {
 /// State shared by the files of one sequence.
 #[derive(Clone)]
 pub(crate) struct Run<'a> {
-    /// The axis line on which a drill last entered material: the tool, a point of the line and
-    /// its direction (D151, `drill_off_axis`). Cleared by a move that removes nothing, a rapid
-    /// or another tool, so a drill's drift is judged from where it entered, not per move.
-    drill_line: Option<(u32, Vec3, Vec3)>,
+    /// The axis line on which a drill last entered material: the tool, a point of the line, its
+    /// direction, and where the drill's last piece that removed material ended (D151,
+    /// `drill_off_axis`). Cleared by a rapid or another tool; a cutting piece that starts more
+    /// than the noise from both the line and that end starts a new one. So a drill's drift is
+    /// judged from where it entered, not per move.
+    drill_line: Option<(u32, Vec3, Vec3, Vec3)>,
     input: InputRef<'a>,
     tol: Tolerances,
     tools: BTreeMap<u32, ToolModel>,
@@ -5074,12 +5076,15 @@ impl<'a> Run<'a> {
     /// checks measured along the tool axis. Thread mills and cone cutters are refused at the
     /// start (`Run::new_with`).
     /// A drill that removes material moves only along its axis (D151). The axis line of the
-    /// feed piece on which it entered material (`cut`, after a piece that removed nothing, a
-    /// rapid or another tool) is kept, and every piece that removes material is judged against
-    /// it: an end more than `height_noise_mm` from that line (along the axis within the noise,
-    /// as #160 reads a retract) or an axis that differs from it is `drill_off_axis` at `at`, the
-    /// deepest point the piece cut. So a drift of many steps each within the noise is judged by
-    /// how far it has drifted, not step by step.
+    /// feed piece on which it entered material is kept, and every piece that removes material
+    /// (`cut`) is judged against it: an end more than `height_noise_mm` from that line (along
+    /// the axis within the noise, as #160 reads a retract) or an axis that differs from it is
+    /// `drill_off_axis` at `at`, the deepest point the piece cut. A piece that removes nothing
+    /// keeps the line. A cutting piece starts a new line only when it begins more than the noise
+    /// across the axis both from the line and from where the last cutting piece ended: the drill
+    /// got there through the air, to the next hole. A rapid or another tool clears the line. So a
+    /// drift of many steps each within the noise, with or without pieces between them that cut
+    /// nothing, is judged by how far it has drifted.
     fn drill_off_axis(
         &mut self,
         tool: &ToolModel,
@@ -5088,24 +5093,32 @@ impl<'a> Run<'a> {
         at: [f64; 3],
         out: &mut Vec<Finding>,
     ) {
-        if !(tool.drill && cut) {
+        if !tool.drill {
             self.drill_line = None;
             return;
         }
+        if !cut {
+            return;
+        }
+        let noise = self.tol.height_noise_mm;
         let u = s.from.axis.get();
-        let (o, lu) = match self.drill_line {
-            Some((n, o, lu)) if n == tool.number => (o, lu),
-            _ => (s.from.p, u),
-        };
-        self.drill_line = Some((tool.number, o, lu));
-        let off = |p: Vec3| {
+        let across = |o: Vec3, lu: Vec3, p: Vec3| {
             let d = p - o;
             (d - lu * d.dot(lu)).length()
         };
-        let across = off(s.from.p).max(off(s.to.p));
+        let (o, lu) = match self.drill_line {
+            Some((n, o, lu, end))
+                if n == tool.number
+                    && (across(o, lu, s.from.p) <= noise || across(end, lu, s.from.p) <= noise) =>
+            {
+                (o, lu)
+            }
+            _ => (s.from.p, u),
+        };
+        self.drill_line = Some((tool.number, o, lu, s.to.p));
+        let off = across(o, lu, s.from.p).max(across(o, lu, s.to.p));
         let turns = s.from.axis != s.to.axis || u != lu;
-        let noise = self.tol.height_noise_mm;
-        if !turns && across <= noise {
+        if !turns && off <= noise {
             return;
         }
         let message = if turns {
@@ -5113,13 +5126,13 @@ impl<'a> Run<'a> {
                 .to_string()
         } else {
             format!(
-                "a drill removes material {across} mm across the axis line it entered the material on: a drill cuts only along its axis"
+                "a drill removes material {off} mm across the axis line it entered the material on: a drill cuts only along its axis"
             )
         };
         out.push(
             Finding::new(code::DRILL_OFF_AXIS, Severity::Block, message)
                 .point(at[0], at[1], at[2])
-                .value(across)
+                .value(off)
                 .limit(noise),
         );
     }

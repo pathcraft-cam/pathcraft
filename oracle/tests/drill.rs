@@ -364,6 +364,64 @@ fn a_drift_of_steps_within_the_noise_is_judged_from_the_entry_line() {
     assert_eq!(found[0].line, line_of(&lines, "G1 X10.5 F100"));
 }
 
+/// A drift with pieces between its steps that cut nothing (second review of #242): the same
+/// 2500 steps of 0.0004 mm, (a) each written twice, the second a feed move of zero length, and
+/// (b) each followed by a feed move 0.0001 mm up. A piece that removes nothing keeps the axis
+/// line, so both drift past the noise and are reported, the largest 1 mm from the line.
+#[test]
+fn a_drift_with_moves_that_cut_nothing_between_its_steps_is_still_judged() {
+    let block = box_mesh(v(0.0, 0.0, -10.0), v(20.0, 20.0, -8.0));
+    let x = |k: usize| format!("{:.4}", 10.0 + k as f64 * 0.0004);
+    let twice: Vec<String> = (1..=2500)
+        .flat_map(|k| {
+            let l = format!("G1 X{} F100", x(k));
+            [l.clone(), l]
+        })
+        .collect();
+    let up: Vec<String> = (1..=2500)
+        .flat_map(|k| {
+            let z = -6.0 + k as f64 * 0.0001;
+            [format!("G1 X{} F100", x(k)), format!("G1 Z{:.4} F100", z)]
+        })
+        .collect();
+    for (name, moves) in [("zero-length repeats", twice), ("steps up", up)] {
+        let r = verify(
+            &text(&plunge(6.0, &moves)),
+            &hole_input(block.clone(), 118.0),
+        );
+        assert!(!r.pass, "{name}");
+        assert!(
+            r.count(code::DRILL_OFF_AXIS) > 2000,
+            "{name}: {}",
+            r.count(code::DRILL_OFF_AXIS)
+        );
+        let worst = r
+            .with_code(code::DRILL_OFF_AXIS)
+            .filter_map(|f| f.value)
+            .fold(0.0f64, f64::max);
+        assert!((worst - 1.0).abs() < 1e-9, "{name}: {worst}");
+    }
+}
+
+/// Two holes joined by a feed move above the stock: the drill reaches the second hole through
+/// the air, more than the noise from the first hole's line and from where it last cut, so the
+/// second plunge starts a new line and nothing is reported.
+#[test]
+fn two_holes_joined_by_a_feed_above_the_stock_pass() {
+    let block = box_mesh(v(0.0, 0.0, -10.0), v(20.0, 20.0, -8.0));
+    let lines = plunge(
+        6.0,
+        &[
+            "G1 Z1 F100".to_owned(),
+            "G1 X14 F100".to_owned(),
+            "G1 Z-6 F100".to_owned(),
+        ],
+    );
+    let r = verify(&text(&lines), &hole_input(block, 118.0));
+    assert!(r.pass, "{:?}", blocks(&r));
+    assert_eq!(r.count(code::DRILL_OFF_AXIS), 0);
+}
+
 /// A drill in the hole moved sideways in material is refused at that line, its part across
 /// the axis as the value; the same move in the air above the stock is no cut and passes.
 #[test]
