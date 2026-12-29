@@ -373,7 +373,7 @@ fn a_rapid_that_moves_and_turns_takes_its_slowest_joints_time() {
 }
 
 #[test]
-fn a_feed_move_that_turns_a_rotary_axis_is_unsupported() {
+fn a_feed_move_that_turns_a_rotary_axis_in_units_per_minute_is_unsupported() {
     let err = run_a("G0 X1\nG1 X2 A90 F600").err().unwrap();
     assert_eq!(err.code, code::UNSUPPORTED_AXIS_MODE);
     assert_eq!((err.file.as_deref(), err.line), (Some("r.nc"), Some(2)));
@@ -386,6 +386,69 @@ fn a_feed_move_that_turns_a_rotary_axis_is_unsupported() {
     ));
     // A held rotary axis is fine.
     run_a("G1 X10 A0 F600").unwrap();
+}
+
+/// "Rotary feeds": an inverse-time move takes 1/F minutes plus its ramps, in the share of the
+/// move done.
+#[test]
+fn an_inverse_time_turn_takes_its_minutes() {
+    // 90° in 2 minutes: 0.75 deg/s, reached at 1440 deg/s².
+    let e = run_a("G93\nG1 A90 F0.5").unwrap();
+    close(e.cutting, 120.0 + 0.75 / 1440.0);
+    assert_eq!(e.rapid, 0.0);
+    // X 100 mm and A 10° in 10 s: X runs at 10 mm/s and is the joint that accelerates
+    // slowest in the share of the move (100 mm/s² over 100 mm against 1440 deg/s² over 10°).
+    let e = run_a("G93\nG1 X100 A10 F6").unwrap();
+    close(e.cutting, 10.0 + 0.1 / 1.0);
+}
+
+#[test]
+fn an_inverse_time_turn_is_capped_by_the_joints_rate() {
+    // 90° asked for in 0.1 s: A runs at its 120 deg/s, as the index rotation does.
+    let e = run_a("G93\nG1 A90 F600").unwrap();
+    close(e.cutting, 90.0 / 120.0 + 120.0 / 1440.0);
+    // With X along, X's 100 mm/s over 1000 mm is the slower limit: 10 s and its ramp.
+    let e = run_a("G93\nG1 X1000 A10 F600").unwrap();
+    close(e.cutting, 10.0 + 100.0 / 100.0);
+}
+
+#[test]
+fn turning_feed_moves_in_one_joint_space_line_do_not_stop_between() {
+    // Two halves of one joint-space line take what the whole takes.
+    let whole = run_a("G93\nG1 X20 A20 F3").unwrap().cutting;
+    let halves = run_a("G93\nG1 X10 A10 F6\nG1 X20 A20 F6").unwrap().cutting;
+    close(halves, whole);
+    close(whole, 20.0 + 0.05 / 5.0);
+    // In exact-stop mode each half stops.
+    let stopped = run_a("G61.1\nG93\nG1 X10 A10 F6\nG1 X20 A20 F6")
+        .unwrap()
+        .cutting;
+    close(stopped, 2.0 * (10.0 + 0.1 / 10.0));
+}
+
+#[test]
+fn a_turn_back_and_a_meeting_with_a_linear_feed_stop() {
+    let one = run_a("G93\nG1 A10 F6").unwrap().cutting;
+    close(one, 10.0 + 1.0 / 1440.0);
+    // Back the way it came: the joint stops between.
+    let back = run_a("G93\nG1 A10 F6\nG1 A0 F6").unwrap().cutting;
+    close(back, 2.0 * one);
+    // A linear feed before it ends at rest, and the turn starts from rest.
+    let linear = run("G1 X10 F600").cutting;
+    let both = run_a("G1 X10 F600\nG93\nG1 X10 A10 F6").unwrap().cutting;
+    close(both, linear + one);
+}
+
+#[test]
+fn a_turning_feed_move_without_the_axis_limits_is_an_error() {
+    let mut e = Estimator::new(&limits(), &[]).unwrap();
+    let err = e
+        .file(0, "r.nc", &events("G93\nG1 X1 A90 F6", &four_axis()))
+        .err()
+        .unwrap();
+    assert_eq!(err.code, code::INVALID_JOB);
+    assert!(err.message.contains("axis A"), "{}", err.message);
+    assert_eq!(err.line, Some(2));
 }
 
 #[test]

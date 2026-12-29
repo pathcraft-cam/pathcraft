@@ -401,7 +401,7 @@ keeps the strict policy unchanged.
 `fixed +Z`, `table`, `plane` and `workpiece`. A build that reads a value it cannot machine
 returns `unsupported_axis_mode` with the JSON pointer; 4-axis support then adds behaviour, not a
 file-format migration. This build rejects so: a `fixed` tool axis other than `[0, 0, 1]`, a
-`wrapped` or `simultaneous` axis, an `indexed` axis outside a rotary setup (table workholding,
+`wrapped` or `simultaneous` axis outside a rotary setup, `rotary_rough`, an `indexed` axis outside a rotary setup (table workholding,
 a joint other than the setup's, a machine with more than one rotary axis; §12.1), and a WCS
 orientation that tilts the tool axis (a turn about +Z keeps the axis but is `unsupported`: a
 rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
@@ -1735,8 +1735,8 @@ beside the report, never in it (the report is the oracle's): the program's estim
 on the job's machine from the canonical motions the oracle's reader gives, per-axis
 `max_feed`/`max_accel`, trapezoidal profiles and corner speeds, in total, per kind of motion
 and per operation. Its sources, its model and its assumptions (rapids, corners, tool changes)
-are the module's docs. It judges nothing; when a program cannot be estimated (rotary motion,
-G28), the field is absent and a warning says why. `sim.stock` times each segment of the path by
+are the module's docs. It judges nothing; when a program cannot be estimated (a feed that turns
+a rotary axis outside inverse time, G28), the field is absent and a warning says why. `sim.stock` times each segment of the path by
 the same model, so playback runs in machine time; without an estimate it uses each move's length
 over its feed, rapids at the machine's `rapid_estimate` (the info `playback_by_feed`).
 
@@ -1780,7 +1780,8 @@ belong to the session: the reset after an `internal_panic` (`session_reset`, §1
 * `op.region` is the area an operation would cut, seen along its tool axis (a pocket's cleared
   area, a profile's band on its side, drilling's holes), from the strategies' own regions
   (`strategy::area`) with the operation as given in place; the 3D view shades it while the
-  operation's geometry is chosen. It plans nothing.
+  operation's geometry is chosen. A wrapped operation's area is on its unrolled plane, with the
+  cylinder that lays it on the part (D145). It plans nothing.
 * `sim.stock` is simulation playback from the oracle's stock model, never from the preview: the
   stock after the first k steps of the program the oracle judged is the oracle's own
   (`stock_snapshots`; oracle.md §2 step 3, "Snapshots"), with the path as the oracle reads it
@@ -2515,8 +2516,8 @@ milestones add implementations, not file-format migrations.
 | Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
-Readiness is tested, not assumed: an indexed tool axis on a table setup, a wrapped or
-simultaneous axis, `job.run` on a rotary setup (planned and linked; posting and verifying it
+Readiness is tested, not assumed: an indexed tool axis on a table setup, `rotary_rough`,
+`job.run` on a rotary setup (planned and linked; posting and verifying it
 from a job is M6.14) and G-code with an A word on a machine without A each return a typed error with a
 location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis poses.
 

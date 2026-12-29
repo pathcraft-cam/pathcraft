@@ -609,7 +609,13 @@ fn straight(
     }
     // A whole number within the points' cap, so the conversion is exact.
     let n = n as usize;
-    let bend = if dh == 0.0 && ds != 0.0 {
+    // A turn so small that the arc's ends would coincide across the axis (σ differing by the
+    // round-off of an offset, where the drawing's move runs along the axis) is the straight
+    // move between them: it leaves the helix by the chord's sagitta, `c²/(8ρ)` for a chord `c`
+    // of at most twice `ARC_RADIUS_TOL`, far below any tolerance.
+    let rho = r_w + a.z;
+    let across = 2.0 * rho.abs() * m::sin(turn.abs() / 2.0).abs();
+    let bend = if dh == 0.0 && ds != 0.0 && across > 2.0 * pathcraft_ir::ARC_RADIUS_TOL {
         PoseBend::Arc {
             center: wrap.origin,
             normal: wrap.axis,

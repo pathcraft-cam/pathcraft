@@ -702,13 +702,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "unsupported_axis_mode",
         "Needs axis motion this version does not machine",
         "The job or program asks for motion this version does not machine: a tilted tool on a \
-         table setup, a tool axis that turns while it cuts (wrapped or simultaneous work), a feed \
-         move that turns a rotary axis, a thread on a setup held on a rotary axis, or an axis the \
-         machine does not have. This version machines with a vertical tool on 3 axes, and on a \
-         rotary axis at fixed index angles: each operation of a setup held on the axis at its \
-         own angle, the part turned between operations.",
+         table setup, a tool axis that turns while it cuts on a setup or machine without the \
+         rotary axis for it, rotary roughing, a thread on a setup held on a rotary axis, or an \
+         axis the machine does not have. This version machines with a vertical tool on 3 axes, \
+         and on a rotary axis: at fixed index angles (each operation at its own angle, the part \
+         turned between operations), a drawing wrapped onto the cylinder, and finishing around \
+         the axis.",
         "On a table setup keep the tool vertical; on a rotary setup give each operation an index \
-         angle; or choose a machine with the axes the program uses.",
+         angle, wrap its drawing or finish around the axis; or choose a machine with the axes \
+         the program uses.",
     ),
     e(
         "unsupported",

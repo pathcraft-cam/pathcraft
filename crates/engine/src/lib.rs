@@ -47,6 +47,7 @@ pub mod sim_region;
 pub mod sim_rotary;
 mod text;
 pub mod transform;
+mod turning;
 mod verified;
 
 pub use pathcraft_geom::Cancel;

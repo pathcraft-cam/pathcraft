@@ -1612,6 +1612,20 @@ Items that belong to no work package yet. Remove an item when a package takes it
   open.
 - M7.13's wrapped operation (architecture §12.1) plans with a round footprint and refuses a tool too large for the
   cylinder; offsetting by the true footprint on the unrolled plane would lift that limit.
+- A wrapped operation's and rotary finishing's plans (`engine::turning`) are planned on every
+  run, outside the session's plan cache, and what they cut is not in the in-process material of
+  an operation after them, which cuts air there.
+- After a `Simultaneous` block the joint stands at the unwrapped angle the block left it at; an
+  indexed operation after it turns all the way back to its own angle, whole turns included.
+- Engraved text (`geometry.text`) is not wrapped onto a cylinder; a drawing of it is.
+- The feeds of a `Simultaneous` block are lowered to 1 % below the joints' `max_feed` and the
+  machine's `max_cut` (`engine::turning::FEED_HEADROOM`), because the post rounds an
+  inverse-time F and the joints' words and refuses a line that passes a limit; a post that
+  holds what it writes to the limit would give that percent back, and a part too short for the
+  headroom is still its `feed_limit` error.
+- The cycle time of feed moves that turn a rotary joint plans their corners in joint space with
+  a degree counted as a millimetre (`engine::cycle_time`, "Rotary feeds"); it is compared with
+  no machine yet.
 - The default `safe_r` (D64, `job::rotary`) counts the tops of the rotary units' bodies but
   not those of the setup's machine-frame fixtures, so linking refuses a rapid into a tall
   machine-frame fixture instead of clearing it; counting them needs a job-crate change.

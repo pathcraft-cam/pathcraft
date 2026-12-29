@@ -543,12 +543,13 @@ pub fn plan(kind: &OpKind, ctx: &Context) -> Result<Plan, StrategyError> {
         )),
         // They cut with a simultaneous tool axis only (`Job::validate`), whose chains carry a
         // pose per point: rotary finishing plans them (`rotary_finish::plan`, on the machine's
-        // chain), and nothing links or posts them yet (roadmap M7.12, M7.15, M7.16).
+        // chain, which the engine calls), never this fixed-axis entry; rotary roughing is not
+        // planned yet (roadmap M7.15).
         OpKind::RotaryRough(_) | OpKind::RotaryFinish(_) => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{}/tool_axis", ctx.op_pointer),
             format!(
-                "{} turns the part under a radial tool, which this build does not machine yet",
+                "{} turns the part under a radial tool and is not planned with a fixed tool axis",
                 kind.name()
             ),
         )),
@@ -797,7 +798,8 @@ pub fn flute_depth(
 /// The tool axis a strategy plans with, in its context's frame: +Z for the fixed +Z axis, and
 /// +Z for an indexed one, whose context is resolved in the operation frame where the tool axis
 /// is +Z (`Context::from_job_on`, architecture §12.1); `unsupported_axis_mode` for everything
-/// else this build cannot machine (a fixed axis other than +Z, wrapped, simultaneous).
+/// else: a fixed axis other than +Z, and the axes that turn while they cut (wrapped,
+/// simultaneous), which no fixed-axis strategy plans with.
 pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, StrategyError> {
     let at = format!("{op_pointer}/tool_axis");
     match policy {
@@ -811,12 +813,13 @@ pub fn fixed_axis(policy: &ToolAxis, op_pointer: &str) -> Result<UnitVec3, Strat
         ToolAxis::Wrapped { .. } => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{at}/wrapped"),
-            "wrapped operations are not implemented yet",
+            "a wrapped operation has no fixed tool axis: it is planned on its unrolled plane \
+             (`wrap::plan_wrapped`)",
         )),
         ToolAxis::Simultaneous { .. } => Err(StrategyError::new(
             code::UNSUPPORTED_AXIS_MODE,
             format!("{at}/simultaneous"),
-            "simultaneous tool axes are not implemented yet",
+            "a simultaneous tool axis is no fixed one: its operations plan pose chains",
         )),
     }
 }

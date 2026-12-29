@@ -189,6 +189,32 @@ fn a_wrapped_slot_is_helices_at_the_floor() {
     assert!((radial(first) + above - R).abs() < 1e-9, "{above}");
 }
 
+/// A line along the axis whose σ differs by round-off only (as the passes of a pocket offset
+/// by an allowance come out): the turn is far too small for an arc about the axis, whose ends
+/// would coincide across it and which the pose chain's check refuses; the move is the straight
+/// one. Before the fix the plan failed that check ("the arc's ends coincide").
+#[test]
+fn a_move_along_the_axis_with_round_off_in_sigma_is_straight() {
+    let j = job(json!({ "engrave": {} }), 3.0);
+    let (p, _, chain) = plan(&j, vec![line((10.0, 5.0), (40.0, 5.0 + 1e-13))]);
+    assert_radial(&p, &chain);
+    let c = &p.toolpath.chains[0];
+    assert!(
+        (0..c.points.len() - 1).all(|k| c.bend(k) == PoseBend::Straight),
+        "{:?}",
+        c.bends
+    );
+    // A turn that is an arc's stays one: 0.01 mm of arc length at the floor.
+    let (p, _, chain) = plan(&j, vec![line((10.0, 5.0), (10.0, 5.01))]);
+    assert_radial(&p, &chain);
+    assert!(
+        p.toolpath.chains[0]
+            .bends
+            .iter()
+            .any(|b| matches!(b, PoseBend::Arc { .. }))
+    );
+}
+
 /// A slot all the way round and a turn more: helices, none of them half a turn or more, and
 /// the hints run on past 360°.
 #[test]
