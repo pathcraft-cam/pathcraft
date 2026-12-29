@@ -312,7 +312,6 @@ fn a_new_operations_contours_are_chosen_the_same_way() {
     for (label, text) in [
         ("Operation name", "holes"),
         ("Spindle (rpm)", "18000"),
-        ("Cut feed (mm/min)", "300"),
         ("Plunge feed (mm/min)", "200"),
         ("Bottom (mm)", "-15"),
     ] {

@@ -7,6 +7,7 @@ use crate::Shell;
 use crate::anchor::FILE_ZERO;
 use crate::anchor::GRID;
 use crate::anchor::LEVELS;
+use crate::anchor::PAGE;
 use crate::harness::Harness;
 use crate::harness::MemHost;
 use crate::harness::NodeT;
@@ -19,6 +20,10 @@ use serde_json::json;
 
 const BLOCK_STL: &[u8] = include_bytes!("../../../corpus/01-block/part.stl");
 const PLATE_DXF: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+/// The ruler's marks (M2m.13): 190.7 mm of ticks on a 200 × 28 mm page.
+const MARKS_SVG: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200mm\" \
+    height=\"28mm\" viewBox=\"0 0 200 28\"><rect x=\"4.65\" y=\"2\" width=\"190.7\" \
+    height=\"26\"/></svg>";
 
 /// A new job with the 100 × 60 × 20 mm block (or the 60 × 40 plate drawing) imported, selected.
 fn job_with(path: &str) -> Harness<'static, Shell> {
@@ -27,6 +32,8 @@ fn job_with(path: &str) -> Harness<'static, Shell> {
         .insert(crate::abs!("/w/block.stl").into(), BLOCK_STL.to_vec());
     host.files
         .insert(crate::abs!("/w/plate.dxf").into(), PLATE_DXF.to_vec());
+    host.files
+        .insert(crate::abs!("/w/marks.svg").into(), MARKS_SVG.to_vec());
     let mut h = harness_sized(shell_with(host), TALL);
     let mut s = Script::new(&mut h);
     s.click("New job");
@@ -146,4 +153,65 @@ fn a_drawing_has_no_levels() {
         json!({ "box": { "x": "max", "y": "max", "z": "min" } })
     );
     assert!(toggled(s.h, GRID[2][2]));
+}
+
+/// A drawing's anchor on its page (M2m.13): *On the page* turns the grid's point from the box
+/// to the page and back, keeping the cell, one `job.edit` each; a solid has no such toggle.
+#[test]
+fn a_drawings_anchor_turns_between_its_box_and_its_page() {
+    let h = job_with(crate::abs!("/w/block.stl"));
+    assert!(h.query_by_label(PAGE).is_none());
+    let mut h = job_with(crate::abs!("/w/marks.svg"));
+    let before = transform(&h);
+    let mut s = Script::new(&mut h);
+    s.click(GRID[0][0]);
+    assert_eq!(
+        part(s.h)["anchor"],
+        json!({ "box": { "x": "min", "y": "min", "z": "min" } })
+    );
+    assert!(!toggled(s.h, PAGE));
+    s.click(PAGE);
+    assert_eq!(
+        part(s.h)["anchor"],
+        json!({ "page": { "x": "min", "y": "min", "z": "min" } })
+    );
+    assert!(toggled(s.h, PAGE) && toggled(s.h, GRID[0][0]));
+    // A cell keeps the page.
+    s.click(GRID[2][2]);
+    assert_eq!(
+        part(s.h)["anchor"],
+        json!({ "page": { "x": "max", "y": "max", "z": "min" } })
+    );
+    // The page's back right corner is (200, 28): the Position says so; the part never moved.
+    assert_eq!(position(s.h), ["200", "28", "0"]);
+    s.click(PAGE);
+    assert_eq!(
+        part(s.h)["anchor"],
+        json!({ "box": { "x": "max", "y": "max", "z": "min" } })
+    );
+    assert_eq!(transform(s.h), before);
+}
+
+/// *On the page* on a DXF that names no extents (M2m.13, the lead's review): the anchor is set,
+/// the inspector says why its place cannot be read, and the toggle turns it back to the box.
+#[test]
+fn a_drawing_without_a_page_says_so_and_turns_back() {
+    let mut h = job_with(crate::abs!("/w/plate.dxf"));
+    let before = transform(&h);
+    let mut s = Script::new(&mut h);
+    s.click(GRID[0][0]);
+    s.click(PAGE);
+    assert_eq!(
+        part(s.h)["anchor"],
+        json!({ "page": { "x": "min", "y": "min", "z": "min" } })
+    );
+    s.h.get_by_label_contains("Where the anchor is cannot be read");
+    s.h.get_by_label_contains("names no page");
+    s.click(PAGE);
+    assert_eq!(
+        part(s.h)["anchor"],
+        json!({ "box": { "x": "min", "y": "min", "z": "min" } })
+    );
+    assert!(s.h.query_by_label_contains("names no page").is_none());
+    assert_eq!(transform(s.h), before);
 }

@@ -762,6 +762,7 @@ fn map_chain(c: &Chain, wrap: &Wrap, tol: f64, used: &mut usize) -> Result<PoseC
         waste: c.waste,
         lead_room: c.lead_room,
         line_room: c.line_room,
+        power: Vec::new(),
     })
 }
 

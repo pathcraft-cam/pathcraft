@@ -324,6 +324,10 @@ pub(crate) struct Field {
     /// a controller's arc tolerance, a setting the controller holds in mm and far finer than
     /// the inches a form shows).
     pub own_unit: bool,
+    /// A number written at this pointer of the same value too, where the value had none or
+    /// the number changed (a drill's cut feed, its plunge feed, M2l.7): a value loaded with
+    /// its own number there keeps it until this field is edited.
+    pub copy_to: Option<String>,
 }
 
 /// A number field's value shown in a second unit as well (M2b.20): a stepover as a fraction of
@@ -388,12 +392,19 @@ impl Field {
             absent_on: false,
             omit_empty: false,
             own_unit: false,
+            copy_to: None,
         }
     }
 
     /// A length kept in its label's unit in every display unit ([`Field::own_unit`]).
     pub fn own_unit(mut self) -> Self {
         self.own_unit = true;
+        self
+    }
+
+    /// A number also written at `ptr` ([`Field::copy_to`]).
+    pub fn copy_to(mut self, ptr: &str) -> Self {
+        self.copy_to = Some(ptr.to_owned());
         self
     }
 
@@ -1291,7 +1302,17 @@ impl Form {
                 (true, true) => self.fail(&field.label, &key, "required"),
                 (true, false) => remove(out, &key),
                 (false, _) => match self.read_num(&key, &s, scale(field)) {
-                    Ok(n) => set(out, &key, n),
+                    Ok(n) => {
+                        if let Some(to) = &field.copy_to {
+                            let to = format!("{base}{to}");
+                            let source = &self.source;
+                            let was = source.pointer(&key).and_then(Value::as_f64);
+                            if source.pointer(&to).is_none() || was != n.as_f64() {
+                                set(out, &to, n.clone());
+                            }
+                        }
+                        set(out, &key, n)
+                    }
                     Err(e) => self.fail(&field.label, &key, &e),
                 },
             },

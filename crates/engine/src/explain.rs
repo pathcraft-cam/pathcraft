@@ -790,9 +790,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "hole_smaller_than_tool",
         "Hole smaller than the tool",
-        "A drawn hole is smaller than the tool that drills it, so it comes out larger than \
-         drawn.",
-        "Use a smaller tool for it, or leave it out of the selection.",
+        "A selected hole is smaller than the tool that would drill it, so it would come out \
+         larger than drawn; the operation is refused before anything is calculated.",
+        "Choose a tool no larger than the hole, or leave the hole out of the selection or the \
+         operation's diameter range.",
     ),
     e(
         "hole_larger_than_tool",

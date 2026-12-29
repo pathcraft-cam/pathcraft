@@ -283,6 +283,18 @@ pub fn link_poses(
     toolpath
         .check(kin)
         .map_err(|e| StrategyError::new(code::INVALID_VALUE, op, e))?;
+    // A laser's chains are linked by the laser's rules (beam off, the head's focus height),
+    // never as a cutter's, which would drop their power.
+    if let Some(i) = toolpath.chains.iter().position(PoseChain::is_laser) {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            op,
+            format!(
+                "chain {i} is a laser's, and linking a laser's chains whose tool axis turns is \
+                 not implemented (roadmap M7.18)"
+            ),
+        ));
+    }
     let turns = Turns::new(kin).map_err(|e| StrategyError::new(code::INVALID_VALUE, op, e))?;
     let q = turns
         .start(from.pose, &from.hint)

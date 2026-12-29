@@ -28,6 +28,7 @@
 //! vectors seen across an axis is the atan2 of the projections' cross and dot products).
 
 use crate::ARC_RADIUS_TOL;
+use crate::AXIS_TOL;
 use crate::AxisMode;
 use crate::IrError;
 use crate::Item;
@@ -230,8 +231,14 @@ fn resolve(chain: &Chain, hint: &[JointHint]) -> Result<Vec<(usize, f64)>, Strin
 /// the tip's distance ρ from the joint's axis line, the smaller of the ends' for the pair, so
 /// the angle
 /// is the one by which the joint's turn moves the tip by `ARC_RADIUS_TOL`, as on an arc. A tip
-/// within `ARC_RADIUS_TOL` of that line is an error, as an arc of no radius is: the angle
-/// would not bound anything there.
+/// within `ARC_RADIUS_TOL` of that line is an error on a line whose tool axis changes, as an arc
+/// of no radius is: the angle would not bound anything there.
+///
+/// A line that keeps its tool axis (its two axes equal as unit vectors, `AXIS_TOL`) asks for no
+/// turn, so its tip may lie on the joint's axis at either end or at both (architecture §12.1,
+/// "No singularity at the joint's axis"): the joint's angle comes from the tool axis alone, and
+/// what is undefined on the axis is only the scale of the comparison. An end there takes no part
+/// in it; with both ends there the two axes, equal, are compared as they are.
 fn expected_turn(
     from: Pose,
     to: Pose,
@@ -243,16 +250,25 @@ fn expected_turn(
     match path {
         Path::Line => {
             let across = |v: Vec3| v - dv * v.dot(dv);
+            // A line that keeps its tool axis asks for no turn, wherever its tip is.
+            let still = to.axis.approx_eq(from.axis, AXIS_TOL);
             let mut free = false;
             let mut nearest = f64::INFINITY;
             for end in [from, to] {
                 let rho = across(end.p - pivot).length();
-                if rho.is_nan() || rho <= ARC_RADIUS_TOL {
+                if rho.is_nan() || (rho <= ARC_RADIUS_TOL && !still) {
                     return Err(format!(
                         "the tip {} lies on the rotary joint's axis ({rho} mm from it), where the \
-                         tool axis's direction about the joint is not defined",
+                         tool axis's direction about the joint is not defined; only a line that \
+                         keeps its tool axis may end there",
                         end.p
                     ));
+                }
+                if rho <= ARC_RADIUS_TOL {
+                    // No angle is scaled by this end's distance: its axis lies along the
+                    // joint's direction only as two unit vectors are equal.
+                    free |= angle_to_line(end.axis.get(), dv) <= AXIS_TOL;
+                    continue;
                 }
                 free |= angle_to_line(end.axis.get(), dv) <= arc_axis_tol(rho);
                 nearest = nearest.min(rho);
