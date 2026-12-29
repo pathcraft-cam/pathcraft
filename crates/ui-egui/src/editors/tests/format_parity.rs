@@ -36,6 +36,20 @@ enum Class {
 /// the action's label).
 const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     ("/machine/ref/id", "Machine"),
+    // *Edit machine in the job* writes the library machine's definition into the job (M2n.1);
+    // which axes it has is that definition's, and the axis buttons' (`machine_library`).
+    (
+        "/machine/inline/schema",
+        crate::machine_library::EDIT_IN_JOB,
+    ),
+    (
+        "/machine/inline/axes/*/kind",
+        crate::machine_library::EDIT_IN_JOB,
+    ),
+    (
+        "/machine/inline/axes/*/name",
+        crate::machine_library::EDIT_IN_JOB,
+    ),
     ("/meta/name", crate::editors::APPLY_JOB),
     // A library tool copied into the job names its library (D119, `library_link`).
     ("/libraries", "Add to job"),
@@ -70,10 +84,14 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
     ),
     ("/lasers", Class::C, "M2m.3: lasers in the app"),
     (
-        "/machine/inline",
-        Class::C,
-        "M2n.1: a machine editor; the app chooses a library machine and shows an inline \
-         one's id, dialect and axes",
+        "/machine/inline/$schema",
+        Class::D,
+        "architecture §3: a path to the schema beside a machine's own file; left out of a job",
+    ),
+    (
+        "/machine/inline/controller/overrides",
+        Class::D,
+        "architecture §5: no override is defined yet",
     ),
     ("/meta/notes", Class::C, "M2n.7: the job's notes"),
     (
@@ -404,8 +422,13 @@ fn pointers_in(fields: &[Field], base: &str, root: &str, out: &mut BTreeSet<Stri
                 }
                 out.insert(here);
             }
-            Kind::Nums { .. } | Kind::IntList { .. } => {
+            Kind::Nums { .. } | Kind::IntList { .. } | Kind::Strings { .. } => {
                 out.insert(format!("{here}/*"));
+            }
+            // The bare word, or the object's members at the same place.
+            Kind::WordOr { word, fields } => {
+                out.insert(format!("{here}={word}"));
+                pointers_in(fields, &here, root, out);
             }
             Kind::Matrix { .. }
             | Kind::SizedBox { .. }
@@ -541,7 +564,27 @@ fn job_pointers(kinds: &BTreeSet<String>) -> BTreeSet<String> {
         "/tools/*",
         &mut out,
     );
+    out.extend(machine_pointers());
     out
+}
+
+/// The pointers the machine editor writes in a job's inline machine (M2n.1): its field table
+/// for a machine with a linear axis and a rotary one, an axis's index written as the schema's
+/// leaves name it.
+fn machine_pointers() -> BTreeSet<String> {
+    let machine = serde_json::json!({ "axes": [
+        { "kind": "linear", "name": "X" },
+        { "kind": "rotary", "name": "A" },
+    ] });
+    let fields = crate::editors::machine_fields::machine_fields(&machine, &[]);
+    let mut raw = BTreeSet::new();
+    pointers(&fields, "/machine/inline", &mut raw);
+    raw.into_iter()
+        .map(|p| {
+            p.replace("/axes/0/", "/axes/*/")
+                .replace("/axes/1/", "/axes/*/")
+        })
+        .collect()
 }
 
 fn tools_pointers() -> BTreeSet<String> {

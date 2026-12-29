@@ -143,7 +143,7 @@ pub mod code {
     /// *Send to machine* started the G-code sender with the program's file (M2k.1).
     pub const SENT: &str = "sent";
 
-    pub const ALL: [&str; 37] = [
+    pub const ALL: [&str; 40] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
