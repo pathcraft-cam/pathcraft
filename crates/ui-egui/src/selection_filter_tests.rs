@@ -185,10 +185,6 @@ fn the_drill_banner_shows_a_chip_per_usable_kind() {
     assert_eq!(chip(&h, CONTOUR), Some(true));
     assert_eq!(chip(&h, PickKind::Part), None);
     assert_eq!(chip(&h, PickKind::Segment), None);
-    assert!(
-        h.query_by_label("Click contours to add or remove them")
-            .is_none()
-    );
     assert_eq!(chips_on(&h), PickKinds::of(&[CIRCLE, CONTOUR]));
     // Between the title and the buttons, circles first.
     let title = h
@@ -201,9 +197,12 @@ fn the_drill_banner_shows_a_chip_per_usable_kind() {
     assert!(circles.right() <= contours.left());
     let banner = h.state().geometry_mode().unwrap().banner.unwrap();
     assert!(banner.contains_rect(circles) && banner.contains_rect(contours));
-    // AccessKit: toggled buttons named "Pick circles" and "Pick contours".
+    // AccessKit: check boxes named "Pick circles" and "Pick contours" after "Pickable:", which
+    // read as a filter (M2l.15), below what a click adds.
+    h.get_by_label(crate::geometry_mode::FILTER);
+    h.get_by_label("Click circles and contours to add or remove them");
     for kind in [CIRCLE, CONTOUR] {
-        let n = h.get_by_role_and_label(Role::Button, kind.name());
+        let n = h.get_by_role_and_label(Role::CheckBox, kind.name());
         assert_eq!(
             n.accesskit_node().toggled(),
             Some(Toggled::True),
@@ -214,7 +213,7 @@ fn the_drill_banner_shows_a_chip_per_usable_kind() {
     s.click(CIRCLE.name());
     assert_eq!(chip(s.h, CIRCLE), Some(false));
     assert_eq!(
-        s.h.get_by_role_and_label(Role::Button, CIRCLE.name())
+        s.h.get_by_role_and_label(Role::CheckBox, CIRCLE.name())
             .accesskit_node()
             .toggled(),
         Some(Toggled::False)
@@ -354,4 +353,184 @@ fn the_keyboard_skips_greyed_contours() {
     assert_eq!(current(&s), None);
     s.key("add it", Modifiers::NONE, Key::Space);
     assert_eq!(chosen(s.h), [0]);
+}
+
+/// Corpus job 9 (twelve circles of Ø 6.5 mm and the plate's outline) with its drill's geometry
+/// being chosen: every contour chosen at the start (All of the part).
+fn drill_grid_choosing() -> Harness<'static, Shell> {
+    let mut h = open(
+        include_bytes!("../../../corpus/09-drill-grid/job.json"),
+        (
+            "part.dxf",
+            include_bytes!("../../../corpus/09-drill-grid/part.dxf"),
+        ),
+    );
+    let mut s = Script::new(&mut h);
+    s.click("Operation drill");
+    s.click(SELECT_GEOMETRY);
+    h
+}
+
+/// M2l.15: a click on a circle offers every circle of its diameter: the button adds the circles
+/// of that diameter not chosen, as a click on each would, and removes none. A click on the
+/// outline (no circle) takes the button away; with the circles' filter off it adds nothing.
+#[test]
+fn every_circle_of_the_clicked_ones_diameter_is_picked() {
+    use crate::geometry_mode::SAME_DIAMETER;
+    let mut h = drill_grid_choosing();
+    let mut s = Script::new(&mut h);
+    let d = s
+        .shell()
+        .view()
+        .pick_scene()
+        .unwrap()
+        .drawing("plate")
+        .unwrap()
+        .clone();
+    let all = chosen(s.h);
+    assert_eq!(all.len(), 13);
+    assert_eq!(d.circles.len(), 12);
+    let outline = (0..13).find(|c| !d.is_circle(*c)).unwrap();
+    assert!(
+        d.diameters.iter().all(|&x| (x - 6.5).abs() < 1e-9),
+        "{:?}",
+        d.diameters
+    );
+    // No circle clicked yet: no button.
+    assert!(s.h.query_by_label(SAME_DIAMETER).is_none());
+    let picked: Vec<usize> = d.circles[..3].to_vec();
+    for &c in &picked {
+        hover_and_click(&mut s, "plate", c);
+    }
+    let left: Vec<usize> = all
+        .iter()
+        .copied()
+        .filter(|c| !picked.contains(c))
+        .collect();
+    assert_eq!(chosen(s.h), left);
+    let before = s.shell().log().len();
+    s.click(SAME_DIAMETER);
+    assert_eq!(
+        chosen(s.h),
+        all,
+        "the three circles are back, nothing removed"
+    );
+    let ran: Vec<&str> = s.shell().log()[before..]
+        .iter()
+        .map(|r| r.id.as_str())
+        .filter(|id| *id != crate::actions::CUT_REGION)
+        .collect();
+    assert!(ran.is_empty(), "it runs no command: {ran:?}");
+    // Clicked again, it changes nothing.
+    s.click(SAME_DIAMETER);
+    assert_eq!(chosen(s.h), all);
+    // The outline is no circle: no button.
+    hover_and_click(&mut s, "plate", outline);
+    assert!(s.h.query_by_label(SAME_DIAMETER).is_none());
+    // With the circles left out of the click, the button adds none of them.
+    hover_and_click(&mut s, "plate", picked[0]);
+    let without = chosen(s.h);
+    assert!(!without.contains(&picked[0]));
+    s.click(CIRCLE.name());
+    s.click(SAME_DIAMETER);
+    assert_eq!(chosen(s.h), without);
+}
+
+/// M2l.15: circles of one size that a file writes with other last digits (inches, a scaled
+/// block) are one diameter to the button, which matches as closely as the import takes two
+/// values of a drawing for one, not as closely as one circle's arcs agree; a circle further
+/// off is left out although its diameter reads the same at three decimals, and the count the
+/// button shows is the number of circles it leaves chosen.
+#[test]
+fn circles_that_differ_by_rounding_are_one_diameter() {
+    use crate::geometry_mode::SAME_DIAMETER;
+    use pathcraft_engine::commands::view::CIRCLE_DIAMETER_TOL;
+    // Corpus job 9's drawing with its second circle 0.00004 mm larger in diameter (rounding)
+    // and its third 0.0004 mm larger (another size, though "6.5 mm" at three decimals).
+    let dxf = include_str!("../../../corpus/09-drill-grid/part.dxf");
+    let mut seen = 0;
+    let lines: Vec<String> = dxf
+        .lines()
+        .map(|l| {
+            if l != "3.25" {
+                return l.to_owned();
+            }
+            seen += 1;
+            match seen {
+                2 => "3.25002".to_owned(),
+                3 => "3.2502".to_owned(),
+                _ => l.to_owned(),
+            }
+        })
+        .collect();
+    assert_eq!(seen, 12);
+    let dxf = lines.join("\n");
+    // The job names its drawing by its hash: the changed drawing's.
+    let job = include_str!("../../../corpus/09-drill-grid/job.json").replace(
+        "fa4537f2e9788e9de0c73caddcde53249508454d3cb8b730f266b74555316287",
+        &pathcraft_engine::sha256::hex(dxf.as_bytes()),
+    );
+    let mut h = open(job.as_bytes(), ("part.dxf", dxf.as_bytes()));
+    let mut s = Script::new(&mut h);
+    s.click("Operation drill");
+    s.click(SELECT_GEOMETRY);
+    assert_eq!(s.shell().problem_lines(), Vec::<String>::new());
+    let errors: Vec<String> = (s.shell().log().iter())
+        .filter_map(|r| r.error.as_ref().map(|e| format!("{}: {e:?}", r.id)))
+        .collect();
+    assert_eq!(errors, Vec::<String>::new(), "{:?}", s.shell().notices());
+    let d = s
+        .shell()
+        .view()
+        .pick_scene()
+        .unwrap()
+        .drawing("plate")
+        .unwrap()
+        .clone();
+    assert_eq!(d.circles.len(), 12);
+    let of = |want: f64| {
+        let at = d
+            .diameters
+            .iter()
+            .position(|x| (x - want).abs() < 1e-9)
+            .unwrap_or_else(|| panic!("no circle of {want}: {:?}", d.diameters));
+        d.circles[at]
+    };
+    let (exact, rounded, other) = (of(6.5), of(6.50004), of(6.5004));
+    const { assert!(0.00004 < CIRCLE_DIAMETER_TOL && CIRCLE_DIAMETER_TOL < 0.0004) };
+    // All three read as one size.
+    let units = crate::units::Units::Mm;
+    assert_eq!(units.len(6.50004), units.len(6.5));
+    assert_eq!(units.len(6.5004), units.len(6.5));
+    // The three taken out of the choice, the exact one last: it is the current circle.
+    for c in [other, rounded, exact] {
+        hover_and_click(&mut s, "plate", c);
+    }
+    let before = chosen(s.h);
+    assert_eq!(before.len(), 10);
+    // The button counts the circles it leaves chosen: eleven of the twelve.
+    let (scene, mode) = (
+        s.shell().view().pick_scene().unwrap(),
+        s.shell().geometry_mode().unwrap(),
+    );
+    let counted = mode.circles_of_diameter(scene, 6.5);
+    assert_eq!(counted.len(), 11);
+    assert!(counted.contains(&rounded) && !counted.contains(&other));
+    s.click(SAME_DIAMETER);
+    let after = chosen(s.h);
+    assert!(after.contains(&exact) && after.contains(&rounded));
+    assert!(!after.contains(&other), "another size is not picked");
+    let of_this_size = after.iter().filter(|c| counted.contains(c)).count();
+    assert_eq!(of_this_size, 11, "the count shown is the count chosen");
+    // From the rounded circle the same ones are one diameter.
+    assert_eq!(mode_circles(&s, 6.50004), counted);
+}
+
+/// The circles the mode counts as of diameter `d`.
+fn mode_circles(s: &Script<'_, '_>, d: f64) -> Vec<usize> {
+    let scene = s.shell().view().pick_scene().unwrap();
+    s.shell()
+        .geometry_mode()
+        .unwrap()
+        .circles_of_diameter(scene, d)
 }

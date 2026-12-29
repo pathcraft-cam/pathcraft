@@ -105,6 +105,27 @@ impl View3d {
         &self.notices
     }
 
+    /// The fixtures of the setup shown (M2l.6, `crate::fixtures`), outlined with their names.
+    /// The shell sets them every frame.
+    pub fn set_fixtures(&mut self, fixtures: Vec<ViewNotice>) {
+        self.fixtures = fixtures;
+    }
+
+    pub fn fixtures(&self) -> &[ViewNotice] {
+        &self.fixtures
+    }
+
+    /// The stock box a setup's form gives while it is edited (M2l.5), in the scene's frame:
+    /// outlined dashed until it is applied. The shell sets it every frame (`None` with no such
+    /// form open).
+    pub fn set_draft_stock(&mut self, b: Option<Bounds>) {
+        self.draft_stock = b;
+    }
+
+    pub fn draft_stock(&self) -> Option<Bounds> {
+        self.draft_stock
+    }
+
     /// The corner triad as drawn last frame: its centre and the ends of its X, Y and Z arrows
     /// (`None` for an axis seen end-on). The arrows are the scene frame's own axes as the
     /// camera sees them, foreshortened (rule 7: nothing assumes which is up). `None` without a
@@ -125,10 +146,14 @@ impl View3d {
 
     /// Where each notice's box lands on the canvas as drawn last frame: its edges.
     pub fn notice_edges(&self, notice: &ViewNotice) -> Vec<[egui::Pos2; 2]> {
+        self.box_edges(&notice.bounds)
+    }
+
+    /// Where box `b` (the scene's frame) lands on the canvas as drawn last frame: its edges.
+    pub fn box_edges(&self, b: &Bounds) -> Vec<[egui::Pos2; 2]> {
         let Some(rect) = self.rect else {
             return Vec::new();
         };
-        let b = &notice.bounds;
         let corner =
             |k: usize| [0, 1, 2].map(|i| if k >> i & 1 == 1 { b.max[i] } else { b.min[i] });
         let mut out = Vec::new();
@@ -147,15 +172,29 @@ impl View3d {
         out
     }
 
-    /// The triad and the notices, over the scene.
+    /// The triad, the fixtures and the notices, over the scene.
     pub(super) fn paint_overlay(&self, ui: &Ui, rect: egui::Rect) {
         let painter = ui.painter().with_clip_rect(rect);
         let font = egui::FontId::proportional(crate::theme::size::SMALL);
         let warn = crate::theme::color::WARNING;
-        for n in &self.notices {
+        // The stock as edited, dashed as a stock plane a move snaps to is.
+        if let Some(b) = &self.draft_stock {
+            let (width, dash, gap) = super::handles::DASH;
+            let stroke = egui::Stroke::new(width, theme::color::INFO);
+            for e in self.box_edges(b) {
+                painter.add(egui::Shape::dashed_line(&e, stroke, dash, gap));
+            }
+        }
+        let fixture = crate::theme::color::LABEL;
+        let outlined = self
+            .fixtures
+            .iter()
+            .map(|n| (n, fixture))
+            .chain(self.notices.iter().map(|n| (n, warn)));
+        for (n, color) in outlined {
             let edges = self.notice_edges(n);
             for e in &edges {
-                painter.line_segment(*e, egui::Stroke::new(2.0, warn));
+                painter.line_segment(*e, egui::Stroke::new(2.0, color));
             }
             // The label above the highest corner on screen.
             let Some(top) = edges
@@ -166,12 +205,12 @@ impl View3d {
             else {
                 continue;
             };
-            let galley = painter.layout_no_wrap(n.label.clone(), font.clone(), warn);
+            let galley = painter.layout_no_wrap(n.label.clone(), font.clone(), color);
             let pos = (top + egui::vec2(6.0, -8.0 - galley.size().y))
                 .clamp(rect.min, rect.max - galley.size());
             let frame = egui::Rect::from_min_size(pos, galley.size()).expand(3.0);
             painter.rect_filled(frame, 3.0, crate::theme::color::RIBBON);
-            painter.galley(pos, galley, warn);
+            painter.galley(pos, galley, color);
         }
         let Some((c, ends)) = self.corner_triad() else {
             return;

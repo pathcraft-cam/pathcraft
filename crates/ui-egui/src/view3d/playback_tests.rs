@@ -563,7 +563,11 @@ fn the_vertex_data_follows_the_oracle_data() {
     };
     assert_eq!(
         [class(0), class(1), class(2)],
-        [CLASS_SIM_RAPID, CLASS_SIM_FEED, CLASS_SIM_FEED]
+        [
+            sim_class(MoveClass::Rapid),
+            sim_class(MoveClass::Cut),
+            sim_class(MoveClass::Cut)
+        ]
     );
     // The stock box covers the first three columns of cells; the fourth is the tool margin.
     let stock_box = Some(Bounds {
@@ -768,14 +772,19 @@ fn the_tool_outline_follows_the_tool_axis() {
         number: 1,
         diameter: 6.0,
         flute_length: 20.0,
+        profile: Vec::new(),
     };
     let s = std::f32::consts::FRAC_1_SQRT_2;
     let pose = PathPoint {
         tip: [1.0, 2.0, 3.0],
         axis: [s, 0.0, s],
     };
-    let bytes = tool_lines(pose, tool, [0.0; 3]);
-    assert_eq!(bytes.len(), TOOL_VERTICES * buffers::LINE_VERTEX_BYTES);
+    let bytes = tool_lines(pose, &tool, [0.0; 3]);
+    // Without a profile, a cylinder: two rings and four lines along the axis.
+    assert_eq!(
+        bytes.len(),
+        (2 * 48 + 4 * 2 * 2) * buffers::LINE_VERTEX_BYTES
+    );
     // The first circle: every point 3 mm from the tip, across the axis.
     for k in 0..48 {
         let at = k * buffers::LINE_VERTEX_BYTES;
@@ -817,7 +826,7 @@ fn the_view_plays_back_and_reports_the_line() {
     // The preview's classes give way to the playback's path and tool.
     let mask = v.visible_mask();
     assert_eq!(mask & 0x1ff, 0);
-    assert_ne!(mask & 1 << CLASS_SIM_FEED, 0);
+    assert_ne!(mask & 1 << sim_class(MoveClass::Cut), 0);
     assert_ne!(mask & 1 << CLASS_TOOL, 0);
     v.playback_mut().unwrap().player.step_back();
     assert_eq!(v.current_line().unwrap().line, 9);
@@ -1587,4 +1596,268 @@ fn the_camera_sees_the_scene_turned() {
     let t = w[0] * ray.dir[0] + w[1] * ray.dir[1] + w[2] * ray.dir[2];
     let q = ray.at(t);
     assert!((0..3).all(|k| (q[k] - p[k]).abs() < 1e-9), "{q:?}");
+}
+
+/// M2l.9: the tool is drawn with its own shape: its half outline in four planes through the
+/// axis and rings where its end flat ends, where it reaches its diameter and at its top, for
+/// every cutter kind; a profile that is no outline is refused.
+#[test]
+fn the_tool_is_drawn_with_its_profile() {
+    use pathcraft_tool::Cutter;
+    let vertices = |bytes: &[u8]| -> Vec<[f64; 3]> {
+        bytes
+            .chunks(buffers::LINE_VERTEX_BYTES)
+            .map(|c| {
+                [0, 1, 2]
+                    .map(|i| f64::from(f32::from_le_bytes(c[4 * i..4 * i + 4].try_into().unwrap())))
+            })
+            .collect()
+    };
+    let cutters = [
+        Cutter::Flat { d: 6.0 },
+        Cutter::Ball { d: 6.0 },
+        Cutter::Bull { d: 6.0, r: 1.0 },
+        Cutter::Vbit {
+            d: 6.0,
+            angle: 90.0,
+            tip_d: 0.0,
+        },
+    ];
+    for cutter in cutters {
+        let o = pathcraft_tool::outline::outline(&cutter, 3.0, 12.0).unwrap();
+        let tool = SimTool {
+            number: 1,
+            diameter: 6.0,
+            flute_length: 12.0,
+            profile: o.points.clone(),
+        };
+        let pose = PathPoint {
+            tip: [1.0, 2.0, 3.0],
+            axis: [0.0, 0.0, 1.0],
+        };
+        let v = vertices(&tool_lines(pose, &tool, [0.0; 3]));
+        assert!(v.len() <= TOOL_VERTICES, "{cutter:?}");
+        // Every vertex lies on the outline: its distance from the axis is the outline's
+        // radius at its height.
+        for p in &v {
+            let h = p[2] - 3.0;
+            let (dx, dy) = (p[0] - 1.0, p[1] - 2.0);
+            let rho = (dx * dx + dy * dy).sqrt();
+            let on = o
+                .points
+                .iter()
+                .any(|q| (q[1] - h).abs() < 1e-4 && (q[0] - rho).abs() < 1e-4);
+            assert!(on, "{cutter:?}: {p:?} is off the outline");
+        }
+        // The silhouette reaches the tip on the axis and the top at the diameter.
+        assert!(
+            v.iter()
+                .any(|p| (p[0] - 1.0).abs() < 1e-6 && (p[2] - 3.0).abs() < 1e-6)
+        );
+        assert!(
+            v.iter()
+                .any(|p| (p[2] - 15.0).abs() < 1e-4 && (p[0] - 4.0).abs() < 1e-4)
+        );
+        let rings = (v.len() - 4 * 2 * (o.points.len() - 1)) / 48;
+        // A bull-nose's flat end ends before its corner reaches the diameter.
+        let want = if matches!(cutter, Cutter::Bull { .. }) {
+            3
+        } else {
+            2
+        };
+        assert_eq!(rings, want, "{cutter:?}");
+    }
+    // A flat end mill's tip ring is where it reaches its diameter; a V-bit with a tip flat has
+    // three rings: the flat, the diameter, the top.
+    let flat = pathcraft_tool::outline::outline(
+        &Cutter::Vbit {
+            d: 6.0,
+            angle: 90.0,
+            tip_d: 1.0,
+        },
+        3.0,
+        12.0,
+    )
+    .unwrap();
+    assert_eq!(tool_rings(&flat.points).len(), 3);
+
+    // A profile that is no outline is refused.
+    let mut bad = sim_value(3);
+    for (profile, why) in [
+        (json!("x"), "not a list"),
+        (json!([[0.0, 0.0], [1.0]]), "not a point"),
+        (json!([[0.0, -1.0]]), "not a point"),
+        (json!([[0.0, "1"]]), "not a point"),
+    ] {
+        bad["tools"][0]["profile"] = profile;
+        let e = SimData::from_value(&bad).unwrap_err();
+        assert!(e.contains("/tools/0/profile") && e.contains(why), "{e}");
+    }
+    bad["tools"][0]["profile"] = json!(vec![[0.0, 0.0]; pathcraft_tool::outline::MAX_POINTS + 1]);
+    assert!(SimData::from_value(&bad).unwrap_err().contains("more than"));
+    bad["tools"][0]["profile"] = json!([[0.0, 0.0], [3.0, 0.0], [3.0, 20.0]]);
+    let d = SimData::from_value(&bad).unwrap();
+    assert_eq!(d.tool_at(1).unwrap().profile.len(), 3);
+}
+
+/// A dispatcher whose background `sim.advance` runs when the test releases it (the app's
+/// engine thread, without a thread): every call of it waits beside the frames.
+struct Beside {
+    inner: EngineDispatch,
+    pending: Option<Value>,
+    release: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl crate::Dispatch for Beside {
+    fn invoke(&mut self, id: &str, params: Value) -> Result<Value, CommandError> {
+        self.inner.invoke(id, params)
+    }
+
+    fn start_background(&mut self, id: &str, params: Value, _wait: f64) -> crate::Started {
+        assert_eq!(id, "sim.advance");
+        assert!(self.pending.is_none(), "one advance at a time");
+        self.pending = Some(params);
+        crate::Started::Running
+    }
+
+    fn poll_background(&mut self, block: bool) -> Option<Result<Value, CommandError>> {
+        if !(block || self.release.get()) {
+            return None;
+        }
+        let params = self.pending.take()?;
+        Some(self.inner.invoke("sim.advance", params))
+    }
+}
+
+/// M2l.11: playing, a `sim.advance` slower than the frame's budget runs beside the frames:
+/// the frames go on, the clock (and the tool and path with it) moves into the steps the call
+/// brings while the stock stays where it was, and waits at the call's last step; once the call
+/// is in, the stock is that step's and the next call starts.
+#[test]
+fn a_slow_advance_runs_beside_the_frames() {
+    let stl = crate::tests::box_stl();
+    let mut host = MemHost::default();
+    host.files.insert("part.stl".into(), stl);
+    let release = std::rc::Rc::new(std::cell::Cell::new(false));
+    let beside = Beside {
+        inner: EngineDispatch::new(host),
+        pending: None,
+        release: release.clone(),
+    };
+    let mut h = harness(Shell::new(Box::new(beside)));
+    h.state_mut()
+        .call("job.open", json!({ "job": two_ops_job() }))
+        .unwrap();
+    h.state_mut().refresh();
+    h.run();
+    h.get_by_label("Calculate all").click();
+    h.run();
+    h.get_by_label("Simulate").click();
+    h.run();
+    h.state_mut().work_clock = Some(Box::new(Ticking(Default::default(), 0.001)));
+    h.get_by_label("Play").click();
+    let mut times = Vec::new();
+    for _ in 0..30 {
+        h.step();
+        let p = h.state().view().playback().unwrap();
+        times.push((
+            p.player.time(),
+            p.player.position(),
+            p.stock.at,
+            p.advancing,
+        ));
+    }
+    let (_, _, at, Some(a)) = *times.last().unwrap() else {
+        panic!("no call beside the frames: {times:?}");
+    };
+    assert_eq!((at, a.from), (0, 0), "{times:?}");
+    // The clock moved on while the call ran, into its steps and no further.
+    assert!(times.last().unwrap().0 > times[0].0, "{times:?}");
+    assert!(times.iter().all(|t| t.1 <= a.to), "{times:?}");
+    assert!(times.iter().any(|t| t.1 > 0), "{times:?}");
+    assert!(!h.state().busy());
+    // Released: the stock comes, and the next call starts from it.
+    release.set(true);
+    h.step();
+    let p = h.state().view().playback().unwrap();
+    assert!(p.stock.at >= a.to.min(1), "{:?}", p.stock.at);
+    assert!(p.error.is_none(), "{:?}", p.error);
+    let advances = h
+        .state()
+        .log()
+        .iter()
+        .filter(|r| r.id == "sim.advance")
+        .map(|r| r.count)
+        .sum::<usize>();
+    assert!(advances >= 1);
+}
+
+/// M2l.8: the path's segments take the move classes `sim.stock` sends, coloured as the preview
+/// colours them; a jump is hidden; a hidden move class hides its playback segments too; and
+/// the playback's classes share no number with the stock, rotary or drawing classes.
+#[test]
+fn the_path_is_drawn_in_its_move_classes() {
+    let mut value = sim_value(3);
+    let plunge = MoveClass::Plunge.id();
+    let link = MoveClass::Link.id();
+    value["path"]["classes_u8"] = json!(base64::encode(&[0, 1, 1 | 16, 2]));
+    value["path"]["moves_u8"] = json!(base64::encode(&[0, plunge, link, 255]));
+    let d = SimData::from_value(&value).unwrap();
+    let mut b = PlaybackBuffers::default();
+    build_path(&d, [0.0; 3], &mut b).unwrap();
+    let class = |i: usize| {
+        let at = i * buffers::LINE_VERTEX_BYTES + 12;
+        u32::from_le_bytes(b.path[at..at + 4].try_into().unwrap())
+    };
+    assert_eq!(
+        [class(0), class(1), class(2), class(3)],
+        [
+            sim_class(MoveClass::Rapid),
+            sim_class(MoveClass::Plunge),
+            sim_class(MoveClass::Link),
+            CLASS_HIDDEN
+        ]
+    );
+    let p = buffers::palette();
+    for c in MoveClass::ALL {
+        assert_eq!(p[sim_class(c) as usize], buffers::class_color(c), "{c:?}");
+    }
+    // Every class number is one class's.
+    let mut numbers = vec![
+        CLASS_TOOL,
+        CLASS_HIDDEN,
+        buffers::CLASS_DRAWING,
+        buffers::CLASS_STOCK,
+        buffers::CLASS_ROTARY,
+    ];
+    numbers.extend(MoveClass::ALL.map(|c| u32::from(c.id())));
+    numbers.extend(sim_classes());
+    let n = numbers.len();
+    numbers.sort_unstable();
+    numbers.dedup();
+    assert_eq!(numbers.len(), n);
+    assert!(numbers.iter().all(|&c| (c as usize) < buffers::PALETTE_LEN));
+    // A jump stays hidden with the stock and rotary axis shown.
+    let mask = buffers::visible_mask(&[], true, true);
+    assert_eq!(mask & 1 << CLASS_HIDDEN, 0);
+
+    // In the view: the links hidden in the key hide the playback's links, not its plunges.
+    let mut v = View3d::default();
+    v.load(Ok(scene_value("top")));
+    v.load_playback(Ok(json!({ "value": value })));
+    assert!(v.playback_error().is_none(), "{:?}", v.playback_error());
+    let mask = v.visible_mask();
+    assert_ne!(mask & 1 << sim_class(MoveClass::Link), 0);
+    v.set_hidden(MoveClass::Link, true);
+    let mask = v.visible_mask();
+    assert_eq!(mask & 1 << sim_class(MoveClass::Link), 0);
+    assert_ne!(mask & 1 << sim_class(MoveClass::Plunge), 0);
+    assert_eq!(mask & 1 << CLASS_HIDDEN, 0);
+
+    // A move class that is none, or a count that does not match, is refused.
+    let mut bad = sim_value(3);
+    bad["path"]["moves_u8"] = json!(base64::encode(&[0, 1, 17, 1]));
+    assert!(SimData::from_value(&bad).unwrap_err().contains("moves_u8"));
+    bad["path"]["moves_u8"] = json!(base64::encode(&[0, 1]));
+    assert!(SimData::from_value(&bad).unwrap_err().contains("moves_u8"));
 }

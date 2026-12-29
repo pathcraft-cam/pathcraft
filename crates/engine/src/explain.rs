@@ -572,9 +572,11 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "no_stock_model",
         "No stock to show",
-        "The oracle could not build its model of the stock (for example a stock shape it cannot \
-         model yet, or a grid too large), so there is nothing to draw or play back.",
-        "Read the findings that come with it; a box stock, or a smaller one, can be modelled.",
+        "The oracle built no model of the stock for this program, so there is nothing to draw \
+         or play back. The findings that come with it say why, for example a grid too large \
+         for its cell size.",
+        "Read the findings that come with it and change what they name; a smaller stock, or a \
+         coarser cell, can be modelled.",
     ),
     e(
         "disabled",
@@ -717,6 +719,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          for a version that handles it.",
     ),
     e(
+        "ignored_field",
+        "A field the operation does not use",
+        "The operation has a field its kind does not read (a step down on a drill, a lead feed \
+         on a facing). It would have no effect, so the job is refused rather than read as if \
+         it did.",
+        "Remove the field the message names from the operation.",
+    ),
+    e(
         "too_large",
         "Too large",
         "A number of triangles, curves, moves or cells, or a file's size, is above PathCraft's \
@@ -807,6 +817,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
          the stock edge; where the pass inside it already reaches the edge, the edge pass is left \
          out, or cut only at the stock's corners, where the pass inside leaves a sliver.",
         "Nothing to do; the stock is cleared to its edge and corners as before.",
+    ),
+    e(
+        "sliver_passes",
+        "Small passes left out",
+        "Offsetting a Z-level's region can leave small closed passes, such as one in a corner \
+         between two larger ones; where the level's other passes cut all the material such a \
+         pass would, it is left out, with its entry and retract.",
+        "Nothing to do; the level is cleared as before.",
     ),
     e(
         "small_leftover",
@@ -1010,6 +1028,24 @@ pub const EXPLANATIONS: &[Explanation] = &[
          waterline cuts that lie close together.",
     ),
     e(
+        "kind_change_dropped",
+        "Removed with the change of kind",
+        "The operation's kind was changed, and a field the new kind does not read (an entry, a \
+         lead, an allowance, a step down, …) was removed with the old kind, as if it had never \
+         been set; the message names it.",
+        "Nothing to do. Undo brings the old kind back with the field.",
+    ),
+    e(
+        "helix_plunged",
+        "A plunge where the helix did not fit",
+        "The operation enters with a helix that may fall back to a plunge (the helix a new pocket \
+         or roughing starts with). Where an area's first cut had less room than the helix's \
+         width, twice its radius, the tool plunged there instead; the message names the place \
+         and the room.",
+        "Nothing to do if the tool may plunge there. For a gentler entry, choose a smaller helix \
+         radius or a ramp.",
+    ),
+    e(
         "keep_down_material",
         "Keep-down rapids over the stock box",
         "The setup uses minimum retracts, but its material could not be modelled (the message \
@@ -1196,6 +1232,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
          lines or stay inside the filled regions.",
     ),
     e(
+        "focus_off_surface",
+        "Laser out of focus on the part",
+        "A laser line projected onto a part burns with its focus farther from the part's surface \
+         than the operation's focus tolerance, or where no surface of the part lies under it.",
+        "Check the operation's focus tolerance against the laser's depth of focus, and the \
+         part it is projected onto; on steep slopes the Z axis may not follow at the burning \
+         feed, so lower the feed or use a larger tolerance.",
+    ),
+    e(
         "unburnt",
         "Parts of the drawing not burnt",
         "Some drawn lines or filled areas are never reached by the burning beam.",
@@ -1311,6 +1356,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "Material stays inside a region the job marks as ignored; it is listed, not counted as a \
          problem.",
         "Nothing to do if the region is meant to be ignored.",
+    ),
+    e(
+        "scrap",
+        "Scrap cut off the part",
+        "A cut through the stock separates this material from the part, as the frame around a \
+         part cut out of a plate or the slug of a hole; it is listed with its area and not \
+         counted against the coverage.",
+        "Nothing to do if the part is meant to be cut out; if the material should stay on the \
+         part, check where the cut goes through the stock.",
     ),
     // --- The G-code reader (`gcode::code`, in an oracle finding's `detail`) --------------------
     e(

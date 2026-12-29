@@ -290,6 +290,7 @@ fn tabs_leave_spans_uncut_on_the_lowest_levels() {
             count: 2,
             width: 4.0,
             height: 2.0,
+            shape: pathcraft_job::TabShape::Rect,
         }),
     });
     let c = ctx(vec![rect(0.0, 0.0, 40.0, 20.0)]);
@@ -318,11 +319,13 @@ fn tabs_leave_spans_uncut_on_the_lowest_levels() {
             count: 2,
             width: 4.0,
             height: 6.0,
+            shape: pathcraft_job::TabShape::Rect,
         },
         Tabs {
             count: 20,
             width: 9.0,
             height: 1.0,
+            shape: pathcraft_job::TabShape::Rect,
         },
     ] {
         let k = OpKind::Profile(Profile {
@@ -486,6 +489,7 @@ fn tabs_on_arcs_end_where_the_rule_puts_them() {
         count: 3,
         width: 4.0,
         height: 2.0,
+        shape: pathcraft_job::TabShape::Rect,
     };
     let k = OpKind::Profile(Profile {
         isolation: None,
@@ -741,6 +745,7 @@ pub(super) fn with_tabs(count: u32, width: f64) -> OpKind {
             count,
             width,
             height: 2.0,
+            shape: pathcraft_job::TabShape::Rect,
         }),
     })
 }

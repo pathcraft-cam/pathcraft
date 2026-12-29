@@ -29,6 +29,8 @@ use crate::load::JobSource;
 use crate::load::is_absolute;
 use crate::load::load_job;
 use crate::load::no_open_job;
+use crate::load::relative_path;
+use crate::load::sibling;
 use crate::sha256;
 use pathcraft_job::ItemKind;
 use pathcraft_job::JOB_SCHEMA;
@@ -57,7 +59,10 @@ pub(crate) fn validate(ctx: &Ctx, candidate: &Value, origin: &str) -> Result<Job
             .iter()
             .map(|e| {
                 let location = match &e.location {
-                    pathcraft_job::Location::Pointer(p) => Location::Job { pointer: p.clone() },
+                    pathcraft_job::Location::Pointer(p) => Location::Job {
+                        pointer: p.clone(),
+                        at: None,
+                    },
                     pathcraft_job::Location::Line { .. } => param(origin),
                 };
                 // A line and column into the candidate's text mean nothing to the caller; the
@@ -469,11 +474,11 @@ impl Command for New {
         let job = validate(ctx, &v, "").map_err(|mut e| {
             for d in &mut e.diagnostics {
                 match &d.location {
-                    Some(Location::Job { pointer }) if pointer == "/machine/ref/id" => {
+                    Some(Location::Job { pointer, .. }) if pointer == "/machine/ref/id" => {
                         d.location = Some(param("/machine"));
                     }
                     // A library name's problem is the param's.
-                    Some(Location::Job { pointer }) if pointer.starts_with("/libraries") => {
+                    Some(Location::Job { pointer, .. }) if pointer.starts_with("/libraries") => {
                         d.location = Some(param(pointer));
                     }
                     _ => {}
@@ -785,11 +790,115 @@ pub(crate) fn part_path_warnings(job: &Job, old: Option<&str>, path: &str) -> Ve
                 ),
                 Some(Location::Job {
                     pointer: format!("/parts/{i}/source/path"),
+                    at: None,
                 }),
             ));
         }
     }
     diagnostics
+}
+
+/// A part path as a job written to a new file names it ([`rebase_path`]).
+pub(crate) enum Rebased {
+    /// Relative to the new file.
+    Relative(String),
+    /// No relative path leads there: the file's own path.
+    Absolute(String),
+    /// As it was: a relative path of a job that has no file yet, or an absolute one outside
+    /// the new file's folder (a relative `..` path there would resolve elsewhere under a linked
+    /// folder).
+    Kept(String),
+    /// A relative path whose old job file has no absolute path here, so that no path from
+    /// the new file is known: as it was, read from the new file's folder from now on.
+    Moved(String),
+}
+
+impl Rebased {
+    pub(crate) fn path(self) -> String {
+        match self {
+            Rebased::Relative(p) | Rebased::Absolute(p) | Rebased::Kept(p) | Rebased::Moved(p) => p,
+        }
+    }
+}
+
+/// Part path `now` of a job read from file `old` (if any), named for the job written to `path`
+/// (M2m.15): the same file, relative to `path` where a relative path leads there. An absolute
+/// path is made relative only to a file in `path`'s folder or below; one elsewhere stays
+/// absolute.
+pub(crate) fn rebase_path(old: Option<&str>, path: &str, now: &str) -> Rebased {
+    let file = if is_absolute(now) {
+        now.to_owned()
+    } else {
+        match old {
+            Some(o) => sibling(Some(o), now),
+            None => return Rebased::Kept(now.to_owned()),
+        }
+    };
+    let absolute = is_absolute(now);
+    match relative_path(path, &file) {
+        Some(rel) if !(absolute && rel.starts_with("..")) => Rebased::Relative(rel),
+        Some(_) => Rebased::Kept(now.to_owned()),
+        None if is_absolute(&file) => Rebased::Absolute(file),
+        None => Rebased::Moved(now.to_owned()),
+    }
+}
+
+/// The part paths of `job` written to `path` (M2m.15, architecture §3: relative to the job
+/// file), one per part in order, and the warnings: each part's file, found from `old` (the
+/// file the job came from, if any), is named relative to `path`, so the job saved anywhere
+/// keeps reading the same files. Where no relative path leads there (another drive or share)
+/// the path is written as it is, absolute, with a `part_paths_relative` warning, as is a relative
+/// path whose old file has no absolute path here; an absolute path outside the new file's
+/// folder stays absolute; a relative path of a job that has no file yet stays as it is, with
+/// the warning of
+/// [`part_path_warnings`].
+pub(crate) fn rebased_part_paths(
+    job: &Job,
+    old: Option<&str>,
+    path: &str,
+) -> (Vec<String>, Vec<Diagnostic>) {
+    let mut paths = Vec::with_capacity(job.parts.len());
+    let mut diagnostics = Vec::new();
+    for (i, part) in job.parts.iter().enumerate() {
+        match rebase_path(old, path, &part.source.path) {
+            Rebased::Kept(p) | Rebased::Relative(p) => paths.push(p),
+            Rebased::Moved(p) => {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    code::PART_PATHS_RELATIVE,
+                    format!(
+                        "part path `{p}` is relative to {}, from which no path to {path} is \
+                         known; it is written as it is and now read from the folder of {path}",
+                        old.unwrap_or("the job's old file")
+                    ),
+                    Some(Location::Job {
+                        pointer: format!("/parts/{i}/source/path"),
+                        at: None,
+                    }),
+                ));
+                paths.push(p);
+            }
+            Rebased::Absolute(file) => {
+                diagnostics.push(Diagnostic::new(
+                    Severity::Warning,
+                    code::PART_PATHS_RELATIVE,
+                    format!(
+                        "part path `{file}` has no path relative to {path} (another drive or \
+                         share, or a built-in example's file); it is written as it is"
+                    ),
+                    Some(Location::Job {
+                        pointer: format!("/parts/{i}/source/path"),
+                        at: None,
+                    }),
+                ));
+                paths.push(file);
+            }
+        }
+    }
+    if old.is_none() {
+        diagnostics.extend(part_path_warnings(job, old, path));
+    }
+    (paths, diagnostics)
 }
 
 impl Command for Save {
@@ -802,9 +911,14 @@ impl Command for Save {
             summary: "Write the open job to its file (or to `path`).".into(),
             body: "Writes the canonical JSON of `pathcraft.job/1` (keys in a fixed order, a \
                    final newline), so saving the same job always gives the same bytes. The \
-                   history stays; `modified` becomes false. Part paths are kept as they are, so \
-                   saving into another directory warns (`part_paths_relative`) when a part path \
-                   is relative. Returns the path written, its size and its SHA-256.\n\n\
+                   history stays; `modified` becomes false. A relative part path is written \
+                   relative to the new job file, and an absolute one inside its folder too, so \
+                   the job saved anywhere reads the same part files (their `sha256` unchanged); \
+                   the open job and its undo steps take those paths. An absolute path elsewhere \
+                   stays absolute; where no relative path leads to a part (another drive or \
+                   share, a built-in example's `builtin:` file) it is written absolute, with a \
+                   `part_paths_relative` warning, as is a relative path whose old file has no \
+                   absolute path or a job that had no file yet. Returns the path written, its size and its SHA-256.\n\n\
                    Errors: `invalid_params` when the job has no file yet (a new or inline job, \
                    or a built-in example) and no `path` is given; `io` when the file cannot be \
                    written (a built-in path, or outside the MCP server's workspace roots); \
@@ -834,8 +948,12 @@ impl Command for Save {
             CommandError::new(code::INVALID_PARAMS, "the job has no file yet; give `path`")
                 .at(param("/path"))
         })?;
-        let diagnostics = part_path_warnings(d.job(), d.path.as_deref(), &path);
-        let text = d.job().to_json();
+        let (paths, diagnostics) = rebased_part_paths(d.job(), d.path.as_deref(), &path);
+        let mut job = d.job().clone();
+        for (part, p) in job.parts.iter_mut().zip(&paths) {
+            p.clone_into(&mut part.source.path);
+        }
+        let text = job.to_json();
         ctx.host.write(&path, text.as_bytes()).map_err(|e| {
             CommandError::new(code::IO, format!("cannot write {path}: {e}")).at(Location::File {
                 path: path.clone(),
@@ -845,6 +963,11 @@ impl Command for Save {
             })
         })?;
         if let Some(d) = ctx.session.job.as_mut() {
+            d.set_part_paths(&paths);
+            // The undo and redo steps name the same files for the new file too, so a step
+            // undone after a save into another folder still finds its parts.
+            let old = d.path.clone();
+            d.rebase_history(|p| rebase_path(old.as_deref(), &path, p).path());
             d.mark_saved(path.clone());
         }
         Ok(Output {
@@ -888,7 +1011,10 @@ impl Command for Edit {
                    pointers of the values that changed. Removing an optional field sets it back \
                    to its default. Call it for any change no other command makes (stock, WCS, \
                    fixtures, tools, parts, a setup's `nesting` with its instances and their \
-                   placements); `op.add` and `op.update` are shorter for operations.\n\n\
+                   placements); `op.add` and `op.update` are shorter for operations. A patch \
+                   that changes an operation's kind keeps the fields it leaves, so a shared \
+                   field the new kind ignores is refused here (`ignored_field`); `op.update` \
+                   drops such fields with the old kind.\n\n\
                    Errors: `invalid_params` when a patch operation does not apply: read the \
                    pointers again with `job.get`; `invalid_job`: fix the fields the diagnostics \
                    point at; `no_open_job`: call `job.open` or `job.new` first."
@@ -1057,15 +1183,21 @@ impl Command for OpAdd {
     fn docs() -> CommandDocs {
         CommandDocs {
             summary: "Add an operation to a setup of the open job; one undo step.".into(),
-            body: "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and \
+            body: format!(
+                "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and \
                    validated with the whole job; an invalid one changes nothing and every problem \
                    is located in the job as the edit would have left it. Without `setup` it goes \
                    to the job's only setup; without an `id` it gets the first free \
-                   `op-<n>`, returned as `op_id`; without `index` it runs last.\n\n\
+                   `op-<n>`, returned as `op_id`; without `index` it runs last. A pocket, or a Z-level roughing without adaptive \
+                   passes, that names no `linking.entry` starts with a helix at {}° (or the tool's \
+                   ramp limit where lower) of {} × the tool's radius, entered with a plunge where \
+                   an area has no room for it (`or_plunge`).\n\n\
                    Errors: `invalid_job` when the operation or the job with it is invalid (an \
                    unknown tool, a field out of range): fix the fields the diagnostics point at; \
-                   `no_open_job`: call `job.open` or `job.new` first."
-                .into(),
+                   `no_open_job`: call `job.open` or `job.new` first.",
+                crate::new_op::HELIX_ANGLE_DEG,
+                crate::new_op::HELIX_R_OF_TOOL_RADIUS,
+            ),
             read_only: true,
             examples: vec![
                 Example {
@@ -1144,6 +1276,8 @@ impl Command for OpAdd {
                 id
             }
         };
+        // A new pocket or roughing that names no entry starts with the helix (D155, D164).
+        crate::new_op::with_default_entry(&mut op, &job.tools);
         let path = push_token(&format!("/setups/{s}/operations"), &index.to_string());
         let new = apply_and_validate(ctx, &[PatchOp::Add { path, value: op }], "/op")?;
         commit(ctx, new, Self::ID, format!("add {id}"), Some(id))
@@ -1173,7 +1307,10 @@ impl Command for OpUpdate {
             body: "`changes` is merged into the operation as in RFC 7396: `{\"feeds\": {\"cut\": \
                    900}}` changes one feed, `{\"heights\": {\"bottom\": null}}` resets a height to \
                    its default, and `{\"kind\": {\"facing\": null, \"pocket\": {}}}` turns a \
-                   facing into a pocket. The job is validated as a whole; an invalid result \
+                   facing into a pocket; a new kind drops the shared fields it does not read \
+                   (a drill's entry, leads, step down, …) unless `changes` sets them, with a \
+                   `kind_change_dropped` info for each. The job is validated as a whole; an \
+                   invalid result \
                    changes nothing. Call it to change feeds, heights, the kind's parameters or \
                    the tool of an operation; `job.get` shows its fields. `changed` lists the \
                    pointers changed.\n\n\
@@ -1267,10 +1404,73 @@ impl Command for OpUpdate {
         let mut op = crate::edit::lookup(&d.value(), &path)
             .cloned()
             .unwrap_or(Value::Null);
+        let before = kind_name(&op);
         merge_patch(&mut op, &p.changes);
+        // A new kind: the shared fields it ignores (D165) go with the old kind, unless the
+        // change itself sets them (then the validator says why they cannot stay), and an info
+        // names each, so nothing is dropped unsaid.
+        let dropped = if kind_name(&op) != before {
+            drop_ignored(&mut op, &p.changes, &path)
+        } else {
+            Vec::new()
+        };
         let new = apply_and_validate(ctx, &[PatchOp::Replace { path, value: op }], "/changes")?;
-        commit(ctx, new, Self::ID, format!("update {}", p.id), None)
+        let mut out = commit(ctx, new, Self::ID, format!("update {}", p.id), None)?;
+        out.diagnostics.extend(dropped);
+        Ok(out)
     }
+}
+
+/// The name of an operation's kind as the job file writes it (`pocket`); `None` for a `kind`
+/// that is not an object of one member.
+fn kind_name(op: &Value) -> Option<String> {
+    let o = op.get("kind")?.as_object().filter(|o| o.len() == 1)?;
+    o.keys().next().cloned()
+}
+
+/// Removes from `op` (the operation after a change of its kind) every shared field its new kind
+/// ignores (`pathcraft_job::SharedField`, D165) that `changes` does not set itself, an entry
+/// other than `plunge` among them; an info per field removed, at its pointer under the
+/// operation's `path` in the job.
+fn drop_ignored(op: &mut Value, changes: &Value, path: &str) -> Vec<Diagnostic> {
+    let Ok(kind) = serde_json::from_value::<pathcraft_job::OpKind>(op["kind"].clone()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for &field in kind.ignored_fields() {
+        let ptr = field.pointer();
+        if changes.pointer(ptr).is_some() {
+            continue;
+        }
+        let set = match op.pointer(ptr) {
+            None | Some(Value::Null) => false,
+            Some(Value::String(s)) if field == pathcraft_job::SharedField::Entry => s != "plunge",
+            Some(_) => true,
+        };
+        if !set {
+            continue;
+        }
+        let Some((parent, member)) = ptr.rsplit_once('/') else {
+            continue;
+        };
+        if let Some(o) = op.pointer_mut(parent).and_then(Value::as_object_mut) {
+            o.remove(member);
+        }
+        out.push(Diagnostic::new(
+            Severity::Info,
+            code::KIND_CHANGE_DROPPED,
+            format!(
+                "`{}` was removed with the change to `{}`, whose kind does not read it",
+                field.name(),
+                kind.name()
+            ),
+            Some(Location::Job {
+                pointer: format!("{path}{ptr}"),
+                at: None,
+            }),
+        ));
+    }
+    out
 }
 
 pub struct OpRemove;
@@ -1439,7 +1639,9 @@ impl Command for References {
                 .into(),
             body: "Tools are named by the operations' `tool`; parts by a setup's \
                    `verify_part`, its `from_part` stock and `part_point` origin, and the \
-                   operations' `geometry.part`; nothing names a setup or an operation. A \
+                   operations' `geometry.part`; an operation by the `pocket.clears` of a pocket \
+                   that clears its floor and the `vcarve.inlay.of` of its plug; nothing names a \
+                   setup. A \
                    `job.edit` that changes an id replaces the value at each of these pointers \
                    too (what `job.rename` does in one step), so that one undo step renames the \
                    item together with other changes. Changes nothing. Call it before removing \

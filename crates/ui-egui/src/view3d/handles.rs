@@ -270,6 +270,10 @@ pub struct MoveSpec {
     pub snap: Option<SnapMark>,
 }
 
+/// The dashed info-blue line of a stock outline that is not the job's yet (a plane a move snaps
+/// to, a stock as edited): its width, dash and gap, points.
+pub(super) const DASH: (f32, f32, f32) = (1.5, 6.0, 4.0);
+
 /// A plane of the stock a move snaps to: normal to axis `axis` at `at` (scene frame, mm).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SnapMark {
@@ -621,8 +625,14 @@ impl View3d {
         let [Some(a), Some(b), Some(c), Some(d)] = pts else {
             return;
         };
-        let stroke = egui::Stroke::new(1.5, theme::color::INFO);
-        painter.add(egui::Shape::dashed_line(&[a, b, c, d, a], stroke, 6.0, 4.0));
+        let (width, dash, gap) = DASH;
+        let stroke = egui::Stroke::new(width, theme::color::INFO);
+        painter.add(egui::Shape::dashed_line(
+            &[a, b, c, d, a],
+            stroke,
+            dash,
+            gap,
+        ));
     }
 }
 

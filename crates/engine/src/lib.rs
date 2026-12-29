@@ -31,13 +31,18 @@ mod laser;
 pub mod libraries;
 mod load;
 pub mod nesting;
+pub mod new_op;
 pub use load::PartGeom;
 pub mod parts_cache;
 mod pipeline;
+pub use pipeline::derived_part_refusal;
+pub use pipeline::drawing_judgement_refusal;
 pub mod plan_cache;
 pub mod play;
 pub mod pose;
 pub mod preview;
+pub mod progress;
+pub use progress::Progress;
 pub mod reuse;
 pub mod sha256;
 pub mod sim;
@@ -63,6 +68,9 @@ pub mod code {
     pub const UNKNOWN_COMMAND: &str = "unknown_command";
     pub const INVALID_PARAMS: &str = "invalid_params";
     pub const INVALID_JOB: &str = "invalid_job";
+    /// `op.update` changed an operation's kind and removed a shared field the new kind does
+    /// not read (an info per field, D165).
+    pub const KIND_CHANGE_DROPPED: &str = "kind_change_dropped";
     /// A tool library (`pathcraft.tools/1`) that does not read or check (`tools.load`,
     /// `tools.check`, `tools.save`).
     pub const INVALID_TOOL_LIBRARY: &str = "invalid_tool_library";
@@ -163,8 +171,14 @@ pub enum Location {
     /// A line of a G-code program (1-based).
     GcodeLine { line: u32 },
     /// A JSON pointer into the job open in the session (`job.get`); for a rejected edit, into
-    /// the job as the edit would have left it.
-    Job { pointer: String },
+    /// the job as the edit would have left it. `at`: the place in the workpiece frame (mm) a
+    /// diagnostic of an operation is about, where it has one (a piece of material the tool
+    /// cannot reach, a drilled hole's centre, M2l.12).
+    Job {
+        pointer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[f64; 3]>,
+    },
     /// Curves of a drawing, by their indices over every curve of it as the setup reads it
     /// (`geometry.select.curves`, counted from 0), and a place on them: a point in the
     /// workpiece frame (mm). A message names the same curves as contours, numbered from 1
@@ -350,6 +364,10 @@ pub struct Ctx {
     /// command runs. Never set by default. A command stopped by it returns `cancelled` and has
     /// changed nothing and written nothing ([`Ctx::checkpoint`]).
     pub cancel: Cancel,
+    /// Where the running command reports its stage (M2l.3, [`progress`]): a front end that
+    /// shows it sets a fresh one before each command and reads it from another thread. Never
+    /// set by default; reporting never changes a result.
+    pub progress: Progress,
     /// The directory of single-line fonts engraved text names by stem (`PATHCRAFT_FONTS_DIR`,
     /// set by the front end; D78). Read through `host`; unset, text cannot be engraved.
     pub fonts_dir: Option<String>,
@@ -364,6 +382,7 @@ impl Ctx {
             machine_sources: BTreeMap::new(),
             tool_libraries: Vec::new(),
             cancel: Cancel::never(),
+            progress: Progress::none(),
             fonts_dir: None,
         }
     }
@@ -587,6 +606,8 @@ mod step_tests;
 
 #[cfg(test)]
 mod faces_tests;
+#[cfg(test)]
+mod verify_ignore_tests;
 
 #[cfg(test)]
 mod threemf_tests;
