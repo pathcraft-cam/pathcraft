@@ -406,6 +406,31 @@ impl JobDoc {
         self.saved != Some(self.state)
     }
 
+    /// Takes `paths` (one per part, in order) as the parts' source paths, with no undo step:
+    /// `job.save` names the same files relative to the job's new file (M2m.15), and rebases
+    /// the steps with [`JobDoc::rebase_history`].
+    pub fn set_part_paths(&mut self, paths: &[String]) {
+        for (part, p) in self.job.parts.iter_mut().zip(paths) {
+            p.clone_into(&mut part.source.path);
+        }
+    }
+
+    /// Rewrites every part path the undo and redo steps record with `f` (M2m.15: `job.save`
+    /// names the files relative to the job's new file), wherever a step's value holds one: the
+    /// whole job, the parts, a part, its source, or the path itself.
+    pub fn rebase_history(&mut self, f: impl Fn(&str) -> String) {
+        for step in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            for op in step.forward.iter_mut().chain(step.backward.iter_mut()) {
+                if let PatchOp::Add { path, value }
+                | PatchOp::Replace { path, value }
+                | PatchOp::Test { path, value } = op
+                {
+                    rebase_value(path, value, &f);
+                }
+            }
+        }
+    }
+
     pub fn mark_saved(&mut self, path: String) {
         self.path = Some(path);
         self.saved = Some(self.state);
@@ -489,6 +514,47 @@ impl JobDoc {
             to.push(s);
             self.job = job;
         }
+    }
+}
+
+/// The part paths in `value`, the value at pointer `at` of a job, rewritten with `f`.
+fn rebase_value(at: &str, value: &mut Value, f: &impl Fn(&str) -> String) {
+    let Ok(toks) = parse_pointer(at) else {
+        return;
+    };
+    let toks: Vec<&str> = toks.iter().map(String::as_str).collect();
+    let mut one = |part: &mut Value| {
+        if let Some(p) = part.pointer_mut("/source/path")
+            && let Some(s) = p.as_str()
+        {
+            *p = Value::String(f(s));
+        }
+    };
+    match toks.as_slice() {
+        [] => {
+            if let Some(parts) = value.get_mut("parts").and_then(Value::as_array_mut) {
+                parts.iter_mut().for_each(&mut one);
+            }
+        }
+        ["parts"] => {
+            if let Some(parts) = value.as_array_mut() {
+                parts.iter_mut().for_each(&mut one);
+            }
+        }
+        ["parts", _] => one(value),
+        ["parts", _, "source"] => {
+            if let Some(p) = value.get_mut("path")
+                && let Some(s) = p.as_str()
+            {
+                *p = Value::String(f(s));
+            }
+        }
+        ["parts", _, "source", "path"] => {
+            if let Some(s) = value.as_str() {
+                *value = Value::String(f(s));
+            }
+        }
+        _ => {}
     }
 }
 

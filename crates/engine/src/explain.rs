@@ -1028,6 +1028,24 @@ pub const EXPLANATIONS: &[Explanation] = &[
          waterline cuts that lie close together.",
     ),
     e(
+        "kind_change_dropped",
+        "Removed with the change of kind",
+        "The operation's kind was changed, and a field the new kind does not read (an entry, a \
+         lead, an allowance, a step down, …) was removed with the old kind, as if it had never \
+         been set; the message names it.",
+        "Nothing to do. Undo brings the old kind back with the field.",
+    ),
+    e(
+        "helix_plunged",
+        "A plunge where the helix did not fit",
+        "The operation enters with a helix that may fall back to a plunge (the helix a new pocket \
+         or roughing starts with). Where an area's first cut had less room than the helix's \
+         width, twice its radius, the tool plunged there instead; the message names the place \
+         and the room.",
+        "Nothing to do if the tool may plunge there. For a gentler entry, choose a smaller helix \
+         radius or a ramp.",
+    ),
+    e(
         "keep_down_material",
         "Keep-down rapids over the stock box",
         "The setup uses minimum retracts, but its material could not be modelled (the message \
