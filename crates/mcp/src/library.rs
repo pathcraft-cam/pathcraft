@@ -443,8 +443,8 @@ pub struct ExampleJob {
     pub notes: String,
     /// Its group on the start screen.
     pub kind: ExampleKind,
-    /// The single-line fonts its engraved text names (by file stem, in name order): fonts are
-    /// never part of PathCraft (golden rule 8), so these come from `PATHCRAFT_FONTS_DIR` (D153).
+    /// The single-line fonts its engraved text names that are not built into PathCraft (by file
+    /// stem, in name order): these come from `PATHCRAFT_FONTS_DIR` (D153).
     pub fonts: Vec<String>,
 }
 
@@ -466,13 +466,14 @@ impl ExampleJob {
     }
 }
 
-/// The fonts a job's engraved text names, in name order without repeats.
+/// The fonts a job's engraved text names that are not built in, in name order without repeats.
 fn fonts_of(job: &Job) -> Vec<String> {
     let mut fonts: Vec<String> = job
         .setups
         .iter()
         .flat_map(|s| &s.operations)
         .filter_map(|o| o.geometry.text.as_ref().map(|t| t.font.clone()))
+        .filter(|f| pathcraft_engine::bundled_fonts::font(f).is_none())
         .collect();
     fonts.sort();
     fonts.dedup();

@@ -100,6 +100,11 @@ pub struct Context {
     /// caller has none (a strategy that cuts by faces then refuses, never cutting the whole
     /// part). Set by the caller after `from_job`, like `planar`.
     pub faces: Option<Arc<[Option<u32>]>>,
+    /// For a `thread` on a 3D part's faces (D139, M5.54): the cylinder the faces lie on and
+    /// the heights the thread runs between, as the engine checked them
+    /// (`engine::faces::thread_target`). `None` for a thread on a drawing's circles and every
+    /// other operation. Set by the caller after `from_job`, like `planar`.
+    pub thread_faces: Option<crate::thread::ThreadOnFaces>,
     /// For an `edges` selection (D137, M2j.16): the STEP part's B-rep edges and its faces' runs
     /// of triangles, in the import's order (M2j.13), over `solid`'s vertices and triangles. The
     /// engine reads them from the part's file; `None` where no edges are selected or the caller
@@ -293,6 +298,7 @@ impl Context {
             material: None,
             feed_cap: None,
             faces: None,
+            thread_faces: None,
             part_edges: None,
             cancel: Cancel::never(),
             fixtures,

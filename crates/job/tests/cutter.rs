@@ -359,7 +359,7 @@ fn tool_entry_flat() -> ToolEntry {
 /// since for the operations that cut with a cone are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
-    const SINCE: [&str; 13] = [
+    const SINCE: [&str; 14] = [
         "22-vcarve-letters",
         "28-chamfered-block",
         "29-engrave-plate",
@@ -370,6 +370,7 @@ fn files_from_before_the_cone_kinds_read_unchanged() {
         "34-pcb-isolation",
         "36-engrave-text",
         "42-chamfer-picked-slopes",
+        "43-thread-faces",
         "45-chamfer-edges",
         "46-chamfer-below-stock-top",
         "47-inlay-pocket",
@@ -520,6 +521,59 @@ fn a_thread_mill_is_validated_at_its_field() {
     let errs = thread_job_errors(|v| v["tools"][4]["tool"]["cutter"]["angle"] = json!(60));
     assert_eq!(errs.len(), 1);
     assert_eq!(errs[0].code, code::PARSE);
+}
+
+/// A 5 mm twist drill with a 118° point (D151).
+fn twist_drill() -> Value {
+    json!({ "kind": "drill", "d": 5, "point_angle": 118 })
+}
+
+/// No operation takes a drill yet (D151; the `drill` operation will, roadmap M2l.23): every
+/// kind, `drill` among them, refuses it at its `tool` with the reason, a job that only lists
+/// one is valid, and the verifier is not given it (`some_operation_takes`).
+#[test]
+fn every_operation_kind_refuses_a_drill_for_now() {
+    let c: Cutter = serde_json::from_value(twist_drill()).unwrap();
+    assert!(!some_operation_takes(&c));
+    let with_drill = |edit: &dyn Fn(&mut Value)| {
+        job_errors(|v| {
+            v["tools"]
+                .as_array_mut()
+                .unwrap()
+                .push(tool("drill5", 7, twist_drill()));
+            edit(v);
+        })
+    };
+    assert!(with_drill(&|_| {}).is_empty());
+    let mut kinds = every_kind();
+    kinds.push((
+        "profile",
+        json!({ "profile": { "isolation": { "passes": 1 } } }),
+    ));
+    kinds.push(("zlevel", json!({ "zlevel": { "adaptive": {} } })));
+    for (name, kind) in kinds {
+        let k: OpKind = serde_json::from_value(kind.clone()).unwrap();
+        assert!(!k.takes_cutter(&c), "{name}");
+        let errs = with_drill(&|v| {
+            let op = &mut v["setups"][0]["operations"][0];
+            op["tool"] = json!("drill5");
+            op["kind"] = kind.clone();
+        });
+        let refusals: Vec<&DataError> = errs
+            .iter()
+            .filter(|e| e.location.to_string() == "/setups/0/operations/0/tool")
+            .collect();
+        assert_eq!(refusals.len(), 1, "{name}: {errs:?}");
+        assert_eq!(refusals[0].code, code::UNSUPPORTED, "{name}");
+        assert_eq!(
+            refusals[0].message,
+            format!(
+                "operation `op-1` ({name}) does not cut with drills, and tool `drill5` is one \
+                 (cutter kind `drill`); {name} cuts with {}; no operation drills with a drill yet",
+                k.cutters_taken()
+            )
+        );
+    }
 }
 
 /// D165: a shared field the operation's kind ignores (`OpKind::ignored_fields`) is an error at

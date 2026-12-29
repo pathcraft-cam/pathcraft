@@ -17,6 +17,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod base64;
+pub mod bundled_fonts;
 pub mod commands;
 pub mod cycle_time;
 pub mod edit;
@@ -31,9 +32,12 @@ mod laser;
 pub mod libraries;
 mod load;
 pub mod nesting;
+pub mod new_op;
 pub use load::PartGeom;
 pub mod parts_cache;
 mod pipeline;
+pub use pipeline::derived_part_refusal;
+pub use pipeline::drawing_judgement_refusal;
 pub mod plan_cache;
 pub mod play;
 pub mod pose;
@@ -65,6 +69,9 @@ pub mod code {
     pub const UNKNOWN_COMMAND: &str = "unknown_command";
     pub const INVALID_PARAMS: &str = "invalid_params";
     pub const INVALID_JOB: &str = "invalid_job";
+    /// `op.update` changed an operation's kind and removed a shared field the new kind does
+    /// not read (an info per field, D165).
+    pub const KIND_CHANGE_DROPPED: &str = "kind_change_dropped";
     /// A tool library (`pathcraft.tools/1`) that does not read or check (`tools.load`,
     /// `tools.check`, `tools.save`).
     pub const INVALID_TOOL_LIBRARY: &str = "invalid_tool_library";

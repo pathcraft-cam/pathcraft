@@ -67,6 +67,12 @@ pub(crate) struct OpContext {
     /// An inlay's plug (M5.40): its row of what it shares with its pocket
     /// (`crate::inlay::plug_row`), shown in place of the values the plug takes from it.
     pub plug: Option<Field>,
+    /// The operation reads no part (M2m.15): engraved text, or a pocket that clears a
+    /// V-carving; its part choice is never required.
+    pub reads_no_part: bool,
+    /// The operation's part is a 3D part (STL, STEP or 3MF; M2m.2): a profile's or a pocket's
+    /// bottom then defaults to the part's, as the job format has it.
+    pub solid: bool,
 }
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
@@ -199,7 +205,15 @@ pub(crate) const FACES_NOTE: &str = "The waterline cuts only near the chosen fac
 /// The fields of an operation of `kind`.
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let k = format!("/kind/{kind}");
-    let mut part_options = vec![String::new()];
+    // With several parts the validator needs the part named (M2m.15): every kind but facing,
+    // and but engraved text and a pocket clearing a V-carving, which read none.
+    let several = c.parts.len() > 1;
+    let part_required = several && kind != "facing" && !c.reads_no_part;
+    let mut part_options = if part_required {
+        Vec::new()
+    } else {
+        vec![String::new()]
+    };
     part_options.extend(c.parts.iter().cloned());
 
     let mut tool = Field::new("Tool", "/tool", Kind::Choice(c.tools.to_vec()))
@@ -383,7 +397,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         "/geometry/part",
         Kind::Choice(part_options),
     )
-    .default_text("default (the only part)")
+    .default_text(if several {
+        "none: choose a part"
+    } else {
+        "default (the only part)"
+    })
     .hint("The part whose geometry is cut")
     .tooltip(
         "Needed when the job has more than one part. Profile, pocket, chamfer and drill read \
@@ -581,8 +599,20 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                             Field::req("Tab height (mm)", "/height")
                                 .hint("How high a tab stands above the bottom")
                                 .tooltip(
-                                    "Above 0. The levels below the tab top skip the tabs; \
-                                     above it the profile cuts all round.",
+                                    "Above 0. The levels below the tab top leave the tabs \
+                                     standing; above it the profile cuts all round.",
+                                ),
+                            choices("Tab shape", "/shape", &labels::TAB_SHAPE, "rect")
+                                .hint("The tab's section along the curve")
+                                .tooltip(
+                                    "Rectangle: the tab height over its whole width; the \
+                                     levels below the tab top stop at the tab. Triangle: \
+                                     rising from the bottom at both ends to the tab height \
+                                     at the middle, easier to break off; the tool climbs and \
+                                     descends its flanks at feed, so they may be no steeper \
+                                     than the tool may ramp (its max ramp angle; without \
+                                     one, any angle if it cuts at its centre, none if not). \
+                                     Flat end mills only.",
                                 ),
                         ],
                     },
@@ -1026,6 +1056,15 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                  edge) would run below this height is an error, as for the edge of a pocket's \
                  or a step's floor.",
             ),
+        // On a 3D part the picked faces, or the part's outline, give the depth (M2m.2).
+        "profile" | "pocket" if c.solid => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("part bottom")
+            .hint("The lowest the tool tip goes")
+            .tooltip(
+                "Default: the lowest point of the picked faces, or of the part for its \
+                 outline. Set, the cut stops at this height, in the workpiece frame along the \
+                 tool axis.",
+            ),
         _ if planar => Field::req("Bottom (mm)", "/heights/bottom")
             .hint("Depth of the cut, in the workpiece coordinates")
             .tooltip(&format!(
@@ -1125,6 +1164,18 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 Field::req("Helix angle (deg)", "/angle")
                     .hint("Slope of the spiral")
                     .tooltip("Above 0, at most 90 and at most the tool's max ramp angle."),
+                Field::new(
+                    "Plunge where the helix does not fit",
+                    "/or_plunge",
+                    Kind::Bool,
+                )
+                .omit_false()
+                .hint("Else such an area is an error")
+                .tooltip(
+                    "On: an area whose first cut has less room than the helix's width is \
+                         entered with a plunge, and a message names it (a tool that does not \
+                         cut at its centre still cannot plunge). Off: such an area is an error.",
+                ),
             ],
         ),
     ];
@@ -2217,6 +2268,20 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                     Variant::with("chamfer", vec![body_d(), angle(), tip("/tip_d")]),
                     Variant::with("engraver", vec![body_d(), angle(), tip("/tip_flat")]),
                     Variant::with("thread_mill", thread_mill_fields()),
+                    // A twist drill (D151): its diameter and the point's included angle, which
+                    // has no default.
+                    Variant::with(
+                        "drill",
+                        vec![
+                            d(),
+                            Field::req("Point angle (deg)", "/point_angle")
+                                .hint("The point's included angle: 118, 135")
+                                .tooltip(
+                                    "Above 0 and below 180 degrees, as the drill maker states \
+                                     it. No operation drills with a drill yet.",
+                                ),
+                        ],
+                    ),
                 ],
             },
         )
@@ -2304,6 +2369,67 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
         Field::section("Lengths", lengths),
         Field::section("Cutting", cutting),
         Field::advanced_for("Advanced tool fields", advanced),
+    ]
+}
+
+/// The fields of a laser of the job's `lasers` (M2m.3): its name, what it is, its beam (spot
+/// and focus distance) and, under Advanced, its power range. A new laser starts with every number of its beam
+/// to be typed in: none is a default.
+pub(crate) fn laser_entry_fields() -> Vec<Field> {
+    let identity = vec![
+        Field::new("Laser name", "/id", Kind::Text { required: true })
+            .hint("A short name, unique among the job's tools and lasers: diode")
+            .tooltip(&name_tooltip("tools and lasers (they share their names)")),
+        Field::new(
+            "Laser description",
+            "/laser/name",
+            Kind::Text { required: false },
+        )
+        .or_text_of("/id")
+        .default_text("the name")
+        .hint("What the laser is: 5 W diode module")
+        .tooltip(
+            "Free text, shown in lists and written as a comment in the program. Left empty, \
+             it is the laser's name.",
+        ),
+    ];
+    let beam = vec![
+        Field::req("Spot diameter (mm)", "/laser/spot_d")
+            .hint("Width of the track the beam burns at its focus")
+            .tooltip(
+                "Above 0, from the module's data or a test burn. A laser line's track and a fill's \
+                 default line spacing (half the spot) follow from it.",
+            ),
+        Field::req("Focus distance (mm)", "/laser/focus_distance")
+            .hint("From the head's lowest point down to the focus")
+            .tooltip(
+                "Above 0, along the beam, from the module's data. While the beam burns, the head \
+                 is this far above the focus; verification checks that it clears the part.",
+            ),
+    ];
+    let power = vec![
+        Field::num("Lowest power (× full)", "/laser/power_min")
+            .default_text("0")
+            .hint("The least power a burning move may have")
+            .tooltip(
+                "A fraction of full power from 0 to 1, at most the highest power. Below it the \
+                 module marks unreliably; an operation's power below it is an error.",
+            ),
+        Field::num("Highest power (× full)", "/laser/power_max")
+            .default_text("1")
+            .hint("The most power a burning move may have")
+            .tooltip(
+                "A fraction of full power above 0 and at most 1. An operation's power above \
+                 it is an error, never lowered.",
+            ),
+    ];
+    vec![
+        Field::section("Identification", identity),
+        Field::section("Beam", beam),
+        Field::advanced_for(
+            "Advanced laser fields",
+            vec![Field::section("Power range", power)],
+        ),
     ]
 }
 

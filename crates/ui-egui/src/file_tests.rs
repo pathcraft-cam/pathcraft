@@ -440,10 +440,9 @@ fn dropped_files_open_or_import_by_type() {
         .collect();
     assert_eq!(ids, ["block", "plate", "bracket"]);
     // A job file and a part together: the prompt asks first (M2b.14), and the whole drop waits
-    // on it. Then the job opens (its unsaved edits discarded), and the part goes into it,
-    // which the engine refuses here (the pocket names no part, and a second one would make it
-    // ambiguous): every message stays, in order. A second job file is refused, an unknown type
-    // is said.
+    // on it. Then the job opens (its unsaved edits discarded), and the part goes into it, the
+    // pocket, which named no part, naming the job's first part in the same edit (M2m.1): every
+    // message stays, in order. A second job file is refused, an unknown type is said.
     let from = f.log_len();
     f.drop(&[
         crate::abs!("/w/block.stl"),
@@ -457,10 +456,24 @@ fn dropped_files_open_or_import_by_type() {
     assert_eq!(f.ran(from), ["job.open", "part.import", "job.edit"]);
     let job = f.h.state().job().unwrap();
     assert_eq!(job["meta"]["name"], "07-pocket-rect");
-    assert_eq!(job["parts"].as_array().unwrap().len(), 1);
+    assert_eq!(job["parts"].as_array().unwrap().len(), 2);
     let m = f.message();
     assert!(m.starts_with("unsaved_changes: "), "{m}");
-    assert!(m.contains("invalid_job: the edit is rejected"), "{m}");
+    let infos: Vec<String> =
+        f.h.state()
+            .messages()
+            .current()
+            .iter()
+            .map(|m| format!("{}: {}", m.code, m.text))
+            .collect();
+    assert!(
+        infos.contains(
+            &"ops_name_part: Operation pocket now names part plate, which it worked on as the \
+              job's only part"
+                .to_owned()
+        ),
+        "{infos:?}"
+    );
     assert!(
         m.contains(crate::abs!("/w/other.json: only one job opens at a time")),
         "{m}"
@@ -477,8 +490,11 @@ fn dropped_files_open_or_import_by_type() {
         "{m}"
     );
     // A job file that does not open: the parts dropped with it are not imported elsewhere.
+    // (The import above changed the open job, so the prompt asks first.)
     let from = f.log_len();
     f.drop(&[crate::abs!("/w/missing.json"), crate::abs!("/w/plate.dxf")]);
+    assert!(f.h.state().unsaved_prompt().is_some());
+    f.click(crate::basics::DONT_SAVE);
     assert_eq!(f.ran(from), ["job.open"]);
     assert!(f.message().contains("not imported"), "{}", f.message());
     // Two parts that fail in one drop: both errors stay, one import does not replace the
@@ -953,7 +969,15 @@ fn a_typed_save_path_asks_before_replacing_a_file() {
     f.click("Save as…");
     Script::new(&mut f.h).type_into(PATH_FIELD, crate::abs!("/w/plate.dxf.json"));
     f.click(PATH_OK);
-    assert_eq!(f.ran(from), ["job.save"], "a new path writes at once");
+    // The save names the example's part by its file (M2m.15), which changes the open job, so
+    // the shell reads which operations are out of date (`toolpath.plans`, a read).
+    let sent = |f: &Fixture, from: usize| -> Vec<String> {
+        f.ran(from)
+            .into_iter()
+            .filter(|id| id != crate::actions::PLANS)
+            .collect()
+    };
+    assert_eq!(sent(&f, from), ["job.save"], "a new path writes at once");
     let from = f.log_len();
     f.dialog.answer(Picked::Failed("no portal".into()));
     f.click("Save as…");
@@ -967,7 +991,7 @@ fn a_typed_save_path_asks_before_replacing_a_file() {
     f.click(PATH_OK);
     assert!(f.ran(from).is_empty());
     f.click(PATH_REPLACE);
-    assert_eq!(f.ran(from), ["job.save"]);
+    assert_eq!(sent(&f, from), ["job.save"]);
     assert_eq!(
         f.h.state().log()[from].params,
         json!({ "path": crate::abs!("/w/plate.dxf.json") })

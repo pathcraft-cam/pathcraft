@@ -219,6 +219,8 @@ fn curves_that_leave_the_part_end_at_its_edge_with_a_warning() {
     let p = plan_op(&kind(1, 0.0, 0.2), &c).unwrap();
     let w = has(&p, crate::dropcutter::OFF_PART).expect("off_part");
     assert!(w.contains("the first at (-3, 10)"), "{w}");
+    // As a length (M2m.15): the curve runs 3 mm off the part at each end.
+    assert!(w.contains("leave part `model` along 6 mm"), "{w}");
     assert_eq!(p.toolpath.chains.len(), 1);
     let ch = &p.toolpath.chains[0];
     // The needle finds the part's edge within its radius.
