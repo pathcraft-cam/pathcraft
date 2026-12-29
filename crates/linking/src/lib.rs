@@ -96,6 +96,7 @@ pub use pose::PoseLinkParams;
 pub use pose::PoseLinked;
 pub use pose::limit_pose_feeds;
 pub use pose::link_poses;
+pub use pose::pose_beam_over_limit;
 
 /// A rapid descent stops this far above the remaining material (oracle.md §3, rapid clearance).
 pub const RAPID_STANDOFF: f64 = 1.0;

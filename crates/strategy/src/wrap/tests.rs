@@ -568,3 +568,192 @@ fn a_workpiece_fixture_is_refused_by_name() {
     assert_eq!(e.pointer, "/setups/0/fixtures/0");
     assert!(e.message.contains("`dog`"), "{}", e.message);
 }
+
+// Lasers (M7.18).
+
+/// A rotary setup as `job`'s with the diode laser (spot 0.2 mm) on the machine, and one laser
+/// operation of `kind` wrapped about A at 1500 mm/min, with `heights` as given.
+fn laser_job(kind: Value, heights: Value) -> Job {
+    let mut m = machine_json();
+    m["laser"] = json!({ "s_full": 1000 });
+    let v = json!({
+        "schema": "pathcraft.job/1",
+        "machine": { "inline": m },
+        "tools": [],
+        "lasers": [{ "id": "diode", "laser": { "name": "5 W diode", "spot_d": 0.2,
+                                               "focus_distance": 20 } }],
+        "parts": [
+            { "id": "d", "source": { "path": "d.dxf", "sha256": "0".repeat(64), "format": "dxf" } },
+            { "id": "m", "source": { "path": "m.stl", "sha256": "0".repeat(64), "format": "stl" } }
+        ],
+        "setups": [{
+            "id": "s",
+            "stock": { "shape": { "cylinder": {
+                "axis": [1, 0, 0], "center": [50, 0, 0], "radius": R, "length": 100 } },
+                "material": { "wood": {} } },
+            "wcs": { "register": "G54", "origin": { "explicit": [0, 0, 0] } },
+            "workholding": { "rotary": { "joint": "A" } },
+            "clearance": { "cylinder": {} },
+            "operations": [{ "id": "op", "tool": "diode", "kind": kind,
+                             "tool_axis": { "wrapped": { "joint": "A" } },
+                             "geometry": { "part": "d" },
+                             "feeds": { "rpm": 0, "cut": 1500, "plunge": 300 },
+                             "heights": heights }]
+        }]
+    });
+    Job::from_json(&v.to_string(), &BTreeMap::new()).unwrap()
+}
+
+fn laser_context(j: &Job, curves: Vec<Polyline>) -> (LaserContext, Wrap, pathcraft_kin::Chain) {
+    let none = BTreeMap::new();
+    let m = j.resolve_machine(&none).unwrap();
+    let (mut c, w) = unrolled_laser_context(j, m, 0, 0, &bbox).unwrap();
+    c.planar = Some(curves);
+    let chain = m.setup_chain(&j.setups[0].workholding, None).unwrap();
+    (c, w, chain)
+}
+
+fn plan_laser(j: &Job, curves: Vec<Polyline>) -> (WrappedPlan, pathcraft_kin::Chain) {
+    let (c, w, chain) = laser_context(j, curves);
+    let kind = j.setups[0].operations[0].kind.clone();
+    (plan_wrapped_laser(&kind, &c, &w, TOL).unwrap(), chain)
+}
+
+/// A laser line around the cylinder: the focus on the surface (radius `R`), the tool radial,
+/// every chain valid on the machine's chain, one beam power per move, burning at the
+/// operation's power along the drawing (a helix about the axis); with two passes the second
+/// runs `focus_step` deeper, radially, and the step between them is dark.
+#[test]
+fn a_wrapped_laser_line_burns_on_the_cylinder_at_its_power() {
+    let j = laser_job(json!({ "laser_line": { "power": 0.5 } }), json!({}));
+    let (p, chain) = plan_laser(&j, vec![line((50.0, -10.0), (50.0, 30.0))]);
+    assert_radial(&p, &chain);
+    assert_eq!(p.toolpath.chains.len(), 1);
+    let c = &p.toolpath.chains[0];
+    assert!(c.is_laser());
+    assert_eq!(c.power.len() + 1, c.points.len());
+    assert!(c.power.iter().all(|&w| w == 0.5), "{:?}", c.power);
+    for pt in &c.points {
+        assert!((radial(pt.pose.p) - R).abs() < 1e-9, "{pt:?}");
+        assert!((pt.pose.p.x - 50.0).abs() < 1e-9);
+    }
+    // From σ -10 to 30 at R: A from -38.2° to 114.6°.
+    let a = |pt: &PosePoint| pt.hint[0].deg;
+    assert!((a(&c.points[0]) - (-10.0 / R).to_degrees()).abs() < 1e-9);
+    assert!((a(c.points.last().unwrap()) - (30.0 / R).to_degrees()).abs() < 1e-9);
+    assert!(c.bends.iter().all(|b| matches!(b, PoseBend::Arc { .. })));
+    // Two passes, the second 0.4 mm deeper; a closed curve's passes are one chain.
+    let j = laser_job(
+        json!({ "laser_line": { "power": 0.5, "passes": 2, "focus_step": 0.4 } }),
+        json!({}),
+    );
+    let (p, chain) = plan_laser(&j, vec![rect(40.0, -5.0, 60.0, 5.0)]);
+    assert_radial(&p, &chain);
+    let c = &p.toolpath.chains[0];
+    let radii: Vec<f64> = c.points.iter().map(|pt| radial(pt.pose.p)).collect();
+    assert!(
+        radii
+            .iter()
+            .all(|&r| (r - R).abs() < 1e-9 || (r - (R - 0.4)).abs() < 1e-9)
+    );
+    assert!(radii.iter().any(|&r| (r - (R - 0.4)).abs() < 1e-9));
+    // The step down between the passes is dark; every other move burns.
+    for (k, w) in c.power.iter().enumerate() {
+        let (r0, r1) = (radii[k], radii[k + 1]);
+        let step = (r0 - r1).abs() > 1e-9;
+        assert_eq!(*w, if step { 0.0 } else { 0.5 }, "move {k}: {r0} -> {r1}");
+    }
+}
+
+/// `heights.top` is radial from the wrap cylinder: 1 mm below it the focus runs at R − 1. A
+/// focus at or above the clearance cylinder, or below the axis, is refused at the field.
+#[test]
+fn a_wrapped_lasers_focus_height_is_radial() {
+    let j = laser_job(
+        json!({ "laser_line": { "power": 0.5 } }),
+        json!({ "top": -1.0 }),
+    );
+    let (p, _) = plan_laser(&j, vec![line((20.0, 0.0), (80.0, 0.0))]);
+    for pt in &p.toolpath.chains[0].points {
+        assert!((radial(pt.pose.p) - (R - 1.0)).abs() < 1e-9);
+    }
+    let none = BTreeMap::new();
+    for top in [50.0, -R - 0.5] {
+        let j = laser_job(
+            json!({ "laser_line": { "power": 0.5 } }),
+            json!({ "top": top }),
+        );
+        let m = j.resolve_machine(&none).unwrap();
+        let e = unrolled_laser_context(&j, m, 0, 0, &bbox).unwrap_err();
+        assert_eq!(e.code, code::INVALID_VALUE, "{top}: {e}");
+        assert_eq!(e.pointer, "/setups/0/operations/0/heights/top");
+        assert!(e.message.contains("radial"), "{e}");
+    }
+}
+
+/// A fill on the plane: rows along the axis (angle 0) stay straight at one angle, rows around
+/// it (angle 90) become helices; the overscan and the steps between rows are dark, the rest
+/// burns at the fill's power; the focus is on the surface throughout.
+#[test]
+fn a_wrapped_fill_rasters_on_the_unrolled_plane() {
+    for (angle, around) in [(0.0, false), (90.0, true)] {
+        let j = laser_job(
+            json!({ "laser_fill": { "power": 0.3, "spacing": 0.5, "angle": angle, "overscan": 1.0 } }),
+            json!({}),
+        );
+        let (p, chain) = plan_laser(&j, vec![rect(40.0, -4.0, 46.0, 4.0)]);
+        assert_radial(&p, &chain);
+        assert_eq!(p.toolpath.chains.len(), 1);
+        let c = &p.toolpath.chains[0];
+        assert!(c.power.iter().all(|&w| w == 0.0 || w == 0.3));
+        assert!(c.power.contains(&0.0) && c.power.contains(&0.3));
+        for pt in &c.points {
+            assert!((radial(pt.pose.p) - R).abs() < 1e-9);
+        }
+        // A burning move runs along the axis (one angle) or around it (an arc about it).
+        for (k, w) in c.power.iter().enumerate() {
+            if *w == 0.0 {
+                continue;
+            }
+            let (a, b) = (&c.points[k], &c.points[k + 1]);
+            if around {
+                assert!(matches!(c.bend(k), PoseBend::Arc { .. }), "move {k}");
+                assert!((a.pose.p.x - b.pose.p.x).abs() < 1e-9);
+            } else {
+                assert_eq!(c.bend(k), PoseBend::Straight, "move {k}");
+                assert!((a.hint[0].deg - b.hint[0].deg).abs() < 1e-9);
+            }
+        }
+    }
+}
+
+/// What a wrapped laser cannot do is refused by name: a line projected onto a part, a region
+/// all the way round (its seam would be burnt twice), a cutter's kind, and a bad tolerance.
+#[test]
+fn what_a_wrapped_laser_cannot_do_is_refused_at_its_place() {
+    let j = laser_job(
+        json!({ "laser_line": { "power": 0.5, "onto": { "part": "m", "focus_tolerance": 0.5 } } }),
+        json!({}),
+    );
+    let (c, w, _) = laser_context(&j, vec![line((50.0, 0.0), (50.0, 30.0))]);
+    let kind = j.setups[0].operations[0].kind.clone();
+    let e = plan_wrapped_laser(&kind, &c, &w, TOL).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert_eq!(e.pointer, "/setups/0/operations/0/kind/laser_line/onto");
+    let j = laser_job(json!({ "laser_fill": { "power": 0.3 } }), json!({}));
+    let turn = 2.0 * m::PI * R;
+    let (c, w, _) = laser_context(&j, vec![rect(40.0, -turn / 2.0, 46.0, turn / 2.0)]);
+    let kind = j.setups[0].operations[0].kind.clone();
+    let e = plan_wrapped_laser(&kind, &c, &w, TOL).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert!(e.message.contains("all the way round"), "{e}");
+    let facing = OpKind::Facing(serde_json::from_value(json!({})).unwrap());
+    let e = plan_wrapped_laser(&facing, &c, &w, TOL).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED_AXIS_MODE);
+    for t in [0.0, -1.0, f64::NAN] {
+        assert_eq!(
+            plan_wrapped_laser(&kind, &c, &w, t).unwrap_err().code,
+            code::INVALID_VALUE
+        );
+    }
+}

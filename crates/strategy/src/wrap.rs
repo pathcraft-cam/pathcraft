@@ -57,7 +57,18 @@
 //! The room a chain reports maps with it: `material_above` is the plane's material top less the
 //! entry's height (both radial), the waste side is the same seen down the tool axis (the map
 //! does not mirror), and the lead room stays on the plane, where linking lays the leads out.
-//! A drill's dwell, a laser's beam power and keep-down links are not wrapped: `unsupported`;
+//! **Lasers** (M7.18). A laser operation (`laser_line`, `laser_fill`) is resolved on the same
+//! plane by [`unrolled_laser_context`] and planned there by the laser's own strategy
+//! ([`plan_wrapped_laser`]); its chains map as a cutter's do, each piece of a move keeping that
+//! move's beam power, so the overscan and the steps between rows stay dark. Its points are the
+//! beam's focus, at the radial `heights.top` (default 0, the wrap cylinder itself: the focus on
+//! the surface of a cylinder of that radius), and `focus_step` lowers it radially. A fill's
+//! raster runs on the plane at its `angle`, so rows along `σ` map to helices and rows along `x`
+//! to straight lines at one angle. A laser has no cutter, so the footprint below does not apply;
+//! a region all the way round, where a line or a raster would burn its overlap at the seam twice,
+//! and a line projected onto a part (`onto`) are `unsupported`.
+//!
+//! A drill's dwell and keep-down links are not wrapped: `unsupported`;
 //! so is a setup's workpiece-frame fixture, which turns with the part and cannot be seen on the
 //! plane (refused by name). The strategies' diagnostics are passed on with their places mapped
 //! onto the cylinder and their messages saying that the places they name are the plane's; an
@@ -71,6 +82,7 @@ use crate::Context;
 use crate::Diagnostic;
 use crate::StrategyError;
 use crate::code;
+use crate::laser::LaserContext;
 use crate::pose::PoseBend;
 use crate::pose::PoseChain;
 use crate::pose::PosePoint;
@@ -252,25 +264,25 @@ pub fn unrolled_context(
     }
     let mut ctx = Context::from_job_on(&fixed, Some(machine), setup, op, part_bbox)?;
     ctx.tool_axis = ToolAxis::Fixed([0.0, 0.0, 1.0]);
+    ctx.stock = plane_stock(job, setup, &wrap, ctx.stock);
+    ctx.part_top = None;
+    // The clearance cylinder's tangent height, radial from the wrap cylinder.
+    ctx.safe_z -= wrap.radius;
+    refuse_workpiece_fixtures(job, setup)?;
+    ctx.fixtures.clear();
+    ctx.keep_down = false;
+    Ok((ctx, wrap))
+}
+
+/// The box of the unrolled plane that the stock `stock` (workpiece frame) occupies: along the
+/// axis its extent, `σ` over the whole turn, and `h` from the axis (`−r_w`) to its reach.
+fn plane_stock(job: &Job, setup: usize, wrap: &Wrap, stock: Aabb3) -> Aabb3 {
     let u = wrap.axis.get();
-    // Along the axis: the stock's extent; radially: its reach from the axis.
     let corners = (0..8).map(|i| {
         Vec3::new(
-            if i & 1 == 0 {
-                ctx.stock.min.x
-            } else {
-                ctx.stock.max.x
-            },
-            if i & 2 == 0 {
-                ctx.stock.min.y
-            } else {
-                ctx.stock.max.y
-            },
-            if i & 4 == 0 {
-                ctx.stock.min.z
-            } else {
-                ctx.stock.max.z
-            },
+            if i & 1 == 0 { stock.min.x } else { stock.max.x },
+            if i & 2 == 0 { stock.min.y } else { stock.max.y },
+            if i & 4 == 0 { stock.min.z } else { stock.max.z },
         ) - wrap.origin
     });
     let (mut x0, mut x1, mut reach) = (f64::INFINITY, f64::NEG_INFINITY, 0.0f64);
@@ -285,16 +297,16 @@ pub fn unrolled_context(
         reach = reach.min(r);
     }
     let half = m::PI * wrap.radius;
-    ctx.stock = Aabb3 {
+    Aabb3 {
         min: Vec3::new(x0, -half, -wrap.radius),
         max: Vec3::new(x1, half, reach - wrap.radius),
-    };
-    ctx.part_top = None;
-    // The clearance cylinder's tangent height, radial from the wrap cylinder.
-    ctx.safe_z -= wrap.radius;
-    // A workpiece-frame fixture turns with the part, and the plane's strategies cannot see it
-    // there: refused by name, never planned past. Machine-frame keep-outs are linking's and
-    // the oracle's, as on any rotary setup.
+    }
+}
+
+/// A workpiece-frame fixture turns with the part, and the plane's strategies cannot see it
+/// there: refused by name, never planned past. Machine-frame keep-outs are linking's and the
+/// oracle's, as on any rotary setup.
+fn refuse_workpiece_fixtures(job: &Job, setup: usize) -> Result<(), StrategyError> {
     if let Some(s) = job.setups.get(setup)
         && let Some((i, f)) = s
             .fixtures
@@ -317,8 +329,72 @@ pub fn unrolled_context(
             ),
         ));
     }
+    Ok(())
+}
+
+/// Laser operation `op` of setup `setup` resolved on the unrolled plane (module note,
+/// "Lasers"), with the cylinder it is wrapped onto. The caller sets the drawing (`planar`) as
+/// for any laser operation; `part_bbox` is [`LaserContext::from_job_on`]'s.
+pub fn unrolled_laser_context(
+    job: &Job,
+    machine: &Machine,
+    setup: usize,
+    op: usize,
+    part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
+) -> Result<(LaserContext, Wrap), StrategyError> {
+    let op_at = format!("/setups/{setup}/operations/{op}");
+    let wrap = wrap_of(job, machine, setup, op).ok_or_else(|| {
+        StrategyError::new(
+            code::INVALID_VALUE,
+            format!("{op_at}/tool_axis"),
+            "the operation is not wrapped onto a cylinder",
+        )
+    })??;
+    // The operation as a fixed-axis one resolves the laser, the drawing's selection, the feed,
+    // the stock in the workpiece frame and the clearance cylinder's tangent height. Its
+    // `heights.top` is radial here, so it is read below, not as a height of that frame.
+    let mut fixed = job.clone();
+    let mut top = None;
+    if let Some(o) = fixed
+        .setups
+        .get_mut(setup)
+        .and_then(|s| s.operations.get_mut(op))
+    {
+        o.tool_axis = ToolAxis::Fixed([0.0, 0.0, 1.0]);
+        top = o.heights.top.take();
+    }
+    let mut ctx = LaserContext::from_job_on(&fixed, Some(machine), setup, op, part_bbox)?;
+    ctx.tool_axis = ToolAxis::Fixed([0.0, 0.0, 1.0]);
+    ctx.stock = plane_stock(job, setup, &wrap, ctx.stock);
+    ctx.safe_z -= wrap.radius;
+    // The focus on the wrap cylinder unless `heights.top` moves it, radially.
+    let focus = top.unwrap_or(0.0);
+    let top_at = format!("{op_at}/heights/top");
+    if !(focus.is_finite() && focus < ctx.safe_z) {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            top_at,
+            format!(
+                "the focus height {focus} mm (radial, from the wrap cylinder of radius {} mm) \
+                 must lie below the clearance cylinder, {:.3} mm above it",
+                wrap.radius, ctx.safe_z
+            ),
+        ));
+    }
+    if focus < ctx.stock.min.z {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            top_at,
+            format!(
+                "the focus height {focus} mm (radial) lies below the rotary axis, {} mm under \
+                 the wrap cylinder",
+                wrap.radius
+            ),
+        ));
+    }
+    ctx.focus_z = focus;
+    refuse_workpiece_fixtures(job, setup)?;
     ctx.fixtures.clear();
-    ctx.keep_down = false;
     Ok((ctx, wrap))
 }
 
@@ -407,13 +483,98 @@ pub fn plan_wrapped(
         return Err(StrategyError::new(
             code::UNSUPPORTED,
             format!("{op}/kind"),
-            "a laser's chains are wrapped by the laser's operation (roadmap M7.18)",
+            "a laser's chains are wrapped by `plan_wrapped_laser`",
         ));
     }
     // A drilled hole moves only along its tool axis: no move carries the footprint across the
     // axis, so its excess does not apply.
     if !matches!(kind, OpKind::Drill(_)) {
         footprint(&plan.toolpath.chains, wrap, d / 2.0, op)?;
+    }
+    let mut chains = Vec::with_capacity(plan.toolpath.chains.len());
+    let mut points = 0usize;
+    for (i, c) in plan.toolpath.chains.iter().enumerate() {
+        let mapped = map_chain(c, wrap, chord_tol, &mut points)
+            .map_err(|e| StrategyError::new(code::INVALID_VALUE, op, format!("chain {i}: {e}")))?;
+        chains.push(mapped);
+    }
+    Ok(WrappedPlan {
+        toolpath: PoseToolpath {
+            chains,
+            reorder: plan.toolpath.reorder,
+        },
+        diagnostics: plan
+            .diagnostics
+            .into_iter()
+            .map(|d| diagnostic_on_cylinder(d, wrap))
+            .collect(),
+    })
+}
+
+/// Plans laser operation `kind` on the unrolled plane `ctx` ([`unrolled_laser_context`], its
+/// drawing set) and maps the result onto `wrap`'s cylinder, each move keeping its beam power,
+/// chording within `chord_tol` (mm; module note, "Lasers").
+pub fn plan_wrapped_laser(
+    kind: &OpKind,
+    ctx: &LaserContext,
+    wrap: &Wrap,
+    chord_tol: f64,
+) -> Result<WrappedPlan, StrategyError> {
+    let op = ctx.op_pointer.as_str();
+    let at = format!("{op}/tool_axis/wrapped");
+    let margin = match kind {
+        OpKind::LaserLine(l) => {
+            if l.onto.is_some() {
+                return Err(StrategyError::new(
+                    code::UNSUPPORTED,
+                    format!("{op}/kind/laser_line/onto"),
+                    "a wrapped laser line is burnt on the wrap cylinder; projecting it onto a \
+                     part (`onto`) is not implemented for a wrapped operation",
+                ));
+            }
+            0.0
+        }
+        OpKind::LaserFill(f) => f.overscan,
+        _ => {
+            return Err(StrategyError::new(
+                code::UNSUPPORTED_AXIS_MODE,
+                at,
+                format!(
+                    "`{}` is not a laser operation; it is wrapped by `plan_wrapped`",
+                    kind.name()
+                ),
+            ));
+        }
+    };
+    if !(chord_tol.is_finite() && chord_tol > 0.0) {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            op,
+            format!("the chord tolerance {chord_tol} mm must be finite and above 0"),
+        ));
+    }
+    let mut ctx = ctx.clone();
+    let spot = ctx.laser.spot_d;
+    // The stock covers the drawing in σ and the beam's reach beyond it (spot and overscan).
+    if let Some(curves) = &ctx.planar {
+        for c in curves {
+            let b = c.bbox();
+            ctx.stock.min.y = ctx.stock.min.y.min(b.min.y);
+            ctx.stock.max.y = ctx.stock.max.y.max(b.max.y);
+        }
+        // A region all the way round has no seam a raster or a line could cross without
+        // burning its overlap twice: refused by name (`around`).
+        ctx.planar = Some(around(curves, wrap, spot, false, &at)?);
+    }
+    ctx.stock.min.y -= spot + margin;
+    ctx.stock.max.y += spot + margin;
+    let plan = crate::laser::plan(kind, &ctx).map_err(on_the_plane)?;
+    if !plan.toolpath.links.is_empty() {
+        return Err(StrategyError::new(
+            code::INVALID_VALUE,
+            op,
+            "a laser plan has no keep-down links",
+        ));
     }
     let mut chains = Vec::with_capacity(plan.toolpath.chains.len());
     let mut points = 0usize;
@@ -693,14 +854,11 @@ fn arc_chords(
 /// `used` counts them over the chains, and a piece count past what is left is an error before
 /// anything is allocated for it.
 fn map_chain(c: &Chain, wrap: &Wrap, tol: f64, used: &mut usize) -> Result<PoseChain, String> {
-    if c.is_laser() {
-        return Err("a laser's chain is wrapped by the laser's operation (roadmap M7.18)".into());
-    }
     if c.dwell.is_some() {
         return Err("a dwell at a wrapped hole's bottom is not wrapped".into());
     }
-    if !c.bends_fit() || !c.feed_scale_fits() {
-        return Err("its bends or feed scales do not fit its moves".into());
+    if !c.bends_fit() || !c.feed_scale_fits() || !c.power_fits() {
+        return Err("its bends, feed scales or beam powers do not fit its moves".into());
     }
     let Some(&first) = c.points.first() else {
         return Err("it has no points".into());
@@ -714,6 +872,7 @@ fn map_chain(c: &Chain, wrap: &Wrap, tol: f64, used: &mut usize) -> Result<PoseC
     let mut points = vec![wrap.pose_at(first)?];
     let mut bends = Vec::new();
     let mut scales = Vec::new();
+    let mut powers = Vec::new();
     for (k, pair) in c.points.windows(2).enumerate() {
         let [a, b] = pair else { continue };
         let (a, b) = (*a, *b);
@@ -751,6 +910,10 @@ fn map_chain(c: &Chain, wrap: &Wrap, tol: f64, used: &mut usize) -> Result<PoseC
             if !c.feed_scale.is_empty() {
                 scales.push(scale);
             }
+            // Every piece of a laser's move burns at the move's power.
+            if let Some(&p) = c.power.get(k) {
+                powers.push(p);
+            }
         }
     }
     Ok(PoseChain {
@@ -762,7 +925,7 @@ fn map_chain(c: &Chain, wrap: &Wrap, tol: f64, used: &mut usize) -> Result<PoseC
         waste: c.waste,
         lead_room: c.lead_room,
         line_room: c.line_room,
-        power: Vec::new(),
+        power: powers,
     })
 }
 
