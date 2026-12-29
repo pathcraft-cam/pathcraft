@@ -292,6 +292,13 @@ impl Job {
                     "the linear part must be invertible (its determinant is zero, so the part would collapse)",
                 );
             }
+            // A page is a drawing's (M2m.13); a solid has none.
+            if p.anchor.is_page() && !matches!(p.source.format, PartFormat::Dxf | PartFormat::Svg) {
+                e.invalid(
+                    ptr(&at, "anchor"),
+                    "only a drawing (DXF or SVG) has a page; anchor a solid at a point of its box",
+                );
+            }
             if let Some(turns) = &p.nest_rotations {
                 let ra = ptr(&at, "nest_rotations");
                 if turns.is_empty() {
