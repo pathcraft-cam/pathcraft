@@ -221,19 +221,31 @@ fn held_findings(r: &Report) -> Vec<&pathcraft_oracle::Finding> {
 /// middle of its right edge (`None`: no tab declared); the program's tab is `width` wide there,
 /// its top cut at `tab_z`, and the rest cut down to `floor`.
 fn one_square(tab_z: f64, width: Option<f64>, floor: f64, declared: Option<f64>) -> Report {
+    square_input(0.0, declared, |inp, lp, mid| {
+        let gap = width.map(|w| (mid - w / 2.0, mid + w / 2.0));
+        run(inp, &square_program(lp, tab_z, gap, floor)).0
+    })
+}
+
+/// The input of [`one_square`] with the part's top at `part_top`, handed to `go` with the loop
+/// and the arc length of the tab's middle.
+fn square_input<T>(
+    part_top: f64,
+    declared: Option<f64>,
+    go: impl FnOnce(&VerifyInput, &[Piece], f64) -> T,
+) -> T {
     let lp = square_loop(0.0, 0.0, 10.0, 10.0);
     let mid = mid_of(&lp, 2);
     let tabs = declared
         .map(|w| vec![tab_region(&lp, mid - w / 2.0, mid + w / 2.0, TOP)])
         .unwrap_or_default();
     let inp = input_for(
-        box_mesh(v(0.0, 0.0, BOTTOM), v(10.0, 10.0, 0.0)),
+        box_mesh(v(0.0, 0.0, BOTTOM), v(10.0, 10.0, part_top)),
         -10.0,
         20.0,
         tabs,
     );
-    let gap = width.map(|w| (mid - w / 2.0, mid + w / 2.0));
-    run(&inp, &square_program(&lp, tab_z, gap, floor)).0
+    go(&inp, &lp, mid)
 }
 
 /// Issue #335: squares `rect(0,0,10,10)` and `rect(14.2,14.2,24.2,24.2)`, an outside profile with
@@ -420,4 +432,226 @@ fn only_parts_beside_a_declared_tab_are_judged() {
     body.extend(square_program(&b, TOP, None, BOTTOM));
     let (r, _) = run(&inp, &body);
     assert!(held_findings(&r).is_empty(), "{}", r.to_json());
+}
+
+// --- Scrap (D162, step 4c) ---------------------------------------------------------------------
+
+/// The leftover check's slack: `scallop_max` of `common::input` plus `tol.leftover`.
+fn slack() -> f64 {
+    0.01 + tolerances().leftover_mm
+}
+
+fn scrap_of(r: &Report) -> Vec<&pathcraft_oracle::Finding> {
+    r.with_code(code::SCRAP).collect()
+}
+
+fn leftover_of(r: &Report) -> Vec<&pathcraft_oracle::Finding> {
+    r.with_code(code::UNEXPECTED_LEFTOVER).collect()
+}
+
+/// The frame outside the profile in `[-10, 20]²`: the stock less the square grown by the slot
+/// (6.001 mm, its corners rounded), about 446.8 mm².
+const FRAME: f64 = 900.0 - 22.002 * 22.002 + (4.0 - std::f64::consts::PI) * 6.001 * 6.001;
+
+/// D162: the frame a through-cut profile separates from the part is scrap, an info finding with
+/// its area, left out of coverage; joined to the part by a declared tab (the owner's ruler) or
+/// by nothing. Before D162 it was `unexpected_leftover` and pulled coverage down.
+#[test]
+fn the_frame_a_through_cut_separates_is_scrap() {
+    for (width, declared) in [(Some(HELD), Some(HELD)), (None, None)] {
+        let r = one_square(TOP, width, BOTTOM, declared);
+        assert!(leftover_of(&r).is_empty(), "{}", r.to_json());
+        assert!(held_findings(&r).is_empty(), "{}", r.to_json());
+        let s = scrap_of(&r);
+        assert_eq!(s.len(), 1, "{}", r.to_json());
+        assert_eq!(s[0].severity, pathcraft_oracle::Severity::Metric);
+        let area = s[0].value.unwrap();
+        assert!((area - FRAME).abs() < 3.0, "{area} against {FRAME}");
+        assert_eq!(r.metrics.scrap_area_mm2, area);
+        // Outside the part's slot, at the stock's top.
+        let at = s[0].at.unwrap();
+        assert!(
+            at[0] < -3.0 || at[0] > 13.0 || at[1] < -3.0 || at[1] > 13.0,
+            "{at:?}"
+        );
+        assert_eq!(at[2], 0.0);
+        assert!(r.metrics.coverage_pct > 99.0, "{}", r.metrics.coverage_pct);
+        assert!(blocks(&r).is_empty(), "{:?}", blocks(&r));
+    }
+}
+
+/// The relaxed check's boundary in depth: a slot whose floor stands `slack` less 5 µm above
+/// the stock's bottom cuts through, and the frame is scrap; one 5 µm past it joins the frame
+/// to the part, which is leftover as before.
+#[test]
+fn a_floor_just_past_the_slack_above_the_bottom_keeps_the_frame_leftover() {
+    let through = one_square(TOP, Some(HELD), BOTTOM + slack() - 0.005, Some(HELD));
+    assert!(leftover_of(&through).is_empty(), "{}", through.to_json());
+    assert_eq!(scrap_of(&through).len(), 1, "{}", through.to_json());
+    let joined = one_square(TOP, Some(HELD), BOTTOM + slack() + 0.005, Some(HELD));
+    assert!(scrap_of(&joined).is_empty(), "{}", joined.to_json());
+    assert_eq!(joined.metrics.scrap_area_mm2, 0.0);
+    let left = leftover_of(&joined);
+    assert!(!left.is_empty(), "{}", joined.to_json());
+    // The frame among it, at full height.
+    assert!(
+        left.iter().any(|f| f.value.unwrap() > 5.9),
+        "{}",
+        joined.to_json()
+    );
+}
+
+/// A cut that does not go through leaves the frame on the part: leftover, as before D162.
+#[test]
+fn a_cut_that_does_not_go_through_separates_nothing() {
+    let r = one_square(TOP, None, TOP + 0.5, Some(HELD));
+    assert!(scrap_of(&r).is_empty(), "{}", r.to_json());
+    assert!(!leftover_of(&r).is_empty(), "{}", r.to_json());
+}
+
+/// Leftover on the part's side of a through-cut is judged as before: the stock's top over a
+/// part whose top lies `slack` plus 5 µm below it still warns, `slack` less 5 µm does not; the
+/// frame is scrap either way.
+#[test]
+fn leftover_on_the_part_side_just_past_the_limit_still_warns() {
+    let cut = |part_top: f64| {
+        square_input(part_top, Some(HELD), |inp, lp, mid| {
+            let gap = Some((mid - HELD / 2.0, mid + HELD / 2.0));
+            run(inp, &square_program(lp, TOP, gap, BOTTOM)).0
+        })
+    };
+    let within = cut(-(slack() - 0.005));
+    assert!(leftover_of(&within).is_empty(), "{}", within.to_json());
+    assert_eq!(scrap_of(&within).len(), 1, "{}", within.to_json());
+    let past = cut(-(slack() + 0.005));
+    let left = leftover_of(&past);
+    assert_eq!(left.len(), 1, "{}", past.to_json());
+    assert_eq!(left[0].severity, pathcraft_oracle::Severity::Warn);
+    let at = left[0].at.unwrap();
+    assert!(
+        (0.0..=10.0).contains(&at[0]) && (0.0..=10.0).contains(&at[1]),
+        "{at:?}"
+    );
+    assert_eq!(scrap_of(&past).len(), 1, "{}", past.to_json());
+    assert!(
+        past.metrics.coverage_pct < 90.0,
+        "{}",
+        past.metrics.coverage_pct
+    );
+}
+
+/// A part held only by its tab is still `part_not_held` when a later operation cuts through
+/// the tab, and the finding names that operation, not the profile that left the tab; the
+/// frame it leaves is scrap. Without operation spans the finding names the cut's lines.
+#[test]
+fn a_later_cut_through_the_tab_is_named() {
+    square_input(0.0, Some(HELD), |inp, lp, mid| {
+        let gap = Some((mid - HELD / 2.0, mid + HELD / 2.0));
+        let profile = square_program(lp, TOP, gap, BOTTOM);
+        let (a, b) = (point(lp, mid - HELD / 2.0), point(lp, mid + HELD / 2.0));
+        let later = [
+            format!("G0 X{} Y{}", f(a[0]), f(a[1])),
+            "G0 Z1".to_owned(),
+            format!("G1 Z{} F300", f(BOTTOM)),
+            format!("G1 X{} Y{} F1000", f(b[0]), f(b[1])),
+            "G1 Z1 F300".to_owned(),
+            "G0 Z5".to_owned(),
+        ];
+        let mut body = profile.clone();
+        body.extend(later.iter().cloned());
+        let lines = program(&body);
+        let first = line_of(&lines, &body[0]);
+        let span = |name: &str, from: usize, n: usize| pathcraft_oracle::OpSpan {
+            name: name.to_owned(),
+            file: 0,
+            first_line: from,
+            last_line: from + n - 1,
+            target_deg: None,
+        };
+        let ops = [
+            span("profile", first, profile.len()),
+            span("cleanup", first + profile.len(), later.len()),
+        ];
+        let files = [pathcraft_oracle::ProgramFile {
+            name: "program".to_owned(),
+            text: text(&lines),
+            tool: None,
+        }];
+        let r = pathcraft_oracle::verify_operations(
+            &files,
+            inp,
+            &ops,
+            &pathcraft_geom::Cancel::never(),
+        )
+        .unwrap()
+        .0;
+        let held = held_findings(&r);
+        assert_eq!(held.len(), 1, "{}", r.to_json());
+        assert!(
+            held[0].message.contains("operation `cleanup`"),
+            "{}",
+            held[0].message
+        );
+        assert!(
+            !held[0].message.contains("`profile`"),
+            "{}",
+            held[0].message
+        );
+        assert!(
+            held[0]
+                .detail
+                .as_deref()
+                .unwrap()
+                .ends_with("operations=cleanup"),
+            "{:?}",
+            held[0].detail
+        );
+        assert_eq!(scrap_of(&r).len(), 1, "{}", r.to_json());
+
+        let (r, _) = run(inp, &body);
+        let held = held_findings(&r);
+        assert_eq!(held.len(), 1, "{}", r.to_json());
+        let cut = first + profile.len() + 3;
+        assert!(
+            held[0].message.ends_with(&format!("cut by line {cut}")),
+            "{}",
+            held[0].message
+        );
+    });
+}
+
+/// A bridge the job does not declare as a tab keeps the frame on the part: the program leaves
+/// a tab the job does not ask for, and the frame it joins to the part is leftover, not scrap.
+#[test]
+fn stock_joined_to_the_part_by_an_undeclared_bridge_stays_leftover() {
+    let r = one_square(TOP, Some(HELD), BOTTOM, None);
+    assert!(scrap_of(&r).is_empty(), "{}", r.to_json());
+    let left = leftover_of(&r);
+    assert!(
+        left.iter().any(|f| f.value.unwrap() > 5.9),
+        "{}",
+        r.to_json()
+    );
+}
+
+/// A region the job declares over the frame keeps it: the frame is `ignored_leftover`, as
+/// declared, not scrap.
+#[test]
+fn a_declared_region_over_the_frame_keeps_it_ignored() {
+    let r = square_input(0.0, Some(HELD), |inp, lp, mid| {
+        let mut inp = inp.clone();
+        inp.expect
+            .ignore_regions
+            .push(IgnoreRegion::rect(-10.0, -10.0, -4.0, 20.0, None));
+        let gap = Some((mid - HELD / 2.0, mid + HELD / 2.0));
+        run(&inp, &square_program(lp, TOP, gap, BOTTOM)).0
+    });
+    assert!(leftover_of(&r).is_empty(), "{}", r.to_json());
+    assert!(r.count(code::IGNORED_LEFTOVER) > 0, "{}", r.to_json());
+    // The rest of the frame is still scrap, less the declared strip (its 4 × 30 mm on the
+    // frame and the frame's corners beside the slot up to x = −4).
+    let s = scrap_of(&r);
+    assert_eq!(s.len(), 1, "{}", r.to_json());
+    let a = s[0].value.unwrap();
+    assert!(a > FRAME - 160.0 && a < FRAME - 120.0, "{a}");
 }
