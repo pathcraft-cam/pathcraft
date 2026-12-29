@@ -806,3 +806,17 @@ fn the_scene_leaves_turning_operations_unplaced() {
         );
     }
 }
+
+/// The app's question (M2l.13) and Calculate agree on a wrapped setup: its drawing can be
+/// judged, against the reference's wrapped part. The same rotary setup with its operation
+/// indexed instead has no derived part.
+#[test]
+fn a_wrapped_setups_drawing_can_be_judged() {
+    let f = pocket(2.0);
+    let (_, bytes) = f.iter().find(|(name, _)| *name == "w/job.json").unwrap();
+    let mut job: Value = serde_json::from_slice(bytes).unwrap();
+    assert_eq!(crate::pipeline::drawing_judgement_refusal(&job, 0), None);
+    job["setups"][0]["operations"][0]["tool_axis"] = json!({ "indexed": { "joints": { "A": 0 } } });
+    let no = crate::pipeline::drawing_judgement_refusal(&job, 0).unwrap();
+    assert!(no.contains("rotary"), "{no}");
+}
