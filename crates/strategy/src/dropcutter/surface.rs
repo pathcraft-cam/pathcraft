@@ -29,7 +29,7 @@ pub const CHORD_TOL: f64 = 0.002;
 pub const MIN_STEP: f64 = 0.002;
 /// The recursion bound of the refinement (AGENTS.md rule 3); the halving reaches [`MIN_STEP`]
 /// long before it from any sample spacing the strategy uses.
-const MAX_DEPTH: usize = 48;
+pub(crate) const MAX_DEPTH: usize = 48;
 /// The smallest widening (mm) of the cutter for an upper bound; a wider cutter bounds a shorter
 /// stretch too.
 const MIN_WIDEN: f64 = 1e-4;
@@ -167,7 +167,8 @@ pub fn grow(c: Cutter, a: f64) -> Option<Cutter> {
         Cutter::Vbit { .. }
         | Cutter::Chamfer { .. }
         | Cutter::Engraver { .. }
-        | Cutter::ThreadMill { .. } => None,
+        | Cutter::ThreadMill { .. }
+        | Cutter::Drill { .. } => None,
     }
 }
 
@@ -197,6 +198,13 @@ pub fn widen(c: Cutter, h: f64) -> Cutter {
             d: d + 2.0 * h,
             angle,
             tip_flat: tip_flat + 2.0 * h,
+        },
+        // A drill's point with a centre flat of radius h: the V-bit of its angle with that tip,
+        // the same profile.
+        Cutter::Drill { d, point_angle } => Cutter::Vbit {
+            d: d + 2.0 * h,
+            angle: point_angle,
+            tip_d: 2.0 * h,
         },
         // Teeth and neck move out by h together; the form, crest and pitch stay.
         Cutter::ThreadMill {

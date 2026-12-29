@@ -351,13 +351,11 @@ fn the_ribbon_keeps_its_height_and_shows_icons_alone_below_1100_px() {
     // The window, and the tabs whose buttons show their texts in it.
     // Whether the buttons show their texts: none below 1100 px, every tab's from 1250 px. The
     // Job tab, with its Preferences group (M2c.4), may need either in between (it fits without
-    // a job, not with a calculated one), and so may the Toolpaths tab with its operation kinds
-    // (engraving, chamfer and V-carving among them), up to 1600 px since the Add laser group
-    // (M5.13): `None`, either way.
+    // a job, not with a calculated one). The Toolpaths tab's Add buttons show the kind alone
+    // under their icons, so that its fourteen fit from 1100 px (M2l.2).
     let texts_at = |size: [f32; 2], tab: RibbonTab| match size[0] {
         w if w < theme::size::RIBBON_COMPACT => Some(false),
         w if w < 1250.0 && tab == RibbonTab::Job => None,
-        w if w < 1600.0 && tab == RibbonTab::Toolpaths => None,
         _ => Some(true),
     };
     for size in [
@@ -365,6 +363,7 @@ fn the_ribbon_keeps_its_height_and_shows_icons_alone_below_1100_px() {
         [1099.0, 700.0],
         [1100.0, 700.0],
         [1250.0, 700.0],
+        [1280.0, 800.0],
         [1920.0, 1080.0],
     ] {
         for mut h in [harness_sized(shell(), size), calculated_at(size)] {
@@ -850,5 +849,23 @@ fn no_ribbon_button_only_selects_a_node_of_the_job_tree() {
             after == before || matches!(after, S::NewSetup | S::NewTool | S::NewOp(_)),
             "{label} selected {after:?} (was {before:?})"
         );
+    }
+}
+
+/// M2l.2: every Add button shows a short text, the kind alone, and keeps its full label as its
+/// accessibility name; no two show the same text.
+#[test]
+fn every_add_button_shows_the_kind_alone() {
+    let mut seen = std::collections::BTreeSet::new();
+    for (_, label) in crate::ribbon::OP_KINDS {
+        let short = crate::ribbon::short_label(label)
+            .unwrap_or_else(|| panic!("{label} has no short text"));
+        assert!(short.len() < label.len(), "{label}: {short}");
+        assert!(seen.insert(short), "{short} twice");
+    }
+    let mut h = calculated_at([1280.0, 800.0]);
+    open_tab(&mut h, RibbonTab::Toolpaths);
+    for (_, label) in crate::ribbon::OP_KINDS {
+        h.get_by_role_and_label(Role::Button, label);
     }
 }

@@ -5,8 +5,10 @@
 //! **Where it lives (D62).** *Nest parts…* is a ribbon tool, as *Add setup* is: it opens the
 //! nesting editor of the active setup in the inspector ([`crate::Selection::Nest`]) and runs
 //! nothing itself. The editor holds what nesting needs typed: for each part of the job its
-//! number of copies and the turns it may take, the setup's gap, and the search's attempts and
-//! seed. Its *Nest* ([`APPLY`]) runs one `job.nest` on the session's job, which stores the
+//! number of copies and the turns it may take, the setup's gap, its keep-outs and flaws
+//! (M2n.6: rectangles of the stock closed to parts, each a name and its extent along X and Y in
+//! the job frame; a row emptied is removed, the last row adds one), and the search's attempts
+//! and seed. Its *Nest* ([`APPLY`]) runs one `job.nest` on the session's job, which stores the
 //! placements, the gap and the turns that changed as one edit, one undo step: *Undo* takes the
 //! whole nest back, and the earlier layout with it. The editor stays open afterwards, its fields
 //! read again from the job, so that the parts can be nested once more.
@@ -16,7 +18,8 @@
 //! of it, and a part the setup machines stays where it lies, the copies packed around it (the
 //! Messages tab names it). Other parts with 0 are left out. A part's turns are sent only when they differ from its
 //! `nest_rotations` (an empty field keeps them; a part without any turns by quarter turns), the
-//! gap only when it differs from the setup's, the attempts and the seed only when given (else
+//! gap only when it differs from the setup's, the keep-outs and the flaws each only when a
+//! region was added, changed or removed (then the whole list), the attempts and the seed only when given (else
 //! `job.nest`'s 16 attempts and the seed derived from the job). The shell reads the turns as
 //! numbers and nothing else: what values mean (the copies' range, a gap below 0, turns that
 //! are no finite numbers) is the command's to refuse, and its errors (`does_not_fit` naming
@@ -143,11 +146,119 @@ pub(crate) fn source(job: &Value, s: usize) -> Value {
     if let Some(g) = setup["nesting"].get("gap") {
         v["gap"] = g.clone();
     }
+    for kind in REGIONS {
+        // Rows by key (`r0`, `r1`, …), not in an array: the form adds a row the job has not.
+        let rows: Map<String, Value> = regions(setup, kind.key)
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let b = &r["shape"]["box"];
+                let row = json!({
+                    "name": r["name"].as_str().unwrap_or_default(),
+                    "x": [b["min"][0], b["max"][0]],
+                    "y": [b["min"][1], b["max"][1]],
+                });
+                (row_key(i), row)
+            })
+            .collect();
+        if !rows.is_empty() {
+            v[kind.key] = Value::Object(rows);
+        }
+    }
     v
 }
 
-/// The editor's fields for the parts `parts`.
-pub(crate) fn fields(parts: &[String]) -> Vec<Field> {
+/// A kind of region closed to parts, as the editor names it.
+pub(crate) struct RegionKind {
+    /// The key in the setup's `nesting` and in `job.nest`'s params.
+    pub key: &'static str,
+    /// The section's title.
+    pub title: &'static str,
+    /// One of them, in a field's label: "keep-out 1".
+    pub one: &'static str,
+    hint: &'static str,
+}
+
+/// The regions the editor edits (M2n.6): the setup's `nesting.keep_outs` and `nesting.flaws`.
+pub(crate) const REGIONS: [RegionKind; 2] = [
+    RegionKind {
+        key: "keep_outs",
+        title: "Keep-outs",
+        one: "keep-out",
+        hint: "A place on the stock to leave free of parts",
+    },
+    RegionKind {
+        key: "flaws",
+        title: "Flaws",
+        one: "flaw",
+        hint: "A defect of the stock (a knot, a scratch, a hole from an earlier job) no part \
+               is put on",
+    },
+];
+
+/// The key of a region's row in the editor's values.
+pub(crate) fn row_key(index: usize) -> String {
+    format!("r{index}")
+}
+
+/// The stored regions of `kind` of `setup`.
+fn regions<'a>(setup: &'a Value, key: &str) -> &'a [Value] {
+    setup["nesting"][key].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// The label of a region's X or Y field: "X of keep-out 1 (mm)".
+pub fn region_label(axis: &str, one: &str, index: usize) -> String {
+    format!("{axis} of {one} {} (mm)", index + 1)
+}
+
+/// The label of a region's name field: "Name of keep-out 1".
+pub fn region_name_label(one: &str, index: usize) -> String {
+    format!("Name of {one} {}", index + 1)
+}
+
+/// The fields of the regions of `kind`: a row per stored region and one more, empty, that adds
+/// one when its extent is typed. A region is a rectangle of the stock seen from above, from
+/// its smaller to its larger X and Y in the job frame.
+fn region_fields(kind: &RegionKind, stored: usize) -> Field {
+    let mut rows = Vec::new();
+    for i in 0..=stored {
+        let at = format!("/{}/{}", kind.key, row_key(i));
+        let what = if i < stored {
+            "empty all four to remove it"
+        } else {
+            "type all four to add one"
+        };
+        rows.push(
+            Field::new(
+                &region_name_label(kind.one, i),
+                &format!("{at}/name"),
+                Kind::Text { required: false },
+            )
+            .hint("What it is, for the messages that name it"),
+        );
+        for (axis, key) in [("X", "x"), ("Y", "y")] {
+            rows.push(
+                Field::new(
+                    &region_label(axis, kind.one, i),
+                    &format!("{at}/{key}"),
+                    Kind::Nums {
+                        n: 2,
+                        required: false,
+                    },
+                )
+                .hint(&format!(
+                    "{}: from where to where along {axis} it reaches, in the job frame; {what}",
+                    kind.hint
+                )),
+            );
+        }
+    }
+    Field::section(kind.title, rows)
+}
+
+/// The editor's fields for the parts `parts` and a setup with `stored` keep-outs and flaws
+/// (in the order of [`REGIONS`]).
+pub(crate) fn fields(parts: &[String], stored: [usize; 2]) -> Vec<Field> {
     let mut per_part = Vec::new();
     for id in parts {
         per_part.push(
@@ -179,6 +290,8 @@ pub(crate) fn fields(parts: &[String]) -> Vec<Field> {
                  a profile between them cuts",
             )
             .default_text("0"),
+        region_fields(&REGIONS[0], stored[0]),
+        region_fields(&REGIONS[1], stored[1]),
         Field::section(
             "Search",
             vec![
@@ -264,7 +377,8 @@ impl Shell {
         ui.add_space(theme::space::XS);
         let key = form_key(setup);
         let source = source(&job, s);
-        let fields = fields(&parts);
+        let stored = [0, 1].map(|k| regions(&job["setups"][s], REGIONS[k].key).len());
+        let fields = fields(&parts, stored);
         let (built, close) = self.form_ui_with(
             ui,
             &key,
@@ -450,7 +564,77 @@ fn nest_params(
             params[key] = n.clone();
         }
     }
+    for kind in &REGIONS {
+        let now = regions(setup, kind.key);
+        let typed = typed_regions(kind, setup, now, values)?;
+        let same = typed.len() == now.len()
+            && typed
+                .iter()
+                .zip(now)
+                .all(|(a, b)| pathcraft_engine::edit::json_eq(a, b));
+        if !same {
+            params[kind.key] = json!(typed);
+        }
+    }
     Ok(params)
+}
+
+/// The regions of `kind` as the editor's `values` have them: each stored row and the new one
+/// with an extent, in order; a row without any extent is left out (removed, or never added).
+/// A stored region whose rectangle and name are as stored stays exactly as stored; a new or
+/// changed one reaches through the stock's height, since only its footprint counts.
+fn typed_regions(
+    kind: &RegionKind,
+    setup: &Value,
+    now: &[Value],
+    values: &Value,
+) -> Result<Vec<Value>, String> {
+    let stock = &setup["stock"]["shape"]["box"];
+    let mut out = Vec::new();
+    for i in 0..=now.len() {
+        let row = &values[kind.key][row_key(i)];
+        let pair = |key: &str| -> Result<Option<[f64; 2]>, String> {
+            let a = row[key].as_array().map_or(&[][..], Vec::as_slice);
+            match (
+                a.first().and_then(Value::as_f64),
+                a.get(1).and_then(Value::as_f64),
+            ) {
+                (Some(lo), Some(hi)) => Ok(Some([lo, hi])),
+                (None, None) => Ok(None),
+                _ => Err(format!(
+                    "{}: give both its min and its max",
+                    region_label(&key.to_uppercase(), kind.one, i)
+                )),
+            }
+        };
+        let name = row["name"].as_str().unwrap_or_default().trim();
+        let (x, y) = match (pair("x")?, pair("y")?) {
+            (Some(x), Some(y)) => (x, y),
+            (None, None) if i < now.len() || name.is_empty() => continue,
+            _ => {
+                return Err(format!(
+                    "{} {}: give its X and its Y, or empty both to leave it out",
+                    kind.one,
+                    i + 1
+                ));
+            }
+        };
+        let z = |end: &str, k: usize| {
+            now.get(i)
+                .map(|r| &r["shape"]["box"][end][2])
+                .or(Some(&stock[end][2]))
+                .and_then(Value::as_f64)
+                .unwrap_or(k as f64)
+        };
+        let mut r = json!({ "shape": { "box": {
+            "min": [x[0], y[0], z("min", 0)], "max": [x[1], y[1], z("max", 1)],
+        } } });
+        if !name.is_empty() {
+            r["name"] = json!(name);
+        }
+        out.push(r);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -59,9 +59,14 @@ pub(super) enum Outcome {
     Corners(usize),
 }
 
-/// A level region's paths after [`reduce`], and what became of its edge ring with its first
-/// point.
-pub(super) type Reduced = (Vec<(Track, f64)>, Option<(Outcome, Vec2)>);
+/// A level region's paths after [`reduce`], each marked when it is a corner touch (which enters
+/// as it is, see the module docs), and what became of its edge ring with its first point.
+pub(super) type Reduced = (Vec<(Track, bool)>, Option<(Outcome, Vec2)>);
+
+/// Paths none of which is a touch.
+fn untouched(paths: Vec<(Track, f64)>) -> Vec<(Track, bool)> {
+    paths.into_iter().map(|(t, _)| (t, false)).collect()
+}
 
 /// The rectangle from `min` to `max`.
 fn rect(min: Vec2, max: Vec2) -> Result<Region, GeomError> {
@@ -128,6 +133,18 @@ fn split_tail(t: &Track, min: Vec2, max: Vec2) -> Option<(Track, Track)> {
         bends: t.bends.get(..off)?.to_vec(),
     };
     Some((head, tail))
+}
+
+/// The part of `t` that stays whatever [`reduce`] does with the edge ring: none of an edge ring,
+/// the passes before an edge ring linked onto their end, else all of it.
+pub(super) fn kept_part(t: &Track, min: Vec2, max: Vec2) -> Option<Track> {
+    if is_edge_ring(t, min, max) {
+        return None;
+    }
+    Some(match split_tail(t, min, max) {
+        Some((head, _)) => head,
+        None => t.clone(),
+    })
 }
 
 fn area(set: &[Region]) -> f64 {
@@ -197,7 +214,7 @@ pub(super) fn reduce(
         .enumerate()
         .partition(|(_, (t, _))| is_edge_ring(t, min, max));
     if edge.is_empty() {
-        return Ok((original, None));
+        return Ok((untouched(original), None));
     }
     let at = edge
         .first()
@@ -220,7 +237,7 @@ pub(super) fn reduce(
         real(pathcraft_geom::difference(&band, &outside, OffsetLimits::default()).map_err(geo)?);
     let swept_r = r - CHORD_TOL - SWEEP_MARGIN;
     if swept_r <= 0.0 {
-        return Ok((original, None));
+        return Ok((untouched(original), None));
     }
     let reach = (min + inner * 2.0, max - inner * 2.0);
     let others: Vec<&Track> = other.iter().map(|(_, (t, _))| t).collect();
@@ -232,7 +249,7 @@ pub(super) fn reduce(
             .collect()
     };
     if area(&left) == 0.0 {
-        return Ok((keep_other(&paths), Some((Outcome::Dropped, at))));
+        return Ok((untouched(keep_other(&paths)), Some((Outcome::Dropped, at))));
     }
     // Touches at the corners within the radius of what is left.
     let corners = [
@@ -305,8 +322,9 @@ pub(super) fn reduce(
     let refs: Vec<&Track> = cuts.iter().collect();
     let still = sweep_out(left, &refs, swept_r, reach)?;
     if n == 0 || area(&still) > 0.0 {
-        return Ok((original, None));
+        return Ok((untouched(original), None));
     }
-    out.extend(touches.into_iter().map(|t| (t, 0.0)));
+    let mut out = untouched(out);
+    out.extend(touches.into_iter().map(|t| (t, true)));
     Ok((out, Some((Outcome::Corners(n), at))))
 }

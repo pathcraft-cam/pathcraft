@@ -285,8 +285,12 @@ fn delete_view_and_playback_keys_run_their_buttons() {
         assert!(f.ran(from).is_empty(), "{node}");
     }
 
-    // The views: each key as its button, which runs nothing.
+    // The views: each key as its button, which runs nothing, with the pointer over the view
+    // (M2m.15).
     assert!(matches!(f.shell().view().state(), ViewState::Ready(_)));
+    let canvas = f.shell().view().canvas().unwrap();
+    f.h.hover_at(canvas.center());
+    f.h.run();
     for (key, v) in [
         (Key::Num1, StandardView::Top),
         (Key::Num2, StandardView::Front),
@@ -752,4 +756,29 @@ fn the_window_title_names_the_job_and_its_unsaved_edits() {
     );
     f.key(CTRL, Key::S);
     assert_eq!(f.shell().sent_title(), Some("plate.pcjob.json — PathCraft"));
+}
+
+/// M2m.15: the view's camera keys want the view. A digit or F typed with no field focused and
+/// the pointer over the inspector leaves the view as it was; over the canvas they turn it.
+#[test]
+fn the_views_keys_need_the_pointer_over_the_view() {
+    let mut f = Fx::new();
+    f.pocket();
+    f.click("Operation pocket");
+    assert!(f.h.ctx.memory(|m| m.focused()).is_none());
+    let inspector = f.h.get_by_label("Cut feed (mm/min)").rect().center();
+    f.h.hover_at(inspector);
+    f.h.run();
+    f.h.state_mut().view_mut().camera_mut().yaw = 1.0;
+    f.h.state_mut().view_mut().camera_mut().half_height = 1.0e6;
+    for k in [Key::Num1, Key::Num4, Key::F] {
+        f.key(Modifiers::NONE, k);
+    }
+    assert_eq!(f.shell().view().camera().yaw, 1.0);
+    assert_eq!(f.shell().view().camera().half_height, 1.0e6);
+    let canvas = f.shell().view().canvas().unwrap();
+    f.h.hover_at(canvas.center());
+    f.h.run();
+    f.key(Modifiers::NONE, Key::Num1);
+    assert_ne!(f.shell().view().camera().yaw, 1.0);
 }

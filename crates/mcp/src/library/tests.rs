@@ -248,6 +248,94 @@ fn the_built_in_examples_are_the_corpus_jobs_and_open_from_the_binary() {
     assert!(note.unwrap().contains("PATHCRAFT_EXAMPLES"));
 }
 
+/// The built-in examples that need an input PathCraft does not carry, and what: the fonts
+/// their engraved text names that are not built in, which come from `PATHCRAFT_FONTS_DIR`
+/// (D153). None: 36 engraves with the built-in HersheySans1.
+const EXAMPLES_THAT_NEED: &[(&str, &[&str])] = &[];
+
+/// Every built-in example loads from the binary alone: its job opens and validates, every
+/// part file it names is packed and imports, and the one input it needs that PathCraft does
+/// not carry is named (M2l.1). Computing them is the golden gate's: the built-in examples are
+/// the corpus jobs, each computed, posted and verified there on every dialect.
+#[test]
+fn every_built_in_example_loads_and_names_what_it_needs() {
+    let lib = load_library(None, &env(&[]));
+    let r = Registry::new();
+    let examples = builtin_examples();
+    for e in &examples {
+        let mut ctx = Ctx::new(
+            Box::new(WithBuiltins(
+                crate::host::RootedHost::new::<&str>(&[]).unwrap(),
+            )),
+            lib.machines.clone(),
+        );
+        let opened = r
+            .invoke(&mut ctx, "job.open", json!({ "path": e.job }))
+            .unwrap_or_else(|err| panic!("{}: {err:?}", e.name));
+        let named: Vec<String> = opened["value"]["job"]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["source"]["path"].as_str().map(str::to_owned))
+            .collect();
+        for file in named {
+            let part = format!("builtin:examples/{}/{file}", e.name);
+            r.invoke(&mut ctx, "part.import", json!({ "path": part }))
+                .unwrap_or_else(|err| panic!("{part}: {err:?}"));
+        }
+        r.invoke(&mut ctx, "job.validate", json!({ "session": true }))
+            .unwrap_or_else(|err| panic!("{}: {err:?}", e.name));
+    }
+    let needs: Vec<(&str, Vec<&str>)> = examples
+        .iter()
+        .filter(|e| !e.fonts.is_empty())
+        .map(|e| {
+            (
+                e.name.as_str(),
+                e.fonts.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    let expected: Vec<(&str, Vec<&str>)> = EXAMPLES_THAT_NEED
+        .iter()
+        .map(|(n, f)| (*n, f.to_vec()))
+        .collect();
+    assert_eq!(needs, expected);
+}
+
+#[test]
+fn an_examples_kind_and_fonts_come_from_its_job() {
+    let kinds: BTreeMap<String, ExampleKind> = builtin_examples()
+        .into_iter()
+        .map(|e| (e.name, e.kind))
+        .collect();
+    for (name, kind) in [
+        ("01-block", ExampleKind::Milling2d),
+        ("09-drill-grid", ExampleKind::Milling2d),
+        ("17-hemisphere-r25", ExampleKind::Surfaces3d),
+        ("22-vcarve-letters", ExampleKind::Engraving),
+        ("33-engrave-barrel", ExampleKind::Engraving),
+        ("35-laser-tag", ExampleKind::Laser),
+        ("37-laser-dome", ExampleKind::Laser),
+        ("49-hex-bar", ExampleKind::Rotary),
+        ("52-mounted-plate", ExampleKind::Milling2d),
+    ] {
+        assert_eq!(kinds[name], kind, "{name}");
+    }
+    // A job that is not one has no kind and names no font.
+    let odd = ExampleJob::new(
+        "x".into(),
+        "x".into(),
+        Some(b"{\"meta\": {\"notes\": \"n\"}}"),
+    );
+    assert_eq!(
+        (odd.kind, odd.fonts.len(), odd.notes.as_str()),
+        (ExampleKind::Other, 0, "n")
+    );
+    let none = ExampleJob::new("x".into(), "x".into(), None);
+    assert_eq!((none.kind, none.notes.as_str()), (ExampleKind::Other, ""));
+}
+
 #[test]
 fn built_in_files_are_read_only_and_unknown_ones_are_errors() {
     let mut h = WithBuiltins(crate::host::RootedHost::new::<&str>(&[]).unwrap());

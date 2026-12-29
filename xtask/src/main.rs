@@ -99,7 +99,7 @@ commands:
                    wasm32-wasip1 under wasmtime
   dist             the portable zip of this platform: both executables built in release mode
                    with the licence texts under licences/ (LICENSE-MIT, LICENSE-APACHE, NOTICE,
-                   ATTRIBUTION.md, egui's font licences, jagua-rs's MPL-2.0 text and the note on
+                   ATTRIBUTION.md, egui's font licences, the Hershey Fonts notice, jagua-rs's MPL-2.0 text and the note on
                    its source), the packed CLI checked from an empty directory, written to
                    <target>/dist/pathcraft-<version>-<host>.zip
   package [--format <f>[,<f>...]] [--binaries <dir>]
@@ -330,12 +330,14 @@ fn assets(root: &Path) -> Result<(), String> {
     let files = repo_files(root)?;
     let attribution = std::fs::read_to_string(root.join("ATTRIBUTION.md"))
         .map_err(|e| format!("cannot read ATTRIBUTION.md: {e}"))?;
-    let errs = assets::check(&files, &attribution);
+    let read = |f: &str| std::fs::read(root.join(f)).map_err(|e| format!("cannot read: {e}"));
+    let errs = assets::check(&files, &attribution, &read);
     if errs.is_empty() {
         let n = files.iter().filter(|f| assets::is_asset(f)).count();
         println!(
-            "assets: {} files, {n} assets, all attributed, no fonts",
-            files.len()
+            "assets: {} files, {n} assets, all attributed, no fonts but the {} of D153",
+            files.len(),
+            assets::BUNDLED_FONTS.len()
         );
         Ok(())
     } else {

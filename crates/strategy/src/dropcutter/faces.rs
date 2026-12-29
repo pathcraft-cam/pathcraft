@@ -160,6 +160,7 @@ pub fn unreached(
                 super::num(centre.z),
                 why_unreached(tris, reach, lo, hi)
             ),
+            at: None,
         });
     }
     if unsaid > 0 {
@@ -168,6 +169,7 @@ pub fn unreached(
             code: code::UNREACHABLE,
             pointer: reach.at.to_owned(),
             message: format!("{unsaid} more picked faces are touched by no pass"),
+            at: None,
         });
     }
     picked.entries.iter().all(|f| !reached.contains(f))

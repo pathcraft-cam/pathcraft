@@ -31,6 +31,9 @@ pub const SHOW_REPORT: &str = "Open the Verify tab";
 /// The apply button of the job's own editor, the Job node's inspector (M2c.9, M2f.3).
 pub const APPLY_JOB: &str = "Apply job";
 
+/// The job's notes in its own editor (M2n.7, `meta.notes`).
+pub const NOTES: &str = "Job notes";
+
 /// The buttons of a quiet setup's editors (M2c.10: the job's only setup, shown as the job's
 /// properties): the first setup's *Add* and *Close*, the setup's *Apply* (its *Close* is
 /// "Close properties"). A setup among several keeps "Add the setup", "Close new setup" and
@@ -66,8 +69,8 @@ fn axes_text(axes: &Value) -> Vec<String> {
 
 impl Shell {
     /// The job itself, while nothing is selected (M2c.9): its name, which the G-code's first
-    /// comment and the file dialogs' suggested names carry; one `job.edit` of `/meta` once the
-    /// validator passes it. A new job starts without one (the ribbon has no field for it).
+    /// comment and the file dialogs' suggested names carry, and its notes (M2n.7), which only
+    /// the job file carries; one `job.edit` of `/meta` once the validator passes it. A new job starts without one (the ribbon has no field for it).
     pub(super) fn job_editor(&mut self, ui: &mut Ui) {
         let Some(j) = &self.ws.job else { return };
         let meta = j.job["meta"].clone();
@@ -85,10 +88,18 @@ impl Shell {
                     "The program's first comment names the job by it, and the save and export \
                      dialogs suggest file names from it.",
                 ),
+            Field::new(NOTES, "/notes", Kind::Text { required: false })
+                .omit_empty()
+                .default_text("none")
+                .hint("Free text kept with the job: the material's batch, what to watch for")
+                .tooltip(
+                    "Saved in the job file (`meta.notes`) and read back with it. The program \
+                     does not carry them, and nothing is calculated from them.",
+                ),
         ];
         let place = Place::At("/meta".to_owned());
         if let Some(new) = self.form_ui(ui, &key, &meta, &fields, &place, APPLY_JOB) {
-            self.patch_checked(&key, &fields, &place, &meta, &new, "job name");
+            self.patch_checked(&key, &fields, &place, &meta, &new, "job properties");
         }
         ui.add_space(theme::space::M);
     }
@@ -169,6 +180,11 @@ impl Shell {
         } else {
             theme::label(ui, format!("Axes: {}", axes.join(", ")));
             theme::label(ui, format!("Controller dialect: {dialect}"));
+            // The heads it carries (M2m.15), from the library.
+            if let Some(m) = &info {
+                let heads = crate::prefs::groups::heads_text(m);
+                theme::label(ui, format!("Heads: {heads}"));
+            }
         }
         if chosen != current {
             self.begin(Scope::Edit("machine".to_owned()));
@@ -210,9 +226,6 @@ impl Shell {
                 ),
             );
         }
-        if let Some(n) = setup["fixtures"].as_array().map(Vec::len) {
-            theme::hint(ui, format!("Fixtures: {n} (kept; edited with job.edit)"));
-        }
         ui.add_space(theme::space::XS);
         let around = self.stock_around(Some(&setup));
         let mut fields = setup_fields_in(&parts, &around, self.units(), &self.rotary_axes());
@@ -241,7 +254,15 @@ impl Shell {
             crate::rotary::follow_workholding(form);
         }
         let place = Place::At(format!("/setups/{i}"));
-        if let Some(new) = self.form_ui(ui, &key, &setup, &fields, &place, apply) {
+        let applied = self.form_ui(ui, &key, &setup, &fields, &place, apply);
+        // The fixtures as edited, in the 3D view (M2l.6).
+        if let Some(form) = self.ws.forms.get(&key) {
+            let edited = form.clone().build_all(&fields);
+            self.show_fixtures(id, &edited);
+        }
+        // The stock as edited, in the 3D view (M2l.5).
+        self.show_draft_stock(&key, &fields);
+        if let Some(new) = applied {
             let summary = if quiet {
                 "properties".to_owned()
             } else {
@@ -254,7 +275,9 @@ impl Shell {
     /// A new setup: the stock's size, its material and the coordinate origin must be given;
     /// nothing is assumed but where the part sits in the stock (centred on its top,
     /// [`crate::stock_size`]); the material starts as the preferences' default material, when one
-    /// is set (M2c.4). G54 is the controllers' power-on work offset.
+    /// is set (M2c.4). G54 is the controllers' power-on work offset. A setup added beside
+    /// another starts from the current setup's stock, offset, origin, workholding and
+    /// clearance instead (M2m.15), the preferences' origin still first when one is set.
     ///
     /// A job's first setup is quiet (M2c.10): the job's properties, named `top` (machined from
     /// the top, as a job of one setup is) without asking, since the name matters only once
@@ -279,12 +302,28 @@ impl Shell {
             "wcs": { "register": "G54" },
             "operations": [],
         });
-        // The default material of the preferences (M2c.4), a value the user chose; without
-        // one the material is asked for.
-        if let Some(m) = self.default_material() {
+        // A further setup starts from the current one (M2m.15): its stock (shape and material),
+        // work offset and origin, workholding and clearance, which the next clamping of the
+        // same stock mostly shares; its operations, fixtures and the rest are its own.
+        let current = self
+            .setup
+            .as_ref()
+            .and_then(|s| j.setup_index(s))
+            .and_then(|i| j.setups().get(i))
+            .cloned();
+        if let Some(c) = &current {
+            for key in ["stock", "wcs", "workholding", "clearance"] {
+                if let Some(v) = c.get(key) {
+                    template[key] = v.clone();
+                }
+            }
+        } else if let Some(m) = self.default_material() {
+            // The default material of the preferences (M2c.4), a value the user chose;
+            // without one the material is asked for.
             template["stock"]["material"] = m;
         }
-        // The origin of the preferences (M2i.12), said under the field while it is kept.
+        // The origin of the preferences (M2i.12), said under the field while it is kept: a
+        // choice the user made for every new setup, before the current setup's.
         let origin = self.default_origin();
         if let Some(o) = &origin {
             template["wcs"]["origin"] = o.clone();
@@ -328,6 +367,8 @@ impl Shell {
             self.select(Selection::None);
             return;
         }
+        // The stock as edited, in the 3D view (M2l.5).
+        self.show_draft_stock("new-setup", &fields);
         let Some(setup) = built else { return };
         if !self.validated("new-setup", &fields, &place, &setup) {
             return;
@@ -426,10 +467,15 @@ impl Shell {
                  tab) makes a new one. The tools stand under the library each is from, or \
                  under Not in a library; a tool from a library is refreshed from it when \
                  the job is opened, and a library's row opens it in the tool library's \
-                 window.",
+                 window. The job's lasers follow its tools; Add laser head in the New tool editor \
+                 makes one on a machine with a laser head.",
             ),
         );
         theme::label(ui, count_text(count, "tool", "tools"));
+        let lasers = self.ws.job.as_ref().map_or(0, |j| j.ids("lasers").len());
+        if lasers > 0 {
+            theme::label(ui, count_text(lasers, "laser", "lasers"));
+        }
     }
 
     /// The job's parts as a group: its name and how many (D62, M2f.4); where one is imported
@@ -453,6 +499,8 @@ impl Shell {
     /// it can be exported and why not, with links to the bottom panel's G-code and Verify tabs
     /// where it is shown at length. A program is a result of its setup, so its inspector
     /// changes nothing: calculating, simulating and exporting are the program bar's (M2g.10).
+    /// It offers *Send to machine* (M2k.1, D148), enabled exactly when Export is, for the
+    /// selected setup's program.
     pub(super) fn program_inspector(&mut self, ui: &mut Ui, id: &str) {
         let quiet = self.quiet_setup();
         let heading = if quiet {
@@ -551,6 +599,21 @@ impl Shell {
                 self.show_tab(BottomTab::Verify);
             }
         });
+        // The selected setup's program goes to the sender, as the ribbon's button sends it.
+        if self.setup.as_deref() == Some(id) {
+            let ready = self.send_ready();
+            let r = ui.add_enabled(
+                ready.is_ok(),
+                ActionButton::new(crate::send::SEND).icon(Icon::Machine),
+            );
+            let r = match &ready {
+                Ok(()) => r.on_hover_text(crate::ribbon::what(crate::send::SEND).unwrap_or("")),
+                Err(why) => r.on_disabled_hover_text(why),
+            };
+            if r.clicked() {
+                self.send_to_machine();
+            }
+        }
     }
 }
 

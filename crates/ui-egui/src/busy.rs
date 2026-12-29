@@ -33,6 +33,13 @@
 //! - The control channel holds `command.run` (and whatever came after it) until the command is
 //!   done, and answers `ui.state` with the `busy` it reports (docs/control-protocol.md).
 //!
+//! **Progress** (M2l.3). A `job.run` reports its stage to the dispatcher
+//! ([`Dispatch::progress`](crate::Dispatch::progress)): the overlay names it under the time
+//! (planning operation k of n by name, linking it, writing the G-code, verifying it) with a
+//! progress bar over the operations, the post and the verification, and names the operations
+//! whose plans came from the session's plan cache ([`Shell::busy_stage`]); the program bar and
+//! the status bar name the stage too.
+//!
 //! **Nesting** (M5.20): `job.nest` packs copies of the parts off the UI thread too, with
 //! *Cancel* (`crate::nest`); a cancelled nest stores nothing.
 //!
@@ -85,6 +92,20 @@ pub const CANCEL: &str = "Cancel the running command";
 /// The overlay's *Cancel* hint once a cancel was asked (it is disabled then).
 pub const STOPPING: &str =
     "Stopping: the command ends at its next checkpoint, during the verification too";
+
+/// The start of the overlay's line that names the operations whose plans came from the cache.
+pub const FROM_CACHE: &str = "Plans from the cache: ";
+
+/// The stage a long command reported (M2l.3), as the overlay and the program bar show it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BusyStage {
+    /// "Planning operation 2 of 5: rough", "Verifying the G-code".
+    pub words: String,
+    /// The share done, 0 to 1: the progress bar's.
+    pub fraction: f32,
+    /// "Plans from the cache: face, holes" when the cache held any so far.
+    pub cached: Option<String>,
+}
 
 /// The width of the overlay over the job tree at most (points); it never depends on its text,
 /// so the text does not move while its seconds count (M2e.4's rule for the playback bar).
@@ -139,6 +160,8 @@ pub(crate) enum Task {
     Calc(Box<crate::workspace::Calculation>),
     /// *Export G-code*: the setup and the sha256 of the files the G-code tab shows.
     Export { setup: String, shown: Vec<String> },
+    /// *Send to machine* (M2k.1): the file to write and the sender to start with it.
+    Send(Box<crate::send::Sending>),
     /// A playback opened; *Locate* then seeks it to its finding.
     Playback { locate: Option<Box<Finding>> },
     /// `command.run` of the control channel: the reply goes back on this channel.
@@ -218,10 +241,31 @@ impl Shell {
     }
 
     /// The status bar's job status while a long command runs: the overlay's lines on one,
-    /// "Calculating toolpaths… 12 s".
+    /// "Calculating toolpaths… 12 s", and the stage once the command reports one
+    /// ("Calculating toolpaths… 12 s · Planning operation 2 of 5: rough").
     pub fn busy_status(&self) -> Option<String> {
-        self.busy_lines()
-            .map(|(doing, time)| format!("{doing} {time}"))
+        let (doing, time) = self.busy_lines()?;
+        Some(match self.busy_stage() {
+            Some(stage) => format!("{doing} {time} · {}", stage.words),
+            None => format!("{doing} {time}"),
+        })
+    }
+
+    /// The stage the long command under way reported last (M2l.3,
+    /// [`Dispatch::progress`](crate::Dispatch::progress)); `None` while none runs or it
+    /// reported none.
+    pub fn busy_stage(&self) -> Option<BusyStage> {
+        self.long.as_ref()?;
+        let p = self.dispatch.progress()?;
+        let cached = match p.cached.as_slice() {
+            [] => None,
+            names => Some(format!("{FROM_CACHE}{}", names.join(", "))),
+        };
+        Some(BusyStage {
+            words: p.stage.words(),
+            fraction: p.fraction(),
+            cached,
+        })
     }
 
     /// Whether the overlay's *Cancel* can stop the long command under way: one runs, no cancel
@@ -264,6 +308,12 @@ impl Shell {
             Task::Export { setup, .. } => {
                 let words = self.setup_words(&setup);
                 self.cancel_note(format!("Export of {words} cancelled; nothing was written"));
+            }
+            Task::Send(s) => {
+                let words = self.setup_words(&s.setup);
+                self.cancel_note(format!(
+                    "Send to machine of {words} cancelled; nothing was started"
+                ));
             }
             Task::Playback { .. } => {
                 self.cancel_note("Opening the playback cancelled".to_owned());
@@ -449,6 +499,10 @@ impl Shell {
                 self.export_written(&setup, &shown, result);
                 Next::Done
             }
+            Task::Send(s) => {
+                self.send_written(*s, result);
+                Next::Done
+            }
             Task::Playback { locate } => {
                 self.playback_loaded(result, locate.map(|f| *f));
                 Next::Done
@@ -488,6 +542,7 @@ impl Shell {
             egui::pos2(area.center().x - width / 2.0, top),
             egui::vec2(width, area.bottom() - top),
         );
+        let stage = self.busy_stage();
         let can = self.can_cancel_long();
         let asked = self.long.as_ref().is_some_and(|l| l.cancel);
         let mut clicked = false;
@@ -510,6 +565,24 @@ impl Shell {
                         .on_hover_text(doing.as_str());
                 });
                 ui.add(egui::Label::new(detail.as_str()).truncate());
+                if let Some(stage) = &stage {
+                    ui.add(egui::Label::new(stage.words.as_str()).truncate())
+                        .on_hover_text(stage.words.as_str());
+                    ui.add(
+                        egui::ProgressBar::new(stage.fraction)
+                            .desired_width(inner)
+                            .desired_height(theme::space::S),
+                    );
+                    if let Some(cached) = &stage.cached {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(cached.as_str()).color(theme::color::LABEL),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(cached.as_str());
+                    }
+                }
                 ui.add_space(theme::space::S);
                 let why = if asked {
                     STOPPING

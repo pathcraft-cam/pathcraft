@@ -229,6 +229,7 @@ fn tabs_that_cannot_hold_are_refused() {
             count: u32::MAX,
             width: 1e-12,
             height: 2.0,
+            shape: pathcraft_job::TabShape::Rect,
         }),
     });
     let e = plan(&k, &ctx(vec![rect(0.0, 0.0, 40.0, 20.0)])).unwrap_err();
@@ -491,6 +492,7 @@ fn tabbed(side: ProfileSide, count: u32, width: f64) -> OpKind {
             count,
             width,
             height: 2.0,
+            shape: pathcraft_job::TabShape::Rect,
         }),
     })
 }
@@ -705,7 +707,9 @@ fn a_tab_that_does_not_bridge_the_cut_is_warned_about() {
         .collect();
     assert_eq!(d.len(), 1, "one warning for the part");
     assert!(d[0].pointer.ends_with("/kind/profile/tabs/width"));
-    for text in ["region 0", "at least 0.5 mm", "7 mm", "D76"] {
+    for text in ["region 0", "at least 0.5 mm", "7 mm"] {
+        // No decision ID in what the user reads (M2l.12).
+        assert!(!d[0].message.contains("D76"), "{}", d[0].message);
         assert!(d[0].message.contains(text), "{}", d[0].message);
     }
     // The reviewer's case: diagonal squares, one 4 mm tab each, both free of the stock.
@@ -1760,4 +1764,24 @@ fn tabs_on_an_open_curve_are_refused() {
     c.wants_leads = true;
     let e = plan(&with_tabs(2, 1.2), &c).unwrap_err();
     assert!(e.pointer.ends_with("/kind/profile/tabs/width"), "{e:?}");
+}
+
+/// Triangular tabs (D149) are refused by name until the profile cuts them (M2k.3), never cut as
+/// rectangles.
+#[test]
+fn triangular_tabs_are_refused_until_they_are_cut() {
+    let mut k = with_tabs(2, 8.0);
+    if let OpKind::Profile(p) = &mut k {
+        p.tabs = p.tabs.map(|t| Tabs {
+            shape: pathcraft_job::TabShape::Triangle,
+            ..t
+        });
+    }
+    let e = plan(&k, &ctx(vec![rect(0.0, 0.0, 40.0, 20.0)])).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert!(
+        e.pointer.ends_with("/kind/profile/tabs/shape"),
+        "{}",
+        e.pointer
+    );
 }
