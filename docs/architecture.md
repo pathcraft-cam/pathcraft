@@ -2363,8 +2363,12 @@ checks a definition with `machine.check` (the format's validator and the dialect
 directory, where every front end looks machines up (§9), and hands the machine to the session with
 `machine.add`. Only a machine of the user's own is changed in place: a built-in one, or one of a
 directory given at start, is duplicated under an id of its own, so no edit hides a machine the
-user did not write. Edits that are not applied are never dropped unseen: the window and PathCraft
-stay open until they are applied or reset (`machine_library.rs`).
+user did not write. One machine per id: a machine is never stored over another, except the
+user's own from a job after a prompt that names the fields that change. A machine of the user's
+own is removed after a prompt, its file set aside as `<file>.removed`, never deleted, and the
+session told with `machine.remove`, which refuses a machine the open job names. Edits that are not
+applied are never dropped unseen: the window and PathCraft stay open until they are applied or
+reset (`machine_library.rs`).
 
 **The tool library** (D58). Tools live in persistent libraries in the user's configuration directory
 (`tool-libraries/`, `pathcraft.tools/1`, `pathcraft_job::ToolLibrary`, §3), read with caps and checked with the job

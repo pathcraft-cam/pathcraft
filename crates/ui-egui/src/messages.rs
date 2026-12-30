@@ -98,6 +98,8 @@ pub mod code {
     pub const MACHINE_NOT_SAVED: &str = "machine_not_saved";
     /// A machine was stored in the machine library (M2n.1).
     pub const MACHINE_SAVED: &str = "machine_saved";
+    /// A machine of the user's own was removed from the machine library (M2n.1).
+    pub const MACHINE_REMOVED: &str = "machine_removed";
     /// PathCraft stays open while the machine library has edits that are not applied (M2n.1).
     pub const MACHINE_EDITS_OPEN: &str = "machine_edits_open";
     /// The open job's linked tools were refreshed from their tool libraries (M2i.7).
@@ -146,7 +148,7 @@ pub mod code {
     /// *Send to machine* started the G-code sender with the program's file (M2k.1).
     pub const SENT: &str = "sent";
 
-    pub const ALL: [&str; 41] = [
+    pub const ALL: [&str; 42] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -169,6 +171,7 @@ pub mod code {
         LIBRARY_SAVED,
         MACHINE_NOT_SAVED,
         MACHINE_SAVED,
+        MACHINE_REMOVED,
         MACHINE_EDITS_OPEN,
         TOOLS_REFRESHED,
         OPS_NAME_PART,
@@ -368,6 +371,15 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
          folder, and jobs can name it. A job open on it is calculated again, since its \
          programs were written for the machine as it was.",
         "Nothing to do.",
+    ),
+    ui(
+        code::MACHINE_REMOVED,
+        "Machine removed",
+        "The machine is out of your machine library. Its file in the configuration \
+         directory's machines folder was renamed, not deleted, so PathCraft no longer reads \
+         it. Jobs that name the machine cannot be calculated until it is back or they are on \
+         another machine.",
+        "Nothing to do. To put it back, give the file its .json name again and start PathCraft.",
     ),
     ui(
         code::MACHINE_EDITS_OPEN,

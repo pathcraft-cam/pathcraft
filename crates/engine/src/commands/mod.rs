@@ -43,6 +43,7 @@ pub fn register(r: &mut Registry) {
     r.add::<machine::Get>();
     r.add::<machine::Check>();
     r.add::<machine::Add>();
+    r.add::<machine::Remove>();
     r.add::<machine::Dialects>();
     r.add::<tools::Load>();
     r.add::<tools::Check>();
