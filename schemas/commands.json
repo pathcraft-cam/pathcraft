@@ -11844,7 +11844,7 @@
   },
   {
     "docs": {
-      "body": "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and validated with the whole job; an invalid one changes nothing and every problem is located in the job as the edit would have left it. Without `setup` it goes to the job's only setup; without an `id` it gets the first free `op-<n>`, returned as `op_id`; without `index` it runs last. A pocket, or a Z-level roughing without adaptive passes, that names no `linking.entry` starts with a helix at 3° (or the tool's ramp limit where lower) of 0.5 × the tool's radius, entered with a plunge where an area has no room for it (`or_plunge`).\n\nErrors: `invalid_job` when the operation or the job with it is invalid (an unknown tool, a field out of range): fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
+      "body": "The operation is written as in the job file (`tool`, `kind`, `feeds`, …) and validated with the whole job; an invalid one changes nothing and every problem is located in the job as the edit would have left it. Without `setup` it goes to the job's only setup; without an `id` it is named by its kind (`facing`, or `facing-2` where the job has a `facing`), returned as `op_id`; without `index` it runs last. A pocket, or a Z-level roughing without adaptive passes, that names no `linking.entry` starts with a helix at 3° (or the tool's ramp limit where lower) of 0.5 × the tool's radius, entered with a plunge where an area has no room for it (`or_plunge`).\n\nErrors: `invalid_job` when the operation or the job with it is invalid (an unknown tool, a field out of range): fix the fields the diagnostics point at; `no_open_job`: call `job.open` or `job.new` first.",
       "examples": [
         {
           "before": [
@@ -11946,7 +11946,7 @@
                 "/setups/0/operations"
               ],
               "modified": true,
-              "op_id": "op-2",
+              "op_id": "facing",
               "redo": 0,
               "undo": 1
             }
@@ -12631,7 +12631,7 @@
           ]
         },
         "op": {
-          "description": "The operation, as in the job file. Without `id` it gets the first free `op-<n>`."
+          "description": "The operation, as in the job file. Without `id` it is named by its kind (`drill`, `drill-2`)."
         },
         "setup": {
           "default": null,
@@ -13207,7 +13207,7 @@
   },
   {
     "docs": {
-      "body": "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle; thread milling cuts the ring from each selected circle out to the thread's major diameter (a hole) or in to its minor diameter (a boss), and gives the error its calculation would for a thread it cannot cut. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A tool axis other than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen. Call it to check what an operation will cut before adding it, or after changing its geometry selection.\n\nErrors: `no_open_job` with `session: true` and no open job; `invalid_job` when the job with the operation is invalid (an unknown tool, a 3D part where a drawing is needed): fix the fields the diagnostics point at; `unsupported` for an operation kind without an area of its own (facing, the 3D strategies); `invalid_params` for a parameter out of range (`tolerance`).",
+      "body": "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added, after the setup's operations or before the one `before` names), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle; thread milling cuts the ring from each selected circle out to the thread's major diameter (a hole) or in to its minor diameter (a boss), and gives the error its calculation would for a thread it cannot cut. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A tool axis other than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen. Call it to check what an operation will cut before adding it, or after changing its geometry selection.\n\nErrors: `no_open_job` with `session: true` and no open job; `invalid_job` when the job with the operation is invalid (an unknown tool, a 3D part where a drawing is needed): fix the fields the diagnostics point at; `unsupported` for an operation kind without an area of its own (facing, the 3D strategies); `invalid_params` for a parameter out of range (`tolerance`), or a `before` that names no operation of the setup or comes with an operation the setup has.",
       "examples": [
         {
           "expect": {
@@ -13985,6 +13985,14 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "before": {
+          "default": null,
+          "description": "The id of the operation of the setup a new operation goes before, where its place\nmatters: a pocket that clears a V-carving's floor (`pocket.clears`) comes before its\ncarving. Default: after the setup's operations. Only for an operation the setup does\nnot have yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "job": {
           "default": null,
           "description": "The job itself."
@@ -14000,7 +14008,7 @@
           ]
         },
         "op": {
-          "description": "The operation as in the job file, as it would be: an operation of the setup with the\nsame `id` is replaced by it, otherwise it is added after the setup's operations (without\nan `id` it gets the first free `op-<n>`). Nothing is changed in the job."
+          "description": "The operation as in the job file, as it would be: an operation of the setup with the\nsame `id` is replaced by it, otherwise it is added after the setup's operations (without\nan `id` it is named by its kind, as `op.add` names it). Nothing is changed in the job."
         },
         "path": {
           "default": null,
@@ -16965,7 +16973,7 @@
               "description": "The part's `anchor`, as the job states it."
             },
             "box": {
-              "description": "The part's box in its own frame, `[min, max]`, mm: given for an anchor on its box (its\nfile is read); `null` for `file_zero`, which reads no file.",
+              "description": "The box in the part's own frame the anchor is a point of, `[min, max]`, mm: the part's\nbox for an anchor on its box, a drawing's page for one on its page (its file is read);\n`null` for `file_zero`, which reads no file.",
               "items": {
                 "items": {
                   "format": "double",

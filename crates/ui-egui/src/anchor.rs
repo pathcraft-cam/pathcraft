@@ -16,8 +16,10 @@
 //! The picker: a 3 × 3 grid (the part's own box seen from above, its back at the top), three
 //! levels (seen from the front) and *File zero*. Each is a toggle button labelled `Anchor: …`,
 //! one `job.edit` of `/parts/<i>/anchor`, one undo step; it never moves the part. A drawing is
-//! flat, so it has no levels. Like the placement presets the picker waits while the editor
-//! holds values not applied.
+//! flat, so it has no levels; its grid is of its box or, with *On the page* ([`PAGE`], M2m.13),
+//! of the page its file names (an SVG's size, a DXF's extents), so that *Align with stock*
+//! puts the page where the stock is. Like the placement presets the picker waits while the
+//! editor holds values not applied.
 
 use crate::Shell;
 use crate::theme;
@@ -53,16 +55,22 @@ pub const GRID: [[&str; 3]; 3] = [
 /// The levels' labels, low to high.
 pub const LEVELS: [&str; 3] = ["Anchor: bottom", "Anchor: half height", "Anchor: top"];
 pub const FILE_ZERO: &str = "Anchor: file zero";
+/// A drawing's toggle between its box and its page (M2m.13).
+pub const PAGE: &str = "Anchor: on the page";
 
-/// Every label of the picker.
+/// Every label of the picker (*On the page* for a drawing only).
 pub fn labels() -> impl Iterator<Item = &'static str> {
-    GRID.into_iter().flatten().chain(LEVELS).chain([FILE_ZERO])
+    GRID.into_iter()
+        .flatten()
+        .chain(LEVELS)
+        .chain([FILE_ZERO, PAGE])
 }
 
-/// The anchor's place in the part's own box, `[x, y, z]` as indices into [`ALONG`]; `None`
-/// for file zero (absent, `"file_zero"`) and for a value that does not read.
+/// The anchor's place in the part's own box (or a drawing's page, [`on_page`]), `[x, y, z]` as
+/// indices into [`ALONG`]; `None` for file zero (absent, `"file_zero"`) and for a value that
+/// does not read.
 pub fn box_point(anchor: &Value) -> Option<[usize; 3]> {
-    let b = anchor.get("box")?;
+    let b = anchor.get("box").or_else(|| anchor.get("page"))?;
     let at = |k: &str| {
         ALONG
             .iter()
@@ -71,22 +79,43 @@ pub fn box_point(anchor: &Value) -> Option<[usize; 3]> {
     Some([at("x")?, at("y")?, at("z")?])
 }
 
-/// The anchor of `[x, y, z]`.
+/// Whether the anchor is a point of a drawing's page (M2m.13).
+pub fn on_page(anchor: &Value) -> bool {
+    anchor.get("page").is_some()
+}
+
+/// The anchor of `[x, y, z]` of the box.
 pub fn anchor_value(p: [usize; 3]) -> Value {
+    anchor_in(p, false)
+}
+
+/// The anchor of `[x, y, z]` of the box, or of the page with `page`.
+pub fn anchor_in(p: [usize; 3], page: bool) -> Value {
     let a = |i: usize| ALONG.get(i).copied().unwrap_or("mid");
-    json!({ "box": { "x": a(p[0]), "y": a(p[1]), "z": a(p[2]) } })
+    let point = json!({ "x": a(p[0]), "y": a(p[1]), "z": a(p[2]) });
+    if page {
+        json!({ "page": point })
+    } else {
+        json!({ "box": point })
+    }
 }
 
 /// The anchor a picker click gives, from the anchor now: a grid cell keeps the level (the
-/// bottom for a drawing or from file zero), a level keeps the cell (the centre from file zero).
+/// bottom for a drawing or from file zero) and the box or page, a level keeps the cell (the
+/// centre from file zero), *On the page* turns between the box and the page keeping the cell
+/// (the centre from file zero).
 pub fn clicked(label: &str, now: &Value) -> Value {
     if label == FILE_ZERO {
         return json!("file_zero");
     }
     let cur = box_point(now);
+    let page = on_page(now);
+    if label == PAGE {
+        return anchor_in(cur.unwrap_or([1, 1, 0]), !page);
+    }
     for (y, row) in GRID.iter().enumerate() {
         if let Some(x) = row.iter().position(|l| *l == label) {
-            return anchor_value([x, y, cur.map_or(0, |c| c[2])]);
+            return anchor_in([x, y, cur.map_or(0, |c| c[2])], page);
         }
     }
     let z = LEVELS.iter().position(|l| *l == label).unwrap_or(0);
@@ -94,8 +123,14 @@ pub fn clicked(label: &str, now: &Value) -> Value {
     anchor_value([x, y, z])
 }
 
-/// What a label does, for its tooltip.
-pub fn what(label: &str, drawing: bool) -> String {
+/// What a label does, for its tooltip; `page`: the anchor is on the drawing's page.
+pub fn what(label: &str, drawing: bool, page: bool) -> String {
+    if label == PAGE {
+        return "Takes the grid's points from the page the drawing's file names (an SVG's size, \
+                a DXF's extents) instead of the box of its curves, so that Align with stock \
+                puts the page where the stock is. The part does not move."
+            .to_owned();
+    }
     if label == FILE_ZERO {
         return "Types the part's Position for its own zero (0, 0, 0 in its file); the part \
                 does not move."
@@ -104,6 +139,8 @@ pub fn what(label: &str, drawing: bool) -> String {
     let place = label.trim_start_matches("Anchor: ");
     let of = if LEVELS.contains(&label) {
         "of the part's own box, seen from the front (in its file's Z)"
+    } else if drawing && page {
+        "of the drawing's page, seen from above"
     } else if drawing {
         "of the drawing's box, seen from above"
     } else {
@@ -218,6 +255,7 @@ impl Shell {
             .is_some_and(|f| matches!(f, "dxf" | "svg"));
         let now = part["anchor"].clone();
         let at = box_point(&now);
+        let page = on_page(&now);
         let why = dirty.then_some("Apply the part's changed fields first (Apply part)");
         let mut clicked = None;
         theme::group_about(
@@ -247,7 +285,7 @@ impl Shell {
                                 ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
                                 for (x, &label) in row.iter().enumerate() {
                                     let on = at.is_some_and(|p| p[0] == x && p[1] == y);
-                                    if cell(ui, label, on, why, &what(label, drawing)) {
+                                    if cell(ui, label, on, why, &what(label, drawing, page)) {
                                         clicked = Some(label);
                                     }
                                 }
@@ -260,7 +298,7 @@ impl Shell {
                             ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
                             for (z, &label) in LEVELS.iter().enumerate().rev() {
                                 let on = at.is_some_and(|p| p[2] == z);
-                                if cell(ui, label, on, why, &what(label, drawing)) {
+                                if cell(ui, label, on, why, &what(label, drawing, page)) {
                                     clicked = Some(label);
                                 }
                             }
@@ -279,7 +317,7 @@ impl Shell {
                             FILE_ZERO,
                         )
                     });
-                    let tip = what(FILE_ZERO, drawing);
+                    let tip = what(FILE_ZERO, drawing, page);
                     let r = match why {
                         None => r.on_hover_text(tip),
                         Some(w) => r.on_disabled_hover_text(format!("{tip}\n{w}")),
@@ -287,13 +325,36 @@ impl Shell {
                     if r.clicked() {
                         clicked = Some(FILE_ZERO);
                     }
+                    if drawing {
+                        ui.add_space(theme::space::S);
+                        let r = ui.add_enabled(
+                            why.is_none(),
+                            egui::Button::selectable(page, "On the page"),
+                        );
+                        r.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::Button,
+                                why.is_none(),
+                                page,
+                                PAGE,
+                            )
+                        });
+                        let tip = what(PAGE, drawing, page);
+                        let r = match why {
+                            None => r.on_hover_text(tip),
+                            Some(w) => r.on_disabled_hover_text(format!("{tip}\n{w}")),
+                        };
+                        if r.clicked() {
+                            clicked = Some(PAGE);
+                        }
+                    }
                 });
             },
         );
         let Some(label) = clicked else { return };
         let mut new = clicked_anchor(label, &now);
         if drawing && let Some(p) = box_point(&new) {
-            new = anchor_value([p[0], p[1], 0]);
+            new = anchor_in([p[0], p[1], 0], on_page(&new));
         }
         self.begin(crate::messages::Scope::Edit(format!("part:{id}")));
         if new == now || (box_point(&new).is_none() && box_point(&now).is_none()) {

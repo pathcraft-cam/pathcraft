@@ -768,3 +768,61 @@ fn a_necked_cutter_at_a_turned_axis_leaves_the_stock_above_its_flutes() {
         assert!(hollow > 0, "{u:?}: no point beside the flutes was cut");
     }
 }
+
+/// Every ray of the stock, family by family, as f32 bits.
+fn all_rays(t: &TriDexel) -> Vec<u32> {
+    let g = t.grid;
+    let mut out = Vec::new();
+    let mut push = |iv: Vec<[f32; 2]>| {
+        out.push(iv.len() as u32);
+        out.extend(iv.iter().flat_map(|i| [i[0].to_bits(), i[1].to_bits()]));
+    };
+    for j in 0..g.ny {
+        for i in 0..g.nx {
+            push(t.z_ray(i, j));
+        }
+    }
+    for k in 0..t.zl.nz {
+        for j in 0..g.ny {
+            push(t.x_ray(j, k));
+        }
+        for i in 0..g.nx {
+            push(t.y_ray(i, k));
+        }
+    }
+    out
+}
+
+/// The tilted sweep finds its chords on every core and cuts the rays in order on one (M7.21):
+/// the stock and the contact it reports are the same bit for bit on one thread and on four.
+#[test]
+fn the_tilted_sweep_is_the_same_on_one_thread_and_on_four() {
+    let run = || {
+        let bar = StockShape::Box {
+            min: v(0.0, -10.0, -10.0),
+            max: v(40.0, 10.0, 10.0),
+        };
+        let mut t = model(bar, 3.0);
+        let before = all_rays(&t);
+        let u = UnitVec3::new(v(0.0, 0.5, 1.0)).expect("a direction");
+        let mut found = Vec::new();
+        for (a, b) in [
+            (v(5.0, -3.0, 7.0), v(35.0, 2.0, 7.5)),
+            (v(35.0, 2.0, 7.5), v(20.0, 6.0, 6.0)),
+        ] {
+            let c = t.cut(&flat(3.0, 30.0), &seg(a, b, u), 0.0).expect("a cut");
+            found.push(format!("{c:?}"));
+        }
+        let after = all_rays(&t);
+        assert_ne!(before, after, "the moves cut the stock");
+        (after, found)
+    };
+    let one = pathcraft_oracle::par::with_threads(1, run).expect("one thread");
+    let four = pathcraft_oracle::par::with_threads(4, run).expect("four threads");
+    assert!(
+        one.1.iter().any(|c| c.contains("removed_volume")),
+        "{:?}",
+        one.1
+    );
+    assert_eq!(one, four);
+}

@@ -1,6 +1,6 @@
 //! Indexed operations (M6.11, M6.12, architecture §12.1): a rotary setup's operations are
 //! planned in their operation frames, the part mesh, the stock's box and `safe_z` turned to each
-//! operation's angle, the in-process material starting again at each index position; linking
+//! operation's angle, the in-process material carried from one index position to the next; linking
 //! runs in each operation frame under the clearance cylinder's tangent height, keeps the job's
 //! order and turns the part between index positions with a reorientation, and the IR is written
 //! in the workpiece frame as `Indexed` blocks. The machine here runs GRBL, whose post has no
@@ -147,7 +147,7 @@ fn a_rotary_setups_operations_plan_in_their_frames_and_stop_at_a_post_without_ro
     );
     // The material the rest roughing at A = 90° reads starts from the stock's box there, with
     // what the two operations before it at A = 90° cut; the facing at A = 0 is in another
-    // frame and not in it.
+    // frame and not among them.
     let seen = tests_hook::take();
     let again = seen
         .iter()
@@ -157,29 +157,221 @@ fn a_rotary_setups_operations_plan_in_their_frames_and_stop_at_a_post_without_ro
     let from: Vec<&str> = again.cuts().iter().map(|c| c.op_pointer.as_str()).collect();
     assert_eq!(from, ["/setups/0/operations/1", "/setups/0/operations/2"]);
     assert!(same_box(again.stock(), frames[1].stock));
+    // The facing's cut is carried from its own frame (D174).
+    let carried = again.carried().expect("the facing at A = 0 is carried");
+    assert_eq!(carried.positions().len(), 1);
+    assert_eq!(
+        carried.positions()[0].cuts()[0].op_pointer,
+        "/setups/0/operations/0"
+    );
 
     // Nothing was written; the plans were kept.
     assert!(!ctx.host.read("w/out.nc").is_ok_and(|_| true));
     assert!(ctx.session.plan_cache.len() > before);
 }
 
-/// A rest roughing first at its index position has nothing to rest on, even after operations at
-/// other angles: its error says the material starts again at each index position.
+/// A rest roughing first at its index position rests on what the other positions cut (D174):
+/// after the facing at A = 0 it plans, and its material carries that facing. First in the
+/// setup it has nothing to rest on, at any angle, and says so.
 #[test]
-fn rest_machining_first_at_an_index_position_says_why_it_has_nothing() {
+fn rest_machining_at_an_index_position_rests_on_the_other_positions() {
     let mut f = files();
     let mut job: Value = serde_json::from_slice(&f[1].1).unwrap();
     job["setups"][0]["operations"][1]["kind"]["zlevel"]["rest"] = json!(true);
     f[1].1 = serde_json::to_vec(&job).unwrap();
-    let e = Registry::new()
-        .invoke(
-            &mut ctx_with(&f),
-            "job.run",
-            json!({ "path": "w/job.json", "output": "w/out.nc" }),
-        )
-        .unwrap_err();
+    tests_hook::take();
+    let g = generated(&f).unwrap();
+    assert_eq!(g.program.blocks.len(), 4);
+    let seen = tests_hook::take();
+    let side = seen
+        .iter()
+        .find(|(id, _)| id == "side")
+        .and_then(|(_, m)| m.clone())
+        .expect("rest roughing reads the material");
+    assert!(side.cuts().is_empty() && side.is_cut());
+    let carried = side.carried().expect("the facing at A = 0 is carried");
+    let from: Vec<Vec<&str>> = carried
+        .positions()
+        .iter()
+        .map(|p| p.cuts().iter().map(|c| c.op_pointer.as_str()).collect())
+        .collect();
+    assert_eq!(from, [["/setups/0/operations/0"]]);
+    assert_eq!(carried.positions()[0].to_frame(), Iso3::IDENTITY);
+    // The last operation reads its own angle's cuts as they were made and the facing carried.
+    let again = seen
+        .iter()
+        .find(|(id, _)| id == "side-again")
+        .and_then(|(_, m)| m.clone())
+        .unwrap();
+    assert_eq!(again.cuts().len(), 2);
+    assert_eq!(again.carried().unwrap().positions().len(), 1);
+    // The facing took the top millimetre at A = 0 (z above 14), which at A = 90° is the
+    // stock's side at y below −14: gone from the material there, but for the model's rim
+    // where the facing's outer passes end flush with the stock's edges (one cell, which a
+    // heightfield's bound keeps unless a cut covers it with room to spare).
+    let slices = again
+        .carried()
+        .unwrap()
+        .slices("/setups/0/operations/3", again.stock())
+        .unwrap();
+    assert!(!slices.is_untouched());
+    eprintln!(
+        "DBG {:?} cell {}",
+        slices.spans_at(pathcraft_geom::Vec2::new(50.0, -14.5)),
+        slices.cell()
+    );
+    let (lo, hi) = (again.stock().min.z, again.stock().max.z);
+    let rim = slices.cell() + 1e-6;
+    let strip = slices.spans_at(pathcraft_geom::Vec2::new(50.0, -14.5));
+    assert!(
+        strip.iter().all(|s| s[1] <= lo + rim || s[0] >= hi - rim),
+        "{strip:?}"
+    );
+    assert_eq!(
+        slices.spans_at(pathcraft_geom::Vec2::new(50.0, 0.0)).len(),
+        1
+    );
+
+    // First in the setup: nothing came before it.
+    let ops = job["setups"][0]["operations"].as_array().unwrap().clone();
+    job["setups"][0]["operations"] = json!([ops[1], ops[0]]);
+    f[1].1 = serde_json::to_vec(&job).unwrap();
+    let e = generated(&f).err().expect("nothing to rest on");
     assert_eq!(e.code, code::INVALID_VALUE, "{e:?}");
-    assert!(e.message.contains("index position"), "{}", e.message);
+    assert!(
+        e.message.contains("no enabled operation comes before"),
+        "{}",
+        e.message
+    );
+}
+
+/// A bar 10 by 8 mm in stock 20 by 16 mm on the A axis of the library's 4-axis LinuxCNC mill,
+/// roughed by Z-level from A = 0 and from A = 180, the second side with `rest` or without.
+fn two_sides(rest: bool) -> Vec<(&'static str, Vec<u8>)> {
+    let stl = box_stl(Vec3::new(0.0, -5.0, -4.0), Vec3::new(32.0, 5.0, 4.0));
+    let side = |id: &str, a: f64, rest: bool| {
+        json!({ "id": id, "tool": "t", "kind": { "zlevel": { "rest": rest } },
+                "geometry": { "part": "p" },
+                "feeds": { "rpm": 18000, "cut": 1000, "plunge": 300 },
+                "tool_axis": { "indexed": { "joints": { "A": a } } },
+                "heights": { "step_down": 2 } })
+    };
+    let job = json!({
+        "schema": "pathcraft.job/1",
+        "machine": { "ref": { "id": "generic-linuxcnc-4axis-400x300" } },
+        "tools": [{ "id": "t", "tool": {
+            "number": 1, "name": "flat", "cutter": { "kind": "flat", "d": 6 }, "flute_length": 25,
+            "shank_d": 6, "stickout": 35, "gauge_length": 75, "flutes": 2, "center_cutting": true } }],
+        "parts": [{ "id": "p", "source": { "path": "bar.stl", "sha256": sha256::hex(&stl), "format": "stl" } }],
+        "setups": [{
+            "id": "bar",
+            "stock": { "shape": { "box": { "min": [0, -10, -8], "max": [32, 10, 8] } }, "material": "aluminium" },
+            "wcs": { "register": "G54", "origin": { "explicit": [0, 0, 0] } },
+            "workholding": { "rotary": { "joint": "A" } },
+            "clearance": { "cylinder": {} },
+            "verify_part": "p",
+            "operations": [side("a0", 0.0, false), side("a180", 180.0, rest)]
+        }]
+    });
+    vec![
+        ("w/bar.stl", stl),
+        ("w/job.json", serde_json::to_vec_pretty(&job).unwrap()),
+    ]
+}
+
+/// `job.run` of `files` on the 4-axis LinuxCNC mill: the result and the program's lines.
+fn run_on_linuxcnc(files: &[(&'static str, Vec<u8>)]) -> (Value, Vec<String>) {
+    let (mut c, host) = crate::rotary_tests::ctx(files);
+    let out = Registry::new()
+        .invoke(
+            &mut c,
+            "job.run",
+            json!({ "path": "w/job.json", "output": "w/bar.ngc" }),
+        )
+        .unwrap();
+    let text = String::from_utf8(host.0.borrow()["w/bar.ngc"].clone()).unwrap();
+    (out, text.lines().map(str::to_owned).collect())
+}
+
+/// The material carried from A = 0 to A = 180 (M7.36, D174): the first side clears beside the
+/// bar down to the bar's far face, so the second side has only its own slab to take, and with
+/// `rest` takes only that, where without it it clears beside the bar again through air. The
+/// oracle passes both programs with nothing left and nothing gouged; the rest program's
+/// second side runs in less than half the time.
+#[test]
+fn the_second_side_takes_only_what_the_first_left() {
+    let (plain, plain_lines) = run_on_linuxcnc(&two_sides(false));
+    let (rest, rest_lines) = run_on_linuxcnc(&two_sides(true));
+    for out in [&plain, &rest] {
+        let report = &out["value"]["report"];
+        assert_eq!(report["pass"], true, "{report:#}");
+        assert_eq!(
+            report["findings"].as_array().map(Vec::len),
+            Some(0),
+            "{report:#}"
+        );
+        assert_eq!(report["metrics"]["max_gouge_mm"], 0.0);
+        assert_eq!(report["metrics"]["max_leftover_mm"], 0.0);
+    }
+    let seconds = |out: &Value, op: usize| {
+        out["value"]["cycle_time"]["ops"][op]["seconds"]
+            .as_f64()
+            .unwrap()
+    };
+    // The first side is the same program.
+    assert_eq!(seconds(&plain, 0), seconds(&rest, 0));
+    let (before, after) = (seconds(&plain, 1), seconds(&rest, 1));
+    assert!(after < 0.5 * before, "{after} s of {before} s");
+    // The feeds of the second side: without rest down to the bar's far face (z = −4 there),
+    // with it no deeper than the bar's near face (z = 4), which the first side cleared to.
+    let lowest = |lines: &[String]| {
+        let from = lines.iter().position(|l| l == "G0 A180").unwrap();
+        lines[from..]
+            .iter()
+            .filter(|l| l.starts_with("G1"))
+            .filter_map(|l| {
+                l.split_whitespace()
+                    .find_map(|w| w.strip_prefix('Z'))
+                    .and_then(|z| z.parse::<f64>().ok())
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    assert_eq!(lowest(&plain_lines), -4.0);
+    assert_eq!(lowest(&rest_lines), 4.0);
+}
+
+/// Four sides, each a quarter turn on: every side after the first roughs with `rest` on what
+/// the sides before it left, and the oracle passes the program with the part fully machined
+/// and nothing gouged: no plan trusted the carried material for more than it holds.
+#[test]
+fn four_sides_with_rest_pass_the_oracle() {
+    let mut f = two_sides(false);
+    let mut job: Value = serde_json::from_slice(&f[1].1).unwrap();
+    let op = job["setups"][0]["operations"][0].clone();
+    let ops: Vec<Value> = [0.0, 90.0, 180.0, 270.0]
+        .into_iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let mut o = op.clone();
+            o["id"] = json!(format!("a{a}"));
+            o["tool_axis"]["indexed"]["joints"]["A"] = json!(a);
+            o["kind"]["zlevel"]["rest"] = json!(i > 0);
+            o
+        })
+        .collect();
+    job["setups"][0]["operations"] = json!(ops);
+    f[1].1 = serde_json::to_vec(&job).unwrap();
+    let (out, _) = run_on_linuxcnc(&f);
+    let report = &out["value"]["report"];
+    assert_eq!(report["pass"], true, "{report:#}");
+    assert_eq!(report["metrics"]["max_gouge_mm"], 0.0);
+    let blocking: Vec<&Value> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["severity"] != "warn" && f["severity"] != "info")
+        .collect();
+    assert!(blocking.is_empty(), "{blocking:#?}");
 }
 
 /// The job of `files` with its operations replaced, loaded and generated.

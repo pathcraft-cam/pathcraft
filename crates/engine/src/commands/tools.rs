@@ -27,6 +27,23 @@ use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
 
+/// Whether an operation of `kind` (as in the job file: `{ "drill": { … } }`) plans with the tool
+/// `tool` (a job's or a library's tool entry: `{ "id", "tool": { "cutter", … } }`), as
+/// `pathcraft_strategy::takes_tool` says: what an operation's tool chooser offers (M2l.7).
+/// `true` when either cannot be read (a form half filled in): the chooser then offers the tool,
+/// and planning names the problem.
+pub fn operation_takes_tool(kind: &Value, tool: &Value) -> bool {
+    let Ok(kind) = serde_json::from_value::<pathcraft_job::OpKind>(kind.clone()) else {
+        return true;
+    };
+    let Ok(cutter) =
+        serde_json::from_value::<pathcraft_tool::Cutter>(tool["tool"]["cutter"].clone())
+    else {
+        return true;
+    };
+    pathcraft_strategy::takes_tool(&kind, &cutter)
+}
+
 pub struct Load;
 pub struct Check;
 pub struct Save;

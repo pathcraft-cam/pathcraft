@@ -455,3 +455,51 @@ fn thread_milling_shows_a_ring_at_each_circle() {
     assert_ne!(e.code, code::UNSUPPORTED, "{e:?}");
     assert!(e.message.contains("minor diameter"), "{}", e.message);
 }
+
+/// M2n.5: a new pocket that clears a carving's floor (`pocket.clears`) is placed before its
+/// carving with `before`, and its area is the carving's regions less the wall allowance; at the
+/// setup's end the validator refuses it. A `before` that names nothing, or comes with an
+/// operation the setup has, is an error.
+#[test]
+fn a_new_clearing_pocket_goes_before_its_carving() {
+    let dir = "32-vcarve-flat-drawing";
+    let text = std::fs::read_to_string(format!("../../corpus/{dir}/job.json")).unwrap();
+    let mut job: Value = serde_json::from_str(&text).unwrap();
+    let ops = job["setups"][0]["operations"].as_array_mut().unwrap();
+    let plain = ops[0].clone();
+    ops.drain(0..2);
+    let mut files = corpus(dir);
+    files[0].1 = job.to_string().into_bytes();
+    // Resolving the link reads the setup's frame, whose stock is this part's.
+    let stl = std::fs::read(format!("../../corpus/{dir}/part.stl")).unwrap();
+    files.push(("c/part.stl", stl));
+    let r = Registry::new();
+    let mut ctx = ctx_with(&files);
+    let mut call = |params: Value| {
+        let mut p = params;
+        p["path"] = json!("c/job.json");
+        r.invoke(&mut ctx, "op.region", p)
+    };
+    let pocket = json!({ "tool": "flat3", "kind": { "pocket": { "clears": "carve" } },
+                         "feeds": plain["feeds"] });
+    let v = call(json!({ "op": pocket, "before": "carve" })).unwrap();
+    // The carving's floor and wall allowance, as the plain pocket of the corpus has them.
+    let own = call(json!({ "op": plain })).unwrap();
+    assert_eq!(v["value"]["z"], json!(-2.0));
+    assert_eq!(v["value"]["tool_diameter"], json!(3.0));
+    let (a, b) = (total_area(&v["value"]), total_area(&own["value"]));
+    assert!(a > 100.0 && (a - b).abs() < 1e-6, "{a} {b}");
+    // At the end of the setup the carving comes before it.
+    let e = call(json!({ "op": pocket })).unwrap_err();
+    assert_eq!(e.code, code::INVALID_JOB);
+    assert!(
+        e.diagnostics[0].message.contains("comes before the pocket"),
+        "{e:?}"
+    );
+    let e = call(json!({ "op": pocket, "before": "nope" })).unwrap_err();
+    assert_eq!(e.code, code::INVALID_PARAMS);
+    assert!(e.message.contains("no operation `nope`"), "{e:?}");
+    let e = call(json!({ "op": { "id": "carve" }, "before": "carve" })).unwrap_err();
+    assert_eq!(e.code, code::INVALID_PARAMS);
+    assert!(e.message.contains("has `carve` already"), "{e:?}");
+}

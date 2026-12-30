@@ -373,6 +373,11 @@ impl Rays {
 /// cells at most, so fewer would cost more in hand-over than they save.
 const ROWS_PER_ITEM: usize = 4;
 
+/// Rays of a tilted sweep one thread takes at least in one piece (`par::map`, M7.21): a ray's
+/// chords take a few searches of some dozen steps each, so a piece of this many is long against
+/// a hand-over. It changes the time only, never the result.
+const RAYS_PER_ITEM: usize = 32;
+
 /// A layer's rays of one family (heads, further intervals) and the chords that change them
 /// (global ray index, `lo`, `hi`).
 type LayerRays<'a> = (&'a mut [[f32; 2]], &'a mut [More], Vec<(usize, f32, f32)>);
@@ -1389,14 +1394,47 @@ impl TriDexel {
         let mut shank_excess = 0.0f64;
         let mut buf: Vec<[f32; 2]> = Vec::new();
         let max = self.max_intervals;
-        for (fam, n) in self.ray_indices(bl, bh) {
+        // The chords are geometry alone (the cutter, the move, the ray), and the searches that
+        // find them are most of a tilted sweep's time (M7.21): they run on every core
+        // (`par::map`, in ray order), and the rays are then read and cut in that order on this
+        // thread exactly as one ray after the other, so the result is the same on any number of
+        // threads. A ray without material needs no chord.
+        let rays_in: Vec<(usize, usize)> = self.ray_indices(bl, bh).collect();
+        let this = &*self;
+        let chords = par::map(rays_in.len(), RAYS_PER_ITEM, |k| {
+            let &(fam, n) = rays_in.get(k)?;
+            let fam_rays = match fam {
+                0 => &this.z,
+                1 => &this.x,
+                _ => &this.y,
+            };
+            if fam_rays.top(n).is_none() && fam_rays.rest(n).is_empty() {
+                return None;
+            }
+            let ray = this.ray_of(fam, n);
+            let shank_chord = tilted::chord(&shank, u, sa, sb, &ray, T_ACCURACY_MM);
+            let piece_chords: Vec<Option<(f64, f64)>> = pieces
+                .iter()
+                .map(|(c, cap, pa, pb)| {
+                    tilted::chord_capped(c, u, *pa, *pb, &ray, *cap, T_ACCURACY_MM)
+                })
+                .collect();
+            Some((shank_chord, piece_chords))
+        });
+        for (&(fam, n), chord) in rays_in.iter().zip(chords) {
             let ray = self.ray_of(fam, n);
             let rays = self.family(fam);
             rays.read(n, &mut buf);
             if buf.is_empty() {
                 continue;
             }
-            if let Some((l, h)) = tilted::chord(&shank, u, sa, sb, &ray, T_ACCURACY_MM) {
+            let Some((shank_chord, piece_chords)) = chord else {
+                return Err(Unsupported {
+                    code: crate::code::INVALID_INPUT,
+                    message: "a ray with material had no chord computed (internal)".to_owned(),
+                });
+            };
+            if let Some((l, h)) = shank_chord {
                 for &[m0, m1] in &buf {
                     let Some((p, q)) = shank_overlap(m0, m1, l, h) else {
                         continue;
@@ -1417,9 +1455,8 @@ impl TriDexel {
             }
             // A necked cutter (#41) is two convex pieces along u, as on the +Z path.
             let mut removed = 0.0;
-            for (c, cap, pa, pb) in &pieces {
-                let Some((l, h)) = tilted::chord_capped(c, u, *pa, *pb, &ray, *cap, T_ACCURACY_MM)
-                else {
+            for chord in &piece_chords {
+                let Some((l, h)) = *chord else {
                     continue;
                 };
                 let du = ray.d.dot(u).abs();

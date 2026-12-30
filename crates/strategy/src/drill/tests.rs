@@ -195,16 +195,52 @@ fn diameters_and_selections_filter() {
 }
 
 #[test]
-fn a_hole_smaller_than_the_tool_is_a_warning() {
+fn a_tool_larger_than_a_hole_is_refused_naming_both_diameters_and_the_contour() {
+    // The two 6 mm circles (contours 2 and 3) are smaller than an 8 mm tool.
     let mut c = ctx();
     c.tool = tool(8.0);
-    let p = plan(&drill(DrillKind::Simple), &c).unwrap();
-    let small: Vec<_> = p
-        .diagnostics
-        .iter()
-        .filter(|d| d.code == code::HOLE_SMALLER_THAN_TOOL)
-        .collect();
-    assert_eq!(small.len(), 2);
+    let e = plan(&drill(DrillKind::Simple), &c).unwrap_err();
+    assert_eq!(e.code, code::HOLE_SMALLER_THAN_TOOL);
+    assert_eq!(e.pointer, "/setups/0/operations/0/tool");
+    assert!(
+        e.message.contains("8 mm")
+            && e.message.contains("2 selected holes")
+            && e.message.contains("contour 2 (diameter 6 mm)"),
+        "{}",
+        e.message
+    );
+    let details: Vec<_> = e.details.iter().map(|d| (d.curves.clone(), d.at)).collect();
+    assert_eq!(
+        details,
+        [
+            (vec![1], Some(Vec2::new(10.0, 10.0))),
+            (vec![2], Some(Vec2::new(30.0, 10.0)))
+        ]
+    );
+    // One hole is named by itself.
+    c.select = Selection::Curves(vec![2]);
+    let e = plan(&drill(DrillKind::Simple), &c).unwrap_err();
+    assert!(
+        e.message
+            .starts_with("the tool cuts 8 mm, larger than the hole of contour 3 (diameter 6 mm)"),
+        "{}",
+        e.message
+    );
+    // The refusal comes before any other check of the operation: a missing bottom is not
+    // reported first.
+    c.heights.bottom = None;
+    assert_eq!(
+        plan(&drill(DrillKind::Simple), &c).unwrap_err().code,
+        code::HOLE_SMALLER_THAN_TOOL
+    );
+    // Left out by the diameter filter, the small holes are not refused.
+    let mut c = ctx();
+    c.tool = tool(8.0);
+    let d = OpKind::Drill(Drill {
+        diameters: Some([9.0, 11.0]),
+        ..Drill::default()
+    });
+    assert_eq!(plan(&d, &c).unwrap().toolpath.chains.len(), 1);
 }
 
 #[test]
@@ -226,6 +262,7 @@ fn a_hole_larger_than_the_tool_is_a_warning_with_its_location() {
     // A hole within the fit allowance is drilled without a warning.
     let mut c = ctx();
     c.tool = tool(9.96);
+    c.select = Selection::Curves(vec![3]);
     let p = plan(&drill(DrillKind::Simple), &c).unwrap();
     assert!(
         p.diagnostics

@@ -67,6 +67,10 @@ pub(crate) struct OpContext {
     /// An inlay's plug (M5.40): its row of what it shares with its pocket
     /// (`crate::inlay::plug_row`), shown in place of the values the plug takes from it.
     pub plug: Option<Field>,
+    /// A pocket linked to the carving whose floor it clears (M2n.5, `pocket.clears`): its row
+    /// of what it takes from the carving (`floor_clearing::follows_row`), shown in place of the
+    /// geometry, the Bottom and the Allowance XY.
+    pub follows: Option<Field>,
     /// The operation reads no part (M2m.15): engraved text, or a pocket that clears a
     /// V-carving; its part choice is never required.
     pub reads_no_part: bool,
@@ -168,14 +172,14 @@ fn name_tooltip(named_by: &str) -> String {
     )
 }
 
-/// An operation's Name (its id, M2c.1); a new operation's may be left empty for the first
-/// free `op-<n>`.
+/// An operation's Name (its id, M2c.1); a new operation's may be left empty to be named by its
+/// kind.
 pub(crate) fn op_name_field(new: bool) -> Field {
     let f = Field::new("Operation name", "/id", Kind::Text { required: !new })
         .hint("A short name, unique in the job: pocket, outline");
     if new {
-        f.default_text("next free op-<n>").tooltip(&format!(
-            "{} Left empty, the engine gives the first free op-1, op-2, …",
+        f.default_text("named by its kind").tooltip(&format!(
+            "{} Left empty, it is named by its kind: drill, or drill-2 where the job has a drill.",
             name_tooltip("operations")
         ))
     } else {
@@ -722,6 +726,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         // Adaptive clearing (M4.4, M4.11): its engagement target and stepover first; the radii
         // default to the tool's, so they are advanced.
         "adaptive" => adaptive_fields(&k),
+        // The holes' diameter range in the main section: which circles a drill takes is its
+        // first question (M2l.7).
         "drill" => (
             vec![
                 Field::new(
@@ -760,8 +766,6 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      (G82). Peck: in steps, retracting after each (G83). Written as plain \
                      moves.",
                 ),
-            ],
-            vec![
                 Field::new(
                     "Hole diameters (mm)",
                     &format!("{k}/diameters"),
@@ -775,6 +779,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     "Leave both empty to drill every full circle of the selection. Circles \
                      outside the range are reported, never skipped silently.",
                 ),
+            ],
+            vec![
                 Field::num("R plane above top (mm)", &format!("{k}/clearance"))
                     .default_text(&c.units.num(2.0))
                     .hint("Where each hole starts at feed, above the top")
@@ -1021,6 +1027,8 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             if let Some(row) = &c.plug {
                 own = vec![row.clone()];
                 own.extend(crate::inlay::plug_fields(&k));
+                // Its floor is cleared as a carving's is (M2n.5).
+                own.extend(c.floor_clearing.clone());
             }
             (own, Vec::new())
         }
@@ -1261,6 +1269,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             out.push(Field::section("Geometry selection", vec![part]));
             geometry_advanced.push(selection);
         }
+        // A linked pocket takes its part and regions from its carving (M2n.5).
+        "pocket" if c.follows.is_some() => out.push(Field::section(
+            "Geometry selection",
+            c.follows.iter().cloned().collect(),
+        )),
         _ => out.push(Field::section(
             "Geometry selection",
             vec![part, selection, select_geometry],
@@ -1269,7 +1282,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     if !own.is_empty() {
         out.push(Field::section(&super::kind_title(kind), own));
     }
-    let mut depth = if c.plug.is_some() {
+    // A linked pocket's floor and wall allowance are its carving's.
+    let follows = kind == "pocket" && c.follows.is_some();
+    let mut depth = if c.plug.is_some() || follows {
         Vec::new()
     } else {
         vec![bottom]
@@ -1281,6 +1296,20 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         depth.push(entry.clone());
     }
     out.push(Field::section("Depth", depth));
+    // A drill only plunges (M2l.7): no cut feed of its own; the plunge feed writes it as well,
+    // so the format's required `cut` holds a feed the machine takes.
+    if kind == "drill" {
+        feeds.retain(|f| f.ptr != "/feeds/cut");
+        for f in &mut feeds {
+            if f.ptr == "/feeds/plunge" {
+                *f = f.clone().copy_to("/feeds/cut").tooltip(
+                    "The feed each hole is drilled at, at most the machine's max_plunge feed. \
+                     The operation's cut feed takes the same value: a drill does not cut \
+                     sideways. A feed preset of the tool fills it in.",
+                );
+            }
+        }
+    }
     feeds.extend(c.library_feeds.clone());
     feeds.extend(c.chip_load.clone());
     out.push(Field::section("Feeds and speeds", feeds));
@@ -1346,7 +1375,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                 }),
         ),
     }
-    if walls || own_entries {
+    if follows {
+        // The wall allowance is its carving's.
+    } else if walls || own_entries {
         heights.push(
             Field::num("Allowance XY (mm)", "/heights/allowance_xy")
                 .default_text("0")
