@@ -104,14 +104,16 @@ fn an_operations_menu_runs_the_trees_actions() {
             "Switch off operation pocket",
             job_tree::MOVE_UP,
             job_tree::MOVE_DOWN,
+            crate::op_copy::DUPLICATE,
             crate::view3d::SHOW_ONLY_OP,
             crate::view3d::SHOW_ALL_OPS,
         ]
     );
-    // The only operation: it moves nowhere, and no toolpath is drawn yet.
+    // The only operation: it moves nowhere, and no toolpath is drawn yet; it can be duplicated.
     let entries = h.state().menu_entries(&Selection::Op("pocket".into()));
     for e in &entries[3..] {
-        assert!(e.disabled.is_some(), "{} is enabled", e.label);
+        let on = e.label == crate::op_copy::DUPLICATE;
+        assert_eq!(e.disabled.is_none(), on, "{}", e.label);
     }
 
     open_menu(&mut h, row);
@@ -214,4 +216,55 @@ fn a_right_click_in_the_view_selects_and_opens_the_menu() {
     assert_eq!(h.state().selection(), &Selection::None);
     choose(&mut h, "Add setup");
     assert_eq!(h.state().selection(), &Selection::NewSetup);
+}
+
+/// M2l.16: an operation's menu offers the Toolpaths tab's *Duplicate operation* and *Copy to
+/// setup…*: the first adds the copy after it (one `op.add`); the second, offered once the job
+/// has a second setup, opens the prompt. *Duplicate operation* is disabled with the reason while
+/// no operation is selected.
+#[test]
+fn an_operations_menu_duplicates_and_copies_it() {
+    use crate::op_copy::*;
+    let mut h = pocket();
+    let entries = h.state().menu_entries(&Selection::Op("pocket".into()));
+    let of = |label: &str| entries.iter().find(|e| e.label == label).cloned().unwrap();
+    assert_eq!(of(DUPLICATE).disabled, None);
+    // One setup: no copy to another (M2c.10), in the menu or the ribbon.
+    assert!(!entries.iter().any(|e| e.label == COPY_TO_SETUP));
+    let n = h.state().log().len();
+    open_menu(&mut h, "Operation pocket");
+    choose(&mut h, DUPLICATE);
+    assert_eq!(ran_since(&h, n), ["op.add"]);
+    assert_eq!(h.state().selection(), &Selection::Op("pocket-copy".into()));
+    let j = h.state().job().cloned().unwrap();
+    assert_eq!(j["setups"][0]["operations"][1]["id"], "pocket-copy");
+    // Nothing selected: the buttons say why.
+    h.state_mut().ws.selection = Selection::None;
+    h.run();
+    let mut s = Script::new(&mut h);
+    s.click("Toolpaths");
+    assert_eq!(
+        s.shell().op_copy_source(),
+        Err("Select an operation in the job tree first".to_owned())
+    );
+    assert!(s.h.query_by_label(COPY_TO_SETUP).is_none());
+    assert!(
+        crate::harness::NodeT::accesskit_node(&s.h.get_by_label(DUPLICATE)).is_disabled(),
+        "{DUPLICATE}"
+    );
+    // A second setup: the menu's Copy to setup… opens the prompt.
+    s.click("Job");
+    s.click("Add setup");
+    crate::harness::fill_new_setup(&mut s, "second", [10, 10, 10]);
+    s.click("Add the setup");
+    drop(s);
+    open_menu(&mut h, "Operation pocket");
+    choose(&mut h, COPY_TO_SETUP);
+    assert_eq!(h.state().ws.copy_op.as_deref(), Some("pocket"));
+    let n = h.state().log().len();
+    h.get_by_label(&format!("{COPY_INTO}second")).click();
+    h.run();
+    assert_eq!(ran_since(&h, n), ["op.add"]);
+    let j = h.state().job().cloned().unwrap();
+    assert_eq!(j["setups"][1]["operations"][0]["id"], "pocket-copy-2");
 }

@@ -47,7 +47,10 @@
 //!   [`crate::arrange`]), Nest (Nest parts…: the nesting editor of the active setup in the
 //!   inspector, whose *Nest* runs `job.nest`, [`crate::nest`]).
 //!   A part's position and rotation are typed in its inspector, which holds its pose only;
-//! * Toolpaths: Add 2D, Add 3D and Add laser (one button per operation kind). The run order is
+//! * Toolpaths: Add 2D, Add 3D and Add laser (one button per operation kind; a 3D kind greyed
+//!   while the job has no 3D part, a laser kind while the machine has no laser head, the
+//!   reason in its tooltip, M2l.16), and Operation (*Duplicate operation*, *Copy to setup…*:
+//!   copies of the selected operation, [`crate::op_copy`]). The run order is
 //!   the job tree's (M2c.7: an operation's row dragged, its bin, *Alt+Up*, *Alt+Down* and
 //!   *Delete*), so the ribbon has no buttons for it.
 //!
@@ -87,7 +90,8 @@ pub const OP_KINDS: [(&str, &str); 14] = [
 /// The text an Add button shows under its icon, by its label: the kind alone, as its group's
 /// name says what the button does ("Add 2D", "Add 3D", "Add laser"). Its label stays its
 /// accessibility name and its tooltip's title (M2l.2: at 1280 points the full names did not fit
-/// and the row showed icons alone).
+/// and the row showed icons alone). The Operation group's buttons are shortened the same way
+/// ("Duplicate", "To setup…"; M2l.16), so that the tab still fits from 1100 points.
 pub fn short_label(label: &str) -> Option<&'static str> {
     Some(match label {
         "Add facing" => "Facing",
@@ -104,6 +108,8 @@ pub fn short_label(label: &str) -> Option<&'static str> {
         "Add waterline" => "Waterline",
         "Add laser line" => "Line",
         "Add laser fill" => "Fill",
+        crate::op_copy::DUPLICATE => "Duplicate",
+        crate::op_copy::COPY_TO_SETUP => "To setup…",
         _ => return None,
     })
 }
@@ -165,6 +171,7 @@ pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
             if OP_KINDS.iter().any(|(k, _)| KINDS_LASER.contains(k)) {
                 g.push("Add laser");
             }
+            g.push("Operation");
             g
         }
     }
@@ -209,6 +216,7 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add waterline" => Icon::Waterline,
         "Add laser line" => Icon::LaserLine,
         "Add laser fill" => Icon::LaserFill,
+        crate::op_copy::DUPLICATE | crate::op_copy::COPY_TO_SETUP => Icon::Copy,
         "Calculate setup" | "Calculate all" => Icon::Calculate,
         "Export G-code…" => Icon::Export,
         crate::view3d::SIMULATE => Icon::Simulate,
@@ -266,6 +274,13 @@ pub fn what(label: &str) -> Option<&'static str> {
              changed in its inspector, and Align puts it on the stock"
         }
         "Add facing" => "Opens the editor of a new facing operation: flattens the stock's top",
+        crate::op_copy::DUPLICATE => {
+            "Adds a copy of the selected operation right after it, and selects it"
+        }
+        crate::op_copy::COPY_TO_SETUP => {
+            "Asks which other setup gets a copy of the selected operation, at the end of its \
+             run order"
+        }
         "Add profile" => {
             "Opens the editor of a new profile operation: cuts along a contour of the drawing"
         }
@@ -877,6 +892,35 @@ impl Shell {
         added
     }
 
+    /// Why the job or its machine cannot use an operation of `kind` (M2l.16): a 3D operation
+    /// needs a 3D part (STL, 3MF or STEP), a laser operation a machine with a laser head. A job
+    /// without a laser of its own is no reason: the new laser operation's editor offers *Add
+    /// laser head* then (M2m.3). `None`: it can, or there is no job to say.
+    pub(crate) fn kind_unusable(&self, kind: &str) -> Option<String> {
+        let job = &self.ws.job.as_ref()?.job;
+        if KINDS_3D.contains(&kind) {
+            let solid = job["parts"].as_array().is_some_and(|parts| {
+                parts
+                    .iter()
+                    .any(|p| matches!(p["source"]["format"].as_str(), Some("stl" | "3mf" | "step")))
+            });
+            if !solid {
+                return Some(
+                    "The job has no 3D part: import an STL, 3MF or STEP part first".to_owned(),
+                );
+            }
+        }
+        // One rule for a laser head, the editors' (M2m.3).
+        if KINDS_LASER.contains(&kind) && !self.machine_has_laser() {
+            return Some(
+                "The machine has no laser head: choose a machine with one on the job tree's \
+                 Machine node"
+                    .to_owned(),
+            );
+        }
+        None
+    }
+
     fn toolpaths_tab(&mut self, ui: &mut Ui) {
         let setup = match (&self.ws.job, self.setup_index()) {
             (None, _) => Err("Open a job first"),
@@ -888,7 +932,9 @@ impl Shell {
                 if add_group(kind) != group {
                     continue;
                 }
-                if ribbon_button(ui, label, Size::Large, setup) {
+                let why = shell.kind_unusable(kind);
+                let enabled = setup.and(why.as_deref().map_or(Ok(()), Err));
+                if ribbon_button(ui, label, Size::Large, enabled) {
                     shell.ws.forms.remove("new-op");
                     shell.select(Selection::NewOp(kind.to_owned()));
                 }
@@ -900,6 +946,10 @@ impl Shell {
                 theme::ribbon_group(ui, group, |ui| add(ui, self, group));
             }
         }
+        // Copies of the selected operation (M2l.16, `crate::op_copy`).
+        theme::ribbon_group(ui, "Operation", |ui| {
+            ui.vertical(|ui| self.operation_group(ui));
+        });
     }
 }
 

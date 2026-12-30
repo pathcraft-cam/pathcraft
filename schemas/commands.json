@@ -11957,9 +11957,7 @@
             "heads",
             "min_rpm",
             "max_rpm",
-            "max_cut",
-            "notes",
-            "shadows"
+            "max_cut"
           ],
           "type": "object"
         },
@@ -14659,9 +14657,7 @@
             "heads",
             "min_rpm",
             "max_rpm",
-            "max_cut",
-            "notes",
-            "shadows"
+            "max_cut"
           ],
           "type": "object"
         },

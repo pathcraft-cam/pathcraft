@@ -148,6 +148,10 @@ pub const ACTIONS: &[Action] = &[
         &["job.validate", "job.edit"],
     ),
     op_apply("Add the operation", &["job.validate", "op.add"]),
+    // The Toolpaths tab's Operation group (M2l.16, `crate::op_copy`): a copy of the selected
+    // operation after it, one `op.add`; *Copy to setup…* opens a prompt ([`OPENERS`]) whose
+    // setup's button adds it there ([`ROWS`]).
+    act(crate::op_copy::DUPLICATE, &["op.add"]),
     op_apply("Apply operation", &["job.validate", "op.update"]),
     act("Apply part", &["job.validate", "job.edit"]),
     // The inlay form's *Add the plug* (M5.40, `crate::inlay`): the job as it would be checked,
@@ -285,6 +289,7 @@ pub const ACTIONS: &[Action] = &[
 /// on with one `op.update` of its `enabled`, as the switch in its inspector does.
 pub const ROWS: &[Action] = &[
     act(crate::job_tree::REMOVE_OP, &["op.remove"]),
+    act(crate::op_copy::COPY_INTO, &["op.add"]),
     act(crate::job_tree::REMOVE_TOOL, &["job.edit"]),
     act(crate::job_tree::REMOVE_LASER, &["job.edit"]),
     // A laser of the user's tool library copied into the job (M2m.3): "Copy laser diode from
@@ -349,6 +354,7 @@ pub const FOLLOW: &str = "sim.advance";
 /// Buttons that open an editor or a prompt and run nothing themselves, with the action that
 /// applies it.
 pub const OPENERS: &[(&str, &str)] = &[
+    (crate::op_copy::COPY_TO_SETUP, crate::op_copy::COPY_INTO),
     ("Add setup", "Add the setup"),
     // The 3D view's empty state for a job without a setup (M2b.10), as Add setup: the job's
     // first setup, its properties (M2c.10).
@@ -411,6 +417,8 @@ pub const OPENERS: &[(&str, &str)] = &[
 /// either. The job tree's placeholder rows (M2b.18) only navigate: they are in
 /// [`LOCAL_PREFIXES`].
 pub const LOCAL: &[&str] = &[
+    // The *Copy to setup…* prompt's *Cancel* (M2l.16).
+    crate::op_copy::CANCEL,
     // An editor's *Close* (M2g.5): a new item's drops it, an existing item's selects
     // nothing; with changes not applied yet it asks first, and the prompt's *Discard* and
     // *Keep editing* send nothing (its *Apply* is the editor's own apply button, by name).
@@ -778,6 +786,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
     key(CTRL_SHIFT, egui::Key::Z, &["Redo"], When::NotTyping),
     key(CTRL, egui::Key::Z, &["Undo"], When::NotTyping),
     key(CTRL, egui::Key::Y, &["Redo"], When::NotTyping),
+    // The selected operation duplicated (M2l.16), as the Operation group's button does.
+    key(
+        CTRL,
+        egui::Key::D,
+        &[crate::op_copy::DUPLICATE],
+        When::NotTyping,
+    ),
     // The selected operation one place earlier or later in its setup's run order (M2c.7): a
     // text field moves its cursor with them.
     key(

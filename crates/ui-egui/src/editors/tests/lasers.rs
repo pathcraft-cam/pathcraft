@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::editors::lasers::*;
+use crate::harness::NodeT;
 
 /// The pocket job on a machine with a laser head, its machine inline.
 fn laser_job() -> Harness<'static, Shell> {
@@ -220,7 +221,9 @@ fn a_library_laser_is_copied_into_the_job() {
 }
 
 /// A new laser operation of a job without a laser says so and offers *Add laser head*, which opens
-/// the new laser's editor; on a machine without a laser head it says to choose one first.
+/// the new laser's editor; on a machine without a laser head it says to choose one first. There
+/// the ribbon's laser buttons are greyed with that reason (M2l.16), so the editor is reached by
+/// its selection.
 #[test]
 fn a_laser_operation_without_a_laser_offers_add_laser() {
     let mut h = laser_job();
@@ -240,7 +243,13 @@ fn a_laser_operation_without_a_laser_offers_add_laser() {
 
     let mut h = pocket_job();
     click(&mut h, "Toolpaths");
-    click(&mut h, "Add laser line");
+    assert!(
+        h.get_by_label("Add laser line")
+            .accesskit_node()
+            .is_disabled()
+    );
+    h.state_mut().select(Selection::NewOp("laser_line".into()));
+    h.run();
     h.get_by_label_contains("its machine has no laser head");
     assert!(!shown(&h, ADD_LASER));
 }

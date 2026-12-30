@@ -91,7 +91,7 @@ pub struct MachineSummary {
     /// need; absent when it has none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub laser: bool,
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
     /// Where the front end found it: `builtin:machines/<file>` for the built-in library, else
     /// the machine file's path (absent when the front end does not say).
@@ -99,7 +99,7 @@ pub struct MachineSummary {
     pub source: Option<String>,
     /// The machine files of the same id it hides, lower in the lookup order (the user's
     /// configuration directory, the built-in library), nearest first.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shadows: Vec<String>,
 }
 

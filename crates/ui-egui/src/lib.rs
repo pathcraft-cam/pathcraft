@@ -58,6 +58,7 @@ pub mod machine_library;
 pub mod messages;
 pub mod move_turn;
 pub mod nest;
+pub mod op_copy;
 pub mod panels;
 pub mod path_prompt;
 pub mod pcb;
@@ -919,6 +920,7 @@ impl Shell {
         self.library_leave_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());
         self.feeds_prompt_ui(ui.ctx());
+        self.copy_prompt_ui(ui.ctx());
         self.chip_load_ui(ui.ctx());
         self.prefs_ui(ui.ctx());
         self.recovery_ui(ui.ctx());

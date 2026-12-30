@@ -486,6 +486,35 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.type_into(label, text);
     }
     s.click("Add the operation");
+    // Copies of an operation (M2l.16), each undone: the Operation group's *Duplicate
+    // operation*, Ctrl+D on the selected operation, and *Copy to setup…*'s prompt, cancelled
+    // once, then its setup's button.
+    {
+        use crate::Selection;
+        use crate::op_copy::*;
+        s.click("Operation pocket");
+        s.click("Toolpaths");
+        s.click(DUPLICATE);
+        assert_eq!(s.shell().selection(), &Selection::Op("pocket-copy".into()));
+        s.key(DUPLICATE, egui::Modifiers::COMMAND, egui::Key::D);
+        assert_eq!(
+            s.shell().selection(),
+            &Selection::Op("pocket-copy-copy".into())
+        );
+        s.click("Job");
+        s.click("Undo");
+        s.click("Undo");
+        s.click("Operation pocket");
+        s.click("Toolpaths");
+        s.click(COPY_TO_SETUP);
+        s.click(CANCEL);
+        s.click(COPY_TO_SETUP);
+        s.click(&format!("{COPY_INTO}second"));
+        let j = s.shell().job().cloned().unwrap();
+        assert_eq!(j["setups"][1]["operations"][1]["id"], "pocket-copy");
+        s.click("Job");
+        s.click("Undo");
+    }
     // With two parts in the job, a setup names the one it is verified against (an Advanced
     // field).
     s.click("Setup second");

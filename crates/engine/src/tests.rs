@@ -2204,6 +2204,87 @@ fn a_roughing_only_setup_keeps_its_allowance() {
     assert_eq!(pipeline::final_allowance(&ops, |h| h.allowance_z), 0.25);
 }
 
+/// M2l.16: `machine.list`'s `heads` says which machines have a laser, for the front ends to grey
+/// laser operations on the others.
+#[test]
+fn machine_list_heads_name_the_laser() {
+    let r = Registry::new();
+    let laser = Machine::from_json(include_str!(
+        "../../../machines/generic-grbl-dc-laser-400x400.json"
+    ))
+    .unwrap();
+    let plain = Machine::from_json(MACHINE).unwrap();
+    let mut ctx = Ctx::new(
+        Box::new(MemHost::default()),
+        BTreeMap::from([(laser.id.clone(), laser), (plain.id.clone(), plain)]),
+    );
+    let v = r.invoke(&mut ctx, "machine.list", json!({})).unwrap();
+    let list = v["value"].as_array().unwrap();
+    let of = |id: &str| list.iter().find(|m| m["id"] == id).unwrap().clone();
+    assert_eq!(
+        of("generic-grbl-dc-laser-400x400")["heads"],
+        json!(["spindle", "laser"])
+    );
+    assert_eq!(of("generic-grbl-300x300")["heads"], json!(["spindle"]));
+}
+
+/// The fields of `value` that `schema` requires are there, through `$ref`s into `defs`, object
+/// properties and array items: what a field left out when empty must not be (M2l.16 review).
+fn required_present(value: &Value, schema: &Value, defs: &Value, at: &str, out: &mut Vec<String>) {
+    if let Some(r) = schema["$ref"].as_str() {
+        let name = r.trim_start_matches("#/$defs/");
+        return required_present(value, &defs[name], defs, at, out);
+    }
+    if let Some(obj) = value.as_object() {
+        for k in schema["required"].as_array().into_iter().flatten() {
+            let k = k.as_str().unwrap_or_default();
+            if !obj.contains_key(k) {
+                out.push(format!("{at}/{k}"));
+            }
+        }
+        for (k, v) in obj {
+            let sub = &schema["properties"][k];
+            if !sub.is_null() {
+                required_present(v, sub, defs, &format!("{at}/{k}"), out);
+            }
+        }
+    }
+    if let Some(items) = value.as_array() {
+        for (i, v) in items.iter().enumerate() {
+            required_present(v, &schema["items"], defs, &format!("{at}/{i}"), out);
+        }
+    }
+}
+
+/// M2l.16 review: `machine.list`'s output for a plain XYZ machine (no laser, no rotary axis, no
+/// shadowed file) and for a laser machine holds every field its output schema requires: the
+/// fields left out when false or empty are not required.
+#[test]
+fn machine_list_output_meets_its_schema() {
+    let r = Registry::new();
+    let laser = Machine::from_json(include_str!(
+        "../../../machines/generic-grbl-dc-laser-400x400.json"
+    ))
+    .unwrap();
+    let plain = Machine::from_json(MACHINE).unwrap();
+    let mut ctx = Ctx::new(
+        Box::new(MemHost::default()),
+        BTreeMap::from([(laser.id.clone(), laser), (plain.id.clone(), plain)]),
+    );
+    let v = r.invoke(&mut ctx, "machine.list", json!({})).unwrap();
+    let d = r
+        .invoke(
+            &mut ctx,
+            "command.describe",
+            json!({ "id": "machine.list" }),
+        )
+        .unwrap();
+    let schema = &d["value"]["output_schema"];
+    let mut missing = Vec::new();
+    required_present(&v, schema, &schema["$defs"], "", &mut missing);
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
 /// M2l.13: the one question whether a setup can be judged against a part derived from its
 /// drawings, which the app asks before it offers to (Calculate refuses the same setups): its
 /// operations' parts are drawings, it is not on a rotary axis, no enabled chamfer, thread,

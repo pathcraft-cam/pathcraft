@@ -141,6 +141,11 @@ impl Shell {
             crate::job_tree::SWITCH_OFF_OP => self.switch_selected_operation(),
             crate::job_tree::HIDE_OP => self.hide_selected(),
             crate::job_tree::MOVE_UP => self.step_operation(false),
+            crate::op_copy::DUPLICATE => {
+                if let Ok(id) = self.op_copy_source() {
+                    self.duplicate_op(&id);
+                }
+            }
             crate::job_tree::MOVE_DOWN => self.step_operation(true),
             crate::view3d::FIT_ALL => self.view.fit(),
             "Top" => self.standard_view(StandardView::Top),

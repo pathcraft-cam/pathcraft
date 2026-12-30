@@ -256,6 +256,22 @@ pub(crate) const RASTER_FACES_NOTE: &str = "Raster finishing cuts only where its
      or an underside, gets a warning after Calculate.";
 
 /// The fields of an operation of `kind`.
+/// Adaptive clearing's fields as Z-level roughing's adaptive passes name them: apart from the
+/// offset passes' stepover and direction, which stand beside them.
+fn zlevel_adaptive(fields: Vec<Field>) -> Vec<Field> {
+    fields
+        .into_iter()
+        .map(|mut f| {
+            if f.label == "Stepover (× Ø)" {
+                f.label = "Adaptive stepover (× Ø)".to_owned();
+            } else if f.label == "Direction" {
+                f.label = "Adaptive direction".to_owned();
+            }
+            f
+        })
+        .collect()
+}
+
 pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     let k = format!("/kind/{kind}");
     // With several parts the validator needs the part named (M2m.15): every kind but facing,
@@ -925,29 +941,15 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      pattern angle, then one pass along the boundary.",
                 ),
                 rest_field(&k, "each level is cleared only where material remains"),
-                // Adaptive passes (M4.7): the `adaptive` kind's parameters, on each level.
+                // Adaptive passes (M4.7): the `adaptive` kind's parameters, on each level. The
+                // switch, the engagement and the stepover stand here; the rest under Advanced
+                // while it is on (M2l.16).
                 Field::new(
                     "Adaptive passes",
                     &format!("{k}/adaptive"),
                     Kind::Group {
                         optional: true,
-                        fields: {
-                            // The offset passes' stepover and direction stand above: these
-                            // are named apart from them.
-                            let (first, more) = adaptive_fields("");
-                            first
-                                .into_iter()
-                                .chain(more)
-                                .map(|mut f| {
-                                    if f.label == "Stepover (× Ø)" {
-                                        f.label = "Adaptive stepover (× Ø)".to_owned();
-                                    } else if f.label == "Direction" {
-                                        f.label = "Adaptive direction".to_owned();
-                                    }
-                                    f
-                                })
-                                .collect()
-                        },
+                        fields: zlevel_adaptive(adaptive_fields("").0),
                     },
                 )
                 .hint("Clear each level within an engagement target, with loops")
@@ -959,10 +961,20 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                      machining stays off (each level already clears only what the earlier \
                      operations left), the tool is a flat end mill, and the entry stays a \
                      plunge: closed material is entered with two vertical plunges, so the \
-                     tool must cut at its centre or find an open side.",
+                     tool must cut at its centre or find an open side. Their radii, direction \
+                     and feed modulation are under Advanced.",
                 ),
             ],
-            vec![angle("Pattern angle (deg)"), dir()],
+            vec![
+                angle("Pattern angle (deg)"),
+                dir(),
+                // The adaptive passes' other fields, while they are on (M2l.16).
+                Field::section(
+                    "Adaptive pass options",
+                    zlevel_adaptive(adaptive_fields(&format!("{k}/adaptive")).1),
+                )
+                .while_on(&format!("{k}/adaptive")),
+            ],
         ),
         "dropcutter" => (
             vec![
@@ -1371,6 +1383,29 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     if entry_first {
         depth.push(entry.clone());
     }
+    // The material a 3D operation leaves on its part; Z-level roughing's stands with its
+    // depth, as what the finishing pass after it takes (M2l.16), the others' under Advanced.
+    let solid_allowances = vec![
+        Field::num("Allowance XY (mm)", "/heights/allowance_xy")
+            .default_text("0")
+            .hint("Material left on the part, across the tool axis")
+            .tooltip(
+                "Not negative. The cutter is kept this much farther from the part sideways \
+                 (exactly this much beside a vertical wall); leave some after roughing for \
+                 the finishing pass, 0 cuts to the part.",
+            ),
+        Field::num("Allowance Z (mm)", "/heights/allowance_z")
+            .default_text("0")
+            .hint("Material left on the part, along the tool axis")
+            .tooltip(
+                "Not negative. The tool tip stays this much above the part (exactly this \
+                 much above a flat floor); 0 cuts to the part.",
+            ),
+    ];
+    let roughing = kind == "zlevel";
+    if roughing {
+        depth.extend(solid_allowances.clone());
+    }
     out.push(Field::section("Depth", depth));
     // A drill only plunges (M2l.7): no cut feed of its own; the plunge feed writes it as well,
     // so the format's required `cut` holds a feed the machine takes.
@@ -1469,29 +1504,10 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
                     "Not negative. Leave some for a finishing pass; 0 cuts to the drawn size."
                 }),
         );
-    } else if solid {
-        heights.push(
-            Field::num("Allowance XY (mm)", "/heights/allowance_xy")
-                .default_text("0")
-                .hint("Material left on the part, across the tool axis")
-                .tooltip(
-                    "Not negative. The cutter is kept this much farther from the part sideways \
-                     (exactly this much beside a vertical wall); leave some after roughing for \
-                     the finishing pass, 0 cuts to the part.",
-                ),
-        );
+    } else if solid && !roughing {
+        heights.extend(solid_allowances.clone());
     }
-    if solid {
-        heights.push(
-            Field::num("Allowance Z (mm)", "/heights/allowance_z")
-                .default_text("0")
-                .hint("Material left on the part, along the tool axis")
-                .tooltip(
-                    "Not negative. The tool tip stays this much above the part (exactly this \
-                     much above a flat floor); 0 cuts to the part.",
-                ),
-        );
-    } else if levels && !carving && kind != "engrave" {
+    if !solid && levels && !carving && kind != "engrave" {
         // An engraving's tip runs on its lines at the bottom: no allowance (the validator
         // refuses both).
         heights.push(
