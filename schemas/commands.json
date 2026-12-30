@@ -13207,7 +13207,7 @@
   },
   {
     "docs": {
-      "body": "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added, after the setup's operations or before the one `before` names), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle; thread milling cuts the ring from each selected circle out to the thread's major diameter (a hole) or in to its minor diameter (a boss), and gives the error its calculation would for a thread it cannot cut. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A wrapped profile, pocket or drilling (`tool_axis.wrapped`) gives its area on the unrolled plane, `(x, s)`: along the rotary joint's axis and arc length at the wrap radius, with `wrapped`, the cylinder that lays it on the part. Any other tool axis than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen. Call it to check what an operation will cut before adding it, or after changing its geometry selection.\n\nErrors: `no_open_job` with `session: true` and no open job; `invalid_job` when the job with the operation is invalid (an unknown tool, a 3D part where a drawing is needed): fix the fields the diagnostics point at; `unsupported` for an operation kind without an area of its own (facing, the 3D strategies); `invalid_params` for a parameter out of range (`tolerance`), or a `before` that names no operation of the setup or comes with an operation the setup has.",
+      "body": "For a profile, a pocket, adaptive clearing, drilling or thread milling on a 2D drawing, without planning or changing anything: the operation is given as it would be (an operation of the setup with its `id` is replaced by it for this call, otherwise it is added, after the setup's operations or before the one `before` names), the job is validated as a whole, and the area comes from the strategies' own regions, in the setup's workpiece frame. A pocket (and adaptive clearing, which keeps its passes in the pocket's zone) clears its regions (islands left standing) less the corners the round tool cannot reach; a profile sweeps a band as wide as the tool outside or inside its regions (allowance_xy away from them), or on both sides of its curves; drilling cuts the tool's disc at each selected circle; thread milling cuts the ring from each selected circle out to the thread's major diameter (a hole) or in to its minor diameter (a boss), and gives the error its calculation would for a thread it cannot cut. What the operation cannot cut (a region narrower than the tool, a curve that is not a circle) is a warning; what it cannot work on (an open curve in a pocket, crossing curves) is the error its calculation would give. Problems are located in the job with the operation in place. A wrapped profile, pocket or drilling (`tool_axis.wrapped`) gives its area on the unrolled plane, `(x, s)`: along the rotary joint's axis and arc length at the wrap radius, with `wrapped`, the cylinder that lays it on the part and the area's rings laid on it as chords (`lines_f32`). Any other tool axis than +Z is `unsupported_axis_mode`. The 3D view shades it while the operation's geometry is chosen. Call it to check what an operation will cut before adding it, or after changing its geometry selection.\n\nErrors: `no_open_job` with `session: true` and no open job; `invalid_job` when the job with the operation is invalid (an unknown tool, a 3D part where a drawing is needed): fix the fields the diagnostics point at; `unsupported` for an operation kind without an area of its own (facing, the 3D strategies); `invalid_params` for a parameter out of range (`tolerance`), or a `before` that names no operation of the setup or comes with an operation the setup has.",
       "examples": [
         {
           "expect": {
@@ -13984,9 +13984,36 @@
               "minItems": 3,
               "type": "array"
             },
+            "curve_lines": {
+              "description": "The chords of each curve or ring laid, in order: curve 0 is the first `curve_lines[0]`\nchords of `lines_f32`, and so on.",
+              "items": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "joint": {
               "description": "The rotary joint the drawing is wrapped about.",
               "type": "string"
+            },
+            "lines": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lines_f32": {
+              "description": "The curves laid on this cylinder at its surface, as chords in the scene's frame (the\nWCS origin at zero, as `axis_point`): base64 of little-endian `f32`, two points (x, y,\nz each) per chord, by the strategy's own map (`strategy::wrap::Wrap::pose_at`), each\nchord within the request's `tolerance` of the curve on the cylinder. In `view.scene` the\noperation's drawing; in `op.region` its area's rings (`areas`, then their `holes`). A\nfront end draws these and never lays the plane on the cylinder itself. Absent where\nnothing is laid (`view.scene` says why in a `wrapped_drawing` info).",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "op": {
               "type": "string"
@@ -26780,7 +26807,7 @@
   },
   {
     "docs": {
-      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). A part with instances in the setup (`nesting`) is drawn at every placement, its instances' triangles or curves one after another, and `instances` says which run is which instance's, with its box. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). A setup that turns the part on a rotary axis also gets `rotary`: the axis through the WCS origin, the clearance cylinder's radii and each operation's index angle with the motion into its frame, and under `wrapped` each operation whose drawing is wrapped onto a cylinder, with that cylinder (a wrapped or simultaneous operation stands at no one angle and has no frame of its own); `op` gives the whole scene in that operation's frame (`frame: operation`), the 3D part, the stock's box and the toolpath's tips and tool axes turned as they stand at its angle, a drawing as it is (D65). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`), or `op` on a job without a setup; `unknown_reference` when `op` names no operation of the setup.",
+      "body": "Imports the job's parts (a changed file is an error) and resolves the setup's stock and WCS. The toolpath is the program the last `toolpath.generate` or `job.run` left in the session for the same job source (`path`, `session` or inline) and setup; it is not regenerated, so it is absent until one of them ran, and it is what that run produced even if the job changed since. Arcs become chords within `tolerance`, drill cycles their G81 path. Bulk arrays are base64 of little-endian numbers (see the output schema). A setup without operations has its stock and coordinate origin all the same: they come in its workpiece frame, without a toolpath. A job without a setup has its parts in the job frame, without stock (`setup` empty, the info `job_frame`). A part with instances in the setup (`nesting`) is drawn at every placement, its instances' triangles or curves one after another, and `instances` says which run is which instance's, with its box. The preview is for looking at; only the oracle's verdict on the posted program counts (architecture §9.1). A setup that turns the part on a rotary axis also gets `rotary`: the axis through the WCS origin, the clearance cylinder's radii and each operation's index angle with the motion into its frame, and under `wrapped` each operation whose drawing is wrapped onto a cylinder, with that cylinder and the drawing laid on it as chords (`lines_f32`, by the strategy's own map; a `wrapped_drawing` info where it cannot be laid) (a wrapped or simultaneous operation stands at no one angle and has no frame of its own); `op` gives the whole scene in that operation's frame (`frame: operation`), the 3D part, the stock's box and the toolpath's tips and tool axes turned as they stand at its angle, a drawing as it is (D65). Call it to check where parts, stock and toolpath are before running; distances are in mm.\n\nErrors: `no_open_job` with `session: true` and no open job; `io` when a part file cannot be read (missing, or outside the MCP server's workspace roots); `invalid_params` for a parameter out of range (`tolerance`), or `op` on a job without a setup; `unknown_reference` when `op` names no operation of the setup.",
       "examples": [
         {
           "expect": {
@@ -28044,9 +28071,36 @@
               "minItems": 3,
               "type": "array"
             },
+            "curve_lines": {
+              "description": "The chords of each curve or ring laid, in order: curve 0 is the first `curve_lines[0]`\nchords of `lines_f32`, and so on.",
+              "items": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "joint": {
               "description": "The rotary joint the drawing is wrapped about.",
               "type": "string"
+            },
+            "lines": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lines_f32": {
+              "description": "The curves laid on this cylinder at its surface, as chords in the scene's frame (the\nWCS origin at zero, as `axis_point`): base64 of little-endian `f32`, two points (x, y,\nz each) per chord, by the strategy's own map (`strategy::wrap::Wrap::pose_at`), each\nchord within the request's `tolerance` of the curve on the cylinder. In `view.scene` the\noperation's drawing; in `op.region` its area's rings (`areas`, then their `holes`). A\nfront end draws these and never lays the plane on the cylinder itself. Absent where\nnothing is laid (`view.scene` says why in a `wrapped_drawing` info).",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "op": {
               "type": "string"

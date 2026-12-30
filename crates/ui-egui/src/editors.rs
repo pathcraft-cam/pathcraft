@@ -118,6 +118,8 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
         "zlevel" => Icon::ZLevel,
         "dropcutter" => Icon::Raster,
         "waterline" => Icon::Waterline,
+        "rotary_rough" => Icon::RotaryRough,
+        "rotary_finish" => Icon::RotaryFinish,
         "vcarve" => Icon::Vcarve,
         "laser_line" => Icon::LaserLine,
         "laser_fill" => Icon::LaserFill,
@@ -1160,11 +1162,11 @@ impl Shell {
     /// What an operation's geometry selection shows besides the operation (M2d.1): its regions
     /// when it has them, and whether *Select geometry* can start for its form `key` over `op`.
     fn choice_context(&self, ctx: &mut OpContext, key: &str, op: &Value) {
-        // A tool axis the index-angle field does not edit is kept as it is (rule 7).
+        // A tool axis the tool-axis field does not edit is kept as it is (rule 7).
         if ctx
             .index
             .as_ref()
-            .is_some_and(|j| !crate::rotary::index_editable(op, &j.name))
+            .is_some_and(|j| !crate::rotary::axis_editable(op, &j.name))
         {
             ctx.index = None;
         }
@@ -1290,6 +1292,10 @@ impl Shell {
             ctx.follows = Some(floor_clearing::follows_row(&job, c, true));
         }
         let fields = op_fields(&kind, &ctx);
+        // A turning tool axis gets what it cannot be without (M7.17, `crate::rotary`).
+        if let (Some(jn), Some(form)) = (&joint, self.ws.forms.get_mut(&key)) {
+            crate::rotary::follow_tool_axis(form, jn);
+        }
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &shown, &fields, &place, "Apply operation");
         let pressed = self.ws.forms.get_mut(&key).and_then(|f| f.pressed.take());
@@ -1623,9 +1629,15 @@ impl Shell {
                 if let Some(linking) = new_linking(kind) {
                     t["linking"] = linking;
                 }
-                // On a setup held on a rotary axis a new operation starts at 0° (M6.16).
+                // On a setup held on a rotary axis a new operation starts at 0° (M6.16); rotary
+                // roughing and finishing with the tool pointing at the axis as the part turns,
+                // the only axis they take (M7.17).
                 if let Some(jn) = job["setups"].get(s).and_then(crate::rotary::setup_joint) {
-                    t["tool_axis"] = crate::rotary::indexed_axis(jn, 0.0);
+                    t["tool_axis"] = if crate::ribbon::KINDS_ROTARY.contains(&kind) {
+                        json!({ "simultaneous": { "policy": "radial" } })
+                    } else {
+                        crate::rotary::indexed_axis(jn, 0.0)
+                    };
                 }
                 t
             }
@@ -1778,6 +1790,12 @@ impl Shell {
         }
         for note in [&defaults.missing, &defaults.info].into_iter().flatten() {
             theme::status(ui, theme::Severity::Info, note);
+        }
+        // A turning tool axis gets what it cannot be without (M7.17, `crate::rotary`).
+        if let Some(jn) = ctx.index.as_ref().map(|j| j.name.clone())
+            && let Some(form) = self.ws.forms.get_mut("new-op")
+        {
+            crate::rotary::follow_tool_axis(form, &jn);
         }
         ui.add_space(theme::space::XS);
         let (built, cancel) = self.form_ui_with(

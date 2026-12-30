@@ -878,7 +878,7 @@ fn clearance_text(setup: &Value, u: Units) -> String {
 
 /// An operation's one key value: its bottom and its tool's T number ("to -4 mm · T1"); its
 /// kind in words first when its id does not say it, its index angle on a rotary setup ("A
-/// 90°", M6.16), and the slope range a raster or waterline is limited to after it ("Waterline ·
+/// 90°", M6.16) or its tool axis that turns as it cuts ("Wrapped around joint A", M7.17), and the slope range a raster or waterline is limited to after it ("Waterline ·
 /// steeper than 45° · T1", M2g.8).
 fn op_value(job: &Value, op: &Value, id: &str, kind: &str, u: Units) -> String {
     let mut parts = Vec::new();
@@ -907,6 +907,11 @@ fn op_value(job: &Value, op: &Value, id: &str, kind: &str, u: Units) -> String {
         && crate::rotary::index_editable(op, joint)
     {
         parts.push(format!("{joint} 0°"));
+    } else if op["tool_axis"].get("wrapped").is_some()
+        || op["tool_axis"].get("simultaneous").is_some()
+    {
+        // A tool axis that turns as it cuts (M7.17): "Wrapped around joint A".
+        parts.push(labels::tool_axis(op.get("tool_axis")));
     }
     // The slope range a raster or waterline is limited to (M2g.8): "steeper than 45°".
     if let Some(range) = labels::slope_range(op) {

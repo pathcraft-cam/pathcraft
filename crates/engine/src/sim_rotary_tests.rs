@@ -150,7 +150,7 @@ fn z_columns(t: &TriDexel) -> crate::sim_region_tests::Columns {
     out
 }
 
-fn f32s(v: &Value) -> Vec<f32> {
+pub(crate) fn f32s(v: &Value) -> Vec<f32> {
     base64::decode(v.as_str().unwrap())
         .unwrap()
         .as_chunks::<4>()
@@ -171,7 +171,7 @@ fn u32s(v: &Value) -> Vec<u32> {
 }
 
 /// `v` turned by `deg` about the unit axis `d` (right-hand rule; Rodrigues' formula).
-fn turned(v: Vec3, d: Vec3, deg: f64) -> Vec3 {
+pub(crate) fn turned(v: Vec3, d: Vec3, deg: f64) -> Vec3 {
     let r = deg.to_radians();
     let (s, c) = (pathcraft_geom::m::sin(r), pathcraft_geom::m::cos(r));
     v * c + d.cross(v) * s + d * (d.dot(v) * (1.0 - c))

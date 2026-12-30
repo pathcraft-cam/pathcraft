@@ -125,6 +125,21 @@ pub struct WrapView {
     pub axis: [f64; 3],
     /// The wrap radius, mm: the operation's `radius`, else the cylinder stock's.
     pub radius: f64,
+    /// The curves laid on this cylinder at its surface, as chords in the scene's frame (the
+    /// WCS origin at zero, as `axis_point`): base64 of little-endian `f32`, two points (x, y,
+    /// z each) per chord, by the strategy's own map (`strategy::wrap::Wrap::pose_at`), each
+    /// chord within the request's `tolerance` of the curve on the cylinder. In `view.scene` the
+    /// operation's drawing; in `op.region` its area's rings (`areas`, then their `holes`). A
+    /// front end draws these and never lays the plane on the cylinder itself. Absent where
+    /// nothing is laid (`view.scene` says why in a `wrapped_drawing` info).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines_f32: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<usize>,
+    /// The chords of each curve or ring laid, in order: curve 0 is the first `curve_lines[0]`
+    /// chords of `lines_f32`, and so on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve_lines: Option<Vec<usize>>,
 }
 
 impl WrapView {
@@ -136,8 +151,86 @@ impl WrapView {
             origin: [w.origin.x, w.origin.y, w.origin.z],
             axis: [a.x, a.y, a.z],
             radius: w.radius,
+            lines_f32: None,
+            lines: None,
+            curve_lines: None,
         }
     }
+
+    /// This view with `rings` of the unrolled plane laid on the cylinder of `w` ([`lay`]).
+    pub(crate) fn laid(
+        mut self,
+        w: &pathcraft_strategy::wrap::Wrap,
+        rings: &[(Vec<pathcraft_geom::Vec2>, bool)],
+        tol: f64,
+    ) -> Result<WrapView, String> {
+        let (values, curve_lines) = lay(w, rings, tol, MAX_DRAWING_POINTS)?;
+        self.lines = Some(curve_lines.iter().sum());
+        self.lines_f32 = Some(base64::encode(&f32_le(values.into_iter())));
+        self.curve_lines = Some(curve_lines);
+        Ok(self)
+    }
+}
+
+/// `rings` of the unrolled plane (`(x, σ)`, each with whether it closes) laid on the wrap
+/// cylinder of `w` at its surface: chord end points in the scene's frame (`w.origin` at zero),
+/// two per chord, and the chords of each ring. A chord of the plane runs at one `x` rate
+/// along the cylinder, so it is cut where it turns about the axis: into pieces of at most
+/// the angle whose chord stays within `tol` of the arc at the wrap radius, `2·acos(1 −
+/// tol/r)`. Each point is the strategy's (`Wrap::pose_at`). At most `budget` points; past it
+/// an error.
+pub(crate) fn lay(
+    w: &pathcraft_strategy::wrap::Wrap,
+    rings: &[(Vec<pathcraft_geom::Vec2>, bool)],
+    tol: f64,
+    budget: usize,
+) -> Result<(Vec<f64>, Vec<usize>), String> {
+    let r = w.radius;
+    let step = if tol < r {
+        r * 2.0 * pathcraft_geom::m::acos(1.0 - tol / r)
+    } else {
+        r
+    };
+    if !(step.is_finite() && step > 0.0) {
+        return Err(format!("no chord fits the wrap radius {r} mm"));
+    }
+    let at = |x: f64, s: f64| -> Result<[f64; 3], String> {
+        let p = w.pose_at(Vec3::new(x, s, 0.0))?.pose.p - w.origin;
+        Ok([p.x, p.y, p.z])
+    };
+    let mut values = Vec::new();
+    let mut curve_lines = Vec::with_capacity(rings.len());
+    let mut used = 0usize;
+    for (pts, closed) in rings {
+        let closing = if *closed && pts.len() > 2 {
+            pts.first()
+        } else {
+            None
+        };
+        let mut n_ring = 0usize;
+        for (a, b) in pts.iter().zip(pts.iter().skip(1).chain(closing)) {
+            let pieces = ((b.y - a.y).abs() / step).ceil();
+            if !pieces.is_finite() {
+                return Err(format!("the point ({}, {}) is not finite", b.x, b.y));
+            }
+            let n = (pieces as usize).max(1);
+            used = used.saturating_add(n);
+            if used > budget {
+                return Err(format!("more than {budget} points laid on the cylinder"));
+            }
+            let mut prev = at(a.x, a.y)?;
+            for k in 1..=n {
+                let t = k as f64 / n as f64;
+                let q = at(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)?;
+                values.extend(prev);
+                values.extend(q);
+                prev = q;
+            }
+            n_ring += n;
+        }
+        curve_lines.push(n_ring);
+    }
+    Ok((values, curve_lines))
 }
 
 /// An operation's index position on a rotary setup.
@@ -803,7 +896,9 @@ impl Command for Scene {
                    `rotary`: the axis through the WCS origin, the clearance cylinder's radii \
                    and each operation's index angle with the motion into its frame, and under \
                    `wrapped` each operation whose drawing is wrapped onto a cylinder, with that \
-                   cylinder (a wrapped or simultaneous operation stands at no one angle and \
+                   cylinder and the drawing laid on it as chords (`lines_f32`, by the \
+                   strategy's own map; a `wrapped_drawing` info where it cannot be laid) \
+                   (a wrapped or simultaneous operation stands at no one angle and \
                    has no frame of its own); `op` gives \
                    the whole scene in that operation's frame (`frame: operation`), the 3D part, \
                    the stock's box and the toolpath's tips and tool axes turned as they stand \
@@ -988,7 +1083,7 @@ impl Command for Scene {
             }
         };
         // A rotary setup's axis and index positions, and the frame of the operation asked for.
-        let (rotary, turn) = match setup {
+        let (mut rotary, turn) = match setup {
             Some((index, _)) => {
                 rotary_and_motion(ctx, &loaded, index, p.op.as_deref(), stock, origin)?
             }
@@ -1003,6 +1098,64 @@ impl Command for Scene {
             }
             None => (None, None),
         };
+        // A wrapped operation's drawing laid on its cylinder, by the strategy's own map: the
+        // plane the strategy reads (`strategy::wrap::unrolled_context`), never the drawing
+        // read along +Z (rule 7).
+        if let (Some(r), Some((index, _))) = (rotary.as_mut(), setup) {
+            let bbox = |id: &str| -> Option<Aabb3> { parts.get(id).map(PartGeom::bbox) };
+            let job = &loaded.job;
+            let machine = job.resolve_machine(&ctx.machines);
+            for view in &mut r.wrapped {
+                let laid = machine
+                    .ok_or_else(|| "the job names no machine of the library".to_owned())
+                    .and_then(|m| {
+                        let j = job
+                            .setups
+                            .get(index)
+                            .and_then(|s| s.operations.iter().position(|o| o.id == view.op))
+                            .ok_or_else(|| format!("no operation `{}`", view.op))?;
+                        let (c, w) =
+                            pathcraft_strategy::wrap::unrolled_context(job, m, index, j, &bbox)
+                                .map_err(|e| e.message)?;
+                        // The drawing as the pipeline gives it to the strategy (`turning`).
+                        let o = job
+                            .setups
+                            .get(index)
+                            .and_then(|s| s.operations.get(j))
+                            .ok_or_else(|| format!("no operation `{}`", view.op))?;
+                        let geom = job
+                            .operation_part(o)
+                            .and_then(|id| parts.get(id))
+                            .ok_or_else(|| "the operation has no drawing".to_owned())?;
+                        let planar = pipeline::planar_in_workpiece(geom, c.wcs_origin)
+                            .map_err(|e| e.to_string())?;
+                        let rings: Vec<(Vec<pathcraft_geom::Vec2>, bool)> = planar
+                            .iter()
+                            .flatten()
+                            .map(|curve| {
+                                curve
+                                    .linearize(tol / 2.0, MAX_DRAWING_POINTS)
+                                    .map(|pts| (pts, curve.is_closed()))
+                                    .map_err(|e| e.to_string())
+                            })
+                            .collect::<Result<_, String>>()?;
+                        // Half the tolerance on the plane, half for the turn.
+                        view.clone().laid(&w, &rings, tol / 2.0)
+                    });
+                match laid {
+                    Ok(v) => *view = v,
+                    Err(why) => diagnostics.push(Diagnostic::new(
+                        Severity::Info,
+                        "wrapped_drawing",
+                        format!(
+                            "the drawing of operation `{}` is not laid on its cylinder: {why}",
+                            view.op
+                        ),
+                        Some(loaded.locate(&format!("/setups/{index}"))),
+                    )),
+                }
+            }
+        }
         let motion = turn.as_ref().map(|t| t.1);
         let frame = if turn.is_some() {
             Frame::Operation

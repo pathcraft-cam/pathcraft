@@ -814,13 +814,17 @@ fn the_scene_leaves_turning_operations_unplaced() {
         .collect();
     assert_eq!(placed, ["a90"], "{v:#}");
     // The wrapped operation is listed with the cylinder its drawing lies on (D145).
-    let wrapped = &v["value"]["rotary"]["wrapped"];
-    assert_eq!(
-        *wrapped,
-        json!([{ "op": "slot", "joint": "A", "origin": [0.0, 0.0, 0.0],
-                 "axis": [-1.0, 0.0, 0.0], "radius": 15.0 }]),
-        "{v:#}"
-    );
+    let wrapped = v["value"]["rotary"]["wrapped"].as_array().unwrap();
+    assert_eq!(wrapped.len(), 1, "{v:#}");
+    for (k, want) in [
+        ("op", json!("slot")),
+        ("joint", json!("A")),
+        ("origin", json!([0.0, 0.0, 0.0])),
+        ("axis", json!([-1.0, 0.0, 0.0])),
+        ("radius", json!(15.0)),
+    ] {
+        assert_eq!(wrapped[0][k], want, "{k}: {v:#}");
+    }
     for (op, at) in [("slot", "wrapped"), ("turn", "simultaneous")] {
         let e = r
             .invoke(
@@ -839,6 +843,96 @@ fn the_scene_leaves_turning_operations_unplaced() {
             "{op}: {:?}",
             e.location
         );
+    }
+}
+
+/// The chords of `lines_f32` (base64 `f32`, two points per chord).
+fn chords(lines: &Value) -> Vec<[Vec3; 2]> {
+    let bytes = crate::base64::decode(lines.as_str().unwrap()).unwrap();
+    let f: Vec<f64> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f64::from(f32::from_le_bytes(*b)))
+        .collect();
+    f.as_chunks::<6>()
+        .0
+        .iter()
+        .map(|c| [Vec3::new(c[0], c[1], c[2]), Vec3::new(c[3], c[4], c[5])])
+        .collect()
+}
+
+/// `view.scene` lays a wrapped operation's drawing on its cylinder by the strategy's own map
+/// (`strategy::wrap::Wrap::pose_at`, D145), and `op.region` its area: every chord's ends are
+/// the map's points, and its middle stays within the tolerance of the cylinder. The drawing's
+/// corner (2, 2) lies where the map puts it; the front end lays nothing itself.
+#[test]
+fn the_scene_lays_a_wrapped_drawing_on_its_cylinder_by_the_strategys_map() {
+    let f = files(wrapped());
+    let (mut c, _) = ctx(&f);
+    let tol = 0.01;
+    let v = Registry::new()
+        .invoke(
+            &mut c,
+            "view.scene",
+            json!({ "path": "w/job.json", "tolerance": tol }),
+        )
+        .unwrap();
+    let w = &v["value"]["rotary"]["wrapped"][0];
+    let lines = chords(&w["lines_f32"]);
+    assert_eq!(w["lines"], json!(lines.len()), "{v:#}");
+    assert_eq!(w["curve_lines"], json!([lines.len()]), "{v:#}");
+    let map = pathcraft_strategy::wrap::Wrap {
+        joint: "A".into(),
+        origin: Vec3::new(0.0, 0.0, 0.0),
+        axis: pathcraft_geom::UnitVec3::new(Vec3::new(-1.0, 0.0, 0.0)).unwrap(),
+        radius: 15.0,
+    };
+    let corner = map.pose_at(Vec3::new(2.0, 2.0, 0.0)).unwrap().pose.p;
+    // f32 in the transport.
+    assert!(
+        lines
+            .iter()
+            .flatten()
+            .any(|p| (*p - corner).length() < 1e-5),
+        "{corner} not among the laid points"
+    );
+    let radial = |p: Vec3| (p.y * p.y + p.z * p.z).sqrt();
+    for [a, b] in &lines {
+        for p in [a, b] {
+            assert!((radial(*p) - 15.0).abs() < 1e-5, "{p}");
+        }
+        let mid = radial((*a + *b) * 0.5);
+        assert!(mid > 15.0 - tol && mid <= 15.0 + 1e-5, "{a} {b}: {mid}");
+    }
+    // The drawing runs 28 mm round (s from 2 to 30): about 107°, so the laid loop turns.
+    let turned = lines
+        .iter()
+        .flatten()
+        .map(|p| m::atan2(p.y, p.z))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), a| {
+            (lo.min(a), hi.max(a))
+        });
+    assert!(turned.1 - turned.0 > 1.8, "{turned:?}");
+    // `op.region`: the area's rings, laid alike.
+    let f = pocket(3.0);
+    let (mut c, _) = ctx(&f);
+    let job: Value =
+        serde_json::from_slice(&f.iter().find(|x| x.0 == "w/job.json").unwrap().1).unwrap();
+    let r = Registry::new()
+        .invoke(
+            &mut c,
+            "op.region",
+            json!({ "path": "w/job.json", "op": job["setups"][0]["operations"][0] }),
+        )
+        .unwrap();
+    let w = &r["value"]["wrapped"];
+    let lines = chords(&w["lines_f32"]);
+    assert!(!lines.is_empty(), "{r:#}");
+    let rings = r["value"]["areas"].as_array().unwrap().len();
+    assert_eq!(w["curve_lines"].as_array().unwrap().len(), rings, "{r:#}");
+    for p in lines.iter().flatten() {
+        assert!((radial(*p) - 15.0).abs() < 1e-5, "{p}");
     }
 }
 
@@ -1102,4 +1196,102 @@ fn the_wrapped_setups_rule_is_the_references() {
     }
     // Pocket, drill, the inside profile, the profile on the curves and the disabled engraving.
     assert_eq!((derived, refused), (5, 16));
+}
+
+/// A rotary setup's simulation of `f`'s program in the session (M7.17), posted with [`g93`],
+/// as `job.run` keeps it for playback.
+fn simulated(f: &Files) -> Ctx {
+    let (mut c, _) = ctx(f);
+    let loaded = loaded(&c);
+    let g = pipeline::generate(&c, &loaded, None).unwrap();
+    let machine = pipeline::machine(&c, &loaded).unwrap().clone();
+    let (posted, _) = pipeline::post_with(&loaded, &machine, &g, g93()).unwrap();
+    let (input, _) = pipeline::verify_input_for(
+        &c,
+        &loaded,
+        &machine,
+        g.setup_index,
+        &g.context,
+        &g.parts,
+        g.start,
+    )
+    .unwrap();
+    let tools: Vec<u32> = posted.files.iter().map(|f| f.tool).collect();
+    let files: std::sync::Arc<[ProgramFile]> = posted
+        .files
+        .iter()
+        .zip(crate::verified::file_labels(&tools))
+        .map(|(f, name)| ProgramFile {
+            name,
+            text: f.text.clone().into_bytes(),
+            tool: Some(f.tool),
+        })
+        .collect();
+    c.session.simulations.insert(
+        (loaded.label(), g.setup_id.clone()),
+        crate::sim::Simulation {
+            setup: g.setup_id,
+            files,
+            input: std::sync::Arc::new(input),
+            pass: false,
+            final_stock: None,
+            limits: crate::cycle_time::Limits::of_machine(&machine),
+            play: None,
+            line_moves: Default::default(),
+            blank: None,
+        },
+    );
+    c
+}
+
+/// Playback of work whose tool axis turns as it cuts (M7.17): `sim.stock`'s path turns the
+/// part by the program's A at every point, so that the tool stands vertical at each one, as on
+/// the machine. Rotary finishing turns the part through whole turns as it cuts (its angles
+/// sweep 360° and more); a ring of wrapped holes stands at each hole's angle.
+#[test]
+fn playback_turns_the_part_under_a_turning_tool_axis() {
+    use crate::sim_rotary_tests::f32s;
+    use crate::sim_rotary_tests::turned;
+    for (name, f, sweeps) in [
+        ("rotary finishing around the axis", finish("around"), true),
+        ("a ring of wrapped holes", holes(), false),
+    ] {
+        let mut c = simulated(&f);
+        let v = Registry::new()
+            .invoke(
+                &mut c,
+                "sim.stock",
+                json!({ "path": "w/job.json", "at": 0 }),
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}\n{:#?}", e.diagnostics));
+        let path = &v["value"]["path"];
+        let rotary = &path["rotary"];
+        assert_eq!(rotary["joint"], "A", "{name}");
+        let d = Vec3::new(-1.0, 0.0, 0.0);
+        assert_eq!(rotary["axis_dir"], json!([-1.0, 0.0, 0.0]), "{name}");
+        let points = f32s(&path["points_f32"]);
+        let angles = f32s(&rotary["angles_f32"]);
+        assert_eq!(angles.len() * 6, points.len(), "{name}");
+        for (k, (p, &a)) in points.as_chunks::<6>().0.iter().zip(&angles).enumerate() {
+            let axis = Vec3::new(f64::from(p[3]), f64::from(p[4]), f64::from(p[5]));
+            let up = turned(axis, d, f64::from(a));
+            assert!(
+                (up - Vec3::new(0.0, 0.0, 1.0)).length() < 1e-4,
+                "{name}, point {k}: axis {axis:?} turned by {a} is {up:?}"
+            );
+        }
+        let (lo, hi) = angles
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &a| {
+                (lo.min(a), hi.max(a))
+            });
+        if sweeps {
+            assert!(hi - lo >= 360.0 - 1e-3, "{name}: {lo}..{hi}");
+        } else {
+            let mut distinct: Vec<i64> = angles.iter().map(|a| (*a * 10.0) as i64).collect();
+            distinct.sort_unstable();
+            distinct.dedup();
+            assert!(distinct.len() >= 4, "{name}: {distinct:?}");
+        }
+    }
 }

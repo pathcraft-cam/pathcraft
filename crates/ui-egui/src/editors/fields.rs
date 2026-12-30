@@ -58,9 +58,9 @@ pub(crate) struct OpContext {
     pub units: Units,
     /// The Laser choice's values: the job's laser ids (a laser operation's `tool`, M5.13).
     pub lasers: Vec<String>,
-    /// The rotary joint of a setup held on a rotary axis (M6.16): the operation's index angle
-    /// on it is a field. `None` on the table, and for an operation whose tool axis the field
-    /// does not edit (`crate::rotary::index_editable`).
+    /// The rotary joint of a setup held on a rotary axis (M6.16): the operation's tool axis
+    /// about it is a field (`crate::rotary::axis_field`, M7.17). `None` on the table, and for an
+    /// operation whose tool axis the field does not edit (`crate::rotary::axis_editable`).
     pub index: Option<crate::rotary::RotaryJoint>,
     /// A V-carving's *Inlay* row (M5.40, `crate::inlay::pocket_row`); `None`: no row.
     pub inlay: Option<Field>,
@@ -240,7 +240,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     }
     let mut first = vec![op_name_field(false), tool];
     if let Some(j) = &c.index {
-        first.push(crate::rotary::index_field(j));
+        first.push(crate::rotary::axis_field(j));
     }
     let operation = Field::section("Operation", first);
 
@@ -416,6 +416,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     // A laser operation (M5.13) has its own form: a laser, no cutter's fields.
     if matches!(kind, "laser_line" | "laser_fill") {
         return laser_fields(kind, c, part, selection, select_geometry);
+    }
+    // Rotary roughing and finishing (M7.17) work round the setup's rotary axis on the whole
+    // part: no heights but the allowances (and roughing's step down), no entry or leads.
+    if crate::ribbon::KINDS_ROTARY.contains(&kind) {
+        return rotary_fields(kind, c, operation, part);
     }
 
     // The kind's own fields: (essential, advanced).
@@ -1205,27 +1210,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
         "Plunge: straight down (needs a centre-cutting tool). Ramp: down along the path. \
          Helix: down a spiral. A tool that does not cut at its centre needs a ramp or a helix.",
     );
-    let mut feeds = vec![
-        Field::req("Spindle (rpm)", "/feeds/rpm")
-            .hint("Spindle speed")
-            .tooltip(
-                "Revolutions per minute, within the machine's spindle range. Take it from the \
-                 tool maker's data for the stock material; a feed preset of the tool fills it \
-                 in.",
-            ),
-        Field::req("Cut feed (mm/min)", "/feeds/cut")
-            .hint("Feed while cutting")
-            .tooltip(
-                "At most the machine's max_cut feed. Take it from the tool maker's data (chip \
-                 load × flutes × rpm); a feed preset of the tool fills it in.",
-            ),
-        Field::req("Plunge feed (mm/min)", "/feeds/plunge")
-            .hint("Feed going down into material")
-            .tooltip(
-                "At most the machine's max_plunge feed; usually well below the cut feed. A feed \
-                 preset of the tool fills it in.",
-            ),
-    ];
+    let mut feeds = spindle_feeds();
 
     let mut out = vec![operation];
     // Which of the shared fields the kind's strategy reads (architecture §3): a drill reads only
@@ -1507,6 +1492,125 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     );
     advanced.push(Field::section("Entry and linking", linking));
     out.push(Field::advanced_for("Advanced operation fields", advanced));
+    out
+}
+
+/// The feeds of a spindle operation: its speed, cut feed and plunge feed.
+fn spindle_feeds() -> Vec<Field> {
+    vec![
+        Field::req("Spindle (rpm)", "/feeds/rpm")
+            .hint("Spindle speed")
+            .tooltip(
+                "Revolutions per minute, within the machine's spindle range. Take it from the \
+             tool maker's data for the stock material; a feed preset of the tool fills it \
+             in.",
+            ),
+        Field::req("Cut feed (mm/min)", "/feeds/cut")
+            .hint("Feed while cutting")
+            .tooltip(
+                "At most the machine's max_cut feed. Take it from the tool maker's data (chip \
+             load × flutes × rpm); a feed preset of the tool fills it in.",
+            ),
+        Field::req("Plunge feed (mm/min)", "/feeds/plunge")
+            .hint("Feed going down into material")
+            .tooltip(
+                "At most the machine's max_plunge feed; usually well below the cut feed. A feed \
+             preset of the tool fills it in.",
+            ),
+    ]
+}
+
+/// The form of rotary roughing or finishing (M7.17, `rotary_rough`, `rotary_finish`): the
+/// operation (its tool axis turning as it cuts, `simultaneous` `radial`), the 3D part, the
+/// stepover and the passes' direction, roughing's step down, the feeds, and the allowances.
+/// They work from the stock's reach about the axis to the part, on the whole part: no top,
+/// bottom or selection, and no entry, leads or ramp (a turning chain plunges), which the
+/// strategy refuses.
+fn rotary_fields(kind: &str, c: &OpContext, operation: Field, part: Field) -> Vec<Field> {
+    let k = format!("/kind/{kind}");
+    let rough = kind == "rotary_rough";
+    let stepover = if rough {
+        let f = Field::num("Stepover (× Ø)", &format!("{k}/stepover"))
+            .default_text("0.4")
+            .hint("Distance between passes, as a fraction of the tool diameter")
+            .tooltip(
+                "Above 0 and at most 1, as a pocket's: 0.4 puts the passes 40 % of the tool \
+                 diameter apart.",
+            );
+        match c.tool_d.filter(|d| d.is_finite() && *d > 0.0) {
+            Some(d) => f.also(d, "mm"),
+            None => f,
+        }
+    } else {
+        Field::req("Stepover (mm)", &format!("{k}/stepover"))
+            .hint(&format!(
+                "Distance between passes on the stock's surface, in {}",
+                c.units.length()
+            ))
+            .tooltip(
+                "Above 0 and at most the tool diameter, measured on the stock's surface as a \
+                 raster's stepover is: it sets the scallop the finishing leaves, so it is a \
+                 length; the format gives it no default.",
+            )
+    };
+    let passes = choices(
+        "Passes",
+        &format!("{k}/passes"),
+        &labels::ROTARY_PASSES,
+        "around",
+    )
+    .hint("Round the rotary axis, or along it")
+    .tooltip(
+        "Around (the default): one turn of the part per pass, the passes stepping along the \
+         axis. Along: passes along the axis, stepping round it.",
+    );
+    let mut depth = Vec::new();
+    if rough {
+        depth.push(
+            Field::num("Step down (mm)", "/heights/step_down")
+                .default_text(&match c.tool_d {
+                    Some(d) => format!("¼ × tool Ø = {}", c.units.num(d * STEP_DOWN_OF_D)),
+                    None => "¼ × tool Ø".to_owned(),
+                })
+                .hint("Depth of each radial level")
+                .tooltip(
+                    "The levels step in from the stock's reach about the axis towards the part \
+                     by at most this, down to the part plus the allowances.",
+                ),
+        );
+    }
+    let mut out = vec![
+        operation,
+        Field::section("Geometry selection", vec![part]),
+        Field::section(&super::kind_title(kind), vec![stepover, passes]),
+    ];
+    if !depth.is_empty() {
+        out.push(Field::section("Depth", depth));
+    }
+    let mut feeds = spindle_feeds();
+    feeds.extend(c.library_feeds.clone());
+    feeds.extend(c.chip_load.clone());
+    out.push(Field::section("Feeds and speeds", feeds));
+    let heights = vec![
+        Field::num("Allowance XY (mm)", "/heights/allowance_xy")
+            .default_text("0")
+            .hint("Material left on the part, across the tool axis")
+            .tooltip(
+                "Not negative. The cutter is kept this much farther from the part sideways; \
+                 leave some after roughing for the finishing pass, 0 cuts to the part.",
+            ),
+        Field::num("Allowance Z (mm)", "/heights/allowance_z")
+            .default_text("0")
+            .hint("Material left on the part, along the tool axis")
+            .tooltip(
+                "Not negative. The tool tip stays this much farther from the axis than the \
+                 part's surface; 0 cuts to the part.",
+            ),
+    ];
+    out.push(Field::advanced_for(
+        "Advanced operation fields",
+        vec![Field::section("Heights", heights)],
+    ));
     out
 }
 

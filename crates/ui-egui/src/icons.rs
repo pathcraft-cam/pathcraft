@@ -71,6 +71,8 @@ pub enum Icon {
     ZLevel,
     Raster,
     Waterline,
+    RotaryRough,
+    RotaryFinish,
     Operation,
     Remove,
     Add,
@@ -141,7 +143,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 82] = [
+    pub const ALL: [Icon; 84] = [
         Icon::NewJob,
         Icon::CloseJob,
         Icon::Open,
@@ -175,6 +177,8 @@ impl Icon {
         Icon::ZLevel,
         Icon::Raster,
         Icon::Waterline,
+        Icon::RotaryRough,
+        Icon::RotaryFinish,
         Icon::Operation,
         Icon::Remove,
         Icon::Add,
@@ -534,6 +538,23 @@ impl Icon {
                 g.dome();
                 g.line((2.2, 11.0), (13.8, 11.0));
                 g.line((4.5, 8.5), (11.5, 8.5));
+            }
+            Icon::RotaryRough => {
+                // A bar on its axis seen from the side, cut down in radial levels: a step at
+                // each end, the tool above it pointing at the axis.
+                g.line((1.5, 9.0), (14.5, 9.0));
+                g.closed(&[(3.0, 6.0), (13.0, 6.0), (13.0, 12.0), (3.0, 12.0)]);
+                g.poly(&[(3.0, 7.5), (5.0, 7.5), (5.0, 6.0)]);
+                g.poly(&[(13.0, 7.5), (11.0, 7.5), (11.0, 6.0)]);
+                g.line((8.0, 1.0), (8.0, 4.5));
+            }
+            Icon::RotaryFinish => {
+                // The bar's end seen along its axis, a pass round it and the tool above,
+                // pointing at the centre.
+                g.circle(8.0, 9.5, 4.5);
+                g.arc(8.0, 9.5, 6.0, 0.6 * PI, 2.4 * PI);
+                g.dot(8.0, 9.5);
+                g.line((8.0, 0.8), (8.0, 3.0));
             }
             Icon::Operation => {
                 // A generic toolpath: a run of passes ending in an arrow.

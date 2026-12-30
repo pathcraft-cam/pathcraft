@@ -93,6 +93,10 @@ pub struct Rotary {
     pub clearance_r: f64,
     /// Each operation's id and index angle (degrees), in the job's order.
     pub operations: Vec<(String, f64)>,
+    /// Each wrapped operation's drawing laid on its cylinder (`wrapped[].lines_f32`, M7.17),
+    /// as the engine lays it by the strategy's own map: the operation's id and its chords, in
+    /// the scene's frame. Empty where the scene lays none.
+    pub wrapped: Vec<(String, Vec<[[f32; 3]; 2]>)>,
 }
 
 /// A 3D part: an indexed triangle mesh.
@@ -405,6 +409,7 @@ impl Scene {
         if let Some(t) = &self.toolpath {
             all.extend(Bounds::of(t.points.iter().map(|p| f(&p.tip))));
         }
+        all.extend(Bounds::of(self.wrapped_lines().flatten().map(f)));
         let base = all.into_iter().reduce(Bounds::union)?;
         // The rotary axis and its clearance cylinder are part of what is shown (M6.16).
         let wire = Bounds::of(self.rotary_lines_in(base).into_iter().flatten());
@@ -427,6 +432,13 @@ impl Scene {
             Some(b) => self.rotary_lines_in(b),
             None => Vec::new(),
         }
+    }
+
+    /// The wrapped operations' drawings laid on their cylinders (M7.17), every chord of them.
+    pub fn wrapped_lines(&self) -> impl Iterator<Item = &[[f32; 3]; 2]> {
+        self.rotary
+            .iter()
+            .flat_map(|r| r.wrapped.iter().flat_map(|(_, l)| l.iter()))
     }
 
     /// [`Scene::rotary_lines`] over the length of box `b` along the axis.
@@ -611,6 +623,33 @@ fn rotary(v: &Value, path: &str) -> Result<Rotary, String> {
             Ok((text(o, &at, "op")?.to_owned(), deg))
         })
         .collect::<Result<Vec<_>, String>>()?;
+    // The wrapped drawings, at most [`MAX_LINES`] chords together; a cylinder without laid
+    // lines (the engine says why in an info) has none.
+    let mut budget = MAX_LINES;
+    let mut wrapped = Vec::new();
+    if let Some(list) = v.get("wrapped") {
+        let list = list
+            .as_array()
+            .ok_or_else(|| format!("{path}/wrapped is not a list"))?;
+        if list.len() > MAX_INDEX_POSITIONS {
+            return Err(format!("{path}/wrapped: more than {MAX_INDEX_POSITIONS}"));
+        }
+        for (i, w) in list.iter().enumerate() {
+            let at = format!("{path}/wrapped/{i}");
+            if w.get("lines_f32").is_none() {
+                continue;
+            }
+            let pts = triples(w, &at, "lines_f32", budget.saturating_mul(2))?;
+            if pts.len() % 2 != 0 {
+                return Err(format!("{at}/lines_f32: an odd number of points"));
+            }
+            budget = budget.saturating_sub(pts.len() / 2);
+            wrapped.push((
+                text(w, &at, "op")?.to_owned(),
+                pts.as_chunks::<2>().0.to_vec(),
+            ));
+        }
+    }
     Ok(Rotary {
         joint: text(v, path, "joint")?.to_owned(),
         axis_point,
@@ -618,6 +657,7 @@ fn rotary(v: &Value, path: &str) -> Result<Rotary, String> {
         safe_r,
         clearance_r,
         operations,
+        wrapped,
     })
 }
 

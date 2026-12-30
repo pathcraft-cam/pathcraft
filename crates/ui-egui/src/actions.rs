@@ -351,6 +351,8 @@ pub const OPENERS: &[(&str, &str)] = &[
     ("Add Z-level roughing", "Add the operation"),
     ("Add raster finishing", "Add the operation"),
     ("Add waterline", "Add the operation"),
+    ("Add rotary roughing", "Add the operation"),
+    ("Add rotary finishing", "Add the operation"),
     ("Add laser line", "Add the operation"),
     ("Add laser fill", "Add the operation"),
     // The Job tab's Tools group (M2b.17): the new tool's editor in the inspector.
