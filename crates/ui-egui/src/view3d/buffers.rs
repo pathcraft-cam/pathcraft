@@ -500,7 +500,8 @@ pub fn build(scene: &Scene) -> Result<SceneBuffers, String> {
     let path_segments = scene.toolpath.as_ref().map_or(0, |t| t.segments());
     let drawing_lines: usize = scene.drawings.iter().map(|d| d.lines.len()).sum();
     let rotary = scene.rotary_lines();
-    let stock_lines = if scene.stock.is_some() { 12 } else { 0 } + rotary.len();
+    let wrapped = scene.wrapped_lines().count();
+    let stock_lines = if scene.stock.is_some() { 12 } else { 0 } + rotary.len() + wrapped;
     let line_vertex_count = path_points
         .checked_add(drawing_lines.saturating_mul(2))
         .and_then(|n| n.checked_add(stock_lines * 2))
@@ -589,6 +590,14 @@ pub fn build(scene: &Scene) -> Result<SceneBuffers, String> {
         let shift = |p: [f64; 3]| [0, 1, 2].map(|k| p[k] - origin[k]);
         push_line_vertex(&mut lines, shift(*a), CLASS_ROTARY);
         push_line_vertex(&mut lines, shift(*b), CLASS_ROTARY);
+        pair(&mut idx, next, next + 1);
+        next += 2;
+    }
+    // A wrapped operation's drawing as the engine lays it on its cylinder (M7.17), drawn as a
+    // drawing and counted with the stock's lines: it is no part, so nothing picks it.
+    for [a, b] in scene.wrapped_lines() {
+        push_line_vertex(&mut lines, rel(*a, origin), CLASS_DRAWING);
+        push_line_vertex(&mut lines, rel(*b, origin), CLASS_DRAWING);
         pair(&mut idx, next, next + 1);
         next += 2;
     }

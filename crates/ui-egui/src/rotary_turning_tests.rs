@@ -244,3 +244,39 @@ fn add_rotary_is_shown_on_a_rotary_setup_only() {
     click(&mut h, "Toolpaths");
     assert!(h.query_by_label("Add rotary roughing").is_some());
 }
+
+/// The 3D view draws a wrapped operation's drawing as the engine lays it on its cylinder
+/// (`view.scene`'s `rotary.wrapped[].lines_f32`): decoded, every point at the wrap radius
+/// from the axis, held by the view's bounds and drawn with the drawings' lines.
+#[test]
+fn the_view_draws_the_wrapped_drawing_on_its_cylinder() {
+    let mut h = wrapped_bar(|_| {});
+    h.run();
+    let crate::view3d::ViewState::Ready(l) = h.state().view().state() else {
+        panic!("no scene");
+    };
+    let r = l.rotary.as_ref().unwrap();
+    assert_eq!(r.wrapped.len(), 1);
+    let (op, lines) = &r.wrapped[0];
+    assert_eq!(op, "slot");
+    assert!(!lines.is_empty());
+    for p in lines.iter().flatten() {
+        let radius = f64::from(p[1].hypot(p[2]));
+        assert!((radius - 20.0).abs() < 1e-3, "{p:?}");
+    }
+    // Laid lines of an odd count are refused, never drawn half.
+    let mut v = json!({
+        "setup": "bar", "frame": "workpiece", "wcs_origin": [0.0, 0.0, 0.0], "parts": [],
+        "rotary": { "joint": "A", "axis_point": [0.0, 0.0, 0.0], "axis_dir": [-1.0, 0.0, 0.0],
+                    "safe_r": 30.0, "clearance_r": 40.0, "operations": [],
+                    "wrapped": [{ "op": "slot", "lines_f32":
+                        pathcraft_engine::base64::encode(&[0u8; 36]) }] }
+    });
+    assert!(crate::view3d::scene::Scene::from_value(&v).is_err());
+    v["rotary"]["wrapped"][0]["lines_f32"] = json!(pathcraft_engine::base64::encode(&[0u8; 48]));
+    let s = crate::view3d::scene::Scene::from_value(&v).unwrap();
+    assert_eq!(s.wrapped_lines().count(), 2);
+    // Drawn, and held by the view's bounds.
+    crate::view3d::buffers::build(&s).unwrap();
+    assert!(s.bounds().is_some());
+}
