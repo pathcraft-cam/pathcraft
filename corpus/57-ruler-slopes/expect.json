@@ -1,0 +1,46 @@
+{
+  "dialects": {
+    "fluidnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_ignored_leftover_area_mm2": 1440.0000000000002,
+        "max_leftover_mm": 0.0,
+        "max_warnings": 0.0,
+        "min_coverage_pct": 100.0
+      }
+    },
+    "linuxcnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_ignored_leftover_area_mm2": 1440.0000000000002,
+        "max_leftover_mm": 0.0,
+        "max_warnings": 0.0,
+        "min_coverage_pct": 100.0
+      }
+    },
+    "smoothieware": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_ignored_leftover_area_mm2": 1440.0000000000002,
+        "max_leftover_mm": 0.0,
+        "max_warnings": 0.0,
+        "min_coverage_pct": 100.0
+      },
+      "golden": false
+    }
+  },
+  "floors": {
+    "max_gouge_mm": 0.0,
+    "max_ignored_leftover_area_mm2": 1440.0000000000002,
+    "max_leftover_mm": 0.0,
+    "max_warnings": 0.0,
+    "min_coverage_pct": 100.0
+  },
+  "job": "../55-ruler/job.json",
+  "operations": [
+    "rough-wide",
+    "slopes"
+  ],
+  "schema": "pathcraft.corpus-expect/1",
+  "setup": "slopes"
+}
