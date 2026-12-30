@@ -893,7 +893,8 @@ const ENTRIES_LASER_PROJECTED: &[Entry] = &[Entry {
 /// `57-ruler-slopes` mills it in a stock wider than the bar and finishes the two slopes alone
 /// with a slope-limited raster (the `slopes` setup, D160: `corpus_ruler_tests`);
 /// `58-ruler-cut-out` does the same in a stock wider all round and then cuts the bar out, held
-/// by tabs, the frame round it left as scrap (the `cut-out` setup, D162).
+/// by tabs, the frame round it left as scrap (the `cut-out` setup, D162); `59-ruler-faces`
+/// finishes the two slopes as picked faces (the `faces` setup, M2m.5).
 const ENTRIES_RULER: &[Entry] = &[
     Entry {
         name: "55-ruler",
@@ -916,6 +917,11 @@ const ENTRIES_RULER: &[Entry] = &[
         name: "58-ruler-cut-out",
         part: Source::Sheet(&[]),
     },
+    Entry {
+        // The `faces` setup of the same job.
+        name: "59-ruler-faces",
+        part: Source::Sheet(&[]),
+    },
 ];
 
 /// The ruler's size (mm): its length along X, its width along Y, its thickness, the width of
@@ -936,6 +942,32 @@ fn ruler() -> Mesh {
     let [l, w, _, s, _] = RULER;
     let xs: Vec<f64> = (0..=12).map(|i| l * f64::from(i) / 12.0).collect();
     barrel_mesh_with(&xs, &[0.0, s, w - s, w], &|_, y| ruler_z(y))
+}
+
+/// A triangle of each of the ruler's two sloped faces in `part.stl`, by which
+/// `59-ruler-faces` picks them: the front one's (rising with y) and the back one's.
+pub(crate) const RULER_SLOPES: [usize; 2] = [0, 4];
+
+/// [`RULER_SLOPES`] name the two slopes: each triangle lies on its slope's plane, tilted 1 in
+/// 2 towards its own long side.
+#[test]
+fn the_ruler_corpus_picks_its_two_slopes() {
+    let mesh = ruler();
+    let [_, w, t, s, e] = RULER;
+    for (k, towards) in RULER_SLOPES.into_iter().zip([-1.0, 1.0]) {
+        let [a, b, c] = mesh.triangle(k).unwrap();
+        let n = (b - a).cross(c - a);
+        assert!(n.x.abs() < 1e-9 && n.z > 0.0, "triangle {k}: {n}");
+        // The normal leans outwards by the slope: (t − e) up over s across.
+        assert!(
+            (n.y / n.z - towards * (t - e) / s).abs() < 1e-9,
+            "triangle {k}: {n}"
+        );
+        for p in [a, b, c] {
+            let from_edge = if towards < 0.0 { p.y } else { w - p.y };
+            assert!((-1e-9..=s + 1e-9).contains(&from_edge), "triangle {k}: {p}");
+        }
+    }
 }
 
 /// The ruler's tick marks (mm, on the ruler's XY): a straight line across the front slope every

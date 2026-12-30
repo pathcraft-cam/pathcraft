@@ -224,3 +224,74 @@ fn the_ruler_cut_out_leaves_its_frame_as_scrap_and_four_tabs() {
     assert_eq!(codes.iter().filter(|c| **c == "scrap").count(), 1);
     assert!(!codes.contains(&"part_not_held"), "{codes:?}");
 }
+
+/// `59-ruler-faces` (M2m.5, the M2m exit criterion "the ruler's slopes are finished by a ball
+/// end mill on its picked faces only"): the two slopes picked by a triangle each. Read from the
+/// ball's golden program, no feed move goes below the foot of the slopes anywhere, and none
+/// leaves the bar's length: picked faces are strict, so the ball does not roll off the slopes'
+/// ends as the slope range's passes do. Both slopes have their passes, 0.25 mm apart.
+#[test]
+fn the_picked_slopes_are_finished_without_a_slot_or_a_roll_off() {
+    let root = crate::corpus_tests::root();
+    let job: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join(JOB)).unwrap()).unwrap();
+    let setup = &job["setups"][4];
+    assert_eq!(setup["id"], "faces");
+    let finish = &setup["operations"][1];
+    assert_eq!(finish["tool"], "ball6");
+    assert!(finish["kind"]["dropcutter"].get("slope").is_none());
+    let picked: Vec<usize> = finish["geometry"]["select"]["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_u64().unwrap() as usize)
+        .collect();
+    assert_eq!(picked, crate::corpus_tests::RULER_SLOPES);
+    assert_eq!(
+        finish["geometry"]["faces_sha256"],
+        job["parts"][1]["source"]["sha256"]
+    );
+    let stepover = finish["kind"]["dropcutter"]["stepover"].as_f64().unwrap();
+
+    let program =
+        std::fs::read_to_string(root.join("tests/golden/59-ruler-faces/expected.T2.nc")).unwrap();
+    assert!(slot_moves(&program).is_empty());
+    let [l, w, t, s, e] = RULER;
+    let theta = m::atan2(t - e, s);
+    let (side, dip) = (R * m::sin(theta), R * (1.0 - m::cos(theta)));
+    let moves = feed_moves(&program);
+    assert!(moves.len() > 100, "{}", moves.len());
+    let (mut front, mut back) = (BTreeSet::new(), BTreeSet::new());
+    for (a, b) in &moves {
+        for p in [a, b] {
+            // The first feed comes down from the rapid above the bar.
+            assert!(
+                (-0.01..=l + 0.01).contains(&p[0]),
+                "{p:?} lies beyond the bar's ends"
+            );
+        }
+        assert!(b[2] >= foot() - 0.002, "{b:?} lies below the slopes' foot");
+        let along = (a[1] - b[1]).abs() < 1e-6 && (a[2] - b[2]).abs() < 1e-6;
+        if !along || (a[0] - b[0]).abs() < 1.0 {
+            continue;
+        }
+        let y = (b[1] * 1000.0).round() as i64;
+        let on = |from_edge: f64| {
+            (-0.01..=s + 0.01).contains(&from_edge)
+                && (b[2] - (ruler_z(from_edge) - dip)).abs() < 0.01
+        };
+        if on(b[1] + side) {
+            front.insert(y);
+        }
+        if on(w - (b[1] - side)) {
+            back.insert(y);
+        }
+    }
+    let passes = (s / stepover) as usize;
+    assert!(
+        front.len() + 2 >= passes && back.len() + 2 >= passes,
+        "{} {} of {passes}",
+        front.len(),
+        back.len()
+    );
+}
