@@ -284,6 +284,23 @@ fn key_after(key: &str, removed: Option<usize>) -> Option<String> {
     }
 }
 
+/// Whether two `source`s name the same file. The front end that read the library at start and
+/// this module each put a path together from the store's folder, and not with the same
+/// separators (on Windows the loader's is `C:\…\pathcraft\machines/a.json`, this module's
+/// `C:\…\pathcraft/machines/a.json`; a folder given with a trailing separator doubles one), so
+/// the two are compared part by part: `/` and `\` both separate, and an empty part is none.
+/// Nothing else is folded: another folder or another name is another file.
+fn same_file(a: &str, b: &str) -> bool {
+    let parts = |s: &str| -> Vec<String> {
+        s.split(['/', '\\'])
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let rooted = |s: &str| s.starts_with(['/', '\\']);
+    rooted(a) == rooted(b) && parts(a) == parts(b)
+}
+
 /// The definition and its form after `ask`: what `form` (over `source`) holds, with the axis
 /// added or taken away, and marked as changed against `saved`. Every field keeps the text
 /// typed into it, one that does not read as its value too, with its mark: the definition
@@ -471,9 +488,11 @@ impl Shell {
             let (Some(id), Some(source)) = (m["id"].as_str(), m["source"].as_str()) else {
                 continue;
             };
-            let file = files
-                .get(id)
-                .and_then(|names| names.iter().find(|f| self.machine_source(f) == source));
+            let file = files.get(id).and_then(|names| {
+                names
+                    .iter()
+                    .find(|f| same_file(&self.machine_source(f), source))
+            });
             if let Some(file) = file {
                 own.insert(id.to_owned(), file.clone());
             }

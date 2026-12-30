@@ -1156,6 +1156,60 @@ fn a_machine_of_the_start_directory_is_not_the_users_whatever_the_store_holds() 
     assert_eq!(shop.map(|m| &m["source"]), Some(&json!(from_start)));
 }
 
+/// The library names a user machine's file with the separators of the front end that read it
+/// (on Windows `…\\pathcraft\\machines/shop.json`, and a doubled one after a folder given with a
+/// trailing separator): it is the user's own all the same, and another folder's is not.
+#[test]
+fn a_user_machine_is_the_users_however_its_source_is_separated() {
+    assert!(same_file(
+        r"C:\Users\u\AppData\Roaming\pathcraft\machines/shop.json",
+        r"C:\Users\u\AppData\Roaming\pathcraft/machines/shop.json",
+    ));
+    assert!(same_file(
+        "/cfg//machines/shop.json",
+        "/cfg/machines/shop.json"
+    ));
+    assert!(!same_file(
+        "/cfg/machines/shop.json",
+        "/start/machines/shop.json"
+    ));
+    assert!(!same_file(
+        "/cfg/machines/shop.json",
+        "/cfg/machines/shop2.json"
+    ));
+    assert!(!same_file("/cfg/machines/shop.json", "machines/shop.json"));
+    assert!(!same_file(
+        "/cfg/machines/shop.json",
+        "cfg/machines/shop.json"
+    ));
+
+    for folder in [
+        format!("{}\\machines", crate::harness::MEM_SETTINGS_FOLDER),
+        format!("{}//machines", crate::harness::MEM_SETTINGS_FOLDER),
+    ] {
+        let mut f = Fixture::new();
+        let text = machine_as("shop").to_string().into_bytes();
+        f.settings
+            .store
+            .borrow_mut()
+            .insert("machines/shop.json".to_owned(), text);
+        f.h.state_mut().machines.files = None;
+        let r = f.h.state_mut().call(
+            "machine.add",
+            json!({ "machine": machine_as("shop"), "source": format!("{folder}/shop.json") }),
+        );
+        assert!(r.is_ok(), "{r:?}");
+        f.h.state_mut().reload_machines();
+        let own = f.h.state_mut().own_machines();
+        assert_eq!(
+            own.get("shop").map(String::as_str),
+            Some("machines/shop.json"),
+            "{folder}"
+        );
+        assert_eq!(f.h.state_mut().machine_remove_blocked("shop"), Ok(()));
+    }
+}
+
 /// A file of the store that the library did not take (here no valid machine) does not make
 /// the built-in machine whose id it carries the user's own: its bytes stay as they are.
 #[test]
