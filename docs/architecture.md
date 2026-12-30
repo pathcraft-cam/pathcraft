@@ -1868,8 +1868,9 @@ editing, with its undo and redo stacks (`job.new`, `job.open`, `job.close`, `job
 `op.remove`, `op.move`, `job.rename`, `job.nest` (a setup's instances packed onto its stock,
 "Nesting" in §3), `part.transform` (a part's transform changed by steps,
 move, turn, mirror, scale and lay flat, in the job frame or a setup's workpiece frame; exact at
-quarter turns and axis mirrors, its moved column on the placement grid), `job.undo` and
-`job.redo`. An item's id is its one name,
+quarter turns and axis mirrors, its moved column on the placement grid), `part.replace` (a part
+pointed at a moved or a revised file, keeping what refers to it; D169, "Face selections" in §3),
+`job.undo` and `job.redo`. An item's id is its one name,
 unique per kind (operations across the job) and 1 to 64 of the POSIX portable file name
 characters (A-Z a-z 0-9 - _ .), since a setup's id is part of an export's suggested file name:
 `job.rename` changes it together with every field that names the item, which the job
@@ -1999,7 +2000,8 @@ a desktop app's working directory is wherever its launcher started it) and the t
 and its thread), and optionally a `WorkClock` (`lib.rs`) that bounds
 playback's work per frame; without one, the buttons that need it are disabled with the reason, and
 without a `WorkClock` one `sim.advance` call reaches the step. A long command (`busy::LONG`:
-`job.run`, `job.nest`, `sim.render_png`, `sim.stock`, `part.import`, `view.scene`) goes through
+`job.run`, `job.nest`, `sim.render_png`, `sim.stock`, `part.import`, `part.replace`, `view.scene`) goes
+through
 `Dispatch::start` and `poll`; the app's dispatcher is a worker thread that owns the engine and runs
 every command in order (M2e.8), and the defaults run it at once, with the same result. While one
 runs the shell invokes nothing: frames keep drawing, every action that would run a command is

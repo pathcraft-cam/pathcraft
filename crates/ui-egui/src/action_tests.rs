@@ -541,6 +541,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click(label);
     }
     s.click(crate::anchor::FILE_ZERO);
+    // *Replace file…* (M2n.3) with the file the part reads already: one `part.replace`.
+    s.pick_file(crate::replace_file::REPLACE_FILE, BLOCK_PATH);
     s.click("Geometry");
     for label in crate::arrange::STEPS {
         s.click(label);

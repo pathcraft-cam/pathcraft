@@ -368,19 +368,58 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "The part file has changed",
         "The part file's content (its SHA-256) is not what the job recorded when the part was \
          imported, so the job may now describe another shape.",
-        "If the new file is the one you want, remove the part and import it again so the job \
-         records it; otherwise restore the original file.",
+        "If the new file is the one you want, select the part and choose Replace file… (the \
+         command part.replace) so the job records it and keeps its operations; otherwise restore \
+         the original file.",
+    ),
+    e(
+        "face_lost",
+        "A picked face is not in the new file",
+        "The part reads another file, and that file has no face (or edge) with exactly the shape \
+         of this picked one, or the old file was not there to compare. The face left the \
+         operation's selection.",
+        "If the operation still needs it, choose the face again in the operation's editor with \
+         Select geometry. Undo takes the replacement back.",
+    ),
+    e(
+        "selection_lost",
+        "An operation lost all its picked faces",
+        "The part reads another file that has none of the faces, edges, curves or regions the \
+         operation had selected. So that nothing is cut where nobody chose, the operation was \
+         switched off and its selection set to all of the part.",
+        "Choose the operation's geometry again with Select geometry, then switch it on (In \
+         program). Undo takes the replacement back.",
+    ),
+    e(
+        "curve_lost",
+        "A selected curve is not in the new drawing",
+        "The part reads another drawing, and that drawing has no curve (or region) exactly like \
+         this selected one, or the old drawing was not there to compare. It left the \
+         operation's selection; curves are otherwise known only by their order in the file, \
+         which another drawing does not keep.",
+        "If the operation still needs it, choose it again in the operation's editor with Select \
+         geometry. Undo takes the replacement back.",
+    ),
+    e(
+        "faces_carried",
+        "Picked faces kept",
+        "The part's new file has these selected faces, edges, curves and regions unchanged \
+         (a face triangle for triangle, a curve vertex for vertex), so the operations still \
+         select them.",
+        "Nothing to do.",
     ),
     e(
         "selection_stale",
         "The faces were chosen in another file",
         "The operation's faces were chosen in the part file as it was then. A face is known only \
          by its number in that file, and the part now reads another file, where the same numbers \
-         may be other faces. So nothing is cut from them.",
-        "In the operation's editor, choose its faces again with Select geometry before you \
-         apply, or set its Selection to All of the part. In a job file, set the operation's \
-         select to all, or to the faces of the new file with that file's sha256 as \
-         faces_sha256.",
+         may be other faces. So nothing is cut from them: an operation in the program is \
+         refused, and one that is switched off (Replace file… leaves it so) stays off and \
+         cannot be switched on.",
+        "In the operation's editor, choose its faces again with Select geometry and apply, then \
+         switch it on; or set its Selection to All of the part where the operation takes that. \
+         In a job file, set the operation's select to all, or to the faces of the new file with \
+         that file's sha256 as faces_sha256.",
     ),
     e(
         "bounding_box",

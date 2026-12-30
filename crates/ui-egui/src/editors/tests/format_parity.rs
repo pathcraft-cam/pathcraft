@@ -44,6 +44,8 @@ const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     ("/tools/*/library_id", "Add to job"),
     ("/tools/*/presets/*/demo", "Add to job"),
     ("/parts/*/anchor", crate::anchor::FILE_ZERO),
+    // Set by Import part; *Replace file…* points a part at another file (M2n.3).
+    ("/parts/*/source", crate::replace_file::REPLACE_FILE),
     ("/parts/*/nest_rotations", crate::nest::APPLY),
     ("/setups/*/nesting/gap", crate::nest::APPLY),
     ("/setups/*/nesting/instances", crate::nest::APPLY),
@@ -83,11 +85,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         Class::C,
         "M2n.1: a machine editor; the app chooses a library machine and shows an inline \
          one's id, dialect and axes",
-    ),
-    (
-        "/parts/*/source",
-        Class::C,
-        "M2n.3: set by Import part and shown; pointing a part at another file",
     ),
     (
         "/setups/*/name",
