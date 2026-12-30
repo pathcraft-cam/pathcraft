@@ -58,6 +58,15 @@ pub(crate) struct OpContext {
     pub units: Units,
     /// The Laser choice's values: the job's laser ids (a laser operation's `tool`, M5.13).
     pub lasers: Vec<String>,
+    /// The job's 3D parts (STL, STEP, 3MF): what a laser line or an engraving is projected
+    /// onto (M2m.4).
+    pub parts_3d: Vec<String>,
+    /// The operation's *Project onto* is on, in its form or as saved (M2m.4): a laser line has
+    /// no focus height then, and an engraving's bottom is optional.
+    pub projected: bool,
+    /// The focus height (`heights.top`) the operation has as saved; with *Project onto* on,
+    /// applying removes it, which a note under the switch says (M2m.4).
+    pub saved_top: Option<f64>,
     /// The rotary joint of a setup held on a rotary axis (M6.16): the operation's index angle
     /// on it is a field. `None` on the table, and for an operation whose tool axis the field
     /// does not edit (`crate::rotary::index_editable`).
@@ -78,6 +87,40 @@ pub(crate) struct OpContext {
     /// bottom then defaults to the part's, as the job format has it.
     pub solid: bool,
 }
+
+/// *Project onto* (M2m.4, `onto` of a laser line or an engraving, M5.14, M5.15): the curves
+/// projected along the tool axis onto the surface of a 3D part of the job, with the number that
+/// says how near the surface the work stays (`last`). Off (absent): the curves lie at a fixed
+/// height.
+fn onto_field(kind_ptr: &str, c: &OpContext, last: Field, what: &str) -> Field {
+    Field::new(
+        "Project onto",
+        &format!("{kind_ptr}/onto"),
+        Kind::Group {
+            optional: true,
+            fields: vec![
+                Field::new("Surface part", "/part", Kind::Choice(c.parts_3d.clone()))
+                    .hint("The 3D part whose surface the curves are projected onto")
+                    .tooltip(
+                        "One of the job's 3D parts (STL, STEP or 3MF). The operation's Geometry \
+                         part stays the drawing whose curves are projected.",
+                    ),
+                last,
+            ],
+        },
+    )
+    .hint("Follow the surface of a 3D part under the curves")
+    .tooltip(&format!(
+        "Off (the default): {what} at a fixed height. On: the drawing's curves are projected \
+         along the tool axis onto the surface of a 3D part, and {what} along that surface, \
+         on top and on slopes alike."
+    ))
+}
+
+/// The start of the note under a laser line's *Project onto* when it replaces the operation's
+/// focus height (M2m.4).
+pub(crate) const FOCUS_HEIGHT_REPLACED: &str =
+    "The focus follows the surface in place of the focus height";
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
 pub(crate) const STEP_DOWN_OF_D: f64 = 0.25;
@@ -1032,11 +1075,34 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             }
             (own, Vec::new())
         }
+        // Into a 3D part's surface (M2m.4), its depth below the surface.
+        "engrave" => {
+            let depth = Field::req("Depth below surface (mm)", "/depth")
+                .hint("How deep the tool cuts below the part's surface")
+                .tooltip(
+                    "Above 0 and at most the tool's flute length, along the tool axis, whatever \
+                     the slope. With a V-bit or an engraver it also sets the line's width where \
+                     the surface is level, which Calculate reports.",
+                );
+            (
+                vec![onto_field("/kind/engrave", c, depth, "the tool cuts")],
+                Vec::new(),
+            )
+        }
         _ => (Vec::new(), Vec::new()),
     };
 
     let planar = is_planar(kind);
     let bottom = match kind {
+        // Projected onto a part (M2m.4): the depth counts from its surface, the bottom is only
+        // the lowest the tip may go.
+        "engrave" if c.projected => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("stock bottom")
+            .hint("The lowest the tool tip goes")
+            .tooltip(
+                "Default: the stock bottom. The depth below the surface is the projection's; \
+                 where the surface lies lower than this, the tip rides on this height instead.",
+            ),
         "engrave" => Field::req("Bottom (mm)", "/heights/bottom")
             .hint("Height of the tool tip along the lines, in the workpiece coordinates")
             .tooltip(&format!(
@@ -1511,9 +1577,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
 }
 
 /// The form of a laser operation (`laser_line`, `laser_fill`, M5.13): the laser, the drawing's
-/// curves or regions, the kind's power and its own fields, the feeds without a spindle speed (a
-/// new laser operation starts with `rpm` 0, which the form leaves as it is), and the focus
-/// height. A laser has no depth, allowance, entry, lead or keep-down link (the validator refuses
+/// curves or regions, the kind's power and its own fields (a laser line's *Project onto*,
+/// M2m.4), the feeds without a spindle speed (a new laser operation starts with `rpm` 0, which
+/// the form leaves as it is), and the focus height, but on a projected line. A laser has no depth, allowance, entry, lead or keep-down link (the validator refuses
 /// them), so the form has none.
 fn laser_fields(
     kind: &str,
@@ -1558,6 +1624,23 @@ fn laser_fields(
                     "At least 0, so the focus follows the cut into the material. The lowest \
                      focus stays above the stock's bottom.",
                 ),
+            {
+                let mut f = onto_field(&k, c, Field::req("Focus tolerance (mm)", "/focus_tolerance")
+                    .hint("How far the focus may lie from the surface")
+                    .tooltip(
+                        "Above 0: the laser's depth of focus for the line it should burn, along \
+                         the tool axis. Where the focus would lie further from the surface under \
+                         the curve, Calculate says the line is burnt out of focus there.",
+                    ), "the beam is focused");
+                // Said, never dropped silently: the projection replaces the focus height.
+                if let (true, Some(z)) = (c.projected, c.saved_top) {
+                    f = f.note(&format!(
+                        "{FOCUS_HEIGHT_REPLACED} ({}): applying removes it",
+                        c.units.len(z)
+                    ));
+                }
+                f
+            },
         ]
             }
             _ => vec![
@@ -1602,16 +1685,36 @@ fn laser_fields(
             "In the setup's workpiece frame, below the clearance height and above the stock's \
              bottom. Set Z zero with the laser's focus there before running.",
         );
-    vec![
+    let mut out = vec![
         operation,
         Field::section("Geometry selection", vec![part, selection, select_geometry]),
         Field::section(&super::kind_title(kind), own),
         Field::section("Feeds", feeds),
-        Field::advanced_for(
+    ];
+    // Projected onto a part (M2m.4), the focus follows its surface: no focus height.
+    if !(kind == "laser_line" && c.projected) {
+        out.push(Field::advanced_for(
             "Advanced operation fields",
             vec![Field::section("Focus", vec![focus])],
-        ),
-    ]
+        ));
+    }
+    out
+}
+
+/// What a laser line or an engraving projected onto a part (M2m.4) leaves out: its
+/// `heights.top`, which does not apply to it (the focus or the depth follows the surface).
+/// The editor hides the field; this removes a value the operation had before it was projected.
+pub(crate) fn drop_top_when_projected(op: &mut serde_json::Value) {
+    let projected = ["laser_line", "engrave"]
+        .iter()
+        .any(|k| op["kind"][*k]["onto"].is_object());
+    if projected
+        && let Some(h) = op
+            .get_mut("heights")
+            .and_then(serde_json::Value::as_object_mut)
+    {
+        h.remove("top");
+    }
 }
 
 /// The stock's material field alone, for tests of its kinds (M2h.2).

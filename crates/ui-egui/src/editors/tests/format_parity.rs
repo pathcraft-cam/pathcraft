@@ -107,16 +107,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "M2n.2: engraved text (D78) in the engrave editor",
     ),
     (
-        "/setups/*/operations/*/kind/engrave/onto",
-        Class::C,
-        "M2m.4: projection in the app",
-    ),
-    (
-        "/setups/*/operations/*/kind/laser_line/onto",
-        Class::C,
-        "M2m.4: projection in the app",
-    ),
-    (
         "/setups/*/operations/*/kind/rotary_rough",
         Class::D,
         "M7.15, M7.17: the strategy refuses it until then",
