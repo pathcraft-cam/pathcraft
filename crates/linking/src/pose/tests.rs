@@ -909,3 +909,53 @@ fn a_lasers_pose_chain_is_refused_not_linked_as_a_cutters() {
         "{e}"
     );
 }
+
+/// A beam's feed on a turning move is never lowered: `limit_pose_feeds` leaves it, and
+/// `pose_beam_over_limit` finds the first one above a limit, a joint's rate included, for the
+/// caller's error (architecture §3, "Laser operations"; M7.18).
+#[test]
+fn a_beams_feed_above_a_limit_is_found_never_lowered() {
+    let at = hinted(radial(5.0, 9.0, 0.0), 0.0);
+    let beam = |f: f64, to: Pose, shape: Shape| {
+        Item::Move(Move {
+            kind: MoveKind::Beam { f, power: 0.5 },
+            shape,
+            to,
+            hint: vec![],
+        })
+    };
+    let helix = Shape::Arc {
+        center: Vec3::ZERO,
+        normal: UnitVec3::X,
+        ccw: false,
+        turns: 0,
+    };
+    let end = radial(45.0, 9.0, 90.0);
+    // 90° of A over √((9·π/2)² + 40²) mm: A's 3600°/min allows 1729 mm/min.
+    let quarter = m::PI / 2.0;
+    let length = ((quarter * 9.0) * (quarter * 9.0) + 1600.0).sqrt();
+    let most = 3600.0 * length / 90.0;
+    let mut items = vec![beam(3000.0, end, helix)];
+    let before = items.clone();
+    let out = limit_pose_feeds(&mut items, &at, &machine(), &limits()).unwrap();
+    assert_eq!(out, Limited::default());
+    assert_eq!(items, before);
+    let (p, f, allowed, by) = pose_beam_over_limit(&items, &at, &machine(), &limits())
+        .unwrap()
+        .unwrap();
+    assert!((p - end.p).length() < 1e-12);
+    assert_eq!((f, by.as_str()), (3000.0, "A"));
+    assert!((allowed - most).abs() < 1e-6, "{allowed} vs {most}");
+    // At A's limit or below, nothing is found.
+    let slow = vec![beam(most * 0.999, end, helix)];
+    assert_eq!(
+        pose_beam_over_limit(&slow, &at, &machine(), &limits()).unwrap(),
+        None
+    );
+    // A move that turns no joint is held to max_cut (4000 mm/min).
+    let along = vec![beam(4500.0, radial(45.0, 9.0, 0.0), Shape::Line)];
+    let (_, _, allowed, by) = pose_beam_over_limit(&along, &at, &machine(), &limits())
+        .unwrap()
+        .unwrap();
+    assert_eq!((allowed, by.as_str()), (4000.0, "max_cut"));
+}

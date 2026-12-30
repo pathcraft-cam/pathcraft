@@ -761,6 +761,40 @@ pub fn limit_pose_feeds(
     Ok(out)
 }
 
+/// The first beam move of `items` (a `Simultaneous` block starting at `from`) whose feed is
+/// above what the limits allow along it: where it ends, its feed, the most allowed and the
+/// limit that sets it (a joint's name, `max_cut` or `max_plunge`), as [`limit_pose_feeds`]
+/// computes them for a cutter's feed (a turning move's joint rates included). A beam's feed is
+/// never lowered (`crate::beam_over_limit`, architecture §3 "Laser operations"): one above
+/// its limit is the caller's error. `Err` names a move the chain cannot follow.
+pub fn pose_beam_over_limit(
+    items: &[Item],
+    from: &PosePoint,
+    kin: &KinChain,
+    limits: &FeedLimits,
+) -> Result<Option<(Vec3, f64, f64, String)>, String> {
+    let turns = Turns::new(kin)?;
+    let mut q = turns
+        .start(from.pose, &from.hint)
+        .map_err(|e| format!("the start pose: {e}"))?;
+    let mut at = from.pose;
+    for (i, item) in items.iter().enumerate() {
+        let Item::Move(mv) = item else { continue };
+        let next = turns
+            .step(at, &q, mv.to, &mv.hint, Path::from(mv.shape))
+            .map_err(|e| format!("item {i}: {e}"))?;
+        if let MoveKind::Beam { f, .. } = mv.kind
+            && let Some((allowed, by, _)) = allowed(kin, limits, at, &q, mv, &next)?
+            && f > allowed
+        {
+            return Ok(Some((mv.to.p, f, allowed, by)));
+        }
+        at = mv.to;
+        q = next;
+    }
+    Ok(None)
+}
+
 /// The fastest feed of `mv` from `at` (joint values `q`) to joint values `next`, the limit that
 /// sets it and whether the feed is written in inverse time (not rounded to the feed steps);
 /// `None` for a move of no length.
