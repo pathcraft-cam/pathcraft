@@ -7,7 +7,8 @@
 //! (machining handbooks, e.g. Oberg et al., "Machinery's Handbook", milling: climb versus
 //! conventional). Levels are spread evenly from the top to the bottom, as in facing; tabs are
 //! uncut spans of the lowest levels, spaced evenly along each loop and kept on the stretches
-//! where the loop runs along a wall (`tabs`).
+//! where the loop runs along a wall (`tabs`); a triangular tab's flanks are climbed and
+//! descended at feed instead (D149).
 //!
 //! The loops keep their arcs (`track`): tab positions, a loop's start and the rooms for leads
 //! are measured on the loop linearised within `LINEARIZE_TOL` (chords where the remaining
@@ -27,6 +28,8 @@ mod tab_tests;
 mod tabs;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod triangle_tests;
 mod walls;
 #[cfg(test)]
 mod walls_tests;
@@ -53,6 +56,7 @@ use pathcraft_geom::Polyline;
 use pathcraft_geom::Region;
 use pathcraft_geom::Side;
 use pathcraft_geom::Vec2;
+use pathcraft_geom::m;
 use pathcraft_job::CutDirection;
 use pathcraft_job::Profile;
 use pathcraft_job::ProfileSide;
@@ -450,6 +454,23 @@ impl Strategy for Profile {
         // Deeper than the flutes, a shank as wide as the cut would rub the wall it just cut.
         let flute_note =
             crate::flute_depth(ctx, "the profile", top - bottom, crate::Walls::Vertical)?;
+        // A triangular tab is what a flat end mill leaves with its tip on the triangle (D149,
+        // D150): the reference models no other cutter's.
+        if self.tabs.is_some_and(|t| t.shape == TabShape::Triangle)
+            && !matches!(ctx.tool.cutter, pathcraft_tool::Cutter::Flat { .. })
+        {
+            return err(
+                code::UNSUPPORTED,
+                "/kind/profile/tabs/shape",
+                format!(
+                    "triangular tabs are cut with a flat end mill only: tool T{} ({}) is a {}; \
+                     use a flat end mill or rectangular tabs",
+                    ctx.tool.number,
+                    ctx.tool.name,
+                    ctx.tool.cutter.kind_name()
+                ),
+            );
+        }
         // The cut's width: a flat end mill's diameter, or with isolation passes (M5.9) the
         // tool's width at the depth, which is also a V-bit's or an engraver's.
         let isolation = isolation::Passes::of(
@@ -481,19 +502,6 @@ impl Strategy for Profile {
                     "{step} is more than the flute length {}",
                     ctx.tool.flute_length
                 ),
-            );
-        }
-        // Triangular tabs (D149) are cut from M2k.3 on; until then they are refused, never cut
-        // as rectangles (rule 2).
-        if let Some(Tabs {
-            shape: TabShape::Triangle,
-            ..
-        }) = self.tabs
-        {
-            return err(
-                code::UNSUPPORTED,
-                "/kind/profile/tabs/shape",
-                "triangular tabs are not supported yet; use `rect`".to_owned(),
             );
         }
         // Tabs thinner than asked for, because the stock ends above the profile's bottom.
@@ -533,6 +541,7 @@ impl Strategy for Profile {
             }
             None => None,
         };
+        let triangle = self.tabs.is_some_and(|t| t.shape == TabShape::Triangle);
         let levels = levels(top, bottom, step, tab_top).ok_or_else(|| {
             StrategyError::new(
                 code::TOO_LARGE,
@@ -1189,6 +1198,36 @@ impl Strategy for Profile {
                     .to_owned(),
             );
         }
+        // Triangular tabs (D149): the flanks of every loop's tabs, climbed and descended at
+        // feed, so none steeper than the tool may ramp into material.
+        let mut flanks: Vec<Option<tabs::Flanks>> = Vec::with_capacity(paths.len());
+        if let (true, Some(t)) = (triangle, &self.tabs) {
+            let mut shortest = f64::INFINITY;
+            for (path, own) in paths.iter().zip(&all_tabs) {
+                let mut own = own.clone();
+                own.sort_by(|a, b| a.s0.total_cmp(&b.s0));
+                let f = tabs::Flanks::new(path, &own);
+                if let Some(f) = &f {
+                    shortest = shortest.min(f.shortest());
+                }
+                flanks.push(f);
+            }
+            let angle = m::atan2(t.height, shortest).to_degrees();
+            let limit = ctx.tool.ramp_limit();
+            if shortest.is_finite() && angle > limit {
+                return err(
+                    code::INVALID_VALUE,
+                    "/kind/profile/tabs/shape",
+                    format!(
+                        "triangular tabs {} mm wide and {} mm high have flanks of {angle:.3}°, \
+                         steeper than the ramp limit of tool T{} ({limit}°: its \
+                         max_ramp_angle, or 0° for a tool that does not cut at its centre); \
+                         make the tabs wider or lower, or use rectangular tabs",
+                        t.width, t.height, ctx.tool.number
+                    ),
+                );
+            }
+        }
         let mut chains = Vec::new();
         for (gi, path) in paths.iter().enumerate() {
             let total = path.length();
@@ -1214,9 +1253,37 @@ impl Strategy for Profile {
                     Some((t, ([0.0, 0.0], [0.0, 0.0])))
                 })
                 .collect();
+            // Triangular tabs (D149): every level is one round of the loop from the first
+            // tab's end, below the tab top over the tabs' flanks.
+            let triangles = flanks.get(gi).and_then(Option::as_ref);
             let mut prev = ctx.stock.max.z.max(top);
             for &z in &levels {
                 let below_tabs = tab_top.is_some_and(|t| z < t - EPS) && !spans.is_empty();
+                if let (Some(triangles), Some(t_top)) = (triangles, tab_top) {
+                    // Above the tab top the flanks lie below the level: one plain round.
+                    let (points, bends) = if below_tabs {
+                        triangles.level(z, bottom, t_top)
+                    } else {
+                        triangles.round(z)
+                    };
+                    chains.push(Chain {
+                        points,
+                        bends,
+                        // The tool enters at a tab's foot, beside its flank.
+                        material_top: if below_tabs { prev.max(t_top) } else { prev },
+                        enters_material: true,
+                        dwell: None,
+                        group: gi,
+                        entry_room: 0.0,
+                        waste,
+                        lead_room: [0.0, 0.0],
+                        line_room: [0.0, 0.0],
+                        feed_scale: Vec::new(),
+                        power: Vec::new(),
+                    });
+                    prev = z;
+                    continue;
+                }
                 // Below the tab top, each stretch is entered beside a tab, whose top is the
                 // highest material under the tool there.
                 let one = [(whole.clone(), whole_rooms)];

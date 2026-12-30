@@ -38,11 +38,26 @@
 //! wall of the cut, [`probe`] inside the slot (on the wall itself the end discs only touch),
 //! it is the wall the tab holds. Whether the tab also joins the part to the stock is not a
 //! matter of the tab alone: `land` looks at the material as a whole.
+//!
+//! Triangular tabs (D149, [`Flanks`]). A triangular tab's section along the loop is a triangle
+//! on its span, from the bottom at both ends to the tab top at the middle. Below the tab top
+//! each level is one round of the loop, from the first tab's end (so an entry ramps along the
+//! level stretch after it, as on a rectangular tab's stretch): the tip runs at the level,
+//! and where a flank lies above it, climbs the flank at feed to the tab top at the tab's middle
+//! and descends the other, along the exact loop (an arc of it a helix), the height linear in the
+//! length cut. So a flank's slope is the tab height over the length of half the tab as cut,
+//! which the operation checks against the tool's ramp limit. Placement and the measure are
+//! those of a rectangular tab on the same span: at the bottom the triangle is as wide as the
+//! span, and the measure judges the wall a tab keeps there.
 
+use crate::Bend;
+use crate::track::Bend2;
 use crate::track::LINEARIZE_TOL;
 use crate::track::Traced;
+use crate::track::Track;
 use pathcraft_geom::Cancel;
 use pathcraft_geom::Vec2;
+use pathcraft_geom::Vec3;
 use pathcraft_geom::m;
 use pathcraft_job::Tabs;
 
@@ -61,6 +76,7 @@ pub(super) const MAX_WORK: usize = 200_000_000;
 
 /// Lengths closer than this (mm) are equal.
 const EPS: f64 = 1e-9;
+const TAU: f64 = 2.0 * m::PI;
 /// Corners of the loop within this length (mm) of it are one turn: an arc too small to be cut
 /// as one (`track::ARC_MIN_RADIUS`) is a row of them.
 const CLUSTER: f64 = 0.1;
@@ -1030,6 +1046,244 @@ pub(super) fn held(h: &Hold, work: &mut usize) -> Result<f64, TabError> {
         }
     }
     Ok(sum)
+}
+
+/// The flanks of the triangular tabs of one closed loop (D149), on the exact path the tool
+/// cuts: tab k rises along `rise[k]` from its start to its middle and descends along
+/// `fall[k]` to its end; `flat[k]` runs from its end to the next tab's start (the last one's
+/// round to the first's). The height is linear in the length cut, so a flank's slope is the
+/// tab height over its own length.
+#[derive(Debug, Clone)]
+pub(super) struct Flanks {
+    rise: Vec<Track>,
+    fall: Vec<Track>,
+    flat: Vec<Track>,
+}
+
+impl Flanks {
+    /// The flanks of `tabs`, the loop's tabs on their own in loop order; `None` without a tab.
+    pub fn new(path: &Traced, tabs: &[Span]) -> Option<Flanks> {
+        let first = tabs.first()?;
+        let total = path.length();
+        let mut out = Flanks {
+            rise: Vec::with_capacity(tabs.len()),
+            fall: Vec::with_capacity(tabs.len()),
+            flat: Vec::with_capacity(tabs.len()),
+        };
+        let piece = |s0: f64, s1: f64| {
+            if s1 > s0 + EPS {
+                path.stretch(path.locate(s0), path.locate(s1))
+            } else {
+                Track::at(path.locate(s0).p)
+            }
+        };
+        for (k, span) in tabs.iter().enumerate() {
+            let middle = 0.5 * (span.s0 + span.s1);
+            let next = tabs.get(k + 1).map_or(first.s0 + total, |t| t.s0);
+            out.rise.push(piece(span.s0, middle));
+            out.fall.push(piece(middle, span.s1));
+            out.flat.push(piece(span.s1, next));
+        }
+        Some(out)
+    }
+
+    /// The flanks of every tab from the second one on, then the first one's: the tabs that
+    /// follow each `flat` in turn.
+    fn after(&self) -> impl Iterator<Item = (&Track, &Track)> {
+        let pairs = || self.rise.iter().zip(&self.fall);
+        pairs().skip(1).chain(pairs().take(1))
+    }
+
+    /// The shortest flank's length along the cut (mm): the steepest flank's.
+    pub fn shortest(&self) -> f64 {
+        self.rise
+            .iter()
+            .chain(&self.fall)
+            .map(|t| lengths(t).iter().sum::<f64>())
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// The whole loop at `z`, from the first tab's end round to it again.
+    pub fn round(&self, z: f64) -> (Vec<Vec3>, Vec<Bend>) {
+        let mut points: Vec<Vec3> = Vec::new();
+        let mut bends: Vec<Bend> = Vec::new();
+        for (flat, (rise, fall)) in self.flat.iter().zip(self.after()) {
+            for track in [flat, rise, fall] {
+                let (pts, bs) = track.lift(z);
+                join(&mut points, &mut bends, pts, bs);
+            }
+        }
+        (points, bends)
+    }
+
+    /// One level `z` of the loop, from the first tab's end round to it again: at `z`,
+    /// except where a tab's flank lies above `z` (the triangle from `bottom` at the tab's ends
+    /// to `top` at its middle): there the tip rises along the first flank to `top` and
+    /// descends the second one, as straight or helical feed moves along the loop.
+    pub fn level(&self, z: f64, bottom: f64, top: f64) -> (Vec<Vec3>, Vec<Bend>) {
+        // How far up the flanks the level lies.
+        let f = if top > bottom {
+            ((z - bottom) / (top - bottom)).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let z = z.max(bottom);
+        let mut points: Vec<Vec3> = Vec::new();
+        let mut bends: Vec<Bend> = Vec::new();
+        for (flat, (rise, fall)) in self.flat.iter().zip(self.after()) {
+            let (before, up) = split(rise, f * lengths(rise).iter().sum::<f64>());
+            let (down, after) = split(fall, (1.0 - f) * lengths(fall).iter().sum::<f64>());
+            for (track, z0, z1) in [
+                (flat, z, z),
+                (&before, z, z),
+                (&up, z, top),
+                (&down, top, z),
+                (&after, z, z),
+            ] {
+                let (pts, bs) = ramp(track, z0, z1);
+                join(&mut points, &mut bends, pts, bs);
+            }
+        }
+        (points, bends)
+    }
+}
+
+/// Appends the moves `pts`, `bs` to `points`, `bends`, joined by a straight move where they
+/// start elsewhere.
+fn join(points: &mut Vec<Vec3>, bends: &mut Vec<Bend>, pts: Vec<Vec3>, bs: Vec<Bend>) {
+    let mut pts = pts.into_iter();
+    let Some(first) = pts.next() else { return };
+    match points.last() {
+        None => points.push(first),
+        Some(last) if (first - *last).length() <= EPS => {}
+        Some(_) => {
+            points.push(first);
+            bends.push(Bend::Straight);
+        }
+    }
+    points.extend(pts);
+    bends.extend(bs);
+}
+
+/// The plane length of each move of `track` (an arc's own length).
+fn lengths(track: &Track) -> Vec<f64> {
+    track
+        .pts
+        .windows(2)
+        .zip(&track.bends)
+        .map(|(w, bend)| match (w, bend) {
+            ([a, b], Bend2::Arc { center, ccw }) => {
+                sweep(*a, *b, *center, *ccw) * (*a - *center).length()
+            }
+            ([a, b], _) => (*b - *a).length(),
+            _ => 0.0,
+        })
+        .collect()
+}
+
+/// The angle (rad, 0 to a full turn) an arc about `center` turns from `a` to `b`.
+fn sweep(a: Vec2, b: Vec2, center: Vec2, ccw: bool) -> f64 {
+    let (r0, r1) = (a - center, b - center);
+    let turn = if ccw {
+        m::atan2(r1.y, r1.x) - m::atan2(r0.y, r0.x)
+    } else {
+        m::atan2(r0.y, r0.x) - m::atan2(r1.y, r1.x)
+    };
+    turn.rem_euclid(TAU)
+}
+
+/// `track` divided at the length `u` along it (an arc divided on its circle): the part before
+/// and the part after.
+fn split(track: &Track, u: f64) -> (Track, Track) {
+    let (Some(first), Some(last)) = (track.first(), track.last()) else {
+        return (track.clone(), track.clone());
+    };
+    if u <= EPS {
+        return (Track::at(first), track.clone());
+    }
+    let mut c = 0.0;
+    for (k, len) in lengths(track).into_iter().enumerate() {
+        if c + len < u - EPS {
+            c += len;
+            continue;
+        }
+        let (Some(&a), Some(&b), Some(&bend)) =
+            (track.pts.get(k), track.pts.get(k + 1), track.bends.get(k))
+        else {
+            break;
+        };
+        let t = if len > EPS {
+            ((u - c) / len).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let q = if (1.0 - t) * len <= EPS {
+            b
+        } else {
+            match bend {
+                Bend2::Straight => a + (b - a) * t,
+                Bend2::Arc { center, ccw } => {
+                    let phi = t * sweep(a, b, center, ccw) * if ccw { 1.0 } else { -1.0 };
+                    let r = a - center;
+                    let (sin, cos) = (m::sin(phi), m::cos(phi));
+                    center + Vec2::new(r.x * cos - r.y * sin, r.x * sin + r.y * cos)
+                }
+            }
+        };
+        let mut head = Track {
+            pts: track.pts.get(..=k).unwrap_or(&[]).to_vec(),
+            bends: track.bends.get(..k).unwrap_or(&[]).to_vec(),
+        };
+        let mut tail = Track::at(q);
+        if (q - a).length() > EPS {
+            head.pts.push(q);
+            head.bends.push(bend);
+        } else {
+            tail = Track::at(a);
+        }
+        if (b - q).length() > EPS {
+            tail.pts.push(b);
+            tail.bends.push(bend);
+        }
+        tail.pts.extend(track.pts.get(k + 2..).unwrap_or(&[]));
+        tail.bends.extend(track.bends.get(k + 1..).unwrap_or(&[]));
+        return (head, tail);
+    }
+    (track.clone(), Track::at(last))
+}
+
+/// `track` lifted from height `z0` at its start to `z1` at its end, the height linear in the
+/// length along its moves (an arc's own length, so a rising arc is a helix).
+fn ramp(track: &Track, z0: f64, z1: f64) -> (Vec<Vec3>, Vec<Bend>) {
+    let lengths = lengths(track);
+    let total: f64 = lengths.iter().sum();
+    let n = track.pts.len();
+    let mut points = Vec::with_capacity(n);
+    let mut c = 0.0;
+    for (k, p) in track.pts.iter().enumerate() {
+        let z = if k + 1 == n {
+            z1
+        } else if total > EPS {
+            z0 + (z1 - z0) * (c / total).clamp(0.0, 1.0)
+        } else {
+            z0
+        };
+        points.push(Vec3::new(p.x, p.y, z));
+        c += lengths.get(k).copied().unwrap_or(0.0);
+    }
+    let bends = track
+        .bends
+        .iter()
+        .zip(&points)
+        .map(|(b, p)| match *b {
+            Bend2::Straight => Bend::Straight,
+            Bend2::Arc { center, ccw } => Bend::Arc {
+                center: Vec3::new(center.x, center.y, p.z),
+                ccw,
+            },
+        })
+        .collect();
+    (points, bends)
 }
 
 #[cfg(test)]

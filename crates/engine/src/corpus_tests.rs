@@ -367,6 +367,11 @@ const ENTRIES_2D: &[Entry] = &[
             )
         }),
     },
+    Entry {
+        // The plate of 06-profile-plate with four triangular tabs (D149, M2k.3).
+        name: "54-profile-triangle-tabs",
+        part: Source::Dxf(|| dxf(4, &[rounded_rect(0.0, 0.0, 80.0, 50.0, 8.0)], &[])),
+    },
 ];
 
 /// Appends the triangle `t` of `vs`, its corners reordered if needed so that its normal points
@@ -4646,6 +4651,53 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
                         .flat_map(|ch| ch.points.iter().map(|q| q.z))
                         .fold(f64::INFINITY, f64::min)
                 });
+                let near = |a: pathcraft_geom::Vec2, b: Vec3| {
+                    (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9
+                };
+                // Triangular tabs (D149): the lowest level is one round of the loop, which
+                // leaves the bottom where a tab starts, reaches the tab top at its middle and
+                // is back at the bottom where it ends.
+                if t.shape == pathcraft_job::TabShape::Triangle {
+                    let rounds: Vec<_> = plan
+                        .toolpath
+                        .chains
+                        .iter()
+                        .filter(|ch| ch.points.iter().any(|q| (q.z - bottom).abs() < 1e-9))
+                        .collect();
+                    let top = bottom + t.height;
+                    for tab in &ours {
+                        assert!((tab.top - top).abs() < 1e-12);
+                        let (first, last) = (tab.span[0], *tab.span.last().unwrap());
+                        // The span's middle, half its length along it.
+                        let mut middle = first;
+                        let mut left = 0.5 * t.width;
+                        for w in tab.span.windows(2) {
+                            let len = (w[1] - w[0]).length();
+                            if len >= left {
+                                middle = w[0] + (w[1] - w[0]) * (left / len);
+                                break;
+                            }
+                            left -= len;
+                        }
+                        let on = |p: pathcraft_geom::Vec2, z: f64| {
+                            rounds.iter().any(|ch| {
+                                ch.points
+                                    .iter()
+                                    .any(|q| near(p, *q) && (q.z - z).abs() < 1e-9)
+                            })
+                        };
+                        assert!(on(first, bottom), "{what}: no round leaves {first:?}");
+                        assert!(on(last, bottom), "{what}: no round returns at {last:?}");
+                        assert!(
+                            rounds.iter().any(|ch| ch.points.iter().any(|q| {
+                                (q.xy() - middle).length() < 1e-6 && (q.z - top).abs() < 1e-9
+                            })),
+                            "{what}: no round reaches the tab top at {middle:?}"
+                        );
+                        compared += 1;
+                    }
+                    continue;
+                }
                 let stretches: Vec<_> = plan
                     .toolpath
                     .chains
@@ -4653,9 +4705,6 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
                     .filter(|ch| ch.points.iter().all(|q| (q.z - bottom).abs() < 1e-9))
                     .collect();
                 assert_eq!(stretches.len(), ours.len(), "{what}: one stretch per tab");
-                let near = |a: pathcraft_geom::Vec2, b: Vec3| {
-                    (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9
-                };
                 for tab in &ours {
                     assert!(tab.radius > 0.0 && (tab.top - (bottom + t.height)).abs() < 1e-12);
                     let (first, last) = (tab.span[0], *tab.span.last().unwrap());

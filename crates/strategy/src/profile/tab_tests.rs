@@ -1765,23 +1765,3 @@ fn tabs_on_an_open_curve_are_refused() {
     let e = plan(&with_tabs(2, 1.2), &c).unwrap_err();
     assert!(e.pointer.ends_with("/kind/profile/tabs/width"), "{e:?}");
 }
-
-/// Triangular tabs (D149) are refused by name until the profile cuts them (M2k.3), never cut as
-/// rectangles.
-#[test]
-fn triangular_tabs_are_refused_until_they_are_cut() {
-    let mut k = with_tabs(2, 8.0);
-    if let OpKind::Profile(p) = &mut k {
-        p.tabs = p.tabs.map(|t| Tabs {
-            shape: pathcraft_job::TabShape::Triangle,
-            ..t
-        });
-    }
-    let e = plan(&k, &ctx(vec![rect(0.0, 0.0, 40.0, 20.0)])).unwrap_err();
-    assert_eq!(e.code, code::UNSUPPORTED);
-    assert!(
-        e.pointer.ends_with("/kind/profile/tabs/shape"),
-        "{}",
-        e.pointer
-    );
-}
