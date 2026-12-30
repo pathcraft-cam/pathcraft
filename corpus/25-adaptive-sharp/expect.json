@@ -4,7 +4,7 @@
       "floors": {
         "max_gouge_mm": 0.0,
         "max_leftover_mm": 3.0,
-        "max_warnings": 15.0,
+        "max_warnings": 13.0,
         "min_coverage_pct": 99.83870023419203
       }
     },
@@ -12,7 +12,7 @@
       "floors": {
         "max_gouge_mm": 0.0,
         "max_leftover_mm": 3.0,
-        "max_warnings": 15.0,
+        "max_warnings": 13.0,
         "min_coverage_pct": 99.83870023419203
       }
     },
@@ -20,7 +20,7 @@
       "floors": {
         "max_gouge_mm": 0.0,
         "max_leftover_mm": 3.0,
-        "max_warnings": 16.0,
+        "max_warnings": 14.0,
         "min_coverage_pct": 99.83909055425448
       },
       "golden": false
@@ -29,7 +29,7 @@
   "floors": {
     "max_gouge_mm": 0.0,
     "max_leftover_mm": 3.0,
-    "max_warnings": 15.0,
+    "max_warnings": 13.0,
     "min_coverage_pct": 99.83870023419203
   },
   "job": "job.json",
