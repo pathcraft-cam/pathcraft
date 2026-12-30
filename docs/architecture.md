@@ -880,14 +880,15 @@ centred at (k + ½)·L/n and spans `width` along the loop.
   `line_room` 0).
 * **A cut-out without tabs (D191; planned, M2o.18).** A profile that cuts a part free, with no
   tabs and no skin left under it (its bottom reaches the stock's underside), is reported by the
-  generator as a `part_not_held` warning with its location, naming the operation and the piece
-  it frees. It is a warning: a part held by tape or a vacuum table is cut this way on purpose,
+  generator as a `cut_free_without_hold` warning with its location, naming the operation and
+  the piece it frees. It is a warning: a part held by tape or a vacuum table is cut this way on purpose,
   and the job still runs. Why: a part thrown at the tool is what the tab checks exist to
   prevent, and since the frame of such a cut is `scrap`, an info (D162), nothing else says the
-  part comes loose. The code is the oracle's for a part its declared tabs do not hold
-  (oracle.md §2, step 4b); that finding judges jobs with tabs and is unchanged, and whether
-  the oracle also reports a cut-out without tabs is the owner's to decide in the oracle's
-  paths. Rejected: silence apart from the `scrap` info.
+  part comes loose. The code is the generator's own: the oracle's `part_not_held` (oracle.md
+  §2, step 4b) judges a part its declared tabs do not hold and is unchanged, and the two stay
+  apart (D33), so a count of the oracle's finding never changes meaning through a generator
+  warning. Whether the oracle also reports a cut-out without tabs is the owner's to decide in
+  the oracle's paths. Rejected: silence apart from the `scrap` info.
 
 * **Tab shape (D149, the owner, 2026-12-27).** `tabs.shape` is `rect` (default) or
   `triangle`. A triangular tab's section along the loop is a triangle on the tab's span: it
