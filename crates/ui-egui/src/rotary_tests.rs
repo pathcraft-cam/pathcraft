@@ -61,6 +61,11 @@ pub(crate) fn box_stl(lo: [f32; 3], hi: [f32; 3]) -> Vec<u8> {
 /// its A axis, from a 30 × 30 block: facing `a0` at A = 0 and `a90` at A = 90, and `plain`,
 /// whose tool axis the file leaves out. `edit` changes the job first.
 pub(crate) fn bar(edit: impl Fn(&mut Value)) -> Harness<'static, Shell> {
+    bar_sized(TALL, edit)
+}
+
+/// [`bar`] in a window of `size`.
+pub(crate) fn bar_sized(size: [f32; 2], edit: impl Fn(&mut Value)) -> Harness<'static, Shell> {
     let stl = box_stl([0.0, -12.0, -12.0], [20.0, 12.0, 12.0]);
     let mut host = MemHost::default();
     host.files.insert(BAR_PATH.to_owned(), stl.clone());
@@ -68,7 +73,7 @@ pub(crate) fn bar(edit: impl Fn(&mut Value)) -> Harness<'static, Shell> {
     let m = pathcraft_job::Machine::from_json(ROTARY_MACHINE).unwrap();
     machines.insert(m.id.clone(), m);
     let shell = Shell::new(Box::new(EngineDispatch::over(Box::new(host), machines)));
-    let mut h = harness_sized(shell, TALL);
+    let mut h = harness_sized(shell, size);
     let feeds = json!({ "rpm": 18000, "cut": 1000, "plunge": 300 });
     let face = |id: &str, a: Option<f64>| {
         let mut op = json!({ "id": id, "tool": "t", "kind": { "facing": {} }, "feeds": feeds,

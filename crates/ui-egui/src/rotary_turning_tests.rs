@@ -280,3 +280,43 @@ fn the_view_draws_the_wrapped_drawing_on_its_cylinder() {
     crate::view3d::buffers::build(&s).unwrap();
     assert!(s.bounds().is_some());
 }
+
+/// M2b.8 on a rotary setup, where the Toolpaths tab has sixteen Add buttons: at 1100 px and
+/// up the ribbon keeps its height and its groups stand in one row inside the window (the
+/// buttons with or without their texts, whichever fits), Add rotary among them.
+#[test]
+fn the_toolpaths_tab_of_a_rotary_setup_fits_in_one_row() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    for size in [[1100.0, 700.0], [1280.0, 800.0], [1920.0, 1080.0]] {
+        let mut h = crate::rotary_tests::bar_sized(size, |_| {});
+        click(&mut h, "Toolpaths");
+        h.run();
+        let ribbon = h.state().regions().ribbon;
+        assert!(
+            (ribbon.height() - crate::theme::size::RIBBON_PANEL).abs() < 0.5,
+            "{size:?}: {ribbon:?}"
+        );
+        let names: Vec<egui::Rect> = ["Add 2D", "Add 3D", "Add rotary", "Add laser"]
+            .iter()
+            .map(|name| {
+                h.query_all_by_label(name)
+                    .filter(|n| n.accesskit_node().role() == Role::Label)
+                    .map(|n| n.rect())
+                    .find(|r| ribbon.contains_rect(*r))
+                    .unwrap_or_else(|| panic!("{size:?}: no group {name}"))
+            })
+            .collect();
+        for r in &names {
+            assert!(r.right() <= size[0], "{size:?}: a group runs off at {r:?}");
+            assert!(
+                (r.top() - names[0].top()).abs() < 0.5,
+                "{size:?}: {names:?}"
+            );
+        }
+        for (_, label) in crate::ribbon::OP_KINDS {
+            let b = h.get_by_label(label).rect();
+            assert!(b.right() <= size[0], "{size:?}: {label} at {b:?}");
+        }
+    }
+}
