@@ -1,7 +1,7 @@
 {
   "blind_spot": "Heightmap blind spot: a defect that contains no cell centre is missed by the grid. Gouges are also checked without the grid (exact part check); for leftover and coverage the blind spot remains (up to half a cell wide on walls parallel to the grid), and the achievable surface counts a strip up to half a cell diagonal wide along walls as out of the tool's reach.",
   "counts": {
-    "unexpected_leftover": 15
+    "unexpected_leftover": 13
   },
   "engagement": {
     "edge_offset_mm": 0.03535533905932738,
@@ -30,7 +30,7 @@
   "files": [
     {
       "counts": {
-        "unexpected_leftover": 15
+        "unexpected_leftover": 13
       },
       "moves": 1029,
       "name": "T1",
@@ -47,10 +47,10 @@
       ],
       "code": "unexpected_leftover",
       "column": 0,
-      "detail": "area_mm2=2.3150000000000004",
+      "detail": "area_mm2=2.8625000000000007",
       "file": 0,
       "line": 0,
-      "message": "unexpected leftover: 2.3150000000000004 mm², up to 3 mm above the target",
+      "message": "unexpected leftover: 2.8625000000000007 mm², up to 3 mm above the target",
       "severity": "warn",
       "value": 3.0
     },
@@ -197,40 +197,10 @@
       ],
       "code": "unexpected_leftover",
       "column": 0,
-      "detail": "area_mm2=0.0025000000000000005",
+      "detail": "area_mm2=0.7150000000000002",
       "file": 0,
       "line": 0,
-      "message": "unexpected leftover: 0.0025000000000000005 mm², up to 3 mm above the target",
-      "severity": "warn",
-      "value": 3.0
-    },
-    {
-      "at": [
-        16.875,
-        31.475,
-        0.0
-      ],
-      "code": "unexpected_leftover",
-      "column": 0,
-      "detail": "area_mm2=0.005000000000000001",
-      "file": 0,
-      "line": 0,
-      "message": "unexpected leftover: 0.005000000000000001 mm², up to 3 mm above the target",
-      "severity": "warn",
-      "value": 3.0
-    },
-    {
-      "at": [
-        16.925,
-        31.575000000000003,
-        0.0
-      ],
-      "code": "unexpected_leftover",
-      "column": 0,
-      "detail": "area_mm2=0.5400000000000001",
-      "file": 0,
-      "line": 0,
-      "message": "unexpected leftover: 0.5400000000000001 mm², up to 3 mm above the target",
+      "message": "unexpected leftover: 0.7150000000000002 mm², up to 3 mm above the target",
       "severity": "warn",
       "value": 3.0
     },
@@ -269,7 +239,7 @@
     "achievable_surface": true,
     "cell_coarsened": false,
     "cell_mm": 0.05,
-    "coverage_pct": 99.86670569867292,
+    "coverage_pct": 99.83879781420765,
     "fk_subdivision_mm": 0.0,
     "grid_cells": 1286400,
     "ignored_leftover_area_mm2": 0.0,
