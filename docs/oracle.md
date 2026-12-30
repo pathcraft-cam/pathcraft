@@ -998,7 +998,8 @@ pub trait HeightField: StockModel {
      such as a profile's holding tab. The shape is a `Polygon` in the XY plane (even-odd) or a
      `Tab { span, radius }`: the points within `radius` of the tool-centre path `span` that lie
      farther than `radius` from both its ends (the slot over the tab, minus the discs the tool
-     cuts at the ends of the stretches beside it). A region excuses `q` if `q` lies inside its
+     cuts at the ends of the stretches beside it), or a `TriangleTab { span, radius, base }`,
+     the same footprint for a triangular tab (step 4d). A region excuses `q` if `q` lies inside its
      shape and `stock_h[q] ≤ top + scallop_max + tol.leftover` (`top: None`: any height). An excused cell counts as covered, and its leftover is still
      *reported* (`ignored_leftover`, a metric with its area and its height above the target), so a strategy cannot quietly excuse
      itself. Above `top` the cell is judged as everywhere else, its excess measured from `top`.
@@ -1008,7 +1009,8 @@ pub trait HeightField: StockModel {
      (`oracle/tests/ignore_regions.rs`). The tabs come from the verification reference
      (`reference::tabs`, D47), which rebuilds each profile's tool-centre loops from the job and
      the placement rule of architecture §3, and the engine passes them as `Tab` regions with
-     the tab's top. A job declares regions of its own as well (D141, architecture §3): a
+     the tab's top (a triangular tab, which the reference reads from `tabs.shape`, as a
+     `TriangleTab` with the tab's bottom as well). A job declares regions of its own as well (D141, architecture §3): a
      setup's `verify_ignore` lists polygons in the workpiece XY plane, each with an optional
      `top`, for material it leaves on purpose (the frame around a 3D part cut out with tabs),
      and the engine passes each as a `Polygon` region with that top, as it passes a tab. Like
@@ -1142,6 +1144,45 @@ pub trait HeightField: StockModel {
    * **Rejected: keep the warning.** It is false for these users and lowers their coverage.
 
    Tests: `oracle/tests/tab_hold.rs` (scrap section).
+4d. **Triangular tabs** (D149, D150). A tab whose job says `tabs.shape: triangle` is declared as
+   a `TriangleTab { span, radius, base }` region with the tab's top: its section along the
+   tool-centre span is a triangle, from `base` (the operation's bottom) at both ends of the
+   span to the top at the middle of its length. *The tab's material* is what a flat end mill of
+   `radius` leaves with its tip on that triangle: the tool at a point of the span cuts every
+   point within its radius down to the triangle's height there, so the material at `q` stands
+   at the triangle's lowest height over the stretches of the span within `radius` of `q`
+   (`IgnoreRegion::tab_surface`; the height is linear on either side of one peak, so the lowest
+   is at an end of such a stretch). On the tool-centre line the material therefore stands
+   below the triangle, by the triangle's drop over `radius` along the span, and it reaches the
+   triangle at the slot's edges; within `radius` of the span's ends there is none (the `Tab`
+   footprint). Three rules follow:
+   * **Cut below it: `gouge`, blocking** (D150, the owner, 2026-12-27). A cell of the footprint
+     that a move cut, with final stock more than `tol.gouge` below the tab's material (no
+     higher than the stock stood at the start, and counted down to `base` only), is a `gouge`
+     with detail `triangular tab`: one finding per move, at its deepest cell, the depth as the
+     value. A cell within `tol.gouge` of the material's surface across the span is none, as a
+     cell that near the part's surface is none (step 3b): its stock stands no lower than the
+     material `tol.gouge` nearer the span (`IgnoreRegion::tab_floor`). At the slot's edges the
+     material falls off steeply towards the span, so the few µm between an arc and its chords
+     would otherwise read as a deep cut (0.02 mm on the 13 mm arc of the test). Why a block: a flank cut too low weakens the tab with no further sign, where a
+     rectangular tab cut low shows in the hold check. It reuses `tol.gouge`; the tab is
+     material the job asks to keep, as the part is.
+   * **Left above it: as at a rectangular tab.** Leftover in the footprint is excused up to the
+     tab's top and reported as `ignored_leftover`, above the top it is judged as everywhere
+     else (step 4). A tab the program leaves rectangular passes.
+   * **Held** (step 4b). The material of a triangular tab nowhere stands at its top across the
+     slot, so the hold check takes a cell of the footprint for material at the tab's top when
+     it stands as the triangle says: final stock within `tol.gouge` of the tab's material, as
+     for the gouge, where the material and the stock both stand more than `tol.gouge` above
+     `base`. Every other cell keeps its height. A triangular tab cut low does not hold, and one no wider than the tool has no
+     material on the tool-centre line, bridges nothing and has its part reported, as a
+     rectangular one. For scrap (step 4c) its body counts as cut through, as a `Tab`'s.
+
+   The model is a flat end mill's; the reference refuses any other cutter for a 2D job. Where
+   a loop comes back within `radius` of a tab outside its span (a turn tighter than the tool,
+   which the placement rule keeps tabs off), the cut there is reported as a gouge of the tab.
+   A region with a base that is not finite and below its top is `invalid_input`. Tests:
+   `oracle/tests/tab_hold.rs` (triangular section).
 5. **Report** (JSON, deterministic): pass/fail, counts and the worst instances of every check,
    coverage `%` (ungouged cells within tolerance of the target or the achievable surface, whichever
    is higher, normal to the part's surface, or excused by an ignore region; with target faces, of the target's cells; scrap, step 4c, left out), removed volume, max gouge, max leftover,

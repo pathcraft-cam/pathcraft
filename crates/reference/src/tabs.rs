@@ -18,6 +18,11 @@
 //! centred at (k + ½)·Lᵢ/n along them; its seats lie within its runs. A region that owns no edge
 //! of a loop gets no tab on it.
 //!
+//! A tab's section along its span is the job's `tabs.shape` (D149): `rect`, the tab's height
+//! over the whole span, or `triangle`, from the operation's bottom at both ends of the span to
+//! the tab's top at the middle of its length. Every tab carries its shape and its bottom, and
+//! the oracle judges a triangular tab's flanks (D150; oracle.md §2 step 4d).
+//!
 //! Where the rule leaves a choice open, this module decides it as written here, and a tab the
 //! strategy places otherwise is reported as unexpected leftover beside the span rebuilt here,
 //! never excused: which of two equally long edges a shared loop starts on follows the vertex
@@ -45,6 +50,7 @@ use pathcraft_job::CutDirection;
 use pathcraft_job::Job;
 use pathcraft_job::OpKind;
 use pathcraft_job::ProfileSide;
+use pathcraft_job::TabShape;
 
 /// Arcs of the tool-centre loop become straight edges within this distance (mm): the arc
 /// tolerance of the safe common subset (architecture §3).
@@ -106,6 +112,14 @@ pub struct TabRegion {
     pub radius: f64,
     /// The tab's top: the operation's bottom plus the tab height.
     pub top: f64,
+    /// The tab's bottom: the operation's bottom, which a triangular tab rises from at both
+    /// ends of its span.
+    pub bottom: f64,
+    /// The tab's section along the span, as the job says (`tabs.shape`, D149). A `Triangle`
+    /// rises from `bottom` at both ends of `span` to `top` at the middle of its length; its
+    /// material is what a flat end mill leaves with its tip on that triangle, and the oracle
+    /// judges cuts below it (D150, oracle.md §2 step 4d).
+    pub shape: TabShape,
 }
 
 /// The tabs of every enabled profile operation of setup `setup`, in operation order and loop
@@ -214,6 +228,8 @@ pub fn setup_tabs<'p>(
                 span,
                 radius,
                 top: bottom + tabs.height,
+                bottom,
+                shape: tabs.shape,
             }));
         }
     }

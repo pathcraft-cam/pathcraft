@@ -12,6 +12,12 @@
 //! the edge is a part cut free. Material is only ever removed, so the final stock is the stock
 //! in which a part is least held.
 //!
+//! A triangular tab (D149; oracle.md §2 step 4d) nowhere stands at its top across the slot. A
+//! cell of its footprint that stands as its triangle says (within `slack` of the tab's
+//! material, [`IgnoreRegion::tab_floor`], where the material and the cell both stand more than
+//! `slack` above the tab's base) is material at the tab's top; every other cell keeps its
+//! height.
+//!
 //! Source: connected-component labelling of a thresholded image by flood fill with
 //! 4-connectivity (Rosenfeld and Pfaltz, "Sequential operations in digital picture processing",
 //! J. ACM 13(4), 1966). The thresholds of all tab tops are taken in descending order in one
@@ -23,7 +29,6 @@
 
 use crate::heightmap::Heightmap;
 use crate::input::IgnoreRegion;
-use crate::input::RegionShape;
 use crate::input::segment_d2;
 use pathcraft_geom::Cancel;
 use pathcraft_geom::Cancelled;
@@ -62,6 +67,50 @@ impl From<Cancelled> for HoldError {
     }
 }
 
+/// The cells of a triangular tab's footprint with its material there and the lowest final stock
+/// still within `slack` of it ([`IgnoreRegion::tab_floor`]): `(cell index, surface, floor)`,
+/// row-major. Empty for every other region.
+pub(crate) fn triangle_cells(
+    g: &crate::heightmap::Grid,
+    region: &IgnoreRegion,
+    slack: f64,
+    cancel: &Cancel,
+) -> Result<Vec<(usize, f64, f64)>, Cancelled> {
+    let mut out = Vec::new();
+    let (Some((span, radius)), Some(_)) = (region.tab(), region.triangle()) else {
+        return Ok(out);
+    };
+    let (mut x0, mut x1, mut y0, mut y1) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for p in span {
+        x0 = x0.min(p[0]);
+        x1 = x1.max(p[0]);
+        y0 = y0.min(p[1]);
+        y1 = y1.max(p[1]);
+    }
+    let (i_lo, i_hi) = g.i_range(x0 - radius, x1 + radius);
+    let (j_lo, j_hi) = g.j_range(y0 - radius, y1 + radius);
+    for j in j_lo..j_hi {
+        cancel.check()?;
+        for i in i_lo..i_hi {
+            if let Some((surface, floor)) = region.tab_floor(g.cx(i), g.cy(j), slack) {
+                out.push((j * g.nx + i, surface, floor));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The smallest `f32` not below `v`.
+fn f32_at_least(v: f64) -> f32 {
+    let f = v as f32;
+    if f64::from(f) < v { f.next_up() } else { f }
+}
+
 /// The parts the declared tabs should hold and the final stock leaves free. `part_h` is the
 /// part's height per cell (row-major, as the heightmap); `slack` is how far below a tab's top
 /// the stock may stand and still hold at it. Regions other than well-formed tabs with a top
@@ -76,11 +125,9 @@ pub(crate) fn unheld_parts(
     let tabs: Vec<(&[[f64; 2]], f64, f64, &IgnoreRegion)> = regions
         .iter()
         .filter(|r| r.is_valid())
-        .filter_map(|r| match (&r.shape, r.top) {
-            (RegionShape::Tab { span, radius }, Some(top)) => {
-                Some((span.as_slice(), *radius, top, r))
-            }
-            _ => None,
+        .filter_map(|r| {
+            let (span, radius) = r.tab()?;
+            Some((span, radius, r.top?, r))
         })
         .collect();
     if tabs.is_empty() {
@@ -91,7 +138,31 @@ pub(crate) fn unheld_parts(
     if u32::try_from(n).is_err() {
         return Err(HoldError::TooLarge(n));
     }
-    let h = hm.heights();
+    let raw = hm.heights();
+    // A triangular tab (D149) stands below its top by its shape. Each of its cells that stands
+    // as its triangle says holds as a rectangular tab's cell at the top does: it counts as
+    // material up to the tab's top. A cell cut lower than that keeps its height.
+    let mut lifted: Option<Vec<f32>> = None;
+    for &(_, _, top, region) in &tabs {
+        let Some((base, _)) = region.triangle() else {
+            continue;
+        };
+        for (k, surface, floor) in triangle_cells(&g, region, slack, cancel)? {
+            let Some(hk) = raw.get(k).map(|&v| f64::from(v)) else {
+                continue;
+            };
+            // The model has material here, the cell stands within `slack` of it, and stands
+            // above the base itself: a cell cut through never holds.
+            if surface - base > slack && hk >= floor && hk - base > slack && hk < top {
+                let hs = lifted.get_or_insert_with(|| raw.to_vec());
+                if let Some(v) = hs.get_mut(k) {
+                    // Rounded up, so that the cell is solid at the top itself.
+                    *v = f32_at_least(top);
+                }
+            }
+        }
+    }
+    let h: &[f32] = lifted.as_deref().unwrap_or(raw);
     let mut levels: Vec<f64> = tabs.iter().map(|t| t.2).collect();
     levels.sort_by(|a, b| b.total_cmp(a));
     levels.dedup();
@@ -272,7 +343,7 @@ pub(crate) fn unheld_parts(
                     if holds_part {
                         found.push(Unheld {
                             level,
-                            at: [x, y, hk],
+                            at: [x, y, raw.get(k).map_or(hk, |&v| f64::from(v))],
                             area_mm2: cells as f64 * g.cell * g.cell,
                             cut_tag: 0,
                             tab_tags: Vec::new(),
