@@ -47,6 +47,7 @@ has every package done.
 | M2l | The owner's review of the examples and the usability review: examples that load, the 1280×800 layout, progress, stock for drawings, fixtures, simulation, located diagnostics, links within a level | under way | — |
 | M2m | The owner's ruler: raster on picked faces, slope regions by contact, the projected laser made in the app and its focus verified, laser travel near the work, scrap outside a cut-out | under way | — |
 | M2n | The app reaches the job format: a machine editor, engraved text, a part's file replaced, the tool holder, floor clearing that follows its carving, nesting keep-outs, ignored fields refused | under way | — |
+| M2o | Two-sided parts and inlays from real drawings, for the owner's coaster: curves kept as arcs, the reference and the medial axis on real designs, a setup flipped onto the first side's result with its registration, an inlay below the stock top, the plug glued in and cut through, a cut-out's frame declared in one entry | not started | — |
 | M3 | 3D finishing and roughing, STEP and 3MF import | complete | — |
 | M4 | Adaptive clearing (Stage A) and rest machining | under way | — |
 | M5 | v1.0 release: v1 controllers, machine library, V-carving and inlays, nesting, laser engraving, thread milling, unsigned installers | under way | — |
