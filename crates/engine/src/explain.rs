@@ -634,6 +634,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
          faces.",
     ),
     e(
+        "wrapped_drawing",
+        "Wrapped drawing not shown on its cylinder",
+        "The drawing of a wrapped operation could not be laid on the cylinder it is wrapped \
+         onto, so the 3D view does not show it there; the message says why (the operation as \
+         the strategy reads it, or a drawing too large to show).",
+        "Fix what the message names, such as the operation's tool, heights or drawing; \
+         calculating the setup reports the same problem at its field.",
+    ),
+    e(
         "job_frame",
         "Shown in the job's frame",
         "The job has no setup yet, so there is no stock and no workpiece frame; the parts are \
