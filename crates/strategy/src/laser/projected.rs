@@ -38,8 +38,9 @@
 //! at or above the envelope at every sample, and within a quarter of `onto.focus_tolerance` of
 //! it. The focus is then compared with the surface at every sample and half-way between
 //! samples (a needle dropped there too): where it lies further than the tolerance from the
-//! surface, above or below (a wall between two samples), the line is burnt out of focus, the
-//! warning `focus_error` with the first place, the count and the most.
+//! surface, above or below (a wall between two samples), the line would be burnt out of focus,
+//! which the oracle blocks (D159): the operation is refused with the error `focus_error`, which
+//! gives the first place, the count, the most, the cause and the ways out.
 //!
 //! **What is not burnt is said.** The beam burns only where the part lies under the curve:
 //! where the curve leaves the part the run ends at the part's edge and the next starts where
@@ -296,6 +297,10 @@ pub fn plan(
     let mut lifted = Found::default();
     let mut steepest = 0.0_f64;
     let mut defocused = Found::default();
+    // Whether the focus is out of focus at `defocused.first` because the Z axis held it above
+    // the surface there (a slope it cannot follow at the beam feed), not because the surface
+    // steps between two samples.
+    let mut first_by_slope = false;
     let mut samples_left = MAX_SAMPLES;
     let mut since_check = 0usize;
     let mut tick = |n: usize| -> Result<(), StrategyError> {
@@ -563,6 +568,11 @@ pub fn plan(
                     };
                     let e = (path(s.p) - s.z).abs();
                     if e > tol {
+                        if defocused.first.is_none() {
+                            // At a sample the path is never below the surface: the Z axis held
+                            // it above (the slope envelope, or a short move's rise).
+                            first_by_slope = true;
+                        }
                         defocused.add(s.p, e);
                     }
                     let mid = (s.p + t.p) * 0.5;
@@ -756,23 +766,54 @@ pub fn plan(
             at: None,
         });
     }
+    // Beyond the tolerance the oracle blocks the program (D159): refused here, with why and
+    // the ways out.
     if let Some(p) = defocused.first {
-        diagnostics.push(Diagnostic {
-            severity: Severity::Warning,
-            code: code::FOCUS_ERROR,
-            pointer: format!("{at_onto}/focus_tolerance"),
-            message: format!(
-                "the focus lies more than the focus tolerance {} mm from the surface under the \
-                 curves at {} places, the first at ({}, {}), up to {} mm: the line is burnt out \
-                 of focus there",
+        // The cause at the first place out of focus: the Z axis there, or a step of the surface.
+        let (pointer, cause) = match (first_by_slope, ctx.z_feed) {
+            (true, Some(fz)) => (
+                format!("{op}/feeds/cut"),
+                format!(
+                    "the surface rises or falls there faster than the machine's Z axis (max_feed \
+                     {} mm/min) follows at the beam feed {} mm/min, so the focus is held above \
+                     it; give the machine a faster Z axis, or lower the beam feed (and the power \
+                     with it, for the same burn)",
+                    num(fz),
+                    num(feed)
+                ),
+            ),
+            _ => (
+                format!("{at_onto}/focus_tolerance"),
+                "a step or ridge of the surface lies between two samples; raise the focus \
+                 tolerance if the laser's depth of focus allows it, or leave that stretch out of \
+                 the drawing"
+                    .to_owned(),
+            ),
+        };
+        let mut e = StrategyError::new(
+            code::FOCUS_ERROR,
+            pointer,
+            format!(
+                "operation {op}: the focus would lie more than the focus tolerance {} mm from the \
+                 surface under the curves at {} places, the first at ({}, {}), up to {} mm: {cause}",
                 num(tol),
                 defocused.count,
                 num(p.x),
                 num(p.y),
                 num(defocused.most)
             ),
-            at: None,
+        );
+        // The first place, for a front end to show (M2l.12).
+        e.details.push(crate::ErrorDetail {
+            code: code::FOCUS_ERROR,
+            message: format!(
+                "the first place out of focus, up to {} mm from the surface",
+                num(defocused.most)
+            ),
+            curves: Vec::new(),
+            at: Some(p),
         });
+        return Err(e);
     }
     Ok(Plan {
         toolpath: Toolpath {
