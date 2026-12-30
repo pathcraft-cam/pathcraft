@@ -315,7 +315,12 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
   determinant mirrors the part (D43), and the engine reverses windings and arc directions so
   that a mirrored solid stays closed with outward normals. A drawing's transform may only turn
   it about Z, mirror it in its plane, scale it uniformly and move it (its arcs stay circular,
-  its plane level); anything else is `unsupported`. A part's `anchor` (D87) is the point its
+  its plane level); anything else is `unsupported`. The 2D operations count their heights from
+  the stock top, so a drawing's Z does nothing: a drawing placed at a Z other than the setup's
+  stock top gets an info diagnostic that names the unused offset (D192; planned, M2o.19), and
+  placing the drawing on the top (its `anchor`, *Align with stock*) clears it. Rejected: a
+  drawing's Z as the top its operations carve from, which changes what `heights` mean, and
+  refusing the offset, which breaks the jobs whose drawings lie at z = 0. A part's `anchor` (D87) is the point its
   pose is expressed by: `file_zero` (the default), a point of the part's box in its own frame
   (file coordinates after unit conversion; `min`, `mid` or `max` along each of the file's axes),
   or a drawing's point of its `page`, the page its file names (an SVG's `width` × `height` from
