@@ -187,3 +187,40 @@ fn a_slot_beside_the_bar_is_found() {
     let air = "G0 X-3 Y3 Z-4\nG1 Z-6 F300\nG1 X-0.5\n";
     assert!(slot_moves(&format!("{golden}{air}")).is_empty());
 }
+
+/// `58-ruler-cut-out` (D162): the bar is cut out of a stock 9 mm wider all round with a 6 mm
+/// end mill, held by four tabs. The golden report passes with the bar covered and no leftover;
+/// the frame the cut separates is `scrap`, its area the 3 mm frame's (1080 mm²) and a little
+/// of the tabs' reach, and each of the four tabs is an `ignored_leftover`.
+#[test]
+fn the_ruler_cut_out_leaves_its_frame_as_scrap_and_four_tabs() {
+    let root = crate::corpus_tests::root();
+    let report: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("tests/golden/58-ruler-cut-out/expected.verify.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report["pass"], true);
+    let metric = |name: &str| report["metrics"][name].as_f64().unwrap();
+    assert_eq!(metric("coverage_pct"), 100.0);
+    assert_eq!(metric("max_gouge_mm"), 0.0);
+    assert_eq!(metric("max_leftover_mm"), 0.0);
+    let [l, w, ..] = RULER;
+    // The stock's footprint less the bar's with the 6 mm cut round it.
+    let frame = (l + 18.0) * (w + 18.0) - (l + 12.0) * (w + 12.0);
+    assert_eq!(frame, 1080.0);
+    let scrap = metric("scrap_area_mm2");
+    assert!((frame..frame + 40.0).contains(&scrap), "{scrap}");
+    let codes: Vec<&str> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes.iter().filter(|c| **c == "ignored_leftover").count(),
+        4
+    );
+    assert_eq!(codes.iter().filter(|c| **c == "scrap").count(), 1);
+    assert!(!codes.contains(&"part_not_held"), "{codes:?}");
+}
