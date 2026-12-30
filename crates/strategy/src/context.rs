@@ -566,7 +566,8 @@ pub fn setup_frame(
 /// The rigid motion from the workpiece frame of setup `setup` into the operation frame of its
 /// operation `op` (architecture §12.1): the identity for a fixed tool axis (a fixed axis other
 /// than +Z is refused by the strategy, `fixed_axis`); `unsupported_axis_mode` for a wrapped or
-/// simultaneous one, which turns as it cuts and has no single frame; for an
+/// simultaneous one, which turns as it cuts and has no single frame (its plans are pose chains,
+/// `wrap` and `rotary_finish`); for an
 /// indexed one, the part's motion `kin::part_motion` at the operation's angle of the setup's
 /// rotary joint, on the setup's chain (`Machine::setup_chain`: the joint turns about the WCS
 /// origin, D63). An indexed axis on a table setup, without the machine, or on a chain without
@@ -602,15 +603,14 @@ pub fn operation_motion(
                 code::UNSUPPORTED_AXIS_MODE,
                 format!("{axis_at}/wrapped"),
                 "a wrapped operation turns the part as it cuts and has no single operation \
-                 frame; wrapped operations are not implemented yet",
+                 frame",
             ));
         }
         ToolAxis::Simultaneous { .. } => {
             return Err(StrategyError::new(
                 code::UNSUPPORTED_AXIS_MODE,
                 format!("{axis_at}/simultaneous"),
-                "a simultaneous tool axis turns as it cuts and has no single operation frame; \
-                 simultaneous tool axes are not implemented yet",
+                "a simultaneous tool axis turns as it cuts and has no single operation frame",
             ));
         }
     };
@@ -658,6 +658,34 @@ pub fn operation_motion(
             format!("the operation frame at {deg}°: {e:?}"),
         )
     })
+}
+
+/// The axis of setup `setup`'s rotary joint in its workpiece frame, for the material carried
+/// across its index positions (`material::Carried`, architecture §12.1): the joint's direction
+/// and its pivot on the setup's chain (`Machine::setup_chain`: the WCS origin lies on the axis,
+/// D63). `None` for table workholding, without the machine, or on a chain without exactly that
+/// one part-side rotary joint (an indexed operation is refused there, `operation_motion`).
+pub fn rotary_axis(
+    job: &Job,
+    machine: Option<&Machine>,
+    setup: usize,
+) -> Option<crate::material::JointAxis> {
+    let s = job.setups.get(setup)?;
+    let Workholding::Rotary { joint, .. } = &s.workholding else {
+        return None;
+    };
+    let chain = machine?.setup_chain(&s.workholding, None).ok()?;
+    let j = chain
+        .single_part_rotary()
+        .and_then(|i| chain.joints().get(i))
+        .filter(|j| &j.name == joint)?;
+    match j.kind {
+        pathcraft_kin::JointKind::Rotary { pivot, .. } => Some(crate::material::JointAxis {
+            point: pivot,
+            dir: j.dir,
+        }),
+        pathcraft_kin::JointKind::Linear { .. } => None,
+    }
 }
 
 /// The round stock of setup `setup` (D117) in the frame `motion` turns its workpiece frame

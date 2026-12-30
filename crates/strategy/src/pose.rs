@@ -10,7 +10,7 @@
 //! motions in a `Simultaneous` block (architecture §4), so linking writes them as they are.
 //!
 //! [`PoseChain::check`] is the chain's validation on the machine's kinematic chain: at least one
-//! point (one alone is a drilled hole, entered and left along its tool axis), finite positions, bends and feed factors that fit, room that is a finite length (the
+//! point (one alone is a drilled hole, entered and left along its tool axis), finite positions, bends, feed factors and beam powers that fit (a power from 0 to 1), room that is a finite length (the
 //! material above the entry, and lead room at least 0), moves the IR can hold (an arc below a
 //! whole turn, so its ends differ), every pose reachable, and hints that name a rotary joint
 //! once, are finite, reach their pose and turn the joint the way each move turns the tool
@@ -101,6 +101,11 @@ pub struct PoseChain {
     /// The longest straight lead (mm) before the first and after the last move, in the same
     /// plane as `lead_room`; 0 for no room.
     pub line_room: [f64; 2],
+    /// A laser's beam power on each move, as [`crate::Chain::power`]: `power[k]` for the move
+    /// from `points[k]` to `points[k + 1]`, each a fraction of the machine's full power from 0
+    /// (the beam off) to 1; empty for a cutter's chain. A laser chain's points are the beam's
+    /// focus, and linking never burns on the moves it adds around it.
+    pub power: Vec<f64>,
 }
 
 /// Cutting chains whose tool axis turns: the counterpart of [`crate::Toolpath`].
@@ -116,6 +121,11 @@ impl PoseChain {
     /// The shape of the move from `points[k]` to `points[k + 1]`.
     pub fn bend(&self, k: usize) -> PoseBend {
         self.bends.get(k).copied().unwrap_or(PoseBend::Straight)
+    }
+
+    /// Whether the chain is a laser's: it gives a beam power for its moves.
+    pub fn is_laser(&self) -> bool {
+        !self.power.is_empty()
     }
 
     /// Checks the chain on the machine's kinematic chain `kin` (module note). The error names
@@ -146,6 +156,23 @@ impl PoseChain {
             .find(|(_, s)| !(s.is_finite() && **s > 0.0))
         {
             return Err(format!("move {k}: feed factor {s} must be above 0"));
+        }
+        if !(self.power.is_empty() || self.power.len() + 1 == n) {
+            return Err(format!(
+                "{} beam powers for {} moves",
+                self.power.len(),
+                n.saturating_sub(1)
+            ));
+        }
+        if let Some((k, p)) = self
+            .power
+            .iter()
+            .enumerate()
+            .find(|(_, p)| !(0.0..=1.0).contains(*p))
+        {
+            return Err(format!(
+                "move {k}: beam power {p} must be a fraction from 0 to 1"
+            ));
         }
         if let Some(a) = self.material_above
             && !a.is_finite()

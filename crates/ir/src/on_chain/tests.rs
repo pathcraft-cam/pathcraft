@@ -367,7 +367,7 @@ fn an_arcs_directions_are_compared_at_its_angular_tolerance() {
 
 /// D143 by analogy on a straight move: at each end the tool axis is along the joint's direction
 /// within `ARC_RADIUS_TOL / ρ`, ρ the tip's distance from the joint's axis line; a tip on that
-/// line is an error.
+/// line is an error on a line whose tool axis changes.
 #[test]
 fn a_lines_axis_along_the_joint_is_compared_at_the_tips_distance() {
     let d = UnitVec3::X;
@@ -386,24 +386,96 @@ fn a_lines_axis_along_the_joint_is_compared_at_the_tips_distance() {
             "ρ = {rho}"
         );
     }
-    // The tip on the joint's axis, within ARC_RADIUS_TOL of it.
+    // The tip on the joint's axis, within ARC_RADIUS_TOL of it, at either end of a line that
+    // turns the tool axis.
     let on = pivot + Vec3::new(10.0, 0.0, 0.5e-6);
-    let e = expected_turn(
-        Pose::new(on, UnitVec3::Z),
-        Pose::new(on + Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z),
-        d,
-        pivot,
-        Path::Line,
-    )
-    .unwrap_err();
-    assert!(e.contains("lies on the rotary joint's axis"), "{e}");
-    // In a program: a plunge to the axis of the part.
+    let off = Pose::new(on + Vec3::new(0.0, 0.0, 5.0), UnitVec3::Z);
+    let turned = UnitVec3::new(Vec3::new(0.0, 0.6, 0.8)).unwrap();
+    for (from, to) in [(Pose::new(on, turned), off), (off, Pose::new(on, turned))] {
+        let e = expected_turn(from, to, d, pivot, Path::Line).unwrap_err();
+        assert!(e.contains("lies on the rotary joint's axis"), "{e}");
+    }
+    // In a program: a move to the axis of the part that turns the tool on its way.
     refused(
-        vec![line(
-            Pose::new(Vec3::new(5.0, 0.0, 0.0), UnitVec3::Z),
-            vec![],
-        )],
+        vec![line(Pose::new(Vec3::new(5.0, 0.0, 0.0), turned), vec![])],
         "lies on the rotary joint's axis",
+    );
+}
+
+/// The poses of a tool at A = `deg` with its tip at the height `z` along its own axis over the
+/// X axis at `x`: `z < 0` is beyond the joint's axis, `z = 0` on it.
+fn height(x: f64, z: f64, deg: f64) -> Pose {
+    let axis = a(x, deg).axis;
+    Pose::new(Vec3::new(x, 0.0, 0.0) + axis.get() * z, axis)
+}
+
+/// A line that keeps its tool axis turns no joint, so its tip may pass through the joint's
+/// axis, end on it, run along it and leave it (M7.24, architecture §12.1 "No singularity at
+/// the joint's axis"): at A = 0 and at an angle off the coordinate axes.
+#[test]
+fn a_line_that_keeps_its_tool_axis_may_cross_and_touch_the_joints_axis() {
+    for deg in [0.0, 30.0, -135.0] {
+        let mut moves = Vec::new();
+        if deg != 0.0 {
+            moves.push(arc(deg < 0.0, a(0.0, deg), vec![]));
+        }
+        moves.extend([
+            // Through the axis: both ends 8 mm from it, on opposite sides.
+            line(height(5.0, 8.0, deg), vec![]),
+            line(height(5.0, -8.0, deg), vec![]),
+            // Onto it, along it, across it off the tool's line, and back onto it.
+            line(height(5.0, 0.0, deg), vec![]),
+            line(height(9.0, 0.0, deg), vec![]),
+            line(
+                Pose::new(Vec3::new(9.0, 3.0, -4.0), height(0.0, 0.0, deg).axis),
+                vec![],
+            ),
+            line(height(9.0, 0.0, deg), vec![]),
+            // A move of no length on the axis.
+            line(height(9.0, 0.0, deg), vec![]),
+            line(height(9.0, 20.0, deg), vec![]),
+        ]);
+        ok(moves);
+    }
+    // The tip within ARC_RADIUS_TOL of the axis counts as on it.
+    let d = UnitVec3::X;
+    let near = Pose::new(Vec3::new(5.0, 0.5e-6, -0.5e-6), UnitVec3::Z);
+    for (from, to) in [
+        (near, height(5.0, -8.0, 0.0)),
+        (height(5.0, 8.0, 0.0), near),
+    ] {
+        let turn = expected_turn(from, to, d, Vec3::ZERO, Path::Line).unwrap();
+        assert_eq!(turn.map(|t| t.0), Some(0.0));
+    }
+    // The joint still turns by less than half a turn there: a hint that winds it once round
+    // with the tip on the axis is refused as anywhere else.
+    refused(
+        vec![
+            line(height(5.0, 0.0, 0.0), vec![]),
+            line(height(9.0, 0.0, 0.0), hint(360.0)),
+        ],
+        "great circle",
+    );
+    // A tip that is not a number is no pose, standing still or not.
+    let nan = Pose::new(Vec3::new(5.0, f64::NAN, 0.0), UnitVec3::Z);
+    let e = expected_turn(nan, height(5.0, 8.0, 0.0), d, Vec3::ZERO, Path::Line).unwrap_err();
+    assert!(e.contains("lies on the rotary joint's axis"), "{e}");
+}
+
+/// On a joint along the tool axis (a table turning about Z under a Z spindle) the angle is free
+/// wherever the tip is, on the joint's axis too: a still line there may carry any hint.
+#[test]
+fn an_axis_along_the_joint_stays_free_on_the_joints_axis() {
+    let d = UnitVec3::Z;
+    let on = |z: f64| Pose::new(Vec3::new(0.0, 0.0, z), UnitVec3::Z);
+    assert_eq!(
+        expected_turn(on(5.0), on(1.0), d, Vec3::ZERO, Path::Line),
+        Ok(None)
+    );
+    let beside = Pose::new(Vec3::new(4.0, 0.0, 1.0), UnitVec3::Z);
+    assert_eq!(
+        expected_turn(on(5.0), beside, d, Vec3::ZERO, Path::Line),
+        Ok(None)
     );
 }
 

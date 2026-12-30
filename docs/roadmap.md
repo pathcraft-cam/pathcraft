@@ -1320,6 +1320,9 @@ Items that belong to no work package yet. Remove an item when a package takes it
   short arcs of about the tool's radius, shrunk by 4), the one invalid offset the test
   `offsets_of_the_comparison_cases_are_valid_regions` keeps listed. Golden rule 2 wants an
   error or a valid region; checking the curves an offset builds for crossings is the fix to try.
+- M2l.21's second half (offset rings grown from the part, clipped to the stock) stays open,
+  pending the owner: on 18–20 they don't pay, the pass along the stock edge and the joins along
+  it at the cut feed cost more than the retracts they save (measured in #265).
 
 **Rest machining and feed modulation**
 
@@ -1722,6 +1725,21 @@ Items that belong to no work package yet. Remove an item when a package takes it
   open.
 - M7.13's wrapped operation (architecture §12.1) plans with a round footprint and refuses a tool too large for the
   cylinder; offsetting by the true footprint on the unrolled plane would lift that limit.
+- A wrapped operation's and rotary finishing's plans (`engine::turning`) are planned on every
+  run, outside the session's plan cache, and what they cut is not in the in-process material of
+  an operation after them, which cuts air there.
+- After a `Simultaneous` block the joint stands at the unwrapped angle the block left it at; an
+  indexed operation after it turns all the way back to its own angle, whole turns included.
+- Engraved text (`geometry.text`) is not wrapped onto a cylinder; a drawing of it is.
+- D177: a `Simultaneous` block whose feed is held at a joint's `max_feed` (or the machine's
+  `max_cut`) can be refused at the post with `feed_limit`. Linking lowers the feed to the limit
+  on the IR's move; the post's lines round their joint words, a short line's turn by a larger
+  share (0.65 % measured) than the 0.5 % its F may take up. What keeps such a program below
+  the limit (a headroom and its value, or lowering by what each written line needs) is the
+  owner's to decide.
+- The cycle time of feed moves that turn a rotary joint plans their corners in joint space with
+  a degree counted as a millimetre (`engine::cycle_time`, "Rotary feeds"); it is compared with
+  no machine yet.
 - The default `safe_r` (D64, `job::rotary`) counts the tops of the rotary units' bodies but
   not those of the setup's machine-frame fixtures, so linking refuses a rapid into a tall
   machine-frame fixture instead of clearing it; counting them needs a job-crate change.

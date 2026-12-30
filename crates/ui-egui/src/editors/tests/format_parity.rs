@@ -44,6 +44,8 @@ const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     ("/tools/*/library_id", "Add to job"),
     ("/tools/*/presets/*/demo", "Add to job"),
     ("/parts/*/anchor", crate::anchor::FILE_ZERO),
+    // Set by Import part; *Replace file…* points a part at another file (M2n.3).
+    ("/parts/*/source", crate::replace_file::REPLACE_FILE),
     ("/parts/*/nest_rotations", crate::nest::APPLY),
     ("/setups/*/nesting/gap", crate::nest::APPLY),
     ("/setups/*/nesting/instances", crate::nest::APPLY),
@@ -57,6 +59,12 @@ const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     (
         "/setups/*/operations/*/kind/vcarve/inlay/of",
         crate::editors::inlay_form::ADD,
+    ),
+    // A floor pocket is linked to its carving (M2n.5): the carving's *Floor clearing* buttons
+    // open the new pocket's editor with the link, and its *Add* writes it.
+    (
+        "/setups/*/operations/*/kind/pocket/clears",
+        "Add the operation",
     ),
 ];
 
@@ -79,11 +87,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
          one's id, dialect and axes",
     ),
     (
-        "/parts/*/source",
-        Class::C,
-        "M2n.3: set by Import part and shown; pointing a part at another file",
-    ),
-    (
         "/setups/*/name",
         Class::D,
         "M2c.1: an item's id is its one name",
@@ -97,21 +100,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "/setups/*/operations/*/geometry/overlaps",
         Class::D,
         "D97: `join` is refused by every operation until the strategies read it",
-    ),
-    (
-        "/setups/*/operations/*/kind/pocket/clears",
-        Class::C,
-        "M2n.5: Floor clearing links its pockets with `clears` (D79)",
-    ),
-    (
-        "/setups/*/operations/*/kind/engrave/onto",
-        Class::C,
-        "M2m.4: projection in the app",
-    ),
-    (
-        "/setups/*/operations/*/kind/laser_line/onto",
-        Class::C,
-        "M2m.4: projection in the app",
     ),
     (
         "/setups/*/operations/*/kind/rotary_rough",
@@ -153,11 +141,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         Class::D,
         "architecture §3 multi-axis fields: anything but the identity is refused",
     ),
-    (
-        "/tools/*/tool/holder",
-        Class::C,
-        "M2n.4: the holder's sections in the tool editor; drawn, not edited",
-    ),
 ];
 
 /// Leaves of `pathcraft.tools/1` that no field table of the library window writes but an
@@ -185,11 +168,6 @@ const TOOLS_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "/lasers",
         Class::C,
         "open (docs/roadmap.md Open): a library's lasers, left open by M2m.3",
-    ),
-    (
-        "/tools/*/tool/holder",
-        Class::C,
-        "M2n.4: the holder's sections in the tool editor; drawn, not edited",
     ),
 ];
 

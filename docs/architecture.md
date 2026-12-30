@@ -312,9 +312,11 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
   that a mirrored solid stays closed with outward normals. A drawing's transform may only turn
   it about Z, mirror it in its plane, scale it uniformly and move it (its arcs stay circular,
   its plane level); anything else is `unsupported`. A part's `anchor` (D87) is the point its
-  pose is expressed by: `file_zero` (the default) or a point of the part's box in its own frame
+  pose is expressed by: `file_zero` (the default), a point of the part's box in its own frame
   (file coordinates after unit conversion; `min`, `mid` or `max` along each of the file's axes),
-  so it moves and turns with the part. Its position is `M a + t`, where the transform `[M | t]`
+  or a drawing's point of its `page`, the page its file names (an SVG's `width` × `height` from
+  the `viewBox`'s corner, a DXF's `$EXTMIN` and `$EXTMAX`; a file that names none is an error at
+  the anchor, never its box instead; M2m.13), so it moves and turns with the part. Its position is `M a + t`, where the transform `[M | t]`
   puts that point; a pose turned about the anchor keeps it there (`part.transform`'s pivot
   `anchor`, its step `place`, `part.pose`). The anchor only says how the pose is read and typed:
   `transform` alone places the part, so changing the anchor never moves it, and no plan,
@@ -417,7 +419,7 @@ keeps the strict policy unchanged.
 `fixed +Z`, `table`, `plane` and `workpiece`. A build that reads a value it cannot machine
 returns `unsupported_axis_mode` with the JSON pointer; 4-axis support then adds behaviour, not a
 file-format migration. This build rejects so: a `fixed` tool axis other than `[0, 0, 1]`, a
-`wrapped` or `simultaneous` axis, an `indexed` axis outside a rotary setup (table workholding,
+`wrapped` or `simultaneous` axis outside a rotary setup, `rotary_rough`, an `indexed` axis outside a rotary setup (table workholding,
 a joint other than the setup's, a machine with more than one rotary axis; §12.1), and a WCS
 orientation that tilts the tool axis (a turn about +Z keeps the axis but is `unsupported`: a
 rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
@@ -446,8 +448,8 @@ touches nothing else; the variant extends `pathcraft.job/1` (D27).
 vcarve, thread, laser_line, laser_fill) read the curves of a drawing (DXF or SVG), so their part
 must be one; the 3D operations (zlevel, waterline, dropcutter)
 machine a 3D part (STL, STEP or 3MF), the whole of it (`select` `all`; a drawing is
-`unsupported` at `geometry/part`) or, for the waterline, faces of it ("Face selections"
-below); the thread also takes a 3D part's cylindrical faces ("A thread's faces", D139). With several parts in the job, `geometry.part` names the
+`unsupported` at `geometry/part`) or, for the waterline and the raster, faces of it ("Face
+selections" below); the thread also takes a 3D part's cylindrical faces ("A thread's faces", D139). With several parts in the job, `geometry.part` names the
 part. `select` is `all`, `curves` (indices over every curve of the file, closed and open, in the
 order they start in the file) or `regions` (indices over the regions the closed curves nest
 into, even-odd, in the order of their outer curves). The strategies (`strategy::planar`) and the
@@ -503,7 +505,7 @@ picked, keeping faces by index, which a CAD re-export renumbers, and removing an
 has no `all` in the replace's undo step.
 
 Only an operation that reads faces takes the selection (`OpKind::reads_faces`: the waterline,
-on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j, and the thread, D139; a strategy
+the raster (`dropcutter`, M2m.5), on a 3D part `profile`, `pocket` and `chamfer`, roadmap M2j, and the thread, D139; a strategy
 that does not cut faces, `strategy::cuts_faces`, refuses them with `unsupported` at
 `geometry/select`, naming itself); every other operation returns `unsupported` at
 `geometry/select`, naming itself. Before
@@ -1233,7 +1235,8 @@ approximation removes less than the tool did, and only the strategies' chains co
 leads and links cut more), so it never holds less material than the stock has; each view states
 its tolerance above the true material (`crates/strategy/src/material/`). It is generator code and
 shares nothing with the oracle's simulation (D33). Views and cuts along an axis other than +Z are
-`unsupported_axis_mode`. An operation's `rest` option (default false) machines only the material
+`unsupported_axis_mode`. On a rotary setup the material also lacks what the operations at the
+setup's other index positions cut (§12.1, `strategy::material::carried`). An operation's `rest` option (default false) machines only the material
 the earlier enabled operations of its setup left (`strategy::rest3d` for the 3D kinds); with none
 before it, it is an error, since the option could change nothing.
 
@@ -1329,7 +1332,9 @@ Invariants (checked by `ir::validate`, which runs in debug and in the pipeline):
    chain's checks (invariant 2) compare directions by the same angle: on an arc with its
    radius, on a line (an axis along the joint's direction, two axes opposite) with the tip's
    distance from the joint's axis, the nearer end's for the pair, where a tip within
-   `ARC_RADIUS_TOL` of that axis is an error (D143). Reason: an axis that far off moves a point
+   `ARC_RADIUS_TOL` of that axis is an error on a line whose tool axis changes (D143); a line
+   that keeps its tool axis turns no joint and may pass through that axis or end on it (D174,
+   §12.1). Reason: an axis that far off moves a point
    at radius r by no more than the radius check accepts, while a fixed angle refused valid arcs,
    whose end points' rounding grows as their coordinates' ulp over r.
 4. All numbers are finite. Feeds are > 0. A `Beam` move's power is within 0 to 1.
@@ -1790,8 +1795,8 @@ beside the report, never in it (the report is the oracle's): the program's estim
 on the job's machine from the canonical motions the oracle's reader gives, per-axis
 `max_feed`/`max_accel`, trapezoidal profiles and corner speeds, in total, per kind of motion
 and per operation. Its sources, its model and its assumptions (rapids, corners, tool changes)
-are the module's docs. It judges nothing; when a program cannot be estimated (rotary motion,
-G28), the field is absent and a warning says why. `sim.stock` times each segment of the path by
+are the module's docs. It judges nothing; when a program cannot be estimated (a feed that turns
+a rotary axis outside inverse time, G28), the field is absent and a warning says why. `sim.stock` times each segment of the path by
 the same model, so playback runs in machine time; without an estimate it uses each move's length
 over its feed, rapids at the machine's `rapid_estimate` (the info `playback_by_feed`).
 
@@ -1835,7 +1840,8 @@ belong to the session: the reset after an `internal_panic` (`session_reset`, §1
 * `op.region` is the area an operation would cut, seen along its tool axis (a pocket's cleared
   area, a profile's band on its side, drilling's holes), from the strategies' own regions
   (`strategy::area`) with the operation as given in place; the 3D view shades it while the
-  operation's geometry is chosen. It plans nothing.
+  operation's geometry is chosen. A wrapped operation's area is on its unrolled plane, with the
+  cylinder that lays it on the part (D145). It plans nothing.
 * `sim.stock` is simulation playback from the oracle's stock model, never from the preview: the
   stock after the first k steps of the program the oracle judged is the oracle's own
   (`stock_snapshots`; oracle.md §2 step 3, "Snapshots"), with the path as the oracle reads it
@@ -1863,8 +1869,9 @@ editing, with its undo and redo stacks (`job.new`, `job.open`, `job.close`, `job
 `op.remove`, `op.move`, `job.rename`, `job.nest` (a setup's instances packed onto its stock,
 "Nesting" in §3), `part.transform` (a part's transform changed by steps,
 move, turn, mirror, scale and lay flat, in the job frame or a setup's workpiece frame; exact at
-quarter turns and axis mirrors, its moved column on the placement grid), `job.undo` and
-`job.redo`. An item's id is its one name,
+quarter turns and axis mirrors, its moved column on the placement grid), `part.replace` (a part
+pointed at a moved or a revised file, keeping what refers to it; D169, "Face selections" in §3),
+`job.undo` and `job.redo`. An item's id is its one name,
 unique per kind (operations across the job) and 1 to 64 of the POSIX portable file name
 characters (A-Z a-z 0-9 - _ .), since a setup's id is part of an export's suggested file name:
 `job.rename` changes it together with every field that names the item, which the job
@@ -1994,7 +2001,8 @@ a desktop app's working directory is wherever its launcher started it) and the t
 and its thread), and optionally a `WorkClock` (`lib.rs`) that bounds
 playback's work per frame; without one, the buttons that need it are disabled with the reason, and
 without a `WorkClock` one `sim.advance` call reaches the step. A long command (`busy::LONG`:
-`job.run`, `job.nest`, `sim.render_png`, `sim.stock`, `part.import`, `view.scene`) goes through
+`job.run`, `job.nest`, `sim.render_png`, `sim.stock`, `part.import`, `part.replace`, `view.scene`) goes
+through
 `Dispatch::start` and `poll`; the app's dispatcher is a worker thread that owns the engine and runs
 every command in order (M2e.8), and the defaults run it at once, with the same result. While one
 runs the shell invokes nothing: frames keep drawing, every action that would run a command is
@@ -2571,8 +2579,8 @@ milestones add implementations, not file-format migrations.
 | Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
-Readiness is tested, not assumed: an indexed tool axis on a table setup, a wrapped or
-simultaneous axis, `job.run` on a rotary setup (planned and linked; posting and verifying it
+Readiness is tested, not assumed: an indexed tool axis on a table setup, `rotary_rough`,
+`job.run` on a rotary setup (planned and linked; posting and verifying it
 from a job is M6.14) and G-code with an A word on a machine without A each return a typed error with a
 location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis poses.
 
@@ -2651,7 +2659,8 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   part mesh, the fixtures and the stock (its bounding box there, which holds at least the real
   material, so a plan may cut air and never meets material it does not expect). Every strategy
   then plans as for +Z and returns its `Toolpath` (§3); the strategies' in-process material
-  starts again from that box (round stock's cylinder, D117) at each index position.
+  starts from that box (round stock's cylinder, D117) less what the other index positions
+  cut (below).
 * Linking links in the operation frame, under the clearance cylinder's tangent height there,
   and writes the IR in the workpiece frame (§4): one `Indexed` block per operation in the job's
   order (never regrouped by angle), and a `Reorient` (the angle as its hint, the tip's position
@@ -2675,18 +2684,39 @@ the oracle's input: a plane, or a cylinder (a point, the axis, `safe_r`) about t
   point, and the holder is checked against stock and part at that depth as at any other.
   Reason: with the joint standing still the cut is a 3-axis cut, and treating the depth as a
   radius would hide that beyond the axis the cutter meets the part's opposite face.
-* **Material across index positions (D174; planned, M7.36, M7.37, M7.39).** The generator carries its own model of the
-  material from one index position of a setup to the next: what an earlier position removed
-  is gone when a later one plans, so the later one neither feeds through air nor reports
-  material over its entries that is no longer there. It is the generator's model, never the
-  oracle's (D33), and it only ever holds at least the real material, so a plan may cut air
-  and never meets material it does not expect. A through cut from two sides uses it: the
-  first side stops short of breaking through by an allowance, and the second breaks through
-  into the open side with an overlap, so that the last material removed is not a thin sheet
-  spanning the cut. Reason: a web left between two opposing cuts deflects and can wind round
-  the tool. Two findings come with it: `weak_section` (a warning naming the place along the
-  axis where the least material connects the part to its held end) and an error for a plan
-  that cuts the part free of its held end.
+* **Material across index positions (D174).** The generator carries its own model of the
+  material from one index position of a setup to the next (`strategy::material::carried`):
+  what an earlier position removed is gone when a later one plans, so the later one neither
+  feeds through air nor reports material over its entries that is no longer there. It is the
+  generator's model, never the oracle's (D33), and it only ever holds at least the real
+  material, so a plan may cut air and never meets material it does not expect.
+  * The model is in slices normal to the joint's axis. Each index position keeps, per cell
+    of its own frame, a height no material passes after its cuts; a reader at another angle
+    turns those into height intervals per column of each slice and intersects the positions.
+    It needs a joint whose axis lies across the tool axis (any other is
+    `unsupported_axis_mode`), and its cell grows with the stock and the number of positions
+    so that the work stays bounded.
+  * The in-process material (§3) starts from it: a heightfield's tops and bounds are at most
+    the carried material's top over each cell, and a section counts a column up to its top,
+    so material under a gap another position cut still counts and sections only shrink
+    upwards. Reason: the readers of a section take what is free at a height to be free
+    above it (a plunge, a skipped level).
+  * Z-level `rest` reads it per level instead (the material between a level and the one
+    above it), so a slab on this side over what the other side cleared is taken by the
+    upper levels and the gap under it is not cut again; `rest` at an index position rests
+    on every earlier operation of the setup. Reason it is safe there: Z-level never cuts
+    under an overhang, so what an upper level could not reach is out of reach below it,
+    and every chain enters as into material from above the heightfield's bound.
+  * Walls another position cut stand up to two cells proud in the model, and a cut that ends
+    flush with the stock's edge leaves a rim of one cell (the heightfield bound's cover
+    slack, `material::heightfield`); a rest pass's radial margin is at least that skin.
+  * **Planned (M7.37, M7.39).** A through cut from two sides uses it: the first side stops
+    short of breaking through by an allowance, and the second breaks through into the open
+    side with an overlap, so that the last material removed is not a thin sheet spanning
+    the cut. Reason: a web left between two opposing cuts deflects and can wind round the
+    tool. Two findings come with it: `weak_section` (a warning naming the place along the
+    axis where the least material connects the part to its held end) and an error for a
+    plan that cuts the part free of its held end.
 * **Two sides meet with twice the setting error (measured in M7.47).** A Y zero that misses the joint's axis by
   `e` (D63) displaces what is cut at 0° and at 180° by `+e` and `−e`: a step of `2e` where
   they meet, and an error in the height of the axis doubles likewise in a thickness cut from
@@ -2727,7 +2757,8 @@ dialect is `unsupported`.
   `decimals.feed_inverse` places (3); a move whose rounded F differs from the exact one by more
   than 0.5 % is split in two, which doubles F. A dialect without verified `G93` returns an
   error for such a move. Linking lowers a feed whose joint rates (from `kin`) pass a joint's
-  `max_feed`, with `feed_limited` (§3), and the post checks the rates of what it writes.
+  `max_feed`, with `feed_limited` (§3), and the post checks the rates of what it writes,
+  rounding F to the grid value at or below a limit where the nearest one would pass it.
 
 **What the oracle has to judge (M6, M7).** [oracle.md](oracle.md) is the owner's and decides
 how; these are the generator's needs, each an oracle-only package that lands before the

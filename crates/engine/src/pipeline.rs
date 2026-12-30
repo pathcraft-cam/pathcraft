@@ -33,8 +33,10 @@ use pathcraft_mesh::Mesh;
 use pathcraft_strategy::Context;
 use pathcraft_strategy::SetupContext;
 use pathcraft_strategy::StrategyError;
+use pathcraft_strategy::material::Carried;
 use pathcraft_strategy::material::Cut;
 use pathcraft_strategy::material::InProcess;
+use pathcraft_strategy::material::Position;
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -386,9 +388,14 @@ pub(crate) fn generate(
     // material each strategy that reads it gets (architecture §3), shared by them; kept only
     // when an operation of the setup reads it (a cut copies its plan's chains, which the plan
     // cache holds too).
-    // Each cut with the frame it was planned in: the material starts again from the stock's box
-    // at each index position (architecture §12.1), so an operation reads only its frame's.
+    // Each cut with the frame it was planned in: an operation's material takes its own frame's
+    // cuts off as they were made, and the other index positions' through the carried material
+    // (architecture §12.1, D174).
     let mut cuts: Vec<(String, Arc<Cut>)> = Vec::new();
+    // The index positions so far: each frame's motion, stock box and round stock, and what it
+    // cut as the carried material reads it, kept while the frame's cuts stay the same.
+    let mut frames: BTreeMap<String, Frame> = BTreeMap::new();
+    let joint_axis = pathcraft_strategy::rotary_axis(job, machine, setup_index);
     let any_reads = setup
         .operations
         .iter()
@@ -478,6 +485,60 @@ pub(crate) fn generate(
             steps,
         );
         k = k.saturating_add(1);
+        // A tool axis that turns while it cuts (a wrapped or a simultaneous one): pose chains,
+        // linked on the machine's chain into a `Simultaneous` block (`crate::turning`).
+        if crate::turning::turns(&op.tool_axis) {
+            let from = pathcraft_strategy::PosePoint {
+                pose: at,
+                hint: rotary_joint
+                    .map(|joint| JointHint {
+                        joint: joint.to_owned(),
+                        deg: index.0,
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+            let t = crate::turning::link(
+                &crate::turning::Input {
+                    ctx,
+                    loaded,
+                    machine,
+                    setup: setup_index,
+                    op: j,
+                    parts: &parts,
+                    clearance_pointer: &clearance_pointer,
+                    safe_r: first.safe_z,
+                    from: &from,
+                    feed_limits: feed_limits.as_ref(),
+                    keep_outs: &fixed_keep_outs,
+                },
+                &mut solids,
+            )?;
+            diagnostics.extend(t.diagnostics);
+            let mut items = head_items(
+                op,
+                t.tool_number,
+                spinup,
+                &mut current_tool,
+                &mut spindle,
+                None,
+            );
+            summaries.push(summarize(&op.id, t.chains, at, &t.items));
+            items.extend(t.items);
+            // The joint stands where the block left it: the next operation starts from that
+            // angle, and an indexed one turns from it to its own.
+            at = t.end.pose;
+            index = t.index;
+            blocks.push(Block {
+                source: OpRef {
+                    op_id: op.id.clone(),
+                    region: None,
+                },
+                axis_mode: AxisMode::Simultaneous,
+                items,
+            });
+            continue;
+        }
         // Engraved text (D78): its font, read through the host, before the plan's key, which
         // names the font's bytes.
         let text_field = |field: &str| {
@@ -626,17 +687,42 @@ pub(crate) fn generate(
                             .collect(),
                     );
                     // Round stock (D117): its round section where the material is read.
-                    c.material = Some(Arc::new(
-                        match pathcraft_strategy::round_stock(
-                            job,
-                            setup_index,
-                            c.wcs_origin,
-                            &motion,
-                        ) {
-                            Some(r) => material.with_round(r),
-                            None => material,
-                        },
-                    ));
+                    let material = match pathcraft_strategy::round_stock(
+                        job,
+                        setup_index,
+                        c.wcs_origin,
+                        &motion,
+                    ) {
+                        Some(r) => material.with_round(r),
+                        None => material,
+                    };
+                    // What the other index positions cut (D174), in the frames' own order.
+                    let mut others = Vec::new();
+                    for (key, f) in frames.iter_mut().filter(|(key, _)| **key != frame) {
+                        let theirs: Vec<Arc<Cut>> = cuts
+                            .iter()
+                            .filter(|(k, _)| k == key)
+                            .map(|(_, cut)| Arc::clone(cut))
+                            .collect();
+                        if theirs.is_empty() {
+                            continue;
+                        }
+                        let position = match &f.position {
+                            Some((n, p)) if *n == theirs.len() => Arc::clone(p),
+                            _ => {
+                                let p = Arc::new(Position::new(f.motion, f.stock, f.round, theirs));
+                                f.position = Some((p.cuts().len(), Arc::clone(&p)));
+                                p
+                            }
+                        };
+                        others.push(position);
+                    }
+                    c.material = Some(Arc::new(match joint_axis {
+                        Some(axis) if !others.is_empty() => material.with_carried(Arc::new(
+                            Carried::new(axis, motion, others).with_cancel(ctx.cancel.clone()),
+                        )),
+                        _ => material,
+                    }));
                 }
                 #[cfg(test)]
                 tests_hook::record(&op.id, &c);
@@ -758,26 +844,14 @@ pub(crate) fn generate(
             &clearance_pointer,
         )
         .map_err(fail)?;
-        if current_tool.as_deref() != Some(op.tool.as_str()) {
-            items.push(Item::ToolChange {
-                tool: op.tool.clone(),
-                number: c.tool.number,
-            });
-            current_tool = Some(op.tool.clone());
-            spindle = None;
-        }
-        items.extend(turn);
-        let want = crate::keep_down::spindle(op);
-        if spindle != Some(want) {
-            items.push(Item::Spindle {
-                rpm: want.0,
-                dir: want.1,
-            });
-            if spinup > 0.0 {
-                items.push(Item::Dwell { seconds: spinup });
-            }
-            spindle = Some(want);
-        }
+        items.extend(head_items(
+            op,
+            c.tool.number,
+            spinup,
+            &mut current_tool,
+            &mut spindle,
+            turn,
+        ));
         summaries.push(summarize(
             &op.id,
             plan.toolpath.chains.len(),
@@ -808,6 +882,22 @@ pub(crate) fn generate(
             at = Pose::new(back.point(linked.end.p), index_axis(&back, &op.id)?);
         }
         if any_reads {
+            if rotary && !frames.contains_key(&frame) {
+                frames.insert(
+                    frame.clone(),
+                    Frame {
+                        motion,
+                        stock: c.stock,
+                        round: pathcraft_strategy::round_stock(
+                            job,
+                            setup_index,
+                            c.wcs_origin,
+                            &motion,
+                        ),
+                        position: None,
+                    },
+                );
+            }
             cuts.push((
                 frame,
                 Arc::new(Cut {
@@ -854,6 +944,41 @@ pub(crate) fn generate(
         summaries,
         diagnostics,
     })
+}
+
+/// What an operation's block starts with: the tool change when its tool is not the one in the
+/// spindle (which stops it), the turn to its index position, and the spindle start with the
+/// spin-up dwell unless it already runs at the operation's speed and direction.
+fn head_items(
+    op: &pathcraft_job::Operation,
+    number: u32,
+    spinup: f64,
+    current_tool: &mut Option<String>,
+    spindle: &mut Option<(f64, SpindleDir)>,
+    turn: Option<Item>,
+) -> Vec<Item> {
+    let mut items = Vec::new();
+    if current_tool.as_deref() != Some(op.tool.as_str()) {
+        items.push(Item::ToolChange {
+            tool: op.tool.clone(),
+            number,
+        });
+        *current_tool = Some(op.tool.clone());
+        *spindle = None;
+    }
+    items.extend(turn);
+    let want = crate::keep_down::spindle(op);
+    if *spindle != Some(want) {
+        items.push(Item::Spindle {
+            rpm: want.0,
+            dir: want.1,
+        });
+        if spinup > 0.0 {
+            items.push(Item::Dwell { seconds: spinup });
+        }
+        *spindle = Some(want);
+    }
+    items
 }
 
 /// A generated program's IR checks (architecture §4): hints name the machine's rotary joints,
@@ -929,7 +1054,8 @@ pub(crate) fn validate_program(
 
 /// The angle (degrees) operation `j` of setup `setup` sets the rotary workholding's `joint` to:
 /// 0 for the fixed +Z axis, the indexed angle otherwise (`operation_motion` resolved its frame
-/// from the same value). A wrapped or simultaneous axis is `unsupported_axis_mode` (rule 7).
+/// from the same value). A wrapped or simultaneous axis stands at no one angle (`crate::turning`
+/// links it) and is `unsupported_axis_mode` here (rule 7).
 fn index_angle(
     loaded: &Loaded,
     setup: usize,
@@ -952,7 +1078,7 @@ fn index_angle(
         pathcraft_job::ToolAxis::Wrapped { .. } | pathcraft_job::ToolAxis::Simultaneous { .. } => {
             Err(CommandError::new(
                 code::UNSUPPORTED_AXIS_MODE,
-                "only fixed and indexed tool axes are linked on a rotary setup",
+                "only fixed and indexed tool axes are linked at one angle of the rotary joint",
             )
             .at(at()))
         }
@@ -1026,7 +1152,7 @@ fn pow10(n: usize) -> f64 {
 
 /// The info that linking lowered feeds to the machine's limits (golden rule 2: nothing is
 /// changed without a diagnostic), `None` when it lowered none.
-fn feed_limited_note(
+pub(crate) fn feed_limited_note(
     loaded: &Loaded,
     op_pointer: &str,
     op_id: &str,
@@ -1060,6 +1186,16 @@ fn feed_limited_note(
 /// `x` rounded to 0.001 (for messages).
 fn r3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
+}
+
+/// One index position of a rotary setup, for the material carried from it (D174): the motion
+/// into its operation frame, the stock's box and round stock there, and its cuts as a
+/// [`Position`] with their count, shared by the operations that read it until it cuts again.
+struct Frame {
+    motion: Iso3,
+    stock: Aabb3,
+    round: Option<pathcraft_strategy::material::Round>,
+    position: Option<(usize, Arc<Position>)>,
 }
 
 /// Which frame an operation is planned in, for the solids it shares and the material it reads:
@@ -1264,6 +1400,17 @@ pub(crate) fn post_mapped(
             )
             .at(loaded.locate("/machine"))
         })?;
+    post_with(loaded, machine, g, dialect)
+}
+
+/// [`post_mapped`] with `dialect` in place of the machine's (the commands post with the
+/// machine's own; a test posts with a copy that writes what no dialect is verified for yet).
+pub(crate) fn post_with(
+    loaded: &Loaded,
+    machine: &Machine,
+    g: &Generated,
+    dialect: pathcraft_post::Dialect,
+) -> Result<(pathcraft_post::Posted, pathcraft_post::Dialect), CommandError> {
     let setup = loaded
         .job
         .setups
@@ -1470,6 +1617,7 @@ pub(crate) fn planar_in_workpiece(
 /// part's when the shape is one.
 fn verification_part(
     loaded: &Loaded,
+    machine: &Machine,
     setup: usize,
     context: &SetupContext,
     parts: &BTreeMap<String, PartGeom>,
@@ -1540,6 +1688,47 @@ fn verification_part(
             Some((*one).to_owned()),
         )),
         list if !list.is_empty() && list.iter().all(drawing) => {
+            // A setup whose drawings are wrapped onto the cylinder (M7.7, D69): the cylinder
+            // minus what the wrapped operations remove, the reference's own reading of the wrap
+            // (D33). What it does not model (an operation that is not wrapped among them, an
+            // engraving, overlapping removals) is its `unsupported`, at its pointer.
+            if wraps(s) {
+                if let Some((code, field, message)) = wrapped_part_refusal(s) {
+                    return Err(CommandError::new(code, message).at(at(&field)));
+                }
+                let drawings = drawings(parts, context.wcs_origin)?;
+                let view = |id: &str| -> Option<pathcraft_reference::PartView> {
+                    Some(pathcraft_reference::PartView {
+                        curves: Some(drawings.get(id)?.as_slice()),
+                        top: 0.0,
+                        solid: None,
+                    })
+                };
+                let mesh = pathcraft_reference::wrap::wrapped_part(job, setup, machine, &view)
+                    .map_err(|e| {
+                        CommandError::new(
+                            e.code,
+                            format!(
+                                "cannot derive the part to verify the wrapped operations \
+                                 against: {}; set the setup's `verify_part` to an STL, STEP or \
+                                 3MF model of the finished shape. Without a part to verify \
+                                 against no G-code is written",
+                                e.message
+                            ),
+                        )
+                        .at(loaded.locate(&e.pointer))
+                    })?;
+                let n = mesh.triangle_count();
+                return Ok((
+                    mesh,
+                    note(format!(
+                        "verified against the cylinder less what the wrapped operations remove \
+                         ({n} triangles); `verify_part` with a model of the finished shape \
+                         checks more"
+                    )),
+                    None,
+                ));
+            }
             if let Some((field, message)) = derived_part_refusal(s) {
                 return Err(CommandError::new(code::UNSUPPORTED, message).at(at(&field)));
             }
@@ -1570,11 +1759,94 @@ fn verification_part(
     }
 }
 
+/// Whether an enabled operation of the setup is wrapped onto its cylinder.
+fn wraps(s: &pathcraft_job::Setup) -> bool {
+    s.operations
+        .iter()
+        .any(|o| o.enabled && matches!(o.tool_axis, pathcraft_job::ToolAxis::Wrapped { .. }))
+}
+
+/// Why the reference's wrapped part (`pathcraft_reference::wrap`, "Where it stops") cannot be
+/// derived for setup `s`, as far as the setup alone says: every enabled operation is wrapped,
+/// about one joint with one radius, and is a pocket, an inside profile, a profile on the
+/// curves or a drill. The error code and the pointer within the setup are the ones the
+/// reference refuses with (an operation that is not wrapped is `unsupported_axis_mode`, rule
+/// 7); a test holds the two together. What it refuses from the drawing, the stock or the
+/// machine it says itself, at Calculate.
+pub(crate) fn wrapped_part_refusal(
+    s: &pathcraft_job::Setup,
+) -> Option<(&'static str, String, String)> {
+    use pathcraft_job::OpKind;
+    use pathcraft_job::ProfileSide;
+    use pathcraft_job::ToolAxis;
+    let set = "set the setup's `verify_part` to an STL, STEP or 3MF model of the finished shape. \
+               Without a part to verify against no G-code is written";
+    let enabled = || s.operations.iter().enumerate().filter(|(_, o)| o.enabled);
+    let mut wrap: Option<(&str, Option<u64>)> = None;
+    for (j, o) in enabled() {
+        let ToolAxis::Wrapped { joint, radius } = &o.tool_axis else {
+            return Some((
+                code::UNSUPPORTED_AXIS_MODE,
+                format!("/operations/{j}/tool_axis"),
+                format!(
+                    "operation `{}` is not wrapped, and the part of a setup with wrapped \
+                     operations is derived only where all of them are; {set}",
+                    o.id
+                ),
+            ));
+        };
+        let this = (joint.as_str(), radius.map(f64::to_bits));
+        if wrap.is_some_and(|w| w != this) {
+            return Some((
+                code::UNSUPPORTED,
+                format!("/operations/{j}/tool_axis"),
+                format!(
+                    "operation `{}` is wrapped about another joint or with another radius \
+                     than those before it, and the part is derived for one joint and one \
+                     radius; {set}",
+                    o.id
+                ),
+            ));
+        }
+        wrap = Some(this);
+    }
+    for (j, o) in enabled() {
+        let (field, what) = match &o.kind {
+            OpKind::Pocket(_) | OpKind::Drill(_) => continue,
+            OpKind::Profile(p) => match p.side {
+                ProfileSide::Inside | ProfileSide::On => continue,
+                ProfileSide::Outside => (
+                    "geometry",
+                    "is a wrapped outside profile, which removes the cylinder up to its ends"
+                        .to_owned(),
+                ),
+            },
+            other => ("kind", format!("is a wrapped {}", other.name())),
+        };
+        return Some((
+            code::UNSUPPORTED,
+            format!("/operations/{j}/{field}"),
+            format!(
+                "operation `{}` {what}, and the part of a wrapped setup is derived from \
+                 pockets, inside profiles, profiles on the curves and drilling; {set}",
+                o.id
+            ),
+        ));
+    }
+    None
+}
+
 /// Why no part to verify against can be derived for setup `s`, whose operations work on
 /// drawings only: its pointer within the setup and the message; `None` when one can be. The
 /// one rule for Calculate (`verification_part`) and the app, which offers to judge a setup
 /// against its drawing only where this is `None` (M2l.13).
+///
+/// A setup with a wrapped operation is judged against the reference's wrapped part instead
+/// (M7.7): [`wrapped_part_refusal`] is the rule for it.
 pub fn derived_part_refusal(s: &pathcraft_job::Setup) -> Option<(String, String)> {
+    if wraps(s) {
+        return wrapped_part_refusal(s).map(|(_, field, message)| (field, message));
+    }
     // The derived part (D36) covers table setups only: a rotary setup's drawings are read in
     // the operation frames of their angles (D65), which the reference does not turn.
     if matches!(s.workholding, pathcraft_job::Workholding::Rotary { .. }) {
@@ -1700,7 +1972,7 @@ pub fn drawing_judgement_refusal(job: &serde_json::Value, setup: usize) -> Optio
 }
 
 /// The setup's drawings in the workpiece frame, by part id, as the reference reads them.
-fn drawings(
+pub(crate) fn drawings(
     parts: &BTreeMap<String, PartGeom>,
     origin: Vec3,
 ) -> Result<BTreeMap<&str, Vec<pathcraft_geom::Polyline>>, CommandError> {
@@ -2118,7 +2390,7 @@ fn verify_input_part(
         let (mesh, note) = crate::laser::verification_part(context)?;
         (mesh, note, None)
     } else {
-        verification_part(loaded, setup, context, parts)?
+        verification_part(loaded, machine, setup, context, parts)?
     };
     // A chamfer on picked edges (D137, M2j.15): the part with the bevels the job asks for taken
     // off, derived by the reference from the job and the part alone.
@@ -2232,6 +2504,19 @@ fn verify_input_part(
         CommandError::new(code::INVALID_TOOLPATH, format!("oracle tolerances: {e}"))
     })?;
     let (fixtures, clearance) = oracle_fixtures_and_clearance(loaded, machine, setup, s, context)?;
+    // The stock's reach from the rotary axis, which rotary finishing declares its scallop at
+    // (`strategy::rotary_finish`); read only where an operation finishes around the axis.
+    let rotary_reach = if s
+        .operations
+        .iter()
+        .any(|o| o.enabled && matches!(o.kind, pathcraft_job::OpKind::RotaryFinish(_)))
+    {
+        let (chain, index) =
+            crate::turning::setup_chain(loaded, machine, setup, &format!("/setups/{setup}"))?;
+        crate::turning::stock_reach(context.stock, &s.stock.shape, &chain, index)
+    } else {
+        None
+    };
     let input = pathcraft_oracle::VerifyInput {
         part,
         stock: oracle_stock(s, context),
@@ -2262,7 +2547,14 @@ fn verify_input_part(
                 .operations
                 .iter()
                 .filter(|o| o.enabled)
-                .filter_map(|o| job.tool(&o.tool).map(|t| declared_scallop(o, &t.tool)))
+                .filter_map(|o| {
+                    job.tool(&o.tool).map(|t| {
+                        declared_scallop(o, &t.tool).max(
+                            rotary_reach
+                                .map_or(0.0, |r| crate::turning::declared_scallop(o, &t.tool, r)),
+                        )
+                    })
+                })
                 .fold(tolerances.scallop_max_default_mm, f64::max),
             clearance,
             // A setup that uses `retract: minimum` is judged under the keep-down policy with the
@@ -2757,10 +3049,10 @@ pub(crate) fn check_setup(
     // verification returns `cancelled` and no report, so nothing of it is kept.
     let files: Vec<(u32, String)> = posted.into_iter().map(|f| (f.tool, f.text)).collect();
     let judged = match crate::laser::laser_input(loaded, machine, g.setup_index, &g.parts)? {
-        Some(laser) => {
+        Some((laser, focus)) => {
             let onto =
                 crate::laser::onto_solids(loaded, g.setup_index, &g.parts, g.context.wcs_origin)?;
-            crate::verified::judge_laser(files, &input, &laser, onto, &ctx.cancel)?
+            crate::verified::judge_laser(files, &input, &laser, &focus, onto, &ctx.cancel)?
         }
         None => {
             let threads = thread_specs(ctx, loaded, g.setup_index, &g.context, &g.parts)?;
@@ -2911,9 +3203,15 @@ pub(crate) fn check_files(
     let spans = op_spans(&ops, setup_operations(loaded, setup));
     // A cancelled verification is no report (docs/oracle.md §2 step 3, "Cancellation").
     let (report, stock) = match crate::laser::laser_input(loaded, machine, setup, &parts)? {
-        Some(laser) => (
-            pathcraft_oracle::verify_laser_cancellable(&files, &input, &laser, &ctx.cancel)
-                .map_err(|_| crate::cancelled())?,
+        Some((laser, focus)) => (
+            pathcraft_oracle::verify_laser_focus_cancellable(
+                &files,
+                &input,
+                &laser,
+                &focus,
+                &ctx.cancel,
+            )
+            .map_err(|_| crate::cancelled())?,
             None,
         ),
         None => {

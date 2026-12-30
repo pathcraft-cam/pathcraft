@@ -283,6 +283,18 @@ pub fn link_poses(
     toolpath
         .check(kin)
         .map_err(|e| StrategyError::new(code::INVALID_VALUE, op, e))?;
+    // A laser's chains are linked by the laser's rules (beam off, the head's focus height),
+    // never as a cutter's, which would drop their power.
+    if let Some(i) = toolpath.chains.iter().position(PoseChain::is_laser) {
+        return Err(StrategyError::new(
+            code::UNSUPPORTED,
+            op,
+            format!(
+                "chain {i} is a laser's, and linking a laser's chains whose tool axis turns is \
+                 not implemented (roadmap M7.18)"
+            ),
+        ));
+    }
     let turns = Turns::new(kin).map_err(|e| StrategyError::new(code::INVALID_VALUE, op, e))?;
     let q = turns
         .start(from.pose, &from.hint)
@@ -747,6 +759,40 @@ pub fn limit_pose_feeds(
         q = next;
     }
     Ok(out)
+}
+
+/// The first beam move of `items` (a `Simultaneous` block starting at `from`) whose feed is
+/// above what the limits allow along it: where it ends, its feed, the most allowed and the
+/// limit that sets it (a joint's name, `max_cut` or `max_plunge`), as [`limit_pose_feeds`]
+/// computes them for a cutter's feed (a turning move's joint rates included). A beam's feed is
+/// never lowered (`crate::beam_over_limit`, architecture §3 "Laser operations"): one above
+/// its limit is the caller's error. `Err` names a move the chain cannot follow.
+pub fn pose_beam_over_limit(
+    items: &[Item],
+    from: &PosePoint,
+    kin: &KinChain,
+    limits: &FeedLimits,
+) -> Result<Option<(Vec3, f64, f64, String)>, String> {
+    let turns = Turns::new(kin)?;
+    let mut q = turns
+        .start(from.pose, &from.hint)
+        .map_err(|e| format!("the start pose: {e}"))?;
+    let mut at = from.pose;
+    for (i, item) in items.iter().enumerate() {
+        let Item::Move(mv) = item else { continue };
+        let next = turns
+            .step(at, &q, mv.to, &mv.hint, Path::from(mv.shape))
+            .map_err(|e| format!("item {i}: {e}"))?;
+        if let MoveKind::Beam { f, .. } = mv.kind
+            && let Some((allowed, by, _)) = allowed(kin, limits, at, &q, mv, &next)?
+            && f > allowed
+        {
+            return Ok(Some((mv.to.p, f, allowed, by)));
+        }
+        at = mv.to;
+        q = next;
+    }
+    Ok(None)
 }
 
 /// The fastest feed of `mv` from `at` (joint values `q`) to joint values `next`, the limit that

@@ -236,7 +236,7 @@ fn opened(host: MemHost, job: Value) -> Harness<'static, Shell> {
 fn the_fonts_offered_are_the_ones_the_engine_has_built_in() {
     let h = opened(plate_files(), text_job("EMSTech", true));
     let s = h.state();
-    let mut ctx = s.op_context(0, "vbit");
+    let mut ctx = s.op_context(0, &json!({ "engrave": {} }), "vbit");
     s.choice_context(
         &mut ctx,
         "op:text",
@@ -264,7 +264,7 @@ fn a_font_that_is_not_built_in_is_an_error_at_the_font() {
         s.shell().ws.forms["op:text"].values["/geometry/text/font"],
         "Nope"
     );
-    let mut ctx = s.shell().op_context(0, "vbit");
+    let mut ctx = s.shell().op_context(0, &json!({ "engrave": {} }), "vbit");
     let op = s.shell().job().unwrap()["setups"][0]["operations"][0].clone();
     s.shell().choice_context(&mut ctx, "op:text", &op);
     assert_eq!(ctx.fonts.last().map(String::as_str), Some("Nope"));
@@ -371,11 +371,14 @@ fn ticking_engrave_text_takes_the_part_and_the_selection_out() {
             .unwrap()
     };
     assert!(shown(s.h, "Geometry part") && shown(s.h, "Selection"));
+    assert!(shown(s.h, "Project onto"));
     assert!(!shown(s.h, "Text height (mm)"));
 
     s.click(fields::ENGRAVE_TEXT);
     assert!(!shown(s.h, "Geometry part") && !shown(s.h, "Selection"));
     assert!(!shown(s.h, crate::geometry_mode::SELECT_GEOMETRY));
+    // Nor is text projected onto a part: it is engraved into the stock top.
+    assert!(!shown(s.h, "Project onto"));
     assert!(shown(s.h, "Text height (mm)") && shown(s.h, "Font"));
     // Off again: the drawing's choice is as it was, and nothing changed.
     s.click(fields::ENGRAVE_TEXT);

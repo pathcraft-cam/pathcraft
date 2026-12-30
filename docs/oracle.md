@@ -903,6 +903,52 @@ pub trait HeightField: StockModel {
      leftover test against the target alone (see the cost note in §3). This is how the oracle tells
      "the tool physically cannot reach" from "the strategy missed it" without trusting the
      strategy's warnings.
+   * **Reach between cell centres** (D167, D168; `oracle::reach`). The closing places a cutter
+     at cell centres only and holds it back `h` all round, so a hole or slot of the tool's own
+     size, whose axis is no cell centre, reads as unreachable, and a floor left short in it
+     was excused (#245: a Ø5 hole plunged 2 mm short passed). Where the closing excuses
+     leftover, a cell is also reached by placements anywhere in the plane: a placement within
+     the cutter's radius of the cell is searched for at the cell's target (a pattern search
+     over the part's mesh from the cell's centre), and the cutter fits there when no part
+     triangle reaches more than `tol.gouge` into it, by the depth the gouge check measures
+     (step 3b), and its axis lies outside the part. A placement credits the cells
+     within the cutter's radius less `tol.gouge` with its tip height plus the profile, and
+     `ach` takes the lower value; the shrunk radius keeps what a program running the tool
+     tangent to a wall leaves (coordinates rounded, arcs as chords) from being demanded. An
+     exact fit (nothing of the part inside the cutter) always credits; a fit within the margin
+     only when no exact fit lies within the cutter's radius of it. Where one does, the cutter fits the feature, and what only a
+     placement pushed into its walls reaches is a corner's fringe beyond a cutter tangent to
+     them, which is never demanded (an acute corner's fringe grows as the corner narrows).
+     The search runs for flat end mills and cone cutters (drills among them), the tools of a
+     hole or slot of their own size; a ball's or a bull-nose's reach keeps the lattice's
+     surface, since their exact depth against every facet at a 3D part's foot cost a run
+     minutes. A search starts only from a floor (a cell whose eight neighbours share its
+     target exactly), and only where the lattice reaches it with the cutter shrunk: a flat
+     one by `h + tol.gouge`, eroded over `R + h` (every placement that fits implies such a
+     lattice placement); a cone by `2h + tol.gouge` in its own closing, a filter of the
+     search's cost. Every excused cell then takes the credit of every placement found. Only
+     without allowances (the part is then the target), and under the work cap of the
+     achievable surface (D72), counted in triangles read. A search
+     that finds no placement leaves the cell excused, so the rule can only lower `ach` where a
+     placement is shown to fit: it never demands material no placement of the tool reaches.
+     The owner's decisions:
+     * **D167 (#245), the wall's real position along its normal**, chosen over (b) a separate
+       hole-depth check for round holes (narrower: it misses slots and other tight shapes)
+       and (c) documenting the limit (a hole of the drill's own size could be drilled short and
+       pass).
+     * **D168, placements off the lattice, with `tol.gouge` as the margin**: D167 alone holds
+       the cutter back only along the wall's normal, yet no cell centre lies on the axis of a
+       tool-size hole, and from every centre the tool truly meets the wall, so the floor stayed
+       excused. The margin is the gouge check's own: the oracle accepts a placement that cuts
+       the part by no more than `tol.gouge`, so what such a placement reaches is reachable,
+       and a circle tessellated inside the tool's circle (an exported mesh's usual hole) still
+       takes the tool. The margin only ever credits a feature the cutter fits nowhere exactly,
+       and then with the cutter shrunk by it, so a program that runs the tool tangent to the
+       walls is never asked for more. Rejected: (b) no margin, under which a hole exactly the tool's size
+       has a single fitting point that floating point misses and a tessellated hole none at
+       all; (c) withdrawing M2l.27, which leaves #245 open.
+
+     Tests: `oracle/tests/tool_size.rs`.
    * **The part dilated by `allowance_xy`** is, per cell, the part's highest height over the
      cells whose centres lie within `allowance_xy` of its centre. When `allowance_xy / cell` is
      within a relative 1e−9 of a whole number `k`, the oracle decides membership in whole cells,
@@ -1776,7 +1822,9 @@ tests of a tri-dexel feed move's rays (each Z ray's new height and shank excess,
 ray's chord, all read from the stock before the move) and the cuts of its X and Y rays, one
 layer an item (a layer's rays are its own; the removed lengths are summed afterwards in the
 reference's order, and a move one of whose rays could pass `dexel_intervals_max` is cut on the
-calling thread in that order, where the reference stops), the
+calling thread in that order, where the reference stops), the chords of a tilted move's rays
+(`TriDexel::cut_tilted`, M7.21: geometry of the cutter, the move and the ray alone; the rays are
+then read and cut on the calling thread in their order), the
 per-cell values of the comparison with the part (step 4), the dilation of the part's envelope by
 `allowance_xy` (the same disc filter; a part with a height of −0.0 keeps the per-cell loop, where
 the order of the operands decides the sign of a zero), the disc filter of the flat closing

@@ -380,8 +380,36 @@ pub fn closing_flat_cancellable(
     win: Window,
     cancel: &Cancel,
 ) -> Result<Vec<f64>, Cancelled> {
-    let d = disc(radius, cell);
-    let dd = disc(radius + half_diagonal(cell), cell);
+    closing_flat_radii(
+        target,
+        nx,
+        ny,
+        cell,
+        radius + half_diagonal(cell),
+        radius,
+        win,
+        cancel,
+    )
+}
+
+/// The flat closing with its two radii given: the dilation over `D_dilate`, then the erosion
+/// over `D_erode` ([`closing_flat_cancellable`] is `dilate = R + h`, `erode = R`). With
+/// `dilate = R − h` and `erode = R + h` it is the reach of a cutter shrunk by `h` placed
+/// anywhere within `h` of a cell centre, which no placement of the cutter itself exceeds
+/// (the candidates of [`crate::reach`]).
+#[allow(clippy::too_many_arguments)]
+pub fn closing_flat_radii(
+    target: &(dyn Fn(usize, usize) -> f64 + Sync),
+    nx: usize,
+    ny: usize,
+    cell: f64,
+    dilate: f64,
+    erode: f64,
+    win: Window,
+    cancel: &Cancel,
+) -> Result<Vec<f64>, Cancelled> {
+    let d = disc(erode, cell);
+    let dd = disc(dilate, cell);
     let drop_win = win.grown(reach(&d), nx, ny);
     let src_win = drop_win.grown(reach(&dd), nx, ny);
     let src = window_values(target, src_win, cancel)?;

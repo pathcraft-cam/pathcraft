@@ -85,6 +85,9 @@ pub const ACTIONS: &[Action] = &[
     act("Redo", &["job.redo"]),
     // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
     act("Import part…", &["part.import", "job.edit"]),
+    // The part inspector's *Replace file…* (M2n.3): the dialog picks the part's new file, one
+    // `part.replace` reads it and keeps the job's references, one undo step.
+    act(crate::replace_file::REPLACE_FILE, &["part.replace"]),
     // The Arrange group (M2e.6): the selected part turned or mirrored in the selected setup's
     // workpiece frame, one `part.transform` each, one undo step. *Lay flat* opens a mode
     // ([`OPENERS`]) whose click on a face runs it ([`GESTURES`]).
@@ -172,6 +175,7 @@ pub const ACTIONS: &[Action] = &[
     act(crate::anchor::LEVELS[1], &["job.edit"]),
     act(crate::anchor::LEVELS[2], &["job.edit"]),
     act(crate::anchor::FILE_ZERO, &["job.edit"]),
+    act(crate::anchor::PAGE, &["job.edit"]),
     // A tool of the job.
     act("Add the tool", &["job.validate", "job.edit"]),
     act("Apply tool", &["job.validate", "job.edit"]),

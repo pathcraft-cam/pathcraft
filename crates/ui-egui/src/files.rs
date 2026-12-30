@@ -513,7 +513,7 @@ impl Shell {
     }
 
     /// Puts `path` first in the recent files and stores the list.
-    fn remember(&mut self, path: &str, kind: FileKind) {
+    pub(crate) fn remember(&mut self, path: &str, kind: FileKind) {
         if self.files.settings.is_none() {
             return;
         }
@@ -716,6 +716,11 @@ impl Shell {
             }
             PathFor::LibraryImport => self.import_library_from(&path),
             PathFor::LibraryExport => self.export_library_to(&path),
+            PathFor::Replace => {
+                if let Some(id) = self.ws.replacing.take() {
+                    self.replace_file(&id, &path);
+                }
+            }
         }
     }
 
@@ -1274,7 +1279,7 @@ pub(crate) fn save_path(for_: PathFor, path: &str) -> String {
         PathFor::SaveAs => ".pcjob.json",
         PathFor::Export => ".nc",
         PathFor::LibraryExport => ".json",
-        PathFor::Open | PathFor::Import | PathFor::LibraryImport => "",
+        PathFor::Open | PathFor::Import | PathFor::LibraryImport | PathFor::Replace => "",
     };
     if extension(path).is_empty() {
         format!("{path}{add}")

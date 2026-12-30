@@ -28,7 +28,7 @@ floors' history and the docs name them by their directory.
 
 ## A part directory
 
-- `part.stl`, `part.dxf` or `part.svg` (a sheet of several parts, such as the nested
+- `part.stl`, `part.dxf`, `part.svg` or `part.step` (a sheet of several parts, such as the nested
   `21-nest-sheet`, one of each): written by the generator in
   [`crates/engine/src/corpus_tests.rs`](../crates/engine/src/corpus_tests.rs), never by hand.
 - `job.json`: the job (setups, tools, operations).

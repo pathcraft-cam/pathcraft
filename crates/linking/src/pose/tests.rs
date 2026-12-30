@@ -893,3 +893,319 @@ fn a_lead_ins_entry_plunges_from_the_cylinder() {
     let e = link_poses(&toolpath(vec![g]), &p, &machine(), &start()).unwrap_err();
     assert!(e.message.contains("cannot plunge"), "{}", e.message);
 }
+
+// Chains whose tool axis misses the joint's axis (architecture §12.1, "Policies"): the
+// `offset`, `lean` and `accessible` policies' poses, linked as M7.12 links any pose chain.
+
+/// The pose at `x` and A = `deg` whose tool axis passes the X axis at `d` (machine Y) with the
+/// tip `h` along it (machine Z): the tip lies `√(d² + h²)` from the axis.
+fn beside(x: f64, d: f64, h: f64, deg: f64) -> Pose {
+    let (s, c) = m::sin_cos_deg(deg);
+    // Machine +Y at A = `deg` in the workpiece frame: across the joint and the tool axis.
+    let across = v(0.0, c, -s);
+    let axis = v(0.0, s, c);
+    Pose::new(
+        v(x, 0.0, 0.0) + across * d + axis * h,
+        UnitVec3::new(axis).unwrap(),
+    )
+}
+
+/// An `offset` pass at one height: one helix about the X axis from (x0, a0) to (x1, a1).
+fn offset_pass(x0: f64, a0: f64, x1: f64, a1: f64, d: f64, h: f64) -> PoseChain {
+    PoseChain {
+        points: vec![
+            hinted(beside(x0, d, h, a0), a0),
+            hinted(beside(x1, d, h, a1), a1),
+        ],
+        bends: vec![PoseBend::Arc {
+            center: Vec3::ZERO,
+            normal: UnitVec3::X,
+            ccw: a1 < a0,
+        }],
+        group: 0,
+        ..Default::default()
+    }
+}
+
+/// Machine Y at every move's end, through the chain's `ik` along the program.
+fn machine_y(items: &[Item]) -> Vec<f64> {
+    let kin = machine();
+    let mut q = Joints(vec![0.0, 0.0, 30.0, 0.0]);
+    moves(items)
+        .into_iter()
+        .map(|mv| {
+            let hints: Vec<(usize, f64)> =
+                mv.hint.iter().map(|h| (3, h.deg.to_radians())).collect();
+            q = pathcraft_kin::ik(&kin, mv.to, &q, &hints)
+                .or_else(|_| pathcraft_kin::ik(&kin, mv.to, &q, &[]))
+                .unwrap();
+            q.0[1]
+        })
+        .collect()
+}
+
+/// Two `offset` passes on either side of the axis: each entered down its own tool axis from the
+/// tangent height, where the tip is brought across to the pass's offset with the axis
+/// standing still; between them the link turns the joint on the cylinder with the tip at the
+/// tangent height; the program is valid on the chain and keeps the rapid policy, and machine Y
+/// is the offset of each pass while it cuts and the first one's on the turn between them.
+#[test]
+fn offset_passes_on_both_sides_of_the_axis_are_linked_on_the_cylinder() {
+    let tp = toolpath(vec![
+        offset_pass(5.0, 0.0, 25.0, 90.0, 4.0, 6.0),
+        offset_pass(30.0, 200.0, 10.0, 250.0, -9.0, 3.0),
+    ]);
+    let l = link(&tp);
+    pathcraft_ir::validate_on_chain(&program(l.items.clone()), start().pose, &machine()).unwrap();
+    let ms = moves(&l.items);
+    // On the cylinder: along X to above the first entry, across to its offset, the turn to
+    // the second pass, and across to that one's offset.
+    assert_eq!(assert_rapids_clear(&l.items, start().pose), 4);
+    let ys = machine_y(&l.items);
+    let mut plunges = 0;
+    for (k, mv) in ms.iter().enumerate() {
+        match mv.kind {
+            MoveKind::Feed {
+                class: FeedClass::Plunge,
+                ..
+            } => {
+                // Down the tool axis from the tangent height, beside the axis by the offset.
+                let from = ms[k - 1].to;
+                let u = mv.to.axis.get();
+                assert!(from.axis.approx_eq(mv.to.axis, 1e-12));
+                let dp = from.p - mv.to.p;
+                assert!((dp - u * dp.dot(u)).length() < 1e-9);
+                assert!((from.p.dot(u) - SAFE_R).abs() < 1e-9);
+                let d = [4.0, -9.0][plunges];
+                assert!(
+                    (ys[k - 1] - d).abs() < 1e-9 && (ys[k] - d).abs() < 1e-9,
+                    "{ys:?}"
+                );
+                plunges += 1;
+            }
+            MoveKind::Feed {
+                class: FeedClass::Cut,
+                ..
+            } => {
+                let d = [4.0, -9.0][plunges - 1];
+                assert!((ys[k] - d).abs() < 1e-9, "{ys:?}");
+                assert!(matches!(mv.shape, Shape::Arc { .. }));
+            }
+            // The turn keeps the tip's distance from the axis, so the first pass's offset.
+            MoveKind::Rapid if matches!(mv.shape, Shape::Arc { .. }) => {
+                assert!((ys[k] - 4.0).abs() < 1e-9, "{ys:?}");
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(plunges, 2);
+    // The joint ends at the second pass's angle, which the link reached by the least turn.
+    assert!((l.end.hint[0].deg - 250.0).abs() < 1e-9);
+}
+
+/// A leaned chain with the material above its entry: the rapid stops at the standoff above that
+/// material along the leaned tool axis, and the plunge follows that axis to the entry, the tip
+/// beside the line through the axis along it.
+#[test]
+fn a_leaned_entry_runs_down_its_own_tool_axis_to_the_standoff() {
+    let (s, c) = m::sin_cos_deg(35.0);
+    let r = 8.0;
+    let mut chain = PoseChain {
+        points: vec![
+            point(beside(5.0, r * s, r * c, 20.0)),
+            point(beside(15.0, r * s, r * c, 20.0)),
+        ],
+        bends: vec![PoseBend::Straight],
+        group: 0,
+        ..Default::default()
+    };
+    chain.material_above = Some(1.5);
+    let l = link(&toolpath(vec![chain.clone()]));
+    pathcraft_ir::validate_on_chain(&program(l.items.clone()), start().pose, &machine()).unwrap();
+    assert_rapids_clear(&l.items, start().pose);
+    let ms = moves(&l.items);
+    let entry = chain.points[0].pose;
+    let u = entry.axis.get();
+    let k = ms
+        .iter()
+        .position(|mv| {
+            matches!(
+                mv.kind,
+                MoveKind::Feed {
+                    class: FeedClass::Plunge,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert_eq!(ms[k - 1].kind, MoveKind::Rapid);
+    let standoff = entry.p + u * (1.5 + crate::RAPID_STANDOFF);
+    assert!(
+        (ms[k - 1].to.p - standoff).length() < 1e-9,
+        "{}",
+        ms[k - 1].to.p
+    );
+    assert!((ms[k].to.p - entry.p).length() < 1e-12);
+    // The tip is beside the axis: its tool line passes the axis at r·sin 35°.
+    let tip = v(0.0, ms[k].to.p.y, ms[k].to.p.z);
+    let foot = tip - u * tip.dot(u);
+    assert!((foot.length() - r * s).abs() < 1e-9);
+    let ys = machine_y(&l.items);
+    assert!(
+        (ys[k] - r * s).abs() < 1e-9 && (ys[k - 1] - r * s).abs() < 1e-9,
+        "{ys:?}"
+    );
+}
+
+/// Feeds beside the axis. An `offset` helix runs at A's limit over the tip's own helix,
+/// `√((ρ·Δa)² + Δx²)` with ρ = √(d² + h²). A lean changed along a short tip path moves the linear
+/// axes much further than the tip, so `max_cut` lowers an ordinary feed (`feed_limited`).
+#[test]
+fn feeds_beside_the_axis_are_lowered_by_the_tips_own_path() {
+    let mut p = params();
+    p.feeds.cut = 3000.0;
+    let mut lim = limits();
+    lim.max_plunge = 1000.0;
+    let (d, h) = (6.0, 8.0);
+    let tp = toolpath(vec![offset_pass(5.0, 0.0, 45.0, 90.0, d, h)]);
+    let mut l = link_poses(&tp, &p, &machine(), &start()).unwrap();
+    let out = limit_pose_feeds(&mut l.items, &start(), &machine(), &lim).unwrap();
+    assert_eq!(out.by, vec!["A".to_owned()]);
+    let ms = moves(&l.items);
+    let cut = ms
+        .iter()
+        .find(|mv| {
+            matches!(
+                mv.kind,
+                MoveKind::Feed {
+                    class: FeedClass::Cut,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let MoveKind::Feed { f, .. } = cut.kind else {
+        panic!()
+    };
+    let quarter = m::PI / 2.0;
+    let arc = quarter * (d * d + h * h).sqrt();
+    let length = (arc * arc + 1600.0).sqrt();
+    assert!((f - 3600.0 * length / 90.0).abs() < 1e-9, "{f}");
+    // The lean from 0 to 20° at 20 mm while the tip moves 1 mm along X.
+    let chain = PoseChain {
+        points: vec![
+            point(beside(5.0, 0.0, 20.0, 0.0)),
+            point(beside(
+                6.0,
+                -20.0 * m::sin_cos_deg(20.0).0,
+                20.0 * m::sin_cos_deg(20.0).1,
+                20.0,
+            )),
+        ],
+        bends: vec![PoseBend::Straight],
+        group: 0,
+        ..Default::default()
+    };
+    assert!((chain.points[1].pose.p - chain.points[0].pose.p - v(1.0, 0.0, 0.0)).length() < 1e-9);
+    let mut l = link_poses(&toolpath(vec![chain]), &p, &machine(), &start()).unwrap();
+    lim.max_cut = 1000.0;
+    let out = limit_pose_feeds(&mut l.items, &start(), &machine(), &lim).unwrap();
+    assert!(out.by.contains(&"max_cut".to_owned()), "{:?}", out.by);
+    let ms = moves(&l.items);
+    let k = ms
+        .iter()
+        .position(|mv| {
+            matches!(
+                mv.kind,
+                MoveKind::Feed {
+                    class: FeedClass::Cut,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let MoveKind::Feed { f, .. } = ms[k].kind else {
+        panic!()
+    };
+    // X, Y and Z travel about 7 mm for the tip's 1 mm: f · 7 / 1 of them per minute is max_cut,
+    // far below A's limit of 3600°/min · 1 mm / 20° = 180 mm/min.
+    let kin = machine();
+    let a = pathcraft_kin::ik(&kin, ms[k - 1].to, &Joints(vec![0.0; 4]), &[]).unwrap();
+    let b = pathcraft_kin::ik(&kin, ms[k].to, &a, &[]).unwrap();
+    let linear = (0..3)
+        .map(|i| (b.0[i] - a.0[i]) * (b.0[i] - a.0[i]))
+        .sum::<f64>()
+        .sqrt();
+    assert!(linear > 6.0, "{linear}");
+    assert!(
+        (f * linear / 1.0 - 1000.0).abs() < 1e-6,
+        "{f} over {linear}"
+    );
+    assert!(f < 180.0);
+}
+
+/// A laser's pose chain is refused by name, never linked as a cutter's, which would drop its
+/// beam power.
+#[test]
+fn a_lasers_pose_chain_is_refused_not_linked_as_a_cutters() {
+    let mut laser = groove(5.0, 0.0, 45.0, 90.0, 9.0);
+    laser.power = vec![0.4];
+    let tp = toolpath(vec![groove(5.0, 0.0, 45.0, 90.0, 9.0), laser]);
+    let e = link_poses(&tp, &params(), &machine(), &start()).unwrap_err();
+    assert_eq!(e.code, code::UNSUPPORTED);
+    assert_eq!(e.pointer, params().op_pointer);
+    assert!(
+        e.message.starts_with("chain 1 is a laser's") && e.message.contains("M7.18"),
+        "{e}"
+    );
+}
+
+/// A beam's feed on a turning move is never lowered: `limit_pose_feeds` leaves it, and
+/// `pose_beam_over_limit` finds the first one above a limit, a joint's rate included, for the
+/// caller's error (architecture §3, "Laser operations"; M7.18).
+#[test]
+fn a_beams_feed_above_a_limit_is_found_never_lowered() {
+    let at = hinted(radial(5.0, 9.0, 0.0), 0.0);
+    let beam = |f: f64, to: Pose, shape: Shape| {
+        Item::Move(Move {
+            kind: MoveKind::Beam { f, power: 0.5 },
+            shape,
+            to,
+            hint: vec![],
+        })
+    };
+    let helix = Shape::Arc {
+        center: Vec3::ZERO,
+        normal: UnitVec3::X,
+        ccw: false,
+        turns: 0,
+    };
+    let end = radial(45.0, 9.0, 90.0);
+    // 90° of A over √((9·π/2)² + 40²) mm: A's 3600°/min allows 1729 mm/min.
+    let quarter = m::PI / 2.0;
+    let length = ((quarter * 9.0) * (quarter * 9.0) + 1600.0).sqrt();
+    let most = 3600.0 * length / 90.0;
+    let mut items = vec![beam(3000.0, end, helix)];
+    let before = items.clone();
+    let out = limit_pose_feeds(&mut items, &at, &machine(), &limits()).unwrap();
+    assert_eq!(out, Limited::default());
+    assert_eq!(items, before);
+    let (p, f, allowed, by) = pose_beam_over_limit(&items, &at, &machine(), &limits())
+        .unwrap()
+        .unwrap();
+    assert!((p - end.p).length() < 1e-12);
+    assert_eq!((f, by.as_str()), (3000.0, "A"));
+    assert!((allowed - most).abs() < 1e-6, "{allowed} vs {most}");
+    // At A's limit or below, nothing is found.
+    let slow = vec![beam(most * 0.999, end, helix)];
+    assert_eq!(
+        pose_beam_over_limit(&slow, &at, &machine(), &limits()).unwrap(),
+        None
+    );
+    // A move that turns no joint is held to max_cut (4000 mm/min).
+    let along = vec![beam(4500.0, radial(45.0, 9.0, 0.0), Shape::Line)];
+    let (_, _, allowed, by) = pose_beam_over_limit(&along, &at, &machine(), &limits())
+        .unwrap()
+        .unwrap();
+    assert_eq!((allowed, by.as_str()), (4000.0, "max_cut"));
+}

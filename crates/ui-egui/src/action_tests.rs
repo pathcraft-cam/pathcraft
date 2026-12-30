@@ -401,32 +401,32 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         egui::Key::ArrowDown,
     );
     let first = s.tree_drop_point("Operation pocket", false);
-    s.drag(crate::job_tree::DRAG_OP, "Operation op-1", first);
+    s.drag(crate::job_tree::DRAG_OP, "Operation facing", first);
     let last = s.tree_drop_point("Operation pocket", true);
-    s.drag(crate::job_tree::DRAG_OP, "Operation op-1", last);
+    s.drag(crate::job_tree::DRAG_OP, "Operation facing", last);
     s.type_into("Cut feed (mm/min)", "1100");
     s.click("Apply operation");
     s.choose("Tool", FLAT3);
     s.click("Apply operation");
     // Its In program switch (M2d.4, M2g.2): switched off, and on again with P on the selected
     // operation; its eye hides it in the 3D view and shows it again with H, running nothing.
-    s.click("Switch off operation op-1");
+    s.click("Switch off operation facing");
     s.key(
         crate::job_tree::SWITCH_ON_OP,
         egui::Modifiers::NONE,
         egui::Key::P,
     );
-    s.click("Hide operation op-1");
+    s.click("Hide operation facing");
     s.key(
         crate::job_tree::SHOW_OP,
         egui::Modifiers::NONE,
         egui::Key::H,
     );
     // The bin on its row; undone, then the Delete key on its selected row.
-    s.click("Remove operation op-1");
+    s.click("Remove operation facing");
     s.click("Job");
     s.click("Undo");
-    s.click("Operation op-1");
+    s.click("Operation facing");
     s.key(
         crate::job_tree::REMOVE_OP,
         egui::Modifiers::NONE,
@@ -541,6 +541,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click(label);
     }
     s.click(crate::anchor::FILE_ZERO);
+    // *Replace file…* (M2n.3) with the file the part reads already: one `part.replace`.
+    s.pick_file(crate::replace_file::REPLACE_FILE, BLOCK_PATH);
     s.click("Geometry");
     for label in crate::arrange::STEPS {
         s.click(label);
@@ -868,9 +870,18 @@ const START_SCREEN: [StartScript; 11] = [
         d.pick(EXAMPLE_JOB);
         s.click("Open a job…");
     },
+    // A drawing imported, its anchor on its page and back to its box (M2m.13): the sign's SVG
+    // names its page.
     |s, d| {
-        d.pick(PART_PATH);
+        d.pick(crate::crossings_tests::SIGN_PATH);
         s.click("Import a part…");
+        let id = s.shell().job().unwrap()["parts"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        s.click(&format!("Part {id}"));
+        s.click(crate::anchor::PAGE);
+        s.click(crate::anchor::PAGE);
     },
     |s, _| s.click("Example: 07-pocket-rect"),
     |s, _| s.drop_files("Drop a part file", &[PART_PATH]),
@@ -1246,7 +1257,11 @@ fn check_session<'a>(
             }
             // Leaving an editor's field checks its values (M2b.20): the validator on an inline
             // job, which changes nothing.
-            let on_leave = id == ON_LEAVE && r.params.get("job").is_some();
+            let on_leave = (id == ON_LEAVE && r.params.get("job").is_some())
+                // So does leaving a field of a library tool (M2n.4): the library's check on an
+                // inline library, which stores nothing.
+                || (id == crate::tool_library::edit::ON_LEAVE
+                    && r.params.get("library").is_some());
             // A changed Name reads the fields naming the item (M2c.1), changing nothing.
             let references = id == crate::actions::REFERENCES;
             // Choosing an operation's contours reads the area it would cut (M2d.2), changing

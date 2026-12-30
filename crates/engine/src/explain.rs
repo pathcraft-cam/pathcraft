@@ -368,19 +368,58 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "The part file has changed",
         "The part file's content (its SHA-256) is not what the job recorded when the part was \
          imported, so the job may now describe another shape.",
-        "If the new file is the one you want, remove the part and import it again so the job \
-         records it; otherwise restore the original file.",
+        "If the new file is the one you want, select the part and choose Replace file… (the \
+         command part.replace) so the job records it and keeps its operations; otherwise restore \
+         the original file.",
+    ),
+    e(
+        "face_lost",
+        "A picked face is not in the new file",
+        "The part reads another file, and that file has no face (or edge) with exactly the shape \
+         of this picked one, or the old file was not there to compare. The face left the \
+         operation's selection.",
+        "If the operation still needs it, choose the face again in the operation's editor with \
+         Select geometry. Undo takes the replacement back.",
+    ),
+    e(
+        "selection_lost",
+        "An operation lost all its picked faces",
+        "The part reads another file that has none of the faces, edges, curves or regions the \
+         operation had selected. So that nothing is cut where nobody chose, the operation was \
+         switched off and its selection set to all of the part.",
+        "Choose the operation's geometry again with Select geometry, then switch it on (In \
+         program). Undo takes the replacement back.",
+    ),
+    e(
+        "curve_lost",
+        "A selected curve is not in the new drawing",
+        "The part reads another drawing, and that drawing has no curve (or region) exactly like \
+         this selected one, or the old drawing was not there to compare. It left the \
+         operation's selection; curves are otherwise known only by their order in the file, \
+         which another drawing does not keep.",
+        "If the operation still needs it, choose it again in the operation's editor with Select \
+         geometry. Undo takes the replacement back.",
+    ),
+    e(
+        "faces_carried",
+        "Picked faces kept",
+        "The part's new file has these selected faces, edges, curves and regions unchanged \
+         (a face triangle for triangle, a curve vertex for vertex), so the operations still \
+         select them.",
+        "Nothing to do.",
     ),
     e(
         "selection_stale",
         "The faces were chosen in another file",
         "The operation's faces were chosen in the part file as it was then. A face is known only \
          by its number in that file, and the part now reads another file, where the same numbers \
-         may be other faces. So nothing is cut from them.",
-        "In the operation's editor, choose its faces again with Select geometry before you \
-         apply, or set its Selection to All of the part. In a job file, set the operation's \
-         select to all, or to the faces of the new file with that file's sha256 as \
-         faces_sha256.",
+         may be other faces. So nothing is cut from them: an operation in the program is \
+         refused, and one that is switched off (Replace file… leaves it so) stays off and \
+         cannot be switched on.",
+        "In the operation's editor, choose its faces again with Select geometry and apply, then \
+         switch it on; or set its Selection to All of the part where the operation takes that. \
+         In a job file, set the operation's select to all, or to the faces of the new file with \
+         that file's sha256 as faces_sha256.",
     ),
     e(
         "bounding_box",
@@ -704,13 +743,18 @@ pub const EXPLANATIONS: &[Explanation] = &[
         "unsupported_axis_mode",
         "Needs axis motion this version does not machine",
         "The job or program asks for motion this version does not machine: a tilted tool on a \
-         table setup, a tool axis that turns while it cuts (wrapped or simultaneous work), a feed \
-         move that turns a rotary axis, a thread on a setup held on a rotary axis, or an axis the \
-         machine does not have. This version machines with a vertical tool on 3 axes, and on a \
-         rotary axis at fixed index angles: each operation of a setup held on the axis at its \
-         own angle, the part turned between operations.",
+         table setup, a tool axis that turns while it cuts on a setup or machine without the \
+         rotary axis for it, rotary roughing, a thread on a setup held on a rotary axis, or an \
+         axis the machine does not have. This version machines with a vertical tool on 3 axes, \
+         and on a rotary axis: at fixed index angles (each operation at its own angle, the part \
+         turned between operations), a drawing wrapped onto the cylinder, and finishing around \
+         the axis. Of the last two, a program is written only where the rotary axis turns in \
+         rapid moves alone (wrapped drilling): one that turns it while cutting needs \
+         inverse-time feed (G93), which no controller profile of this version writes, and \
+         stops as unsupported.",
         "On a table setup keep the tool vertical; on a rotary setup give each operation an index \
-         angle; or choose a machine with the axes the program uses.",
+         angle, wrap its drawing or finish around the axis; or choose a machine with the axes \
+         the program uses.",
     ),
     e(
         "unsupported",
@@ -780,9 +824,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     e(
         "hole_smaller_than_tool",
         "Hole smaller than the tool",
-        "A drawn hole is smaller than the tool that drills it, so it comes out larger than \
-         drawn.",
-        "Use a smaller tool for it, or leave it out of the selection.",
+        "A selected hole is smaller than the tool that would drill it, so it would come out \
+         larger than drawn; the operation is refused before anything is calculated.",
+        "Choose a tool no larger than the hole, or leave the hole out of the selection or the \
+         operation's diameter range.",
     ),
     e(
         "hole_larger_than_tool",
@@ -954,17 +999,20 @@ pub const EXPLANATIONS: &[Explanation] = &[
          message gives the first place, the count, the most lift, the steepest slope and the \
          fastest feed that would follow it. As an info: the machine's Z feed is not known.",
         "Lower the burn feed to the one the message gives (and the power with it, for the same \
-         burn), or accept the line out of focus there; a focus error beyond the tolerance is \
-         reported separately.",
+         burn). Within the focus tolerance the line is burnt; beyond it the operation is \
+         refused (`focus_error`).",
     ),
     e(
         "focus_error",
-        "Line burnt out of focus",
-        "The focus of a laser line projected onto a part lies further from the part's surface \
-         than the operation's focus tolerance: on a slope the Z axis cannot follow, or on a step \
-         or ridge of the surface. The message gives the first place, the count and the most.",
-        "Lower the burn feed where the slope is the cause, raise `onto.focus_tolerance` if the \
-         laser's depth of focus allows it, or leave that stretch out of the drawing.",
+        "Line would be burnt out of focus",
+        "The focus of a laser line projected onto a part would lie further from the part's \
+         surface than the operation's focus tolerance: on a slope the machine's Z axis cannot \
+         follow at the beam feed, or on a step or ridge of the surface. The verifier blocks such \
+         a program (D159), so the operation is refused before it is posted. The message gives \
+         the first place, the count, the most and the cause.",
+        "On a slope: give the machine a faster Z axis, or lower the burn feed (and the power \
+         with it, for the same burn). On a step: raise `onto.focus_tolerance` if the laser's \
+         depth of focus allows it, or leave that stretch out of the drawing.",
     ),
     e(
         "crossing_curves",

@@ -689,3 +689,59 @@ fn a_library_of_a_thousand_tools_lays_out_the_rows_in_view_only() {
     assert!(f.h.state().library_unapplied().is_empty());
     assert!(f.h.state().library_forms_kept() <= 1);
 }
+
+/// The holder of a library tool is edited as a job tool's is (M2n.4): its sections are fields
+/// under Advanced, stored with the tool on Apply; one the tool format refuses is marked beside
+/// its field when the field is left, by the library's own check, and nothing is stored.
+#[test]
+fn a_library_tools_holder_is_edited_and_checked_on_leaving_a_field() {
+    let mut f = fixture();
+    f.click(&row("flat3"));
+    let before = f.tools();
+    assert!(tool(&before, "flat3")["tool"].get("holder").is_none());
+    f.click("Advanced tool fields");
+    f.click("Add holder section");
+    // Typing checks nothing; leaving a field that leaves others empty marks none of them,
+    // and the library's check waits until every field reads.
+    let n = f.ran().len();
+    let leave = |f: &mut Fixture, label: &str, text: &str| {
+        type_into(f, label, text);
+        Script::new(&mut f.h).leave();
+        f.h.run();
+    };
+    // Below the stickout (20 mm).
+    leave(&mut f, "Section bottom (mm)", "10");
+    assert_eq!(f.ran().len(), n);
+    assert_eq!(f.h.query_all_by_label_contains("⚠").count(), 0);
+    leave(&mut f, "Section top (mm)", "32");
+    leave(&mut f, "Bottom diameter (mm)", "16");
+    leave(&mut f, "Top diameter (mm)", "16");
+    assert_eq!(f.ran()[n..], [edit::ON_LEAVE]);
+    f.h.get_by_label_contains("⚠ 10 lies below the previous section or the stickout 20");
+    // Nothing is stored, and the Messages tab is left to Apply.
+    assert_eq!(f.tools(), before);
+    assert!(
+        !f.codes()
+            .contains(&pathcraft_engine::code::INVALID_VALUE.to_owned())
+    );
+    // Unchanged values are not checked again.
+    Script::new(&mut f.h).leave();
+    assert_eq!(f.ran()[n..], [edit::ON_LEAVE]);
+    // Put right: the mark goes, and Apply stores the holder with the tool.
+    leave(&mut f, "Section bottom (mm)", "20");
+    assert_eq!(f.ran()[n..], [edit::ON_LEAVE, edit::ON_LEAVE]);
+    assert_eq!(f.h.query_all_by_label_contains("⚠").count(), 0);
+    f.click(edit::APPLY);
+    let tools = f.tools();
+    assert_eq!(
+        tool(&tools, "flat3")["tool"]["holder"],
+        json!([{ "z0": 20.0, "z1": 32.0, "d0": 16.0, "d1": 16.0 }])
+    );
+    let stored: Value = serde_json::from_slice(&f.stored().unwrap()).unwrap();
+    assert_eq!(stored["tools"], json!(tools));
+    // A tool without sections is stored without a holder, as before.
+    assert!(tool(&tools, "flat6")["tool"].get("holder").is_none());
+    f.click("Remove holder section 1");
+    f.click(edit::APPLY);
+    assert!(tool(&f.tools(), "flat3")["tool"].get("holder").is_none());
+}

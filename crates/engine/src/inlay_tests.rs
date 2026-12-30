@@ -344,3 +344,28 @@ fn a_tip_flat_is_an_interference() {
     );
     assert!((-1.5..=0.0).contains(&at[2]), "{at:?}");
 }
+
+/// A plug's drawing is derived from its pocket's design and read from no file: a page anchor
+/// on it is an error that says so (M2m.13, the lead's review), never "the file names no page".
+#[test]
+fn a_plugs_derived_drawing_has_no_page() {
+    let job = pair(0.0, |_| {});
+    let (_, r) = resolved(&job);
+    let ctx = ctx_with(&files(&job));
+    let i = r
+        .job
+        .parts
+        .iter()
+        .position(|p| p.id == "plug#inlay")
+        .unwrap();
+    let mut part = r.job.parts[i].clone();
+    part.anchor = pathcraft_job::Anchor::Page(pathcraft_job::BoxPoint {
+        x: pathcraft_job::Along::Min,
+        y: pathcraft_job::Along::Min,
+        z: pathcraft_job::Along::Min,
+    });
+    let e = crate::commands::part::own_box(&ctx, &r, i, &part).unwrap_err();
+    assert_eq!(e.code, "invalid_params", "{e}");
+    assert!(e.message.contains("inlay plug's drawing"), "{e}");
+    assert!(!e.message.contains("names no page"), "{e}");
+}
