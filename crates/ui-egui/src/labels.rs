@@ -288,6 +288,11 @@ pub(crate) const PART_FORMAT: Table = Table {
 };
 
 /// How an operation's tool axis is chosen; [`tool_axis`] adds the details.
+pub(crate) const ROTARY_PASSES: Table = Table {
+    def: "RotaryPasses",
+    rows: &[("around", "Around the axis"), ("along", "Along the axis")],
+};
+
 pub(crate) const TOOL_AXIS: Table = Table {
     def: "ToolAxis",
     rows: &[

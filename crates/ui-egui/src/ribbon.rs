@@ -47,7 +47,8 @@
 //!   [`crate::arrange`]), Nest (Nest parts…: the nesting editor of the active setup in the
 //!   inspector, whose *Nest* runs `job.nest`, [`crate::nest`]).
 //!   A part's position and rotation are typed in its inspector, which holds its pose only;
-//! * Toolpaths: Add 2D, Add 3D and Add laser (one button per operation kind). The run order is
+//! * Toolpaths: Add 2D, Add 3D, Add rotary (shown while the active setup is held on a rotary
+//!   axis, M7.17) and Add laser (one button per operation kind). The run order is
 //!   the job tree's (M2c.7: an operation's row dragged, its bin, *Alt+Up*, *Alt+Down* and
 //!   *Delete*), so the ribbon has no buttons for it.
 //!
@@ -67,7 +68,7 @@ use serde_json::Value;
 use serde_json::json;
 
 /// The operation kinds the Toolpaths tab adds, as the job format names them.
-pub const OP_KINDS: [(&str, &str); 14] = [
+pub const OP_KINDS: [(&str, &str); 16] = [
     ("facing", "Add facing"),
     ("profile", "Add profile"),
     ("pocket", "Add pocket"),
@@ -80,6 +81,8 @@ pub const OP_KINDS: [(&str, &str); 14] = [
     ("zlevel", "Add Z-level roughing"),
     ("dropcutter", "Add raster finishing"),
     ("waterline", "Add waterline"),
+    ("rotary_rough", "Add rotary roughing"),
+    ("rotary_finish", "Add rotary finishing"),
     ("laser_line", "Add laser line"),
     ("laser_fill", "Add laser fill"),
 ];
@@ -102,6 +105,8 @@ pub fn short_label(label: &str) -> Option<&'static str> {
         "Add Z-level roughing" => "Z-level",
         "Add raster finishing" => "Raster",
         "Add waterline" => "Waterline",
+        "Add rotary roughing" => "Roughing",
+        "Add rotary finishing" => "Finishing",
         "Add laser line" => "Line",
         "Add laser fill" => "Fill",
         _ => return None,
@@ -111,6 +116,10 @@ pub fn short_label(label: &str) -> Option<&'static str> {
 /// The operation kinds of the Add 3D group (M3.10); the others are in Add 2D.
 pub const KINDS_3D: [&str; 3] = ["zlevel", "dropcutter", "waterline"];
 
+/// The operation kinds of the Add rotary group (M7.17): they turn the part under the tool as
+/// they cut, on a setup held on a rotary axis.
+pub const KINDS_ROTARY: [&str; 2] = ["rotary_rough", "rotary_finish"];
+
 /// The operation kinds of the Add laser group (M5.13): they burn with a laser.
 pub const KINDS_LASER: [&str; 2] = ["laser_line", "laser_fill"];
 
@@ -118,6 +127,8 @@ pub const KINDS_LASER: [&str; 2] = ["laser_line", "laser_fill"];
 fn add_group(kind: &str) -> &'static str {
     if KINDS_3D.contains(&kind) {
         "Add 3D"
+    } else if KINDS_ROTARY.contains(&kind) {
+        "Add rotary"
     } else if KINDS_LASER.contains(&kind) {
         "Add laser"
     } else {
@@ -144,7 +155,9 @@ pub fn entry_point(tab: RibbonTab) -> &'static str {
 }
 
 /// The names of a tab's groups, left to right: Add 3D and Add laser only while there are such
-/// kinds.
+/// kinds. Add rotary (M7.17) is drawn after Add 3D only while the active setup is held on a
+/// rotary axis, so it is not among these: on the table its kinds have nothing to turn, and the
+/// Toolpaths tab keeps its fourteen buttons' room (M2l.2).
 pub fn groups(tab: RibbonTab) -> Vec<&'static str> {
     match tab {
         RibbonTab::Job => vec![
@@ -207,6 +220,8 @@ pub(crate) fn action_icon(label: &str) -> Option<Icon> {
         "Add Z-level roughing" => Icon::ZLevel,
         "Add raster finishing" => Icon::Raster,
         "Add waterline" => Icon::Waterline,
+        "Add rotary roughing" => Icon::RotaryRough,
+        "Add rotary finishing" => Icon::RotaryFinish,
         "Add laser line" => Icon::LaserLine,
         "Add laser fill" => Icon::LaserFill,
         "Calculate setup" | "Calculate all" => Icon::Calculate,
@@ -302,6 +317,14 @@ pub fn what(label: &str) -> Option<&'static str> {
         }
         "Add waterline" => {
             "Opens the editor of a new waterline: passes along the level contours of a 3D part"
+        }
+        "Add rotary roughing" => {
+            "Opens the editor of a new rotary roughing: a 3D part held on a rotary axis cut down \
+             to it in radial levels, the tool pointing at the axis as the part turns"
+        }
+        "Add rotary finishing" => {
+            "Opens the editor of a new rotary finishing: passes round or along a 3D part held on \
+             a rotary axis, the tool pointing at the axis as the part turns"
         }
         "Add laser line" => {
             "Opens the editor of a new laser line: a laser burns a drawing's curves, once to \
@@ -883,6 +906,15 @@ impl Shell {
             (_, None) => Err("Choose the stock and origin first"),
             _ => Ok(()),
         };
+        // The rotary kinds need a setup held on a rotary axis (M7.17).
+        let rotary = match (&self.ws.job, self.setup_index()) {
+            (Some(j), Some(s)) => j
+                .setups()
+                .get(s)
+                .and_then(crate::rotary::setup_joint)
+                .is_some(),
+            _ => false,
+        };
         let add = |ui: &mut Ui, shell: &mut Shell, group: &str| {
             for (kind, label) in OP_KINDS {
                 if add_group(kind) != group {
@@ -898,6 +930,10 @@ impl Shell {
         for group in ["Add 3D", "Add laser"] {
             if groups(RibbonTab::Toolpaths).contains(&group) {
                 theme::ribbon_group(ui, group, |ui| add(ui, self, group));
+            }
+            // Add rotary after Add 3D, while the active setup is held on a rotary axis.
+            if group == "Add 3D" && rotary {
+                theme::ribbon_group(ui, "Add rotary", |ui| add(ui, self, "Add rotary"));
             }
         }
     }

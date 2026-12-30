@@ -117,29 +117,9 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "M2m.4: projection in the app",
     ),
     (
-        "/setups/*/operations/*/kind/rotary_rough",
-        Class::D,
-        "M7.15, M7.17: the strategy refuses it until then",
-    ),
-    (
-        "/setups/*/operations/*/kind/rotary_finish",
-        Class::D,
-        "M7.14, M7.17: the strategy refuses it until then",
-    ),
-    (
         "/setups/*/operations/*/tool_axis/fixed",
         Class::D,
         "architecture §3 multi-axis fields: only +Z, which is the default",
-    ),
-    (
-        "/setups/*/operations/*/tool_axis/wrapped",
-        Class::D,
-        "M7.17: refused by this build until then",
-    ),
-    (
-        "/setups/*/operations/*/tool_axis/simultaneous",
-        Class::D,
-        "M7.17: refused by this build until then",
     ),
     (
         "/setups/*/stock/shape/from_mesh",

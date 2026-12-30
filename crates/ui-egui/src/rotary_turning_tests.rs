@@ -176,3 +176,71 @@ fn the_job_tree_names_a_turning_axis() {
     let row = h.get_by_label("Operation slot").value().unwrap();
     assert!(row.contains("Wrapped around joint A"), "{row}");
 }
+
+/// Add rotary: on a setup held on a rotary axis a new rotary finishing starts with the tool
+/// pointing at the axis as the part turns (`simultaneous`, `radial`), its stepover and passes
+/// in its form and no bottom; it is added with one `op.add`.
+#[test]
+fn rotary_finishing_is_added_on_a_rotary_setup() {
+    let mut h = crate::rotary_tests::bar(|_| {});
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add rotary finishing");
+    assert!(h.query_by_label("Policy").is_some());
+    assert!(h.query_by_label("Passes").is_some());
+    assert!(h.query_by_label("Bottom (mm)").is_none());
+    type_into(&mut h, "Stepover (mm)", "1");
+    type_into(&mut h, "Spindle (rpm)", "18000");
+    type_into(&mut h, "Cut feed (mm/min)", "1000");
+    type_into(&mut h, "Plunge feed (mm/min)", "300");
+    let before = edits(&h).len();
+    click(&mut h, "Add the operation");
+    assert_eq!(
+        edits(&h)[before..],
+        ["op.add"],
+        "{:?}",
+        h.state().problem_lines()
+    );
+    let ops = setup(&h)["operations"].as_array().unwrap().clone();
+    let op = ops.last().unwrap();
+    assert_eq!(
+        op["kind"]["rotary_finish"]["stepover"],
+        json!(1.0),
+        "{op:#}"
+    );
+    assert_eq!(
+        op["tool_axis"],
+        json!({ "simultaneous": { "policy": "radial" } })
+    );
+}
+
+/// Rotary roughing's form: its stepover a fraction of the tool, its passes and its step down;
+/// both kinds take the allowances and nothing else of the heights.
+#[test]
+fn rotary_roughing_has_its_levels() {
+    let mut h = crate::rotary_tests::bar(|_| {});
+    click(&mut h, "Toolpaths");
+    click(&mut h, "Add rotary roughing");
+    for label in ["Stepover (× Ø)", "Passes", "Step down (mm)", "Policy"] {
+        assert!(h.query_by_label(label).is_some(), "{label}");
+    }
+    assert!(h.query_by_label("Top (mm)").is_none());
+    assert!(h.query_by_label("Entry").is_none());
+}
+
+/// Add rotary is shown while the active setup is held on a rotary axis; on the table its
+/// kinds have nothing to turn and the group is not drawn.
+#[test]
+fn add_rotary_is_shown_on_a_rotary_setup_only() {
+    let mut h = crate::rotary_tests::bar(|job| {
+        let s = &mut job["setups"][0];
+        s["workholding"] = json!("table");
+        s["clearance"] = json!({ "plane": {} });
+        s["operations"] = json!([]);
+    });
+    click(&mut h, "Toolpaths");
+    assert!(h.query_by_label("Add rotary finishing").is_none());
+    assert!(h.query_by_label("Add rotary roughing").is_none());
+    let mut h = crate::rotary_tests::bar(|_| {});
+    click(&mut h, "Toolpaths");
+    assert!(h.query_by_label("Add rotary roughing").is_some());
+}

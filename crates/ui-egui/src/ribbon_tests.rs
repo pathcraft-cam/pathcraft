@@ -865,7 +865,11 @@ fn every_add_button_shows_the_kind_alone() {
     }
     let mut h = calculated_at([1280.0, 800.0]);
     open_tab(&mut h, RibbonTab::Toolpaths);
-    for (_, label) in crate::ribbon::OP_KINDS {
+    // The rotary kinds' group is drawn on a rotary setup only (M7.17, `rotary_turning_tests`).
+    for (kind, label) in crate::ribbon::OP_KINDS {
+        if crate::ribbon::KINDS_ROTARY.contains(&kind) {
+            continue;
+        }
         h.get_by_role_and_label(Role::Button, label);
     }
 }

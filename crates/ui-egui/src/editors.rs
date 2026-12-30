@@ -118,6 +118,8 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
         "zlevel" => Icon::ZLevel,
         "dropcutter" => Icon::Raster,
         "waterline" => Icon::Waterline,
+        "rotary_rough" => Icon::RotaryRough,
+        "rotary_finish" => Icon::RotaryFinish,
         "vcarve" => Icon::Vcarve,
         "laser_line" => Icon::LaserLine,
         "laser_fill" => Icon::LaserFill,
@@ -1627,9 +1629,15 @@ impl Shell {
                 if let Some(linking) = new_linking(kind) {
                     t["linking"] = linking;
                 }
-                // On a setup held on a rotary axis a new operation starts at 0° (M6.16).
+                // On a setup held on a rotary axis a new operation starts at 0° (M6.16); rotary
+                // roughing and finishing with the tool pointing at the axis as the part turns,
+                // the only axis they take (M7.17).
                 if let Some(jn) = job["setups"].get(s).and_then(crate::rotary::setup_joint) {
-                    t["tool_axis"] = crate::rotary::indexed_axis(jn, 0.0);
+                    t["tool_axis"] = if crate::ribbon::KINDS_ROTARY.contains(&kind) {
+                        json!({ "simultaneous": { "policy": "radial" } })
+                    } else {
+                        crate::rotary::indexed_axis(jn, 0.0)
+                    };
                 }
                 t
             }

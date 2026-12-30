@@ -30,7 +30,7 @@ mod stock;
 
 const POCKET_DXF: &[u8] = include_bytes!("../../../../corpus/07-pocket-rect/part.dxf");
 const PART_PATH: &str = crate::abs!("/w/plate.dxf");
-const KINDS: [&str; 14] = [
+const KINDS: [&str; 16] = [
     "facing",
     "profile",
     "pocket",
@@ -43,6 +43,8 @@ const KINDS: [&str; 14] = [
     "zlevel",
     "dropcutter",
     "waterline",
+    "rotary_rough",
+    "rotary_finish",
     "laser_line",
     "laser_fill",
 ];
@@ -2138,7 +2140,7 @@ fn no_editor_offers_a_field_its_kind_ignores() {
     };
     for kind in KINDS {
         let body = match kind {
-            "dropcutter" => json!({ "stepover": 1 }),
+            "dropcutter" | "rotary_finish" => json!({ "stepover": 1 }),
             "chamfer" => json!({ "width": 1 }),
             "thread" => json!({ "major_d": 6, "pitch": 1 }),
             "laser_line" | "laser_fill" => continue,
