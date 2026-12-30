@@ -1,8 +1,8 @@
 //! `cargo xtask dist`: the portable zip of the host platform (M5.28). It builds both executables
 //! in release mode, puts them in one folder with the licence texts under `licences/`, as every
 //! package carries them (`package::licences`: LICENSE-MIT, LICENSE-APACHE, NOTICE,
-//! ATTRIBUTION.md, the licences of egui's bundled fonts, D45, the Hershey Fonts notice, D153, and
-//! jagua-rs's MPL-2.0 text with
+//! ATTRIBUTION.md, the licences of egui's bundled fonts, D45, those of the engraving fonts,
+//! D153, and jagua-rs's MPL-2.0 text with
 //! the note on its source, M5.29), starts the packed CLI
 //! from an empty directory with no `PATHCRAFT_*` variable (it must name its version and list the
 //! built-in machines), and zips the folder into `<target>/dist/pathcraft-<version>-<host>.zip`.

@@ -48,12 +48,10 @@ use crate::Severity;
 use crate::StrategyError;
 use crate::Toolpath;
 use crate::code;
-use crate::context::setup_clearance;
 use crate::fixed_axis;
 use crate::planar;
 use crate::planar::Drawing;
 use crate::profile;
-use crate::setup_frame;
 use crate::track::Traced;
 use pathcraft_geom::Aabb3;
 use pathcraft_geom::Cancel;
@@ -136,6 +134,18 @@ impl LaserContext {
         op: usize,
         part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
     ) -> Result<LaserContext, StrategyError> {
+        Self::from_job_on(job, None, setup, op, part_bbox)
+    }
+
+    /// [`Self::from_job`] on `machine` (the job's), which resolves a clearance cylinder about
+    /// the setup's rotary joint (`crate::setup_context_on`; a wrapped laser operation, M7.18).
+    pub fn from_job_on(
+        job: &Job,
+        machine: Option<&pathcraft_job::Machine>,
+        setup: usize,
+        op: usize,
+        part_bbox: &dyn Fn(&str) -> Option<Aabb3>,
+    ) -> Result<LaserContext, StrategyError> {
         let setup_pointer = format!("/setups/{setup}");
         let s = job.setups.get(setup).ok_or_else(|| {
             StrategyError::new(
@@ -178,8 +188,8 @@ impl LaserContext {
                 format!("no laser `{}`", o.tool),
             )
         })?;
-        let frame = setup_frame(job, setup, part_bbox)?;
-        let (fixtures, safe_z) = setup_clearance(s, &setup_pointer, frame.stock, frame.wcs_origin)?;
+        let frame = crate::context::setup_context_on(job, machine, setup, part_bbox)?;
+        let (fixtures, safe_z) = (frame.fixtures, frame.safe_z);
         let focus_z = o.heights.top.unwrap_or(frame.stock.max.z);
         let top_at = format!("{op_pointer}/heights/top");
         if !(focus_z.is_finite() && focus_z < safe_z) {

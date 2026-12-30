@@ -54,6 +54,7 @@ mod labels;
 pub mod lay_flat;
 pub mod libraries;
 mod library_link;
+pub mod machine_library;
 pub mod messages;
 pub mod move_turn;
 pub mod nest;
@@ -64,6 +65,7 @@ pub mod pcb;
 pub mod placement;
 pub mod prefs;
 pub mod program_bar;
+pub mod replace_file;
 mod ribbon;
 pub mod rotary;
 pub mod selection;
@@ -298,6 +300,8 @@ pub struct Shell {
     msgs: messages::Messages,
     /// The user's tool library (M2b.25).
     library: tool_library::ToolLibrary,
+    /// The machine editors: the library's window and the job's inline machine (M2n.1).
+    machines: machine_library::MachineLibrary,
     /// The user's tool libraries (M2i.6, `libraries.rs`); `library` shows the first.
     libraries: Vec<libraries::LibraryView>,
     /// The tools an operation's Tool choice offers (`library_link.rs`), worked out when the
@@ -403,6 +407,7 @@ impl Shell {
             files: files::Files::default(),
             msgs: messages::Messages::default(),
             library: tool_library::ToolLibrary::default(),
+            machines: machine_library::MachineLibrary::default(),
             libraries: Vec::new(),
             linking: false,
             offered: std::sync::Arc::default(),
@@ -910,6 +915,7 @@ impl Shell {
         self.reselect_prompt_ui(ui.ctx());
         // The tool library window (M2d.8), then the prompts that open over it.
         self.library_window_ui(ui.ctx());
+        self.machine_window_ui(ui.ctx());
         self.delete_prompt_ui(ui.ctx());
         self.library_leave_ui(ui.ctx());
         self.import_prompt_ui(ui.ctx());

@@ -3,9 +3,10 @@
 A ruler milled from a bar (M2m.14): 120 × 30 × 6 mm of beech whose two long sides slope from
 2 mm at the edges up to the flat top over 8 mm, 26.57° (1 in 2). The bar (`part.stl`, a prism
 whose two slopes and top are one plane each) and the drawing of its tick marks (`part.dxf`) are
-generated in code (`ENTRIES_RULER` in `crates/engine/src/corpus_tests.rs`). The job has two
-setups on the GRBL router with a spindle and a laser module; this part runs `mill`, and
-[`56-ruler-marks`](../56-ruler-marks/README.md) runs `marks`.
+generated in code (`ENTRIES_RULER` in `crates/engine/src/corpus_tests.rs`). The job has three
+setups on the GRBL router with a spindle and a laser module; this part runs `mill`,
+[`56-ruler-marks`](../56-ruler-marks/README.md) runs `marks` and
+[`57-ruler-slopes`](../57-ruler-slopes/README.md) runs `slopes`.
 
 - `rough`: `zlevel` with a 6 mm flat end mill clears the two wedges above the slopes in 1 mm
   levels, leaving 0.3 mm. The lowest level's strip is narrower than the tool and is left to the

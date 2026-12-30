@@ -2668,6 +2668,35 @@ fn an_inverse_time_line_past_a_joints_max_feed_is_refused() {
     assert_eq!((e.block, e.item), (Some(0), Some(5)));
 }
 
+/// M7.16: a feed lowered exactly to a joint's `max_feed` (as linking lowers it) is written at
+/// the grid value at or below the F that meets the limit, where the nearest one would pass it:
+/// 70° at 3600°/min is F 51.428571…, whose nearest value 51.429 turns A at 3600.03°/min. The
+/// written 51.428 is within the 0.5 % of the exact F that every inverse-time F is held to.
+#[test]
+fn an_inverse_time_f_at_a_joints_max_feed_is_rounded_to_stay_within_it() {
+    let m = rotary_machine(continuous());
+    let turn = 70.0_f64;
+    // The tip's path at radius 5, and the feed that turns A at exactly 3600°/min along it.
+    let length = 5.0 * turn.to_radians();
+    let f = length * 3600.0 / turn;
+    let mut items = head(1);
+    items.extend([
+        rapid(10.0, 0.0, SAFE_R),
+        feed(500.0, 10.0, 0.0, 5.0),
+        about_a(cut(f), on_axis_at(10.0, 5.0, turn), 0, None),
+    ]);
+    let files = run_g93(items.clone(), &m).unwrap();
+    let lines = inverse_lines(&files[0].text);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].0, "G1 A70 F51.428");
+    assert!(turn * lines[0].1 <= 3600.0, "{lines:?}");
+    // A feed 0.6 % above the limit is beyond what rounding F may take off: still refused.
+    let n = items.len() - 1;
+    items[n] = about_a(cut(f * 1.006), on_axis_at(10.0, 5.0, turn), 0, None);
+    let e = run_g93(items, &m).unwrap_err();
+    assert_eq!(e.code, "feed_limit", "{e}");
+}
+
 #[test]
 fn a_rapid_turns_the_joint_only_on_the_clearance_surface() {
     let m = rotary_machine(continuous());
@@ -2900,3 +2929,5 @@ fn a_move_through_the_joints_axis_with_the_joint_still_is_written_as_any_other()
         e.message
     );
 }
+
+mod off_axis;

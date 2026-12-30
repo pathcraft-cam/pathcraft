@@ -55,7 +55,8 @@ definitions; [Laser engraving and cutting](laser.md) burns with them.
 
 **In the app,** select *Machine* in the job tree. Its editor, *Machine and controller*, lists
 the library; the status bar at the bottom always shows the job's machine and dialect.
-*Preferences…* on the *Job* tab sets the *Default machine* for new jobs.
+*Preferences…* on the *Job* tab sets the *Default machine* for new jobs. *Machine library…*
+opens the library's window, where [a machine of your own](#your-own-machine) is made.
 
 **In a job file,** the machine is named by its id:
 
@@ -101,9 +102,19 @@ the named controller reads it.
 
 ## Your own machine
 
-Start from the library machine closest to yours. Copy its file (each machine's page shows it),
-give it an `id` and a `name` of its own and enter your machine's values. The fields are in the
-[machine format](../../schemas/pathcraft.machine-1.json). The ones to get right:
+**In the app,** open *Machine library…* from the *Machine* node of a job, select the library
+machine closest to yours and choose *Duplicate machine* (or *New machine* to start with
+nothing filled in). Give it an id and a name of its own and enter your machine's values; each
+is checked as you leave its field, and a problem stands beside it. *Apply library machine*
+stores the machine in `machines/` of your configuration directory, and every job can name
+it from then on. A machine with a rotary axis gets it from *Add rotary axis A*. To change a
+machine for one job only, choose *Edit machine in the job* in the *Machine* node: the job then
+carries its own machine.
+
+**As a file,** start from the library machine closest to yours. Copy its file (each machine's
+page shows it), give it an `id` and a `name` of its own and enter your machine's values. The
+fields are in the [machine format](../../schemas/pathcraft.machine-1.json). The ones to get
+right:
 
 - `axes`: for each axis its travel (`min`, `max`, in machine coordinates), its highest feed
   (`max_feed`, mm/min) and acceleration (`max_accel`, mm/s²);

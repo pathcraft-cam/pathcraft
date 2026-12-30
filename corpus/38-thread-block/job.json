@@ -1,0 +1,256 @@
+{
+  "$schema": "../../schemas/pathcraft.job-1.json",
+  "schema": "pathcraft.job/1",
+  "meta": {
+    "name": "38-thread-block",
+    "notes": "A 32 x 16 x 6 mm block with two threaded holes: M6 x 1 right-hand, climb, in a 4.9 mm hole drilled through, and M8 x 1 left-hand (the fine pitch), in a 6.9 mm hole drilled 4.5 mm deep (blind), each threaded 2.5 mm deep with one single-form thread mill. Verified against a 3D model of the drilled block generated in code (verify_part) and the ISO 68-1 threads the reference derives from the job."
+  },
+  "machine": {
+    "ref": {
+      "id": "generic-grbl-300x300"
+    }
+  },
+  "tools": [
+    {
+      "id": "drill49",
+      "tool": {
+        "number": 1,
+        "name": "4.9 mm flat (M6 x 1 minor diameter)",
+        "cutter": {
+          "kind": "flat",
+          "d": 4.9
+        },
+        "flute_length": 20,
+        "shank_d": 4.9,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "drill69",
+      "tool": {
+        "number": 2,
+        "name": "6.9 mm flat (M8 x 1 minor diameter)",
+        "cutter": {
+          "kind": "flat",
+          "d": 6.9
+        },
+        "flute_length": 20,
+        "shank_d": 6.9,
+        "stickout": 30,
+        "gauge_length": 70,
+        "flutes": 2,
+        "center_cutting": true
+      }
+    },
+    {
+      "id": "thread-p1",
+      "tool": {
+        "number": 3,
+        "name": "Thread mill, pitch 1, 3.2 mm",
+        "cutter": {
+          "kind": "thread_mill",
+          "d": 3.2,
+          "form_angle": 60,
+          "crest_flat": 0.125,
+          "teeth": 1,
+          "neck_d": 2,
+          "neck_len": 12
+        },
+        "flute_length": 2,
+        "shank_d": 6,
+        "stickout": 25,
+        "gauge_length": 65,
+        "flutes": 3,
+        "center_cutting": false,
+        "max_ramp_angle": 20
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "drawing",
+      "source": {
+        "path": "part.dxf",
+        "sha256": "0f25c87e9caa7dfeb6b0733526c7880e811244450d8abd6a2ca6c7cf505c9de4",
+        "format": "dxf"
+      },
+      "transform": [
+        [
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "drilled",
+      "source": {
+        "path": "part.stl",
+        "sha256": "d8c8d7f66d3efc6f3fa821f1ef738a0a5d318d8ea2f02b74a7dc1a0f26f929cc",
+        "format": "stl"
+      }
+    }
+  ],
+  "setups": [
+    {
+      "id": "top",
+      "stock": {
+        "shape": {
+          "box": {
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              32,
+              16,
+              6
+            ]
+          }
+        },
+        "material": "aluminium"
+      },
+      "wcs": {
+        "register": "G54",
+        "origin": {
+          "stock_corner": {
+            "x": "min",
+            "y": "min",
+            "z": "top"
+          }
+        }
+      },
+      "verify_part": "drilled",
+      "operations": [
+        {
+          "id": "drill-m6",
+          "tool": "drill49",
+          "geometry": {
+            "part": "drawing",
+            "select": {
+              "curves": [
+                1
+              ]
+            }
+          },
+          "kind": {
+            "drill": {
+              "cycle": {
+                "peck": {
+                  "depth": 2
+                }
+              }
+            }
+          },
+          "feeds": {
+            "rpm": 18000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -6
+          }
+        },
+        {
+          "id": "drill-m8",
+          "tool": "drill69",
+          "geometry": {
+            "part": "drawing",
+            "select": {
+              "curves": [
+                2
+              ]
+            }
+          },
+          "kind": {
+            "drill": {
+              "cycle": {
+                "peck": {
+                  "depth": 2
+                }
+              }
+            }
+          },
+          "feeds": {
+            "rpm": 15000,
+            "cut": 1000,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -4.5
+          }
+        },
+        {
+          "id": "thread-m6",
+          "tool": "thread-p1",
+          "geometry": {
+            "part": "drawing",
+            "select": {
+              "curves": [
+                1
+              ]
+            }
+          },
+          "kind": {
+            "thread": {
+              "major_d": 6,
+              "pitch": 1
+            }
+          },
+          "feeds": {
+            "rpm": 12000,
+            "cut": 600,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -2.5
+          }
+        },
+        {
+          "id": "thread-m8-left",
+          "tool": "thread-p1",
+          "geometry": {
+            "part": "drawing",
+            "select": {
+              "curves": [
+                2
+              ]
+            }
+          },
+          "kind": {
+            "thread": {
+              "major_d": 8,
+              "pitch": 1,
+              "hand": "left"
+            }
+          },
+          "feeds": {
+            "rpm": 12000,
+            "cut": 600,
+            "plunge": 300
+          },
+          "heights": {
+            "bottom": -2.5
+          }
+        }
+      ]
+    }
+  ]
+}

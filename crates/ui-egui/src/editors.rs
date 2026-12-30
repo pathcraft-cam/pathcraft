@@ -23,6 +23,7 @@
 pub(crate) mod chip_load;
 pub(crate) mod fields;
 pub(crate) mod floor_clearing;
+pub(crate) mod machine_fields;
 
 #[cfg(test)]
 pub(crate) use fields::ADAPTIVE_ENTRY_NOTE;
@@ -1115,6 +1116,13 @@ impl Shell {
             tool_texts,
             lasers: j.ids("lasers"),
             parts: j.ids("parts"),
+            parts_3d: j.job["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| matches!(p["source"]["format"].as_str(), Some("stl" | "step" | "3mf")))
+                .filter_map(|p| p["id"].as_str().map(str::to_owned))
+                .collect(),
             tool_d,
             stock_top,
             units: self.units(),
@@ -1147,7 +1155,8 @@ impl Shell {
             fields::new_op_name(&mut fields);
         }
         let mut probe = form.clone();
-        let op = probe.build_all(&fields);
+        let mut op = probe.build_all(&fields);
+        fields::drop_top_when_projected(&mut op);
         Some(
             match tool_choice::with_library_tool(&j.job, &self.offered_tools(), &op) {
                 Ok(Some((op, entry))) => (op, setup, vec![entry]),
@@ -1172,6 +1181,16 @@ impl Shell {
         ctx.reads_no_part =
             op["geometry"].get("text").is_some() || op["kind"]["pocket"].get("clears").is_some();
         ctx.choose = self.choose_why_not(key, op);
+        // *Project onto* (M2m.4): its switch in the form, or the operation as saved.
+        let kind = op_kind(op);
+        let onto = format!("/kind/{kind}/onto#");
+        ctx.projected = match self.ws.forms.get(key).filter(|f| f.source == *op) {
+            Some(f) if f.values.contains_key(&onto) => {
+                f.values.get(&onto).is_some_and(|v| v == "true")
+            }
+            _ => op["kind"][kind.as_str()]["onto"].is_object(),
+        };
+        ctx.saved_top = op["heights"]["top"].as_f64();
         ctx.solid = self.op_part_is_solid(key, op);
     }
 
@@ -1222,6 +1241,10 @@ impl Shell {
             kind_icon(&kind),
             &format!("Operation {}", crate::labels::op_name(id, &kind)),
         );
+        // Switched off by *Replace file…* (D169): why, and what to do, while it stays so.
+        if let Some(why) = self.lost_selection_note(id, &op) {
+            theme::status(ui, theme::Severity::Warning, why);
+        }
         // The *In program* switch and the status are on the operation's row in the job tree,
         // which is always in view (the owner's testing), not here.
         // In words, display only (rule 7: the value is the operation's, never assumed).
@@ -1326,6 +1349,7 @@ impl Shell {
         let Some(mut new) = built else {
             return;
         };
+        fields::drop_top_when_projected(&mut new);
         if let Some(jn) = &joint {
             crate::rotary::keep_axis(&op, &mut new, jn);
         }
@@ -1936,6 +1960,9 @@ impl Shell {
             .forms
             .get(&key)
             .is_some_and(|f| f.source == view && f.changed());
+        // *Replace file…* (M2n.3): the part read from a moved or a revised file.
+        self.replace_file_ui(ui, id, dirty);
+        ui.add_space(theme::space::XS);
         self.anchor_ui(ui, i, &part, dirty);
         // *Align with stock* (M2h.9): the anchor onto the same point of the stock's box.
         self.align_ui(ui);

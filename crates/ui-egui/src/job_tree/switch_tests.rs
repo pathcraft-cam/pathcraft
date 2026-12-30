@@ -140,14 +140,21 @@ fn the_eye_hides_a_part() {
     assert_eq!(h.state().job().unwrap(), &job);
     assert!(h.state().calc_current("top"));
     assert!(h.state().ws.job.as_ref().unwrap().undo.is_empty());
-    // The menu offers the eye beside the bin.
+    // The menu offers the eye beside the bin (and the inspector's *Replace file…*, M2n.3).
     let labels: Vec<String> = h
         .state()
         .menu_entries(&crate::workspace::Selection::Part("block".into()))
         .into_iter()
         .map(|e| e.label)
         .collect();
-    assert_eq!(labels, ["Remove part block", "Show part block"]);
+    assert_eq!(
+        labels,
+        [
+            "Remove part block",
+            "Show part block",
+            crate::replace_file::REPLACE_FILE
+        ]
+    );
     // H on the selected part shows it again.
     click(&mut h, "Part block");
     let h_key = |h: &mut Harness<'_, Shell>| key(h, HIDE_PART, Modifiers::NONE, Key::H);

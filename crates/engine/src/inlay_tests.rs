@@ -369,3 +369,38 @@ fn a_plugs_derived_drawing_has_no_page() {
     assert!(e.message.contains("inlay plug's drawing"), "{e}");
     assert!(!e.message.contains("names no page"), "{e}");
 }
+
+/// A drawing turned face down (half a turn about X) is read mirrored along the tool axis. The
+/// pocket was carved mirrored, the plug stayed as it was and `inlay_fit` passed the pair, since
+/// the handedness was read from the 3×3 determinant, which a half turn leaves positive.
+#[test]
+fn a_face_down_drawing_is_refused_not_carved_mirrored() {
+    let face_down = json!([[1, 0, 0, 12], [0, -1, 0, 30], [0, 0, -1, 12]]);
+    let pointer = |e: &CommandError| match &e.location {
+        Some(Location::File { pointer, .. }) => pointer.clone().unwrap_or_default(),
+        _ => String::new(),
+    };
+    // The pair: both drawings are mirrored in their plane, so the plug does not fit.
+    let both = pair(0.0, |v| v["parts"][0]["transform"] = face_down.clone());
+    for setup in ["pocket-board", "plug-board"] {
+        let e = run(&both, setup).unwrap_err();
+        assert_eq!(
+            pointer(&e),
+            "/setups/1/operations/1/kind/vcarve/inlay/of",
+            "{e}"
+        );
+    }
+    // The pocket alone: no inlay to compare with, so the drawing itself is refused.
+    let alone = pair(0.0, |v| {
+        v["parts"][0]["transform"] = face_down.clone();
+        v["parts"].as_array_mut().unwrap().truncate(1);
+        v["setups"].as_array_mut().unwrap().truncate(1);
+    });
+    let e = run(&alone, "pocket-board").unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), pointer(&e).as_str()),
+        (code::UNSUPPORTED, "/parts/0/transform"),
+        "{e}"
+    );
+    assert!(e.message.contains("face down"), "{e}");
+}

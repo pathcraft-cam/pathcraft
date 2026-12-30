@@ -437,6 +437,7 @@ impl Shell {
         let (fields, presets) = self.library_fields();
         let all = self.library_fields_all();
         let units = self.units();
+        let busy = self.busy();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = theme::space::S;
             let accent = theme::color::ACCENT_STROKE;
@@ -515,6 +516,12 @@ impl Shell {
         form.ui(ui, &salt, &fields);
         ui.add_space(theme::space::S);
         presets_table(ui, form, &presets, &salt);
+        // A field left is checked once per change, unless this frame applies or resets; one
+        // left while a long command runs is checked once that is done.
+        let left = !busy && std::mem::take(&mut form.left) && form.values != form.checked;
+        if left && asks.is_empty() {
+            self.check_library_on_leave(library, id);
+        }
         if let Some(notes) = t["notes"].as_str().filter(|s| !s.is_empty() && is_demo(&t)) {
             theme::hint(ui, notes);
         }

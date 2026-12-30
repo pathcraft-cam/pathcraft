@@ -250,6 +250,23 @@ impl Faces {
         Some((entry, self.triangles(entry)?.collect()))
     }
 
+    /// Every face a selection can name, each with the entry that names it and its triangles: a
+    /// STEP part's faces by their indices; a mesh's planar faces by their first triangles and,
+    /// with `thread` (D139, [`Faces::named_for_thread`]), its smooth surfaces by theirs.
+    pub(crate) fn nameable(&self, thread: bool) -> Vec<(usize, Vec<usize>)> {
+        if !self.is_by_triangle() {
+            return (0..self.ends.len())
+                .filter_map(|k| Some((k, self.triangles(k)?.collect())))
+                .collect();
+        }
+        let surfaces = self.surfaces.iter().filter(|_| thread);
+        self.sets
+            .iter()
+            .chain(surfaces)
+            .filter_map(|t| Some((*t.first()?, t.clone())))
+            .collect()
+    }
+
     /// The triangles of a STEP part's face `face` (indices into the part's mesh); `None` when
     /// the part has no such face, and for a mesh's faces (see [`Faces::named`]). A face may be
     /// empty (its triangles collapsed in the import).
@@ -284,6 +301,40 @@ impl Faces {
             })
             .collect()
     }
+}
+
+/// A warning for every switched-off operation of the job that keeps a `faces` or `edges`
+/// selection chosen in another file than its part reads (D171, `pathcraft_job::stale_selection`):
+/// the validator lets it be while the operation is off, and whoever reads the job is told.
+pub(crate) fn stale_warnings(loaded: &Loaded) -> Vec<crate::Diagnostic> {
+    let job = &loaded.job;
+    let mut out = Vec::new();
+    for (s, setup) in job.setups.iter().enumerate() {
+        for (o, op) in setup.operations.iter().enumerate() {
+            let part = match &op.geometry.part {
+                Some(id) => job.part(id),
+                None => match job.parts.as_slice() {
+                    [only] => Some(only),
+                    _ => None,
+                },
+            };
+            let Some(part) = part.filter(|p| pathcraft_job::stale_selection(op, p)) else {
+                continue;
+            };
+            out.push(crate::Diagnostic::new(
+                crate::Severity::Warning,
+                code::SELECTION_STALE,
+                format!(
+                    "operation {} is switched off and its selection was chosen in another \
+                     file than part `{}` reads now; choose its faces again in the part as it \
+                     is before switching it on (it cannot be switched on until then)",
+                    op.id, part.id
+                ),
+                Some(loaded.locate(&format!("/setups/{s}/operations/{o}/geometry/select"))),
+            ));
+        }
+    }
+    out
 }
 
 /// The faces of a mesh part (STL, 3MF): its planar faces (`pathcraft_mesh::planar`), without

@@ -184,8 +184,8 @@ impl PickKinds {
 /// What an operation's geometry choice can use, by its kind (`profile`, `drill`): a profile's,
 /// pocket's, adaptive clearing's, chamfer's, engraving's and laser's are contours of a drawing; a
 /// drill's and a thread milling's are its full circles and its contours (it drills or threads
-/// the circles among them and says which others it leaves); a waterline's are the faces of a 3D
-/// part (M2h.11; of the operations the job format lets select faces,
+/// the circles among them and says which others it leaves); a waterline's and a raster's are the
+/// faces of a 3D part (M2h.11, M2m.5; of the operations the job format lets select faces,
 /// `pathcraft_job::OpKind::reads_faces`, those whose strategy cuts them,
 /// `pathcraft_strategy::cuts_faces`); a chamfer's are a drawing's contours or a STEP part's
 /// B-rep edges (M2j.17; `OpKind::reads_edges`, `pathcraft_strategy::cuts_edges`), the geometry
@@ -194,7 +194,7 @@ impl PickKinds {
 /// (`crate::geometry_mode`). A pocket on a 3D part picks faces instead ([`usable_on`]).
 pub fn usable_by(op_kind: &str) -> PickKinds {
     match op_kind {
-        "waterline" => PickKinds::of(&[PickKind::Face]),
+        "waterline" | "dropcutter" => PickKinds::of(&[PickKind::Face]),
         "drill" | "thread" => PickKinds::of(&[PickKind::Circle, PickKind::Contour]),
         // A chamfer bevels a drawing's contours or a STEP part's picked edges (M2j.17): the
         // geometry mode keeps the one its part has.

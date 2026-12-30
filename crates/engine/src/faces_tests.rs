@@ -356,6 +356,69 @@ fn faces_the_part_has_reach_the_waterline_which_cuts_by_them() {
     );
 }
 
+/// Faces the part has reach the raster, which cuts by its cutter's contact with them (M2m.5):
+/// the box's top gives a plan of its own, smaller than the whole part's; the underside picked
+/// with it is a warning at its entry, and alone nothing to cut. The job itself is valid (`job.validate` finds no error).
+#[cfg(feature = "step")]
+#[test]
+fn faces_the_part_has_reach_the_raster_which_cuts_by_them() {
+    let step = step_box();
+    let hash = sha256::hex(&step);
+    let r = Registry::new();
+    let job = |geometry: Value| {
+        let mut job = waterline_job("box.step", "step", &step, geometry);
+        job["setups"][0]["operations"][0]["kind"] = json!({ "dropcutter": { "stepover": 2 } });
+        job["setups"][0]["operations"][0]["heights"] = json!({});
+        job
+    };
+    let generate = |geometry: Value| {
+        let job = job(geometry);
+        let mut ctx = ctx_with(&[("box.step", step.clone())]);
+        let v = r
+            .invoke(&mut ctx, "job.validate", json!({ "job": job }))
+            .unwrap();
+        assert!(
+            v["diagnostics"]
+                .as_array()
+                .is_some_and(|d| d.iter().all(|d| d["severity"] != "error")),
+            "{v}"
+        );
+        r.invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+            .unwrap()
+    };
+    let length = |v: &Value| v["value"]["operations"][0]["feed_length"].as_f64().unwrap();
+    let whole = generate(json!({}));
+    let two = generate(json!({ "select": { "faces": [1, 0] }, "faces_sha256": hash }));
+    assert!(
+        length(&two) > 0.0 && length(&two) < length(&whole),
+        "{two:#}"
+    );
+    let warned: Vec<&Value> = two["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "unreachable")
+        .collect();
+    assert_eq!(warned.len(), 1, "{two:#}");
+    assert_eq!(
+        warned[0]["location"]["pointer"],
+        "/job/setups/0/operations/0/geometry/select/faces/1"
+    );
+    let message = warned[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("picked face 0 is touched by no pass")
+            && message.contains("faces down"),
+        "{two:#}"
+    );
+    let under = job(json!({ "select": { "faces": [0] }, "faces_sha256": hash }));
+    let mut ctx = ctx_with(&[("box.step", step.clone())]);
+    let e = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": under }))
+        .unwrap_err();
+    assert_eq!(e.code, code::NOTHING_TO_CUT, "{e}");
+    assert_eq!(e.location, at("/select/faces"));
+}
+
 /// A selection on a mesh part without any planar face (a cut-off pyramid's sides, each next to
 /// an equal one at a shallow angle, read as one curved surface) is an error that says why.
 #[test]
@@ -802,6 +865,63 @@ fn picked_solids_reads_a_profiles_picked_part_and_nothing_else() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// M2j.12's star plate (`pathcraft_import::step::star_plate_file`, the measured tealight star):
+/// `view.scene` reads its faces against +Z as a pocket, a profile and chamfers pick them: the
+/// top and the pocket's floor are floors, the walls and the corners' and pocket's cylinders
+/// walls, the chamfer's planar strips and the corners' and pocket's cones 45° slopes (a cone at
+/// one angle is a slope, M2j.11, so a front end offers it in a chamfer's band), the bottom
+/// turned away.
+#[cfg(feature = "step")]
+#[test]
+fn view_scene_reads_the_star_plates_faces() {
+    use pathcraft_import::step::StarPlate;
+    let star = StarPlate {
+        tips: 5,
+        tip_r: 65.0,
+        inner_r: 36.0,
+        fillet: 5.0,
+        height: 18.0,
+        chamfer: 4.0,
+        pocket_r: 30.0,
+        pocket_depth: 15.0,
+        pocket_chamfer: 1.0,
+    };
+    let step = pathcraft_import::step::star_plate_file(&star).into_bytes();
+    let job = waterline_job("star.step", "step", &step, json!({}));
+    let mut ctx = ctx_with(&[("star.step", step)]);
+    let part = Registry::new()
+        .invoke(&mut ctx, "view.scene", json!({ "job": job }))
+        .unwrap()["value"]["parts"][0]
+        .clone();
+    let kinds = part["face_kinds"].as_array().unwrap();
+    assert_eq!(kinds.len(), 35, "{part}");
+    let of = |k: &str| kinds.iter().filter(|f| f["kind"] == k).count();
+    assert_eq!(
+        (
+            of("floor"),
+            of("wall"),
+            of("slope"),
+            of("curved"),
+            of("turned_away")
+        ),
+        (2, 16, 16, 0, 1),
+        "{:?}",
+        kinds.iter().map(|f| &f["kind"]).collect::<Vec<_>>()
+    );
+    for f in kinds.iter().filter(|f| f["kind"] == "slope") {
+        assert!(
+            (f["angle_deg"].as_f64().unwrap() - 45.0).abs() < 1e-6,
+            "{f}"
+        );
+    }
+    let mut floors: Vec<f64> = kinds.iter().filter_map(|f| f["height"].as_f64()).collect();
+    floors.sort_by(f64::total_cmp);
+    let bottom = part["bbox"]["min"][2].as_f64().unwrap();
+    assert_eq!(floors.len(), 2, "{floors:?}");
+    assert!((floors[0] - bottom - 3.0).abs() < 1e-9, "{floors:?}");
+    assert!((floors[1] - bottom - 18.0).abs() < 1e-9, "{floors:?}");
 }
 
 /// M2j.15: a chamfer on a STEP box's picked top edges: `picked_solids` hands the reference the

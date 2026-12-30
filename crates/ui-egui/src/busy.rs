@@ -43,6 +43,9 @@
 //! **Nesting** (M5.20): `job.nest` packs copies of the parts off the UI thread too, with
 //! *Cancel* (`crate::nest`); a cancelled nest stores nothing.
 //!
+//! **Replace file…** (M2n.3): `part.replace` reads a part's new file off the UI thread too, with
+//! *Cancel* (`crate::replace_file`); a cancelled one changes nothing.
+//!
 //! **Import** (M2e.9): `part.import` reads a part off the UI thread too, from every place the
 //! UI imports (the ribbon, the 3D view's empty state, the start screen, the recent files,
 //! dropped files); the `job.new` and `job.edit` that follow it are quick and run when it is
@@ -77,12 +80,13 @@ use std::sync::mpsc;
 
 /// The commands the shell starts with [`Dispatch::start`](crate::Dispatch::start), and the
 /// control channel's `command.run` too: the ones that can take seconds.
-pub const LONG: [&str; 6] = [
+pub const LONG: [&str; 7] = [
     "job.run",
     "job.nest",
     "sim.render_png",
     "sim.stock",
     "part.import",
+    "part.replace",
     "view.scene",
 ];
 
@@ -176,6 +180,8 @@ pub(crate) enum Task {
     },
     /// `job.nest` for a setup (M5.20, `crate::nest`).
     Nest { setup: String },
+    /// `part.replace` of a part with the file at `path` (M2n.3, `crate::replace_file`).
+    Replace { part: String, path: String },
 }
 
 /// The egui memory key of the running command's reason ([`reason`]).
@@ -325,6 +331,7 @@ impl Shell {
             Task::Import(im) => self.import_cancelled(*im),
             Task::Scene { setup, op } => self.scene_cancelled(setup, op, error),
             Task::Nest { setup } => self.nest_cancelled(&setup),
+            Task::Replace { part, .. } => self.replace_cancelled(&part),
         }
     }
 
@@ -519,6 +526,10 @@ impl Shell {
             }
             Task::Nest { setup } => {
                 self.nest_resume(&setup, result);
+                Next::Done
+            }
+            Task::Replace { part, path } => {
+                self.replace_resume(&part, &path, result);
                 Next::Done
             }
         }

@@ -134,7 +134,8 @@ enum Source {
     /// Several parts of a job, one file of each format at most (M5.20's nested sheet of a DXF,
     /// an SVG and an STL part): `part.dxf`, `part.svg`, `part.stl`.
     Sheet(&'static [Source]),
-    /// A STEP part, `part.step` (M2j.16: a chamfer on its picked edges).
+    /// A STEP part, `part.step`, written in code (M2j.16: a chamfer on its picked edges; M2j.12:
+    /// the star plate).
     Step(fn() -> String),
 }
 
@@ -888,7 +889,9 @@ const ENTRIES_LASER_PROJECTED: &[Entry] = &[Entry {
 /// The ruler corpus (M2m.14): a bar with two sloped faces ([`ruler`]) and the drawing of its
 /// tick marks ([`ruler_ticks`]), one job of two setups on a machine with a spindle and a laser
 /// head. `55-ruler` mills the bar (the `mill` setup); `56-ruler-marks` burns the ticks onto its
-/// slope and top (the `marks` setup of the same job, so it has no file of its own).
+/// slope and top (the `marks` setup of the same job, so it has no file of its own);
+/// `57-ruler-slopes` mills it in a stock wider than the bar and finishes the two slopes alone
+/// with a slope-limited raster (the `slopes` setup, D160: `corpus_ruler_tests`).
 const ENTRIES_RULER: &[Entry] = &[
     Entry {
         name: "55-ruler",
@@ -899,6 +902,11 @@ const ENTRIES_RULER: &[Entry] = &[
     },
     Entry {
         name: "56-ruler-marks",
+        part: Source::Sheet(&[]),
+    },
+    Entry {
+        // The `slopes` setup of the same job: no file of its own either.
+        name: "57-ruler-slopes",
         part: Source::Sheet(&[]),
     },
 ];
@@ -2112,6 +2120,7 @@ fn all_entries() -> impl Iterator<Item = &'static Entry> {
         .chain(ENTRIES_RULER)
         .chain(ENTRIES_PCB)
         .chain(ENTRIES_TEXT)
+        .chain(ENTRIES_THREAD_PARTS)
         .chain(ENTRIES_FACES)
         .chain(ENTRIES_THREAD)
         .chain(ENTRIES_EDGES)
@@ -2338,7 +2347,28 @@ const ENTRIES_FACES: &[Entry] = &[
             )
         }),
     },
+    Entry {
+        // M2j.12: the star plate in the shape of the tealight star, as a STEP file of exact
+        // surfaces (planes, cylinders, cones), its pocket, outline and both chamfers picked.
+        name: "44-star-plate",
+        part: Source::Step(|| pathcraft_import::step::star_plate_file(&STAR_PLATE)),
+    },
 ];
+
+/// The star plate of `44-star-plate` (the measured tealight star): five tips at r 65, the inner
+/// corners at r 36 rounded R5, 18 mm thick with a 4 mm chamfer round the outline, an R30 pocket
+/// 15 mm deep with a 1 mm chamfer at its edge.
+const STAR_PLATE: pathcraft_import::step::StarPlate = pathcraft_import::step::StarPlate {
+    tips: 5,
+    tip_r: 65.0,
+    inner_r: 36.0,
+    fillet: 5.0,
+    height: 18.0,
+    chamfer: 4.0,
+    pocket_r: 30.0,
+    pocket_depth: 15.0,
+    pocket_chamfer: 1.0,
+};
 
 /// The engraved-text corpus (M5.4, D78): a line of text in the built-in font HersheySans1
 /// (D153, [`crate::bundled_fonts`]) engraved into a plate with a sharp 90° V-bit; the setup's
@@ -4599,6 +4629,10 @@ fn the_reference_and_the_strategies_place_every_corpus_tab_alike() {
                     .or_else(|| loaded.job.parts.first().map(|p| p.id.clone()))
                     .unwrap();
                 c.planar = drawings.get(part.as_str()).cloned();
+                // Picked walls are cut from the solid's faces, as the pipeline hands them over.
+                c.faces = crate::faces::check_selection(&ctx, &loaded, si, oi, op)
+                    .unwrap()
+                    .map(std::sync::Arc::from);
                 c.solid = solids
                     .get(part.as_str())
                     .map(|s| std::sync::Arc::new(s.0.clone()));
@@ -5031,6 +5065,380 @@ fn c36_engrave_text_faults_are_gouges() {
     gouged(
         "the stroke 0.05 mm too deep",
         &first_stroke(&program(&good)).replace("G1 Z-0.2 ", "G1 Z-0.25 "),
+    );
+}
+
+/// The thread corpus (M5.46): a block with an M6 × 1 right-hand thread in a hole drilled
+/// through and an M8 × 1 left-hand (fine) thread in a blind hole, and a stud threaded
+/// M10 × 1.5 (external, coarse). Each job's `verify_part` is the drilled block or the profiled
+/// stud, modelled in code; the threads are the ones the reference derives from the job, so the
+/// verifier checks the flanks against the ISO 68-1 profile. Each thread is 2.5 to 3 turns long:
+/// a thread's verification takes seconds per turn.
+const ENTRIES_THREAD_PARTS: &[Entry] = &[
+    Entry {
+        name: "38-thread-block",
+        part: Source::Sheet(&[
+            Source::Dxf(|| {
+                dxf(
+                    4,
+                    &[vec![
+                        (0.0, 0.0, 0.0),
+                        (32.0, 0.0, 0.0),
+                        (32.0, 16.0, 0.0),
+                        (0.0, 16.0, 0.0),
+                    ]],
+                    // The circles at the threads' minor diameters (4.9175 and 6.9175 mm).
+                    &[(8.0, 8.0, 2.46), (24.0, 8.0, 3.46)],
+                )
+            }),
+            Source::Stl(|| bored_tiles(16.0, 6.0, &[(2.45, None), (3.45, Some(1.5))])),
+        ]),
+    },
+    Entry {
+        name: "39-thread-stud",
+        part: Source::Sheet(&[
+            Source::Dxf(|| {
+                dxf(
+                    4,
+                    &[vec![
+                        (0.0, 0.0, 0.0),
+                        (12.0, 0.0, 0.0),
+                        (12.0, 12.0, 0.0),
+                        (0.0, 12.0, 0.0),
+                    ]],
+                    &[(6.0, 6.0, 5.0)],
+                )
+            }),
+            Source::Stl(|| stud_on_base(12.0, 3.0, 5.0, 8.0)),
+        ]),
+    },
+];
+
+/// The polygon sides of a corpus part's round holes and studs: a circumscribed 256-gon holds
+/// the true circle within a few ten-thousandths of a mm of its radius.
+const ROUND_SIDES: usize = 256;
+
+/// A closed mesh of a block made of square tiles in a row along +X, `tile` × `tile` each, from
+/// z = 0 to `height`, with one bore per tile about the tile's centre: radius `r` (the polygon
+/// circumscribes it), through the block, or blind with its flat floor at z = `floor`. The tiles
+/// share their boundary vertices (the ring of each tile's square boundary sits at the bore's
+/// angles, so neighbouring tiles' edges coincide), and every edge is shared by exactly two
+/// triangles of opposite orientation.
+fn bored_tiles(tile: f64, height: f64, bores: &[(f64, Option<f64>)]) -> Mesh {
+    use pathcraft_geom::m;
+    use std::f64::consts::PI;
+    let n = ROUND_SIDES;
+    let h = tile / 2.0;
+    let mut index: BTreeMap<[i64; 3], u32> = BTreeMap::new();
+    let mut vertices: Vec<Vec3> = Vec::new();
+    let mut vertex = |p: Vec3| -> u32 {
+        let key = [p.x, p.y, p.z].map(|v| (v * 1e6).round() as i64);
+        *index.entry(key).or_insert_with(|| {
+            vertices.push(p);
+            (vertices.len() - 1) as u32
+        })
+    };
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    let last = bores.len().saturating_sub(1);
+    for (i, &(r, floor)) in bores.iter().enumerate() {
+        let (cx, cy) = (h + tile * i as f64, h);
+        let rc = r / m::cos(PI / n as f64);
+        let dir = |k: usize| {
+            let th = 2.0 * PI * (k % n) as f64 / n as f64;
+            (m::cos(th), m::sin(th))
+        };
+        let hole = |k: usize, z: f64| {
+            let (c, s) = dir(k);
+            Vec3::new(cx + rc * c, cy + rc * s, z)
+        };
+        // The square boundary at the bore's angles; the sides and corners exactly.
+        let edge = |k: usize, z: f64| {
+            let (c, s) = dir(k);
+            let t = h / c.abs().max(s.abs());
+            let snap = |v: f64| {
+                if (v.abs() - h).abs() < 1e-9 {
+                    v.signum() * h
+                } else {
+                    v
+                }
+            };
+            Vec3::new(cx + snap(t * c), cy + snap(t * s), z)
+        };
+        let bottom = floor.unwrap_or(0.0);
+        for k in 0..n {
+            let k1 = k + 1;
+            let (ti, ti1) = (vertex(hole(k, height)), vertex(hole(k1, height)));
+            let (to, to1) = (vertex(edge(k, height)), vertex(edge(k1, height)));
+            let (bi, bi1) = (vertex(hole(k, bottom)), vertex(hole(k1, bottom)));
+            let (bo, bo1) = (vertex(edge(k, 0.0)), vertex(edge(k1, 0.0)));
+            // The top annulus.
+            tris.push([ti, to, to1]);
+            tris.push([ti, to1, ti1]);
+            // The bore's wall, facing the axis.
+            tris.push([bi, ti1, bi1]);
+            tris.push([bi, ti, ti1]);
+            match floor {
+                Some(_) => {
+                    // The bore's floor and the tile's bottom.
+                    let fc = vertex(Vec3::new(cx, cy, bottom));
+                    let bc = vertex(Vec3::new(cx, cy, 0.0));
+                    tris.push([fc, bi, bi1]);
+                    tris.push([bc, bo1, bo]);
+                }
+                None => {
+                    // The bottom annulus.
+                    tris.push([bi, bo1, bo]);
+                    tris.push([bi, bi1, bo1]);
+                }
+            }
+            // The block's outer wall where this boundary edge is not shared with a neighbour.
+            let mid_th = PI * (2 * k + 1) as f64 / n as f64;
+            let (c, s) = (m::cos(mid_th), m::sin(mid_th));
+            let shared = (c.abs() > s.abs()) && ((c > 0.0 && i < last) || (c < 0.0 && i > 0));
+            if !shared {
+                tris.push([bo, bo1, to1]);
+                tris.push([bo, to1, to]);
+            }
+        }
+    }
+    Mesh::new(vertices, tris).unwrap()
+}
+
+/// A closed mesh of a stud: a cylinder of radius `r` (the polygon circumscribes it) about
+/// (`size`/2, `size`/2) from z = `base` to `top`, standing on a `size` × `size` base from z = 0
+/// to `base`.
+fn stud_on_base(size: f64, base: f64, r: f64, top: f64) -> Mesh {
+    use pathcraft_geom::m;
+    use std::f64::consts::PI;
+    let n = ROUND_SIDES;
+    let h = size / 2.0;
+    let (cx, cy) = (h, h);
+    let rc = r / m::cos(PI / n as f64);
+    let dir = |k: usize| {
+        let th = 2.0 * PI * (k % n) as f64 / n as f64;
+        (m::cos(th), m::sin(th))
+    };
+    let mut vertices: Vec<Vec3> = Vec::new();
+    let ring = |vs: &mut Vec<Vec3>, f: &dyn Fn(f64, f64) -> Vec3| -> u32 {
+        let at = vs.len() as u32;
+        for k in 0..n {
+            let (c, s) = dir(k);
+            vs.push(f(c, s));
+        }
+        at
+    };
+    let snap = |v: f64| {
+        if (v.abs() - h).abs() < 1e-9 {
+            v.signum() * h
+        } else {
+            v
+        }
+    };
+    let square = |c: f64, s: f64, z: f64| {
+        let t = h / c.abs().max(s.abs());
+        Vec3::new(cx + snap(t * c), cy + snap(t * s), z)
+    };
+    let ct = ring(&mut vertices, &|c, s| {
+        Vec3::new(cx + rc * c, cy + rc * s, top)
+    });
+    let cb = ring(&mut vertices, &|c, s| {
+        Vec3::new(cx + rc * c, cy + rc * s, base)
+    });
+    let ot = ring(&mut vertices, &|c, s| square(c, s, base));
+    let ob = ring(&mut vertices, &|c, s| square(c, s, 0.0));
+    vertices.push(Vec3::new(cx, cy, top));
+    vertices.push(Vec3::new(cx, cy, 0.0));
+    let (tc, bc) = ((4 * n) as u32, (4 * n + 1) as u32);
+    let mut tris = Vec::new();
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        let (k, k1) = (k as u32, k1 as u32);
+        // The stud's top and wall, facing out.
+        tris.push([tc, ct + k, ct + k1]);
+        tris.push([cb + k, cb + k1, ct + k1]);
+        tris.push([cb + k, ct + k1, ct + k]);
+        // The base's top annulus, its side walls and its bottom.
+        tris.push([cb + k, ot + k, ot + k1]);
+        tris.push([cb + k, ot + k1, cb + k1]);
+        tris.push([ob + k, ob + k1, ot + k1]);
+        tris.push([ob + k, ot + k1, ot + k]);
+        tris.push([bc, ob + k1, ob + k]);
+    }
+    Mesh::new(vertices, tris).unwrap()
+}
+
+/// Every edge of `mesh` is shared by exactly two triangles, once in each direction: the mesh is
+/// closed and consistently oriented.
+fn assert_closed(mesh: &Mesh) {
+    let mut edges: BTreeMap<(u32, u32), i32> = BTreeMap::new();
+    for t in mesh.triangles() {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *edges.entry((a, b)).or_insert(0) += 1;
+        }
+    }
+    for (&(a, b), &n) in &edges {
+        assert_eq!(n, 1, "edge {a}-{b} used {n} times");
+        assert_eq!(edges.get(&(b, a)), Some(&1), "edge {a}-{b} has no twin");
+    }
+}
+
+#[test]
+fn the_thread_part_meshes_are_closed() {
+    assert_closed(&bored_tiles(
+        20.0,
+        12.0,
+        &[(2.46, None), (3.46, Some(2.0)), (4.2, None)],
+    ));
+    assert_closed(&stud_on_base(14.0, 3.0, 4.975, 12.0));
+}
+
+/// One thread of a thread-mill `program` alone: its preamble, the thread's moves from line
+/// `from` (0-based) to the retract after it, each move with an X or Y word rewritten by `edit`
+/// (its X, Y, Z, I and J words, absent ones `None`), and the program's end.
+fn one_thread(
+    program: &str,
+    from: usize,
+    edit: &dyn Fn([Option<f64>; 5]) -> [Option<f64>; 5],
+) -> String {
+    let lines: Vec<&str> = program.lines().collect();
+    let first = lines.iter().position(|l| l.starts_with("G0 X")).unwrap();
+    let mut out: String = lines[..first].iter().map(|l| format!("{l}\n")).collect();
+    for l in &lines[from..] {
+        let words: Vec<&str> = l.split(' ').collect();
+        let get = |w: char| {
+            words
+                .iter()
+                .find_map(|t| t.strip_prefix(w).and_then(|n| n.parse::<f64>().ok()))
+        };
+        if get('X').is_none() && get('Y').is_none() {
+            out.push_str(&format!("{l}\n"));
+            if l.starts_with("G0 Z5") {
+                break;
+            }
+            continue;
+        }
+        let got = edit(
+            ["XYZIJ".chars()]
+                .into_iter()
+                .flatten()
+                .map(get)
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap(),
+        );
+        let mut line = words[0].to_owned();
+        for (w, v) in "XYZIJ".chars().zip(got) {
+            if let Some(v) = v {
+                line.push_str(&format!(" {w}{}", num(v)));
+            }
+        }
+        if let Some(f) = words.iter().find(|t| t.starts_with('F')) {
+            line.push_str(&format!(" {f}"));
+        }
+        out.push_str(&format!("{line}\n"));
+    }
+    out.push_str("M5\nM9\nM30\n");
+    out
+}
+
+/// [`case`] of a thread corpus part, and the threads its setup cuts as the reference derives
+/// them from the job ([`pipeline::thread_specs`]), which the oracle judges the flanks against.
+fn thread_case(e: &Entry) -> (Case, Vec<pathcraft_oracle::thread::ThreadSpec>) {
+    let ctx = ctx();
+    let loaded = load::load_job(
+        &ctx,
+        &load::JobSource {
+            path: Some(job_path(e)),
+            job: None,
+            session: false,
+        },
+    )
+    .unwrap();
+    let g = pipeline::generate(&ctx, &loaded, None).unwrap();
+    let threads =
+        pipeline::thread_specs(&ctx, &loaded, g.setup_index, &g.context, &g.parts).unwrap();
+    (case(e), threads)
+}
+
+/// [`verify_with`] judged against `threads` as well (oracle.md §2c).
+fn verify_threads_with(
+    c: &Case,
+    threads: &[pathcraft_oracle::thread::ThreadSpec],
+    file: usize,
+    text: &str,
+) -> Report {
+    let mut files = c.files.clone();
+    files[file].text = text.as_bytes().to_vec();
+    pathcraft_oracle::verify_threads(
+        &files,
+        &c.input,
+        None,
+        threads,
+        &pathcraft_geom::Cancel::new(),
+    )
+    .unwrap()
+    .0
+}
+
+/// What the thread parts' verification catches, judged against the ISO 68-1 threads the
+/// reference derives from the jobs: each thread cut 0.05 mm too deep, its tool's centre that
+/// much further into the material (away from the axis of the block's M6 and left-hand M8,
+/// toward the axis of the stud's M10), is a gouge of the flanks: 0.05 mm at most, 0.043 mm
+/// normal to a flank, 0.029 mm along the axis (the rays' measure). Each is one thread's moves
+/// alone; the same program unaltered passes (`goldens_match` judges the whole programs).
+#[test]
+fn c38_c39_thread_faults_are_gouges() {
+    let program = |c: &Case, f: usize| String::from_utf8(c.files[f].text.clone()).unwrap();
+    let start = |p: &str, at: &str| p.lines().position(|l| l.starts_with(at)).unwrap();
+    let gouged = |what: &str, (c, t): &(Case, Vec<_>), f: usize, text: &str| {
+        let r = verify_threads_with(c, t, f, text);
+        assert!(!r.pass, "{what} passes");
+        assert!(r.count(oc::GOUGE) > 0, "{what}: {:?}", blocks(&r));
+        // The fault's own depth: not the thread's whole depth, which a part judged without
+        // its threads (a plain bore or cylinder) would report.
+        let depth = r.metrics.max_gouge_mm;
+        assert!((0.025..=0.06).contains(&depth), "{what}: {depth} mm");
+    };
+    // About the axis at (cx, cy), the tool's centre `r1` from it where it ran at `r0`.
+    let deeper = |cx: f64, cy: f64, r0: f64, r1: f64| {
+        let k = r1 / r0;
+        move |[x, y, z, i, j]: [Option<f64>; 5]| {
+            [
+                x.map(|x| cx + k * (x - cx)),
+                y.map(|y| cy + k * (y - cy)),
+                z,
+                i.map(|i| k * i),
+                j.map(|j| k * j),
+            ]
+        }
+    };
+    let block = thread_case(&ENTRIES_THREAD_PARTS[0]);
+    assert_eq!(block.1.len(), 2);
+    // The M8 thread starts from where the M6 one ends; alone, it names its start in full.
+    let p = program(&block.0, 2).replace("G0 X24\n", "G0 X24 Y8\n");
+    let (m6, m8) = (start(&p, "G0 X8 Y8"), start(&p, "G0 X24"));
+    // The tool's centre runs 1.4 mm from the M6's axis and 2.4 mm from the M8's.
+    gouged(
+        "the M6 thread 0.05 mm deep",
+        &block,
+        2,
+        &one_thread(&p, m6, &deeper(8.0, 8.0, 1.4, 1.45)),
+    );
+    gouged(
+        "the left-hand M8 thread 0.05 mm deep",
+        &block,
+        2,
+        &one_thread(&p, m8, &deeper(24.0, 8.0, 2.4, 2.45)),
+    );
+    let stud = thread_case(&ENTRIES_THREAD_PARTS[1]);
+    assert_eq!(stud.1.len(), 1);
+    let p = program(&stud.0, 1);
+    // The tool's centre runs 8.1881 mm from the M10's axis, outside the stud.
+    gouged(
+        "the M10 thread 0.05 mm deep",
+        &stud,
+        1,
+        &one_thread(&p, start(&p, "G0 X"), &deeper(6.0, 6.0, 8.1881, 8.1381)),
     );
 }
 

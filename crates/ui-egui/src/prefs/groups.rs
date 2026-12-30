@@ -275,13 +275,13 @@ pub const ROWS: &[Row] = &[
     Row {
         group: Group::About,
         label: ABOUT_FONTS,
-        words: "about fonts hershey engraving text licence license notice",
+        words: "about fonts hershey ems ofl open font engraving text licence license notice",
     },
 ];
 
 /// The *About PathCraft* group (M2l.25): read-only text, the version and licence, and the fonts
-/// PathCraft carries (D153) with the Hershey Fonts notice in full, as it asks to be distributed
-/// with the font data.
+/// PathCraft carries (D153, D163) with the Hershey Fonts notice and the EMS fonts' Open Font
+/// License in full, as both ask to be distributed with the font data.
 pub(super) fn about_rows(ui: &mut Ui, filter: &mut Filter<'_>) {
     use pathcraft_engine::bundled_fonts;
     if filter.show(ABOUT_VERSION) {
@@ -293,9 +293,10 @@ pub(super) fn about_rows(ui: &mut Ui, filter: &mut Filter<'_>) {
         theme::title(ui, ABOUT_FONTS);
         theme::label(ui, about_fonts());
         ui.add_space(theme::space::S);
-        ui.add(
-            egui::Label::new(egui::RichText::new(bundled_fonts::HERSHEY_NOTICE).monospace()).wrap(),
-        );
+        for text in [bundled_fonts::HERSHEY_NOTICE, bundled_fonts::EMS_OFL] {
+            ui.add(egui::Label::new(egui::RichText::new(text).monospace()).wrap());
+            ui.add_space(theme::space::S);
+        }
     }
 }
 

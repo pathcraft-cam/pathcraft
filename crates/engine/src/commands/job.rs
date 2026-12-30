@@ -222,13 +222,17 @@ impl Command for Validate {
             MachineSel::Ref { id } => id.clone(),
             MachineSel::Inline(m) => m.id.clone(),
         };
-        Ok(Output::new(JobSummary {
-            machine,
-            tools: j.tools.len(),
-            parts: j.parts.len(),
-            setups: j.setups.len(),
-            operations: j.setups.iter().map(|s| s.operations.len()).sum(),
-        }))
+        Ok(Output {
+            value: JobSummary {
+                machine,
+                tools: j.tools.len(),
+                parts: j.parts.len(),
+                setups: j.setups.len(),
+                operations: j.setups.iter().map(|s| s.operations.len()).sum(),
+            },
+            // A switched-off operation whose faces count in another file (D171).
+            diagnostics: crate::faces::stale_warnings(&loaded),
+        })
     }
 }
 

@@ -90,10 +90,13 @@ fn no_level_cuts_below_the_part_plus_its_allowance() {
             least >= 0.5 - E,
             "{passes:?}: the ball comes {least} mm from the part"
         );
-        // Each chain enters at most a step (and the passes' scallop) below the material.
+        // No chain declares material beyond the stock's reach over its first point
+        // (`replayed_in_order_no_chain_starts_or_cuts_deeper_than_declared` has the lower bound).
         for ch in &plan.toolpath.chains {
             let above = ch.material_above.unwrap();
-            assert!(above <= 1.5 + plan.scallop + E, "{passes:?}: {above}");
+            let first = ch.points[0].pose.p;
+            let r = v3(0.0, first.y, first.z).length();
+            assert!(above <= 14.0 - r + E, "{passes:?}: {above} over {r}");
         }
     }
 }
@@ -465,10 +468,18 @@ fn the_surface_and_every_level_share_one_budget() {
 /// Replays the chains in order on a radial height field of the stock: per column (0.5 mm along
 /// the axis by 2° about it, at its centre), the top of the material, lowered to the tip of a flat
 /// end mill of radius `big_r` wherever the tool's footprint covers the column. Checks for each
-/// chain that the material over its first point stands at most `material_above` above it, and
+/// chain that the material under its footprint at its first point (the columns within `big_r`
+/// less a column's size of it: the oracle holds a rapid's standoff to the stock under the whole
+/// tool) stands at most `material_above` above it, and
 /// for each point that the tool cuts no deeper than `step` (plus `slack`) below what stands over
 /// it.
 fn replay(plan: &PosePlan, r_s: f64, big_r: f64, step: f64, slack: f64) {
+    replay_with(plan, r_s, big_r, step, slack, false);
+}
+
+/// [`replay`]; with `ball`, the cutter is a ball of radius `big_r`, which lowers a column to
+/// its own surface over it.
+fn replay_with(plan: &PosePlan, r_s: f64, big_r: f64, step: f64, slack: f64, ball: bool) {
     let (dx, dq) = (0.5, 2.0 * m::PI / 180.0);
     let (nx, nq) = (64usize, 180usize);
     let mut top = vec![r_s; nx * nq];
@@ -483,12 +494,24 @@ fn replay(plan: &PosePlan, r_s: f64, big_r: f64, step: f64, slack: f64) {
     };
     for (k, c) in plan.toolpath.chains.iter().enumerate() {
         let (x0, q0, r0) = place(c.points[0].pose.p);
-        if let Some(col) = column(x0, q0) {
-            let over = top[col] - r0;
+        let under = (big_r - 0.6).max(0.0);
+        let mut over = f64::NEG_INFINITY;
+        for i in 0..nx {
+            for j in 0..nq {
+                let (cx, cq) = ((i as f64 + 0.5) * dx, (j as f64 + 0.5) * dq);
+                let turn = (cq - q0).rem_euclid(2.0 * m::PI);
+                let arc = turn.min(2.0 * m::PI - turn) * r0;
+                if (cx - x0) * (cx - x0) + arc * arc <= under * under {
+                    over = over.max(top[i * nq + j] - r0);
+                }
+            }
+        }
+        if column(x0, q0).is_some() {
             let above = c.material_above.unwrap();
             assert!(
                 over <= above + slack,
-                "chain {k}: {over} mm stand over its first point, {above} declared"
+                "chain {k}: {over} mm stand under its footprint at its first point, {above} \
+                 declared"
             );
         }
         for p in &c.points {
@@ -514,9 +537,15 @@ fn replay(plan: &PosePlan, r_s: f64, big_r: f64, step: f64, slack: f64) {
                 for j in cj - reach_j..=cj + reach_j {
                     let (cx, cq) = ((i as f64 + 0.5) * dx, (j as f64 + 0.5) * dq);
                     let (ax, aq) = (cx - x, (cq - q.rem_euclid(2.0 * m::PI)) * r);
-                    if ax * ax + aq * aq <= big_r * big_r {
+                    let d2 = ax * ax + aq * aq;
+                    if d2 <= big_r * big_r {
                         let col = i as usize * nq + j.rem_euclid(nq as i64) as usize;
-                        top[col] = top[col].min(r);
+                        let rise = if ball {
+                            big_r - (big_r * big_r - d2).sqrt()
+                        } else {
+                            0.0
+                        };
+                        top[col] = top[col].min(r + rise);
                     }
                 }
             }
@@ -543,6 +572,36 @@ fn replayed_in_order_no_chain_starts_or_cuts_deeper_than_declared() {
         // The check bites: half a step is exceeded somewhere.
         let caught = std::panic::catch_unwind(|| replay(&plan, 15.0, 3.0, step / 2.0, 0.01));
         assert!(caught.is_err(), "{passes:?}");
+    }
+}
+
+/// A square bar (corners 10 mm from the axis, flats 7.07 mm) in stock reaching 12 mm: the levels
+/// below the corners enter on the flats beside a corner, where the levels before rode up over
+/// it and the ball left a ridge that stands under its footprint. Each chain declares at least
+/// that much material over its entry; a level and the scallop alone fall short of it, which
+/// the oracle's `rapid_clearance` blocks.
+#[test]
+fn an_entry_beside_a_corner_declares_the_ridge_under_the_cutter() {
+    let kin = machine();
+    let square = revolved_rows(&[(0.0, 0.0), (30.0, 0.0)], 4, |_| 10.0);
+    for passes in [RotaryPasses::Around, RotaryPasses::Along] {
+        let plan = super::plan(
+            &rough(0.5, passes),
+            &rough_ctx(BALL, 1.5),
+            &kin,
+            &square,
+            12.0,
+        )
+        .unwrap();
+        replay_with(&plan, 12.0, 3.0, 1.5, plan.scallop + 0.01, true);
+        // Some entry stands beside a ridge: more than a level and the scallop is declared.
+        let most = plan
+            .toolpath
+            .chains
+            .iter()
+            .filter_map(|c| c.material_above)
+            .fold(0.0, f64::max);
+        assert!(most > 1.5 + plan.scallop + 0.5, "{passes:?}: {most}");
     }
 }
 
@@ -605,4 +664,33 @@ fn a_shoulder_just_past_a_pass_is_no_undercut() {
         "{:?}",
         plan.diagnostics
     );
+}
+
+/// What is declared before a plan exists (the engine's oracle expectation) is what the plan
+/// declares: for `along` passes, and for `around` passes where the part's length is a whole
+/// number of stepovers (30 mm in steps of half a Ø6 cutter). Values no plan takes declare
+/// nothing.
+#[test]
+fn the_declaration_before_a_plan_is_the_plans() {
+    let kin = machine();
+    for passes in [RotaryPasses::Along, RotaryPasses::Around] {
+        let p = rough(0.5, passes);
+        let plan = plan(&p, &rough_ctx(BALL, 1.0), &kin, &cylinder(), 12.0).unwrap();
+        assert_eq!(
+            declared_scallop(BALL, 6.0, &p, 12.0, 0.0),
+            Some(plan.scallop),
+            "{passes:?}"
+        );
+        assert!(plan.scallop > 0.0);
+    }
+    for (stepover, dia, r) in [
+        (0.0, 6.0, 12.0),
+        (1.5, 6.0, 12.0),
+        (f64::NAN, 6.0, 12.0),
+        (0.5, f64::INFINITY, 12.0),
+        (0.5, 6.0, 0.0),
+    ] {
+        let p = rough(stepover, RotaryPasses::Along);
+        assert_eq!(declared_scallop(BALL, dia, &p, r, 0.0), None);
+    }
 }

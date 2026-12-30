@@ -58,6 +58,15 @@ pub(crate) struct OpContext {
     pub units: Units,
     /// The Laser choice's values: the job's laser ids (a laser operation's `tool`, M5.13).
     pub lasers: Vec<String>,
+    /// The job's 3D parts (STL, STEP, 3MF): what a laser line or an engraving is projected
+    /// onto (M2m.4).
+    pub parts_3d: Vec<String>,
+    /// The operation's *Project onto* is on, in its form or as saved (M2m.4): a laser line has
+    /// no focus height then, and an engraving's bottom is optional.
+    pub projected: bool,
+    /// The focus height (`heights.top`) the operation has as saved; with *Project onto* on,
+    /// applying removes it, which a note under the switch says (M2m.4).
+    pub saved_top: Option<f64>,
     /// The rotary joint of a setup held on a rotary axis (M6.16): the operation's index angle
     /// on it is a field. `None` on the table, and for an operation whose tool axis the field
     /// does not edit (`crate::rotary::index_editable`).
@@ -78,6 +87,40 @@ pub(crate) struct OpContext {
     /// bottom then defaults to the part's, as the job format has it.
     pub solid: bool,
 }
+
+/// *Project onto* (M2m.4, `onto` of a laser line or an engraving, M5.14, M5.15): the curves
+/// projected along the tool axis onto the surface of a 3D part of the job, with the number that
+/// says how near the surface the work stays (`last`). Off (absent): the curves lie at a fixed
+/// height.
+fn onto_field(kind_ptr: &str, c: &OpContext, last: Field, what: &str) -> Field {
+    Field::new(
+        "Project onto",
+        &format!("{kind_ptr}/onto"),
+        Kind::Group {
+            optional: true,
+            fields: vec![
+                Field::new("Surface part", "/part", Kind::Choice(c.parts_3d.clone()))
+                    .hint("The 3D part whose surface the curves are projected onto")
+                    .tooltip(
+                        "One of the job's 3D parts (STL, STEP or 3MF). The operation's Geometry \
+                         part stays the drawing whose curves are projected.",
+                    ),
+                last,
+            ],
+        },
+    )
+    .hint("Follow the surface of a 3D part under the curves")
+    .tooltip(&format!(
+        "Off (the default): {what} at a fixed height. On: the drawing's curves are projected \
+         along the tool axis onto the surface of a 3D part, and {what} along that surface, \
+         on top and on slopes alike."
+    ))
+}
+
+/// The start of the note under a laser line's *Project onto* when it replaces the operation's
+/// focus height (M2m.4).
+pub(crate) const FOCUS_HEIGHT_REPLACED: &str =
+    "The focus follows the surface in place of the focus height";
 
 /// The format's default step down: a quarter of the effective diameter (architecture §3).
 pub(crate) const STEP_DOWN_OF_D: f64 = 0.25;
@@ -206,6 +249,12 @@ pub(crate) const FACES_NOTE: &str = "The waterline cuts only near the chosen fac
      chosen face no level reaches, such as a flat top or an underside, gets a warning after \
      Calculate.";
 
+/// The same for a raster (M2m.5): it keeps a cutter location only where the cutter touches a
+/// chosen face, and a face no pass touches is said.
+pub(crate) const RASTER_FACES_NOTE: &str = "Raster finishing cuts only where its cutter touches \
+     the chosen faces; it never cuts beside them. A chosen face no pass touches, such as a wall \
+     or an underside, gets a warning after Calculate.";
+
 /// The fields of an operation of `kind`.
 /// Adaptive clearing's fields as Z-level roughing's adaptive passes name them: apart from the
 /// offset passes' stepover and direction, which stand beside them.
@@ -310,7 +359,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             ],
         ));
     }
-    // An operation that reads faces (M2h.11: the waterline) chooses faces of its 3D part in
+    // An operation that reads faces (M2h.11: the waterline; M2m.5: the raster) chooses faces of its 3D part in
     // the 3D view instead; with them goes the part file they count in, kept and never shown.
     // A pocket on a 3D part chooses its floor and walls the same way (M2j.9), beside the
     // contours of a drawing.
@@ -376,9 +425,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     .tooltip(
         "All of the part: every contour or region. Contours: the ones chosen in the 3D view \
          with Select geometry (open ones too). Faces: the faces of a 3D part chosen in the 3D \
-         view (waterline; a pocket's floor and walls). Edges: the edges of a STEP part picked in \
-         the 3D view (chamfer). Facing, Z-level roughing and raster finishing work on the whole \
-         part only.",
+         view (waterline, raster finishing; a pocket's floor and walls). Edges: the edges of a \
+         STEP part picked in the 3D view (chamfer). Facing and Z-level roughing work on the \
+         whole part only.",
     );
     // Profile, pocket and drill choose their contours in the 3D view (M2d.1).
     let select_geometry = Field::new(
@@ -408,7 +457,11 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     });
     // Said under the button, before anyone calculates (M2h.12).
     let select_geometry = if by_face {
-        select_geometry.note(FACES_NOTE)
+        select_geometry.note(if kind == "dropcutter" {
+            RASTER_FACES_NOTE
+        } else {
+            FACES_NOTE
+        })
     } else {
         select_geometry
     };
@@ -1044,11 +1097,34 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
             }
             (own, Vec::new())
         }
+        // Into a 3D part's surface (M2m.4), its depth below the surface.
+        "engrave" => {
+            let depth = Field::req("Depth below surface (mm)", "/depth")
+                .hint("How deep the tool cuts below the part's surface")
+                .tooltip(
+                    "Above 0 and at most the tool's flute length, along the tool axis, whatever \
+                     the slope. With a V-bit or an engraver it also sets the line's width where \
+                     the surface is level, which Calculate reports.",
+                );
+            (
+                vec![onto_field("/kind/engrave", c, depth, "the tool cuts")],
+                Vec::new(),
+            )
+        }
         _ => (Vec::new(), Vec::new()),
     };
 
     let planar = is_planar(kind);
     let bottom = match kind {
+        // Projected onto a part (M2m.4): the depth counts from its surface, the bottom is only
+        // the lowest the tip may go.
+        "engrave" if c.projected => Field::num("Bottom (mm)", "/heights/bottom")
+            .default_text("stock bottom")
+            .hint("The lowest the tool tip goes")
+            .tooltip(
+                "Default: the stock bottom. The depth below the surface is the projection's; \
+                 where the surface lies lower than this, the tip rides on this height instead.",
+            ),
         "engrave" => Field::req("Bottom (mm)", "/heights/bottom")
             .hint("Height of the tool tip along the lines, in the workpiece coordinates")
             .tooltip(&format!(
@@ -1527,9 +1603,9 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
 }
 
 /// The form of a laser operation (`laser_line`, `laser_fill`, M5.13): the laser, the drawing's
-/// curves or regions, the kind's power and its own fields, the feeds without a spindle speed (a
-/// new laser operation starts with `rpm` 0, which the form leaves as it is), and the focus
-/// height. A laser has no depth, allowance, entry, lead or keep-down link (the validator refuses
+/// curves or regions, the kind's power and its own fields (a laser line's *Project onto*,
+/// M2m.4), the feeds without a spindle speed (a new laser operation starts with `rpm` 0, which
+/// the form leaves as it is), and the focus height, but on a projected line. A laser has no depth, allowance, entry, lead or keep-down link (the validator refuses
 /// them), so the form has none.
 fn laser_fields(
     kind: &str,
@@ -1574,6 +1650,23 @@ fn laser_fields(
                     "At least 0, so the focus follows the cut into the material. The lowest \
                      focus stays above the stock's bottom.",
                 ),
+            {
+                let mut f = onto_field(&k, c, Field::req("Focus tolerance (mm)", "/focus_tolerance")
+                    .hint("How far the focus may lie from the surface")
+                    .tooltip(
+                        "Above 0: the laser's depth of focus for the line it should burn, along \
+                         the tool axis. Where the focus would lie further from the surface under \
+                         the curve, Calculate says the line is burnt out of focus there.",
+                    ), "the beam is focused");
+                // Said, never dropped silently: the projection replaces the focus height.
+                if let (true, Some(z)) = (c.projected, c.saved_top) {
+                    f = f.note(&format!(
+                        "{FOCUS_HEIGHT_REPLACED} ({}): applying removes it",
+                        c.units.len(z)
+                    ));
+                }
+                f
+            },
         ]
             }
             _ => vec![
@@ -1618,16 +1711,36 @@ fn laser_fields(
             "In the setup's workpiece frame, below the clearance height and above the stock's \
              bottom. Set Z zero with the laser's focus there before running.",
         );
-    vec![
+    let mut out = vec![
         operation,
         Field::section("Geometry selection", vec![part, selection, select_geometry]),
         Field::section(&super::kind_title(kind), own),
         Field::section("Feeds", feeds),
-        Field::advanced_for(
+    ];
+    // Projected onto a part (M2m.4), the focus follows its surface: no focus height.
+    if !(kind == "laser_line" && c.projected) {
+        out.push(Field::advanced_for(
             "Advanced operation fields",
             vec![Field::section("Focus", vec![focus])],
-        ),
-    ]
+        ));
+    }
+    out
+}
+
+/// What a laser line or an engraving projected onto a part (M2m.4) leaves out: its
+/// `heights.top`, which does not apply to it (the focus or the depth follows the surface).
+/// The editor hides the field; this removes a value the operation had before it was projected.
+pub(crate) fn drop_top_when_projected(op: &mut serde_json::Value) {
+    let projected = ["laser_line", "engrave"]
+        .iter()
+        .any(|k| op["kind"][*k]["onto"].is_object());
+    if projected
+        && let Some(h) = op
+            .get_mut("heights")
+            .and_then(serde_json::Value::as_object_mut)
+    {
+        h.remove("top");
+    }
 }
 
 /// The stock's material field alone, for tests of its kinds (M2h.2).
@@ -2178,6 +2291,48 @@ fn preset_fields() -> Vec<Field> {
     ]
 }
 
+/// The tool's holder stack (M2n.4, `tool.holder`): its sections from the tip upwards, each a
+/// cylinder or a cone between two heights above the tip, as the tool format has them. Every
+/// number is typed in: a holder is measured, and none has a default. No section leaves the
+/// holder out, and the tool is then one without holder data (architecture §3, "Tool"; D123).
+fn holder_field() -> Field {
+    Field::new(
+        "Holder sections",
+        "/tool/holder",
+        Kind::List {
+            item: "holder section".to_owned(),
+            fields: vec![
+                Field::req("Section bottom (mm)", "/z0")
+                    .hint("Height of the section's lower end above the tool tip")
+                    .tooltip(
+                        "At least the stickout, and at least the top of the section before \
+                         it: the sections stand one above the other.",
+                    ),
+                Field::req("Section top (mm)", "/z1")
+                    .hint("Height of the section's upper end above the tool tip")
+                    .tooltip("Above the section's bottom."),
+                Field::req("Bottom diameter (mm)", "/d0")
+                    .hint("The section's diameter at its lower end")
+                    .tooltip("Above 0."),
+                Field::req("Top diameter (mm)", "/d1")
+                    .hint("The section's diameter at its upper end")
+                    .tooltip(
+                        "Above 0. The bottom diameter again for a cylinder (a collet nut, a \
+                         holder's body), another for a cone.",
+                    ),
+            ],
+        },
+    )
+    .hint("The collet nut and holder above the stickout, as measured, from the tip upwards")
+    .tooltip(
+        "Verification checks each section against the stock, the part and the fixtures and \
+         reports a holder that would hit them. Only what is described here is checked: a tool \
+         without sections has no holder to check, and neither has a gap between sections or \
+         the height above the last one. Rapids that stay low (retract: minimum) keep what is \
+         not described above the setup's highest stock and fixture.",
+    )
+}
+
 /// The fields of a tool library entry.
 #[cfg(test)]
 pub(crate) fn tool_fields() -> Vec<Field> {
@@ -2346,6 +2501,7 @@ pub(crate) fn tool_fields_in(units: Units) -> Vec<Field> {
                     ),
             ],
         ),
+        Field::section("Holder", vec![holder_field()]),
         Field::section(
             "Feeds per material",
             vec![

@@ -117,7 +117,9 @@ pub(crate) struct Offered {
 /// the plane `allowed` accepts (the operation's boundary) and that stay above the lower of
 /// their ends ([`crate::KEEP_DOWN_BELOW`]). The surface's own query budget running out ends the
 /// links there (the chains retract after); its other errors are returned. The surface's slope
-/// range (`Surface::contact`) is not consulted: a link crosses what the passes leave out.
+/// range (`Surface::contact`) is not consulted: a link crosses what the passes leave out. Its
+/// picked faces (`Surface::faces`, M2m.5) are: a link stays where its cutter touches them, as
+/// the passes do, and never cuts a face the user left out.
 pub(crate) fn offer(
     chains: &[Chain],
     surf: &mut Surface,

@@ -85,6 +85,9 @@ pub const ACTIONS: &[Action] = &[
     act("Redo", &["job.redo"]),
     // Ribbon, Geometry tab: the file is read and hashed, then added to the job.
     act("Import part…", &["part.import", "job.edit"]),
+    // The part inspector's *Replace file…* (M2n.3): the dialog picks the part's new file, one
+    // `part.replace` reads it and keeps the job's references, one undo step.
+    act(crate::replace_file::REPLACE_FILE, &["part.replace"]),
     // The Arrange group (M2e.6): the selected part turned or mirrored in the selected setup's
     // workpiece frame, one `part.transform` each, one undo step. *Lay flat* opens a mode
     // ([`OPENERS`]) whose click on a face runs it ([`GESTURES`]).
@@ -206,6 +209,23 @@ pub const ACTIONS: &[Action] = &[
     act(crate::tool_library::edit::CONFIRM_DELETE, &["tools.check"]),
     act(crate::tool_library::edit::APPLY_EDITS, &["tools.check"]),
     act(crate::tool_library::DETACH, &["job.edit"]),
+    // The machine editors (M2n.1, `crate::machine_library`): the job's library machine put
+    // into the job, and its fields applied as every editor's are; the job's machine, or the
+    // machine shown in the machine library's window, checked, stored in the settings and
+    // handed to the session, which the shell then lists again.
+    act(crate::machine_library::EDIT_IN_JOB, &["job.edit"]),
+    act(
+        crate::machine_library::APPLY_INLINE,
+        &["job.validate", "job.edit"],
+    ),
+    act(
+        crate::machine_library::SAVE_TO_LIBRARY,
+        &["machine.check", "machine.add", "machine.list"],
+    ),
+    act(
+        crate::machine_library::APPLY,
+        &["machine.check", "machine.add", "machine.list"],
+    ),
     // An operation's feeds saved as its library tool's preset for the stock material (M2d.9),
     // after the prompt (*Save feeds to library* opens it, [`OPENERS`]); the job is unchanged.
     act(crate::editors::CONFIRM_SAVE_FEEDS, &["tools.check"]),
@@ -483,6 +503,17 @@ pub const LOCAL: &[&str] = &[
     // job's own editor (M2c.11, M2f.3); so does a click on the 3D view's canvas that picks
     // nothing, which is no button.
     crate::job_tree::SPACE,
+    // The machine library's window (M2n.1): opened from the Machine node's inspector (it
+    // reads the dialects on offer and the machine it shows, `machine_library::DIALECTS` and
+    // `GET`), closed with its button; a machine of the user's own started blank or from the
+    // one shown, and the form put back. Its rows and the axis buttons are in
+    // [`LOCAL_PREFIXES`].
+    crate::machine_library::OPEN,
+    crate::machine_library::CLOSE,
+    crate::machine_library::NEW,
+    crate::machine_library::DUPLICATE,
+    crate::machine_library::RESET,
+    "Close machine",
     // The tool library window (M2i.5): opened from the Job tab and the new tool editor,
     // closed with its button; its rows show a library tool ([`LOCAL_PREFIXES`]).
     crate::tool_library::OPEN,
@@ -515,6 +546,7 @@ pub const LOCAL: &[&str] = &[
     "Advanced setup fields",
     "Advanced part fields",
     "Advanced tool fields",
+    "Advanced machine fields",
     "Advanced laser fields",
     // A tool's list of feed presets (M2b.4): an item added to the form; *Apply tool* sends it.
     "Add preset",
@@ -588,6 +620,11 @@ pub const LOCAL: &[&str] = &[
 /// inspector, a ribbon tab) and run nothing; and a row of the tool library window (M2d.8,
 /// `Library tool flat6.35`), which shows that tool beside the list.
 pub const LOCAL_PREFIXES: &[&str] = &[
+    // The machine library's rows show a machine (M2n.1); the axis buttons of a machine's form
+    // add or take away a rotary axis in the form, which its apply sends.
+    crate::machine_library::ROW,
+    crate::machine_library::ADD_ROTARY,
+    crate::machine_library::REMOVE_AXIS,
     // The eye on a row of the job tree (M2g.2): it hides an operation's toolpath, a part, the
     // stock or a group in the 3D view, view state with no command and no undo step.
     crate::job_tree::HIDE_OP,

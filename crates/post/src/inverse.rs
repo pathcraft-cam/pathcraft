@@ -33,7 +33,12 @@
 //! **Limits.** For the line as written, each joint's rate (its travel over the line's minutes,
 //! `kin::joint_rates`) stays within its `max_feed`, and the linear axes' speed within the
 //! machine's `max_cut`; a line past either is `feed_limit`, naming the joint. The post never
-//! lowers a feed: linking does, with `feed_limited` (§12.1).
+//! lowers a feed: linking does, with `feed_limited` (§12.1). Linking lowers a feed to a limit
+//! exactly, and the written line differs from the exact one by its rounding (the joints' words
+//! on their grid, F on its own): where the nearest F would put the written line past a limit,
+//! the post writes the grid value at or below the F that meets the limit ([`limit_f`]), which
+//! is a rounding of F like any other and held to [`ROUNDING_LIMIT`] like it. A line that needs
+//! more than that is the error.
 
 use super::MoveCtx;
 use super::PostError;
@@ -240,7 +245,23 @@ fn write_line(
             ),
         ));
     };
-    let minutes = 1.0 / super::rounded(f / length, c.d.decimals.feed_inverse).unwrap_or(f64::NAN);
+    let nearest = super::rounded(f / length, c.d.decimals.feed_inverse).unwrap_or(f64::NAN);
+    // The nearest F, or the grid value at or below the limits' where the nearest passes them
+    // and that one is within the rounding limit too (module docs, "Limits").
+    let (fs, written_f) = match limit_f(c, w0, w1)? {
+        Some(cap) if nearest > cap * (1.0 + simultaneous::PART_SLACK) => {
+            match grid_at_or_below(cap, c.d.decimals.feed_inverse) {
+                Some((s, v))
+                    if v > 0.0 && ((v - f / length).abs() / (f / length)) <= ROUNDING_LIMIT =>
+                {
+                    (s, v)
+                }
+                _ => (fs, nearest),
+            }
+        }
+        _ => (fs, nearest),
+    };
+    let minutes = 1.0 / written_f;
     check_rates(c, w0, w1, minutes, &fs)?;
     if !out.inverse {
         out.line("G93".to_owned())?;
@@ -250,6 +271,44 @@ fn write_line(
     out.feed = None;
     let sw = out.s_word();
     out.line(format!("G1{words} F{fs}{sw}"))
+}
+
+/// The largest inverse-time F (1/min) at which the line from `w0` to `w1` as written keeps
+/// every joint within its `max_feed` and the linear axes within `max_cut`; `None` for a line
+/// that moves nothing.
+fn limit_f(c: &MoveCtx<'_>, w0: &Joints, w1: &Joints) -> Result<Option<f64>, PostError> {
+    // The rates of the line taking one minute: at F they are F times these.
+    let rates = pathcraft_kin::joint_rates(c.chain, w0, w1, 1.0).map_err(kin_error)?;
+    let mut cap = f64::INFINITY;
+    if let Some((_, ratio)) = pathcraft_kin::rate_ratio(c.chain, &rates).map_err(kin_error)?
+        && ratio > 0.0
+    {
+        cap = cap.min(1.0 / ratio);
+    }
+    let linear = [c.ix, c.iy, c.iz]
+        .iter()
+        .map(|&i| {
+            let d = w1.0.get(i).copied().unwrap_or(0.0) - w0.0.get(i).copied().unwrap_or(0.0);
+            d * d
+        })
+        .sum::<f64>()
+        .sqrt();
+    if linear > 0.0 {
+        cap = cap.min(c.m.feeds.max_cut / linear);
+    }
+    Ok((cap.is_finite() && cap > 0.0).then_some(cap))
+}
+
+/// The largest value with `places` decimals that is at most `x`, as written and as read back.
+fn grid_at_or_below(x: f64, places: usize) -> Option<(String, f64)> {
+    let step = (0..places.min(12)).fold(1.0, |s, _| s / 10.0);
+    let steps = (x / step).floor();
+    // The product's round-off can land a step above `x`: then the step below it.
+    [steps, steps - 1.0].into_iter().find_map(|k| {
+        let s = super::fmt_fixed(k * step, places)?;
+        let v: f64 = s.parse().ok()?;
+        (v <= x).then_some((s, v))
+    })
 }
 
 /// The joint rates of the line as written within each joint's `max_feed`, and the linear axes'

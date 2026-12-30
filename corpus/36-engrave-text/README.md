@@ -4,7 +4,7 @@ A line of text, `TEXT`, engraved into a 40 × 20 × 5 mm plate (`engrave` with `
 M5.4, D78): size 6, 0.6 mm apart, centred on (20, 7), 0.2 mm deep with a sharp 90° V-bit, so
 each line is 0.4 mm wide at the surface.
 
-The font is `HersheySans1`, one of the nine Hershey fonts built into PathCraft (D153,
+The font is `HersheySans1`, one of the single-line fonts built into PathCraft (D153,
 `crates/engine/fonts/hershey/`), so the part runs without `PATHCRAFT_FONTS_DIR`. The font states a cap
 height of 500 units and draws its capitals 662 units tall; the size is the stated cap height, so
 the capitals come out 6 × 662 / 500 ≈ 7.9 mm tall.

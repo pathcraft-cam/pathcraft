@@ -34,7 +34,11 @@
 //! to the stock's reach (as finishing's: the cutter's column above the tip is empty, the
 //! material beside it is not). `material_above` is how far the top of the material before the
 //! level, the level before plus the scallop its passes leave there, stands above the chain's
-//! first point: linking enters it from there.
+//! first point: linking enters it from there. Under the cutter's whole footprint the material
+//! stands higher than that where the levels before rode up over the part beside the entry (a
+//! flat's entry beside a corner): `material_above` takes the highest tip radius those levels
+//! left within the cutter's radius and one pass more of the entry (`ridge_under`), plus the
+//! scallop there, and never more than the stock's reach.
 //!
 //! **What the levels cannot reach** (warnings, with the first place):
 //! * `unreachable`: a radial line that, from the outside in, crosses the part's surface a
@@ -64,6 +68,7 @@ use crate::dropcutter;
 use crate::dropcutter::surface;
 use crate::facing::DEFAULT_STEP_DOWN;
 use crate::rotary_finish::Kind;
+use crate::rotary_finish::Param;
 use crate::rotary_finish::PosePlan;
 use crate::rotary_finish::Radial;
 use crate::rotary_finish::Sample;
@@ -93,6 +98,32 @@ impl RotaryRough {
             passes: r.passes,
         }
     }
+}
+
+/// The scallop rotary roughing `p` declares before any plan exists (mm), for a cutter of
+/// effective diameter `dia`, a stock that reaches `r_s` from the axis and an `allowance_z` of
+/// `a_z`: rotary finishing's declaration (`rotary_finish::declared_scallop`, which says how it
+/// relates to the plan's) for passes `stepover` times `dia` apart, the spacing [`plan`] asks
+/// for. `None` where finishing's is, and for values no plan takes.
+pub fn declared_scallop(
+    cutter: pathcraft_tool::Cutter,
+    dia: f64,
+    p: &RotaryRough,
+    r_s: f64,
+    a_z: f64,
+) -> Option<f64> {
+    if !(p.stepover.is_finite() && p.stepover > 0.0 && p.stepover <= 1.0 && dia.is_finite()) {
+        return None;
+    }
+    crate::rotary_finish::declared_scallop(
+        cutter,
+        &crate::rotary_finish::RotaryFinish {
+            stepover: p.stepover * dia,
+            passes: p.passes,
+        },
+        r_s,
+        a_z,
+    )
 }
 
 fn num(x: f64) -> String {
@@ -126,6 +157,26 @@ fn kept(run: &[Sample], top: f64) -> Vec<&[Sample]> {
         k = end + 1;
     }
     out
+}
+
+/// The highest tip radius the levels down to `top` left within `reach` of `at` (mm along the
+/// axis, and on the cylinder of the stock's reach `r_s` around it, whole turns apart being one
+/// place): on each sample of the surface trace the tip stood at the higher of `top` and the
+/// surface, so the material under a cutter entering at `at` stands no higher than this plus the
+/// passes' scallop there. At least `top`.
+fn ridge_under(runs: &[Vec<Sample>], at: Param, reach: f64, r_s: f64, top: f64) -> f64 {
+    let turn = 2.0 * m::PI;
+    let near = |s: &Sample| {
+        let dq = (s.at.q - at.q).rem_euclid(turn);
+        let arc = dq.min(turn - dq) * r_s;
+        // A place that is not a number counts as near: the bound stays on the safe side.
+        !((s.at.x - at.x).abs() > reach || arc > reach)
+    };
+    runs.iter()
+        .flatten()
+        .filter(|s| near(s))
+        .filter_map(|s| s.rho)
+        .fold(top, f64::max)
 }
 
 /// Plans rotary roughing of `part` (a mesh in the workpiece frame) with the tool of `ctx`, on
@@ -257,9 +308,16 @@ fn plan_within(
         .filter(|&l| l > bottom)
         .collect();
     levels.push(bottom);
+    // How far from an entry the passes whose ridges can stand under the cutter lie: its
+    // radius, and the distance to the nearest pass beyond it.
+    let between_mm = match p.passes {
+        RotaryPasses::Around => between,
+        RotaryPasses::Along => between * r_s,
+    };
+    let reach = dia / 2.0 + between_mm.max(dia / 2.0);
     let mut chains = Vec::new();
     let mut top = r_s;
-    let mut top_cusp = 0.0;
+    let mut top_cusp = 0.0_f64;
     for level in levels {
         // One budget for the surface and every level (`Radial::trace`): the step decides how
         // many levels there are.
@@ -267,7 +325,16 @@ fn plan_within(
         for run in &traced.runs {
             for stretch in kept(run, top) {
                 let first = stretch.first().and_then(|s| s.rho).unwrap_or(level);
-                if let Some(c) = radial.chain(stretch, top + top_cusp - first, chains.len())? {
+                let over = match stretch.first() {
+                    // Before the first level the material is the stock's cylinder.
+                    Some(s) if top < r_s => {
+                        let ridge = ridge_under(&surface.runs, s.at, reach, r_s, top);
+                        let cusp_there = cusp(ridge + radial.a_z).unwrap_or(0.0).max(0.0);
+                        (ridge + top_cusp.max(cusp_there)).min(r_s)
+                    }
+                    _ => r_s,
+                };
+                if let Some(c) = radial.chain(stretch, over - first, chains.len())? {
                     chains.push(c);
                 }
             }

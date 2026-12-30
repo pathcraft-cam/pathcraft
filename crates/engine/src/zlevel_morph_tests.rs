@@ -4,9 +4,10 @@
 //! the stock's edge to the dome, in one chain a level. Before them each level was the passes
 //! around the stock's outline, cut apart by the dome, and the region's own rings, which took the
 //! band along the wall as a slot with trochoid loops (the owner's finding of 2026-12-07). The
-//! gate between a level's plans (`adaptive::cost`) counts the feed as the machine runs it
-//! (`Context::feed_cap`); it keeps the morphed passes from z = −8 down and the passes from the
-//! stock's edge on the three levels above.
+//! gate between a level's plans (`adaptive::cost`, the feed as the machine runs it,
+//! `Context::feed_cap`) keeps the morphed passes unless they cost more than 30 % more than the
+//! cheapest other plan (D152): every level of this rough keeps them, the three top levels
+//! included (they took the passes from the stock's edge before, which cost a little less).
 
 use super::*;
 use crate::corpus_tests::root;
@@ -109,15 +110,14 @@ fn rough_levels() -> Vec<Level> {
 }
 
 #[test]
-fn the_hemisphere_rough_clears_its_lower_levels_in_one_chain_without_loops() {
+fn the_hemisphere_rough_clears_every_level_in_one_chain_without_loops() {
     let levels = rough_levels();
     let zs: Vec<f64> = levels.iter().map(|l| l.z).collect();
     assert_eq!(levels.len(), 13, "{zs:?}");
-    // From z = −8 down: the morphed passes, one chain and no slot's loops a level. Before them
-    // these levels held 5 to 210 mm of loops each (48 to 210 from z = −10 down).
-    let lower: Vec<&Level> = levels.iter().filter(|l| l.z <= -8.0 + 1e-6).collect();
-    assert_eq!(lower.len(), 10, "{levels:?}");
-    for l in &lower {
+    // Every level: the morphed passes, one chain and no slot's loops. Before them the levels
+    // from z = −8 down held 5 to 210 mm of loops each (48 to 210 from z = −10 down), and before
+    // D152 the three levels above were the passes from the stock's edge.
+    for l in &levels {
         assert_eq!(l.chains, 1, "{l:?}");
         assert!(l.loops_mm < 10.0, "{l:?}");
     }

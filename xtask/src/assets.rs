@@ -2,7 +2,7 @@
 //!
 //! - No font files in the repository; fonts are a build input (`PATHCRAFT_FONTS_DIR`). An SVG
 //!   file holding a `<font` element is a font file too. The one exception is the fonts of
-//!   D153, by name and by the SHA-256 of their bytes as committed ([`BUNDLED_FONTS`]), so a
+//!   D153 and D163, by name and by the SHA-256 of their bytes as committed ([`BUNDLED_FONTS`]), so a
 //!   changed or added font fails the gate.
 //! - Every asset (images, icons, part and CAD files, machine definitions) has a row in the
 //!   "Assets" table of `ATTRIBUTION.md`. A row names a file or, ending in `/`, a directory.
@@ -15,9 +15,41 @@ const FONT_EXTENSIONS: &[&str] = &[
     "jhf",
 ];
 
-/// The fonts PathCraft ships (D153): the nine Hershey fonts in Evil Mad Scientist's SVG
-/// conversion, unmodified: (path, SHA-256 of the committed bytes).
+/// The fonts PathCraft ships (D153, D163): the eight EMS fonts and the nine Hershey fonts in
+/// Evil Mad Scientist's SVG conversion, unmodified: (path, SHA-256 of the committed bytes).
 pub const BUNDLED_FONTS: &[(&str, &str)] = &[
+    (
+        "crates/engine/fonts/ems/EMSAllure.svg",
+        "d9ef1032a2059d3b90189b9cacc26124812962503d6e7bdfe8b09b09904ce379",
+    ),
+    (
+        "crates/engine/fonts/ems/EMSFelix.svg",
+        "6bfa39a9d89ebd015b4319cff0b2aedaba40a5271fb4734c8295555c460de005",
+    ),
+    (
+        "crates/engine/fonts/ems/EMSNixish.svg",
+        "418b9986220ebce947396af4f918d20266cd42d22d4d141fdd52c8ea20980ec6",
+    ),
+    (
+        "crates/engine/fonts/ems/EMSNixishItalic.svg",
+        "52c7b1d7c8dbafa95ebf867f4973c8ffaa991b626adbcc9c3d31f4ca663c115a",
+    ),
+    (
+        "crates/engine/fonts/ems/EMSOsmotron.svg",
+        "f123a79e1aeac310be89b511ab2f224d1f2866ca0074018494c7a0b188f346fd",
+    ),
+    (
+        "crates/engine/fonts/ems/EMSReadability.svg",
+        "f922afa80fdab77ddc8f960d8ce32ebba907aa483c3d8c661676fe0bed942094",
+    ),
+    (
+        "crates/engine/fonts/ems/EMSReadabilityItalic.svg",
+        "359ba4fbc35a6ea709b2e4b46f2060bd4a024227d9988dfc3dc180178d582028",
+    ),
+    (
+        "crates/engine/fonts/ems/EMSTech.svg",
+        "6da30b0e44022a07043204f6936ba929a3cf756609921a48ce1a7309a5270775",
+    ),
     (
         "crates/engine/fonts/hershey/HersheyGothEnglish.svg",
         "6b231e466926154d400ba18c272a4d47a35753be958266f929787a9876f59ff2",
@@ -284,7 +316,10 @@ mod tests {
     /// and its row; a bundled font changed by a byte fails.
     #[test]
     fn svg_fonts_are_fonts_but_the_bundled_ones_by_name_and_hash() {
-        let (path, _) = BUNDLED_FONTS[0];
+        let (path, _) = BUNDLED_FONTS
+            .iter()
+            .find(|(p, _)| p.ends_with("HersheyGothEnglish.svg"))
+            .unwrap();
         let real = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../crates/engine/fonts/hershey/HersheyGothEnglish.svg"

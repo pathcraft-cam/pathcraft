@@ -36,6 +36,20 @@ enum Class {
 /// the action's label).
 const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     ("/machine/ref/id", "Machine"),
+    // *Edit machine in the job* writes the library machine's definition into the job (M2n.1);
+    // which axes it has is that definition's, and the axis buttons' (`machine_library`).
+    (
+        "/machine/inline/schema",
+        crate::machine_library::EDIT_IN_JOB,
+    ),
+    (
+        "/machine/inline/axes/*/kind",
+        crate::machine_library::EDIT_IN_JOB,
+    ),
+    (
+        "/machine/inline/axes/*/name",
+        crate::machine_library::EDIT_IN_JOB,
+    ),
     ("/meta/name", crate::editors::APPLY_JOB),
     ("/meta/notes", crate::editors::APPLY_JOB),
     // A library tool copied into the job names its library (D119, `library_link`).
@@ -44,6 +58,8 @@ const JOB_WRITTEN_BY_ACTIONS: &[(&str, &str)] = &[
     ("/tools/*/library_id", "Add to job"),
     ("/tools/*/presets/*/demo", "Add to job"),
     ("/parts/*/anchor", crate::anchor::FILE_ZERO),
+    // Set by Import part; *Replace file…* points a part at another file (M2n.3).
+    ("/parts/*/source", crate::replace_file::REPLACE_FILE),
     ("/parts/*/nest_rotations", crate::nest::APPLY),
     ("/setups/*/nesting/gap", crate::nest::APPLY),
     ("/setups/*/nesting/instances", crate::nest::APPLY),
@@ -79,15 +95,14 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "architecture §3: the format's identifier",
     ),
     (
-        "/machine/inline",
-        Class::C,
-        "M2n.1: a machine editor; the app chooses a library machine and shows an inline \
-         one's id, dialect and axes",
+        "/machine/inline/$schema",
+        Class::D,
+        "architecture §3: a path to the schema beside a machine's own file; left out of a job",
     ),
     (
-        "/parts/*/source",
-        Class::C,
-        "M2n.3: set by Import part and shown; pointing a part at another file",
+        "/machine/inline/controller/overrides",
+        Class::D,
+        "architecture §5: no override is defined yet",
     ),
     (
         "/setups/*/name",
@@ -108,16 +123,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "/setups/*/operations/*/geometry/text",
         Class::C,
         "M2n.2: engraved text (D78) in the engrave editor",
-    ),
-    (
-        "/setups/*/operations/*/kind/engrave/onto",
-        Class::C,
-        "M2m.4: projection in the app",
-    ),
-    (
-        "/setups/*/operations/*/kind/laser_line/onto",
-        Class::C,
-        "M2m.4: projection in the app",
     ),
     (
         "/setups/*/operations/*/kind/rotary_rough",
@@ -159,11 +164,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         Class::D,
         "architecture §3 multi-axis fields: anything but the identity is refused",
     ),
-    (
-        "/tools/*/tool/holder",
-        Class::C,
-        "M2n.4: the holder's sections in the tool editor; drawn, not edited",
-    ),
 ];
 
 /// Leaves of `pathcraft.tools/1` that no field table of the library window writes but an
@@ -191,11 +191,6 @@ const TOOLS_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "/lasers",
         Class::C,
         "open (docs/roadmap.md Open): a library's lasers, left open by M2m.3",
-    ),
-    (
-        "/tools/*/tool/holder",
-        Class::C,
-        "M2n.4: the holder's sections in the tool editor; drawn, not edited",
     ),
 ];
 
@@ -397,8 +392,13 @@ fn pointers_in(fields: &[Field], base: &str, root: &str, out: &mut BTreeSet<Stri
                 }
                 out.insert(here);
             }
-            Kind::Nums { .. } | Kind::IntList { .. } => {
+            Kind::Nums { .. } | Kind::IntList { .. } | Kind::Strings { .. } => {
                 out.insert(format!("{here}/*"));
+            }
+            // The bare word, or the object's members at the same place.
+            Kind::WordOr { word, fields } => {
+                out.insert(format!("{here}={word}"));
+                pointers_in(fields, &here, root, out);
             }
             Kind::Matrix { .. }
             | Kind::SizedBox { .. }
@@ -534,6 +534,7 @@ fn job_pointers(kinds: &BTreeSet<String>) -> BTreeSet<String> {
         "/tools/*",
         &mut out,
     );
+    out.extend(machine_pointers());
     // The job's lasers (M2m.3).
     pointers(
         &crate::editors::fields::laser_entry_fields(),
@@ -541,6 +542,25 @@ fn job_pointers(kinds: &BTreeSet<String>) -> BTreeSet<String> {
         &mut out,
     );
     out
+}
+
+/// The pointers the machine editor writes in a job's inline machine (M2n.1): its field table
+/// for a machine with a linear axis and a rotary one, an axis's index written as the schema's
+/// leaves name it.
+fn machine_pointers() -> BTreeSet<String> {
+    let machine = serde_json::json!({ "axes": [
+        { "kind": "linear", "name": "X" },
+        { "kind": "rotary", "name": "A" },
+    ] });
+    let fields = crate::editors::machine_fields::machine_fields(&machine, &[]);
+    let mut raw = BTreeSet::new();
+    pointers(&fields, "/machine/inline", &mut raw);
+    raw.into_iter()
+        .map(|p| {
+            p.replace("/axes/0/", "/axes/*/")
+                .replace("/axes/1/", "/axes/*/")
+        })
+        .collect()
 }
 
 fn tools_pointers() -> BTreeSet<String> {

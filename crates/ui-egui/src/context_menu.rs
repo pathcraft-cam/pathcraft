@@ -12,7 +12,8 @@
 //!   *Operations shown* (*Show only this operation*, *Show all operations*), the Toolpaths tab's
 //!   *Duplicate operation* and *Copy to setup…* (M2l.16), and for a
 //!   V-carving its editor's *Make an inlay plug…* (M5.40);
-//! * a part: its bin and its eye (*Hide part plate*, *Show part plate*);
+//! * a part: its bin, its eye (*Hide part plate*, *Show part plate*) and its inspector's
+//!   *Replace file…* (M2n.3);
 //! * a tool, a laser, a setup (with two or more): its bin;
 //! * the Tools heading: *Add tool*, *Add laser head* on a machine with a laser head (the New tool
 //!   editor's, M2m.3) and *Tool library…*; the Parts heading: *Import part…*; a
@@ -141,9 +142,19 @@ impl Shell {
                     },
                 ));
             }
-            Selection::Part(_) => {
+            Selection::Part(id) => {
                 out.extend(bin(node));
                 out.extend(eye(node));
+                // The part inspector's *Replace file…* (M2n.3).
+                let dirty = self
+                    .ws
+                    .forms
+                    .get(&format!("part:{id}"))
+                    .is_some_and(|f| f.changed());
+                out.push(Entry::when(
+                    crate::replace_file::REPLACE_FILE,
+                    self.replace_file_why_not(dirty),
+                ));
             }
             Selection::Tool(_) | Selection::Laser(_) => {
                 out.extend(bin(node));
@@ -301,6 +312,11 @@ impl Shell {
                 self.select(Selection::NewSetup);
             }
             "Import part…" => self.import_dialog(),
+            l if l == crate::replace_file::REPLACE_FILE => {
+                if let Selection::Part(id) = node {
+                    self.replace_file_dialog(id);
+                }
+            }
             "Calculate all" => {
                 let setups = self.setups.clone();
                 self.calculate(setups);

@@ -633,11 +633,30 @@ pub(crate) fn import_drawing(
 }
 
 /// Places a drawing in the job frame. Only a rotation about Z, a uniform scale and a
-/// translation keep its arcs circular and its plane level; anything else is an error.
+/// translation keep its arcs circular and its plane level; anything else is an error, and so is
+/// a drawing turned face down, which the tool axis would read mirrored.
 pub(crate) fn transform_drawing(
     curves: Vec<Polyline>,
     t: &[[f64; 4]; 3],
 ) -> Result<(Vec<Polyline>, f64), String> {
+    let level = |r: &[f64; 4], c: usize| r.get(c).is_some_and(|v| *v == 0.0);
+    if level(&t[0], 2)
+        && level(&t[1], 2)
+        && level(&t[2], 0)
+        && level(&t[2], 1)
+        && crate::transform::faces_down(t)
+    {
+        // Read along +Z, a face-down drawing is mirrored only when its plane's own map (the
+        // upper-left 2×2) mirrors: half a turn about X or Y does, a mirror in Z does not.
+        let mirrored = t[0][0] * t[1][1] - t[0][1] * t[1][0] < 0.0;
+        return Err(if mirrored {
+            "the transform turns the 2D drawing face down (its normal points along −Z); a drawing is read along the tool axis, so it would be cut mirrored without saying so: to mirror it, mirror it in its plane (negate one of the first two rows) and keep it face up"
+                .to_owned()
+        } else {
+            "the transform makes the 2D drawing face down (its normal points along −Z); a drawing must face up, along the tool axis: drop the Z mirror (the negative third diagonal entry)"
+                .to_owned()
+        });
+    }
     if !crate::transform::keeps_drawing_level(t) {
         return Err(
             "a 2D drawing's transform must turn it about Z, mirror it in its plane, scale it uniformly and move it; it cannot tilt or stretch it"
@@ -1016,7 +1035,38 @@ mod tests {
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ];
-        assert!(transform_drawing(vec![d], &stretch).is_err());
+        assert!(transform_drawing(vec![d.clone()], &stretch).is_err());
+        // Face down (half a turn about X) is refused by name: read along +Z it is a mirror.
+        let face_down = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0, 10.0],
+            [0.0, 0.0, -1.0, 3.0],
+        ];
+        let e = transform_drawing(vec![d.clone()], &face_down).unwrap_err();
+        assert!(e.contains("face down") && e.contains("cut mirrored"), "{e}");
+        // A mirror in Z, and a scale of −1, face down without mirroring the drawing in its
+        // plane: refused too, but not called a mirror.
+        for lin in [[1.0, 1.0, -1.0], [-1.0, -1.0, -1.0]] {
+            let t = [
+                [lin[0], 0.0, 0.0, 0.0],
+                [0.0, lin[1], 0.0, 0.0],
+                [0.0, 0.0, lin[2], 3.0],
+            ];
+            let e = transform_drawing(vec![d.clone()], &t).unwrap_err();
+            assert!(
+                e.contains("must face up") && e.contains("drop the Z mirror"),
+                "{e}"
+            );
+            assert!(!e.contains("cut mirrored"), "{e}");
+        }
+        // Tilted: refused as before.
+        let tilt = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+        ];
+        let e = transform_drawing(vec![d], &tilt).unwrap_err();
+        assert!(e.contains("cannot tilt"), "{e}");
     }
 
     #[test]

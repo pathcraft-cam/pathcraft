@@ -85,7 +85,12 @@ pub struct Surface<'a> {
     /// What stands before the operation, for a contact on `contact`'s border: kept where the
     /// cutter beyond the border overlaps none of it (D166, [`ContactMask::over_air`]).
     pub border: Option<&'a Material>,
-    /// The labels the kept samples' contacts lie on.
+    /// Where the passes may cut by their contact with picked faces (M2m.5, `crate::contact`):
+    /// a sample whose cutter touches the part elsewhere, or on the border of the picked faces,
+    /// is left out, as one outside `contact` is, with the same refinement between samples.
+    /// `None`: everywhere.
+    pub faces: Option<&'a ContactMask>,
+    /// The labels (picked faces) the kept samples' contacts lie on.
     pub reached: BTreeSet<u32>,
     /// The tool above its flutes (shank, holder), each piece grown by the radial allowance.
     body: Vec<Section<'a>>,
@@ -280,6 +285,7 @@ impl<'a> Surface<'a> {
             floored: None,
             contact: None,
             border: None,
+            faces: None,
             reached: BTreeSet::new(),
             body: Vec::new(),
             grid: None,
@@ -504,6 +510,7 @@ impl<'a> Surface<'a> {
             floored: None,
             contact: self.contact,
             border: self.border,
+            faces: self.faces,
             reached: BTreeSet::new(),
             body: self.body.clone(),
             grid: self.grid,
@@ -674,8 +681,10 @@ impl<'a> Surface<'a> {
     }
 
     /// The tip height at `p` where a pass may cut: `None` where the cutter's contact lies
-    /// outside `contact` (on its border: unless over air, `border`) and where the cutter has no part beneath it, which the flag tells apart
-    /// (true: no part). A kept sample's contact counts its labels as reached.
+    /// outside `contact` (on its border: unless over air, `border`) or outside `faces`, and
+    /// where the cutter has no part beneath it, which the flag tells apart (true: no part). A
+    /// kept sample's contact counts the picked faces it lies on as reached, unless the bottom
+    /// holds the sample above it.
     fn sample(&mut self, p: Vec2) -> Result<(Option<f64>, bool), SurfaceError> {
         let Some((z, c)) = self.at_contact(p)? else {
             return Ok((None, true));
@@ -690,7 +699,17 @@ impl<'a> Surface<'a> {
             if on.is_empty() {
                 return Ok((None, false));
             }
-            self.reached.extend(on);
+        }
+        if let Some(mask) = self.faces {
+            let on = mask.labels(&c);
+            if on.is_empty() {
+                return Ok((None, false));
+            }
+            // A sample the bottom holds up does not touch its contact's face: the face stays
+            // unreached, and is said to lie below the bottom.
+            if c.tip.z + self.lift >= self.floor {
+                self.reached.extend(on);
+            }
         }
         Ok((Some(z), false))
     }

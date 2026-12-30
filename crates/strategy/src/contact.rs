@@ -1,6 +1,7 @@
 //! Masks by contact: a cutter location belongs to a set of the part's triangles when the point
-//! where its cutter touches the part lies on one of them. A slope range (D160, `crate::slope`)
-//! keeps a cutter position only where its contact lies on a facet in the range.
+//! where its cutter touches the part lies on one of them. A raster limited to picked faces
+//! (M2m.5) keeps a cutter location only where its contact lies on a picked face, and a slope
+//! range (D160, `crate::slope`) only where it lies on a facet in the range.
 //!
 //! Source: the contact is the drop-cutter's (inverse tool offset, B. K. Choi, R. B. Jerard,
 //! "Sculptured Surface Machining: Theory and Applications", Kluwer 1998, as in

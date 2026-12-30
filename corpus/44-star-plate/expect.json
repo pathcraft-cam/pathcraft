@@ -1,0 +1,46 @@
+{
+  "dialects": {
+    "fluidnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_ignored_leftover_area_mm2": 12245.04500000001,
+        "max_leftover_mm": 14.012141525745392,
+        "max_warnings": 194.0,
+        "min_coverage_pct": 99.99783333237038
+      }
+    },
+    "linuxcnc": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_ignored_leftover_area_mm2": 12245.04500000001,
+        "max_leftover_mm": 14.012141525745392,
+        "max_warnings": 194.0,
+        "min_coverage_pct": 99.99783333237038
+      }
+    },
+    "smoothieware": {
+      "floors": {
+        "max_gouge_mm": 0.0,
+        "max_ignored_leftover_area_mm2": 12244.97500000001,
+        "max_leftover_mm": 14.012141525745392,
+        "max_warnings": 194.0,
+        "min_coverage_pct": 99.99783333237038
+      },
+      "golden": false
+    }
+  },
+  "floors": {
+    "max_gouge_mm": 0.0,
+    "max_ignored_leftover_area_mm2": 12245.04500000001,
+    "max_leftover_mm": 14.012141525745392,
+    "max_warnings": 194.0,
+    "min_coverage_pct": 99.99783333237038
+  },
+  "job": "job.json",
+  "operations": [
+    "pocket",
+    "chamfer",
+    "profile"
+  ],
+  "schema": "pathcraft.corpus-expect/1"
+}

@@ -43,6 +43,9 @@ pub(crate) enum PathFor {
     LibraryImport,
     /// The tool library's *Export library…*.
     LibraryExport,
+    /// A part's *Replace file…* (M2n.3): the part's new file, for the part the shell keeps
+    /// (`Workspace::replacing`).
+    Replace,
 }
 
 impl PathFor {
@@ -204,6 +207,10 @@ impl Shell {
                 self.begin(match prompt.for_ {
                     PathFor::Open | PathFor::SaveAs => Scope::Job,
                     PathFor::Import => Scope::Import,
+                    PathFor::Replace => Scope::Edit(format!(
+                        "part:{}",
+                        self.ws.replacing.clone().unwrap_or_default()
+                    )),
                     PathFor::Export => Scope::Export(self.setup.clone().unwrap_or_default()),
                     PathFor::LibraryImport | PathFor::LibraryExport => crate::tool_library::scope(),
                 });

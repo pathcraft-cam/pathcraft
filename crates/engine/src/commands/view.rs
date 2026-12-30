@@ -102,6 +102,42 @@ pub struct RotaryView {
     /// whose tool axis turns as it cuts (`wrapped`, `simultaneous`) stands at no one angle and
     /// is left out: unplaced, never shown at 0°.
     pub operations: Vec<IndexView>,
+    /// Each operation of the setup whose drawing is wrapped onto a cylinder about the axis
+    /// (`tool_axis.wrapped`), in the job's order, with that cylinder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrapped: Vec<WrapView>,
+}
+
+/// The cylinder a wrapped operation's drawing lies on (architecture §12.1, D145), in the
+/// workpiece frame: the drawing's point `(x, s)` at height `h` (radial, negative below the
+/// surface) lies at `origin + x·axis + (radius + h)·R(−s/radius)·Ẑ`, `R(a)` the right-hand turn
+/// about `axis` by `a` radians and `Ẑ` the workpiece frame's +Z. So `s = 0` is the top, and the
+/// point at `s` is under the tool when the joint stands at `s/radius` radians.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct WrapView {
+    pub op: String,
+    /// The rotary joint the drawing is wrapped about.
+    pub joint: String,
+    /// A point of the joint's axis: the WCS origin (D63).
+    pub origin: [f64; 3],
+    /// The joint's direction (unit, with its sign), along which the drawing's first coordinate
+    /// runs.
+    pub axis: [f64; 3],
+    /// The wrap radius, mm: the operation's `radius`, else the cylinder stock's.
+    pub radius: f64,
+}
+
+impl WrapView {
+    pub(crate) fn of(op: &str, w: &pathcraft_strategy::wrap::Wrap) -> WrapView {
+        let a = w.axis.get();
+        WrapView {
+            op: op.to_owned(),
+            joint: w.joint.clone(),
+            origin: [w.origin.x, w.origin.y, w.origin.z],
+            axis: [a.x, a.y, a.z],
+            radius: w.radius,
+        }
+    }
 }
 
 /// An operation's index position on a rotary setup.
@@ -597,6 +633,17 @@ fn rotary_and_motion(
             }))
         })
         .collect::<Result<Vec<_>, CommandError>>()?;
+    let wrapped = s
+        .operations
+        .iter()
+        .enumerate()
+        .filter_map(|(j, o)| {
+            pathcraft_strategy::wrap::wrap_of(job, machine, index, j).map(|w| {
+                w.map(|w| WrapView::of(&o.id, &w))
+                    .map_err(|e| pipeline::strategy_error(loaded, e))
+            })
+        })
+        .collect::<Result<Vec<_>, CommandError>>()?;
     Ok((
         Some(RotaryView {
             joint: joint.clone(),
@@ -605,6 +652,7 @@ fn rotary_and_motion(
             safe_r: radii.safe_r,
             clearance_r: radii.clearance_r,
             operations,
+            wrapped,
         }),
         frame,
     ))
@@ -753,7 +801,10 @@ impl Command for Scene {
                    is for looking at; only the oracle's verdict on the posted program counts \
                    (architecture §9.1). A setup that turns the part on a rotary axis also gets \
                    `rotary`: the axis through the WCS origin, the clearance cylinder's radii \
-                   and each operation's index angle with the motion into its frame; `op` gives \
+                   and each operation's index angle with the motion into its frame, and under \
+                   `wrapped` each operation whose drawing is wrapped onto a cylinder, with that \
+                   cylinder (a wrapped or simultaneous operation stands at no one angle and \
+                   has no frame of its own); `op` gives \
                    the whole scene in that operation's frame (`frame: operation`), the 3D part, \
                    the stock's box and the toolpath's tips and tool axes turned as they stand \
                    at its angle, a drawing as it is (D65). Call it to check where parts, stock and toolpath are before running; distances are in \

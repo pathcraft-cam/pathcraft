@@ -23,8 +23,10 @@ mod close;
 mod ergonomics;
 mod footer;
 mod format_parity;
+mod holder;
 mod lasers;
 mod names;
+mod projection;
 mod slopes;
 mod stock;
 
@@ -551,10 +553,15 @@ fn each_operation_shows_the_shared_fields_its_strategy_reads() {
             ],
         ),
         (
+            // Its faces are chosen in the 3D view (M2m.5): the Selection is essential.
             "dropcutter",
-            &["/geometry/part", "/heights/bottom", "/feeds/rpm"],
             &[
+                "/geometry/part",
                 "/geometry/select",
+                "/heights/bottom",
+                "/feeds/rpm",
+            ],
+            &[
                 "/heights/allowance_xy",
                 "/heights/allowance_z",
                 "/feeds/ramp",
@@ -987,12 +994,12 @@ fn essential_fields_come_first_and_advanced_is_collapsed() {
             "Add raster finishing",
             vec![
                 "Geometry part",
+                "Selection",
                 "Stepover (mm)",
                 "Slope limit",
                 "Rest machining",
             ],
             vec![
-                "Selection",
                 "Pattern",
                 "Pass angle (deg)",
                 "Allowance XY (mm)",
@@ -1650,10 +1657,11 @@ fn locating_a_message_opens_the_advanced_section_of_its_field() {
 /// of the job's own ids (tools and parts) are names the user gave and are shown as they are.
 #[test]
 fn every_choice_of_every_editor_shows_words() {
-    const IDS: [&str; 6] = [
+    const IDS: [&str; 7] = [
         "Tool",
         "Laser",
         "Geometry part",
+        "Surface part",
         "Stock part",
         "Origin part",
         "Verify against part",

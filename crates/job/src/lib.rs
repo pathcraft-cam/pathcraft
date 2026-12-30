@@ -31,6 +31,7 @@ pub use validate::MAX_JOB_LIBRARIES;
 pub use validate::MAX_NAME_CHARS;
 pub use validate::MAX_SELECTED_FACES;
 pub use validate::OpAt;
+pub use validate::stale_selection;
 
 pub use cutter::cutter_problem;
 pub use cutter::some_operation_takes;

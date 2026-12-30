@@ -5,7 +5,7 @@
         "max_gouge_mm": 0.0,
         "max_leftover_mm": 3.0,
         "max_warnings": 15.0,
-        "min_coverage_pct": 99.86670569867292
+        "min_coverage_pct": 99.83870023419203
       }
     },
     "linuxcnc": {
@@ -13,7 +13,7 @@
         "max_gouge_mm": 0.0,
         "max_leftover_mm": 3.0,
         "max_warnings": 15.0,
-        "min_coverage_pct": 99.86670569867292
+        "min_coverage_pct": 99.83870023419203
       }
     },
     "smoothieware": {
@@ -21,7 +21,7 @@
         "max_gouge_mm": 0.0,
         "max_leftover_mm": 3.0,
         "max_warnings": 16.0,
-        "min_coverage_pct": 99.86709601873537
+        "min_coverage_pct": 99.83909055425448
       },
       "golden": false
     }
@@ -30,9 +30,35 @@
     "max_gouge_mm": 0.0,
     "max_leftover_mm": 3.0,
     "max_warnings": 15.0,
-    "min_coverage_pct": 99.86670569867292
+    "min_coverage_pct": 99.83870023419203
   },
   "job": "job.json",
+  "lowered": [
+    {
+      "by": "D172",
+      "floor": "floors.min_coverage_pct",
+      "from": 99.86670569867292,
+      "to": 99.83870023419203
+    },
+    {
+      "by": "D172",
+      "floor": "dialects.fluidnc.floors.min_coverage_pct",
+      "from": 99.86670569867292,
+      "to": 99.83870023419203
+    },
+    {
+      "by": "D172",
+      "floor": "dialects.linuxcnc.floors.min_coverage_pct",
+      "from": 99.86670569867292,
+      "to": 99.83870023419203
+    },
+    {
+      "by": "D172",
+      "floor": "dialects.smoothieware.floors.min_coverage_pct",
+      "from": 99.86709601873537,
+      "to": 99.83909055425448
+    }
+  ],
   "operations": [
     "adaptive"
   ],

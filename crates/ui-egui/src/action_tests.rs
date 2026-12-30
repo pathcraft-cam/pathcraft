@@ -351,6 +351,34 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
     s.click("Redo");
     s.click("Undo");
 
+    // The machine editors (M2n.1): the job's library machine put into the job, renamed and
+    // applied, and saved to the machine library under that id of its own; a rotary axis added
+    // to its form and taken away, which runs nothing. The machine library's window: the
+    // user's machine shown, renamed and applied; duplicated and reset; a new machine started
+    // and dropped; the window closed. The job's two edits undone.
+    {
+        use crate::machine_library::*;
+        s.click(crate::job_tree::MACHINE);
+        s.click(EDIT_IN_JOB);
+        s.type_into("Machine id", "shop-router");
+        s.click(APPLY_INLINE);
+        s.click(SAVE_TO_LIBRARY);
+        s.click(&format!("{ADD_ROTARY}A"));
+        s.click(&format!("{REMOVE_AXIS}A"));
+        s.click(OPEN);
+        s.click(&format!("{ROW}shop-router"));
+        s.type_into("Machine name", "Shop router");
+        s.click(APPLY);
+        s.click(DUPLICATE);
+        s.click(RESET);
+        s.click(NEW);
+        s.click(RESET);
+        s.click(CLOSE);
+        s.click("Job");
+        s.click("Undo");
+        s.click("Undo");
+    }
+
     // The setup's clearance, changed and undone (its node opens the setup's editor at the
     // clearance); a second setup, added and removed.
     s.click("Clearance of top");
@@ -570,6 +598,8 @@ fn every_action(s: &mut Script<'_, '_>, dialog: &FakeDialog) {
         s.click(label);
     }
     s.click(crate::anchor::FILE_ZERO);
+    // *Replace file…* (M2n.3) with the file the part reads already: one `part.replace`.
+    s.pick_file(crate::replace_file::REPLACE_FILE, BLOCK_PATH);
     s.click("Geometry");
     for label in crate::arrange::STEPS {
         s.click(label);
@@ -1251,6 +1281,9 @@ fn check_session<'a>(
         &crate::actions::REFERENCES,
         &crate::actions::CUT_REGION,
         &crate::anchor::POSE,
+        &crate::machine_library::DIALECTS,
+        &crate::machine_library::GET,
+        &crate::machine_library::CHECK,
     ]) {
         assert!(registry.contains(*id), "{id}");
     }
@@ -1284,7 +1317,11 @@ fn check_session<'a>(
             }
             // Leaving an editor's field checks its values (M2b.20): the validator on an inline
             // job, which changes nothing.
-            let on_leave = id == ON_LEAVE && r.params.get("job").is_some();
+            let on_leave = (id == ON_LEAVE && r.params.get("job").is_some())
+                // So does leaving a field of a library tool (M2n.4): the library's check on an
+                // inline library, which stores nothing.
+                || (id == crate::tool_library::edit::ON_LEAVE
+                    && r.params.get("library").is_some());
             // A changed Name reads the fields naming the item (M2c.1), changing nothing.
             let references = id == crate::actions::REFERENCES;
             // Choosing an operation's contours reads the area it would cut (M2d.2), changing
@@ -1294,6 +1331,14 @@ fn check_session<'a>(
             let pose = id == crate::anchor::POSE;
             // A job opened or a library changed refreshes the job's linked tools (M2i.7).
             let refresh = id == crate::actions::REFRESH;
+            // A machine editor reads the dialects on offer and the library machine it shows,
+            // and checks its form when a field is left (M2n.1), changing nothing.
+            let machine = [
+                crate::machine_library::DIALECTS,
+                crate::machine_library::GET,
+                crate::machine_library::CHECK,
+            ]
+            .contains(&id);
             assert!(
                 READS.contains(&id)
                     || named
@@ -1302,7 +1347,8 @@ fn check_session<'a>(
                     || on_leave
                     || references
                     || cut_region
-                    || pose,
+                    || pose
+                    || machine,
                 "step {:?} ran {id}",
                 step.label
             );

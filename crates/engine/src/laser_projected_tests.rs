@@ -106,19 +106,46 @@ fn the_dome_job_burns_on_the_surface_and_passes() {
     assert!(below > 10, "{below}");
 }
 
+/// A Z axis too slow for the dome's slopes at the beam feed would hold the focus up to about
+/// 3 mm above them, beyond the 0.3 mm focus tolerance, which the oracle blocks (D159): the
+/// operation is refused before anything is posted, at its feed, with the cause and the ways
+/// out. Within a wide tolerance the focus is held above the slopes, never below the surface,
+/// with the warning, and the oracle passes it.
 #[test]
-fn a_z_axis_too_slow_for_the_slopes_holds_the_focus_above_the_surface() {
+fn a_z_axis_too_slow_for_the_slopes_is_refused_beyond_the_focus_tolerance() {
     // One pass of the circle, so every burn has its focus at or above the surface.
-    let host = host_with(|job| {
-        let ring = &mut job["setups"][0]["operations"][1]["kind"]["laser_line"];
-        ring.as_object_mut().unwrap().remove("passes");
-        ring.as_object_mut().unwrap().remove("focus_step");
-    });
+    let one_pass = |tolerance: f64| {
+        host_with(move |job| {
+            for op in job["setups"][0]["operations"].as_array_mut().unwrap() {
+                op["kind"]["laser_line"]["onto"]["focus_tolerance"] = json!(tolerance);
+            }
+            let ring = &mut job["setups"][0]["operations"][1]["kind"]["laser_line"];
+            ring.as_object_mut().unwrap().remove("passes");
+            ring.as_object_mut().unwrap().remove("focus_step");
+        })
+    };
+    let host = one_pass(0.3);
+    let e = run(&host, 200.0).unwrap_err();
+    assert_eq!(e.code, "focus_error", "{e}: {:?}", e.diagnostics);
+    for part in [
+        "max_feed 200 mm/min",
+        "faster Z axis",
+        "lower the beam feed",
+    ] {
+        assert!(e.message.contains(part), "{part}: {e}");
+    }
+    assert!(
+        matches!(&e.location, Some(Location::File { pointer: Some(p), .. })
+            if p.ends_with("/feeds/cut")),
+        "{:?}",
+        e.location
+    );
+    assert!(host.0.borrow().get("out.nc").is_none());
+    let host = one_pass(5.0);
     let v = run(&host, 200.0).unwrap_or_else(|e| panic!("{e}: {:?}", e.diagnostics));
     assert_eq!(v["value"]["report"]["pass"], json!(true), "{v:#}");
     let w = codes(&v, "warning");
     assert!(w.contains(&"focus_slope".to_owned()), "{w:?}");
-    assert!(w.contains(&"focus_error".to_owned()), "{w:?}");
     let files = host.0.borrow();
     let program = String::from_utf8(files["out.nc"].clone()).unwrap();
     // Never below the surface (the dome's mesh, within 0.02 mm of the analytic dome).
@@ -184,4 +211,99 @@ fn the_part_projected_onto_must_be_a_loaded_3d_part() {
     let e = crate::laser::onto_solid(&parts, "dome", pathcraft_geom::Vec3::ZERO).unwrap_err();
     assert_eq!(e.code, "invalid_job");
     assert!(e.message.contains("part `dome` is not a 3D part"), "{e}");
+}
+
+/// `program` with `dz` added to the Z word of the burning lines (G1 with the beam on) that
+/// `which` selects, by their index among the burning lines that have a Z word.
+pub(crate) fn shifted(program: &str, dz: f64, which: impl Fn(usize) -> bool) -> (String, usize) {
+    let mut k = 0;
+    let mut s = 0.0;
+    let mut out = String::new();
+    for line in program.lines() {
+        if let Some(v) = line
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix('S').and_then(|v| v.parse::<f64>().ok()))
+        {
+            s = v;
+        }
+        let mut line = line.to_owned();
+        let z = line.split_whitespace().any(|w| {
+            w.strip_prefix('Z')
+                .is_some_and(|v| v.parse::<f64>().is_ok())
+        });
+        if line.starts_with("G1") && s > 0.0 && z {
+            if which(k) {
+                let words: Vec<String> = line
+                    .split_whitespace()
+                    .map(
+                        |w| match w.strip_prefix('Z').and_then(|v| v.parse::<f64>().ok()) {
+                            Some(z) => format!("Z{}", ((z + dz) * 1000.0).round() / 1000.0),
+                            None => w.to_owned(),
+                        },
+                    )
+                    .collect();
+                line = words.join(" ");
+            }
+            k += 1;
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    (out, k)
+}
+
+/// D159 end to end (M2m.7, M2m's exit criterion): the dome's projected program verifies; the
+/// same program with its focus 2 mm above or below the dome's surface, or one burning move off
+/// by 2 mm, is blocked as `focus_off_surface` through `gcode.verify`, judged against the job's
+/// `onto` part and `focus_tolerance` (0.3 mm).
+#[test]
+fn a_projected_program_out_of_focus_is_blocked() {
+    let host = host_with(|_| {});
+    let v = run(&host, 800.0).unwrap_or_else(|e| panic!("{e}: {:?}", e.diagnostics));
+    assert_eq!(v["value"]["report"]["pass"], json!(true));
+    let program = String::from_utf8(host.0.borrow()["out.nc"].clone()).unwrap();
+    // The burning lines with a Z word: the middle one is "one mark off".
+    let (_, n) = shifted(&program, 0.0, |_| false);
+    assert!(n > 10, "{n}");
+    let one = n / 2;
+    let verify = |text: String| {
+        host.0
+            .borrow_mut()
+            .insert("dome/fault.nc".to_owned(), text.into_bytes());
+        let mut m = Machine::from_json(MACHINE).unwrap();
+        m.id = "generic-grbl-dc-laser-400x400".into();
+        let mut ctx = Ctx::new(Box::new(host.clone()), BTreeMap::from([(m.id.clone(), m)]));
+        Registry::new()
+            .invoke(
+                &mut ctx,
+                "gcode.verify",
+                json!({ "gcode": ["dome/fault.nc"], "path": "dome/job.json" }),
+            )
+            .unwrap()
+    };
+    let focus_codes = |v: &Value| -> Vec<String> {
+        v["value"]["report"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["severity"] == "block")
+            .map(|f| f["code"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let same = verify(program.clone());
+    assert_eq!(same["value"]["pass"], json!(true), "{same:#}");
+    for (name, text) in [
+        ("2 mm high", shifted(&program, 2.0, |_| true).0),
+        ("2 mm low", shifted(&program, -2.0, |_| true).0),
+        ("one mark off", shifted(&program, 2.0, |k| k == one).0),
+    ] {
+        assert_ne!(text, program, "{name}: nothing changed");
+        let v = verify(text);
+        assert_eq!(v["value"]["pass"], json!(false), "{name}: {v:#}");
+        let codes = focus_codes(&v);
+        assert!(
+            codes.iter().any(|c| c == "focus_off_surface"),
+            "{name}: {codes:?}"
+        );
+    }
 }
