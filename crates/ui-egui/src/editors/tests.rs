@@ -23,6 +23,7 @@ mod close;
 mod ergonomics;
 mod footer;
 mod format_parity;
+mod holder;
 mod lasers;
 mod names;
 mod projection;

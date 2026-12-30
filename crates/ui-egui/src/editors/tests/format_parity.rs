@@ -146,11 +146,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         Class::D,
         "architecture §3 multi-axis fields: anything but the identity is refused",
     ),
-    (
-        "/tools/*/tool/holder",
-        Class::C,
-        "M2n.4: the holder's sections in the tool editor; drawn, not edited",
-    ),
 ];
 
 /// Leaves of `pathcraft.tools/1` that no field table of the library window writes but an
@@ -178,11 +173,6 @@ const TOOLS_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "/lasers",
         Class::C,
         "open (docs/roadmap.md Open): a library's lasers, left open by M2m.3",
-    ),
-    (
-        "/tools/*/tool/holder",
-        Class::C,
-        "M2n.4: the holder's sections in the tool editor; drawn, not edited",
     ),
 ];
 

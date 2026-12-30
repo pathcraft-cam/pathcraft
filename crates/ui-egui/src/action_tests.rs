@@ -1257,7 +1257,11 @@ fn check_session<'a>(
             }
             // Leaving an editor's field checks its values (M2b.20): the validator on an inline
             // job, which changes nothing.
-            let on_leave = id == ON_LEAVE && r.params.get("job").is_some();
+            let on_leave = (id == ON_LEAVE && r.params.get("job").is_some())
+                // So does leaving a field of a library tool (M2n.4): the library's check on an
+                // inline library, which stores nothing.
+                || (id == crate::tool_library::edit::ON_LEAVE
+                    && r.params.get("library").is_some());
             // A changed Name reads the fields naming the item (M2c.1), changing nothing.
             let references = id == crate::actions::REFERENCES;
             // Choosing an operation's contours reads the area it would cut (M2d.2), changing
