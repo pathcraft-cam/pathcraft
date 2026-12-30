@@ -359,7 +359,7 @@ fn tool_entry_flat() -> ToolEntry {
 /// since for the operations that cut with a cone or a thread mill are named here.
 #[test]
 fn files_from_before_the_cone_kinds_read_unchanged() {
-    const SINCE: [&str; 16] = [
+    const SINCE: [&str; 17] = [
         "22-vcarve-letters",
         "28-chamfered-block",
         "29-engrave-plate",
@@ -373,6 +373,7 @@ fn files_from_before_the_cone_kinds_read_unchanged() {
         "39-thread-stud",
         "42-chamfer-picked-slopes",
         "43-thread-faces",
+        "44-star-plate",
         "45-chamfer-edges",
         "46-chamfer-below-stock-top",
         "47-inlay-pocket",

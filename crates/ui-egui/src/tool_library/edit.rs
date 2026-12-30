@@ -11,7 +11,12 @@
 //! builds the tool from the form and checks the whole library with it in place
 //! (`tools.check`); a problem is marked beside its field and listed in the Messages tab, and
 //! nothing is stored. A library that passes is stored as every change of it is. *Reset
-//! library tool* puts the form back and runs nothing.
+//! library tool* puts the form back and runs nothing. Leaving a field checks the values the
+//! same way, once per change and before anything is applied ([`Shell::check_library_on_leave`],
+//! M2n.4), as the job's editors do: a field that does not read is marked once it was changed,
+//! and once every field reads, `tools.check` runs on the library with the tool in place and
+//! each of its problems in the tool is marked beside its field. It stores nothing and leaves
+//! the Messages tab to *Apply*.
 //!
 //! **Unapplied edits are never lost unseen** (golden rule 2). A form with edits stays with its
 //! tool while another tool is shown and while the window is closed: its row carries a mark,
@@ -40,6 +45,7 @@ use pathcraft_engine::Location;
 use pathcraft_engine::Severity;
 use serde_json::Value;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 /// The name of the user's library while there is one.
@@ -53,6 +59,9 @@ pub const APPLY: &str = "Apply library tool";
 pub const RESET_EDIT: &str = "Reset library tool";
 pub const DUPLICATE: &str = "Duplicate library tool";
 pub const DELETE: &str = "Delete library tool";
+/// What the window runs when the user leaves a field of the tool shown: the library's check on
+/// the library as the edit would leave it, storing nothing.
+pub const ON_LEAVE: &str = "tools.check";
 /// The delete prompt's answers.
 pub const CONFIRM_DELETE: &str = "Delete the library tool";
 pub const CANCEL_DELETE: &str = "Keep the library tool";
@@ -290,6 +299,79 @@ impl Shell {
         self.repaint = true;
     }
 
+    /// The tools of `library` with `entry` in place of tool `id` (appended for [`NEW_TOOL`]
+    /// and for a tool the library does not hold), and where it stands among them.
+    fn library_with(&self, library: &str, id: &str, entry: &Value) -> Option<(Vec<Value>, usize)> {
+        let view = self.libraries().iter().find(|l| l.name == library)?;
+        let mut tools = view.tools.clone();
+        let at = match tools.iter().position(|t| id != NEW_TOOL && t["id"] == id) {
+            Some(i) => {
+                if let Some(slot) = tools.get_mut(i) {
+                    *slot = entry.clone();
+                }
+                i
+            }
+            None => {
+                tools.push(entry.clone());
+                tools.len().saturating_sub(1)
+            }
+        };
+        Some((tools, at))
+    }
+
+    /// Checks the form of tool `id` of `library` when the user left one of its fields (module
+    /// docs): the marks of [`Shell::apply_library_tool`], with nothing stored and no message.
+    /// A problem of another tool of the library is *Apply*'s to list.
+    pub(crate) fn check_library_on_leave(&mut self, library: &str, id: &str) {
+        let all = self.library_fields_all();
+        let key = form_key(library, id);
+        let Some(form) = self.library.forms.get(&key) else {
+            return;
+        };
+        let mut probe = form.clone();
+        let entry = probe.build_all(&all);
+        let unreadable = std::mem::take(&mut probe.errors);
+        let validated = unreadable.is_empty();
+        let mut found: BTreeMap<String, String> = BTreeMap::new();
+        if validated && let Some((tools, at)) = self.library_with(library, id, &entry) {
+            let file = self.library_document(library, &tools);
+            if let Err(e) = self.call(ON_LEAVE, json!({ "library": file })) {
+                for d in &e.diagnostics {
+                    let Some(rel) = inside_tool(d.location.as_ref(), at) else {
+                        continue;
+                    };
+                    let Some(k) = probe.field_key(rel) else {
+                        continue;
+                    };
+                    let text = match found.remove(&k) {
+                        Some(e) if e != d.message => format!("{e}; {}", d.message),
+                        _ => d.message.clone(),
+                    };
+                    found.insert(k, text);
+                }
+            }
+        }
+        let Some(form) = self.library.forms.get_mut(&key) else {
+            return;
+        };
+        for (k, e) in unreadable {
+            // An empty field of a new tool is not wrong yet.
+            if form.touched(&k) || form.errors.contains_key(&k) {
+                found.insert(k, e);
+            }
+        }
+        if !validated {
+            // The check could not run: its marks stay on the fields not changed since.
+            for (k, e) in &form.errors {
+                if form.values.get(k) == form.checked.get(k) && !found.contains_key(k) {
+                    found.insert(k.clone(), e.clone());
+                }
+            }
+        }
+        form.errors = found;
+        form.checked = form.values.clone();
+    }
+
     /// *Apply library tool*: the form of tool `id` of `library` built, checked with the whole
     /// library (`tools.check`) and stored. Returns whether it was stored.
     pub(crate) fn apply_library_tool(&mut self, library: &str, id: &str) -> bool {
@@ -354,21 +436,8 @@ impl Shell {
         {
             m.remove("presets");
         }
-        let Some(view) = self.libraries().iter().find(|l| l.name == library) else {
+        let Some((tools, at)) = self.library_with(library, id, &entry) else {
             return false;
-        };
-        let mut tools = view.tools.clone();
-        let at = match tools.iter().position(|t| id != NEW_TOOL && t["id"] == id) {
-            Some(i) => {
-                if let Some(slot) = tools.get_mut(i) {
-                    *slot = entry.clone();
-                }
-                i
-            }
-            None => {
-                tools.push(entry.clone());
-                tools.len().saturating_sub(1)
-            }
         };
         // Checked first, so that each problem stands beside its field; the store checks again.
         let file = self.library_document(library, &tools);

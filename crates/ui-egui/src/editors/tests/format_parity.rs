@@ -107,16 +107,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "M2n.2: engraved text (D78) in the engrave editor",
     ),
     (
-        "/setups/*/operations/*/kind/engrave/onto",
-        Class::C,
-        "M2m.4: projection in the app",
-    ),
-    (
-        "/setups/*/operations/*/kind/laser_line/onto",
-        Class::C,
-        "M2m.4: projection in the app",
-    ),
-    (
         "/setups/*/operations/*/kind/rotary_rough",
         Class::D,
         "M7.15, M7.17: the strategy refuses it until then",
@@ -156,11 +146,6 @@ const JOB_NOT_IN_APP: &[(&str, Class, &str)] = &[
         Class::D,
         "architecture §3 multi-axis fields: anything but the identity is refused",
     ),
-    (
-        "/tools/*/tool/holder",
-        Class::C,
-        "M2n.4: the holder's sections in the tool editor; drawn, not edited",
-    ),
 ];
 
 /// Leaves of `pathcraft.tools/1` that no field table of the library window writes but an
@@ -188,11 +173,6 @@ const TOOLS_NOT_IN_APP: &[(&str, Class, &str)] = &[
         "/lasers",
         Class::C,
         "open (docs/roadmap.md Open): a library's lasers, left open by M2m.3",
-    ),
-    (
-        "/tools/*/tool/holder",
-        Class::C,
-        "M2n.4: the holder's sections in the tool editor; drawn, not edited",
     ),
 ];
 

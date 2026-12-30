@@ -23,8 +23,10 @@ mod close;
 mod ergonomics;
 mod footer;
 mod format_parity;
+mod holder;
 mod lasers;
 mod names;
+mod projection;
 mod slopes;
 mod stock;
 
@@ -1631,10 +1633,11 @@ fn locating_a_message_opens_the_advanced_section_of_its_field() {
 /// of the job's own ids (tools and parts) are names the user gave and are shown as they are.
 #[test]
 fn every_choice_of_every_editor_shows_words() {
-    const IDS: [&str; 6] = [
+    const IDS: [&str; 7] = [
         "Tool",
         "Laser",
         "Geometry part",
+        "Surface part",
         "Stock part",
         "Origin part",
         "Verify against part",

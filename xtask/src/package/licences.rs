@@ -1,7 +1,8 @@
 //! The licence texts every package carries (M5.29), under `licences/`: the repository's
 //! (LICENSE-MIT, LICENSE-APACHE, NOTICE, ATTRIBUTION.md), the licences of egui's bundled fonts
-//! (D45), the Hershey Fonts notice of the fonts PathCraft carries (D153), and for jagua-rs, the one MPL-2.0 crate in the executables, its licence text and a note
-//! naming where its source is (AGENTS.md rule 5; ATTRIBUTION.md, "Nesting").
+//! (D45), the licences of the engraving fonts PathCraft carries (D153, D163), and for jagua-rs,
+//! the one MPL-2.0 crate in the executables, its licence text and a note naming where its source
+//! is (AGENTS.md rule 5; ATTRIBUTION.md, "Nesting").
 
 use serde_json::Value;
 use std::path::Path;
@@ -20,17 +21,21 @@ const FONT_LICENCES: &[&str] = &[
     "egui-icons.txt",
 ];
 
-/// The notice of the bundled Hershey fonts (D153), in the repository and under `licences/`.
-const HERSHEY_NOTICE: (&str, &str) = (
-    "crates/engine/fonts/hershey/HERSHEY-NOTICE.txt",
-    "hershey-fonts/HERSHEY-NOTICE.txt",
-);
+/// The licences of the bundled fonts, in the repository and under `licences/`: the Hershey
+/// fonts' notice (D153) and the EMS fonts' OFL with their upstream copyright notices (D163).
+const BUNDLED_FONT_LICENCES: &[(&str, &str)] = &[
+    (
+        "crates/engine/fonts/hershey/HERSHEY-NOTICE.txt",
+        "hershey-fonts/HERSHEY-NOTICE.txt",
+    ),
+    ("crates/engine/fonts/ems/OFL.txt", "ems-fonts/OFL.txt"),
+];
 
 /// Every path under `licences/` a package must hold.
 pub fn required() -> Vec<String> {
     let mut out: Vec<String> = REPOSITORY.iter().map(|f| (*f).to_owned()).collect();
     out.extend(FONT_LICENCES.iter().map(|f| format!("egui-fonts/{f}")));
-    out.push(HERSHEY_NOTICE.1.to_owned());
+    out.extend(BUNDLED_FONT_LICENCES.iter().map(|(_, to)| (*to).to_owned()));
     out.push("jagua-rs/LICENSE".to_owned());
     out.push("jagua-rs/SOURCE.txt".to_owned());
     out
@@ -106,10 +111,9 @@ pub fn files(root: &Path, meta: &Value) -> Result<Vec<(String, Vec<u8>)>, String
     for f in FONT_LICENCES {
         out.push((format!("egui-fonts/{f}"), read(&fonts.join(f))?));
     }
-    out.push((
-        HERSHEY_NOTICE.1.to_owned(),
-        read(&root.join(HERSHEY_NOTICE.0))?,
-    ));
+    for (from, to) in BUNDLED_FONT_LICENCES {
+        out.push(((*to).to_owned(), read(&root.join(from))?));
+    }
     let jagua = package_dir(meta, "jagua-rs")?;
     out.push(("jagua-rs/LICENSE".to_owned(), read(&jagua.join("LICENSE"))?));
     let version = meta["packages"]
@@ -159,7 +163,11 @@ mod tests {
             .collect();
         assert_eq!(
             missing(without),
-            ["egui-fonts/OFL.txt", "jagua-rs/SOURCE.txt"]
+            [
+                "egui-fonts/OFL.txt",
+                "ems-fonts/OFL.txt",
+                "jagua-rs/SOURCE.txt"
+            ]
         );
         // A file of the same name outside licences/ does not count.
         assert_eq!(missing(["LICENSE-MIT"]).len(), required().len());

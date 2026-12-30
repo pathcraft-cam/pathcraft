@@ -548,3 +548,219 @@ fn ik_follows_hints_over_many_turns() {
         ));
     }
 }
+
+// Poses whose tool axis misses the joint's axis (architecture §12.1, "Policies"): the tool axis
+// passes the joint's axis at the distance `d`, which the linear joint across both carries (Y
+// for A about X), and leans by `β` from the radial line through the tip, `d = ρ·sin β`.
+
+/// The joints of the pose at `x` whose tool axis passes the joint's axis of
+/// `one_rotary(X, pivot)` at `d` with the tip `h` along it from the foot of that distance:
+/// machine Y is `pivot.y + d`, machine Z `pivot.z + h`.
+fn beside(pivot: Vec3, x: f64, d: f64, h: f64, a: f64) -> Joints {
+    Joints(vec![x, pivot.y + d, pivot.z + h, a])
+}
+
+/// The distance between the tool's line (the tip `p` along `u`) and the joint's axis (through
+/// `c` along `d`), for `u` across `d`.
+fn line_to_axis(p: Vec3, u: Vec3, c: Vec3, d: Vec3) -> f64 {
+    let n = u.cross(d);
+    ((p - c).dot(n) / n.length()).abs()
+}
+
+/// A pose beside the axis round-trips through `ik`: its tool axis passes the joint's axis at
+/// `|d|`, its tip lies `ρ = √(d² + h²)` from it and leans by `asin(|d|/ρ)`, at offsets from a
+/// hair to past the tip's height (a lean past 45°) and on both sides of the axis.
+#[test]
+fn poses_beside_the_axis_round_trip_through_ik() {
+    for pivot in [Vec3::ZERO, Vec3::new(0.0, 10.0, -5.0)] {
+        let chain = one_rotary(Vec3::new(1.0, 0.0, 0.0), pivot);
+        let axis = Vec3::new(1.0, 0.0, 0.0);
+        for d in [-15.0, -2.5, 1e-3, 0.5, 9.0] {
+            for h in [0.6, 4.0, 30.0] {
+                for a in [-200.0, -30.0, 0.0, 75.0, 1000.0] {
+                    let q = beside(pivot, 7.0, d, h, deg(a));
+                    let pose = fk(&chain, &q).unwrap();
+                    let u = pose.axis.get();
+                    assert!(u.dot(axis).abs() < 1e-12);
+                    let at = line_to_axis(pose.p, u, pivot, axis);
+                    assert!((at - f64::abs(d)).abs() < 1e-9, "{at} vs {d}");
+                    let rho = (pose.p - pivot - axis * (pose.p - pivot).dot(axis)).length();
+                    assert!((rho - (d * d + h * h).sqrt()).abs() < 1e-9);
+                    let radial = (pose.p - pivot - axis * (pose.p - pivot).dot(axis)) * (1.0 / rho);
+                    let lean = m::acos(radial.dot(u).clamp(-1.0, 1.0));
+                    assert!((m::sin(lean) * rho - f64::abs(d)).abs() < 1e-9);
+                    // Back through ik, with the angle as a hint and from a neighbour without.
+                    let back = ik(&chain, pose, &Joints(vec![0.0; 4]), &[(3, deg(a))]).unwrap();
+                    for (x, y) in back.0.iter().zip(&q.0) {
+                        assert!((x - y).abs() < 1e-9, "{back:?} vs {q:?}");
+                    }
+                    let near = Joints(vec![0.0, 0.0, 0.0, deg(a) + 0.3]);
+                    let free = ik(&chain, pose, &near, &[]).unwrap();
+                    assert!((free.0[3] - deg(a)).abs() < 1e-9 && (free.0[1] - q.0[1]).abs() < 1e-9);
+                }
+            }
+        }
+    }
+}
+
+/// The deviation bound beside the axis, against densely sampled paths: ρ is the tip's own
+/// distance from the joint's axis, never the offset or the height.
+///
+/// * `offset` at one height: a helix (Y and Z still), `|Δx⊥| = 0`, so the bound is the turn's
+///   alone at ρ, and the path leaves its chord by the sagitta `ρ·(1 − cos(Δa/2))`;
+/// * `lean`: the lean kept while ρ changes, Y and Z in proportion;
+/// * a lean that changes along the move, and random moves whose offset exceeds the tip's height
+///   (the tip within `2·|d|` of the axis, which the strategies refuse and `kin` does not judge).
+#[test]
+fn the_bound_holds_beside_the_axis() {
+    let pivot = Vec3::new(0.0, 10.0, -5.0);
+    let chain = one_rotary(Vec3::new(1.0, 0.0, 0.0), pivot);
+    // Offset helices.
+    for (d, h) in [(6.0, 8.0), (-9.0, 4.0), (0.5, 0.6), (20.0, 1.0)] {
+        for turn in [1.0, 30.0, 90.0] {
+            let from = beside(pivot, 0.0, d, h, deg(10.0));
+            let to = beside(pivot, 12.0, d, h, deg(10.0 + turn));
+            let mv = rotary_move(&chain, &from, &to).unwrap().unwrap();
+            let rho = (d * d + h * h).sqrt();
+            assert!((mv.radius - rho).abs() < 1e-12, "{} vs {rho}", mv.radius);
+            assert_eq!(mv.cross_travel, 0.0);
+            let sampled = sampled_deviation(&chain, &from, &to);
+            let sagitta = rho * (1.0 - m::cos(deg(turn) / 2.0));
+            assert!(sampled <= mv.deviation_bound() * (1.0 + 1e-9) + 1e-12);
+            assert!(
+                (sampled - sagitta).abs() <= 1e-9 * rho,
+                "{sampled} vs {sagitta}"
+            );
+            assert!(sagitta / mv.deviation_bound() >= 0.94);
+        }
+    }
+    // A kept lean: the tip from 12 to 20 mm at 25°, and from 3 to 40 mm at -60°.
+    for (lean, r0, r1, turn) in [(25.0, 12.0, 20.0, 40.0), (-60.0, 3.0, 40.0, 120.0)] {
+        let (s, c) = m::sin_cos_deg(lean);
+        let from = beside(pivot, 0.0, r0 * s, r0 * c, deg(-20.0));
+        let to = beside(pivot, 5.0, r1 * s, r1 * c, deg(-20.0 + turn));
+        let mv = rotary_move(&chain, &from, &to).unwrap().unwrap();
+        assert!((mv.radius - r1).abs() < 1e-9);
+        assert!((mv.cross_travel - (r1 - r0)).abs() < 1e-9);
+        let sampled = sampled_deviation(&chain, &from, &to);
+        assert!(sampled <= mv.deviation_bound() * (1.0 + 1e-9), "{sampled}");
+    }
+    // Leans that change along the move, the tip near the axis: random offsets up to three
+    // times the height.
+    let mut rng = Rng(0x0FF_A715_5EED);
+    let mut ratios = Vec::new();
+    for _ in 0..200 {
+        let h0 = rng.range(0.2, 15.0);
+        let h1 = rng.range(0.2, 15.0);
+        let from = beside(
+            pivot,
+            rng.range(-20.0, 20.0),
+            rng.range(-3.0, 3.0) * h0,
+            h0,
+            rng.range(-7.0, 7.0),
+        );
+        let mut to = beside(
+            pivot,
+            from.0[0] + rng.range(-5.0, 5.0),
+            rng.range(-3.0, 3.0) * h1,
+            h1,
+            0.0,
+        );
+        to.0[3] = from.0[3] + rng.range(-m::PI, m::PI);
+        let bound = deviation_bound(&chain, &from, &to).unwrap();
+        let sampled = sampled_deviation(&chain, &from, &to);
+        assert!(
+            sampled <= bound * (1.0 + 1e-9) + 1e-12,
+            "sampled {sampled} above the bound {bound} for {from:?} -> {to:?}"
+        );
+        ratios.push(sampled / bound);
+    }
+    let typical = median(ratios);
+    eprintln!("beside the axis: sampled / bound, median {typical:.3}");
+    assert!(typical > 0.25, "median ratio {typical}");
+}
+
+/// Joint rates beside the axis against the IR's path sampled densely through `ik`.
+///
+/// An `offset` pass at one height is joint-linear: sampled at even steps of its tip path, the
+/// joints move at the same rates at every step, those `joint_rates` gives the whole move for
+/// `L / f` minutes with `L` the helix's length at the tip's ρ; Y and Z stand.
+///
+/// A lean changed along a straight tip path is not joint-linear: the sampled rates of Y and Z
+/// pass the whole move's average, which is why the post holds each written part to the
+/// joints' limits (`post::inverse`, M7.11) and not only the move.
+#[test]
+fn joint_rates_beside_the_axis_against_densely_sampled_paths() {
+    let chain = one_rotary(Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO);
+    let f = 600.0;
+    let (d, h, turn, dx): (f64, f64, f64, f64) = (7.0, 5.0, deg(80.0), 15.0);
+    let rho = (d * d + h * h).sqrt();
+    let from = beside(Vec3::ZERO, 0.0, d, h, 0.0);
+    let to = beside(Vec3::ZERO, dx, d, h, turn);
+    let length = ((rho * turn) * (rho * turn) + dx * dx).sqrt();
+    let whole = joint_rates(&chain, &from, &to, length / f).unwrap();
+    assert_eq!((whole[1], whole[2]), (0.0, 0.0));
+    let n = 2000;
+    let (p0, p1) = (fk(&chain, &from).unwrap(), fk(&chain, &to).unwrap());
+    let helix = |s: f64| {
+        // The IR's helix: the start pose turned about the joint's axis by -a(s), moved along it.
+        let r = pathcraft_geom::Iso3::rotation_about(UnitVec3::X, Vec3::ZERO, -turn * s);
+        pathcraft_geom::Pose::new(
+            r.point(p0.p) + Vec3::new(dx * s, 0.0, 0.0),
+            UnitVec3::new(r.vector(p0.axis.get())).unwrap(),
+        )
+    };
+    assert!((helix(1.0).p - p1.p).length() < 1e-9);
+    let step = length / f64::from(n) / f;
+    let mut q = from.clone();
+    for k in 1..=n {
+        let s = f64::from(k) / f64::from(n);
+        let next = ik(&chain, helix(s), &q, &[]).unwrap();
+        let rates = joint_rates(&chain, &q, &next, step).unwrap();
+        for (r, w) in rates.iter().zip(&whole) {
+            assert!(
+                (r - w).abs() <= 1e-6 * w.max(1.0),
+                "step {k}: {rates:?} vs {whole:?}"
+            );
+        }
+        q = next;
+    }
+    // A lean from -30° to +30° at ρ 15 with the tip on a straight 10 mm line and A turning 40°.
+    let (s0, c0) = m::sin_cos_deg(-30.0);
+    let a = beside(Vec3::ZERO, 0.0, 15.0 * s0, 15.0 * c0, 0.0);
+    let pa = fk(&chain, &a).unwrap();
+    let pb_axis = fk(&chain, &Joints(vec![0.0, 0.0, 0.0, deg(40.0)]))
+        .unwrap()
+        .axis;
+    // The far tip 10 mm along X from the near one; its lean follows from A's angle.
+    let pb = pathcraft_geom::Pose::new(pa.p + Vec3::new(10.0, 0.0, 0.0), pb_axis);
+    let b = ik(&chain, pb, &a, &[(3, deg(40.0))]).unwrap();
+    let length = 10.0;
+    let average = joint_rates(&chain, &a, &b, length / f).unwrap();
+    let (u0, u1) = (pa.axis.get(), pb.axis.get());
+    let w = m::acos(u0.dot(u1));
+    let mut q = a.clone();
+    let mut fastest = [0.0f64; 4];
+    for k in 1..=n {
+        let s = f64::from(k) / f64::from(n);
+        let u = (u0 * m::sin((1.0 - s) * w) + u1 * m::sin(s * w)) * (1.0 / m::sin(w));
+        let pose = pathcraft_geom::Pose::new(pa.p + (pb.p - pa.p) * s, UnitVec3::new(u).unwrap());
+        let next = ik(&chain, pose, &q, &[]).unwrap();
+        let rates = joint_rates(&chain, &q, &next, length / f64::from(n) / f).unwrap();
+        for (slot, r) in fastest.iter_mut().zip(rates) {
+            *slot = slot.max(r);
+        }
+        q = next;
+    }
+    assert!((q.0[3] - b.0[3]).abs() < 1e-9);
+    // A turns evenly along the great circle of its axis; the tip's line makes Y and Z uneven.
+    assert!(
+        (fastest[3] - average[3]).abs() <= 1e-6 * average[3],
+        "{fastest:?} vs {average:?}"
+    );
+    assert!(
+        fastest[1] > 1.2 * average[1] || fastest[2] > 1.2 * average[2],
+        "{fastest:?} vs {average:?}"
+    );
+    eprintln!("a lean changed along a line: sampled peak {fastest:?}, average {average:?}");
+}
