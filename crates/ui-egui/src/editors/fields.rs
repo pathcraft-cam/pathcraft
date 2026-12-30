@@ -58,9 +58,9 @@ pub(crate) struct OpContext {
     pub units: Units,
     /// The Laser choice's values: the job's laser ids (a laser operation's `tool`, M5.13).
     pub lasers: Vec<String>,
-    /// The rotary joint of a setup held on a rotary axis (M6.16): the operation's index angle
-    /// on it is a field. `None` on the table, and for an operation whose tool axis the field
-    /// does not edit (`crate::rotary::index_editable`).
+    /// The rotary joint of a setup held on a rotary axis (M6.16): the operation's tool axis
+    /// about it is a field (`crate::rotary::axis_field`, M7.17). `None` on the table, and for an
+    /// operation whose tool axis the field does not edit (`crate::rotary::axis_editable`).
     pub index: Option<crate::rotary::RotaryJoint>,
     /// A V-carving's *Inlay* row (M5.40, `crate::inlay::pocket_row`); `None`: no row.
     pub inlay: Option<Field>,
@@ -240,7 +240,7 @@ pub(crate) fn op_fields(kind: &str, c: &OpContext) -> Vec<Field> {
     }
     let mut first = vec![op_name_field(false), tool];
     if let Some(j) = &c.index {
-        first.push(crate::rotary::index_field(j));
+        first.push(crate::rotary::axis_field(j));
     }
     let operation = Field::section("Operation", first);
 

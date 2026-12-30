@@ -1160,11 +1160,11 @@ impl Shell {
     /// What an operation's geometry selection shows besides the operation (M2d.1): its regions
     /// when it has them, and whether *Select geometry* can start for its form `key` over `op`.
     fn choice_context(&self, ctx: &mut OpContext, key: &str, op: &Value) {
-        // A tool axis the index-angle field does not edit is kept as it is (rule 7).
+        // A tool axis the tool-axis field does not edit is kept as it is (rule 7).
         if ctx
             .index
             .as_ref()
-            .is_some_and(|j| !crate::rotary::index_editable(op, &j.name))
+            .is_some_and(|j| !crate::rotary::axis_editable(op, &j.name))
         {
             ctx.index = None;
         }
@@ -1290,6 +1290,10 @@ impl Shell {
             ctx.follows = Some(floor_clearing::follows_row(&job, c, true));
         }
         let fields = op_fields(&kind, &ctx);
+        // A turning tool axis gets what it cannot be without (M7.17, `crate::rotary`).
+        if let (Some(jn), Some(form)) = (&joint, self.ws.forms.get_mut(&key)) {
+            crate::rotary::follow_tool_axis(form, jn);
+        }
         let place = Place::At(format!("/setups/{s}/operations/{o}"));
         let built = self.form_ui(ui, &key, &shown, &fields, &place, "Apply operation");
         let pressed = self.ws.forms.get_mut(&key).and_then(|f| f.pressed.take());
@@ -1778,6 +1782,12 @@ impl Shell {
         }
         for note in [&defaults.missing, &defaults.info].into_iter().flatten() {
             theme::status(ui, theme::Severity::Info, note);
+        }
+        // A turning tool axis gets what it cannot be without (M7.17, `crate::rotary`).
+        if let Some(jn) = ctx.index.as_ref().map(|j| j.name.clone())
+            && let Some(form) = self.ws.forms.get_mut("new-op")
+        {
+            crate::rotary::follow_tool_axis(form, &jn);
         }
         ui.add_space(theme::space::XS);
         let (built, cancel) = self.form_ui_with(

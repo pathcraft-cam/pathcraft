@@ -850,10 +850,14 @@ fn the_scene_leaves_turning_operations_unplaced() {
 fn chords(lines: &Value) -> Vec<[Vec3; 2]> {
     let bytes = crate::base64::decode(lines.as_str().unwrap()).unwrap();
     let f: Vec<f64> = bytes
-        .chunks_exact(4)
-        .map(|b| f64::from(f32::from_le_bytes([b[0], b[1], b[2], b[3]])))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f64::from(f32::from_le_bytes(*b)))
         .collect();
-    f.chunks_exact(6)
+    f.as_chunks::<6>()
+        .0
+        .iter()
         .map(|c| [Vec3::new(c[0], c[1], c[2]), Vec3::new(c[3], c[4], c[5])])
         .collect()
 }

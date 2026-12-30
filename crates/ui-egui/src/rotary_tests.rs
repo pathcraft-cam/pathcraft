@@ -21,11 +21,12 @@ use crate::view3d::scene::Scene;
 use serde_json::Value;
 use serde_json::json;
 
-const ROTARY_MACHINE: &str = include_str!("../../../machines/generic-linuxcnc-4axis-400x300.json");
-const BAR_PATH: &str = crate::abs!("/w/bar.stl");
+pub(crate) const ROTARY_MACHINE: &str =
+    include_str!("../../../machines/generic-linuxcnc-4axis-400x300.json");
+pub(crate) const BAR_PATH: &str = crate::abs!("/w/bar.stl");
 
 /// A box from `lo` to `hi` as binary STL (12 triangles, outward normals).
-fn box_stl(lo: [f32; 3], hi: [f32; 3]) -> Vec<u8> {
+pub(crate) fn box_stl(lo: [f32; 3], hi: [f32; 3]) -> Vec<u8> {
     let c =
         |i: usize| -> [f32; 3] { [0, 1, 2].map(|k| if i >> k & 1 == 1 { hi[k] } else { lo[k] }) };
     let tris = [
@@ -59,7 +60,7 @@ fn box_stl(lo: [f32; 3], hi: [f32; 3]) -> Vec<u8> {
 /// The shell with the 4-axis LinuxCNC mill in its library and a 24 × 24 bar 20 mm long on
 /// its A axis, from a 30 × 30 block: facing `a0` at A = 0 and `a90` at A = 90, and `plain`,
 /// whose tool axis the file leaves out. `edit` changes the job first.
-fn bar(edit: impl Fn(&mut Value)) -> Harness<'static, Shell> {
+pub(crate) fn bar(edit: impl Fn(&mut Value)) -> Harness<'static, Shell> {
     let stl = box_stl([0.0, -12.0, -12.0], [20.0, 12.0, 12.0]);
     let mut host = MemHost::default();
     host.files.insert(BAR_PATH.to_owned(), stl.clone());
@@ -109,28 +110,28 @@ fn bar(edit: impl Fn(&mut Value)) -> Harness<'static, Shell> {
     h
 }
 
-fn click(h: &mut Harness<'_, Shell>, label: &str) {
+pub(crate) fn click(h: &mut Harness<'_, Shell>, label: &str) {
     Script::new(h).click(label);
 }
 
-fn type_into(h: &mut Harness<'_, Shell>, label: &str, text: &str) {
+pub(crate) fn type_into(h: &mut Harness<'_, Shell>, label: &str, text: &str) {
     Script::new(h).type_into(label, text);
 }
 
-fn choose(h: &mut Harness<'_, Shell>, label: &str, option: &str) {
+pub(crate) fn choose(h: &mut Harness<'_, Shell>, label: &str, option: &str) {
     Script::new(h).choose(label, option);
 }
 
-fn shown(h: &Harness<'_, Shell>, label: &str) -> bool {
+pub(crate) fn shown(h: &Harness<'_, Shell>, label: &str) -> bool {
     h.query_by_label(label).is_some()
 }
 
-fn setup(h: &Harness<'_, Shell>) -> Value {
+pub(crate) fn setup(h: &Harness<'_, Shell>) -> Value {
     h.state().job().unwrap()["setups"][0].clone()
 }
 
 /// The commands that change the job, as many as the shell sent.
-fn edits(h: &Harness<'_, Shell>) -> Vec<String> {
+pub(crate) fn edits(h: &Harness<'_, Shell>) -> Vec<String> {
     let ids = ["job.edit", "op.update", "op.add"];
     h.state()
         .log()
@@ -141,7 +142,7 @@ fn edits(h: &Harness<'_, Shell>) -> Vec<String> {
 }
 
 /// The params of the last `view.scene` the shell ran.
-fn last_scene_params(h: &Harness<'_, Shell>) -> Value {
+pub(crate) fn last_scene_params(h: &Harness<'_, Shell>) -> Value {
     h.state()
         .log()
         .iter()

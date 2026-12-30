@@ -1,0 +1,178 @@
+//! M7.17: tool axes that turn while they cut in the desktop UI (`crate::rotary`). On a setup held
+//! on a rotary axis the operation editor's *Tool axis* is a choice of an index angle, a
+//! drawing wrapped onto a cylinder about the axis, or the axis turning as it cuts; every
+//! change is one `op.update`, and a pairing the engine refuses is marked beside the field by
+//! its message, never left out of the choice.
+
+use crate::Shell;
+use crate::harness::EngineDispatch;
+use crate::harness::Harness;
+use crate::harness::MemHost;
+use crate::harness::Queryable;
+use crate::harness::TALL;
+use crate::harness::harness_sized;
+use crate::harness::library;
+use crate::rotary_tests::ROTARY_MACHINE;
+use crate::rotary_tests::choose;
+use crate::rotary_tests::click;
+use crate::rotary_tests::edits;
+use crate::rotary_tests::setup;
+use crate::rotary_tests::type_into;
+use serde_json::Value;
+use serde_json::json;
+
+const DRAWING: &[u8] = include_bytes!("../../../corpus/07-pocket-rect/part.dxf");
+const DRAWING_PATH: &str = crate::abs!("/w/plate.dxf");
+
+/// The shell with the 4-axis LinuxCNC mill and cylinder stock of radius 20, 80 mm long on its
+/// A axis, the WCS origin on the axis: `slot`, a profile of a 60 × 40 drawing wrapped onto the
+/// stock, and `a0`, facing at A = 0. `edit` changes the job first.
+pub(crate) fn wrapped_bar(edit: impl Fn(&mut Value)) -> Harness<'static, Shell> {
+    let mut host = MemHost::default();
+    host.files.insert(DRAWING_PATH.to_owned(), DRAWING.to_vec());
+    let mut machines = library();
+    let m = pathcraft_job::Machine::from_json(ROTARY_MACHINE).unwrap();
+    machines.insert(m.id.clone(), m);
+    let shell = Shell::new(Box::new(EngineDispatch::over(Box::new(host), machines)));
+    let mut h = harness_sized(shell, TALL);
+    let feeds = json!({ "rpm": 18000, "cut": 1000, "plunge": 300 });
+    let mut job = json!({
+        "schema": "pathcraft.job/1",
+        "meta": { "name": "wrapped" },
+        "machine": { "ref": { "id": "generic-linuxcnc-4axis-400x300" } },
+        "tools": [{ "id": "t", "tool": {
+            "number": 1, "name": "flat", "cutter": { "kind": "flat", "d": 3 }, "flute_length": 20,
+            "shank_d": 3, "stickout": 30, "gauge_length": 60, "flutes": 2, "center_cutting": true } }],
+        "parts": [{ "id": "d", "source": { "path": DRAWING_PATH,
+                    "sha256": pathcraft_engine::sha256::hex(DRAWING), "format": "dxf" } }],
+        "setups": [{
+            "id": "bar",
+            "stock": { "shape": { "cylinder": {
+                "axis": [1, 0, 0], "center": [30, 0, 0], "radius": 20, "length": 80 } },
+                "material": "aluminium" },
+            "wcs": { "register": "G54", "origin": { "explicit": [0, 0, 0] } },
+            "workholding": { "rotary": { "joint": "A" } },
+            "clearance": { "cylinder": {} },
+            "operations": [
+                { "id": "slot", "tool": "t", "kind": { "profile": {} },
+                  "tool_axis": { "wrapped": { "joint": "A" } }, "geometry": { "part": "d" },
+                  "feeds": feeds, "heights": { "bottom": -1 } },
+                { "id": "a0", "tool": "t", "kind": { "facing": {} }, "feeds": feeds,
+                  "tool_axis": { "indexed": { "joints": { "A": 0 } } },
+                  "heights": { "bottom": 18 } }
+            ]
+        }]
+    });
+    edit(&mut job);
+    assert!(
+        h.state_mut()
+            .edit("job.open", json!({ "job": job }))
+            .is_some(),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    h.run();
+    h
+}
+
+/// A wrapped profile shows its axis as *Wrapped* about the setup's joint; its radius, left to
+/// the stock's, is typed; it turns into an index angle and back into a wrap, then the axis
+/// turning as it cuts. Each change is one `op.update`.
+#[test]
+fn the_tool_axis_is_an_index_a_wrap_or_simultaneous() {
+    let mut h = wrapped_bar(|_| {});
+    click(&mut h, "Operation slot");
+    assert!(h.query_by_label("Wrap radius (mm)").is_some());
+    let before = edits(&h).len();
+    type_into(&mut h, "Wrap radius (mm)", "19");
+    click(&mut h, "Apply operation");
+    let axis = |h: &Harness<'_, Shell>| setup(h)["operations"][0]["tool_axis"].clone();
+    assert_eq!(
+        axis(&h),
+        json!({ "wrapped": { "joint": "A", "radius": 19.0 } }),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    choose(&mut h, "Tool axis", "Indexed");
+    type_into(&mut h, "Index angle (deg)", "30");
+    click(&mut h, "Apply operation");
+    assert_eq!(axis(&h), json!({ "indexed": { "joints": { "A": 30.0 } } }));
+    // Back to a wrap: the joint is the setup's, filled in; the radius the stock's.
+    choose(&mut h, "Tool axis", "Wrapped");
+    click(&mut h, "Apply operation");
+    assert_eq!(
+        axis(&h),
+        json!({ "wrapped": { "joint": "A" } }),
+        "{:?}",
+        h.state().problem_lines()
+    );
+    assert_eq!(edits(&h)[before..], ["op.update", "op.update", "op.update"]);
+}
+
+/// A pairing the job refuses is marked beside *Tool axis* by the validator's message and
+/// nothing is sent: facing wrapped onto the cylinder, a profile turning as it cuts. The
+/// choice is never narrowed to what a kind takes (architecture §9.1).
+#[test]
+fn a_tool_axis_the_kind_cannot_take_is_marked_with_the_reason() {
+    let mut h = wrapped_bar(|_| {});
+    click(&mut h, "Operation a0");
+    let before = edits(&h).len();
+    choose(&mut h, "Tool axis", "Wrapped");
+    click(&mut h, "Apply operation");
+    assert_eq!(edits(&h).len(), before);
+    h.get_by_label_contains("`facing` is not wrapped onto a cylinder");
+    assert_eq!(
+        setup(&h)["operations"][1]["tool_axis"],
+        json!({ "indexed": { "joints": { "A": 0.0 } } })
+    );
+    click(&mut h, "Operation slot");
+    choose(&mut h, "Tool axis", "Simultaneous");
+    click(&mut h, "Apply operation");
+    assert_eq!(edits(&h).len(), before, "{:?}", h.state().problem_lines());
+    assert_eq!(
+        setup(&h)["operations"][0]["tool_axis"],
+        json!({ "wrapped": { "joint": "A" } })
+    );
+}
+
+/// Faces and edges are picked with the part at one index angle; a wrapped or simultaneous
+/// operation has none, which the reason says.
+#[test]
+fn faces_are_not_picked_for_an_axis_that_turns() {
+    let mut h = wrapped_bar(|_| {});
+    click(&mut h, "Operation slot");
+    h.run();
+    let why = h.state().rotary_pick_why_not("op:slot").unwrap();
+    assert!(why.contains("turns as it cuts"), "{why}");
+}
+
+/// A tool axis the field does not edit (a tilted fixed axis, several joints) stays shown in
+/// words; an index, a wrap and a simultaneous axis are edited (rule 7).
+#[test]
+fn the_axes_the_field_edits() {
+    for (axis, edits) in [
+        (json!({ "indexed": { "joints": { "A": 10.0 } } }), true),
+        (json!({ "wrapped": { "joint": "A" } }), true),
+        (json!({ "simultaneous": { "policy": "radial" } }), true),
+        (json!({ "fixed": [0, 0, 1] }), true),
+        (json!({ "fixed": [0, -1, 0] }), false),
+        (
+            json!({ "indexed": { "joints": { "A": 10.0, "B": 5.0 } } }),
+            false,
+        ),
+    ] {
+        assert_eq!(
+            crate::rotary::axis_editable(&json!({ "tool_axis": axis }), "A"),
+            edits,
+            "{axis}"
+        );
+    }
+}
+
+/// The job tree names a turning tool axis on the operation's row, as it names an index angle.
+#[test]
+fn the_job_tree_names_a_turning_axis() {
+    let h = wrapped_bar(|_| {});
+    let row = h.get_by_label("Operation slot").value().unwrap();
+    assert!(row.contains("Wrapped around joint A"), "{row}");
+}
