@@ -258,6 +258,8 @@ Job { schema: "pathcraft.job/1", $schema }
 │            nest_rotations }]                 # the turns nesting may give its instances
 └─ setups: [Setup]
      ├─ id, name
+     ├─ flip: { of, about: x | y }             # the part's second side, turned over by hand
+     │                                         # (D187; planned, M2o.5)
      ├─ stock: { shape: box | cylinder | from_part { part, offset } | from_mesh { source },
      │           material: aluminium | plastic { kind? } | wood { kind? } | pcb | other }
      │           # no kind: any plastic or wood (M2h.1)
@@ -329,6 +331,20 @@ next one after the job's highest otherwise (`pathcraft_job::job_number`).
   workpiece frame. A stock and coordinate origin need no operation (`strategy::setup_frame`).
 * The **machine frame** is the machine's own coordinates (§5); a WCS origin in it comes only
   from the machine's `wcs_hint` or a measurement.
+
+**A setup for a part's second side (D187; planned, M2o.5).** A part that is turned over by hand
+and machined from its other side gets a setup with `flip: { of: <setup>, about: x | y }`
+(additive, D27). `of` names an earlier setup of the job, and `about` the axis the workpiece is
+turned half a turn about: X or Y of that setup's workpiece frame. The parts are turned for this
+setup only: their `transform`s stay as they are, and every other setup reads them unturned. Its
+stock is the earlier setup's result, what that setup's operations leave of its stock, turned
+with the parts, so the second side is planned and judged on the material the machine really
+holds. Workholding stays `table` and the tool axis +Z in the setup's workpiece frame: turning
+the part over by hand needs no rotary joint. `wcs.orientation` does not say it; an orientation
+that tilts the tool axis stays M6's (§12.1). Rejected: a half-turn `wcs.orientation` under
+table workholding, which would give M6's field a second meaning; and a second part entry
+turned over by its `transform` with only the stock carried over, which ties nothing to the
+first side, so registration and the stock have no place to be checked.
 
 A fixture's `frame` says whether it turns with the part (`workpiece`: clamps, vise jaws, chuck,
 tailstock on a rotary) or stays with the machine (`machine`). Links and rapids must avoid every
