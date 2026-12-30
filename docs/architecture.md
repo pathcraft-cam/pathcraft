@@ -421,7 +421,7 @@ keeps the strict policy unchanged.
 `fixed +Z`, `table`, `plane` and `workpiece`. A build that reads a value it cannot machine
 returns `unsupported_axis_mode` with the JSON pointer; 4-axis support then adds behaviour, not a
 file-format migration. This build rejects so: a `fixed` tool axis other than `[0, 0, 1]`, a
-`wrapped` or `simultaneous` axis outside a rotary setup, `rotary_rough`, an `indexed` axis outside a rotary setup (table workholding,
+`wrapped` or `simultaneous` axis outside a rotary setup, an `indexed` axis outside a rotary setup (table workholding,
 a joint other than the setup's, a machine with more than one rotary axis; §12.1), and a WCS
 orientation that tilts the tool axis (a turn about +Z keeps the axis but is `unsupported`: a
 rotated workpiece frame is not implemented yet). A rotary setup (rotary workholding with its
@@ -2585,7 +2585,7 @@ milestones add implementations, not file-format migrations.
 | Strategy trait | matches the operation's whole `ToolAxis` (`strategy::fixed_axis`), works in the workpiece frame | `Fixed(+Z)` | M6: indexed = the 3-axis strategies in a rotated frame. M7: wrapped strategies on an unrolled cylinder |
 | Strategy output (§3) | `Toolpath { axis, chains }`, one fixed axis per toolpath | axis +Z | M6: one `Toolpath` per index position. M7: a `Pose`-based chain type for simultaneous work |
 
-Readiness is tested, not assumed: an indexed tool axis on a table setup, `rotary_rough`,
+Readiness is tested, not assumed: an indexed tool axis on a table setup,
 `job.run` on a rotary setup (planned and linked; posting and verifying it
 from a job is M6.14) and G-code with an A word on a machine without A each return a typed error with a
 location, and `kin::fk` and `oracle::fk` agree with hand-computed 4- and 5-axis poses.
