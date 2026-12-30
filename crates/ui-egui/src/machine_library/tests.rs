@@ -1085,6 +1085,190 @@ fn a_user_machine_is_removed_after_a_prompt_and_its_file_set_aside() {
     assert_eq!(store.len(), 2);
 }
 
+/// A machine definition of the repository's library under another id.
+fn machine_as(id: &str) -> Value {
+    let mut m: Value = serde_json::from_str(MACHINES[0]).expect("a machine file");
+    m["id"] = json!(id);
+    m
+}
+
+/// The job's machine edited in the job and given `id`, then *Save machine to library*.
+fn save_inline_as(f: &mut Fixture, id: &str) {
+    f.click(EDIT_IN_JOB);
+    f.type_into("Machine id", id);
+    f.click(APPLY_INLINE);
+    f.click(SAVE_TO_LIBRARY);
+}
+
+/// A machine is the user's own only when the session has it from the user's file. Here the
+/// store holds `machines/shop.json`, but the session's `shop` came from the start directory,
+/// which hides it: the hidden file is neither set aside nor written over, and there is no
+/// replace prompt.
+#[test]
+fn a_machine_of_the_start_directory_is_not_the_users_whatever_the_store_holds() {
+    let mut f = Fixture::new();
+    let hidden = machine_as("shop").to_string().into_bytes();
+    f.settings
+        .store
+        .borrow_mut()
+        .insert("machines/shop.json".to_owned(), hidden.clone());
+    f.h.state_mut().machines.files = None;
+    let mut started = machine_as("shop");
+    started["name"] = json!("The start directory's");
+    let from_start = crate::abs!("/start/shop.json");
+    let r = f.h.state_mut().call(
+        "machine.add",
+        json!({ "machine": started, "source": from_start }),
+    );
+    assert!(r.is_ok(), "{r:?}");
+    f.h.state_mut().reload_machines();
+    f.click(OPEN);
+    f.click(&format!("{ROW}shop"));
+    assert!(f.h.state_mut().own_machines().is_empty());
+
+    let why = f.h.state_mut().machine_remove_blocked("shop").unwrap_err();
+    assert!(why.contains("Not yours to remove"), "{why}");
+    let from = f.shell().log().len();
+    f.h.state_mut().ask_remove_machine("shop");
+    assert_eq!(f.shell().machine_remove_prompt(), None);
+    // An answer without a prompt removes nothing either.
+    f.h.state_mut().machines.removing = Some("shop".to_owned());
+    f.h.state_mut().answer_remove(true);
+    assert_eq!(f.ran(from), Vec::<String>::new());
+    f.click(CLOSE);
+
+    // Saved from a job under that id: refused as a machine of another file, never asked.
+    let from = f.shell().log().len();
+    save_inline_as(&mut f, "shop");
+    assert_eq!(f.shell().machine_replace_prompt(), None);
+    assert!(!f.ran(from).iter().any(|c| c == "machine.add"));
+    let lines = f.shell().problem_lines();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("machine_not_saved") && l.contains(from_start)),
+        "{lines:?}"
+    );
+    let store = f.settings.store.borrow();
+    assert_eq!(store.get("machines/shop.json"), Some(&hidden));
+    assert_eq!(store.len(), 1);
+    let shop = f.shell().ws.machines.iter().find(|m| m["id"] == "shop");
+    assert_eq!(shop.map(|m| &m["source"]), Some(&json!(from_start)));
+}
+
+/// A file of the store that the library did not take (here no valid machine) does not make
+/// the built-in machine whose id it carries the user's own: its bytes stay as they are.
+#[test]
+fn a_rejected_file_with_a_built_in_id_makes_nothing_the_users() {
+    let mut f = Fixture::new();
+    let rejected = br#"{"id":"generic-grbl-300x300","travel":"none"}"#.to_vec();
+    f.settings
+        .store
+        .borrow_mut()
+        .insert("machines/mine.json".to_owned(), rejected.clone());
+    f.h.state_mut().machines.files = None;
+    f.click(OPEN);
+    assert!(f.h.state_mut().own_machines().is_empty());
+    let why =
+        f.h.state_mut()
+            .machine_remove_blocked("generic-grbl-300x300")
+            .unwrap_err();
+    assert!(why.contains("Not yours to remove"), "{why}");
+    f.h.state_mut().ask_remove_machine("generic-grbl-300x300");
+    assert_eq!(f.shell().machine_remove_prompt(), None);
+    f.click(CLOSE);
+
+    // The job's machine, changed, saved under the built-in id: no prompt, nothing written.
+    f.click(EDIT_IN_JOB);
+    f.type_into("Machine name", "Mine now");
+    f.click(APPLY_INLINE);
+    let from = f.shell().log().len();
+    f.click(SAVE_TO_LIBRARY);
+    assert_eq!(f.shell().machine_replace_prompt(), None);
+    assert!(!f.ran(from).iter().any(|c| c == "machine.add"));
+    let lines = f.shell().problem_lines();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("machine_not_saved") && l.contains("not yours to change")),
+        "{lines:?}"
+    );
+    let store = f.settings.store.borrow();
+    assert_eq!(store.get("machines/mine.json"), Some(&rejected));
+    assert_eq!(store.len(), 1);
+}
+
+/// The remove prompt of a machine that hides another of its id says, before anything is
+/// removed, that the hidden one returns at the next start and jobs are calculated on it.
+#[test]
+fn the_remove_prompt_names_a_machine_that_returns() {
+    let mut f = Fixture::new();
+    let below = "builtin:machines/shop.json";
+    let r = f.h.state_mut().call(
+        "machine.add",
+        json!({ "machine": machine_as("shop"), "source": below }),
+    );
+    assert!(r.is_ok(), "{r:?}");
+    f.h.state_mut().reload_machines();
+    // The user's own over it, made in the window.
+    f.click(OPEN);
+    f.click(&format!("{ROW}shop"));
+    f.click(DUPLICATE);
+    f.type_into("Machine id", "shop-2");
+    f.click(APPLY);
+    assert_eq!(f.shell().machine_hides("shop-2"), Vec::<String>::new());
+    f.click(REMOVE);
+    assert_eq!(
+        f.h.query_all_by_label_contains("returns when PathCraft next starts")
+            .count(),
+        0
+    );
+    f.click(KEEP);
+
+    // A machine of the user's own that hides the one of `below`.
+    let mine = format!("{}/machines/shop.json", crate::harness::MEM_SETTINGS_FOLDER);
+    let text = machine_as("shop").to_string().into_bytes();
+    f.settings
+        .store
+        .borrow_mut()
+        .insert("machines/shop.json".to_owned(), text);
+    f.h.state_mut().machines.files = None;
+    let r = f.h.state_mut().call(
+        "machine.add",
+        json!({ "machine": machine_as("shop"), "source": mine }),
+    );
+    assert!(r.is_ok(), "{r:?}");
+    f.h.state_mut().reload_machines();
+    f.h.run();
+    assert_eq!(f.shell().machine_hides("shop"), [below]);
+    f.click(&format!("{ROW}shop"));
+    f.click(REMOVE);
+    assert_eq!(f.shell().machine_remove_prompt(), Some("shop"));
+    for words in [
+        below,
+        "returns when PathCraft next starts",
+        "calculated again, on it",
+    ] {
+        assert!(
+            f.h.query_all_by_label_contains(words).count() > 0,
+            "{words}"
+        );
+    }
+    f.click(CONFIRM_REMOVE);
+    let lines: Vec<String> = f
+        .shell()
+        .messages()
+        .all()
+        .map(crate::Message::line)
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("machine_removed") && l.contains(below)),
+        "{lines:?}"
+    );
+}
+
 /// A store that cannot rename leaves the machine where it was, in the library and the session.
 #[test]
 fn a_removal_that_cannot_be_written_removes_nothing() {
