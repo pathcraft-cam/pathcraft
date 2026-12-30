@@ -110,10 +110,15 @@
 //! ([`links`]): a pass that crosses a band of the other slope range stays down across it. With
 //! a slope range, the runs are cut nearest first (`near_first`): each run is followed by the
 //! run that starts nearest its end within the keep-down budget, so that the links join runs of
-//! neighbouring passes on one side of a band instead of crossing it.
+//! neighbouring passes on one side of a band instead of crossing it. A link keeps to the picked
+//! faces as the passes do.
 //!
 //! **Slope range** (`slope`, D53, D160): only the cutter locations whose contact with the part
 //! lies on a facet in the range are kept ([`crate::slope`]).
+//!
+//! **Picked faces** (`select: faces`, M2m.5): only the cutter locations whose contact with the
+//! part lies on a picked face are kept, and a picked face no pass reaches is a warning
+//! ([`faces`]).
 //! The straight way between the two cuts in the plane stays inside the boundary, as a zigzag
 //! join's does. Rest finishing offers none.
 //!
@@ -123,6 +128,7 @@
 //! [`crate::rest3d`]).
 
 pub mod body;
+pub mod faces;
 mod leftover;
 pub(crate) mod links;
 pub mod surface;
@@ -328,21 +334,32 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             ),
         );
     }
-    let select = match &ctx.select {
+    // A `faces` selection keeps the cutter locations whose contact lies on a picked face
+    // (M2m.5, `faces`); the other kinds name what a raster does not read.
+    let select_at = format!("{op}/geometry/select/faces");
+    let picked = match &ctx.select {
         Selection::All => None,
-        Selection::Faces(_) => Some("faces"),
-        Selection::Edges(_) => Some("edges"),
-        Selection::Curves(_) => Some("curves"),
-        Selection::Regions(_) => Some("regions"),
+        Selection::Faces(entries) => Some(faces::Picked::new(
+            part,
+            ctx.faces.as_ref(),
+            entries,
+            &select_at,
+        )?),
+        Selection::Edges(_) | Selection::Curves(_) | Selection::Regions(_) => {
+            let kind = match &ctx.select {
+                Selection::Edges(_) => "edges",
+                Selection::Curves(_) => "curves",
+                _ => "regions",
+            };
+            return Err(StrategyError::new(
+                code::UNSUPPORTED,
+                format!("{op}/geometry/select/{kind}"),
+                "drop-cutter finishing follows the whole part (`all`) or its picked faces \
+                 (`faces`); selecting other parts of it is not implemented (a boundary limits \
+                 where it cuts)",
+            ));
+        }
     };
-    if let Some(kind) = select {
-        return Err(StrategyError::new(
-            code::UNSUPPORTED,
-            format!("{op}/geometry/select/{kind}"),
-            "drop-cutter finishing follows the whole part (`all`); selecting parts of it is not \
-             implemented yet (a boundary limits where it cuts)",
-        ));
-    }
     let rest = if r.rest {
         Some(Rest::prepare(ctx, axis, "/kind/dropcutter/rest")?)
     } else {
@@ -404,6 +421,7 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
         .and_then(|s| s.with_body(&pieces, a_xy, &grid, material.as_ref()))
         .map_err(drop_err)?;
     surf.contact = region.as_ref();
+    surf.faces = picked.as_ref().map(|p| &p.mask);
     // A contact on the range's border is kept over air alone (D166): the material before the
     // operation, which the pieces' clearance may already have built.
     let border = match (&region, &material) {
@@ -595,6 +613,24 @@ pub fn plan(r: &Raster, ctx: &Context, part: &Mesh) -> Result<Plan, StrategyErro
             ),
             at: None,
         });
+    }
+    // The picked faces no pass reaches, each said with why; none reached is nothing to cut.
+    if let Some(p) = &picked {
+        let (bmin, bmax) = rings_box(&rings);
+        let reach = faces::Reach {
+            bottom,
+            boundary: (bmin, bmax),
+            radius: surf.grown().diameter() / 2.0,
+            slope: r.slope.as_ref(),
+            at: &select_at,
+        };
+        if faces::unreached(p, &surf.reached, &reach, &mut diagnostics) || chains.is_empty() {
+            return err(
+                code::NOTHING_TO_CUT,
+                "/geometry/select/faces",
+                "the cutter touches no picked face from inside the boundary".to_owned(),
+            );
+        }
     }
     if chains.is_empty() {
         return match &r.slope {
@@ -940,6 +976,17 @@ fn proper_cross(a: Vec2, b: Vec2, p: Vec2, q: Vec2) -> bool {
     let (s1, s2) = (side(a, b, p), side(a, b, q));
     let (s3, s4) = (side(p, q, a), side(p, q, b));
     s1 * s2 < 0 && s3 * s4 < 0
+}
+
+/// The box of the boundary's rings in the plane.
+fn rings_box(rings: &[Vec<Vec<Vec2>>]) -> (Vec2, Vec2) {
+    let inf = f64::INFINITY;
+    let (mut lo, mut hi) = (Vec2::new(inf, inf), Vec2::new(-inf, -inf));
+    for p in rings.iter().flatten().flatten() {
+        lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
+        hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
+    }
+    (lo, hi)
 }
 
 /// `chains` in cutting order for keep-down links: from the first, each next the one not yet

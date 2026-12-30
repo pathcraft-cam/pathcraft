@@ -356,6 +356,69 @@ fn faces_the_part_has_reach_the_waterline_which_cuts_by_them() {
     );
 }
 
+/// Faces the part has reach the raster, which cuts by its cutter's contact with them (M2m.5):
+/// the box's top gives a plan of its own, smaller than the whole part's; the underside picked
+/// with it is a warning at its entry, and alone nothing to cut. The job itself is valid (`job.validate` finds no error).
+#[cfg(feature = "step")]
+#[test]
+fn faces_the_part_has_reach_the_raster_which_cuts_by_them() {
+    let step = step_box();
+    let hash = sha256::hex(&step);
+    let r = Registry::new();
+    let job = |geometry: Value| {
+        let mut job = waterline_job("box.step", "step", &step, geometry);
+        job["setups"][0]["operations"][0]["kind"] = json!({ "dropcutter": { "stepover": 2 } });
+        job["setups"][0]["operations"][0]["heights"] = json!({});
+        job
+    };
+    let generate = |geometry: Value| {
+        let job = job(geometry);
+        let mut ctx = ctx_with(&[("box.step", step.clone())]);
+        let v = r
+            .invoke(&mut ctx, "job.validate", json!({ "job": job }))
+            .unwrap();
+        assert!(
+            v["diagnostics"]
+                .as_array()
+                .is_some_and(|d| d.iter().all(|d| d["severity"] != "error")),
+            "{v}"
+        );
+        r.invoke(&mut ctx, "toolpath.generate", json!({ "job": job }))
+            .unwrap()
+    };
+    let length = |v: &Value| v["value"]["operations"][0]["feed_length"].as_f64().unwrap();
+    let whole = generate(json!({}));
+    let two = generate(json!({ "select": { "faces": [1, 0] }, "faces_sha256": hash }));
+    assert!(
+        length(&two) > 0.0 && length(&two) < length(&whole),
+        "{two:#}"
+    );
+    let warned: Vec<&Value> = two["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "unreachable")
+        .collect();
+    assert_eq!(warned.len(), 1, "{two:#}");
+    assert_eq!(
+        warned[0]["location"]["pointer"],
+        "/job/setups/0/operations/0/geometry/select/faces/1"
+    );
+    let message = warned[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("picked face 0 is touched by no pass")
+            && message.contains("faces down"),
+        "{two:#}"
+    );
+    let under = job(json!({ "select": { "faces": [0] }, "faces_sha256": hash }));
+    let mut ctx = ctx_with(&[("box.step", step.clone())]);
+    let e = r
+        .invoke(&mut ctx, "toolpath.generate", json!({ "job": under }))
+        .unwrap_err();
+    assert_eq!(e.code, code::NOTHING_TO_CUT, "{e}");
+    assert_eq!(e.location, at("/select/faces"));
+}
+
 /// A selection on a mesh part without any planar face (a cut-off pyramid's sides, each next to
 /// an equal one at a shallow angle, read as one curved surface) is an error that says why.
 #[test]

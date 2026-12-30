@@ -520,7 +520,11 @@ and the faces it shares an edge with, so that a front end picks a whole loop of 
 slopes and never guesses a kind of its own; a setup on the table only, since a rotary setup's
 operations each machine along an axis of their own (rule 7). The waterline cuts only where its cutter comes within a band of the selected faces, and
 warns at each selected face no loop reaches (M2h.12; the rule and the band in
-`strategy::waterline::faces`).
+`strategy::waterline::faces`). The raster keeps a cutter location only where its cutter's contact
+with the part lies on a picked face, a contact on an edge or a corner only when every triangle
+there is picked (so a ball rolling over the edge at a picked face's foot never goes down beside
+an unpicked wall), and warns at each picked face no pass touches (M2m.5; `strategy::contact`,
+`strategy::dropcutter::faces`).
 
 **A thread's faces (D139).** A `thread` takes a `faces` selection of a 3D part in place of a
 drawing's circles: the faces are the wall of one hole or one boss, and the thread is cut on the

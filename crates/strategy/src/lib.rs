@@ -463,14 +463,16 @@ pub trait Strategy {
 }
 
 /// Whether the strategy of `kind` cuts by a `faces` selection (architecture §3 "Face
-/// selections"): the waterline, the pocket (M2j.4, `pocket::faces`), the profile (its picked
-/// walls, M2j.5, `profile::walls`), the chamfer (its picked slopes, M2j.6, `chamfer::faces`)
-/// and the thread on the cylinder its faces lie on (D139, M5.54, `Context::thread_faces`): every
-/// kind that takes faces (`pathcraft_job::OpKind::reads_faces`).
+/// selections"): the waterline, the raster (by its cutter's contact, M2m.5, `crate::contact`),
+/// the pocket (M2j.4, `pocket::faces`), the profile (its picked walls, M2j.5, `profile::walls`),
+/// the chamfer (its picked slopes, M2j.6, `chamfer::faces`) and the thread on the cylinder its
+/// faces lie on (D139, M5.54, `Context::thread_faces`): every kind that takes faces
+/// (`pathcraft_job::OpKind::reads_faces`).
 pub fn cuts_faces(kind: &OpKind) -> bool {
     matches!(
         kind,
         OpKind::Waterline(_)
+            | OpKind::Dropcutter(_)
             | OpKind::Pocket(_)
             | OpKind::Profile(_)
             | OpKind::Chamfer(_)

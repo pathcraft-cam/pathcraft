@@ -390,26 +390,53 @@ fn a_mesh_without_planar_faces_offers_none_and_says_why() {
     assert!(h.state().geometry_mode().is_none());
 }
 
-/// The other 3D operations have no geometry to choose: no button.
+/// A raster chooses faces as a waterline does (M2m.5): its editor says what they limit it to,
+/// and Done and Apply store them with their file. Z-level roughing has no geometry to choose:
+/// no button.
 #[test]
-fn only_a_waterline_chooses_faces() {
-    let mut v = job("block.step", "step", &step_box());
-    v["setups"][0]["operations"][0]["kind"] = json!({ "dropcutter": { "stepover": 1 } });
-    v["setups"][0]["operations"][0]["heights"] = json!({});
-    let mut host = MemHost::default();
-    host.files.insert(
-        crate::abs!("/w/job.json").into(),
-        serde_json::to_vec(&v).unwrap(),
+fn a_raster_chooses_faces_and_zlevel_none() {
+    let raster = |kind: Value, heights: Value| {
+        let mut v = job("block.step", "step", &step_box());
+        v["setups"][0]["operations"][0]["kind"] = kind;
+        v["setups"][0]["operations"][0]["heights"] = heights;
+        let mut host = MemHost::default();
+        host.files.insert(
+            crate::abs!("/w/job.json").into(),
+            serde_json::to_vec(&v).unwrap(),
+        );
+        host.files
+            .insert(crate::abs!("/w/block.step").into(), step_box());
+        let mut h = harness_sized(shell_with(host), TALL);
+        h.state_mut()
+            .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
+            .unwrap();
+        h.state_mut().refresh();
+        h.run();
+        Script::new(&mut h).click("Operation finish");
+        h
+    };
+    let mut h = raster(json!({ "dropcutter": { "stepover": 1 } }), json!({}));
+    let note = crate::editors::fields::RASTER_FACES_NOTE;
+    assert!(note.contains("only where its cutter touches") && note.contains("warning"));
+    let ctx = crate::editors::fields::OpContext::default();
+    let fields = format!(
+        "{:?}",
+        crate::editors::fields::op_fields("dropcutter", &ctx)
     );
-    host.files
-        .insert(crate::abs!("/w/block.step").into(), step_box());
-    let mut h = harness_sized(shell_with(host), TALL);
-    h.state_mut()
-        .call("job.open", json!({ "path": crate::abs!("/w/job.json") }))
-        .unwrap();
-    h.state_mut().refresh();
-    h.run();
-    Script::new(&mut h).click("Operation finish");
+    assert!(fields.contains(note) && !fields.contains(crate::editors::fields::FACES_NOTE));
+    let hash = sha256::hex(&step_box());
+    let mut s = Script::new(&mut h);
+    s.click(SELECT_GEOMETRY);
+    click_face(&mut s, 1);
+    s.click(DONE);
+    s.click("Apply operation");
+    let stored = json!({ "select": { "faces": [1] }, "faces_sha256": hash });
+    assert_eq!(geometry(s.h), stored);
+    let v =
+        s.h.state_mut()
+            .call("job.validate", json!({ "session": true }));
+    assert!(v.is_ok(), "{v:?}");
+    let h = raster(json!({ "zlevel": {} }), json!({ "step_down": 5 }));
     assert!(h.query_by_label(SELECT_GEOMETRY).is_none());
 }
 
