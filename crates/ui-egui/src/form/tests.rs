@@ -48,10 +48,11 @@ struct State {
 }
 
 fn harness(form: Form) -> Harness<'static, State> {
-    let state = State {
-        form,
-        fields: fields(),
-    };
+    harness_with(form, fields())
+}
+
+fn harness_with(form: Form, fields: Vec<Field>) -> Harness<'static, State> {
+    let state = State { form, fields };
     let mut h = Harness::builder()
         .with_size([380.0, 600.0])
         .build_ui_state(|ui, s: &mut State| s.form.ui(ui, "t", &s.fields), state);
@@ -274,6 +275,120 @@ fn locating_a_field_in_a_collapsed_advanced_section_opens_it() {
 
 /// The cylinder in the setup form (M2h.6): diameter, length and an axis from X, Y and Z, written
 /// as the format's axis vector, centre (over the part's box's), radius and length.
+/// A list of strings (M2n.1) is typed as words or ticked from its options; it is written as an
+/// array, an empty one too, in the order loaded and then ticked, and a word that is no option
+/// is a problem at the field.
+#[test]
+fn a_list_of_strings_is_typed_or_ticked() {
+    let f = vec![
+        Field::new(
+            "Chain",
+            "/chain",
+            Kind::Strings {
+                options: Vec::new(),
+            },
+        ),
+        Field::new(
+            "Turns",
+            "/turns",
+            Kind::Strings {
+                options: vec!["cw".to_owned(), "ccw".to_owned()],
+            },
+        ),
+    ];
+    let v = json!({ "chain": ["X", "Y", "Z"], "turns": ["ccw", "cw"], "keep": 1 });
+    let mut form = Form::load(&f, &v);
+    assert_eq!(form.values["/chain"], "X, Y, Z");
+    assert_eq!(form.values["/turns"], "ccw, cw");
+    // Unchanged, it is written as it was: the order of a file is kept.
+    assert_eq!(form.build(&f), Some(v));
+    // Commas, spaces or both separate the words; none is an empty array, never an absent one.
+    form.values.insert("/chain".into(), " A,B  C ,".into());
+    form.values.insert("/turns".into(), String::new());
+    assert_eq!(
+        form.build(&f),
+        Some(json!({ "chain": ["A", "B", "C"], "turns": [], "keep": 1 }))
+    );
+    assert!(form.changed());
+    form.values.insert("/turns".into(), "cw, sideways".into());
+    assert_eq!(form.build(&f), None);
+    assert_eq!(form.errors["/turns"], "`sideways` is not one of cw, ccw");
+    // A value that is no array of strings loads as none, never a panic.
+    for odd in [
+        json!(null),
+        json!(7),
+        json!({ "chain": 7, "turns": [1, "cw", null] }),
+    ] {
+        let form = Form::load(&f, &odd);
+        assert_eq!(form.values["/chain"], "", "{odd}");
+    }
+    assert_eq!(
+        Form::load(&f, &json!({ "turns": [1, "cw", null] })).values["/turns"],
+        "cw"
+    );
+    // Ticked on screen: a box per option, named after the field and the option.
+    let form = Form::load(&f, &json!({ "chain": [], "turns": ["ccw"] }));
+    let mut h = harness_with(form, f.clone());
+    h.get_by_label("Turns: cw").click();
+    h.run();
+    assert_eq!(h.state().form.values["/turns"], "ccw, cw");
+    h.get_by_label("Turns: ccw").click();
+    h.run();
+    assert_eq!(h.state().form.values["/turns"], "cw");
+    assert!(h.state().form.left || h.state().form.changed());
+}
+
+/// A value that is a bare word or an object (M2n.1: a rotary axis's range) is a switch: on,
+/// the word; off, the object's fields.
+#[test]
+fn a_word_or_an_object_is_a_switch_over_its_fields() {
+    let f = vec![Field::new(
+        "Turns without limit",
+        "/range",
+        Kind::WordOr {
+            word: "continuous".to_owned(),
+            fields: vec![
+                Field::req("Range from (deg)", "/min"),
+                Field::req("Range to (deg)", "/max"),
+            ],
+        },
+    )];
+    let word = json!({ "range": "continuous", "keep": 1 });
+    let limited = json!({ "range": { "min": -90.0, "max": 90.0 }, "keep": 1 });
+    let mut form = Form::load(&f, &word);
+    assert_eq!(form.values["/range#"], "true");
+    assert_eq!(form.build(&f), Some(word.clone()));
+    // Switched off, the fields are required.
+    form.values.insert("/range#".into(), "false".into());
+    assert_eq!(form.build(&f), None);
+    assert_eq!(form.errors["/range/min"], "required");
+    form.values.insert("/range/min".into(), "-90".into());
+    form.values.insert("/range/max".into(), "90".into());
+    assert_eq!(form.build(&f), Some(limited.clone()));
+    // Loaded as an object, and switched back on.
+    let mut form = Form::load(&f, &limited);
+    assert_eq!(form.values["/range#"], "false");
+    assert_eq!(form.values["/range/max"], "90");
+    assert_eq!(form.build(&f), Some(limited.clone()));
+    assert_eq!(form.field_key("/range").as_deref(), Some("/range#"));
+    form.values.insert("/range#".into(), "true".into());
+    assert_eq!(form.build(&f), Some(word));
+    // An absent value shows the switch on.
+    assert_eq!(Form::load(&f, &json!({})).values["/range#"], "true");
+    // On screen: the fields show only while the switch is off; the reset arrow puts the
+    // whole value back.
+    let mut h = harness_with(Form::load(&f, &limited), f.clone());
+    assert!(h.query_by_label("Range from (deg)").is_some());
+    h.get_by_label("Turns without limit").click();
+    h.run();
+    assert!(h.query_by_label("Range from (deg)").is_none());
+    assert_eq!(h.state().form.values["/range#"], "true");
+    h.get_by_label("Reset Turns without limit").click();
+    h.run();
+    assert_eq!(h.state().form.values["/range#"], "false");
+    assert!(h.query_by_label("Range from (deg)").is_some());
+}
+
 mod cylinder {
     use super::*;
     use crate::view3d::scene::Bounds;

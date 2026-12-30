@@ -104,9 +104,11 @@ impl Shell {
         ui.add_space(theme::space::M);
     }
 
-    /// The job's machine (one per job, for every setup) and the axes it has: a choice from
-    /// the library, one `job.edit` of `/machine`.
+    /// The job's machine (one per job, for every setup): a choice from the library, one
+    /// `job.edit` of `/machine`, or the job's own machine, every value of it a field (M2n.1,
+    /// `crate::machine_library`).
     pub(super) fn machine_editor(&mut self, ui: &mut Ui) {
+        use crate::machine_library as ml;
         let Some(j) = &self.ws.job else { return };
         selection_header(
             ui,
@@ -126,67 +128,87 @@ impl Shell {
             .iter()
             .filter_map(|m| m["id"].as_str().map(str::to_owned))
             .collect();
-        let mut chosen = current.clone();
-        if inline {
-            theme::label(ui, format!("Machine: {current} (inline in the job)"));
+        // The job's own machine is none of the library's, whatever its id.
+        let shown = if inline {
+            format!("{current} (in the job)")
         } else {
-            theme::field_row(ui, theme::FieldRow::new("Machine"), |ui, w| {
-                let r = egui::ComboBox::from_id_salt("machine_choice")
-                    .selected_text(&current)
-                    .width(w)
-                    .truncate()
-                    .show_ui(ui, |ui| {
-                        for id in &ids {
-                            ui.selectable_value(&mut chosen, id.clone(), id);
-                        }
-                    });
-                let shown = current.clone();
-                r.response.widget_info(move || {
-                    let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Machine");
-                    info.current_text_value = Some(shown.clone());
-                    info
+            current.clone()
+        };
+        let mut chosen = if inline {
+            String::new()
+        } else {
+            current.clone()
+        };
+        let was = chosen.clone();
+        theme::field_row(ui, theme::FieldRow::new("Machine"), |ui, w| {
+            let r = egui::ComboBox::from_id_salt("machine_choice")
+                .selected_text(&shown)
+                .width(w)
+                .truncate()
+                .show_ui(ui, |ui| {
+                    for id in &ids {
+                        ui.selectable_value(&mut chosen, id.clone(), id);
+                    }
                 });
+            let shown = shown.clone();
+            r.response.widget_info(move || {
+                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Machine");
+                info.current_text_value = Some(shown.clone());
+                info
             });
-        }
-        // The axes and dialect: from the library, or from the inline machine itself.
+        });
         let info = self
             .ws
             .machines
             .iter()
             .find(|m| m["id"] == current.as_str())
             .cloned();
-        let (dialect, axes) = match (&info, inline) {
-            (Some(m), false) => (
-                m["dialect"].as_str().unwrap_or_default().to_owned(),
-                axes_text(&m["axes"]),
-            ),
-            _ => {
-                let m = &j.job["machine"]["inline"];
-                (
-                    m["controller"]["dialect"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                    axes_text(&m["axes"]),
-                )
-            }
-        };
-        if axes.is_empty() {
-            theme::status(
-                ui,
-                theme::Severity::Warning,
-                format!("Machine {current} is not in the machine library"),
-            );
-        } else {
-            theme::label(ui, format!("Axes: {}", axes.join(", ")));
-            theme::label(ui, format!("Controller dialect: {dialect}"));
-            // The heads it carries (M2m.15), from the library.
-            if let Some(m) = &info {
-                let heads = crate::prefs::groups::heads_text(m);
-                theme::label(ui, format!("Heads: {heads}"));
+        let mut open = false;
+        let mut edit = false;
+        if !inline {
+            // The axes and dialect of the library's machine.
+            match &info {
+                Some(m) => {
+                    theme::label(ui, format!("Axes: {}", axes_text(&m["axes"]).join(", ")));
+                    theme::label(
+                        ui,
+                        format!(
+                            "Controller dialect: {}",
+                            m["dialect"].as_str().unwrap_or_default()
+                        ),
+                    );
+                    // The heads it carries (M2m.15), from the library.
+                    let heads = crate::prefs::groups::heads_text(m);
+                    theme::label(ui, format!("Heads: {heads}"));
+                }
+                None => {
+                    theme::status(
+                        ui,
+                        theme::Severity::Warning,
+                        format!("Machine {current} is not in the machine library"),
+                    );
+                }
             }
         }
-        if chosen != current {
+        ui.horizontal_wrapped(|ui| {
+            if !inline {
+                let r = ui.add_enabled(info.is_some(), ActionButton::new(ml::EDIT_IN_JOB));
+                edit = if info.is_some() {
+                    r.on_hover_text(
+                        "Puts the machine's definition into the job, where every value of it \
+                         can be changed for this job alone. One undo step",
+                    )
+                } else {
+                    r.on_disabled_hover_text("Choose a machine of the library first")
+                }
+                .clicked();
+            }
+            open = ui
+                .add(ActionButton::new(ml::OPEN).icon(Icon::Library))
+                .on_hover_text("Opens the machine library: its machines, and your own")
+                .clicked();
+        });
+        if chosen != was {
             self.begin(Scope::Edit("machine".to_owned()));
             self.edit(
                 "job.edit",
@@ -195,6 +217,18 @@ impl Shell {
                     "summary": format!("machine {chosen}"),
                 }),
             );
+            return;
+        }
+        if edit {
+            self.edit_machine_in_job();
+            return;
+        }
+        if open {
+            self.open_machine_library();
+        }
+        if inline {
+            ui.add_space(theme::space::S);
+            self.inline_machine_ui(ui);
         }
     }
 

@@ -2352,6 +2352,20 @@ by the front end's `WorkClock` (which decides only how much a frame does), the c
 the stock where it cannot keep up, and only the rows of the stock mesh around the changed cells are
 rewritten (`view3d/playback.rs`, `simulation.rs`). The G-code tab's current line follows playback.
 
+**The machine editor.** A machine definition (`pathcraft.machine/1`, §5) is edited with one field
+table, a group of fields per axis the definition has (`editors/machine_fields.rs`), in two places.
+A job's own machine (`machine.inline`) is edited in the Machine node's inspector, checked by
+`job.validate` and sent as `job.edit` like every value of the job; a library machine becomes the
+job's own with *Edit machine in the job*. The machine library's machines are edited in their own
+window, which is not modal: the engine reads none of their files and writes none, so the window
+checks a definition with `machine.check` (the format's validator and the dialects of the build,
+`machine.dialects`), stores the text it returns as `machines/<file>.json` of the configuration
+directory, where every front end looks machines up (§9), and hands the machine to the session with
+`machine.add`. Only a machine of the user's own is changed in place: a built-in one, or one of a
+directory given at start, is duplicated under an id of its own, so no edit hides a machine the
+user did not write. Edits that are not applied are never dropped unseen: the window and PathCraft
+stay open until they are applied or reset (`machine_library.rs`).
+
 **The tool library** (D58). Tools live in persistent libraries in the user's configuration directory
 (`tool-libraries/`, `pathcraft.tools/1`, `pathcraft_job::ToolLibrary`, §3), read with caps and checked with the job
 validator's tool checks through `tools.load` and `tools.check`, the parser CLI and MCP share. A tool

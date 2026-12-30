@@ -94,6 +94,12 @@ pub mod code {
     pub const LIBRARY_NOT_SAVED: &str = "library_not_saved";
     /// A tool or preset was saved to the tool library, or removed from it (M2b.25).
     pub const LIBRARY_SAVED: &str = "library_saved";
+    /// A machine could not be stored in the machine library (M2n.1).
+    pub const MACHINE_NOT_SAVED: &str = "machine_not_saved";
+    /// A machine was stored in the machine library (M2n.1).
+    pub const MACHINE_SAVED: &str = "machine_saved";
+    /// PathCraft stays open while the machine library has edits that are not applied (M2n.1).
+    pub const MACHINE_EDITS_OPEN: &str = "machine_edits_open";
     /// The open job's linked tools were refreshed from their tool libraries (M2i.7).
     pub const TOOLS_REFRESHED: &str = "tools_refreshed";
     /// A part joined a job of one part, and the operations that named no part took the
@@ -140,7 +146,7 @@ pub mod code {
     /// *Send to machine* started the G-code sender with the program's file (M2k.1).
     pub const SENT: &str = "sent";
 
-    pub const ALL: [&str; 38] = [
+    pub const ALL: [&str; 41] = [
         START_UP,
         INVALID_FIELD,
         NOTHING_CHANGED,
@@ -161,6 +167,9 @@ pub mod code {
         DROPPED_PATH_UNUSABLE,
         LIBRARY_NOT_SAVED,
         LIBRARY_SAVED,
+        MACHINE_NOT_SAVED,
+        MACHINE_SAVED,
+        MACHINE_EDITS_OPEN,
         TOOLS_REFRESHED,
         OPS_NAME_PART,
         LASERS_NOT_IMPORTED,
@@ -341,6 +350,32 @@ pub const UI_EXPLANATIONS: &[Explanation] = &[
         "The tool library in PathCraft's settings was changed as the message says; jobs keep \
          their own copies of their tools.",
         "Nothing to do.",
+    ),
+    ui(
+        code::MACHINE_NOT_SAVED,
+        "Machine not saved",
+        "The machine could not be stored in your machine library: its id is that of a \
+         machine that is not yours to change (a built-in one), or its file could not be \
+         written to PathCraft's settings. The library is as it was, and so is the job.",
+        "Give the machine an id of its own, or check that the configuration directory \
+         (PATHCRAFT_CONFIG_DIR, else the platform's) exists and can be written; then apply \
+         again.",
+    ),
+    ui(
+        code::MACHINE_SAVED,
+        "Machine saved",
+        "The machine is in your machine library, in the configuration directory's machines \
+         folder, and jobs can name it. A job open on it is calculated again, since its \
+         programs were written for the machine as it was.",
+        "Nothing to do.",
+    ),
+    ui(
+        code::MACHINE_EDITS_OPEN,
+        "The machine library has edits that are not applied",
+        "PathCraft was asked to close while a machine in the machine library's window has \
+         values that were typed and not applied. Closing would drop them, so PathCraft stays \
+         open.",
+        "In the machine library's window, apply the machine or reset it, then close.",
     ),
     ui(
         code::TOOLS_REFRESHED,
@@ -1340,6 +1375,8 @@ impl Shell {
             }
             "part" if j.position("parts", id).is_some() => Selection::Part(id.to_owned()),
             "tool" if j.position("tools", id).is_some() => Selection::Tool(id.to_owned()),
+            // The job's inline machine, in the Machine node's inspector (M2n.1).
+            "machine" if j.job["machine"].get("inline").is_some() => Selection::Machine,
             "new-tool" => Selection::NewTool,
             "laser" if j.position("lasers", id).is_some() => Selection::Laser(id.to_owned()),
             "new-laser" => Selection::NewLaser,

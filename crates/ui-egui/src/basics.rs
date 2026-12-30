@@ -440,11 +440,14 @@ impl Shell {
     /// edits it is cancelled and the prompt asks; *Save changes* or *Don't save* close it.
     pub(crate) fn close_request(&mut self, ctx: &egui::Context) {
         let asked = ctx.input(|i| i.viewport().close_requested());
-        // Library edits that are not applied come first (M2i.5): their prompt goes on with
-        // the close, which then asks about the job.
+        // A machine of the machine library with edits that are not applied holds the close
+        // (M2n.1, a message says so). Library edits that are not applied come next (M2i.5):
+        // their prompt goes on with the close, which then asks about the job.
         if asked
             && !self.basics.closing
-            && (self.library_asks_before_close() || self.ask_first(Replace::Close))
+            && (self.machine_library_holds_close()
+                || self.library_asks_before_close()
+                || self.ask_first(Replace::Close))
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
